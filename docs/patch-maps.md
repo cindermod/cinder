@@ -123,7 +123,9 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
 
 ## Making maps: `tools/mappipeline.py`
 
-Maps are made on a build machine, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt`, the linux scan needs `cinder-scan` or those same packages (below), and `fetch` needs `brotli`.
+To make the maps of every build at once, with one table at the end, use [`tools/allmaps.py`](all-maps.md). It is built on this script.
+
+Maps are made on a build machine, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt`, the linux scan needs `cinder-scan` or those same packages (below), and `fetch` needs `brotli` 1.2 or newer.
 
 ```
 python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out maps/
