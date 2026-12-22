@@ -755,15 +755,15 @@ uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
 
 } // namespace
 
-int phoenix_icon(const std::string& name) {
+int phoenix_icon(const std::string& icon) {
     std::call_once(g_icon_once, load_icon_names);
     for (size_t i = 0; i < g_icon_names.size(); i++)
-        if (g_icon_names[i] == name) return (int)i;
+        if (g_icon_names[i] == icon) return (int)i;
     if (!g_icon_names.empty()) {   // a plugin's mistake, or an icon this build no longer has: say so once
         static std::mutex mu;
         static std::set<std::string> told;
         std::lock_guard<std::mutex> lk(mu);
-        if (told.size() < 50 && told.insert(name).second) vp_log("menu: this build has no icon named %s", name.c_str());
+        if (told.size() < 50 && told.insert(icon).second) vp_log("menu: this build has no icon named %s", icon.c_str());
     }
     return -1;
 }
