@@ -30,6 +30,7 @@ Usage (pythonw for no console; launcher\\Cinder.cmd does that):
   --app-access  TEMPORARY, test accounts only: also apply the app-access patch.
   --gate-only   Discord with only its access gate opened: no Cinder runtime, no plugins
                 (a separate build under <out>\\gate; for when Cinder does not support a build yet).
+  --doctor      show local diagnostics and exit. Add --share to omit private details.
   --stock       start stock Discord Phoenix.
   --retry       forget remembered build failures and crashes, then start with Cinder.
   Cinder.exe --expand-brotli IN OUT   decompress a brotli file (Discord's .distro package) and exit:
@@ -1215,14 +1216,26 @@ def run_check_update(script):
         log.error("watch: update check failed: %s", e)
 
 
+def _diagnostic_options(options):
+    return any(x.partition("=")[0] in ("--doctor", "--share") for x in options)
+
+
 def parse_args(argv):
     argv = list(argv)
     extra = []
     if "--" in argv:
         i = argv.index("--")
         argv, extra = argv[:i], argv[i + 1:]
-    ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.")
-    cfg = load_config()
+    # A regular argparse error (or --help) could print arguments or local paths.
+    diagnostic = _diagnostic_options(argv)
+    ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.",
+                                 allow_abbrev=False, add_help=not diagnostic, exit_on_error=not diagnostic)
+    ap.add_argument("--doctor", action="store_true", help="show local diagnostics without starting Discord")
+    ap.add_argument("--share", action="store_true", help="with --doctor, show a report for support")
+    if diagnostic:
+        cfg, readable = _doctor_config()
+    else:
+        cfg = load_config()
     source = cfg.get("source") if isinstance(cfg.get("source"), str) and cfg.get("source") else DISCORD_SOURCE
     ap.add_argument("--channel", default=CHANNEL, choices=tuple(buildinfo.CHANNEL_DIRS),
                     help="Discord's channel (stable, ptb, canary): PTB and canary get their own files "
@@ -1250,7 +1263,13 @@ def parse_args(argv):
     ap.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--discord-build", default=None, help=argparse.SUPPRESS)
     ap.add_argument("--roll-back", action="store_true", help=argparse.SUPPRESS)
-    a = ap.parse_args(argv)
+    if diagnostic:
+        a, unknown = ap.parse_known_args(argv)
+        if unknown or not a.doctor:
+            raise argparse.ArgumentError(None, "invalid diagnostic arguments")
+        a.config, a.config_readable = cfg, readable
+    else:
+        a = ap.parse_args(argv)
     a.discord_args = extra
     a.log_details = f"\n\nDetails: {LOG_PATH}"
     # --app-access: the patch must apply. launcher.json's app_access: where it is ported ("auto").
@@ -1297,6 +1316,66 @@ def expand_brotli_cli(args):
     return 0
 
 
+def _doctor_config():
+    """Distinguish an optional, absent config from a broken one without reporting its contents."""
+    import support_report
+
+    if not os.path.lexists(CONFIG_PATH):
+        return {}, None
+    cfg = support_report.read_record(CINDER_HOME, "launcher.json", default=False)
+    return cfg or {}, cfg is not False
+
+
+def _doctor_report(a):
+    import support_report
+
+    version = name = ready = active = None
+    paths = updater.Paths(CINDER_HOME)
+    with contextlib.suppress(OSError, ValueError):
+        version_path = os.path.join(paths.app, "version.txt")
+        if not os.path.lexists(version_path) or (os.path.isfile(version_path) and os.path.getsize(version_path) <= 1024):
+            version = updater.installed_build(paths)
+    with contextlib.suppress(OSError, ValueError, RecursionError):
+        name = pick_build(a.source, a.config)
+    runtime = os.path.isfile(a.runtime)
+    if name and a.config_readable is not False:
+        if isinstance(a.config.get("paused", ""), str):
+            active = not is_paused(a.config, name)
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, RecursionError):
+            ready = check_build(os.path.join(a.out, name), os.path.join(a.source, name),
+                                runtime=a.runtime, app_access=a.app_access,
+                                patcher_hash=buildinfo.patcher_hash()) is None
+    checks = {"Discord found": bool(name), "Runtime found": runtime, "Build ready": ready,
+              "Launcher active": active, "Launcher config readable": a.config_readable}
+    # Channels have separate update records but share runtime health.
+    report = support_report.render(CINDER_HOME, "Windows", checks=checks, version=version,
+                                   build=name.removeprefix("phoenix-") if name else None,
+                                   runtime_root=os.path.join(LOCAL, "Cinder"))
+    if not a.share:
+        report += (f"\nCinder folder: {CINDER_HOME}\nDiscord folder: {a.source}\nBuilds: {a.out}"
+                   f"\nRuntime: {a.runtime}\nRun Cinder with --doctor --share to preview a report without paths or plugin names. Nothing is sent.")
+    return report
+
+
+def doctor_cli(argv):
+    """Read-only. Never echo command lines, invalid input or exceptions in support output."""
+    try:
+        a = parse_args(argv)
+        text, rc = _doctor_report(a), 0
+    except argparse.ArgumentError:
+        text, rc = "Usage: Cinder.exe --doctor [--share]", 2
+    except Exception:
+        text, rc = "Cinder could not prepare the diagnostic report.", 1
+    if sys.stdout is not None:
+        try:
+            print(text)
+        except (OSError, ValueError):
+            return 1
+    elif "--doctor" in argv:   # PyInstaller --windowed and pythonw have no standard streams
+        message_box(text + "\n\nPress Ctrl+C to copy this dialog.", MB_OK | MB_ICONINFORMATION)
+    return rc
+
+
 def storage_failure(a, path, error):
     """Offer the official build without needing a log, lock, or launcher-state write."""
     if a.build_only or a.watch or a.install_shortcut or (a.apply_update and not a.restart):
@@ -1323,11 +1402,15 @@ def storage_failure(a, path, error):
 
 
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] == "--expand-brotli":
+    argv = list(sys.argv[1:] if argv is None else argv)
+    options = argv[:argv.index("--")] if "--" in argv else argv
+    diagnostic = _diagnostic_options(options)
+    if not diagnostic and argv and argv[0] == "--expand-brotli":
         return expand_brotli_cli(argv[1:])
     ch = channel_from(argv, sys.executable if buildinfo.FROZEN else None)
     use_channel(ch if ch in buildinfo.CHANNEL_DIRS else "stable")   # a wrong --channel: argparse says so
+    if diagnostic:
+        return doctor_cli(options)
     a = parse_args(argv)
     try:
         setup_logging()
