@@ -1,22 +1,35 @@
 # Windows Sandbox only. The caller operates the UI and records the result separately.
 [CmdletBinding()]
-param([ValidateRange(1,6)][int]$Case = 1, [switch]$DisposableGuest)
+param([ValidateRange(1,23)][int]$Case = 1, [switch]$DisposableGuest)
 
 $ErrorActionPreference = 'Stop'
-$cases = 'ClearURLs','NoReplyMention','MessageClickActions','TextReplace','NoMaskedUrlPaste','GifPaste'
+$cases = @(
+    'ClearURLs','NoReplyMention','MessageClickActions','TextReplace','NoMaskedUrlPaste','GifPaste'
+    'CharacterCounter','SendTimestamps','BetterFormatting','NoServerEmojis','FavoriteEmojiFirst'
+    'JumpToTop','DontRoundMyTimestamps','BetterSearch','MemberCount','ServerListIndicators'
+    'HideMedia','ImageLink','PictureInPicture','ViewRaw','ReverseImageSearch','ReplaceGoogleSearch','MessageLinkEmbeds'
+)
 
 function New-ProbeSettings([byte[]]$Original, [int]$Number) {
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $state = ConvertFrom-Json -InputObject ($utf8.GetString($Original))
     if ($state.plugins -isnot [pscustomobject]) { throw 'settings' }
-    foreach ($key in $cases) {
+    # Require the first six (including outgoing transforms) and the target
+    # to be off. Earlier sessions can still run with their original baseline.
+    foreach ($key in ($cases[0..5] + $cases[$Number-1])) {
         $entry = $state.plugins.$key
         if ($null -ne $entry -and ($entry -isnot [pscustomobject] -or
             ($null -ne $entry.enabled -and $entry.enabled -isnot [bool]) -or $entry.enabled)) {
             throw 'baseline'
         }
     }
-    $options = @{enabled=$true}
+    # Preserve all unrelated options, especially list filters and redaction.
+    $options = @{}
+    $current = $state.plugins.($cases[$Number-1])
+    if ($null -ne $current) {
+        foreach ($prop in $current.PSObject.Properties) { $options[$prop.Name] = $prop.Value }
+    }
+    $options.enabled = $true
     switch ($Number) {
         2 {
             $options.userList = ''
@@ -34,6 +47,13 @@ function New-ProbeSettings([byte[]]$Original, [int]$Number) {
             $options.stringRules = @(@{id='probe';name='';find='forgeblue';replace='forgegreen';onlyIfIncludes=''})
             $options.regexRules = @()
         }
+        8 { $options.replaceMessageContents = $true }
+        9 { $options.superscriptFormat = $true; $options.superscriptWrapper = '^^' }
+        10 { $options.shownEmojis = 'onlyUnicode' }
+        16 { $options.mode = 3 }
+        20 { $options.stripSensitiveData = $true; $options.sortKeys = $true }
+        22 { $options.replacementEngine = 'off' }
+        23 { $options.automodEmbeds = 'always' }
     }
     $state.plugins | Add-Member -NotePropertyName $cases[$Number-1] -NotePropertyValue $options -Force
     $json = ConvertTo-Json -InputObject $state -Compress -Depth 64 -WarningAction Stop

@@ -5,7 +5,7 @@ $dir = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 $null = [IO.Directory]::CreateDirectory($dir)
 $config = Join-Path $dir settings.json
 $journal = Join-Path $dir vpcore.log
-$base = '{"plugins":{"Other":{"enabled":true,"note":"private marker"},"TextReplace":{"enabled":false}}}'
+$base = '{"plugins":{"Other":{"enabled":true,"note":"private marker"},"TextReplace":{"enabled":false},"MessageLinkEmbeds":{"idList":"preserve","enabled":false}}}'
 function Assert-Check($Good) { if (!$Good) { throw "Failed at $($MyInvocation.ScriptLineNumber)" } }
 function Assert-Rejected([scriptblock]$Call) {
     try { & $Call } catch { return }
@@ -15,9 +15,17 @@ function Read-Host {
     $observed = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($config))
     Assert-Check ($observed.plugins.Other.note -ceq 'private marker')
     Assert-Check ($observed.plugins.$plugin.enabled -eq $true)
+    Assert-Check ($observed.plugins.MessageLinkEmbeds.idList -ceq 'preserve')
     switch ($Number) {
         2 { Assert-Check ($observed.plugins.NoReplyMention.shouldPingListed -and !$observed.plugins.NoReplyMention.userList) }
         3 { Assert-Check (!$observed.plugins.MessageClickActions.enableDeleteOnClick) }
+        8 { Assert-Check $observed.plugins.SendTimestamps.replaceMessageContents }
+        9 { Assert-Check ($observed.plugins.BetterFormatting.superscriptWrapper -ceq '^^') }
+        10 { Assert-Check ($observed.plugins.NoServerEmojis.shownEmojis -ceq 'onlyUnicode') }
+        16 { Assert-Check ($observed.plugins.ServerListIndicators.mode -eq 3) }
+        20 { Assert-Check $observed.plugins.ViewRaw.stripSensitiveData }
+        22 { Assert-Check ($observed.plugins.ReplaceGoogleSearch.replacementEngine -ceq 'off') }
+        23 { Assert-Check ($observed.plugins.MessageLinkEmbeds.automodEmbeds -ceq 'always') }
         4 { Assert-Check ($observed.plugins.TextReplace.stringRules[0].replace -ceq 'forgegreen') }
     }
     if ($mode -eq 'interrupt') { throw 'cancelled' }
@@ -33,7 +41,7 @@ function Wait-ProbeEvent($Log, $Offset, $Plugin, $Event, $RestoreAt = -1) {
 try {
     [IO.File]::WriteAllText($journal, "01:01:01.001 js error: private marker" + [Environment]::NewLine)
     $mode = 'normal'
-    foreach ($n in 1..6) {
+    foreach ($n in 1..23) {
         [IO.File]::WriteAllText($config, $base)
         $result = @(Invoke-SoloCheck $dir $n)
         Assert-Check ($result.Count -eq 3 -and $result[2] -match 'STOP observed')
@@ -63,5 +71,5 @@ try {
     $end = [IO.FileInfo]::new($journal).Length
     Assert-Rejected { & $reader $journal 0 ClearURLs startedstopped 1 $end }
     & $reader $journal 0 ClearURLs startedstopped 1 ($start.Length + $nl.Length)
-    'Six cases, interrupted run, concurrent edit, invalid baselines and log controls passed.'
+    '23 cases, interrupted run, concurrent edit, invalid baselines and log controls passed.'
 } finally { [IO.Directory]::Delete($dir, $true) }
