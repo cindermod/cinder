@@ -374,6 +374,7 @@ def test_a_launcher_during_an_install_starts_stock_and_says_so(tmp_path):
     started, boxes = [], []
     a = e.args()
     with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
+         mock.patch.object(cinder, "STATE_PATH", e.state), \
          mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "applying"}), \
          mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)), \
          mock.patch.object(cinder, "message_box", lambda text, flags, timeout=None: boxes.append((text, timeout))):
