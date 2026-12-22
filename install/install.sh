@@ -592,6 +592,7 @@ end_plan() {
       if [ "$plan_extra" -gt 0 ]; then status_line ''; printf '\n\033[?25h'; else printf '\r\033[K\033[?25h'; fi
    fi
    plan_drawn='' plan_extra=0
+   kept_note
 }
 
 # ---- macOS: the first build waits for the user's OK (Files & Folders) when macOS asks for it.
@@ -1089,10 +1090,102 @@ holds_discord() {
    return 1
 }
 
-# clear_old DIR: the Phoenix folder moved aside goes if it is Cinder's, or empty. 1: something is still there.
+# phoenix_list DIR OUT: what is in this Phoenix folder, a sorted line each: a file with its checksum, a link with its
+# target, a folder. Without Cinder's own two files. 1: not all of it could be read.
+phoenix_list() {
+   (cd "$1" && LC_ALL=C && export LC_ALL &&
+      find . -type f ! -path ./.cinder-phoenix ! -path ./.cinder-phoenix-files -exec cksum '{}' + &&
+      find . -type l -exec sh -c 'for l; do t=$(readlink "$l") && printf "link %s\t%s\n" "$l" "$t" || exit 1; done' sh '{}' + &&
+      find . -type d ! -name . -exec printf 'dir %s\n' '{}' + &&
+      find . ! -type f ! -type l ! -type d -exec printf 'other %s\n' '{}' +) >"$2.raw" && LC_ALL=C sort "$2.raw" >"$2"
+}
+
+# save_phoenix_list DIR LIST: keeps the list in the folder: what in there is Cinder's to delete.
+save_phoenix_list() {
+   cp "$2" "$1/.cinder-phoenix-files.new" && mv -f "$1/.cinder-phoenix-files.new" "$1/.cinder-phoenix-files" && return 0
+   rm -f "$1/.cinder-phoenix-files.new"
+   return 1
+}
+
+# untouched_phoenix DIR: a download from before there was a list: is nothing in it newer than its marker, which was
+# written right after the unpacking? A file or folder that was added, changed or moved in is (its ctime), and so is the
+# folder that something was added to or taken from. No when that cannot be found out, or when the clock was wrong.
+untouched_phoenix() {
+   : >"$work/phx.clock" || return 1
+   [ -z "$(find "$1/.cinder-phoenix" -newer "$work/phx.clock" 2>&1 || echo x)" ] &&
+      [ -z "$(cd "$1" 2>&1 && find . ! -name . ! -path ./.cinder-phoenix -cnewer ./.cinder-phoenix 2>&1 || echo x)" ]
+}
+
+# take_phoenix DIR: deletes what this script's download put into this folder (cinders_phoenix), and the folder when nothing
+# else is in it. 2: something else is, and stays ($work/phx.why says what). 1: it could not be done, or be found out.
+take_phoenix() {
+   deletable "$1" || { echo "left $1 alone: it is a link, your home folder, or another disk is (or may be) mounted in it"; return 1; }
+   tp_was=$work/phx.was tp_now=$work/phx.now tp_old=
+   phoenix_list "$1" "$tp_now" || { echo "left $1 alone: could not read everything in it"; return 1; }
+   if [ -f "$1/.cinder-phoenix-files" ] && [ ! -L "$1/.cinder-phoenix-files" ]; then
+      LC_ALL=C sort "$1/.cinder-phoenix-files" >"$tp_was" || return 1
+   elif untouched_phoenix "$1"; then
+      # (written down before the first file goes: a second try has to know them)
+      cp "$tp_now" "$tp_was" && save_phoenix_list "$1" "$tp_was" || return 1
+   else
+      : >"$tp_was" || return 1
+      tp_old=1
+   fi
+   LC_ALL=C comm -13 "$tp_was" "$tp_now" >"$work/phx.theirs" && LC_ALL=C comm -12 "$tp_was" "$tp_now" >"$work/phx.ours" || return 1
+   if [ -z "$tp_old" ] && [ ! -s "$work/phx.theirs" ]; then
+      # (the marker and the list last: without them a second try would not touch the folder)
+      find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix ! -name .cinder-phoenix-files -exec rm -rf '{}' + && rm -rf "$1" && ! there "$1" && return 0
+      echo "could not delete all of $1"
+      return 1
+   fi
+   if [ -n "$tp_old" ]; then
+      echo "something in it was added or changed after the download, and there is no list of what was in that download" >"$work/phx.why"
+      return 2
+   fi
+   while IFS= read -r tp; do
+      case $tp in
+         "dir "* | "other "*) continue ;;
+         "link "*) tp=${tp#link } tp=${tp%%"	"*} ;;
+         *) tp=${tp#* } tp=${tp#* } ;;
+      esac
+      case $tp in ./*) rm -f "$1/$tp" || { echo "could not delete $1/$tp"; return 1; } ;; esac
+   done <"$work/phx.ours"
+   LC_ALL=C sort -r "$work/phx.ours" | while IFS= read -r tp; do
+      case $tp in "dir ./"*) rmdir "$1/${tp#dir }" 2>/dev/null ;; esac
+   done
+   echo "Cinder did not put this there: $(ls -A "$1" | grep -vxF -e .cinder-phoenix -e .cinder-phoenix-files | head -n 5 | tr '\n' ',' | sed 's/,$//; s/,/, /g')" >"$work/phx.why"
+   return 2
+}
+
+# kept_phoenix DIR: the folder that take_phoenix left something in is the user's from now on. Said after the steps (kept_note).
+kept_phoenix() {
+   rm -f "$1/.cinder-phoenix" "$1/.cinder-phoenix-files" || return 1
+   echo "kept $1: $(cat "$work/phx.why")"
+   printf 'kept %s: %s. Look through it, then move or delete it yourself.\n' "$(tilde "$1")" "$(cat "$work/phx.why")" >>"$work/phx.kept"
+}
+
+kept_note() {
+   [ -n "${work:-}" ] && [ -s "$work/phx.kept" ] || return 0
+   kn_msg=$(cat "$work/phx.kept")
+   rm -f "$work/phx.kept"
+   warn "$kn_msg"
+   win_result="${win_result:+$win_result
+}! $kn_msg"
+}
+
+# clear_old DIR: the Phoenix folder moved aside goes if it is Cinder's, or empty. What the user put into it is kept in a
+# folder called like the app with .kept at the end. 1: something is still there.
 clear_old() {
    there "$1" || return 0
-   if cinders_phoenix "$1"; then remove_tree "$1"; else rmdir "$1" 2>/dev/null; fi
+   if cinders_phoenix "$1"; then
+      co_rc=0; take_phoenix "$1" || co_rc=$?
+      if [ "$co_rc" = 2 ]; then
+         co_n=$(basename "$1") co_n=${co_n#.} co_i=1
+         co_to=$(dirname "$1")/${co_n%.cinder-old}.kept co_n=$co_to
+         while there "$co_to"; do co_i=$((co_i + 1)); co_to=$co_n-$co_i; done
+         mv "$1" "$co_to" && kept_phoenix "$co_to"
+      fi
+   else rmdir "$1" 2>/dev/null; fi
    ! there "$1"
 }
 
@@ -1884,6 +1977,8 @@ install_phoenix() {
       else
          unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || remove_tree "$un"; return 1; }
          linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || remove_tree "$un"; }; fail_step; return 1; }
+         # (without the list, on a full disk, a later uninstall goes by the times of the files: untouched_phoenix)
+         [ -n "$dry_run" ] || { phoenix_list "$un" "$work/phx.new" && save_phoenix_list "$un" "$work/phx.new"; } || echo "could not write down what is in $un"
          printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
       fi
       if [ -n "$dry_run" ]; then
@@ -2987,16 +3082,18 @@ remove_owned_phoenix() {
    if [ "$os" = linux ]; then
       cinders_phoenix "$1" || { echo "$1 has no Cinder marker, or is a link; left alone"; return 0; }
       phoenix_deletable "$1" || return 1
-      # (the marker last: without it a second try would not touch the folder)
-      remove_tree "$(phoenix_stage "$1")" && act rm -f "$(phoenix_package "$1")" &&
-         act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1" || return 1
+      remove_tree "$(phoenix_stage "$1")" && act rm -f "$(phoenix_package "$1")" || return 1
+      if [ -n "$dry_run" ]; then act rm -rf "$1"; return 0; fi
+      vlog "+ delete what the download put into $1"
+      ro_rc=0; take_phoenix "$1" || ro_rc=$?
+      case $ro_rc in 0) ;; 2) kept_phoenix "$1"; return ;; *) return 1 ;; esac
       # (the app can be in a folder that the uninstall left only because of it)
       ro_dir=$(dirname "$1")
       while case $ro_dir in
          "$state_dir/venv" | "$state_dir/venv.cinder-removing" | "$state_dir/venv/"* | "$state_dir/venv.cinder-removing/"*) ;;
          "$state_dir/themes" | "$state_dir/userplugins" | "$state_dir/themes/"* | "$state_dir/userplugins/"*) [ -n "${purge:-}" ] ;;
          *) false ;;
-      esac && [ -z "$dry_run" ] && rmdir "$ro_dir" 2>/dev/null; do ro_dir=$(dirname "$ro_dir"); done
+      esac && rmdir "$ro_dir" 2>/dev/null; do ro_dir=$(dirname "$ro_dir"); done
       return 0
    else
       m=$(dirname "$1")/.cinder-phoenix

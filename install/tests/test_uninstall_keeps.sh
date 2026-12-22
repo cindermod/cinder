@@ -218,7 +218,7 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    uninstall "$script"; kept; [ "$(cat "$bak/child")" = mine ] && [ ! -e "$cmd" ]; ok $? "$case: it is not moved"; says "is not a file, so it is not what Cinder saved"
    # Discord's app and the brotli module's venv: only what this script made, never through a link
    case="names that are only like Cinder's"; home_with alike; mkdir -p "$h/opt/real" "$d/.brotli-venv"
-   echo mine >"$d/.brotli-venv/notes"; : >"$h/opt/real/.cinder-phoenix"; echo mine >"$h/opt/real/x"; ln -s real "$h/opt/link"; ln -s real "$h/opt/target.old"
+   echo mine >"$d/.brotli-venv/notes"; echo app >"$h/opt/real/x"; : >"$h/opt/real/.cinder-phoenix"; ln -s real "$h/opt/link"; ln -s real "$h/opt/target.old"
    sh -c '. "$1"; os=linux dry_run= verbose= log=$3/log work=$3 state_dir=$2/.local/share/cinder dir_arg=$2/opt/target phx_owned= prev_owned= owned_default=$dir_arg
       remove_owned_phoenix "$2/opt/link"; phoenix_leftovers; remove_brotli_venv' sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
    [ -L "$h/opt/link" ] && [ -L "$h/opt/target.old" ] && [ ! -e "$h/opt/target" ] && [ -f "$h/opt/real/x" ] && [ -f "$d/.brotli-venv/notes" ]; ok $? "$case: they stay"

@@ -5,7 +5,7 @@ temporary folder of the test's own. Run with `python -m pytest patcher/tests` or
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -366,11 +366,105 @@ def test_a_command_to_paste_runs_nothing_else():
             assert r.stdout == path and not os.path.exists(os.path.join(home, "RUN")), (printed, r)
 
 
+DISCORD = {"bin/discord-phoenix": "\x7fELF", "bin/a b.pak": "1", "lib/x/y.so": "2", "discord-packaging.json": "{}"}
+
+
+def downloaded(home, app, listed):
+    """Discord's app as install.sh leaves it: its files, with listed also the list of them, and last the marker. Returns
+    once a file that is made now has a later time than the marker."""
+    for name, text in DISCORD.items():
+        write(os.path.join(app, *name.split("/")), text)
+    if listed:
+        r = sh(home, 'phoenix_list "$1" "$work/list" && save_phoenix_list "$1" "$work/list"', app)
+        assert r.returncode == 0, r
+    marker, probe = write(os.path.join(app, ".cinder-phoenix"), "old\npinned\n"), os.path.join(home, "probe")
+    for _ in range(500):
+        write(probe)
+        if os.stat(probe).st_ctime_ns > os.stat(marker).st_mtime_ns:
+            return
+        time.sleep(0.01)
+    raise AssertionError("the clock stands still")
+
+
+def add_mine(home, app, what):
+    """Something of the user's in the app. What has to be left of the folder's tree when Cinder's files are gone."""
+    if what == "file":
+        write(os.path.join(app, "notes"))
+        return {"notes": "mine"}
+    if what == "beside":
+        write(os.path.join(app, "bin", "notes"))
+        return {"bin": None, "bin/notes": "mine"}
+    if what == "moved in":     # (the files in it keep their old times)
+        os.rename(os.path.join(home, "photos"), os.path.join(app, "lib", "photos"))
+        return {"lib": None, "lib/photos": None, "lib/photos/1.jpg": "mine"}
+    if what == "empty folder":
+        os.mkdir(os.path.join(app, "later"))
+        return {"later": None}
+    if what == "link":
+        os.symlink(os.path.join(home, "work"), os.path.join(app, "saves"))
+        return {"saves": None}
+    write(os.path.join(app, "bin", "a b.pak"), "changed")
+    return {"bin": None, "bin/a b.pak": "changed"}
+
+
+MINE = ("file", "beside", "moved in", "empty folder", "link", "changed")
+
+
+def test_the_users_files_in_the_downloaded_discord_stay_at_the_uninstall():
+    for listed in (False, True):
+        for what in ("nothing", *MINE):
+            with made_up_home() as home:
+                app = os.path.join(home, "opt", "phx")
+                write(os.path.join(home, "photos", "1.jpg"))
+                downloaded(home, app, listed)
+                whole = {**tree(app)}
+                mine = add_mine(home, app, what) if what != "nothing" else None
+                whole = {**whole, **(mine or {})}
+                r = sh(home, 'remove_owned_phoenix "$1"; rc=$?; kept_note; exit $rc', app)
+                if mine is None:
+                    assert r.returncode == 0 and not os.path.exists(app) and "kept ~" not in r.stderr, (listed, what, r)
+                    continue
+                if not listed:      # nobody knows what the download was: all of it stays
+                    mine = {k: v for k, v in whole.items() if not k.startswith(".cinder-phoenix")}
+                assert os.path.isdir(app) and tree(app) == mine and r.returncode == 0, (listed, what, tree(app), r)
+                assert f"kept ~/opt/phx: {'Cinder did not put this there' if listed else 'something in it was added'}" in r.stderr, (listed, what, r)
+                assert os.path.isdir(os.path.join(home, "work"))
+
+
+def test_a_download_with_a_wrong_clock_stays():
+    """No list, and a marker from the future: nothing in the folder can look newer than it."""
+    with made_up_home() as home:
+        app = os.path.join(home, "opt", "phx")
+        downloaded(home, app, listed=False)
+        write(os.path.join(app, "notes"))
+        later = time.time() + 86400
+        os.utime(os.path.join(app, ".cinder-phoenix"), (later, later))
+        r = sh(home, 'remove_owned_phoenix "$1"', app)
+        assert r.returncode == 0 and {k: v for k, v in tree(app).items() if v is not None} == {**DISCORD, "notes": "mine"}, r
+
+
+def test_removing_the_downloaded_discord_can_be_tried_again():
+    """The first try fails in the middle. The second one still knows what was Cinder's."""
+    for listed in (True, False):
+        for what in ("nothing", "beside") if listed else ("nothing",):
+            with made_up_home() as home:
+                app = os.path.join(home, "opt", "phx")
+                downloaded(home, app, listed)
+                mine = add_mine(home, app, what) if what != "nothing" else None
+                fails = """find() { case "$*" in *"-exec rm"*) command rm -f "$1/discord-packaging.json"; return 1 ;; esac; command find "$@"; }
+rm() { case "$*" in *y.so) return 1 ;; esac; command rm "$@"; }
+"""
+                r = sh(home, fails + 'remove_owned_phoenix "$1"', app)
+                assert r.returncode != 0 and os.path.isfile(os.path.join(app, ".cinder-phoenix")), (listed, what, r)
+                r = sh(home, 'remove_owned_phoenix "$1"', app)
+                assert r.returncode == 0 and (tree(app) == mine if mine else not os.path.exists(app)), (listed, what, r)
+
+
 def test_the_downloaded_discord_goes_only_when_nothing_is_mounted_in_it():
     with made_up_home() as home:
         app, venv = os.path.join(home, "opt", "phx"), os.path.join(home, "data", "venv.cinder-removing")
-        write(os.path.join(app, ".cinder-phoenix"), "1\nstable\n")
         write(os.path.join(app, "usb", "photo.jpg"))
+        write(os.path.join(app, ".cinder-phoenix"), "1\nstable\n")
         write(os.path.join(venv, "usb", "photo.jpg"))
         before = tree(home)
         mounted = 'mounted_in() { case $1 in */phx | */venv.cinder-removing) return 0 ;; *) return 1 ;; esac; }\n'
@@ -389,6 +483,30 @@ def test_the_downloaded_discord_goes_only_when_nothing_is_mounted_in_it():
 SWAP = '''phx_owned= prev_owned= pick_version=new pick_channel= dir_arg=$1 owned_default=$1
 unpack_phoenix() { mkdir -p "$2/bin" && printf '\\177ELF' >"$2/bin/discord-phoenix"; }
 install_phoenix pkg'''
+
+
+def test_an_update_keeps_the_users_files_in_the_downloaded_discord():
+    """Beside the new app, under a name that shows. Never in place of what an earlier update kept there."""
+    for listed in (False, True):
+        for what in ("nothing", *MINE):
+            with made_up_home() as home:
+                app = os.path.join(home, "opt", "phx")
+                write(os.path.join(home, "photos", "1.jpg"))
+                write(os.path.join(home, "opt", "phx.kept", "earlier"))
+                downloaded(home, app, listed)
+                before = tree(app)
+                mine = add_mine(home, app, what) if what != "nothing" else None
+                if mine and not listed:
+                    mine = {k: v for k, v in {**before, **mine}.items() if not k.startswith(".cinder-phoenix")}
+                r = sh(home, SWAP + "; rc=$?; kept_note; exit $rc", app)
+                assert r.returncode == 0 and tree(app)[".cinder-phoenix"] == "new\npinned\n", (listed, what, r)
+                assert "notes" not in tree(app) and tree(os.path.join(home, "opt", "phx.kept")) == {"earlier": "mine"}, (listed, what)
+                assert sorted(os.listdir(os.path.join(home, "opt"))) == ["phx", "phx.kept"] + ["phx.kept-2"] * bool(mine), (listed, what, r)
+                assert not mine or tree(os.path.join(home, "opt", "phx.kept-2")) == mine and "kept ~/opt/phx.kept-2: " in r.stderr, (listed, what, r)
+                # the new app has its list
+                write(os.path.join(app, "bin", "notes"))
+                r = sh(home, 'remove_owned_phoenix "$1"', app)
+                assert r.returncode == 0 and tree(app) == {"bin": None, "bin/notes": "mine"}, (listed, what, r)
 
 
 def test_install_sh_leaves_an_old_folder_of_the_users_alone():
