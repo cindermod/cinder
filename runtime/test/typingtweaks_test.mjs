@@ -1,12 +1,14 @@
 // Node test: TypingTweaks' "A, B, and N others are typing..." text, through the real cinder.js and
-// stores: as Vencord, blocked and ignored users are left out. Run: node runtime/test/typingtweaks_test.mjs
+// stores: as Vencord, blocked and ignored users are left out and each name has its avatar. Run: node runtime/test/typingtweaks_test.mjs
 // (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
+let images = false;
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    imageMarker: (src, w, h, r, inText) => images && inText ? `[${src.match(/avatars\/(\w+)/)?.[1]}]` : "",
 });
 const { default: Plugin } = await bundle("plugins/typingTweaks");
 C.sync();
@@ -18,7 +20,7 @@ const gateway = (type, d) => {
 };
 
 // Me ("1") in g1/c1 with six others: 7 blocked, 8 ignored.
-const users = ["2", "3", "4", "5", "6", "7", "8"].map(id => ({ id, username: "u" + id }));
+const users = ["2", "3", "4", "5", "6", "7", "8"].map(id => ({ id, username: "u" + id, avatar: "a" + id }));
 gateway("READY", {
     user: { id: "1", username: "me" }, users,
     guilds: [{ id: "g1", owner_id: "9", roles: [{ id: "g1", permissions: "3072" }, { id: "r1", color: 0xabcdef, position: 1 }], channels: [{ id: "c1", type: 0 }] }],
@@ -34,6 +36,11 @@ typing("7"); typing("8");
 check("blocked and ignored don't count", Plugin.typingSeveralText(), "");
 typing("5");
 check("four (not counting blocked/ignored)", Plugin.typingSeveralText(), "u2, u3, and 2 others are typing...");
+images = true;
+check("four, where pictures can be drawn: each name has its avatar", C.typingSeveral(), "[2]u2, [3]u3, and 2 others are typing...");
+check("a single name", C.typingDecorate("u4"), "[4]u4");
+Plugin.settings.store.showAvatars = false;
+check("avatars off", [C.typingSeveral(), C.typingDecorate("u4")], ["u2, u3, and 2 others are typing...", ""]);
 
 const avatar = "\u2007" + "\u{E0100}\u200c".repeat(13) + "\u2003";
 check("role colour with avatar", Plugin.userColor("typing", { name: avatar + "u2" }), "#abcdef");

@@ -201,7 +201,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ThemeAttributes | 🚫 |  | Adds data attributes to various elements for theming purposes | CSS only |
 | Translate | ✅ | ⭐ | Translate messages with Google Translate, DeepL or Kagi. | Accessory, modal, Auto Translate; no Shift+click |
 | TypingIndicator | ⚠️ | ⭐ | Adds an indicator if someone is typing on a channel. | Dots on voice rows; text rows mostly miss typing; not on macOS |
-| TypingTweaks | ⚠️ | ⭐ | Show avatars and role colours in the typing indicator | Role colours, avatars, several-typers text; only colours on macOS |
+| TypingTweaks | ⚠️ | ⭐ | Show avatars and role colours in the typing indicator | Role colours, avatars, several-typers text (its names have avatars, not checked live yet, but no role colours); only colours on macOS |
 | Unindent | ✅ | ⭐ | Trims leading indentation from codeblocks | Ported |
 | UnlockedAvatarZoom | ❌ |  | Allows you to zoom in further in the image crop tool when changing your avatar | Triage: avatar crop tool UI |
 | UnsuppressEmbeds | ✅ | ⭐ | Allows you to unsuppress embeds in messages | Ported |
