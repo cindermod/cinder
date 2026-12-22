@@ -195,6 +195,110 @@ const OMW = { TextReplace: { stringRules: [{ id: "1", name: "", find: "omw", rep
         check(`the name, and an unknown user as they were${loaded ? "" : ", also before Discord's own function has loaded"}`, chat.text(), "@ann and <@!21> ");
     }
 }
+{   // ---- several that come back: in the order they were written, whichever is decided first ----
+    const begin = async () => {
+        const { box, p } = await start({ reads: "sending" }), chat = box.open(p, "1"), waiting = new Map();
+        let last = 1000;
+        // The runtime decides in the order they were sent. The client doesn't count on it: some it holds by itself.
+        p.host.from = (from => (s, id, name, args) => {
+            if (id !== "message.send" || name !== "message") return from(s, id, name, args);
+            const { body } = JSON.parse(args)[0], pending = ++last;
+            waiting.set(body.content, cancel => globalThis.__link.send(s, id, "answer", JSON.stringify([pending, cancel ? { cancel } : {}])));
+            return JSON.stringify({ pending });
+        })(p.host.from);
+        await p.settle();
+        const actions = p.discord.r("actions/MessageActionCreators.tsx").default;
+        return {
+            box, p, chat, actions,
+            write(text, reply) { box.uploads.set("1", [{ filename: `${text}.png` }]); if (reply) box.replies.set("1", { channel: { id: "1" }, message: { id: reply } }); chat.type(text); chat.send(); },
+            async decide(text, cancel = true) { waiting.get(text)(cancel); waiting.delete(text); await round(p); },
+            whole: () => [chat.text(), box.drafts.get("1"), box.uploads.get("1")?.map(f => f.filename)],
+        };
+    };
+    const orders = a => a.length < 2 ? [a] : a.flatMap((x, i) => orders(a.filter((_, j) => j !== i)).map(rest => [x, ...rest]));
+    for (const texts of [["one", "two"], ["one", "two", "three"], ["same\nline", "same", "same\nline too"]]) for (const order of orders(texts)) for (const typed of ["", "typed since"]) {
+        const b = await begin();
+        for (const t of texts) { b.write(t); await round(b.p); }
+        if (typed) { b.chat.type(typed); b.box.uploads.set("1", [{ filename: "new.png" }]); }
+        for (const t of order) await b.decide(t);
+        const all = [...texts, ...(typed ? [typed] : [])].join("\n");
+        check(`${JSON.stringify(order)}${typed && ", with new text"}`, [b.whole(), b.box.sent.length, b.p.failed], [[all, all, [...texts.map(t => `${t}.png`), ...(typed ? ["new.png"] : [])]], 0, []]);
+    }
+    // Written on while they come back.
+    let b = await begin();
+    for (const t of ["one", "two", "three"]) { b.write(t, `9${t}`); await round(b.p); }
+    await b.decide("two");
+    b.chat.type(`${b.chat.text()} and more\nnew`);
+    await b.decide("three");
+    await b.decide("one");
+    check("what was added to one stays with it", b.chat.text(), "one\ntwo and more\nthree\nnew");
+    check("the reply of the first", b.box.replies.get("1").message.id, "9one");
+    b = await begin();
+    for (const t of ["one", "two"]) { b.write(t, `9${t}`); await round(b.p); }
+    await b.decide("one"); await b.decide("two");
+    check("also when the first comes back first", b.box.replies.get("1").message.id, "9one");
+    // The box writes a mention its own way.
+    b = await begin();
+    for (const t of ["<@5> one", "<@5> two"]) { b.write(t); await round(b.p); }
+    const { current } = b.box.refs.chatInputRef, { setText } = current;
+    current.setText = t => setText(t.replace(/<@5>/g, "@ann"));
+    await b.decide("<@5> one"); await b.decide("<@5> two");
+    check("texts that the box writes differently", b.chat.text(), "@ann one\n@ann two");
+    // Sent again from the box, that text is no longer one that came back.
+    b = await begin();
+    for (const t of ["one", "two"]) { b.write(t); await round(b.p); }
+    await b.decide("one");
+    b.chat.send(); await round(b.p);
+    await b.decide("one", false);
+    b.chat.type("one");
+    await b.decide("two");
+    check("the same text, but typed since", b.chat.text(), "two\none");
+    // Still in the box: not twice.
+    b = await begin();
+    b.actions.sendMessage("1", { content: "one" }, undefined, { location: "explicit_retry", attachmentsToUpload: [{ filename: "a.png" }] });
+    await round(b.p);
+    b.chat.type("one");
+    await b.decide("");
+    check("a text that is in the box already", b.chat.text(), "one");
+    // One of them goes out.
+    b = await begin();
+    for (const t of ["one", "two", "three"]) { b.write(t); await round(b.p); }
+    await b.decide("three"); await b.decide("two", false); await b.decide("one");
+    check("one of them is allowed", [b.whole(), b.box.sent.map(s => s[1].content)], [["one\nthree", "one\nthree", ["one.png", "three.png"]], ["two"]]);
+    // Held twice: written again after the one that still waits.
+    b = await begin();
+    b.write("one"); await round(b.p);
+    b.write("two"); await round(b.p);
+    await b.decide("one");
+    b.chat.send(); await round(b.p);
+    b.chat.type("new");
+    for (const order of [["one", "two"], ["two", "one"]]) {
+        for (const t of order) await b.decide(t);
+        check(`held twice, ${order[0]} is decided first`, b.whole(), ["two\none\nnew", "two\none\nnew", ["two.png", "one.png"]]);
+        // Both once more, in the same order as at the start: two, and then the one that was held before.
+        b.write("two"); await round(b.p);
+        b.write("one"); await round(b.p);
+        b.chat.type("new");
+    }
+    for (const t of ["one", "two"]) await b.decide(t);
+    // The user changes what came back: it is theirs, and what comes later goes before it.
+    b = await begin();
+    for (const t of ["one", "two"]) { b.write(t); await round(b.p); }
+    await b.decide("one");
+    b.chat.type("something else");
+    await b.decide("two");
+    check("changed by the user", b.chat.text(), "two\nsomething else");
+    // Sent once more by Discord after an error, while another waits; and in a chat that isn't open.
+    for (const order of [["again", "two"], ["two", "again"]]) {
+        b = await begin();
+        b.actions.sendMessage("1", { content: "again" }, undefined, { location: "explicit_retry", attachmentsToUpload: [{ filename: "again.png" }] });
+        await round(b.p);
+        b.write("two"); await round(b.p);
+        b.chat.go("2");
+        for (const t of order) await b.decide(t === "again" ? "" : t);
+        check(`one that Discord sent again, ${order[0]} first, seen from another chat`, [b.box.drafts.get("1"), b.box.uploads.get("1").map(f => f.filename), b.chat.text()], ["again\ntwo", ["again.png", "two.png"], ""]);
+    }
+}
 {   // ---- held for a protecting plugin: all of it is in the box again, and there is a way out ----
     const faults = {
         "the plugin fails": p => { p.C.plugins.find(x => x.name === "AnonymiseFileNames").httpRequest["POST /channels/:id/messages"] = () => { throw Error("broken"); }; },
@@ -230,7 +334,8 @@ const OMW = { TextReplace: { stringRules: [{ id: "1", name: "", find: "omw", rep
 }
 {   // ---- a protecting plugin is off after a crash: files wait for the user's word ----
     const file = () => ({ filename: "my name.png", resetState() { } });
-    for (const again of [true, false]) {
+    for (const choice of ["Try again", "Send anyway", "Switch it off"]) {
+        const again = choice === "Try again";
         const { box, d, p } = await start({ plugins: ["anonymiseFileNames", "textReplace"], crashed: ["AnonymiseFileNames"], settings: OMW });
         const chat = box.open(p, "1"), setUploads = () => p.discord.r("actions/UploadAttachmentActionCreators.tsx").default.setUploads({ channelId: "1", uploads: [file()], draftType: 0 });
         chat.type("omw"); chat.send();
@@ -241,20 +346,27 @@ const OMW = { TextReplace: { stringRules: [{ id: "1", name: "", find: "omw", rep
         await round(p);
         check("one with files stays in the box", [box.sent.length, chat.text(), box.uploads.get("1")?.map(f => f.filename)], [1, "look", ["my name.png"]]);
         const [alert] = d.alerts;
-        ok("the user is told why, and has both ways out", /^AnonymiseFileNames protects file names, but it is off since Discord closed/.test(alert.text) && alert.buttons.map(b => b.text).join() === "Try again,Switch it off,Not now", JSON.stringify(alert));
+        ok("the user is told why, and has all ways out", /^AnonymiseFileNames is on and protects file names, but it is off since Discord closed/.test(alert.text) && alert.buttons.map(b => b.text).join() === "Try again,Send anyway,Switch it off,Not now", JSON.stringify(alert));
         chat.send();
         await round(p);
         check("asked once while it is open", d.alerts.length, 1);
-        alert.buttons[2].onPress();
+        alert.buttons.find(b => b.text === "Not now").onPress();
+        await round(p);
         chat.send();
         await round(p);
         check("not now: it still waits", [box.sent.length, d.alerts.length, chat.text()], [1, 2, "look"]);
-        d.alerts[1].buttons[again ? 0 : 1].onPress();
+        chat.type("omw look");
+        await round(p);
+        d.alerts[1].buttons.find(b => b.text === "Not now").onPress();
         await round(p);
         chat.send();
         await round(p);
+        d.alerts[2].buttons.find(b => b.text === choice).onPress();
+        await round(p);
+        await round(p);
+        check(`${choice}: it goes out by itself, and the box is empty`, [box.sent[1]?.[1].content, chat.text(), box.uploads.get("1")?.length ?? 0], [choice === "Send anyway" ? "omw look" : "omw home look", "", 0]);
         const name = box.sent[1]?.[2].attachmentsToUpload[0].filename;
-        ok(again ? "tried again: it runs, and the file has another name" : "switched off: it goes out as it is", box.sent.length === 2 && (name === "my name.png") === !again && p.status("AnonymiseFileNames").started === again, name);
+        ok(`${choice}: ${again ? "it runs, and the file has another name" : "the file goes out as it is"}`, box.sent.length === 2 && (name === "my name.png") === !again && p.status("AnonymiseFileNames").started === again, name);
         check("nothing failed", p.failed, []);
     }
 }

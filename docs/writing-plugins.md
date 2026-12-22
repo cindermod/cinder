@@ -197,7 +197,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
-| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again; on phones, names of features limit it to what they draw, as `requestRedraw("text.channelRow")`), ... |
+| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again; on phones also the entries of an open menu, and names of features limit it to what they draw, as `requestRedraw("text.channelRow")`), ... |
 
 `RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
@@ -546,8 +546,9 @@ plugin that nothing can start there can't be switched on. Four fields help:
 
 - `requires: ["message.send"]`: what the plugin makes no sense without. Write it when the plugin has a `start()`:
   that counts as a way to start it, whatever is missing. The names are in `docs/host-contract.md`, "All features".
-- `protects: "file names"`: only for a plugin that keeps something private. It runs before the others, and where the
-  client can hold a message or request back, that isn't sent without it.
+- `protects: ["file names"]`: only for a plugin that keeps something private. It runs before the others, and what it
+  protects isn't sent without it where the client can hold it back. The words are fixed: `file names`, `message text`,
+  `typing`, `tracking` (`docs/mobile-plugins.md`). Another word, or one the plugin does nothing for, stops the build.
 - `readsMessages: true`: the plugin looks at what is in messages (text, files, embeds, stickers, reactions, the message
   box). Without it, a phone gives the plugin messages with only their id, channel, author and time, and the contents
   empty. The build stops when it sees that a plugin reads them and doesn't say so. Write `readsMessages: false` when

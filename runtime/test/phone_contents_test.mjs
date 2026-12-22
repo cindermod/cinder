@@ -170,7 +170,7 @@ const clean = it => [it.p.failed, it.p.log.filter(l => /^(error|warn)/.test(l) &
     check("changing whole messages without them can't work, also after a no", [await build('readsMessages: false, httpResponse: { "GET /channels/:id/messages"(b) { return b; } }'), await build('gateway: { MESSAGE_CREATE(d) { return d; } }')],
         ["GET /channels/:id/messages", "MESSAGE_CREATE"].map(x => `it changes whole messages (${x}): add readsMessages: true to its definePlugin({ ... })`));
     check("deleting one isn't reading it", await build('httpRequest: { "DELETE /channels/:id/messages/:id"() { } }'), false);
-    check("protecting something in messages says it already", await build('protects: "names", httpRequest: { "POST /channels/:id/messages"(b) { b.attachments; } }'), true);
-    check("protecting something else doesn't", await build('protects: "typing", httpBlock: { "POST /channels/:id/typing"() { return true; } }'), false);
+    check("protecting something in messages says it already", await build('protects: ["message text"], onBeforeMessageEdit() { }, httpRequest: { "POST /channels/:id/messages"(b) { b.attachments; } }'), true);
+    check("protecting something else doesn't", await build('protects: ["typing"], httpBlock: { "POST /channels/:id/typing"() { return true; } }'), false);
 }
 done();

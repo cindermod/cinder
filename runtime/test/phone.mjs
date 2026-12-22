@@ -29,12 +29,14 @@
 // built                 what an earlier runtime(plugins) made, for a test that starts many phones
 // patch: { cinder: text => text }   a module of the runtime, changed: to look inside
 // crashed: ["NoTrack"]   names of plugins that are on, but off after a crash
+// known: ["noTrack"]     plugin folders that the app has, so Discord's side knows them, but that the runtime never sees
 import vm from "node:vm";
 import { start } from "../host/phone.mjs";
 import { reactNative, runtime } from "../host/build.mjs";
 
-export async function startPhone({ plugins = [], settings = {}, system = {}, reads, built, patch = {}, discord, client, without, trial, bridge, crashed = [] } = {}) {
-    const { modules, info } = built ?? await runtime(plugins);
+export async function startPhone({ plugins = [], settings = {}, system = {}, reads, built, patch = {}, discord, client, without, trial, bridge, crashed = [], known = [] } = {}) {
+    const { modules, info: whole } = built ?? await runtime([...new Set([...plugins, ...known])]), app = whole.plugins;
+    const info = { ...whole, plugins: app.filter(p => plugins.includes(p.folder)) };
     system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
     const on = new Set(plugins.map(f => info.plugins.find(p => p.folder === f).name));
@@ -103,7 +105,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, rea
     };
 
     // Discord's engine: a world of its own, with a small copy of Metro, its module system.
-    const script = discord && new vm.Script(await reactNative(info.plugins), { filename: "cinder-react-native.js" });
+    const script = discord && new vm.Script(await reactNative(app), { filename: "cinder-react-native.js" });
     function startDiscord(files) {
         const timers = new Map();   // only those still to come
         let last = 0;
