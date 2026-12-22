@@ -58,12 +58,9 @@ fs::path data_dir() {
     }
     wchar_t* local = nullptr;
     fs::path dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        dir = fs::path(local) / L"Cinder";
-        if (safe_base(dir)) CreateDirectoryW(dir.c_str(), nullptr);
-    }
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) dir = normal_data_dir(fs::path(local) / L"Cinder");
     if (local) CoTaskMemFree(local);
-    return safe_base(dir) && safe_resolved(dir) ? dir : fs::path();
+    return dir;
 }
 
 bool read_file(const fs::path& path, std::string& out) {
