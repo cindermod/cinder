@@ -19,9 +19,9 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 
 | | Plugins |
 | --- | --- |
-| Works from the same file as on desktop | 69 |
+| Works from the same file as on desktop | 56 |
 | Works, with a part of its own for phones | 17 |
-| Waits for something | 13 |
+| Waits for something | 26 |
 | Left out on purpose | 5 |
 | Makes no sense on a phone, or can’t be there | 15 |
 
@@ -29,16 +29,29 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | --- | --- |
 | AddAttachments | `files.pick` |
 | BetterSessions | `signin` |
+| BlurNSFW | `gateway.rewrite` `gateway.inject` |
+| CustomCommands | `gateway.inject` |
 | CustomRPC | `gateway.send` |
+| Dearrow | `gateway.rewrite` `gateway.inject` |
+| FriendInvites | `gateway.inject` |
 | GameActivityToggle | `gateway.send` |
+| GifProviderSwitcher | `gateway.rewrite` |
+| HideMedia | `gateway.rewrite` `gateway.inject` |
 | IgnoreActivities | `gateway.send` |
-| MessageLogger | `hook.deletedLook` its own C++ (entries, guardOutgoing, toggleHighlight, clearHistory, historyIds, remember, ownDelete) |
+| iLoveSpam | `gateway.rewrite` |
+| MessageClickActions | `gateway.inject` |
+| MessageLogger | `gateway.rewrite` `hook.deletedLook` its own C++ (entries, guardOutgoing, toggleHighlight, clearHistory, historyIds, remember, ownDelete) |
+| NoBlockedMessages | `gateway.rewrite` |
 | NoMaskedUrlPaste | `hook.pasteLink` |
+| OnePingPerDM | `gateway.rewrite` |
 | OpenInApp | `links.hook` |
-| petpet | `files.pick` `image.decode` |
+| petpet | `files.pick` `image.decode` `gateway.inject` |
+| PreviewMessage | `gateway.inject` |
 | ReviewDB | `signin` |
 | SpotifyControls | `signin` |
-| SpotifyShareCommands | `signin` |
+| SpotifyShareCommands | `signin` `gateway.inject` |
+| ValidReply | `gateway.inject` |
+| ValidUser | `gateway.inject` |
 | VcNarrator | `speech` |
 
 ## Order of the work

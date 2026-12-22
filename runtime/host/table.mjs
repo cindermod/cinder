@@ -96,7 +96,10 @@ const usedBy = features.map(f => ({
 const names = folder => readdirSync(at(folder)).map(f => f.replace(/\.\w+$/, ""));
 const halves = new Set(names("features")), client = new Set(names("react-native")), ios = readdirSync(at("../platform/ios/Framework")).filter(f => f.endsWith(".swift")).map(f => read(`../platform/ios/Framework/${f}`)).join("");
 const swift = new Set([...names("../platform/ios/System"), ...[...ios.matchAll(/@objc\(CinderSystem_(\w+)\)\nfinal class/g)].map(m => m[1].replace(/_/g, "."))]);
-const off = [.../NSArray \*off = @\[(.*?)\];/.exec(read("../platform/ios/Loader/Loader.m"))?.[1].matchAll(/@"([^"]+)"/g) ?? []].map(m => m[1]);
+const left = /\[without addObjectsFromArray:@\[(.*?)\]\];/.exec(read("../platform/ios/Loader/Loader.m"));
+// Without this line nobody knows what is off, and the count would be too high.
+if (!left) { console.error("Loader.m: the list of what isn't ready ([without addObjectsFromArray:@[...]]) isn't there. Change table.mjs with it."); process.exit(1); }
+const off = [...left[1].matchAll(/@"([^"]+)"/g)].map(m => m[1]);
 function there(id) {
     if (id === "core" || swift.has(id)) return true;
     if (off.includes(id)) return false;
