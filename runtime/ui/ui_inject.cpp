@@ -686,6 +686,12 @@ void panel_context(void* host) {   // UI thread only
     if (!click_actions_overlay_context(host, kSites[site].context_height, kElementIdBase + site, &on_press)) {
         failed = true;
         vp_log("ui: the account panel's right-click layer failed, its right-click menu is off");
+        return;
+    }
+    static bool told = false;
+    if (!told) {
+        told = true;
+        vp_log("ui: right-click layer over the account panel's row is in (%.0f px)", kSites[site].context_height);
     }
 }
 

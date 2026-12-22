@@ -135,6 +135,9 @@ int main() {
     CHECK(g_overlay_div == g_out);
     CHECK(g_height == 64.f);
     CHECK(g_pushed.size() == 1);
+    frame();   // built again every frame, logged once
+    CHECK(g_pushed.size() == 1);
+    CHECK(g_logs.size() == 1 && g_logs[0] == "ui: right-click layer over the account panel's row is in (64 px)");
 
     CHECK(press(3));   // right: to JS as the id in cinder/ui.js, and stops there
     CHECK(g_clicks.size() == 1 && g_clicks[0].first == 0x7fff0001 && g_clicks[0].second == 2);
