@@ -394,6 +394,11 @@ def save_state(paths, st):
     return True
 
 
+def record_saved(paths, st):
+    """save_state, and "applying" reads back from the disk as it is in st: what a rollback goes by."""
+    return save_state(paths, st) and read_json(paths.state).get("applying") == st.get("applying")
+
+
 def update_state(paths, fn):
     """load, fn(state), save, all under update.json.lock (the launcher and the watcher both write)."""
     try:
@@ -939,7 +944,8 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         return None
     st["attempts"] = {"version": version, "count": n + 1}
     hold_off(st, version, now)   # if the copy dies at once: not again before this
-    save_state(paths, st)
+    if not save_state(paths, st):   # (a try that cannot be counted would be made every round)
+        return None
     exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
     args = ["--apply-update", version, "--wait-pid", str(my_pid)] + (["--restart"] if st.get("restart") else [])
     if discord_build:
@@ -1176,7 +1182,7 @@ def unpause(paths, s, st):
     if p and (p in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
         # A crash after the config write must still leave a usable rollback record.
         st["applying"]["paused"] = raw
-        if not save_state(paths, st):
+        if not record_saved(paths, st):
             raise OSError("could not save the previous pause for rollback")
         del cfg["paused"]
         write_json(paths.config, cfg)
@@ -1280,7 +1286,9 @@ def _apply(paths, version, run, procs, discord_build):
         return 1, True
     st.update(state="applying", applying={"version": version, "from": old, "at": now_iso(), "swapped": False})
     st.pop("confirm", None)   # an older install's: app.prev is about to be this one's way back
-    save_state(paths, st)
+    if not record_saved(paths, st):   # without the record nobody could put it back
+        _warn("could not record the install of Cinder %s: nothing was changed; trying again later", version)
+        return 1, False
     try:
         recover(paths)
         swap_in(paths, version, expected=s["payload"])
@@ -1292,11 +1300,12 @@ def _apply(paths, version, run, procs, discord_build):
         save_state(paths, st)
         return 1, False
     st["applying"]["swapped"] = True
-    save_state(paths, st)
     # --build-only does nothing for a build Cinder is paused for: unpause first when this release
     # lists it (put back on a rollback), so the patch really runs.
     was_paused = None
     try:
+        if not record_saved(paths, st):   # (rolled back below; cut short, the first record is enough for that)
+            raise OSError("could not record the swap")
         was_paused = unpause(paths, s, st)
         rc = run([app_exe, "--build-only"])
     except Exception as e:   # the patch's own process could not run, or ran too long
