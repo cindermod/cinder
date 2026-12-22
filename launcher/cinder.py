@@ -954,10 +954,15 @@ def watch(a):
                     if rc == 0:
                         log.info("watch: built %s", name)
                         failed.pop(name, None)
+                    elif rc != updater.EXIT_REPORTED and (running := buildinfo.running_from(dst)):
+                        # Discord was started while it was building, so the new build could not take the old one's place
+                        log.info("watch: %s was not built (exit %d), %s runs from the old one: waiting until it is closed", name, rc, running)
+                        waits = name
                     else:
                         log.error("watch: build of %s failed (exit %d)", name, rc)
                         failed[name] = key
                 elif not reason:
+                    waits = None
                     refresh_map(a, name)
             if buildinfo.FROZEN and update_round(a, cfg, current) == "exit":
                 log.info("watch: the update runs from its own copy; this watcher stops")

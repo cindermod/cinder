@@ -817,6 +817,18 @@ def test_watch_waits_for_discord_and_then_builds(tmp_path):
     assert len(calls) == 1 and "--build-only" in calls[0] and answers == []
 
 
+def test_watch_builds_again_when_discord_was_started_meanwhile(tmp_path):
+    """Discord starts after the look and before the swap: the child ends with 1, and that isn't remembered either. A failure of
+    the build itself is, also when Discord runs by then."""
+    reported = cinder.updater.EXIT_REPORTED
+    for n, (answers, exits, builds) in enumerate((([None, "Discord.exe", "Discord.exe", None], [1, 0], 2),
+                                                  ([None, None], [1], 1), ([None], [reported], 1))):
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        with mock.patch.object(cinder.buildinfo, "running_from", lambda d, unsure=False: answers.pop(0)):
+            assert len(_watch(folder, exits, 3)) == builds and answers == [], n
+
+
 def test_the_reason_of_a_failed_build_is_the_real_one():
     no_map = "no signed patch map applies to phoenix-2.0.7: scanning Discord locally (experimental)"
     held = "[swap] FAILED: the previous build X could not be moved aside, Discord.exe runs from it: close Discord first"
