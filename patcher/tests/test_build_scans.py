@@ -50,7 +50,7 @@ EXPECTED = {
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
-            "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
+            "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
             "settings_prev_off": 0x1d0, "ui_button_size": 0x330, "ui_button_slot": 0x2c0,
             "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
@@ -84,7 +84,7 @@ EXPECTED = {
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
-            "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
+            "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
             "settings_prev_off": 0x1c0, "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
             "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8, "render_image_shift": 0,
@@ -134,7 +134,7 @@ EXPECTED = {
         "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
                    "ui_site_account_panel"],
         "derived": {
-            "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
+            "idle_timer_ms": 0x20, "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
             "settings_prev_off": 0x1e0, "ui_style_box": 0x448, "theme_def_id": 0xc24, "ui_element_id": 0x3c8, "menu_user_by_kind": 1,
             "ui_redraw_msg": 0x404, "ui_redraw_token": 0x1b20, "render_image_shift": 8,

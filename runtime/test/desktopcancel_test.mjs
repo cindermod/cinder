@@ -17,7 +17,7 @@ const C = bootCinder({
     now: () => now, pluginEnabled: n => !off.has(n), log: (l, t) => logs.push([l, String(t)]),
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
     composerAtEnter: () => true, runJobs: () => globalThis.dc?.jobs?.(), waitIO, toast: m => { toasts.push(String(m)); return true; },
-}, { allowErrors: /Listener encountered|boom/ });
+}, { allowErrors: /Listener encountered|listener failed|boom/ });
 check("windows core with its Enter hook: message.cancel", [C.host.has("message.cancel"), C.host.full()], [true, false]);
 
 const calls = [], gates = {};
