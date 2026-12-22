@@ -1,4 +1,5 @@
 #import <XCTest/XCTest.h>
+#import "PhoenixMenus.h"
 #import "PhoenixSeen.h"
 #import "PluginMenu.h"
 
@@ -26,6 +27,38 @@ static NSData *json(id value) { return [NSJSONSerialization dataWithJSONObject:v
 static NSDictionary *message(NSString *id, NSString *text) {
     return @{@"id": id, @"channel_id": @"20", @"content": text, @"author": @{@"id": @"7", @"username": @"å", @"email": @"SECRET"}, @"interaction_token": @"SECRET"};
 }
+
+/// Phoenix's classes, reduced to what the hooks use.
+@interface FakeGestures : NSObject
+@property(nonatomic) int held;
+- (void)held:(UIGestureRecognizer *)recognizer;
+@end
+@implementation FakeGestures
+- (void)held:(UIGestureRecognizer *)recognizer { self.held++; }
+@end
+@interface FakeHold : UILongPressGestureRecognizer
+@property(nonatomic) UIGestureRecognizerState now;
+@property(nonatomic) CGPoint at;  // in the window
+@end
+@implementation FakeHold
+- (UIGestureRecognizerState)state { return self.now; }
+- (CGPoint)locationInView:(UIView *)view { return [self.view.window convertPoint:self.at toView:view]; }
+@end
+@interface FakeRow : UIView
+@end
+@implementation FakeRow
+@end
+@interface FakeScroll : UIScrollView
+@end
+@implementation FakeScroll
+@end
+@interface FakeSheet : UIView
+@property(nonatomic) int closed;
+@end
+@implementation FakeSheet
+- (NSArray *)accessibilityElements { return @[self.subviews.firstObject.subviews.firstObject]; }
+- (BOOL)accessibilityPerformEscape { self.closed++; return YES; }
+@end
 
 @interface MenuTests : XCTestCase
 @end
@@ -96,6 +129,99 @@ static UIControl *row(UIView *in, NSString *label) {
     if ([in isKindOfClass:UIControl.class] && [in.accessibilityLabel isEqual:label]) return (UIControl *)in;
     for (UIView *child in in.subviews) if (row(child, label)) return row(child, label);
     return nil;
+}
+
+static UIView *named(NSString *name, CGRect frame, UIView *in) {
+    UIView *view = [[UIView alloc] initWithFrame:frame];
+    view.accessibilityIdentifier = name;
+    [in addSubview:view];
+    return view;
+}
+
+- (void)testMenusBelongToTheirPress {
+    XCTAssertTrue(CinderHookMenus(FakeGestures.class, FakeRow.class, FakeScroll.class, FakeSheet.class));
+    XCTAssertFalse(CinderHookMenus(nil, FakeRow.class, FakeScroll.class, FakeSheet.class));
+    NSMutableArray<CinderOpenMenu *> *opened = [NSMutableArray new];
+    XCTAssertFalse(CinderWatchMenus(@"message", ^(CinderOpenMenu *menu) { [opened addObject:menu]; }), @"Phoenix isn't here");
+
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 402, 874)];
+    window.hidden = NO;
+    UIView *list = [[UIView alloc] initWithFrame:window.bounds];
+    [window addSubview:list];
+    NSArray *names = @[@[@"message.content:101", @"message.timestamp:101", @"message.author:7"], @[@"message.content:102"], @[@"message.attachment:5"],
+                       @[@"message.content:104", @"message.content:101"], @[@"navigation.channel:20"], @[@"message.content:unicode"]];
+    for (NSUInteger i = 0; i < names.count; i++) {
+        FakeRow *row = [[FakeRow alloc] initWithFrame:CGRectMake(0, 100 * i, 402, 100)];
+        [list addSubview:row];
+        UIView *inside = named(nil, row.bounds, row);
+        for (NSString *name in names[i]) named(name, CGRectMake(68, 10, 300, 20), inside);
+    }
+    FakeGestures *gestures = [FakeGestures new];
+    FakeHold *hold = [FakeHold new];
+    [list addGestureRecognizer:hold];
+    void (^press)(int) = ^(int row) {
+        hold.at = CGPointMake(100, 100 * row + 50);
+        for (NSNumber *state in @[@(UIGestureRecognizerStateBegan), @(UIGestureRecognizerStateEnded)]) {
+            hold.now = state.integerValue;
+            [gestures held:hold];
+        }
+    };
+    FakeSheet *(^show)(NSString *) = ^FakeSheet *(NSString *root) {
+        FakeSheet *sheet = [[FakeSheet alloc] initWithFrame:window.bounds];
+        FakeScroll *scroll = [[FakeScroll alloc] initWithFrame:CGRectMake(0, 350, 402, 524)];
+        scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        scroll.contentSize = CGSizeMake(402, 990);
+        named(root, CGRectMake(0, 28, 402, 962), scroll);
+        [sheet addSubview:scroll];
+        [window addSubview:sheet];
+        [scroll layoutIfNeeded];
+        return sheet;
+    };
+    show(@"message.actions.root");
+    XCTAssertEqual(opened.count, 0u, @"opened without a press");
+    press(0);
+    XCTAssertEqual(gestures.held, 2, @"Discord hears of every step");
+    // New messages: the rows move and other ones take their place.
+    for (UIView *row in list.subviews) row.frame = CGRectOffset(row.frame, 0, -100);
+    FakeSheet *sheet = show(@"message.actions.root");
+    XCTAssertEqual(opened.count, 1u);
+    XCTAssertEqualObjects(opened[0].press.id, @"101");
+    show(@"message.actions.root");
+    XCTAssertEqual(opened.count, 1u, @"one press, one menu");
+    for (UIView *row in list.subviews) row.frame = CGRectOffset(row.frame, 0, 100);
+    for (NSNumber *row in @[@2, @3, @5]) {
+        press(row.intValue);
+        show(@"message.actions.root");
+        XCTAssertEqual(opened.count, 1u, @"row %@ doesn't say which message it is", row);
+    }
+    press(4);
+    show(@"message.actions.root");
+    XCTAssertEqual(opened.count, 1u, @"a channel was pressed");
+    press(1);
+    show(@"Mute Channel");
+    show(@"message.actions.root");
+    XCTAssertEqual(opened.count, 1u, @"the press was used up");
+    press(1);
+    show(@"message.actions.root");
+    XCTAssertEqualObjects(opened.lastObject.press.id, @"102");
+
+    // The rows, below Discord's.
+    FakeScroll *scroll = (FakeScroll *)sheet.subviews[0];
+    UIView *rows = [UIView new];
+    [rows.heightAnchor constraintEqualToConstant:112].active = YES;
+    UIView *entry = named(@"cinder.menu.A.one", CGRectMake(0, 0, 370, 56), rows);
+    entry.isAccessibilityElement = YES;
+    [opened[0] add:rows];
+    XCTAssertTrue(CGRectEqualToRect(rows.frame, CGRectMake(16, 990, 370, 112)), @"%@", NSStringFromCGRect(rows.frame));
+    XCTAssertEqual(scroll.contentInset.bottom, 136);
+    XCTAssertEqualObjects(sheet.accessibilityElements.lastObject, entry, @"VoiceOver finds it");
+    scroll.subviews[0].frame = CGRectMake(0, 28, 402, 700);
+    [scroll setNeedsLayout];
+    [scroll layoutIfNeeded];
+    XCTAssertEqual(rows.frame.origin.y, 728, @"follows Discord's");
+    XCTAssertEqual(scroll.contentInset.bottom, 136, @"added once");
+    [opened[0] close];
+    XCTAssertEqual(sheet.closed, 1);
 }
 
 - (void)testEntries {

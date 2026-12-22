@@ -1,5 +1,5 @@
 #import "PhoenixClient.h"
-#import "Host.h"
+#import "Toast.h"
 #import <CinderRuntime/CinderRuntime-Swift.h>
 
 static NSString *const kMessages = @"message.send";
@@ -7,9 +7,11 @@ static const int64_t kPatience = 5;
 
 @interface CinderPhoenixClient ()
 @property(atomic) NSInteger session;
+@property(atomic) BOOL guarded;  // see message.send.js
 @property(nonatomic, strong) NSDictionary<NSString *, id<CinderFeature>> *features;  // set once, before it connects
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, void (^)(id)> *waiting;
 - (void)state:(NSString *)feature is:(NSString *)state;
+- (void)later:(NSNumber *)pending feature:(NSString *)feature done:(void (^)(id))done;
 @end
 
 /// What one feature gets (CinderFeatureHost).
@@ -37,20 +39,7 @@ static id value(NSString *text) {
     NSString *list = text(args);
     if (list) [CinderHost.shared tell:self.client.session feature:self.feature name:name args:list];
 }
-- (void)later:(NSNumber *)pending done:(void (^)(id))done {
-    NSMutableDictionary *waiting = self.client.waiting;
-    @synchronized (waiting) { waiting[pending] = done; }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        void (^late)(id);
-        @synchronized (waiting) {
-            late = waiting[pending];
-            if (late != done) return;  // answered, or the number is somebody else's by now
-            [waiting removeObjectForKey:pending];
-        }
-        [self post:@"gaveUp" args:@[pending]];
-        late(nil);
-    });
-}
+- (void)later:(NSNumber *)pending done:(void (^)(id))done { [self.client later:pending feature:self.feature done:done]; }
 - (void)report:(NSString *)word { if (CinderHost.shared.onReport) CinderHost.shared.onReport(word); }
 @end
 
@@ -94,6 +83,21 @@ static id value(NSString *text) {
     [CinderHost.shared prepare];
 }
 
+- (void)later:(NSNumber *)pending feature:(NSString *)feature done:(void (^)(id))done {
+    NSMutableDictionary *waiting = self.waiting;
+    @synchronized (waiting) { waiting[pending] = done; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        void (^late)(id);
+        @synchronized (waiting) {
+            late = waiting[pending];
+            if (late != done) return;  // answered, or the number is somebody else's by now
+            [waiting removeObjectForKey:pending];
+        }
+        [CinderHost.shared tell:self.session feature:feature name:@"gaveUp" args:text(@[pending])];
+        late(nil);
+    });
+}
+
 // On Cinder's thread.
 - (void)receive:(NSString *)feature name:(NSString *)name args:(NSArray *)args {
     if (![args isKindOfClass:NSArray.class]) return;
@@ -106,6 +110,7 @@ static id value(NSString *text) {
         if (done) done(args[1]);
         return;
     }
+    if ([feature isEqualToString:kMessages] && [name isEqualToString:@"guarded"]) self.guarded = [args.firstObject isEqual:@YES];
     id<CinderFeature> target;
     @synchronized (self) { target = self.features[feature]; }
     @try { [target receive:name args:args]; } @catch (NSException *) { if (CinderHost.shared.onReport) CinderHost.shared.onReport(@"receive-failed"); }
@@ -119,11 +124,32 @@ static id value(NSString *text) {
 
 - (void)messagesHooked:(BOOL)hooked { [self state:kMessages is:hooked ? @"yes" : @"missing"]; }
 
-- (NSString *)message:(NSString *)message channel:(NSString *)channel edited:(NSString *)edited {
-    if (!self.session) return nil;
-    BOOL cancelled = NO;
-    NSString *out = [CinderHost.shared messageIn:self.session text:message channel:channel edited:edited cancelled:&cancelled];
-    return cancelled ? CinderDontSend : out;
+- (void)message:(NSString *)message channel:(NSString *)channel edited:(NSString *)edited done:(void (^)(CinderOutcome, NSString *))done {
+    if (!self.session) return done(CinderOutcomeSame, nil);
+    NSDictionary *body = @{@"content": message, @"tts": @NO};
+    NSDictionary *what = edited ? @{@"kind": @"edit", @"channelId": channel, @"messageId": edited, @"body": body} : @{@"kind": @"send", @"channelId": channel, @"body": body};
+    void (^use)(id) = ^(id answer) {
+        NSDictionary *out = [answer isKindOfClass:NSDictionary.class] ? answer : nil;
+        if (!out && self.guarded) {
+            if (CinderHost.shared.onReport) CinderHost.shared.onReport(@"held");
+            dispatch_async(dispatch_get_main_queue(), ^{ CinderShowToast(@"Not sent: Cinder didn't answer in time. Try again.", 2); });
+            return done(CinderOutcomeStopped, nil);
+        }
+        if ([out[@"cancel"] isEqual:@YES]) return done(CinderOutcomeStopped, nil);
+        NSString *text = [out[@"body"] isKindOfClass:NSDictionary.class] ? out[@"body"][@"content"] : nil;
+        if ([text isKindOfClass:NSString.class]) done(CinderOutcomeChanged, text);
+        else done(CinderOutcomeSame, nil);
+    };
+    // One after the other, so messages keep their order. Cinder's own thread can be busy.
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("dev.inimi.cinder.messages", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
+    dispatch_async(queue, ^{
+        id answer = value([CinderHost.shared ask:self.session feature:kMessages name:@"message" args:text(@[what])]);
+        NSNumber *pending = [answer isKindOfClass:NSDictionary.class] ? answer[@"pending"] : nil;
+        if ([pending isKindOfClass:NSNumber.class]) [self later:pending feature:kMessages done:use];
+        else use(answer);
+    });
 }
 
 @end

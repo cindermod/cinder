@@ -7,7 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// the user sends (POST .../channels/<id>/messages, or .../messages/announcement, which Phoenix's outbox
 /// uses for the same message), edits (PATCH .../messages/<id>) or starts a forum post with (POST
 /// .../channels/<id>/threads; its title stays) is touched. A message that is only a GIF, invite or gift
-/// link stays as it is. `cancelled` is set when a plugin doesn't want it sent.
+/// link stays as it is. `cancelled` is set when it must not be sent. Waits for the plugins.
 FOUNDATION_EXPORT NSData *_Nullable CinderRewriteMessage(NSURLRequest *request, NSData *_Nullable body, CinderTransform transform, BOOL *_Nullable cancelled);
 
 /// A message whose text was changed before it became a request.
@@ -35,10 +35,16 @@ FOUNDATION_EXPORT BOOL CinderIsWaiting(NSString *text);
 /// it once.
 FOUNDATION_EXPORT BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, dispatch_block_t seen);
 
+/// Calls `history` with Discord's answer when that code asks for the messages of a chat, and `signOut`
+/// when it signs out. Discord gets its answer as always. NO if there is nothing to hook. Call it once.
+FOUNDATION_EXPORT BOOL CinderHookHistory(BOOL (^ours)(const void *caller), void (^history)(NSData *messages), dispatch_block_t signOut);
+
 /// Replaces an instance method of `cls`, also one it inherits, leaving other classes alone. `make`
 /// gets the original and returns the block to run instead: (id self, arguments...).
 FOUNDATION_EXPORT BOOL CinderReplaceMethod(Class cls, SEL selector, id (^make)(IMP original));
 
 /// Whether this address is in Discord's PhoenixFatClient framework.
 FOUNDATION_EXPORT BOOL CinderIsPhoenix(const void *_Nullable code);
+/// Where it is loaded. NULL while Discord runs its React Native client.
+FOUNDATION_EXPORT const void *_Nullable CinderPhoenixImage(void);
 NS_ASSUME_NONNULL_END

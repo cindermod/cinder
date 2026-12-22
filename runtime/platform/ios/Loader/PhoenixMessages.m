@@ -4,9 +4,8 @@
 #import "PhoenixMessages.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <dlfcn.h>
+#import <mach-o/dyld.h>
 #import <objc/runtime.h>
-
-NSString *const CinderDontSend = @"cinder:dont-send";
 
 static BOOL isAPI(NSURL *url) {
     NSString *host = url.host.lowercaseString;
@@ -14,7 +13,7 @@ static BOOL isAPI(NSURL *url) {
         && [url.path hasPrefix:@"/api/"];
 }
 
-static const NSTimeInterval kSoon = 15, kAgain = 60;
+static const NSTimeInterval kSoon = 15, kAgain = 60, kPatience = 6;
 
 @interface CinderChange ()
 @property(nonatomic) NSData *typed, *changed, *request;
@@ -176,12 +175,21 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
         text = edited ? without(change, text) : nil;
         if (!text) return nil;
     }
-    NSString *changed = transform(text, [path substringWithRange:[match rangeAtIndex:1]], edited);
-    if (changed == CinderDontSend) {
+    __block CinderOutcome outcome = CinderOutcomeSame;
+    __block NSString *changed;
+    dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+    transform(text, [path substringWithRange:[match rangeAtIndex:1]], edited, ^(CinderOutcome what, NSString *with) {
+        outcome = what;
+        changed = with;
+        dispatch_semaphore_signal(answered);
+    });
+    // `done` always comes; the limit is for a fault of ours.
+    if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC))) return nil;
+    if (outcome == CinderOutcomeStopped) {
         if (cancelled) *cancelled = YES;
         return nil;
     }
-    changed = changed ?: text;
+    if (outcome == CinderOutcomeSame || !changed) changed = text;
     if ([changed isEqualToString:sent]) return nil;
     message[@"content"] = changed;
     return [NSJSONSerialization dataWithJSONObject:whole options:NSJSONWritingWithoutEscapingSlashes error:nil];
@@ -207,6 +215,49 @@ static NSURLRequest *withBody(NSURLRequest *request, NSData *body) {
     NSMutableURLRequest *changed = withLength(request, body);
     changed.HTTPBody = body;
     return changed;
+}
+
+// The classes of URLSession that have their own version of a method: it is a class cluster.
+static NSArray<Class> *sessionsWith(SEL selector) {
+    NSURLSession *made = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+    NSMutableOrderedSet<Class> *classes = [NSMutableOrderedSet new];
+    for (NSURLSession *session in @[made, NSURLSession.sharedSession])
+        for (Class cls = object_getClass(session); cls && cls != NSObject.class; cls = class_getSuperclass(cls)) {
+            unsigned count = 0;
+            Method *methods = class_copyMethodList(cls, &count);
+            for (unsigned i = 0; i < count; i++) if (method_getName(methods[i]) == selector) [classes addObject:cls];
+            free(methods);
+        }
+    [made invalidateAndCancel];
+    return classes.array;
+}
+
+BOOL CinderHookHistory(BOOL (^ours)(const void *), void (^history)(NSData *), dispatch_block_t signOut) {
+    NSRegularExpression *route = [NSRegularExpression regularExpressionWithPattern:@"^/api/(?:v[0-9]+/)?channels/[0-9]+/messages$" options:0 error:nil];
+    SEL selector = @selector(dataTaskWithRequest:completionHandler:);
+    NSArray<Class> *classes = sessionsWith(selector);
+    for (Class cls in classes)
+        CinderReplaceMethod(cls, selector, ^id(IMP original) {
+            return ^id(id session, NSURLRequest *request, void (^done)(NSData *, NSURLResponse *, NSError *)) {
+                const void *caller = __builtin_return_address(0);
+                void (^then)(NSData *, NSURLResponse *, NSError *) = done;
+                @try {
+                    NSString *path = request.URL.path;
+                    BOOL asks = [request.HTTPMethod isEqualToString:@"GET"] && [route numberOfMatchesInString:path ?: @"" options:0 range:NSMakeRange(0, path.length)];
+                    BOOL leaves = [path hasSuffix:@"/auth/logout"];
+                    if ((asks || leaves) && isAPI(request.URL) && ours(caller)) {
+                        if (leaves) signOut();
+                        else if (done) then = ^(NSData *data, NSURLResponse *response, NSError *error) {
+                            BOOL good = [response isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse *)response).statusCode == 200;
+                            done(data, response, error);  // first, and never held up by us
+                            if (good && data.length) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ history(data); });
+                        };
+                    }
+                } @catch (NSException *) { then = done; }
+                return ((id (*)(id, SEL, id, id))original)(session, selector, request, then);
+            };
+        });
+    return classes.count > 0;
 }
 
 BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, dispatch_block_t seen) {
@@ -254,28 +305,25 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
             return stopped(cancelled, ((id (*)(id, SEL, id, id, id))original)(session, selector, body ? withLength(request, body) : request, body ?: data, done));
         };
     };
-    // URLSession is a class cluster. Hook each class that has its own version of a method.
-    NSURLSession *made = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
-    NSMutableOrderedSet<Class> *classes = [NSMutableOrderedSet new];
-    for (NSURLSession *session in @[made, NSURLSession.sharedSession])
-        for (Class cls = object_getClass(session); cls && cls != NSObject.class; cls = class_getSuperclass(cls)) [classes addObject:cls];
-    [made invalidateAndCancel];
+    for (Class cls in sessionsWith(@selector(dataTaskWithRequest:))) CinderReplaceMethod(cls, @selector(dataTaskWithRequest:), send);
+    for (Class cls in sessionsWith(@selector(uploadTaskWithRequest:fromData:completionHandler:))) CinderReplaceMethod(cls, @selector(uploadTaskWithRequest:fromData:completionHandler:), uploadThen);
     BOOL hooked = NO;
-    for (Class cls in classes) {
-        unsigned count = 0;
-        Method *methods = class_copyMethodList(cls, &count);
-        for (unsigned i = 0; i < count; i++) {
-            SEL selector = method_getName(methods[i]);
-            if (selector == @selector(dataTaskWithRequest:)) CinderReplaceMethod(cls, selector, send);
-            else if (selector == @selector(dataTaskWithRequest:completionHandler:)) hooked |= CinderReplaceMethod(cls, selector, sendThen);
-            else if (selector == @selector(uploadTaskWithRequest:fromData:completionHandler:)) CinderReplaceMethod(cls, selector, uploadThen);
-        }
-        free(methods);
-    }
+    for (Class cls in sessionsWith(@selector(dataTaskWithRequest:completionHandler:))) hooked |= CinderReplaceMethod(cls, @selector(dataTaskWithRequest:completionHandler:), sendThen);
     return hooked;
 }
 
 BOOL CinderIsPhoenix(const void *code) {
-    Dl_info info;
-    return code && dladdr(code, &info) && info.dli_fname && strstr(info.dli_fname, "/PhoenixFatClient.framework/");
+    Dl_info info, own;
+    if (!code || !dladdr(code, &info) || !info.dli_fname) return NO;
+    // One of our hooks can sit around another; the outer one has looked at the real caller or passes on all.
+    if (dladdr((const void *)CinderIsPhoenix, &own) && info.dli_fbase == own.dli_fbase) return CinderPhoenixImage() != NULL;
+    return strstr(info.dli_fname, "/PhoenixFatClient.framework/") != NULL;
+}
+
+const void *CinderPhoenixImage(void) {
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && strstr(name, "/PhoenixFatClient.framework/")) return _dyld_get_image_header(i);
+    }
+    return NULL;
 }

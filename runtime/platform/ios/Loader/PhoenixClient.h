@@ -1,5 +1,6 @@
 #pragma once
 #import <Foundation/Foundation.h>
+#import "Host.h"
 
 NS_ASSUME_NONNULL_BEGIN
 /// Discord's Phoenix client, as the runtime sees it: one client with every feature that has a class
@@ -15,9 +16,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// message.send is hooked, or this build has no place for it.
 - (void)messagesHooked:(BOOL)hooked;
 
-/// The text to send instead, nil to send the original, or CinderDontSend. `edited`: the message's id,
-/// when the user edits it.
-- (nullable NSString *)message:(NSString *)text channel:(NSString *)channel edited:(nullable NSString *)edited;
+/// A CinderTransform (Host.h). When a plugin that is on protects something in messages and there is no
+/// answer in time, the message is stopped and the user gets a short note.
+- (void)message:(NSString *)text channel:(NSString *)channel edited:(nullable NSString *)edited
+           done:(void (^)(CinderOutcome outcome, NSString *_Nullable text))done;
 
 /// The features that were found, with their states: "toast=yes". For diagnostics. Main thread.
 @property(nonatomic, copy, nullable) void (^onState)(NSString *featureAndState);

@@ -132,6 +132,8 @@ targets:
       - Loader/GatewayStream.c
       - Loader/PhoenixSeen.m
       - Loader/PluginMenu.m
+      - Loader/PhoenixMenus.m
+      - Loader/Toast.m
       - Phoenix
       - path: vendor/zstd/lib/common
         excludes: ["**/*.S", "**/*.h"]

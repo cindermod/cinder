@@ -4,7 +4,6 @@
 // about crashes (Recovery.h).
 #import "Phoenix.h"
 #import <UIKit/UIKit.h>
-#import <mach-o/dyld.h>
 #import "PhoenixClient.h"
 #import "PhoenixDraft.h"
 #import "PhoenixMessages.h"
@@ -12,14 +11,6 @@
 #import "Recovery.h"
 
 static const int64_t kStartSeconds = 10, kRowSeconds = 5;
-
-static const void *phoenixImage(void) {
-    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
-        const char *name = _dyld_get_image_name(i);
-        if (name && strstr(name, "/PhoenixFatClient.framework/")) return _dyld_get_image_header(i);
-    }
-    return NULL;
-}
 
 static void after(int64_t seconds, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), block);
@@ -29,16 +20,15 @@ static void hookMessages(CinderRecovery *notes, CinderTransform transform, Cinde
     BOOL (^ours)(const void *) = ^BOOL(const void *caller) { return CinderIsPhoenix(caller); };
     // The first message starts the plugin engine, so that one is watched for a crash.
     static dispatch_once_t first, reported;
-    CinderTransform watched = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
-        __block NSString *out;
-        __block BOOL done = NO;
-        dispatch_once(&first, ^{
-            done = YES;
-            if (![notes arm]) return;
-            out = transform(text, channel, edited);
+    CinderTransform watched = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
+        __block BOOL isFirst = NO;
+        dispatch_once(&first, ^{ isFirst = YES; });
+        if (!isFirst) return transform(text, channel, edited, done);
+        if (![notes arm]) return done(CinderOutcomeSame, nil);
+        transform(text, channel, edited, ^(CinderOutcome outcome, NSString *changed) {
             [notes worked];
+            done(outcome, changed);
         });
-        return done ? out : transform(text, channel, edited);
     };
     BOOL hooked = CinderHookRequests(ours, watched, ^{
         dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
@@ -81,8 +71,7 @@ static void hookSettings(CinderRecovery *notes, dispatch_block_t open, CinderPho
 
 void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings, CinderPhoenixStatus status, dispatch_block_t draft) {
     static BOOL called;
-    const void *image = phoenixImage();
-    if (called || !image) return;
+    if (called || !CinderPhoenixImage()) return;
     called = YES;
     CinderRecovery *messages = [CinderRecovery notesFor:@"phoenix-messages"], *settings = [CinderRecovery notesFor:@"phoenix-settings"];
     // Both notes are written before either hook goes in, and stay until the app has run for a while,

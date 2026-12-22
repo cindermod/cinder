@@ -6,9 +6,18 @@
 
 static NSString *const kSend = @"https://discord.com/api/v9/channels/123/messages";
 static NSString *const kEdit = @"https://discord.com/api/v9/channels/123/messages/456";
-static CinderTransform const upper = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
+/// Plugins that answer at once: the text to send, nil to leave it, or kStop.
+static NSString *const kStop = @"stop!";
+static CinderTransform at_once(NSString *(^plugins)(NSString *text, NSString *channel, NSString *edited)) {
+    return ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
+        NSString *out = plugins(text, channel, edited);
+        done(out == kStop ? CinderOutcomeStopped : out ? CinderOutcomeChanged : CinderOutcomeSame, out);
+    };
+}
+static NSString *(^const loud)(NSString *, NSString *, NSString *) = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
     return [NSString stringWithFormat:@"%@ in %@", text.uppercaseString, channel];
 };
+#define upper at_once(loud)
 
 static NSMutableURLRequest *request(NSString *method, NSString *url) {
     NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
@@ -24,6 +33,7 @@ static id parsed(NSData *data) { return data ? [NSJSONSerialization JSONObjectWi
 @end
 static NSData *g_body;
 static NSString *g_length;
+static NSData *g_answer;
 @implementation Wire
 + (BOOL)canInitWithRequest:(NSURLRequest *)request { return YES; }
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
@@ -37,6 +47,7 @@ static NSString *g_length;
     g_length = [self.request valueForHTTPHeaderField:@"Content-Length"];
     NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:nil];
     [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    if (g_answer) [self.client URLProtocol:self didLoadData:g_answer];
     [self.client URLProtocolDidFinishLoading:self];
 }
 - (void)stopLoading {}
@@ -125,8 +136,8 @@ static NSString *g_length;
     for (id body in @[@[@"content"], @{}, @{@"content": @""}, @{@"content": NSNull.null}, @{@"content": @7}, @{@"flags": @4}])
         XCTAssertNil(CinderRewriteMessage(send, json(body), upper, NULL), @"%@", body);
     NSData *body = json(@{@"content": @"hi"});
-    XCTAssertNil(CinderRewriteMessage(send, body, ^NSString *(NSString *text, NSString *channel, NSString *edited) { return nil; }, NULL));
-    XCTAssertNil(CinderRewriteMessage(send, body, ^NSString *(NSString *text, NSString *channel, NSString *edited) { return text; }, NULL));
+    XCTAssertNil(CinderRewriteMessage(send, body, at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return nil; }), NULL));
+    XCTAssertNil(CinderRewriteMessage(send, body, at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return text; }), NULL));
     [send setValue:@"zstd" forHTTPHeaderField:@"Content-Encoding"];
     XCTAssertNil(CinderRewriteMessage(send, body, upper, NULL));
 }
@@ -144,7 +155,7 @@ static NSString *g_length;
 
 - (void)testChangesAMessageOnce {
     NSMutableURLRequest *send = request(@"POST", kSend);
-    CinderTransform more = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; };
+    CinderTransform more = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; });
     NSString *(^sent)(NSDictionary *) = ^NSString *(NSDictionary *message) { return parsed(CinderRewriteMessage(send, json(message), more, NULL))[@"content"]; };
     CinderChange *change = CinderMarkChanged(@"once", @"once!", nil);
     XCTAssertEqualObjects(sent(@{@"content": @"other"}), @"other!");
@@ -159,7 +170,7 @@ static NSString *g_length;
 
 - (void)testRecognisesAChangedMessageInAnotherForm {
     NSMutableURLRequest *send = request(@"POST", kSend);
-    CinderTransform more = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; };
+    CinderTransform more = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; });
     NSString *(^nonce)(NSTimeInterval) = ^(NSTimeInterval ago) {
         return @(((unsigned long long)((NSDate.date.timeIntervalSince1970 - ago) * 1000) - 1420070400000ull) << 22).stringValue;
     };
@@ -192,7 +203,7 @@ static NSString *g_length;
 
 - (void)testPluginsHearWhichMessageIsEdited {
     __block NSString *heard = @"nothing";
-    CinderTransform listen = ^NSString *(NSString *text, NSString *channel, NSString *edited) { heard = edited; return nil; };
+    CinderTransform listen = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { heard = edited; return nil; });
     CinderRewriteMessage(request(@"PATCH", kEdit), json(@{@"content": @"hi"}), listen, NULL);
     XCTAssertEqualObjects(heard, @"456");
     CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": @"hi"}), listen, NULL);
@@ -201,9 +212,9 @@ static NSString *g_length;
 
 - (void)testAnEditThatTheBoxTookForANewMessage {
     // Changes new messages only, as Text Replace does.
-    CinderTransform onlyNew = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
+    CinderTransform onlyNew = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) {
         return edited ? nil : [text stringByReplacingOccurrencesOfString:@"/hi" withString:@"hello"];
-    };
+    });
     NSString *(^edit)(NSString *) = ^NSString *(NSString *text) {
         return parsed(CinderRewriteMessage(request(@"PATCH", kEdit), json(@{@"content": text}), onlyNew, NULL))[@"content"];
     };
@@ -225,10 +236,10 @@ static NSString *g_length;
 
 - (void)testACancelledMessageIsNeverSent {
     BOOL cancelled = NO;
-    CinderTransform refuse = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text isEqual:@"no"] ? CinderDontSend : nil; };
+    CinderTransform refuse = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text isEqual:@"no"] ? kStop : nil; });
     XCTAssertNil(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": @"yes"}), refuse, &cancelled));
     XCTAssertFalse(cancelled);
-    XCTAssertNil(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": CinderDontSend.mutableCopy}), refuse, &cancelled), @"a text like it is a text");
+    XCTAssertNil(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": kStop.mutableCopy}), refuse, &cancelled), @"a text like it is a text");
     XCTAssertFalse(cancelled);
     for (NSArray *route in @[@[@"POST", kSend], @[@"PATCH", kEdit]]) {
         cancelled = NO;
@@ -241,9 +252,13 @@ static NSString *g_length;
     static BOOL mine = YES;
     static int seen;
     static const void *caller;
-    XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, ^NSString *(NSString *text, NSString *channel, NSString *edited) {
-        return [text isEqual:@"stop"] ? CinderDontSend : upper(text, channel, edited);
-    }, ^{ seen++; }));
+    static NSMutableArray *history;
+    history = [NSMutableArray new];
+    static int left;
+    XCTAssertTrue(CinderHookHistory(^BOOL(const void *address) { return mine; }, ^(NSData *data) { @synchronized (history) { [history addObject:data]; } }, ^{ left++; }));
+    XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) {
+        return [text isEqual:@"stop"] ? kStop : loud(text, channel, edited);
+    }), ^{ seen++; }));
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.protocolClasses = @[Wire.class];
     Waiter *waiter = [Waiter new];
@@ -289,6 +304,29 @@ static NSString *g_length;
         XCTAssertEqual(task.error.code, NSURLErrorCancelled, @"way %d", way);
         XCTAssertNil(g_body, @"way %d", way);
     }
+    // What Discord loads of a chat comes to us as well, after Discord has it.
+    void (^ask)(NSString *, NSString *) = ^(NSString *method, NSString *url) {
+        XCTestExpectation *done = [self expectationWithDescription:@"answered"];
+        [[session dataTaskWithRequest:request(method, url) completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            XCTAssertEqualObjects(data, g_answer);
+            [done fulfill];
+        }] resume];
+        [self waitForExpectations:@[done] timeout:10];
+    };
+    g_answer = json(@[@{@"id": @"1"}]);
+    ask(@"GET", [kSend stringByAppendingString:@"?limit=50"]);
+    ask(@"GET", @"https://discord.com/api/v9/channels/123/messages/456/reactions/x");
+    ask(@"GET", @"https://discord.com/api/v9/users/@me");
+    mine = NO;
+    ask(@"GET", kSend);
+    mine = YES;
+    XCTAssertEqual(left, 0);
+    ask(@"POST", @"https://discord.com/api/v9/auth/logout");
+    XCTAssertEqual(left, 1);
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:2];
+    while (end.timeIntervalSinceNow > 0 && !history.count) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    @synchronized (history) { XCTAssertEqualObjects(history, @[g_answer]); }
+    g_answer = nil;
     [session invalidateAndCancel];
 }
 

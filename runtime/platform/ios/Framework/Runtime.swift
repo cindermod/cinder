@@ -137,11 +137,6 @@ extension CinderHost {
         return ((out["body"] as? [String: Any])?["content"] as? String).map { ($0, false) }
     }
 
-    /// The text for Discord's Phoenix client, or nil to send the original, unless it is `cancelled`.
-    @objc(messageIn:text:channel:edited:cancelled:)
-    public func phoenixMessage(_ session: Int, _ text: String, _ channel: String, _ edited: String? = nil, _ cancelled: UnsafeMutablePointer<ObjCBool>? = nil) -> String? {
-        let out = message(session, text: text, channel: channel, edited: edited)
-        cancelled?.pointee = ObjCBool(out?.cancelled == true)
-        return out?.text
-    }
+    /// For tests: what a client without the rest of a message sends instead, or nil for the original.
+    func phoenixMessage(_ session: Int, _ text: String, _ channel: String) -> String? { message(session, text: text, channel: channel)?.text }
 }

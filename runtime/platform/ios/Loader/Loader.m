@@ -16,6 +16,8 @@
 #import "Loader.h"
 #import "Phoenix.h"
 #import "PhoenixClient.h"
+#import "PhoenixMessages.h"
+#import "PhoenixSeen.h"
 
 static NSString *const kStarting = @"Cinder.iOS.starting";
 static NSString *const kHost = @"Cinder.iOS.host";
@@ -49,8 +51,18 @@ static CinderLoader *loader;
                                               name:UIApplicationDidBecomeActiveNotification object:nil];
     os_log(loader.log, "loaded");
 
-    // Phoenix connects long before the plugins are up, and what came before can't be read later.
-    if ([CinderHost.shared needs:@"gateway.events"]) CinderReadGateway(NULL);
+    // Phoenix connects and loads its chat long before the plugins are up, and what came before can't be
+    // read later.
+    BOOL menus = [CinderHost.shared needs:@"menu.message"];
+    if (menus || [CinderHost.shared needs:@"gateway.events"]) {
+        CinderGatewayReader *reader = CinderReadGateway(NULL);
+        if (menus) {
+            CinderSeen *seen = CinderSeen.shared;
+            seen.needed = ^BOOL { return [CinderHost.shared needs:@"menu.message"]; };
+            reader.onMessage = ^(NSString *type, NSString *frame) { [seen event:type frame:frame]; };
+            CinderHookHistory(^BOOL(const void *caller) { return CinderIsPhoenix(caller); }, ^(NSData *messages) { [seen add:messages]; }, ^{ [seen clear]; });
+        }
+    }
     loader.host = [NSMutableDictionary new];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Cinder.iOS.hooking"];  // an earlier version's crash flag
     BOOL on = CinderHost.shared.changesMessages;
@@ -61,7 +73,9 @@ static CinderLoader *loader;
         [[loader topController] presentViewController:[[SFSafariViewController alloc] initWithURL:url] animated:YES completion:nil];
     };
     CinderPhoenixClient.shared.onState = ^(NSString *part) { [loader phoenix:part skipsLeft:0]; };
-    if (on) loader.transform = ^(NSString *text, NSString *channel, NSString *edited) { return [CinderPhoenixClient.shared message:text channel:channel edited:edited]; };
+    if (on) loader.transform = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
+        [CinderPhoenixClient.shared message:text channel:channel edited:edited done:done];
+    };
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]
                                                                  clock:^{ return NSProcessInfo.processInfo.systemUptime; }];
     if (![watch begin]) {

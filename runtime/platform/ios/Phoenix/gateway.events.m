@@ -22,12 +22,14 @@ static NSString *reason(NSString *state) {
 @interface CinderPhoenix_gateway_events : NSObject <CinderFeature>
 @end
 @implementation CinderPhoenix_gateway_events {
+    id<CinderFeatureHost> _host;
     CinderGatewayReader *_reader;
 }
 
 - (instancetype)initWithHost:(id<CinderFeatureHost>)host {
     if (!(self = [super init])) return nil;
-    BOOL needed = [CinderHost.shared needs:kFeature], skipped = NO;
+    // The menus need messages, and then the reader is there anyway.
+    BOOL needed = [CinderHost.shared needs:kFeature] || [CinderHost.shared needs:@"menu.message"], skipped = NO;
     _reader = needed ? CinderReadGateway(&skipped) : nil;
     void (^tell)(NSString *) = ^(NSString *state) {
         [host report:[@"gateway-" stringByAppendingString:state]];
@@ -40,6 +42,7 @@ static NSString *reason(NSString *state) {
         tell(!needed ? @"not-needed" : skipped ? @"skipped" : @"missing");
         return self;
     }
+    _host = host;
     _reader.onSize = ^(NSString *word) { [host report:[@"gateway-" stringByAppendingString:word]]; };
     [_reader start:^(NSString *type, NSString *frame) { [host post:@"event" args:@[type, frame]]; } state:tell];
     return self;
@@ -47,6 +50,9 @@ static NSString *reason(NSString *state) {
 
 - (id)receive:(NSString *)name args:(NSArray *)args {
     if ([name isEqualToString:@"wanted"] && [args.firstObject isKindOfClass:NSArray.class]) [_reader want:args[0]];
+    // A server whose channels, names and roles Discord has in its own cache. Phoenix's can't be read, so
+    // there is never a whole one, and the runtime takes it as not known.
+    if ([name isEqualToString:@"complete"] && args.count) [_host post:@"server" args:@[args[0], NSNull.null]];
     return nil;
 }
 
