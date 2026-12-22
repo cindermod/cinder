@@ -18,6 +18,18 @@ public final class CinderClient: NSObject {
         set { runtime.messages = newValue }
     }
 
+    /// While `messages` is skipped: how many starts after this one leave them alone too.
+    @objc public var skipsLeft: Int {
+        get { runtime.skipsLeft }
+        set { runtime.skipsLeft = newValue }
+    }
+
+    /// True when Cinder's row in Discord's settings is left out after a crash.
+    @objc public var rowLeftOut: Bool {
+        get { runtime.rowLeftOut }
+        set { runtime.rowLeftOut = newValue }
+    }
+
     @objc public override convenience init() {
         self.init(runtime: CinderRuntime())
     }

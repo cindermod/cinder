@@ -10,15 +10,14 @@ import Foundation
     case active
     /// The user's switch was off when the app started, so there is no hook.
     case leftOut
-    /// The last start did not finish, so this one goes without the hook.
+    /// The app died with the hook, so this start goes without it.
     case skipped
-    /// Discord runs a client that Cinder has no hook in.
-    case otherClient
     /// This version of Discord doesn't have what the hook needs.
     case unsupported
 
-    /// What the settings say when messages stay as they are. `on` is the user's switch.
-    func notice(on: Bool) -> (title: String, detail: String)? {
+    /// What the settings say when messages stay as they are. `on` is the user's switch, `skipsLeft`
+    /// how many starts after this one go without the hook too.
+    func notice(on: Bool, skipsLeft: Int = 0) -> (title: String, detail: String)? {
         switch self {
         case .drafts: return nil
         case _ where !on:
@@ -29,9 +28,7 @@ import Foundation
         case .leftOut:
             return ("Close and reopen Discord", "Cinder was switched off when Discord started, so it can’t change your messages until the next start.")
         case .skipped:
-            return ("Left out this time", "Discord didn’t finish starting last time, so Cinder is leaving your messages alone. It tries again at a later start.")
-        case .otherClient:
-            return ("Your messages stay as you write them", "Cinder can’t change messages in the Discord interface that is running now. Your choices are saved.")
+            return ("Left out this time", "Discord closed unexpectedly while Cinder was starting or changing a message, so Cinder is leaving your messages alone. It tries again \(skipsLeft == 0 ? "the next time you open Discord" : skipsLeft == 1 ? "after one more start" : "after \(skipsLeft) more starts").")
         case .unsupported:
             return ("Your messages stay as you write them", "Cinder doesn’t work with messages in this version of Discord. Your choices are saved.")
         }

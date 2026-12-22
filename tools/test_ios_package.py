@@ -218,3 +218,12 @@ def test_refuses_the_bundle_id(pack, bundle_id, message):
     with pytest.raises(pkg.PackageError, match=message):
         pack(bundle_id=bundle_id)
     assert not pack.out.exists()
+
+
+@pytest.mark.parametrize("left_out, missing", [(b"", []), (b"settings.row.account", ["the settings entry"]), (None, list(pkg.PHOENIX_NEEDS))])
+def test_tells_which_phoenix_parts_have_no_place(pack, capsys, left_out, missing):
+    names = [] if left_out is None else [name for part in pkg.PHOENIX_NEEDS.values() for name in part if name != left_out]
+    pack(lambda app: framework(app, "PhoenixFatClient.framework", macho(filetype=6) + b"".join(names)))
+    said = capsys.readouterr().err
+    assert [part for part in pkg.PHOENIX_NEEDS if part in said] == missing
+    assert said.count("WARNING") == len(missing)

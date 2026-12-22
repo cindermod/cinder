@@ -1,12 +1,23 @@
 #import "Recovery.h"
 
-static NSString *const kBuild = @"build", *const kArmed = @"armed", *const kCrashes = @"crashes", *const kSkip = @"skip";
+static NSString *const kBuild = @"build", *const kArmed = @"armed", *const kSettled = @"settled";
+static NSString *const kCrashes = @"crashes", *const kSkip = @"skip";
 
 @implementation CinderRecovery {
     NSURL *_file;
     NSString *_build;
-    BOOL _armed;
+    BOOL _armed, _settled;
     NSInteger _crashes, _skip;
+}
+
++ (instancetype)notesFor:(NSString *)part {
+    // The installed app and Cinder, so a new package starts without old crashes.
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
+    NSString *binary = [NSBundle bundleForClass:self].executablePath;
+    NSDate *built = [NSFileManager.defaultManager attributesOfItemAtPath:binary error:nil].fileModificationDate;
+    NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    return [[self alloc] initWithFile:[folder URLByAppendingPathComponent:[NSString stringWithFormat:@"Cinder/%@.plist", part]]
+                                build:[NSString stringWithFormat:@"%@ %.0f", version, built.timeIntervalSince1970]];
 }
 
 - (instancetype)initWithFile:(NSURL *)file build:(NSString *)build {
@@ -17,15 +28,34 @@ static NSString *const kBuild = @"build", *const kArmed = @"armed", *const kCras
     return self;
 }
 
+- (NSInteger)skipsLeft {
+    @synchronized (self) { return _skip; }
+}
+
 - (BOOL)save {
-    NSDictionary *state = @{kBuild: _build, kArmed: @(_armed), kCrashes: @(_crashes), kSkip: @(_skip)};
+    NSDictionary *state = @{kBuild: _build, kArmed: @(_armed), kSettled: @(_settled), kCrashes: @(_crashes), kSkip: @(_skip)};
     [NSFileManager.defaultManager createDirectoryAtURL:_file.URLByDeletingLastPathComponent
                            withIntermediateDirectories:YES attributes:nil error:nil];
     return [state writeToURL:_file error:nil];
 }
 
 - (BOOL)begin {
-    @synchronized (self) { return [self start]; }
+    @synchronized (self) {
+        NSDictionary *last = [NSDictionary dictionaryWithContentsOfURL:_file error:nil];
+        if ([last[kBuild] isEqual:_build]) {
+            _crashes = MAX(0, [last[kCrashes] integerValue]);
+            _skip = MAX(0, [last[kSkip] integerValue]);
+            if ([last[kArmed] boolValue]) {
+                _crashes++;
+                _skip = 1 << MIN(_crashes - 1, 3);
+            } else if ([last[kSettled] boolValue]) {
+                _crashes = MAX(0, _crashes - 1);
+            }
+        }
+        BOOL left = _skip > 0;
+        if (left) _skip--;
+        return [self save] && !left;
+    }
 }
 
 - (BOOL)arm {
@@ -39,6 +69,7 @@ static NSString *const kBuild = @"build", *const kArmed = @"armed", *const kCras
     @synchronized (self) {
         if (!_armed) return;
         _armed = NO;
+        _settled = YES;
         [self save];
     }
 }
@@ -47,27 +78,10 @@ static NSString *const kBuild = @"build", *const kArmed = @"armed", *const kCras
     @synchronized (self) {
         if (!_armed && !_crashes) return;
         _armed = NO;
+        _settled = YES;
         _crashes = 0;
         [self save];
     }
-}
-
-- (BOOL)start {
-    NSDictionary *state = [NSDictionary dictionaryWithContentsOfURL:_file error:nil];
-    if ([state[kBuild] isEqual:_build]) {
-        _crashes = MAX(0, [state[kCrashes] integerValue]);
-        _skip = MAX(0, [state[kSkip] integerValue]);
-        if ([state[kArmed] boolValue]) {
-            _crashes++;
-            _skip = 1 << MIN(_crashes - 1, 3);
-        }
-    }
-    if (_skip > 0) {
-        _skip--;
-        [self save];
-        return NO;
-    }
-    return [self arm];
 }
 
 @end

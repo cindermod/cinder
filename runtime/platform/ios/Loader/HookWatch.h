@@ -12,6 +12,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithRecovery:(CinderRecovery *)notes clock:(NSTimeInterval (^)(void))clock;
 - (instancetype)init NS_UNAVAILABLE;
 
+/// How many launches after this one go without the hook.
+@property(nonatomic, readonly) NSInteger skipsLeft;
+
 /// Once per launch. NO: go without the hook this time.
 - (BOOL)begin;
 /// A new engine is about to get the hook; Discord also makes one when it reloads itself. The note is

@@ -4,7 +4,7 @@ public struct CinderSettings: View {
     @ObservedObject private var runtime: CinderRuntime
     public init(runtime: CinderRuntime) { self.runtime = runtime }
 
-    private var notice: (title: String, detail: String)? { runtime.messages.notice(on: runtime.changesMessages) }
+    private var notice: (title: String, detail: String)? { runtime.messages.notice(on: runtime.changesMessages, skipsLeft: runtime.skipsLeft) }
     private var inDiscord: Bool { runtime.messages != .drafts }
 
     public var body: some View {
@@ -42,6 +42,10 @@ public struct CinderSettings: View {
                 if let error = runtime.error { Text(error).foregroundStyle(.red) }
             } footer: {
                 if !inDiscord { Text("Plugins run locally on the drafts you choose to preview.") }
+                if runtime.rowLeftOut {
+                    Text("Discord closed unexpectedly, so the Cinder row is left out of Discord’s settings for now. Touch and hold with three fingers to open this screen.")
+                        .accessibilityIdentifier("rowLeftOut")
+                }
             }
         }
         .navigationTitle("Cinder Settings")

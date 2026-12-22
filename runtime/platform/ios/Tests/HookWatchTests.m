@@ -104,14 +104,25 @@
     XCTAssertTrue([[self launch] begin], @"counts as the first one again");
 }
 
-- (void)testUnconfirmedRemembersCrashes {
+- (void)testCrashesNowAndThenCostOneStartEach {
+    for (int crash = 0; crash < 5; crash++) {
+        CinderHookWatch *app = [self launch];
+        XCTAssertTrue([app begin] && [app engineStarts], @"crash %d", crash);
+        app = [self launch];
+        XCTAssertFalse([app begin]);
+        XCTAssertEqual(app.skipsLeft, 0);
+        app = [self launch];
+        XCTAssertTrue([app begin] && [app engineStarts]);
+        [app engineRuns];
+        [app settle:NO];  // it started, but no chat was opened
+    }
+}
+
+- (void)testAStartWithoutAnEngineForgetsNothing {
     CinderHookWatch *app = [self launch];
     XCTAssertTrue([app begin] && [app engineStarts]);  // crash 1
     XCTAssertFalse([[self launch] begin]);
-    app = [self launch];
-    XCTAssertTrue([app begin] && [app engineStarts]);
-    [app engineRuns];
-    [app settle:NO];  // it started, but no chat was opened
+    XCTAssertTrue([[self launch] begin]);  // Phoenix runs
     app = [self launch];
     XCTAssertTrue([app begin] && [app engineStarts]);  // crash 2
     XCTAssertFalse([[self launch] begin]);

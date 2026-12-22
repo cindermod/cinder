@@ -3,7 +3,8 @@
 // The host never calls us: dyld runs +load because the packaged app's main binary lists this
 // framework. All UI waits for an active window. Nothing here reads the account or the network, and
 // nothing changes which client Discord chooses to show. Host.mm adds Cinder to Discord's React Native
-// client; messages the user sends pass through the plugins there and are not kept or logged.
+// client and Phoenix.m to its Phoenix client; messages the user sends pass through the plugins there
+// and are not kept or logged.
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <mach-o/dyld.h>
@@ -11,12 +12,15 @@
 #import "HookWatch.h"
 #import "Host.h"
 #import "Loader.h"
+#import "Phoenix.h"
+#import "PhoenixMessages.h"
 
 static NSString *const kStarting = @"Cinder.iOS.starting";
 static NSString *const kHost = @"Cinder.iOS.host";
 static NSString *const kMessages = @"Cinder.iOS.messages";  // counts and fixed words, never text or ids
 static NSString *const kHint = @"Touch and hold with three fingers anywhere to open Cinder settings.";
 static NSString *const kHintSettings = @"You find Cinder at the top of Discord's settings. Touching and holding with three fingers opens it too.";
+static NSString *const kHintPhoenix = @"You find Cinder at the end of Discord's settings, under Log Out. Touching and holding with three fingers opens it too.";
 
 static CinderLoader *loader;
 
@@ -27,19 +31,11 @@ static CinderLoader *loader;
 @property(nonatomic, strong) NSMutableDictionary *host;  // what runs where, main thread only
 @property(nonatomic, strong) NSMutableDictionary *counts;  // main thread only
 @property(nonatomic) CinderMessagesState messages;  // main thread only
+@property(nonatomic) NSInteger skipsLeft;    // launches after this one that leave messages alone
 @property(nonatomic) BOOL composer;
+@property(nonatomic, strong) CinderMessages *plugins;
+@property(nonatomic, copy) CinderTransform transform;  // nil when the user has switched it off
 @end
-
-// The notes about crashes belong to one installed app and Cinder, so a new package starts without old ones.
-static CinderHookWatch *watchReactNative(void) {
-    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
-    NSString *binary = [NSBundle bundleForClass:CinderLoader.class].executablePath;
-    NSDate *built = [NSFileManager.defaultManager attributesOfItemAtPath:binary error:nil].fileModificationDate;
-    NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    CinderRecovery *notes = [[CinderRecovery alloc] initWithFile:[folder URLByAppendingPathComponent:@"Cinder/react-native.plist"]
-                                                           build:[NSString stringWithFormat:@"%@ %.0f", version, built.timeIntervalSince1970]];
-    return [[CinderHookWatch alloc] initWithRecovery:notes clock:^{ return NSProcessInfo.processInfo.systemUptime; }];
-}
 
 @implementation CinderLoader
 
@@ -54,10 +50,20 @@ static CinderHookWatch *watchReactNative(void) {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Cinder.iOS.hooking"];  // an earlier version's crash flag
     BOOL on = CinderMessages.isOn;
     loader.messages = on ? CinderMessagesStateLooking : CinderMessagesStateLeftOut;
-    CinderHookWatch *watch = watchReactNative();
+    CinderMessages *messages = [CinderMessages new];
+    CinderTransform transform = ^(NSString *text, NSString *channel) {
+        return [messages transform:text channel:channel outcome:^(NSString *outcome) {
+            [loader count:outcome plugins:messages.plugins];
+        }];
+    };
+    loader.plugins = messages;
+    if (on) loader.transform = transform;
+    CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]
+                                                                 clock:^{ return NSProcessInfo.processInfo.systemUptime; }];
     if (![watch begin]) {
         loader.host[@"reactNative"] = @[@"skipped"];
         if (on) loader.messages = CinderMessagesStateSkipped;
+        loader.skipsLeft = watch.skipsLeft;
         os_log_error(loader.log, "a start did not finish, leaving React Native alone this time");
         return;
     }
@@ -65,22 +71,17 @@ static CinderHookWatch *watchReactNative(void) {
     for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationWillTerminateNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { [watch leaving]; }];
 
-    CinderMessages *messages = [CinderMessages new];
-    CinderTransform transform = ^(NSString *text, NSString *channel) {
-        return [messages transform:text channel:channel outcome:^(NSString *outcome) {
-            [loader count:outcome plugins:messages.plugins];
-        }];
+    CinderTransform once = ^(NSString *text, NSString *channel) {
+        NSString *changed = transform(text, channel);
+        if (changed) CinderMarkChanged(text, changed, nil);
+        return changed;
     };
-    BOOL hooked = CinderHookReactNative(on ? transform : nil, ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
+    BOOL hooked = CinderHookReactNative(on ? once : nil, ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
         if ([part isEqualToString:@"running"]) {
             [watch engineRuns];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [watch settle:loader.composer]; });
         }
-        if ([part isEqualToString:@"messages"])
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                NSString *outcome = [messages prepare];
-                [loader count:[@"start-" stringByAppendingString:outcome] plugins:messages.plugins];
-            });
+        if ([part isEqualToString:@"messages"]) [loader startPlugins];
         dispatch_async(dispatch_get_main_queue(), ^{
             [loader reactNative:part];
             if ([part isEqualToString:@"composer"]) [watch settle:YES];
@@ -95,6 +96,14 @@ static CinderHookWatch *watchReactNative(void) {
 + (void)messagesHooked {
     loader.messages = CinderMessagesStateActive;
     if (loader.client) [loader describeHost];
+}
+
+// Ahead of the first message, so that one doesn't wait for it.
+- (void)startPlugins {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *outcome = [self.plugins prepare];
+        [self count:[@"start-" stringByAppendingString:outcome] plugins:self.plugins.plugins];
+    });
 }
 
 - (void)count:(NSString *)what plugins:(NSArray *)plugins {
@@ -122,12 +131,28 @@ static CinderHookWatch *watchReactNative(void) {
     } else if (self.client) [self describeHost];
 }
 
+- (void)phoenix:(NSString *)part skipsLeft:(NSInteger)skipsLeft {
+    os_log(self.log, "phoenix: %{public}@", part);
+    self.host[@"phoenixParts"] = [self.host[@"phoenixParts"] ?: @[] arrayByAddingObject:part];
+    [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
+    // What the loader said at launch was about React Native.
+    NSNumber *state = @{@"messages": @(CinderMessagesStateActive), @"messages-ready": @(CinderMessagesStateLooking),
+                        @"messages-skipped": @(CinderMessagesStateSkipped), @"messages-missing": @(CinderMessagesStateUnsupported)}[part];
+    if ([part isEqualToString:@"messages-ready"]) [self startPlugins];
+    if (state) {
+        self.messages = state.integerValue;
+        self.skipsLeft = skipsLeft;
+    }
+    if (self.client) [self describeHost];
+}
+
 - (void)describeHost {
-    NSArray *parts = self.host[@"reactNative"];
-    // No JavaScript engine, and the other client is loaded: the hook has nothing to do with it.
-    BOOL waiting = self.messages != CinderMessagesStateActive && self.messages != CinderMessagesStateLeftOut;
-    self.client.messages = waiting && ![parts containsObject:@"started"] && [self phoenixLoaded] ? CinderMessagesStateOtherClient : self.messages;
-    self.client.settingsHint = [parts containsObject:@"setting"] && [parts containsObject:@"section"] ? kHintSettings : kHint;
+    NSArray *parts = self.host[@"reactNative"], *phoenix = self.host[@"phoenixParts"];
+    self.client.skipsLeft = self.skipsLeft;
+    self.client.messages = self.messages;
+    self.client.rowLeftOut = [phoenix ?: parts containsObject:phoenix ? @"settings-skipped" : @"skipped"];
+    self.client.settingsHint = [parts containsObject:@"setting"] && [parts containsObject:@"section"] ? kHintSettings
+        : [phoenix containsObject:@"settings-ready"] ? kHintPhoenix : kHint;
 }
 
 - (UIWindow *)hostWindow {
@@ -169,6 +194,8 @@ static CinderHookWatch *watchReactNative(void) {
                    NSStringFromClass(window.class), NSStringFromClass(window.rootViewController.class),
                    [self phoenixLoaded]);
         }
+        CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part, NSInteger skipsLeft) { [self phoenix:part skipsLeft:skipsLeft]; },
+                          ^{ [self count:@"draft" plugins:nil]; });
         [self showWelcome];
     });
 }

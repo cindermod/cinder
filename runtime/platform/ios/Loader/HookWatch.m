@@ -17,11 +17,10 @@ const NSTimeInterval CinderHangSeconds = 8;
     return self;
 }
 
-- (BOOL)begin {
-    if (![_notes begin]) return NO;
-    [_notes settle];  // nothing risky yet: Discord may start its other client, or no engine at all
-    return YES;
-}
+// Nothing is risky yet: Discord may start its other client, or no engine at all.
+- (BOOL)begin { return [_notes begin]; }
+
+- (NSInteger)skipsLeft { return _notes.skipsLeft; }
 
 - (BOOL)engineStarts {
     @synchronized (self) {

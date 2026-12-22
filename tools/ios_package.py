@@ -16,6 +16,14 @@ from pathlib import Path
 DISCORD_ID = "com.hammerandchisel.discord"
 LOADER = "@rpath/CinderLoader.framework/CinderLoader"
 FRAMEWORKS = ("CinderRuntime.framework", "CinderLoader.framework")
+# What Loader/Phoenix.m needs in Discord's Phoenix client: its scroll view class, the name of a settings
+# row, and the URLSession call its requests go through.
+PHOENIX = "Frameworks/PhoenixFatClient.framework/PhoenixFatClient"
+PHOENIX_NEEDS = {
+    "the settings entry": (b"_TtC14LibdiscordHost9ScrollBox\0", b"settings.row.account"),
+    "changing messages": (b"\0dataTaskWithRequest:completionHandler:\0",),
+    "showing the changed text at once": (b"_TtC14LibdiscordHost8InputBox\0", b"\0chatInput\0", b"8Handlers\0", b"\0hardwareEnterPressed\0"),
+}
 # (version, build) the loader was checked with. host.js is bytecode for this engine and jsi.h its interface.
 TESTED = {("359.0", "127764")}
 # Parts of the original that can't be signed with another account, or that only its signature needs.
@@ -106,6 +114,11 @@ def check_binaries(app):
             raise PackageError(f"{path.relative_to(app).as_posix()}: {exc}") from None
 
 
+def phoenix_missing(data):
+    """The parts of Cinder that this Phoenix binary has no place for."""
+    return [part for part, names in PHOENIX_NEEDS.items() if not all(name in data for name in names)]
+
+
 def remove(path):
     shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
 
@@ -138,6 +151,9 @@ def convert(out, frameworks, bundle_id, name):
     for nested in list(app.rglob("SC_Info")):
         remove(nested)
     check_binaries(app)
+    if (app / PHOENIX).is_file():
+        for part in phoenix_missing((app / PHOENIX).read_bytes()):
+            print(f"WARNING: Discord's Phoenix client has changed: {part} won't work there.", file=sys.stderr)
     binary = app / executable
     binary.write_bytes(add_load_command(binary.read_bytes()))
     binary.chmod(0o755)

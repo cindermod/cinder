@@ -18,6 +18,8 @@ import Combine
     @Published public private(set) var active: [String] = []
     @Published public private(set) var error: String?
     @Published public internal(set) var messages = CinderMessagesState.drafts
+    @Published public internal(set) var skipsLeft = 0
+    @Published public internal(set) var rowLeftOut = false
     @Published public var changesMessages: Bool {
         didSet { PluginStore.setChangesMessages(changesMessages, defaults) }
     }

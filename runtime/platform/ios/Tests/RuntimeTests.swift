@@ -182,7 +182,11 @@ final class RuntimeTests: XCTestCase {
                 XCTAssertFalse(text.contains("Phoenix"))
             }
         }
-        let details = [CinderMessagesState.looking, .leftOut, .skipped, .otherClient, .unsupported].map { $0.notice(on: true)!.detail }
-        XCTAssertEqual(Set(details).count, 5, "each reason has its own text")
+        let details = [CinderMessagesState.looking, .leftOut, .skipped, .unsupported].map { $0.notice(on: true)!.detail }
+        let skipped = [0, 1, 7].map { CinderMessagesState.skipped.notice(on: true, skipsLeft: $0)!.detail }
+        XCTAssertTrue(skipped[0].hasSuffix("the next time you open Discord."))
+        XCTAssertTrue(skipped[1].hasSuffix("after one more start."))
+        XCTAssertTrue(skipped[2].hasSuffix("after 7 more starts."))
+        XCTAssertEqual(Set(details).count, 4, "each reason has its own text")
     }
 }
