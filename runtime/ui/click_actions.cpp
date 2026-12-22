@@ -209,11 +209,11 @@ bool stop_guarded(void* app) {
 #ifdef __linux__
 // The window's gpui Modifiers {control, alt, shift, platform, function}, one byte each (the field
 // window_modifiers; g_shift_off is its third).
-struct Mods { bool ctrl, alt, shift; };
+struct Mods { bool ctrl, alt, shift, meta; };
 Mods read_mods(const uint8_t* window) {
-    uint8_t m[3] = {};
+    uint8_t m[4] = {};
     if (g_shift_off) read_bytes(window + g_shift_off - 2, m, sizeof m);
-    return {m[0] == 1, m[1] == 1, m[2] == 1};
+    return {m[0] == 1, m[1] == 1, m[2] == 1, m[3] == 1};
 }
 #endif
 
@@ -251,10 +251,12 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
     }
     if (phase != kPhaseBubble || (p.clicks < 2 && !back)) return;
 #ifdef __linux__
-    json keys = {{"backspace", back}, {"shift", held.shift}, {"ctrl", held.ctrl}, {"alt", held.alt}};
+    json keys = {{"backspace", back}, {"shift", held.shift}, {"ctrl", held.ctrl}, {"alt", held.alt},
+                 {"meta", held.meta}};   // the Super key
 #else
     json keys = {{"backspace", back}, {"shift", (GetKeyState(VK_SHIFT) & 0x8000) != 0},
-                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0}};
+                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0},
+                 {"meta", ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0}};   // JS's metaKey
 #endif
     uint64_t id = (uint64_t)(uintptr_t)data;
     std::string res = cinder_js_message_click(id, (int)p.clicks, keys.dump());
