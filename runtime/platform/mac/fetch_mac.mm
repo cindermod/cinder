@@ -3,6 +3,18 @@
 #include "core/fetch.h"
 #import <Foundation/Foundation.h>
 
+@interface CinderStopRedirect : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation CinderStopRedirect
+- (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse*)response
+                    newRequest:(NSURLRequest*)request
+             completionHandler:(void (^)(NSURLRequest*))completionHandler {
+    completionHandler(nil);
+}
+@end
+
 void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
                   std::string body, std::function<void(FetchResult)> done) {
     auto* cb = new std::function<void(FetchResult)>(std::move(done));
@@ -18,7 +30,7 @@ void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std
             });
             return;
         }
-        static NSURLSession* session = [] {
+        static NSURLSession* automatic = [] {
             NSURLSessionConfiguration* c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
             c.timeoutIntervalForRequest = 15;
             c.timeoutIntervalForResource = 60;
@@ -27,6 +39,10 @@ void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std
             c.HTTPAdditionalHeaders = @{@"User-Agent": @"Cinder"};
             return [NSURLSession sessionWithConfiguration:c];
         }();
+        static NSURLSession* manual = [NSURLSession sessionWithConfiguration:automatic.configuration
+                                                                      delegate:[CinderStopRedirect new]
+                                                                 delegateQueue:nil];
+        NSURLSession* session = fetch_can_follow(method, url, headers, body) ? automatic : manual;
         NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:u];
         req.HTTPMethod = [NSString stringWithUTF8String:method.c_str()] ?: @"GET";
         for (auto& [k, v] : headers) {
