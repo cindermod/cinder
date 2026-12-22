@@ -8971,16 +8971,20 @@ LINUX_FOOTER_NAMES = ["footer_copy_text", "footer_version_child_call", "footer_v
 
 def _lx_hitbox_is_hovered(img):
     """Hitbox::is_hovered(&Hitbox: rdi, &Window: rsi) -> bool on Linux, for clicks on plugin
-    elements (ui/click_actions.cpp): a leaf that looks the hitbox id (`mov rdx, [rdi]`) up in the
-    Window's hit test, a SmallVec<[HitboxId; 8]> (`cmp rcx, 9` picks inline or heap), with
-    `cmp [rsi + rdi], rdx` in a loop. Of the functions with that shape, the most called."""
+    elements (ui/click_actions.cpp): it first compares the hitbox id with the Window's captured
+    hitbox, an Option<HitboxId> {tag: u32, id: u64} (`mov ID, [rdi]; cmp dword [rsi + C], 1; ...;
+    cmp [rsi + C + 8], ID`), then looks it up in the hit test, a SmallVec<[HitboxId; 8]>
+    (`cmp LEN, 9`). Of the functions with that shape, the most called. Its neighbour
+    should_handle_scroll has no captured hitbox, and also says yes under elements that block the
+    mouse for everything but the scroll wheel."""
     import re
     cands = []
-    for f in _lx_scan(img, rb"\x48\x83\xf9\x09", max_size=0x80, max_into=0x18):
-        ins = _lx_body(img, f)
-        ops = [(x.mnemonic, x.op_str) for x in ins]
-        if ("mov", "rdx, qword ptr [rdi]") in ops and any(m == "cmp" and re.match(r"^qword ptr \[rsi \+ r\w+\], rdx$", o)
-                                                          for m, o in ops):
+    for f in _lx_scan(img, rb"\x83\xbe....\x01", max_size=0x200, max_into=0x10):
+        ops = [(x.mnemonic, x.op_str) for x in _lx_body(img, f)]
+        ids = [m.group(1) for o, a in ops[:12] if o == "mov" and (m := re.match(r"^(r\w+), qword ptr \[rdi\]$", a))]
+        tags = [int(m.group(1), 16) for o, a in ops[:12] if o == "cmp" and (m := re.match(r"^dword ptr \[rsi \+ (0x[0-9a-f]+)\], 1$", a))]
+        if ids and tags and ("cmp", f"qword ptr [rsi + {tags[0] + 8:#x}], {ids[0]}") in ops[:12] and \
+                any(o == "cmp" and re.match(r"^r\w+, 9$", a) for o, a in ops):
             cands.append((_lx_ncallers(img, f), f))
     cands.sort(reverse=True)
     if not cands or cands[0][0] < 20 or (len(cands) > 1 and cands[1][0] * 2 > cands[0][0]):
