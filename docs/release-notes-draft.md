@@ -30,6 +30,7 @@ Sign in and look for **Welcome to Cinder**. On a supported build, go to **User S
 **Discord updates can change which plugins work.** Setup may take longer after an update while Cinder checks the new version. If a matching patch map is available, Cinder can use it automatically. You don’t need to download one yourself.
 
 - **Windows** has partial support on 2.0.101652 and 2.0.101989. On the latter, the compatibility record lists missing settings pages, themes, menu items and message clicks. If you don’t see Cinder Settings, check the exact Discord build before reinstalling.
+- **NotificationVolume on Windows** can make join and leave sounds quieter than expected. In a sandbox test, setting the slider to 50% produced about a quarter of the normal signal amplitude. Leave it at 100% to keep the default level.
 - **Linux** has partial support on 2.0.101989. Plugin message menus, message clicks and slash commands are among the missing features in the recorded test. Some notices only appear in the log. Don’t assume a Windows demonstration will work on Linux.
 
 **Not fully tested** means a specific behavior still needs a real check. The outstanding checks for recently merged changes are listed below.
@@ -37,7 +38,7 @@ Sign in and look for **Welcome to Cinder**. On a supported build, go to **User S
 | Plugin | What still needs confirmation |
 | --- | --- |
 | Translate | Delivery on Linux and recovery from a real translation provider outage. |
-| NotificationVolume | How loud notifications, incoming rings and call sounds actually are. |
+| NotificationVolume | Confirm the join and leave levels again. Measure notifications and incoming rings separately. |
 | DisableCallIdle | Staying connected when left alone in an idle DM call. |
 | VolumeBooster | Restoring a volume above 200% after a restart. |
 | NoPendingCount | Hiding counts for real pending requests. |
@@ -78,7 +79,7 @@ This draft covers [main at b4e77bef](https://github.com/cindermod/cinder/tree/b4
 | Compatibility and Linux startup | [Build records](../install/compat.json) distinguish Linux and Windows even for the same version. They describe particular tested builds. Recheck the release candidate on both platforms. |
 | First launch, updates and returning to Discord | [17 welcome checks](../runtime/test/welcome_test.mjs), [71 updater checks](../runtime/test/updater_test.mjs), [launcher tests](../launcher/tests/test_launcher.py) and [Linux install tests](../patcher/tests/test_linux_install.py). The launcher, Linux installation and Linux map suites together passed 254 tests on macOS with four Windows-only skips. |
 | Installation steps | [Installer guide](install.md), [Linux and macOS dry runs](../install/tests/run_sh.sh), [PowerShell fixtures](../install/tests/run_windows.ps1) and the [Windows installer](../installer/installer.cpp). The shell harness passed 142 checks with fixtures at 3a3d95c2 plus the isolated harness change in [#310](https://github.com/cindermod/cinder/pull/310). Simulations do not establish a successful release installation. |
-| Known gaps | [Live check plan](https://github.com/cindermod/cinder/blob/b4e77bef963f722a45077f2f9c6f47979f72e728/docs/live-session.md) and merge records for #212, #213, #214, #217, #229, #230, #231, #250 and #269. |
+| Known gaps | [Join and leave volume measurements](https://github.com/cindermod/cinder/issues/319), [live check plan](https://github.com/cindermod/cinder/blob/b4e77bef963f722a45077f2f9c6f47979f72e728/docs/live-session.md) and merge records for #212, #213, #214, #217, #229, #230, #231, #250 and #269. |
 | Author guidance | The three named test files passed 77 assertions on Node 26.15.1. The welcome and updater suites bring the five-file total to 165. |
 
 **Still unverified for the release candidate** — real downloads and checksums from the public site, fresh install and sign-in, visible welcome and plugin choices, upgrading an existing installation, failure recovery, shortcut restoration, uninstall and retained settings on both platforms. Verify the download names, selected builds and version before publishing. The support addresses and platform plans come from the project team. Confirm mail delivery separately. No release date is promised.
