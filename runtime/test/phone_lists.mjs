@@ -57,8 +57,7 @@ export function makeLists(given = {}) {
             get View() { return "View"; }, get Pressable() { return "Pressable"; }, get Image() { return "Image"; }, get Text() { return "RNText"; },
             get StyleSheet() { return { absoluteFill: { position: "absolute" }, flatten }; }, get AppState() { return { currentState: "active", addEventListener() { } }; }, get Linking() { return {}; },
         }),
-        // A mask of an icon, read once.
-        "npm:svg": () => ({ Svg: "Svg", Path: "Path", SvgXml: ({ xml, ...p }) => jsx("Svg", { ...p, xml }), parse: xml => { count("svg read"); if (!/^<svg.*<\/svg>$/s.test(xml)) throw Error("not an svg"); return { xml }; }, SvgAst: ({ ast, ...p }) => jsx("Svg", { ...p, xml: ast.xml }) }),
+        "npm:svg": () => ({ Svg: "Svg", Path: "Path", SvgXml: ({ xml, ...p }) => { if (state.badSvg) throw Error("not an svg"); return jsx("Svg", { ...p, xml }); } }),
         ...Object.fromEntries(["Crown", "Lock"].flatMap(n => [[`npm:asset-${n}`, () => ({ asset: n })], icon(n)])),
         [TOKENS]: () => ({ default: { colors: Object.fromEntries(["BACKGROUND_SURFACE_HIGH", "BACKGROUND_SURFACE_HIGHEST", "TEXT_FEEDBACK_WARNING", "TEXT_MUTED"].map(c => [c, { token: c }])), space: {}, radii: {}, shadows: {} } }),
         "design/tokens/native/useToken.tsx": () => ({ useToken: t => typeof t === "string" ? { "text-subtle": "#aaaaaa", "text-muted": "#888888" }[t] ?? "#bbbbbb" : "#ffbb00" }),
