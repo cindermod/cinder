@@ -106,6 +106,9 @@ check("checking for 20 minutes: stale, Check offered", U.describe(old, 1000e3 + 
 const recent = new Date(Date.now() - 3600e3).toISOString();
 let t = U.tell(mk({ state: "staged", latest: "0.5.0" }), {});
 check("staged: a Restart notice", [t.notice?.button, t.notice?.action], ["Restart now", "restart"]);
+check("staged, windows: says when it installs", t.notice?.text, "Cinder 0.5.0 is ready. It installs when you close Discord.");
+check("staged, linux: says when it installs there", U.tell(mk({ state: "staged", latest: "0.5.0" }, lx), {}).notice?.text,
+    "Cinder 0.5.0 is ready. It installs the next time Discord starts.");
 check("staged: only once", U.tell(mk({ state: "staged", latest: "0.5.0" }), t.seen).notice, undefined);
 check("available, auto mode: no notice (it downloads)", U.tell(mk({ state: "available", latest: "0.5.0" }), {}).notice, undefined);
 t = U.tell(mk({ state: "available", latest: "0.5.0" }, { mode: "notify" }), {});
