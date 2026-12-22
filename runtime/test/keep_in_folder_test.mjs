@@ -47,4 +47,9 @@ for (const f of sources) follow(path.join(tools, f), "");
 ok("the tools were found", sources.length > 4, sources.join(" "));
 check("no tool loads the lock", [...seen].filter(([f]) => /(?:keep_in_folder|harness)\.mjs$/.test(f)).map(([f, from]) => `${path.basename(from)} -> ${path.basename(f)}`), []);
 
+// And every test does, by itself or through the harness.
+const own = path.join(R, "test");
+check("every test loads the lock", fs.readdirSync(own).filter(f => f.endsWith("_test.mjs")
+    && !/from "\.\/harness\.mjs"|^import "\.\/keep_in_folder\.mjs"/m.test(fs.readFileSync(path.join(own, f), "utf8"))), []);
+
 done();

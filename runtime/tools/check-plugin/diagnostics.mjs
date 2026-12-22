@@ -14,6 +14,8 @@ function groups(source, loader, parse) {
     const regex = /\/(?:\\.|[^/\\[\n]|\[(?:\\.|[^\]\\])*\])+\/[a-z]*/y;
     for (let i = 0; i < code.length;) {
         if (/\s/.test(code[i])) { i++; continue; }
+        // (esbuild keeps some comments, such as one above a property; no regexp starts with //)
+        if (code.startsWith("//", i)) { while (i < code.length && code[i] !== "\n") i++; continue; }
         const list = stack.at(-1), prev = list.at(-1);
         // esbuild prints spaces around division. Only consume a regexp where an expression starts.
         const pattern = code[i] === "/" && code[i + 1] !== "*" && (!prev || (typeof prev === "string" && /^(?:return|throw|=>|[=,:;!?&|])$/.test(prev))) ? regex : tokens;

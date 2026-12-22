@@ -176,6 +176,12 @@ const codes = (...a) => diagnose(...a).map(d => d.code);
 check("hints: a find is one", codes(hinted, "ts"), ["webpack-patch"]);
 check("hints: nothing to say about a plain plugin", codes('export default definePlugin({ name: "A" });', "ts"), []);
 check("hints: a syntax error is the build's to report", codes("export default {", "ts"), []);
+check("hints: a comment above a property hides nothing", codes(`import { findByCode } from "@webpack";
+export default definePlugin({
+    name: "A",
+    // It's here (and "there": a { b.
+    start() { findByCode("x"); },
+});`, "ts"), ["webpack-patch"]);
 const denied = () => { throw Object.assign(new Error("Access to this API has been restricted"), { code: "ERR_ACCESS_DENIED" }); };
 const none = diagnose(hinted, "ts", denied);
 check("hints: any other failure shows", [none.map(d => d.code), none[0].message.includes("has been restricted")], [["hints-unavailable"], true]);

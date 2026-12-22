@@ -1,4 +1,5 @@
 // Keep the tutorial and its generated reference in the regular JS suite.
+import "./keep_in_folder.mjs";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
