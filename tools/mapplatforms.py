@@ -46,14 +46,13 @@ class _Unbrotli:
         return out
 
 
-def unpack_distro(distro, dest, wants=None):
+def unpack_distro(distro, dest, wants=None, keep=None):
     """Discord's .distro (brotli tar, app under files/) into dest, in Python only (no tar or 7z), on
     any host OS. Only regular files are written (links and devices are skipped), never outside
     dest, and with wants(rel) only the files it accepts (rel: the path under files/, "/"-separated).
-    Returns dest."""
-    tmp = dest + ".partial"
-    shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(tmp)
+    Returns dest. keep (ownfolder.Unpacked): dest must be new, and the files stay open in keep, so
+    their space can be given back later."""
+    tmp = _begin(dest, keep)
     with open(distro, "rb") as src, tarfile.open(fileobj=_Unbrotli(src), mode="r|", bufsize=1 << 20) as t:
         for mem in t:
             name = mem.name.replace("\\", "/")
@@ -67,22 +66,44 @@ def unpack_distro(distro, dest, wants=None):
                 continue
             if wants and not wants(rel):
                 continue
-            path = os.path.join(tmp, *parts)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with t.extractfile(mem) as fin, open(path, "wb") as fout:
-                shutil.copyfileobj(fin, fout, 1 << 20)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.replace(tmp, dest)
-    return dest
+            with t.extractfile(mem) as fin:
+                _write(os.path.join(tmp, *parts), fin, keep)
+    return _finish(tmp, dest, keep)
 
 
-def unpack_zip(archive, dest, wants):
-    """The files wants(rel) accepts from a zip (an IPA or APK) into dest, in Python only: regular
-    files only, never outside dest. Returns dest."""
-    import zipfile
+def _begin(dest, keep):
+    if keep is not None:
+        os.makedirs(dest)                       # fails when there is one
+        return dest
     tmp = dest + ".partial"
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
+    return tmp
+
+
+def _write(path, src, keep):
+    if keep is not None:
+        out = keep.make(path)
+        shutil.copyfileobj(src, out, 1 << 20)
+        out.flush()
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as out:
+        shutil.copyfileobj(src, out, 1 << 20)
+
+
+def _finish(tmp, dest, keep):
+    if keep is None:
+        shutil.rmtree(dest, ignore_errors=True)
+        os.replace(tmp, dest)
+    return dest
+
+
+def unpack_zip(archive, dest, wants, keep=None):
+    """The files wants(rel) accepts from a zip (an IPA or APK) into dest, in Python only: regular
+    files only, never outside dest. Returns dest. keep: as for unpack_distro."""
+    import zipfile
+    tmp = _begin(dest, keep)
     with zipfile.ZipFile(archive) as z:
         for zi in z.infolist():
             rel = zi.filename.replace("\\", "/")
@@ -92,13 +113,9 @@ def unpack_zip(archive, dest, wants):
                 continue
             if not rel or ".." in parts or "" in parts or ":" in rel or not wants(rel):
                 continue
-            path = os.path.join(tmp, *parts)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with z.open(zi) as fin, open(path, "wb") as fout:
-                shutil.copyfileobj(fin, fout, 1 << 20)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.replace(tmp, dest)
-    return dest
+            with z.open(zi) as fin:
+                _write(os.path.join(tmp, *parts), fin, keep)
+    return _finish(tmp, dest, keep)
 
 
 class Platform:
@@ -116,7 +133,6 @@ class Platform:
         helper). The pipeline skips the platform with the reason when it hasn't."""
         return True, ""
 
-    CHILD_FILES = ()                  # what a program that scan() runs writes into work/, by name
     FINDERS = None                    # the patcher/ files a scan depends on (None: all of them)
 
     def finders(self):
@@ -132,8 +148,8 @@ class Platform:
         """Whether the unpack keeps this file (rel: "/"-separated, under the app folder)."""
         return True
 
-    def unpack(self, distro, dest):
-        return unpack_distro(distro, dest, self.wants)
+    def unpack(self, distro, dest, keep=None):
+        return unpack_distro(distro, dest, self.wants, keep)
 
     def exe(self, stock):
         """The main executable (the one the symbols are in), relative to the stock folder."""
@@ -227,7 +243,6 @@ class Linux(Platform):
     not_scannable = {"arm64": "linux arm64: no arm64 finders or runtime (and Discord ships no linux arm64 build)"}
     EXE = "bin/discord-phoenix"
     PY_MODULES = ("numpy", "capstone", "pefile")          # what phxpatch imports
-    CHILD_FILES = ("cinder-scan-map.json", "cinder-scan-errors.json")
     SCAN_TIMEOUT = 3600
 
     def exe(self, stock):
@@ -290,7 +305,7 @@ class Linux(Platform):
     def scan_native(self, helper, binary, sha, work):
         """cinder-scan scan: (names, symbols, fields, errors)."""
         import subprocess
-        out, errs = (os.path.join(work, fn) for fn in self.CHILD_FILES)
+        out, errs = os.path.join(work, "cinder-scan-map.json"), os.path.join(work, "cinder-scan-errors.json")
         r = subprocess.run(self.scan_cmd(helper) + ["scan", binary, "--out", out, "--errors", errs,
                                                     "--sha256", sha, "--progress"],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self.SCAN_TIMEOUT)
@@ -652,9 +667,9 @@ class Ios(MachOSymbols):
     def wants(self, rel):
         return rel in (self.EXE, self.PLIST)
 
-    def unpack(self, ipa, dest):
+    def unpack(self, ipa, dest, keep=None):
         """A decrypted IPA (a zip) into dest: the framework binary and the app's Info.plist."""
-        return unpack_zip(ipa, dest, self.wants)
+        return unpack_zip(ipa, dest, self.wants, keep)
 
     def app_build(self, stock):
         import plistlib
@@ -674,9 +689,9 @@ class Android(Arm64Symbols):
     FINDERS = Arm64Symbols.FINDERS + ("elf_arm64.py",)
     EXE = "lib/arm64-v8a/libapp.so"
 
-    def unpack(self, apk, dest):
+    def unpack(self, apk, dest, keep=None):
         """An APK (a zip) into dest: just libapp.so."""
-        return unpack_zip(apk, dest, self.wants)
+        return unpack_zip(apk, dest, self.wants, keep)
 
     def image(self, path):
         import elf_arm64

@@ -62,10 +62,11 @@ import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
-from ownfolder import Made, fingerprint, made_in, write_text  # noqa: E402
+import ownfolder  # noqa: E402
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
+WORK_LOCK = "work.lock"          # in a work folder: whoever writes there holds it (ownfolder.Lock)
 KEY_ITEM = "map signing key"
 
 
@@ -207,7 +208,10 @@ def index_of(out, new=None):
 def write_index(out):
     """Write out/index.json (index_of), whole or not at all. Returns its entries."""
     maps, text = index_of(out)
-    write_text(os.path.join(out, INDEX), text)
+    path = os.path.join(out, INDEX)
+    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(path + ".part", path)
     return maps
 
 
@@ -255,28 +259,22 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
 # --- fetch
 
 def package(work, b, download=dm.download):
-    """(the Made folder in work, the path) of build b's package, whole and with the feed's sha256: one
-    that an earlier run kept, else downloaded. A download that was cut off goes on where it stopped."""
+    """The path of build b's package, whole and with the feed's sha256: one that is in a package folder
+    of work already, else downloaded into a new one. A download that was cut off goes on from a copy
+    of what is there. Packages stay until somebody cleans up (ownfolder.clean)."""
     name = f"{b['channel']}-{b['platform']}-{b['arch']}-{b['build']}.distro"
-    part, mine = name + ".part", made_in(work, **{"for": "package", "package": name})
-    for made in mine:
-        path = os.path.join(made.path, name)
-        if made.unchanged(name) and pm.sha256_file(path) == str(b.get("package_sha256", "")).lower():
-            return made, path
-    made, cut = next((m for m in mine if m.unchanged(part)), None), None
-    if made is None:
-        made = Made.new(work, name, **{"for": "package", "package": name})
-        # The machine went off during a download: nothing says that what is there now is what we wrote.
-        # A copy of it is still a start, because the whole file's sha256 is checked.
-        cut = next((m for m in mine if part in m.files and fingerprint(os.path.join(m.path, part))), None)
-    with made.recording():
-        if cut:
-            shutil.copyfile(os.path.join(cut.path, part), os.path.join(made.path, part))
-        path = download(b, made.path)
+    sha256, cut = str(b.get("package_sha256", "")).lower(), None
+    for folder, about in ownfolder.runs(work, "package"):
+        if about.get("sha256") == sha256:
+            path = os.path.join(folder, name)
+            if os.path.isfile(path) and pm.sha256_file(path) == sha256:
+                return path
+            if os.path.isfile(path + ".part") and os.path.getsize(path + ".part"):
+                cut = path + ".part"
+    folder = ownfolder.new_run(work, "package", sha256=sha256, package=name)
     if cut:
-        cut.prove(part, path)
-        cut.drop()
-    return made, path
+        shutil.copyfile(cut, os.path.join(folder, name + ".part"))
+    return download(b, folder)
 
 
 def _cached_distro(b, folder):
