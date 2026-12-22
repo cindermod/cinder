@@ -359,8 +359,12 @@ def test_undo_keeps_what_it_could_not_undo():
         assert os.path.isfile(backup)
         write(os.path.join(h.root, "settings.json"), "{}")
         linux.uninstall(h.root, purge=True, force=True)
-        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo"]
+        assert sorted(os.listdir(h.root)) == [linux.MARKER, "backup", "installer-undo"]
         assert os.path.isfile(backup)
+        os.remove(blocked)                       # now it can go back, and nothing is left that needs the marker
+        os.mkdir(blocked)
+        assert linux.uninstall(h.root, purge=False, force=True) == 0
+        assert os.listdir(h.root) == [] and "the user's own" in open(os.path.join(blocked, "discord")).read()
 
 
 def test_temp_home_is_home_on_windows_too():
@@ -446,7 +450,12 @@ def test_purge_that_cannot_remove_a_file_says_what_it_kept():
         assert os.path.isfile(launcher)                       # what a second try starts from is still there
         with contextlib.redirect_stderr(io.StringIO()):
             assert linux.uninstall(h.root, purge=True, force=True) == 1   # Cinder is gone, the user's file is not back
-        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo"] and not os.path.exists(launcher)
+        assert sorted(os.listdir(h.root)) == [linux.MARKER, "backup", "installer-undo"] and not os.path.exists(launcher)
+        os.remove(blocked)
+        os.mkdir(blocked)
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert linux.uninstall(h.root, purge=True, force=True) == 0
+        assert not os.path.exists(h.root) and open(os.path.join(blocked, "discord")).read() == "x"
 
 
 def test_undo_links():
