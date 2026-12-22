@@ -7,7 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// the user sends (POST .../channels/<id>/messages, or .../messages/announcement, which Phoenix's outbox
 /// uses for the same message), edits (PATCH .../messages/<id>) or starts a forum post with (POST
 /// .../channels/<id>/threads; its title stays) is touched. A message that is only a GIF, invite or gift
-/// link stays as it is. `cancelled` is set when it must not be sent. Waits for the plugins.
+/// link stays as it is. Raises an exception when it can't tell what to send. `cancelled` is set when it must not be sent. Waits for the plugins.
 FOUNDATION_EXPORT NSData *_Nullable CinderRewriteMessage(NSURLRequest *request, NSData *_Nullable body, CinderTransform transform, BOOL *_Nullable cancelled);
 
 /// A message whose text was changed before it became a request.
@@ -31,9 +31,10 @@ FOUNDATION_EXPORT BOOL CinderIsWaiting(NSString *text);
 
 /// Runs the plugins on messages in the requests that code for which `ours` says YES gives to
 /// URLSession. A cancelled message fails like one without a connection, and nothing reaches Discord.
+/// `fault` is asked when something of ours fails with a message there: YES stops it (Host.h, CinderInTime).
 /// `seen` is called for each request to Discord's API from there. NO if there is nothing to hook. Call
 /// it once.
-FOUNDATION_EXPORT BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, dispatch_block_t seen);
+FOUNDATION_EXPORT BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, BOOL (^fault)(void), dispatch_block_t seen);
 
 /// Calls `history` with Discord's answer when that code asks for the messages of a chat, and `signOut`
 /// when it signs out. Discord gets its answer as always. NO if there is nothing to hook. Call it once.

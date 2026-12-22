@@ -124,7 +124,10 @@ export function createHost(link, features, contract) {
     function answer(n, text) {
         const w = waiting.get(n);
         if (!waiting.delete(n) || !sessions.has(w.session)) return false;
-        link.send(w.session, w.id, "answer", JSON.stringify([n, w.convert(text)]));
+        // null: no answer. The client knows what to do then, and needn't wait for the end of its time.
+        let out = null;
+        try { out = w.convert(text); } catch (e) { link.log("error", `[host] ${w.id} answer: ${e?.stack ?? e}`, w.id); }
+        link.send(w.session, w.id, "answer", JSON.stringify([n, out]));
         return true;
     }
     for (const [id, m] of modules) if (m.from?.gaveUp) throw new Error(`host: ${id} can't have from.gaveUp`);

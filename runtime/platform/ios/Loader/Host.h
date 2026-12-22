@@ -14,9 +14,14 @@ typedef void (^CinderTransform)(NSString *text, NSString *channel, NSString *_Nu
 
 /// `transform` with an end: one answer within `seconds`, whatever happens in it. Without one the message goes
 /// out as Discord wrote it, because a broken Cinder must not keep anyone from using Discord. Only when a
-/// plugin that is on protects something in messages (`guarded`, asked at that moment) it is stopped.
-/// `unanswered` hears of it. So a stopped message can be sent once that plugin is off. Any thread.
-FOUNDATION_EXPORT CinderTransform CinderInTime(CinderTransform transform, NSTimeInterval seconds, BOOL (^guarded)(void), void (^unanswered)(BOOL stopped));
+/// plugin that is on protects something in messages it is stopped: `fault` says so, asked at that moment. So a
+/// stopped message can be sent once that plugin is off. A changed text that is none, or that can't be sent, is
+/// no answer either. Any thread.
+FOUNDATION_EXPORT CinderTransform CinderInTime(CinderTransform transform, NSTimeInterval seconds, BOOL (^fault)(void));
+
+/// What the runtime says to a message (host/features/message.send.js): {}, { cancel: true } or { body: { content } }.
+/// Anything else is no answer, because nobody knows then what a plugin protected.
+FOUNDATION_EXPORT CinderOutcome CinderReadAnswer(id _Nullable answer, NSString *_Nullable *_Nonnull text);
 
 /// Adds Cinder to Discord's React Native client: runtime/host/react-native runs in its engine and talks
 /// to CinderHost.

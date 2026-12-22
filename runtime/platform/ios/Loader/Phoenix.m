@@ -34,15 +34,18 @@ static void hookMessages(CinderRecovery *notes, CinderTransform transform, Cinde
             done(outcome, changed);
         });
     };
-    watched = CinderInTime(watched, kAnswerSeconds, ^{ return CinderHost.shared.guardsMessages; }, ^(BOOL stopped) {
+    // Cinder failed with a message. YES: it is held.
+    BOOL (^fault)(void) = ^BOOL {
+        BOOL stopped = CinderHost.shared.guardsMessages;
         os_log_error(os_log_create("dev.inimi.cinder", "phoenix"), "no answer for a message, %{public}s", stopped ? "held because a plugin protects something in it" : "sent as Discord wrote it");
         if (CinderHost.shared.onReport) CinderHost.shared.onReport(stopped ? @"held" : @"unanswered");
-        if (!stopped) return;
-        dispatch_async(dispatch_get_main_queue(), ^{
+        if (stopped) dispatch_async(dispatch_get_main_queue(), ^{
             CinderShowToast(@"Not sent: Cinder didn't answer, and a plugin protects something in your messages. Try again, or switch that plugin off.", 2);
         });
-    });
-    BOOL hooked = CinderHookRequests(ours, watched, ^{
+        return stopped;
+    };
+    watched = CinderInTime(watched, kAnswerSeconds, fault);
+    BOOL hooked = CinderHookRequests(ours, watched, fault, ^{
         dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
     });
     status(hooked ? @"messages-ready" : @"messages-missing", 0);

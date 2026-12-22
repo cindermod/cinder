@@ -12,11 +12,14 @@
 import { isOpen } from "../../routes.mjs";
 import { wanted } from "./wanted.js";
 
-// What __cinder.http answers: "" (unchanged), "CANCEL", {"pending": n}, or the new body.
+// What __cinder.http answers: "" (unchanged), "CANCEL", {"pending": n}, or the new body. Anything else is no answer,
+// so it throws: the client then holds what a plugin protects.
 export function read(text) {
-    if (!text) return {};
+    if (text === "") return {};
+    if (typeof text !== "string") throw new Error("no answer");
     if (text === "CANCEL") return { cancel: true };
     const value = JSON.parse(text);
+    if (!value || typeof value !== "object") throw new Error("no answer");
     return typeof value?.pending === "number" && Object.keys(value).length === 1 ? { pending: value.pending } : { body: value };
 }
 

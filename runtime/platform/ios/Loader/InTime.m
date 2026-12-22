@@ -1,6 +1,18 @@
 #import "Host.h"
 
-CinderTransform CinderInTime(CinderTransform transform, NSTimeInterval seconds, BOOL (^guarded)(void), void (^unanswered)(BOOL)) {
+CinderOutcome CinderReadAnswer(id answer, NSString **text) {
+    *text = nil;
+    if (![answer isKindOfClass:NSDictionary.class]) return CinderOutcomeNone;
+    if ([answer[@"cancel"] isEqual:@YES]) return CinderOutcomeStopped;
+    if (![answer count]) return CinderOutcomeSame;
+    NSDictionary *body = answer[@"body"];
+    NSString *content = [body isKindOfClass:NSDictionary.class] ? body[@"content"] : nil;
+    if (answer[@"cancel"] || ![content isKindOfClass:NSString.class]) return CinderOutcomeNone;
+    *text = content;
+    return CinderOutcomeChanged;
+}
+
+CinderTransform CinderInTime(CinderTransform transform, NSTimeInterval seconds, BOOL (^fault)(void)) {
     // A queue of its own, so that the end comes also when Cinder has filled the shared ones.
     dispatch_queue_t clock = dispatch_queue_create("dev.inimi.cinder.clock", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
     return ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
@@ -11,13 +23,11 @@ CinderTransform CinderInTime(CinderTransform transform, NSTimeInterval seconds, 
                 if (answered) return;
                 answered = YES;
             }
-            if (outcome == CinderOutcomeNone) {
-                BOOL stop = guarded();
-                unanswered(stop);
-                outcome = stop ? CinderOutcomeStopped : CinderOutcomeSame;
-                changed = nil;
-            }
-            done(outcome, changed);
+            // Half of a character has no UTF-8, so no request could hold it.
+            BOOL good = outcome == CinderOutcomeSame || outcome == CinderOutcomeStopped
+                || (outcome == CinderOutcomeChanged && [changed isKindOfClass:NSString.class] && [changed canBeConvertedToEncoding:NSUTF8StringEncoding]);
+            if (!good) outcome = fault() ? CinderOutcomeStopped : CinderOutcomeSame;
+            done(outcome, outcome == CinderOutcomeChanged ? changed : nil);
         };
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), clock, ^{ once(CinderOutcomeNone, nil); });
         @try {

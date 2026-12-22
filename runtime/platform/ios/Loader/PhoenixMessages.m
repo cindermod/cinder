@@ -150,19 +150,26 @@ BOOL CinderIsPickedLink(NSString *text) {
     return [@[@"gif", @"gifv", @"webp", @"mp4", @"webm"] containsObject:link.path.pathExtension.lowercaseString];
 }
 
-NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransform transform, BOOL *cancelled) {
+// The request that sends or edits a message, or starts a post. Groups: channel, edited message, threads. nil: another one.
+static NSTextCheckingResult *messageIn(NSURLRequest *request) {
     static NSRegularExpression *route;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         route = [NSRegularExpression regularExpressionWithPattern:@"^/api/(?:v[0-9]+/)?channels/([0-9]+)/(?:messages(?:/([0-9]+)|/announcement)?|(threads))$" options:0 error:nil];
     });
-    if (!body.length || !isAPI(request.URL) || [request valueForHTTPHeaderField:@"Content-Encoding"]) return nil;
     NSString *path = request.URL.path;
+    if (!path || !isAPI(request.URL)) return nil;
     NSTextCheckingResult *match = [route firstMatchInString:path options:0 range:NSMakeRange(0, path.length)];
-    if (!match) return nil;
+    BOOL edit = match && [match rangeAtIndex:2].location != NSNotFound;
+    return [request.HTTPMethod isEqualToString:edit ? @"PATCH" : @"POST"] ? match : nil;
+}
+
+NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransform transform, BOOL *cancelled) {
+    NSTextCheckingResult *match = messageIn(request);
+    if (!match || !body.length || [request valueForHTTPHeaderField:@"Content-Encoding"]) return nil;
+    NSString *path = request.URL.path;
     BOOL post = [match rangeAtIndex:3].location != NSNotFound;
     NSString *edited = [match rangeAtIndex:2].location != NSNotFound ? [path substringWithRange:[match rangeAtIndex:2]] : nil;
-    if (![request.HTTPMethod isEqualToString:edited ? @"PATCH" : @"POST"]) return nil;
     NSMutableDictionary *whole = [NSJSONSerialization JSONObjectWithData:body options:NSJSONReadingMutableContainers error:nil];
     if (![whole isKindOfClass:NSMutableDictionary.class]) return nil;
     // A thread that starts without a message has none; what is typed there is sent as usual afterwards.
@@ -175,7 +182,7 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
         text = edited ? without(change, text) : nil;
         if (!text) return nil;
     }
-    __block CinderOutcome outcome = CinderOutcomeSame;
+    __block CinderOutcome outcome = CinderOutcomeNone;
     __block NSString *changed;
     dispatch_semaphore_t answered = dispatch_semaphore_create(0);
     transform(text, [path substringWithRange:[match rangeAtIndex:1]], edited, ^(CinderOutcome what, NSString *with) {
@@ -183,16 +190,21 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
         changed = with;
         dispatch_semaphore_signal(answered);
     });
-    // CinderInTime has always answered by then.
-    dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC));
+    // CinderInTime has always answered by then. If not even that works, nobody can say whether a plugin
+    // protects something, so the message is held.
+    BOOL late = dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC)) != 0;
+    if (late) outcome = CinderOutcomeStopped;
     if (outcome == CinderOutcomeStopped) {
         if (cancelled) *cancelled = YES;
         return nil;
     }
-    if (outcome == CinderOutcomeSame || !changed) changed = text;
+    if (outcome == CinderOutcomeSame) changed = text;
+    else if (outcome != CinderOutcomeChanged || !changed) [NSException raise:@"CinderNoAnswer" format:@"no text"];
     if ([changed isEqualToString:sent]) return nil;
     message[@"content"] = changed;
-    return [NSJSONSerialization dataWithJSONObject:whole options:NSJSONWritingWithoutEscapingSlashes error:nil];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:whole options:NSJSONWritingWithoutEscapingSlashes error:nil];
+    if (!data) [NSException raise:@"CinderNoAnswer" format:@"no body"];
+    return data;
 }
 
 BOOL CinderReplaceMethod(Class cls, SEL selector, id (^make)(IMP original)) {
@@ -260,7 +272,7 @@ BOOL CinderHookHistory(BOOL (^ours)(const void *), void (^history)(NSData *), di
     return classes.count > 0;
 }
 
-BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, dispatch_block_t seen) {
+BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, BOOL (^fault)(void), dispatch_block_t seen) {
     // YES when it must not be sent.
     BOOL (^rewrite)(const void *, NSURLRequest *, NSData *__strong *) = ^BOOL(const void *caller, NSURLRequest *request, NSData *__strong *body) {
         NSData *original = *body;
@@ -272,6 +284,7 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
             *body = CinderRewriteMessage(request, original, transform, &cancelled);
         } @catch (NSException *) {
             *body = nil;
+            cancelled = messageIn(request) != nil && fault();
         }
         return cancelled;
     };

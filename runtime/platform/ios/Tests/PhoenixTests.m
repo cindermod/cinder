@@ -256,9 +256,12 @@ static NSData *g_answer;
     history = [NSMutableArray new];
     static int left;
     XCTAssertTrue(CinderHookHistory(^BOOL(const void *address) { return mine; }, ^(NSData *data) { @synchronized (history) { [history addObject:data]; } }, ^{ left++; }));
-    XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) {
-        return [text isEqual:@"stop"] ? kStop : loud(text, channel, edited);
-    }), ^{ seen++; }));
+    static BOOL held;
+    static int faults;
+    CinderTransform answers = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text isEqual:@"stop"] ? kStop : loud(text, channel, edited); });
+    XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
+        if ([text isEqual:@"odd"]) done(CinderOutcomeChanged, nil); else answers(text, channel, edited, done);
+    }, ^BOOL { faults++; return held; }, ^{ seen++; }));
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.protocolClasses = @[Wire.class];
     Waiter *waiter = [Waiter new];
@@ -304,6 +307,22 @@ static NSData *g_answer;
         XCTAssertEqual(task.error.code, NSURLErrorCancelled, @"way %d", way);
         XCTAssertNil(g_body, @"way %d", way);
     }
+    XCTAssertEqual(faults, 0);
+    // A fault of ours: as Discord wrote it, or not at all when a plugin protects something.
+    body = json(@{@"content": @"odd"});
+    send.HTTPBody = body;
+    for (int hold = 0; hold < 2; hold++)
+        for (int way = 0; way < 3; way++) {
+            held = hold;
+            g_body = nil;
+            XCTestExpectation *done = [self expectationWithDescription:@"over"];
+            waiter.done = way == 0 ? done : nil;
+            NSURLSessionTask *task = start(way, ^{ [done fulfill]; });
+            [task resume];
+            [self waitForExpectations:@[done] timeout:10];
+            if (hold) XCTAssertNil(g_body, @"way %d", way); else XCTAssertEqualObjects(g_body, body, @"way %d", way);
+        }
+    XCTAssertEqual(faults, 6);
     // What Discord loads of a chat comes to us as well, after Discord has it.
     void (^ask)(NSString *, NSString *) = ^(NSString *method, NSString *url) {
         XCTestExpectation *done = [self expectationWithDescription:@"answered"];

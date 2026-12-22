@@ -263,4 +263,19 @@ const plain = sent => () => ({ default: {
     check("AnonymiseFileNames does", told(q).at(-1), true);
     check("and a host knows before the plugin has started", q.info.plugins.map(x => [x.name, !!x.protects["message.send"]]), [["AnonymiseFileNames", true], ["SilentTyping", false]]);
 }
+{   // ---- an answer that is none never means "nothing changed": only "" does ----
+    const p = await startPhone({ plugins: ["textReplace"], client: ["message.send"] });
+    p.client.state("message.send", "yes");
+    await p.settle();
+    const ask = () => { try { return p.client.from("message.send", "message", { kind: "send", channelId: "1", body: { content: "hi", tts: false } }); } catch { return "no answer"; } };
+    const http = p.C.http, answers = odd => { p.C.http = () => odd; const out = ask(); p.C.http = http; return out; };
+    check("unchanged", answers(""), {});
+    check("nothing, or what isn't JSON", [undefined, null, 7, "{", "null"].map(answers), Array(5).fill("no answer"));
+    check("one that comes later", answers('{"pending":9}'), { pending: 9 });
+    p.sent.length = 0;
+    __native.httpDone(9, undefined);
+    await p.settle();
+    check("and is none: the client hears that at once", p.sent.filter(x => x[1] === "answer").map(x => x[2]), [9]);
+    check("as null", p.sent.filter(x => x[1] === "answer").map(x => x[3]), [null]);
+}
 done();

@@ -345,8 +345,12 @@ static int g_changed;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://discord.com/api/v9/channels/1/messages"]];
     request.HTTPMethod = @"POST";
     NSData *body = [@"{\"content\":\"as typed\"}" dataUsingEncoding:NSUTF8StringEncoding];
-    for (CinderTransform fault in @[silent, broken, noNote]) {
-        CinderTransform inTime = CinderInTime(fault, 0.5, ^{ return guarded; }, ^(BOOL stopped) { @synchronized (heard) { [heard addObject:@(stopped)]; } });
+    CinderTransform noText = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) { done(CinderOutcomeChanged, nil); };
+    CinderTransform halfACharacter = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
+        done(CinderOutcomeChanged, [NSString stringWithCharacters:(const unichar[]){0xD83D} length:1]);
+    };
+    for (CinderTransform fault in @[silent, broken, noNote, noText, halfACharacter]) {
+        CinderTransform inTime = CinderInTime(fault, 0.5, ^BOOL { @synchronized (heard) { [heard addObject:@(guarded)]; } return guarded; });
         // What the button does: 1 the message goes out, 0 it doesn't.
         int (^press)(void) = ^int {
             __block int sent = 0;
@@ -376,11 +380,26 @@ static int g_changed;
     }
 }
 
+// Only the three answers there are mean what they say. Any other is none, never "send the original".
+- (void)testAnOddAnswerIsNone {
+    NSString *text;
+    XCTAssertEqual(CinderReadAnswer(@{}, &text), CinderOutcomeSame);
+    XCTAssertEqual(CinderReadAnswer(@{@"cancel": @YES}, &text), CinderOutcomeStopped);
+    XCTAssertEqual(CinderReadAnswer(@{@"body": @{@"content": @"hi", @"tts": @NO}}, &text), CinderOutcomeChanged);
+    XCTAssertEqualObjects(text, @"hi");
+    for (id odd in @[NSNull.null, @"hi", @1, @[], @{@"body": NSNull.null}, @{@"body": @"hi"}, @{@"body": @{}}, @{@"body": @{@"content": NSNull.null}},
+                     @{@"body": @{@"content": @7}}, @{@"cancel": @NO}, @{@"cancel": NSNull.null, @"body": @{@"content": @"hi"}}, @{@"pending": @"x"}, @{@"other": @1}]) {
+        XCTAssertEqual(CinderReadAnswer(odd, &text), CinderOutcomeNone, @"%@", odd);
+        XCTAssertNil(text);
+    }
+    XCTAssertEqual(CinderReadAnswer(nil, &text), CinderOutcomeNone);
+}
+
 - (void)testALateAnswerCountsForNothing {
     __block void (^late)(CinderOutcome, NSString *);
     CinderTransform slow = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) { late = done; };
     __block int answers = 0;
-    CinderInTime(slow, 0.3, ^{ return YES; }, ^(BOOL stopped) {})(@"a", @"", nil, ^(CinderOutcome outcome, NSString *text) {
+    CinderInTime(slow, 0.3, ^{ return YES; })(@"a", @"", nil, ^(CinderOutcome outcome, NSString *text) {
         answers++;
         XCTAssertEqual(outcome, CinderOutcomeStopped);
     });

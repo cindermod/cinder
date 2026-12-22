@@ -138,20 +138,19 @@ static id value(NSString *text) {
     if (!self.session) return done(CinderOutcomeNone, nil);
     NSDictionary *body = @{@"content": message, @"tts": @NO};
     NSDictionary *what = edited ? @{@"kind": @"edit", @"channelId": channel, @"messageId": edited, @"body": body} : @{@"kind": @"send", @"channelId": channel, @"body": body};
+    NSString *question = text(@[what]);
+    if (!question) return done(CinderOutcomeNone, nil);
     void (^use)(id) = ^(id answer) {
-        NSDictionary *out = [answer isKindOfClass:NSDictionary.class] ? answer : nil;
-        if (!out) return done(CinderOutcomeNone, nil);
-        if ([out[@"cancel"] isEqual:@YES]) return done(CinderOutcomeStopped, nil);
-        NSString *text = [out[@"body"] isKindOfClass:NSDictionary.class] ? out[@"body"][@"content"] : nil;
-        if ([text isKindOfClass:NSString.class]) done(CinderOutcomeChanged, text);
-        else done(CinderOutcomeSame, nil);
+        NSString *changed;
+        CinderOutcome outcome = CinderReadAnswer(answer, &changed);
+        done(outcome, changed);
     };
     // One after the other, so messages keep their order. Cinder's own thread can be busy.
     static dispatch_queue_t queue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ queue = dispatch_queue_create("dev.inimi.cinder.messages", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
     dispatch_async(queue, ^{
-        id answer = value([CinderHost.shared ask:self.session feature:kMessages name:@"message" args:text(@[what])]);
+        id answer = value([CinderHost.shared ask:self.session feature:kMessages name:@"message" args:question]);
         NSNumber *pending = [answer isKindOfClass:NSDictionary.class] ? answer[@"pending"] : nil;
         if ([pending isKindOfClass:NSNumber.class]) [self later:pending feature:kMessages done:use];
         else use(answer);
