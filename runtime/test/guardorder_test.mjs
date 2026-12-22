@@ -35,7 +35,7 @@ const pick = list => list[Math.floor(rnd() * list.length)];
 // The test plugins, the same for both hosts. G.call(name, st, apply) decides how each call ends:
 // at once, or later through a gate (phone) / a thenable (desktop). starts[name]: the plugin's current
 // start; legit[name]: the starts in which it finished while that start was current and it was on.
-const G = { starts: {}, legit: {}, cancelled: false };
+const G = { starts: {}, legit: {}, cancelled: false, cancelledBy: new Set() };
 globalThis.go = G;
 const PLUGINS = `
     import definePlugin from "@utils/types";
@@ -65,7 +65,7 @@ G.on = name => enabled.get(name) === true;
 const ends = (name, st, cancel) => {
     const live = G.starts[name] === st && G.on(name);
     if (live && !cancel) (G.legit[name] ??= new Set()).add(st);
-    if (live && cancel) G.cancelled = true;
+    if (live && cancel) { G.cancelled = true; G.cancelledBy.add(name); }
 };
 const marks = (content, n) => [...content.matchAll(new RegExp(` ${MARK[n]}(\\d+)`, "g"))].map(m => +m[1]);
 const request = () => rnd() < 0.3
@@ -73,7 +73,7 @@ const request = () => rnd() < 0.3
     : [SEND, "/channels/1/messages", JSON.stringify({ content: "m", nonce: "1" })];
 const begin = (C, log) => {
     for (const n of ALL) { enabled.set(n, false); C.syncOne(n); }
-    G.legit = {}; G.cancelled = false;
+    G.legit = {}; G.cancelled = false; G.cancelledBy = new Set();
     const atStart = ALL.filter(() => rnd() < 0.6);
     for (const n of atStart) { enabled.set(n, true); C.syncOne(n); }
     log.push(`on: ${atStart.join("+") || "none"}`);
@@ -198,7 +198,9 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
         for (const n of ALL) for (const st of marks(content, n))
             if (!G.legit[n]?.has(st)) fail(`${n}'s change from start ${st} went out, which wasn't current when it finished (${content})`, log);
         for (const n of atStart.filter(n => GUARDS.has(n) && G.on(n)))
-            if (!marks(content, n).length && !warns.some(w => w.startsWith(`[${n}]`)) && !G.cancelled)
+            // (a cancel the host can't carry out still sends what the protecting plugins did: only
+            // one of them cancelling excuses the ones after it, which were never asked)
+            if (!marks(content, n).length && !warns.some(w => w.startsWith(`[${n}]`)) && ![...G.cancelledBy].some(c => GUARDS.has(c)))
                 fail(`sent without ${n}, which is on, and nothing logged (${content})\n    log: ${warns.join(" | ")}`, log);
     }
     check(`desktop: ${RUNS} random orders of events (seed ${SEED}): the rule holds (${sent} sent)`, failures, 0);
