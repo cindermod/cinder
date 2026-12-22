@@ -5,6 +5,8 @@ live. Each list is what to do in Phoenix with Cinder (Windows) and what should h
 plugin passes, drop it here and change its rows to "checked live". Plugins with an open PR keep
 their live check in the PR.
 
+For a shared Windows test session, start with the [grouped checklist](live-session.md). It covers setup, expected results and cleanup for merged changes and separate PR builds.
+
 Most need a second account: "the alt" below.
 
 ## NoOnboardingDelay (stock: nothing to check in Cinder)
@@ -47,6 +49,16 @@ Windows, 2.0.101989. In a server or DM only the test accounts read, with a stick
    suggestions while typing: both as with the plugin off.
 5. Plugin on, a sticker you can't use: as with the plugin off.
 The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
+
+## SecretRingToneEnabler
+Windows, 2.0.101989. Needs the alt, to call the main account. Outside Discord's Halloween and winter
+ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.
+1. Plugin off: the alt calls, the normal ring plays.
+2. Plugin on: one of the two secret rings plays (the beat one or Snow Halation). A second call in the
+   same session plays the same one. After a few restarts, both have been heard.
+3. "Only play the Snow Halation Theme" on: Snow Halation, every restart (try three).
+4. Plugin off again: the normal ring.
+The log has `the ring is always a secret one` (or `always Snow Halation`) at startup.
 
 ## NotificationVolume
 Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
@@ -134,6 +146,22 @@ Needs an account that talks to people it isn't friends with (a throwaway likely 
 7. Offline (or the request refused): "Couldn't load your affinities" with Retry.
 8. With the settings open, switch accounts: the list reloads for the new account. Message then never
    opens the old account's DM.
+
+## NoUnblockToJump
+Windows. Needs a second account you can block and ignore, with a message from it in a channel you
+can see, and a message from someone you haven't blocked as a control. Judge by what the jump does:
+the log line ("jumps answer allowed", once a session) comes from the first jump of any kind, so it
+only says the hook runs.
+1. Plugin off, control: Jump from Pins and from Search to the control message goes there.
+2. Plugin off, blocked: the same jumps to the blocked account's message open "Soo... you blocked
+   this person" (Phoenix's own, unchanged).
+3. Plugin on, blocked: from Pins, from Search and from a reply to the message, each jump goes to the
+   message with no dialog. The message still shows as blocked, and the account is still blocked.
+4. Plugin on, control: the control jumps still go where they should.
+5. Unblock, ignore instead, and repeat 2 and 3: no "you ignored this person" dialog with the plugin on.
+6. Likely spammer (with "Are you sure?" if you moderate there): Discord sets that flag, so it can't be
+   set up on demand. Check it if such a message turns up; otherwise it rests on the static checks
+   (the same answer covers every reason: `test/nounblocktojump_check_test.cpp`).
 
 ## PictureInPicture
 Windows. Needs a channel with a video attachment (and a voice message, if there is one). Don't turn
