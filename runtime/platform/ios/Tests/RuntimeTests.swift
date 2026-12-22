@@ -31,6 +31,8 @@ final class RuntimeTests: XCTestCase {
         }
         func send(_ text: String) -> String? { host.phoenixMessage(session, text, "1") }
         var last: String? { lock.withLock { words.last } }
+        /// Why a change counted for nothing comes first, and then that the message stays the same.
+        var lastTwo: [String] { lock.withLock { words.suffix(2) } }
     }
 
     /// What runs besides the plugins that are always on (NoTrack, Settings).
@@ -179,14 +181,14 @@ final class RuntimeTests: XCTestCase {
         replace("12345678")  // four more than the shortcut
         let fill = { String(repeating: "a", count: $0) }
         XCTAssertEqual(client.send("/brb" + fill(1992))?.utf16.count, 2000)
-        XCTAssertNil(client.send("/brb" + fill(1993))); XCTAssertEqual(client.last, "too-long")
+        XCTAssertNil(client.send("/brb" + fill(1993))); XCTAssertEqual(client.lastTwo, ["too-long", "same"])
         XCTAssertEqual(client.send("/brb" + fill(1997))?.utf16.count, 2005, "a longer original: the account may send 4000")
         XCTAssertNil(client.send("/brb" + fill(3993)))
         replace("")
-        XCTAssertNil(client.send("/brb")); XCTAssertEqual(client.last, "empty")
+        XCTAssertNil(client.send("/brb")); XCTAssertEqual(client.lastTwo, ["empty", "same"])
         replace("be right back")
         client.host.store.changesMessages = false
-        XCTAssertNil(client.send("/brb"), "at once"); XCTAssertEqual(client.last, "off")
+        XCTAssertNil(client.send("/brb"), "at once"); XCTAssertEqual(client.lastTwo, ["off", "same"])
         XCTAssertTrue(client.host.store.isOn("TextReplace", byDefault: false), "the plugins' own settings stay")
         client.host.store.changesMessages = true
         XCTAssertEqual(client.send("/brb"), "be right back")
@@ -341,7 +343,7 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform"])
         XCTAssertEqual(find("MessageLogger").hidesLine, "This plugin hides: edit, reply, forward, thread, pin, delete, mark unread, apps, bookmark, reminder")
         XCTAssertNil(find("TextReplace").hidesLine)
-        XCTAssertEqual(chosen(runtime.active), [], "nothing is on")
+        XCTAssertEqual(chosen(runtime.active), ["MessageLogger"], "only what is on by default")
         XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
         XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
         XCTAssertFalse(runtime.isAvailable(find("AlwaysTrust")))
