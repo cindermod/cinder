@@ -29,7 +29,7 @@ int main() {
     using namespace expov;
     const std::string_view pip = "2026-11-media-picture-in-picture";
 
-    // The list: what was agreed: one entry, PictureInPicture's, forced on.
+    // The list: one entry, PictureInPicture's, forced on.
     check("the list is PictureInPicture's experiment, forced on",
           kOverrideCount == 1 && pip == kOverrides[0].name && std::string_view(kOverrides[0].plugin) == "PictureInPicture" && kOverrides[0].value, true);
     bool listed_denied = false;
