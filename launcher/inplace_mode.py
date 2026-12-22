@@ -84,7 +84,7 @@ class Build:
     """One installed phoenix-<ver> folder. memo: what is remembered about it, changed here; save()
     writes it down (before and after the files change, so a cut run is known as ours)."""
 
-    def __init__(self, folder, channel, runtime, map_dirs, memo, save, copies=None, find_map=mapapply.find_map, can_start=None):
+    def __init__(self, folder, channel, runtime, map_dirs, memo, save, copies=None, can_start=None, find_map=mapapply.find_map):
         self.copy = copies and os.path.join(copies, f"{channel}-{os.path.basename(folder)}.json")
         self.folder, self.channel, self.runtime, self.map_dirs = folder, channel, runtime, map_dirs
         self.memo, self.save, self.find_map, self.can_start = memo, save, find_map, can_start

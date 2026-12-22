@@ -681,7 +681,8 @@ def test_damaged_files_are_fetched_only_after_a_yes(w, damage):
         assert not w.with_cinder[-1]
     w.answer = cinder.IDYES
     w.run()
-    assert urls and w.started[-1] == (exe_of(w), "patched") and w.with_cinder[-1]
+    taken = damage == "exe gone"        # Discord comes back, but isn't patched again before "try again"
+    assert urls and w.started[-1] == (exe_of(w), "stock" if taken else "patched") and w.with_cinder[-1] != taken
 
 
 def test_another_programs_file_blocks_cinder_only_until_the_user_says_so(w):

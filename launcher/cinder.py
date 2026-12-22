@@ -2193,10 +2193,13 @@ def _doctor_report(a):
     report = support_report.render(CINDER_HOME, "Windows", checks=checks, version=version,
                                    build=name.removeprefix("phoenix-") if name else None,
                                    runtime_root=os.path.join(LOCAL, "Cinder"))
-    update = in_place_on(a.source, a.config) and discord_updates.status(
-        load_state()["discord_update"], name.removeprefix("phoenix-") if name else None, time.time())
-    kept = kept_copy(a, a.config)
-    if kept and name:
+    update = kept = None
+    if name and a.config_readable is not False:
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, RecursionError):
+            if in_place_on(a.source, a.config):
+                update = discord_updates.status(load_state()["discord_update"], name.removeprefix("phoenix-"), time.time())
+            kept = kept_copy(a, a.config)
+    if kept:
         update = f"Discord {name.removeprefix('phoenix-')} is installed, but its update is skipped: Cinder opens {kept.removeprefix('phoenix-')}"
     if update:
         report += f"\n{update}"
@@ -2286,9 +2289,10 @@ def main(argv=None):
         if a.ask_discord_update:
             return ask_discord_update(a.ask_discord_update)
         if a.discord_update:
-            if a.discord_update == discord_updates.NOW and a.config.get("pin") and not in_place_on(a.source, a.config):
+            cfg = load_config()
+            if a.discord_update == discord_updates.NOW and cfg.get("pin") and not in_place_on(a.source, cfg):
                 newest = buildinfo.pick_version(a.source)
-                end_skip_now(a, a.config, newest.removeprefix("phoenix-") if newest else None)
+                end_skip_now(a, cfg, newest.removeprefix("phoenix-") if newest else None)
                 return 0 if not load_config().get("pin") else 1
             return 0 if choose_discord_update(load_state()["discord_update"].get("build"), a.discord_update) else 1
         if a.apply_update:

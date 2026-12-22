@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -165,7 +166,7 @@ class Rounds:
     """The watcher's DiscordUpdates with a feed and a clock of its own."""
 
     def __init__(self, w):
-        self.w, self.t, self.feed, self.asked = w, NOW, HERE, []
+        self.w, self.t, self.feed, self.asked = w, int(time.time()), HERE, []       # (an answer gets the real time)
         self.u = cinder.DiscordUpdates()
         self.a = cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime])
         w.mp.setattr(du, "newest", self.newest)
@@ -457,7 +458,7 @@ def copy(w, monkeypatch):
     os.rename(w.src, os.path.join(w.source, "phoenix-" + NEW))
     T.write(os.path.join(w.source, "install-state", "phoenix.toml"), f'next = "{NEW}"\n'.encode())
     w.maps, w.find_map = [], lambda *a, **k: (None, None, ["no map"])
-    w.mp.setattr(im.Build.__init__, "__defaults__", (None, w.find_map, None))
+    w.mp.setattr(im.Build.__init__, "__defaults__", (w.find_map,))
     w.a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
     return w
 
@@ -531,7 +532,7 @@ def test_the_question_comes_again_after_a_skip(copy, monkeypatch):
 
 
 def test_a_skip_with_the_copy_can_be_taken_back(copy):
-    assert cinder.main(["--discord-update", "now"]) == 0
+    assert cinder.main(["--discord-update", "now", "--source", copy.source]) == 0
     assert "pin" not in cinder.load_config()
 
 
