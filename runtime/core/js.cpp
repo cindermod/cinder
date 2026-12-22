@@ -1826,7 +1826,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     }
     if (res.empty()) return {};
     if (res != "DROP") {
-        if (token_guard::restore_event(std::string_view((const char*)frame, len), &res, secret)) return res;
+        if (token_guard::restore_event(std::string_view((const char*)frame, len), &res)) return res;
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 3) vp_log("js: %s goes to Phoenix as it came, the plugins' answer is another event or none", type.c_str());
         return {};

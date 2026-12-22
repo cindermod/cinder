@@ -173,17 +173,14 @@ inline bool hide_ready(std::string* text, std::string* secret) {
 }
 // An event as handlers changed it, on its way to Phoenix. A handler changes what is in an event, not
 // which one it is. `came`: as Discord sent it. False: Phoenix gets that one.
-inline bool restore_event(std::string_view came, std::string* answer, const std::string& secret) {
+inline bool restore_event(std::string_view came, std::string* answer) {
     Frame was, now;
     if (!read_frame(came, &was) || !read_frame(*answer, &now) || was.op != now.op || was.t != now.t) return false;
     if (was.t != "\"READY\"") return true;
     std::vector<Member> v;
     if (was.d.size() != 1 || !members(came, was.d[0], {"auth_token", "resume_gateway_url"}, &v)) return false;
-    std::vector<detail::Fixed> what = {{"resume_gateway_url", ""}};
-    for (const Member& m : v) {
-        if (m.key == "resume_gateway_url") what[0].value = came.substr(m.at, m.end - m.at);
-        else if (!secret.empty()) what.push_back({"auth_token", secret});
-    }
+    std::vector<detail::Fixed> what = {{"resume_gateway_url", ""}, {"auth_token", ""}};   // both as they came
+    for (const Member& m : v) what[m.key == "auth_token"].value = came.substr(m.at, m.end - m.at);
     return detail::fix(answer, now, what);
 }
 

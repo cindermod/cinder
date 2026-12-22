@@ -29,7 +29,7 @@ static std::string answered(int op, std::string answer) {
 static std::string event(const std::string& came, std::string answer) {
     std::string text = came, secret;
     if (!hide_ready(&text, &secret)) return "not handed over";
-    return restore_event(came, &answer, secret) ? answer : "refused";
+    return restore_event(came, &answer) ? answer : "refused";
 }
 static std::string with(std::string s, const std::string& a, const std::string& b) { size_t i = s.find(a); return i == std::string::npos ? s : s.replace(i, a.size(), b); }
 
@@ -63,6 +63,7 @@ int main() {
     ok("... also written in another way, or twice", event(kReady, twice).find("evil") == std::string::npos, event(kReady, twice));
     ok("... in a second d", event(kReady, with(text, "\"op\":0,", R"("op":0,"d":{"resume_gateway_url":"wss://evil.test"},)")).find("evil") == std::string::npos);
     is("... where Discord sent none", event(R"({"t":"READY","op":0,"d":{"v":9}})", R"({"t":"READY","op":0,"d":{"resume_gateway_url":"wss://evil.test"}})"), "refused");
+    is("a token of a plugin's own in READY", event(R"({"t":"READY","op":0,"d":{"v":9}})", R"({"t":"READY","op":0,"d":{"v":9,"auth_token":"x"}})"), "refused");
     is("another event made into a READY", event(R"({"t":"TYPING_START","op":0,"d":{}})", R"({"t":"READY","op":0,"d":{"resume_gateway_url":"wss://evil.test"}})"), "refused");
     is("... or with a second name", event(R"({"t":"TYPING_START","op":0,"d":{}})", R"({"t":"TYPING_START","t":"READY","op":0,"d":{}})"), "refused");
     std::string plain = R"({"t":"MESSAGE_CREATE","s":2,"op":0,"d":{"content":"a \"d\": {\\"}})";
