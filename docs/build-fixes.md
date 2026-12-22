@@ -13,8 +13,11 @@ The server only sends corrections.**
  scan + fixes = vp-symbols.json                   all good: nothing to publish
    |                                              one wrong: a person confirms, signs <build>.json
  Discord starts                                     |
-   +-- every 6 h, and after a crash: new fixes? <---+
+   +-- new fixes since? <---------------------------+
 ```
+
+Cinder asks again in the background when Discord starts and the last answer is over 6 hours old, and right
+away after a crash at start.
 
 This is how Linux works. Windows still installs from full [patch maps](patch-maps.md) until
 `cinder-scan` can do its whole scan; the last section says how it moves over.
