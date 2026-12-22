@@ -239,7 +239,7 @@ final class PrivacyTests: XCTestCase {
         // What the loader stores, earlier versions did, and later ones may.
         for key in [CinderRuntime.welcome, "Cinder.iOS.messages", "Cinder.iOS.host", "Cinder.iOS.hooking", "Cinder.iOS.plugins.v1", "Cinder.later"] { defaults.set(Data(message.utf8), forKey: key) }
         for name in ["react-native.plist", "phoenix.plist", "later"] { try Data(message.utf8).write(to: folder.appendingPathComponent(name)) }
-        XCTAssertEqual(host.stored, ["Cinder.crashes", "Cinder.iOS.changeMessages", "Cinder.iOS.host", "Cinder.iOS.hooking", "Cinder.iOS.messages", "Cinder.iOS.plugins.v1",
+        XCTAssertEqual(host.stored, ["Cinder.crashes", "Cinder.iOS.changeMessages", "Cinder.iOS.hooking", "Cinder.iOS.host", "Cinder.iOS.messages", "Cinder.iOS.plugins.v1",
                                      "Cinder.iOS.secrets", "Cinder.iOS.secretsOutdated", "Cinder.iOS.welcomeSeen", "Cinder.later", "Cinder.settings",
                                      "keychain: Translate.deeplApiKey", "keychain: Translate.kagiSession",
                                      "file: datastore.json", "file: later", "file: phoenix.plist", "file: react-native.plist", "running"])
