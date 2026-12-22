@@ -115,3 +115,38 @@ def test_zip_packages(tmp_path):
         mp.unpack_zip(packed(zipfile.ZIP_DEFLATED, ("a", b"\0" * (40 * MB))), str(tmp_path / "bomb"), everything)
     with pytest.raises(ValueError, match="packed in a way"):
         mp.unpack_zip(packed(zipfile.ZIP_LZMA, ("a", b"abc")), str(tmp_path / "lzma"), everything)
+
+
+def test_the_list_of_files_in_a_zip(tmp_path):
+    """Python reads the whole list before anything else, and keeps every entry: so its length is looked at first."""
+    whole = tmp_path / "x.apk"
+    with zipfile.ZipFile(whole, "w") as z:
+        z.writestr("a", b"abc")
+        z.comment = b"PK\5 a comment"
+    assert (lambda d: [p.name for p in (tmp_path / "ok").iterdir()])(mp.unpack_zip(str(whole), str(tmp_path / "ok"), lambda rel: True)) == ["a"]
+    one = b"PK\1\2" + b"\0" * 24 + b"\1\0" + b"\0" * 16 + b"a"                      # an entry of the list, 47 bytes
+    many = one * (12 * MB // len(one))
+    end = lambda size: b"PK\5\6" + b"\0" * 4 + b"\xff" * 4 + size.to_bytes(4, "little") + b"\0" * 6          # noqa: E731
+    zip64 = b"PK\6\6" + (44).to_bytes(8, "little") + b"\0" * 20 + (1).to_bytes(8, "little") * 2 + len(many).to_bytes(8, "little") + b"\0" * 8
+    locator = b"PK\6\7" + b"\0" * 4 + len(many).to_bytes(8, "little") + b"\1\0\0\0"
+    for name, data, why in (("long", many + end(len(many)), "list of files of 1"), ("64", many + zip64 + locator + end(47), "zip64"),
+                            ("none", b"x" * 100, "not a zip"), ("cut", many + end(len(many))[:-3], "not a zip"), ("empty", b"", "not a zip")):
+        (tmp_path / name).write_bytes(data)
+        tracemalloc.start()
+        with pytest.raises(ValueError, match=why):
+            mp.unpack_zip(str(tmp_path / name), str(tmp_path / (name + "-out")), lambda rel: True)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert peak < 2 * MB, name
+
+
+def test_names_that_are_not_files_on_every_system(tmp_path):
+    """They are passed over, and the rest comes out."""
+    odd = ["CON", "con.txt", "a/NUL", "a. ", "b.", "c /d", "e:f", "../g", "h//i", "/j", "k\x01"]
+    out, _, _ = unpack(tmp_path, b"".join(entry("files/" + n, b"x") for n in odd) + entry("files/good", b"y"))
+    assert out == {"good": b"y"}
+    with zipfile.ZipFile(tmp_path / "x.apk", "w") as z:
+        for n in odd + ["good"]:
+            z.writestr(n, b"y")
+    mp.unpack_zip(str(tmp_path / "x.apk"), str(tmp_path / "z"), lambda rel: True)
+    assert [p.name for p in (tmp_path / "z").rglob("*") if p.is_file()] == ["good"]

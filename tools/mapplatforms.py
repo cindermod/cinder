@@ -32,6 +32,7 @@ MAX_RATIO = 20                   # times its own size
 MAX_FILE = 2 << 30
 MAX_FILES = 100_000
 MAX_NAME = 1 << 12
+MAX_LIST = 4 << 20                   # bytes of the list of files at the end of a zip; an app's is well under 1 MB
 
 
 class _Limit:
@@ -146,10 +147,7 @@ def unpack_distro(distro, dest, wants=None, keep=None):
             if not name.startswith("files/") or not regular:
                 continue
             rel = name[len("files/"):]
-            parts = rel.split("/")
-            if not rel or ".." in parts or "" in parts or ":" in rel:   # never outside dest
-                continue
-            if wants and not wants(rel):
+            if not (parts := _place(rel)) or wants and not wants(rel):
                 continue
             _write(os.path.join(dest, *parts), body, keep)
     return dest
@@ -164,6 +162,15 @@ def _write(path, src, keep):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "xb") as out:
         shutil.copyfileobj(src, out, 1 << 20)
+
+
+def _place(rel):
+    """The parts of rel, a name in a package, or None when it can't be a file inside the folder on every
+    system: "..", drives, and names Windows reads as something else ("CON", "a. ")."""
+    try:
+        return mapapply._parts(rel)
+    except mapapply.MapError:
+        return None
 
 
 class _Counted:
@@ -183,21 +190,36 @@ def unpack_zip(archive, dest, wants, keep=None):
     import zipfile
     os.makedirs(dest)                           # fails when there is one
     limit = _Limit(os.path.getsize(archive))
-    with zipfile.ZipFile(archive) as z:
+    with open(archive, "rb") as f:
+        _check_list(f)
+        z = zipfile.ZipFile(f)
         for zi in z.infolist():
             limit.file(zi.file_size)
             rel = zi.filename.replace("\\", "/")
-            parts = rel.split("/")
             mode = (zi.external_attr >> 16) & 0o170000
             if zi.is_dir() or mode not in (0, 0o100000):    # links and the like
                 continue
-            if not rel or ".." in parts or "" in parts or ":" in rel or not wants(rel):
+            if not (parts := _place(rel)) or not wants(rel):
                 continue
             if zi.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):    # the ones read a bit at a time
                 raise ValueError(f"{rel}: packed in a way apps aren't: refused")
             with z.open(zi) as fin:
                 _write(os.path.join(dest, *parts), _Counted(fin, limit), keep)
     return dest
+
+
+def _check_list(f):
+    """Refuse a zip whose list of files is too long, before Python reads all of it into memory. f: the open zip."""
+    size = f.seek(0, 2)
+    f.seek(max(size - (1 << 16) - 22 - 20, 0))
+    tail = f.read()
+    end = len(tail) - 22 if tail[-22:-18] == b"PK\5\6" and tail[-2:] == b"\0\0" else tail.rfind(b"PK\5\6")     # as zipfile finds it
+    if end < 0 or len(tail) - end < 22:
+        raise ValueError("not a zip, or it ends in the middle")
+    if tail[max(end - 20, 0):end].startswith(b"PK\6\7"):                # the form for more than 65535 files or 4 GB
+        raise ValueError("the package is a zip64, which apps aren't: refused")
+    if (length := struct.unpack_from("<I", tail, end + 12)[0]) > MAX_LIST:
+        raise ValueError(f"the package has a list of files of {length >> 20} MB: refused")
 
 
 class Platform:
