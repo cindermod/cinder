@@ -133,8 +133,6 @@ export default definePlugin({
 
     async load() {
         if (loading) return;   // one that is under way counts, also after off and on
-        clearTimeout(timer);
-        timer = undefined;
         loading = true;
         last = now();
         let rules: RuleSet[] | undefined;
@@ -144,6 +142,8 @@ export default definePlugin({
             rules = rulesFrom(await res.json());
         } catch (e) { logger.warn("could not load the rules:", e); }
         loading = false;
+        clearTimeout(timer);   // of a start since then
+        timer = undefined;
         if (!running) return;   // switched off meanwhile
         if (rules) {
             this.rules = rules;
