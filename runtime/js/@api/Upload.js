@@ -80,7 +80,9 @@ const nonce = () => String((BigInt(Date.now() - 1420070400000) << 22n));
 
 /** Sends a message with files. `extra` is merged into the message body (e.g. { flags }). */
 export async function sendFiles(channelId, files, content = "", extra = {}) {
+    const still = globalThis.__cinder.sender();   // an upload takes a while: the account can be switched meanwhile
     const attachments = await uploadFiles(channelId, files);
+    still();
     const { body } = await RestAPI.post({
         url: `/channels/${channelId}/messages`,
         body: { content, nonce: nonce(), attachments, ...extra },
@@ -101,8 +103,11 @@ export async function fetchMessage(channelId, messageId) {
 
 /** Adds files to one of your own messages, keeping its current attachments. */
 export async function addFilesToMessage(channelId, messageId, files) {
+    const still = globalThis.__cinder.sender();
     const msg = await fetchMessage(channelId, messageId);
+    still();
     const added = await uploadFiles(channelId, files);
+    still();
     const offset = (msg?.attachments?.length ?? 0) + 1;
     const fresh = added.map((a, i) => ({ ...a, id: String(offset + i) }));
     const { body } = await RestAPI.patch({
