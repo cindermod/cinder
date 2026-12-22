@@ -5671,6 +5671,124 @@ def _sound_play_caller_ok(before, targets=()):
     return no_value or set(range(0x30, 0x38)) <= wrote
 
 
+def _last_run(img, site):
+    """The caller's instructions that always run right before the call at site: after its last call,
+    jump or jump target."""
+    b, e = img.func_of(site)
+    ins = list(img.disasm(b, e))
+    targets = {int(x.op_str, 16) for x in ins if x.mnemonic.startswith("j") and x.op_str.startswith("0x")}
+    return _straight_run([x for x in ins if x.address < site], targets, site)
+
+
+def _straight_run(before, targets, site):
+    if site in targets:
+        return []
+    run = []
+    for x in before:
+        if x.address in targets:
+            run = []
+        if x.mnemonic == "call" or x.mnemonic.startswith("j"):
+            run = []
+        else:
+            run.append(x)
+    return run
+
+
+def _stack_float_ok(run, at, end):
+    """Whether run passes a float in the stack slot at [rsp + at] and nothing from [rsp + end] on.
+    The slot's last write must be a movss, or a dword 0 (0.0: a silent sound)."""
+    last = None
+    for x in run:
+        m = re.match(r"(\w+) ptr \[rsp \+ (0x[0-9a-f]+|\d+)\], (.+)$", x.op_str)
+        if not m or m.group(1) not in _PTR_BYTES or x.mnemonic in ("cmp", "test", "bt"):
+            continue
+        a, size = int(m.group(2), 0), _PTR_BYTES[m.group(1)]
+        if a + size > end:
+            return False
+        if a < at + 8 and a + size > at:
+            last = (x.mnemonic, a, size, m.group(3))
+    return last is not None and last[1:3] == (at, 4) and (
+        (last[0] == "movss" and last[3].startswith("xmm")) or last[0::3] == ("mov", "0"))
+
+
+def _ring_command(run):
+    """Whether run makes the ring's command in [rcx]: its tag, 0x8000000000000000, at +0 and its
+    volume, a float, at +0x18, with rcx left pointing at it for the call."""
+    tag, sets = None, {}
+    for x in run:
+        dst, _, src = x.op_str.partition(", ")
+        if dst in ("rcx", "ecx", "cx", "cl"):
+            sets = {}
+        elif dst in ("rax", "eax", "ax", "al"):
+            tag = src if x.mnemonic == "movabs" else None
+        m = re.match(r"\w+ ptr \[rcx(?: \+ (0x[0-9a-f]+|\d+))?\]$", dst)
+        if m and src:
+            sets[int(m.group(1) or "0", 0)] = (x.mnemonic, tag if src == "rax" else src)
+    vol = sets.get(0x18, ("", ""))
+    return sets.get(0) == ("mov", "0x8000000000000000") and vol[0] == "movss" and vol[1].startswith("xmm")
+
+
+def _sound_send(img):
+    """NotificationVolume: Phoenix's send of a command to its sound thread, send(cmd*) (0x9b7cc9d on
+    2.0.101989). sound_play posts its Play through it, and so does the incoming call ring (the
+    function naming "call_ringing_snow_halation"), which makes its own command: tag
+    0x8000000000000000, its volume a float at +0x18. The runtime scales that one volume, by its
+    tag, so the ring must be the only caller that sends it."""
+    ring = _one({b for b, _ in funcs_referencing(img, "call_ringing_snow_halation")}, "sound_send: the call ring")
+    fn = _one({f for f in _callees(img, _sound_play(img)) & _callees(img, ring)
+               if any(_ring_command(_last_run(img, s)) for s in _call_sites(img, f) if img.func_of(s)[0] == ring)},
+              "sound_send: the function the player and the call ring both send with")
+    others = [s for s in _call_sites(img, fn) if img.func_of(s)[0] != ring]
+    for s in others:
+        b, e = img.func_of(s)
+        if any(x.mnemonic == "movabs" and x.op_str.endswith(", 0x8000000000000000") for x in img.disasm(b, e)):
+            raise PatchError(f"sound_send: the caller at {s:#x} may send the ring's command too")
+    if any(not _ring_command(_last_run(img, s)) for s in _call_sites(img, fn) if img.func_of(s)[0] == ring):
+        raise PatchError("sound_send: the ring sends something else too")
+    head = list(img.disasm(*img.func_of(fn)))[:12]
+    if not any(x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[rbp \+ 0x[0-9a-f]+\], rcx", x.op_str) for x in head):
+        raise PatchError(f"sound_send: {fn:#x} does not take the command in rcx")
+    return fn
+
+
+def _voice_sounds(img):
+    """NotificationVolume: the voice engine's bundled sounds, {"play": one-shot, "loop": looped}
+    (0x9b7d674 and 0x9b7bafc on 2.0.101989), both called only by the call sounds actor (the
+    function naming "call sounds: the engine ended the ring"): joining, leaving and the like in a call. The one-shot takes
+    twelve arguments, its volume a float in slot 9; the loop six, its volume a float in slot 5.
+    Every call site must pass that float and nothing past the last slot. The fetched sounds
+    (soundboard, entrance sounds) use another function, which is left alone."""
+    cache = img.__dict__.setdefault("_voice_sounds_cache", {})
+    if cache:
+        return cache
+    actor = _one({b for b, _ in funcs_referencing(img, "call sounds: the engine ended the ring")}, "voice_sounds: the call sounds actor")
+    out = {}
+    for kind, last, slot in (("play", 12, 9), ("loop", 6, 5)):
+        at, end = 0x20 + 8 * (slot - 5), 0x20 + 8 * (last - 4)
+        hits = []
+        for f in _callees(img, actor):
+            try:
+                b, e = img.func_of(f)
+            except PatchError:
+                continue
+            if b != f or e - b > 0x400 or _callers(img, f) != {actor}:
+                continue
+            ins = list(img.disasm(b, e))
+            if _stack_arg_slots(ins) == set(range(5, last + 1)) and _reads_float_slot(ins, slot) \
+                    and all(_stack_float_ok(_last_run(img, s), at, end) for s in _call_sites(img, f)):
+                hits.append(f)
+        out[kind] = _one(hits, f"voice_sounds: the call sounds actor's {kind}")
+    cache.update(out)
+    return cache
+
+
+def _reads_float_slot(ins, slot):
+    """Whether every read of the stack argument `slot` is a movss load."""
+    reads = [x for x in ins if re.search(r"\[rbp \+ 0x[0-9a-f]+\]", x.op_str) and slot in (_stack_arg_slots(ins[:16] + [x]) or ())
+             and slot not in (_stack_arg_slots(ins[:16]) or ())]
+    return bool(reads) and all(x.mnemonic == "movss" and x.op_str.startswith("xmm") for x in reads)
+
+
 def _masked_link_paste(img):
     """NoMaskedUrlPaste: the rich text editor's paste-a-link hook. The editors (the composer, edit
     and the other rich text fields) install it as a trait object; its method masked(out, selection,
@@ -6866,6 +6984,9 @@ SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "disc
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # NotificationVolume: the play of a bundled in-app sound on the audio thread (its volume is scaled)
 SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
+SYMBOLS.append(("sound_send", _sound_send, "discord.exe"))
+SYMBOLS.append(("voice_sound_play", lambda img: _voice_sounds(img)["play"], "discord.exe"))
+SYMBOLS.append(("voice_sound_loop", lambda img: _voice_sounds(img)["loop"], "discord.exe"))
 # ImageLink: the check that hides a message's text when it is only a link to an image or gif
 SYMBOLS.append(("msg_image_link_hide", sym_msg_image_link_hide, "discord.exe"))
 SYMBOLS.append(("msg_image_link_reply", sym_msg_image_link_reply, "discord.exe"))
@@ -6884,6 +7005,120 @@ SYMBOLS.append(("tray_icon_load", _tray_icon_load, "discord.exe"))
 # OverrideForumDefaults: the forum default layout and sort order getters
 SYMBOLS.append(("forum_default_layout", lambda img: _forum_defaults(img)["layout"], "discord.exe"))
 SYMBOLS.append(("forum_default_sort", lambda img: _forum_defaults(img)["sort"], "discord.exe"))
+
+
+# Experiment overrides (core/experiments.cpp): Phoenix's bool experiment evaluator.
+# eval(ctx, def, key, track_exposure) -> bool: without exposure tracking it asks for the account's
+# bucket and answers def->values[bucket] (the values slice at +0/+8, bounds-checked), or the
+# definition's default (+0x38) when there is no bucket or the bucket is held out (a list at
+# +0x20/+0x28); with tracking it does the same through a closure that also logs the exposure.
+# A definition is a static: its name (&'static str) at +0x10/+0x18, a date-shaped experiment id.
+# 2.0.101989: 0xc2859f0, 241 calls, 126 distinct definitions passed as `lea rdx, [def]`.
+# The runtime overrides only the names in EXPERIMENT_OVERRIDES (core/experiment_override.h's
+# kOverrides, the same list: tests/test_experiment_overrides.py checks they agree).
+EXPERIMENT_OVERRIDES = ["2026-11-media-picture-in-picture"]
+_EXPERIMENT_NAME = re.compile(rb"20\d\d-\d\d-[a-z0-9][a-z0-9-]*\Z")
+
+
+def _experiment_defs(img):
+    """{definition rva: name} for every (name, len) slice in .rdata/.data that points at a date-shaped
+    experiment id in .rdata: the definition is the 0x10 bytes before the slice. Experiment name
+    tables (the same slices without a definition around them) come out too; nothing refers to
+    their "definitions", so the evaluator search below never counts them."""
+    if "_experiment_defs_cache" in img.__dict__:
+        return img._experiment_defs_cache
+    rd = img.secs.get(".rdata")
+    out = {}
+    if rd is not None:
+        lo, hi = img.base + rd.VirtualAddress, img.base + rd.VirtualAddress + rd.Misc_VirtualSize
+        d = np.frombuffer(img.data, dtype=np.uint8)
+        delta = rd.PointerToRawData - rd.VirtualAddress
+        for va, a in _qwords(img):
+            ptr, ln = a[:-1], a[1:]
+            idx = np.nonzero((ptr >= lo) & (ptr < hi - 128) & (ln >= 10) & (ln <= 100))[0]
+            if not len(idx):
+                continue
+            off = (ptr[idx] - img.base).astype(np.int64) + delta
+            ok = (d[off] == 0x32) & (d[off + 1] == 0x30) & (d[off + 4] == 0x2D) & (d[off + 7] == 0x2D)
+            for i, o in zip(idx[ok], off[ok]):
+                raw = bytes(img.data[int(o):int(o) + int(ln[i])])
+                if _EXPERIMENT_NAME.match(raw):
+                    out[va + int(i) * 8 - 0x10] = raw.decode()
+    img._experiment_defs_cache = out
+    return out
+
+
+def _call_after(img, site, reg="rdx", limit=10):
+    """The target of the first direct call within `limit` instructions after `site` (a `lea reg,
+    [def]`), if nothing in between writes `reg`; else None."""
+    sub = {"rdx": ("rdx", "edx", "dx", "dl")}[reg]
+    for n, i in enumerate(img.disasm(site, site + 0x60)):
+        if n == 0:
+            if i.mnemonic != "lea" or not i.op_str.startswith(reg + ","):
+                return None
+            continue
+        if n > limit:
+            return None
+        if i.mnemonic == "call":
+            try:
+                return int(i.op_str, 16)
+            except ValueError:
+                return None
+        if i.mnemonic in ("ret", "jmp") or any(i.op_str.startswith(r + ",") for r in sub) and i.mnemonic not in ("cmp", "test"):
+            return None
+    return None
+
+
+def _experiment_eval_shape(img, fn):
+    """Whether fn reads a definition as the evaluator does (see above): the definition (rdx) kept in
+    a register R early, `test r9b, r9b` (track the exposure?), the values slice [R]/[R+8], the
+    held-out list [R+0x20]/[R+0x28] and the default byte at R+0x38."""
+    b, e = img.func_of(fn)
+    if b != fn or e - b > 0x200:
+        return False
+    ins = list(img.disasm(b, e))
+    keep = [i.op_str.split(",")[0] for i in ins[:8] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")
+            and i.op_str.split(",")[0] in ("rbx", "rsi", "rdi", "rbp", "r12", "r13", "r14", "r15")]
+    if len(set(keep)) != 1:
+        return False
+    r = keep[0]
+    reads = {i.op_str.split(",", 1)[1].strip() for i in ins if i.mnemonic == "mov"}
+    slots = {f"qword ptr [{r}]", f"qword ptr [{r} + 8]", f"qword ptr [{r} + 0x20]", f"qword ptr [{r} + 0x28]"}
+    default = any(i.mnemonic == "movzx" and i.op_str.endswith(f"byte ptr [{r} + 0x38]") for i in ins) or any(
+        a.mnemonic == "add" and a.op_str == f"{r}, 0x38" and c.mnemonic == "movzx" and c.op_str.endswith(f"byte ptr [{r}]")
+        for a, c in zip(ins, ins[1:]))
+    track = any(i.mnemonic == "test" and i.op_str == "r9b, r9b" for i in ins)
+    return slots <= reads and default and track
+
+
+def sym_experiment_eval_bool(img):
+    """Phoenix's bool experiment evaluator: of the call targets given 20 or more distinct experiment
+    definitions (`lea rdx, [def]` then the call), the one in the evaluator's shape. Every
+    overridable experiment (EXPERIMENT_OVERRIDES) this build defines must be read through it,
+    else the build is refused (the override would not reach it)."""
+    defs = _experiment_defs(img)
+    per = {}
+    for d in defs:
+        for site in img.refs(d):
+            t = _call_after(img, site)
+            if t is not None:
+                per.setdefault(t, set()).add(d)
+    # The bucket lookup (0xc283bb0 on 2.0.101989) gets many definitions too (experiments whose
+    # values are not plain bools are read through it directly): only the evaluator has the shape.
+    many = [t for t, ds in per.items() if len(ds) >= 20]
+    if not many:
+        raise PatchError(f"experiment evaluator: no call target gets 20 or more experiment definitions "
+                         f"({max((len(v) for v in per.values()), default=0)} at most)")
+    fn = _one([t for t in many if _experiment_eval_shape(img, t)], "experiment evaluator (bool)")
+    got = per[fn]
+    for name in EXPERIMENT_OVERRIDES:
+        mine = [d for d, n in defs.items() if n == name and img.refs(d)]
+        if mine and not any(d in got for d in mine):
+            raise PatchError(f"experiment evaluator: {name} is not read through {fn:#x} on this build")
+    return fn
+
+
+SYMBOLS.append(("experiment_eval_bool", sym_experiment_eval_bool, "discord.exe"))
 
 
 def _workspace_hooks(img):

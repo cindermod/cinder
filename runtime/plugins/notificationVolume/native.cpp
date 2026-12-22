@@ -6,12 +6,16 @@
 //   Play command with that volume to Phoenix's audio thread. The notification sound, the voice
 //   sounds (mute, unmute, push to talk), the play-by-name helper and an async player call it, for
 //   bundled sounds only. Its four stack arguments are slots 5 to 8; the hook forwards all eight.
-// Not covered: the incoming call ring (0x9b7cd40 picks it and sends its own command, tag 0 with
-// the volume at +0x18, straight to the sound thread through 0x9b7cc9d, not through sound_play),
-// and the sounds in a call (join, leave), which go to the voice engine instead. Soundboard sounds
-// go there too, and Vencord leaves them alone as well.
-// While the plugin is on, the volume is Phoenix's times the setting / 100, kept within [0, 1];
-// at 100 (or unset) Phoenix's call goes through unchanged.
+// Three more, each a pre-hook (core/prehook.h) that changes one float where Phoenix has just put it
+// and then lets the call go on as it was, so none of their other arguments are touched:
+//   sound_send (0x9b7cc9d)(cmd*), found by _sound_send, sends every command to that thread. The
+//   incoming call ring makes its own: tag 0x8000000000000000, volume f32 at +0x18. Only that tag is
+//   changed (sound_play's Play goes through here too, already scaled).
+//   voice_sound_play (0x9b7d674) and voice_sound_loop (0x9b7bafc), found by _voice_sounds, are the
+//   voice engine's bundled sounds in a call (join, leave, ..), volume f32 in stack slot 9 and 5.
+// Soundboard and entrance sounds use another function and keep their volume, as with Vencord.
+// While the plugin is on, the volume is Phoenix's times the setting / 100 (the player's also kept
+// within [0, 1]); at 100 (or unset) Phoenix's call goes through unchanged.
 #include <windows.h>
 #include <atomic>
 #include <cmath>
@@ -19,6 +23,7 @@
 #include <cstring>
 #include "MinHook.h"
 #include "core/plugins.h"
+#include "core/prehook.h"
 #include "core/settings.h"
 #include "core/symbols.h"
 
@@ -50,25 +55,86 @@ void refresh() {
 
 bool enabled() { return cinder_plugin_enabled(kPlugin, false); }
 
+// A volume times the factor; negative or NaN: silent.
+float scaled(float volume, float f) {
+    float v = volume * f;
+    return v >= 0.0f ? v : 0.0f;
+}
+
 u64 __fastcall play_hook(u64 a1, u64 a2, u64 a3, float volume, u64 a5, u64 a6, u64 a7, u64 a8) {
     if (!enabled()) return g_play_orig(a1, a2, a3, volume, a5, a6, a7, a8);
     refresh();
     float f = g_factor.load(std::memory_order_relaxed);
     if (f == 1.0f) return g_play_orig(a1, a2, a3, volume, a5, a6, a7, a8);
-    float v = volume * f;
-    if (!(v >= 0.0f)) v = 0.0f;   // NaN too
-    if (v > 1.0f) v = 1.0f;
-    return g_play_orig(a1, a2, a3, v, a5, a6, a7, a8);
+    float v = scaled(volume, f);
+    return g_play_orig(a1, a2, a3, v > 1.0f ? 1.0f : v, a5, a6, a7, a8);
 }
 
-// The builds sound_play was compared on (phxpatch._sound_play, test_build_scans.py). The hook
-// forwards eight arguments: a build not compared here could take others.
+// The pre-hooked functions, and where each has its volume.
+enum Kind : uintptr_t { kSend, kVoicePlay, kVoiceLoop };
+constexpr int kKinds = 3;
+constexpr const char* kSymbols[kKinds] = {"sound_send", "voice_sound_play", "voice_sound_loop"};
+constexpr u64 kRingTag = 0x8000000000000000ull;
+constexpr size_t kRingVolume = 0x18;
+constexpr size_t kSlot9 = 9 * 8, kSlot5 = 5 * 8;   // stack slot n is at entry rsp + 8n
+void* g_tramps[kKinds] = {};
+
+// Runs before Phoenix's function. The caller writes the volume anew for each call (the finders
+// check it), so changing it in place reaches this call only. No upper limit: the factor is at most
+// 1, so it is never louder than Phoenix's, whatever scale the voice engine takes.
+void __cdecl on_sound(uintptr_t kind, uintptr_t rcx, uintptr_t, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
+    if (!enabled()) return;
+    refresh();
+    float f = g_factor.load(std::memory_order_relaxed);
+    if (f == 1.0f) return;
+    uint8_t* at = nullptr;
+    if (kind == kSend) {
+        u64 tag = 0;
+        if (rcx) memcpy(&tag, (const void*)rcx, 8);
+        if (tag == kRingTag) at = (uint8_t*)rcx + kRingVolume;
+    } else if (kind == kVoicePlay) {
+        at = (uint8_t*)entry_rsp + kSlot9;
+    } else if (kind == kVoiceLoop) {
+        at = (uint8_t*)entry_rsp + kSlot5;
+    }
+    if (!at) return;
+    float v;
+    memcpy(&v, at, 4);
+    v = scaled(v, f);
+    memcpy(at, &v, 4);
+}
+
+// The builds the four functions were compared on (phxpatch._sound_play, _sound_send, _voice_sounds,
+// test_build_scans.py). The player's hook forwards eight arguments and the others know where a
+// volume is: a build not compared here could differ.
 constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
 
 bool checked_build(const char* build) {
     for (const char* b : kCheckedBuilds)
         if (strcmp(build, b) == 0) return true;
     return false;
+}
+
+// The ring and the sounds in a call: all three pre-hooks or none. Without them (a map from before
+// they were found) the player's hook still works.
+void start_calls() {
+    uint8_t* fns[kKinds];
+    for (int i = 0; i < kKinds; i++) {
+        fns[i] = cinder_symbol_opt(kSymbols[i]);
+        if (!fns[i]) { vp_log("NotificationVolume: %s not found on this build, the ring and call sounds keep their volume", kSymbols[i]); return; }
+    }
+    void* stubs[kKinds];
+    for (int i = 0; i < kKinds; i++) {
+        stubs[i] = make_prehook_stub((void*)&on_sound, (uintptr_t)i, &g_tramps[i]);
+        if (!stubs[i]) { vp_log("NotificationVolume: no pre-hook stub, the ring and call sounds keep their volume"); return; }
+    }
+    MH_STATUS st = MH_OK;
+    int made = 0;
+    for (; made < kKinds && st == MH_OK; made += st == MH_OK) st = MH_CreateHook(fns[made], stubs[made], &g_tramps[made]);
+    for (int i = 0; i < kKinds && st == MH_OK; i++) st = MH_EnableHook(fns[i]);
+    if (st != MH_OK)
+        for (int i = 0; i < made; i++) MH_RemoveHook(fns[i]);   // (disables it first when enabled)
+    vp_log("NotificationVolume: ring and call sound hooks %s", MH_StatusToString(st));
 }
 
 void start() {
@@ -81,6 +147,7 @@ void start() {
     if (st == MH_OK) st = MH_EnableHook(play);
     if (st != MH_OK && made) MH_RemoveHook(play);
     vp_log("NotificationVolume: hook %s", MH_StatusToString(st));
+    if (st == MH_OK) start_calls();
 }
 
 }  // namespace
