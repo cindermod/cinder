@@ -9,6 +9,9 @@ curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
+**There is no public release yet**, so these commands don't work for now. Until then you can
+[build Cinder from source](development.md). On Linux, start with [the steps below](#linux-step-by-step).
+
 `https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
@@ -20,15 +23,70 @@ Both modes keep your original Discord installation. Pick the one that matches ho
 | Mode | Open Discord with Cinder | Open regular Discord |
 |---|---|---|
 | **Alongside** | Open **Cinder**. | Quit Cinder and use your usual Discord shortcut. |
-| **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. |
+| **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. On Linux: `sh ~/.local/share/cinder/install.sh --repair --mode alongside`. |
 
 The Windows graphical installer creates a separate Cinder shortcut. In PowerShell, a first
 Stable install defaults to Replace. Choose `-Mode Alongside` to keep your usual shortcut.
 PTB and Canary always install alongside Stable.
 
 On Mac, **Open Cinder when Discord opens** is checked by default. Clear it for Alongside.
-On Linux, check the install summary for the launcher to use. The installer chooses a mode
-based on the Discord app it finds. See [Modes](#modes) to override that choice.
+On Linux, the installer chooses a mode based on the Discord app it finds and names the app to
+open at the end. See [Modes](#modes) to override that choice.
+
+## Linux, step by step
+
+### What you need
+
+- A 64-bit Intel or AMD computer (x86-64) and glibc 2.35 or newer, for example Ubuntu 22.04, Debian 12,
+  Fedora 36 or an up-to-date Arch. `ldd --version` shows your glibc.
+- About 1.4 GB free in your home folder if Cinder has to download Discord's new app. Afterwards it takes about 1 GB.
+- `curl` or `wget`, `tar` and Python 3.9 or newer. The installer looks for Python and `tar` itself. When one is missing, it
+  shows the command and asks before it runs it with `sudo`. To install them yourself first:
+
+| System | Command |
+|---|---|
+| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli` |
+| Fedora | `sudo dnf install curl python3 tar brotli` |
+| Arch | `sudo pacman -S --needed curl python tar brotli` |
+
+`brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
+fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
+
+### Install
+
+1. Run the command from the top of this page as your normal user, without `sudo`. Without `curl`:
+   `wget -qO- https://cinder.inimi.dev/dl/install.sh | sh`. On Ubuntu and Debian you can use
+   [the package](#no-terminal-cinder-setupdeb-debian-ubuntu) instead.
+2. Read what it is going to do and answer **Install Cinder?**.
+3. Open the app named at the end from your app menu, **Cinder** or **Discord**, and sign in.
+
+Which one it is depends on the Discord you have:
+
+| Your Discord | What the installer does |
+|---|---|
+| From Discord's `.deb`, your distribution, Flatpak or Snap | Leaves it alone. It downloads Discord's new app to `~/.local/opt/cinder-phoenix` and adds **Cinder** to your app menu (Alongside). |
+| Discord's new app (Phoenix), in [a folder it searches](#what-each-system-gets-today) | Uses that copy. **Discord** in your app menu opens it with Cinder (Replace). |
+| None | Downloads Discord's new app. **Discord** in your app menu opens it with Cinder (Replace). |
+
+Cinder can't be loaded into the Flatpak or Snap Discord, or into the regular Discord from a package. They
+stay as they are, and `discord://` links keep opening them.
+
+### If the terminal can't find `cinder`
+
+The command is `~/.local/bin/cinder`. Some systems don't look in `~/.local/bin`, and Ubuntu and Debian only do
+after you sign in again if the folder is new. Until then, use the full path, for example `~/.local/bin/cinder --status`.
+
+### Update and remove
+
+- `cinder --update` installs the newest Cinder. If the installer downloaded Discord's app, this also moves it to a
+  newer build when the release brings one. That copy doesn't update itself, and Cinder doesn't look for new Discord
+  builds in the background. A copy you installed yourself is yours to update.
+- `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
+  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well.
+- If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
+
+If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
+`~/.local/share/cinder/install.log`.
 
 ## First launch
 
@@ -39,6 +97,21 @@ show a dialog, look for a banner or a desktop notification instead.
 Cinder remembers the welcome in the local settings file. Reconnecting, switching Discord accounts
 or updating Cinder while keeping those settings won’t show it again. Existing installations see it
 once when they first run a build that includes the welcome.
+
+### Why Discord asks you to sign in again
+
+Cinder may run a different copy of Discord than the one you used before. Discord treats a copy outside its own
+install folder as a separate app: it doesn't update itself and keeps its own data, including your login.
+
+| System | The copy Cinder runs | Where that copy keeps your login |
+|---|---|---|
+| Windows | Cinder's build in `%LOCALAPPDATA%\Cinder\builds` | `%LOCALAPPDATA%\DiscordPhoenix` |
+| macOS | Cinder's build in `~/Library/Application Support/Cinder/builds` | `~/Library/Application Support/libdiscord` |
+| Linux | Discord's new app itself, unchanged | That app's own data, apart from the regular Discord's. If you already used the new app, you stay signed in. |
+
+So you sign in once in Discord with Cinder, and your regular Discord stays signed in as before. Cinder updates and new
+Discord builds keep the login. Uninstalling Cinder leaves that data in place. To end the session, log out in
+that copy before you uninstall, or remove it under **User Settings → Devices** in any Discord.
 
 ## After a Discord update
 
@@ -51,6 +124,10 @@ If the compatibility check offers **Pause Cinder**, **Skip update** or **Uninsta
 choose **Pause Cinder** to keep using regular Discord while you wait for support. **Skip update**
 can keep a copy managed by the installer on its current build. Discord can still update its
 own installation. **Uninstall Cinder** removes Cinder.
+
+On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
+downloaded only changes with `cinder --update`, or when you run
+`sh ~/.local/share/cinder/install.sh --check-update` and accept a newer build.
 
 When a compatible Cinder release becomes available, the question changes.
 
@@ -68,7 +145,8 @@ See [Cinder updates](updater.md) for automatic update settings and
 
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
 can run. A `.deb` doesn't: a double click opens it in the desktop's software app (GNOME Software, App
-Center), and Install there asks for the password the usual way. `make_manifest.py --out` writes
+Center), and Install there asks for the password the usual way. If a double click doesn't open it, run
+`sudo apt install ./cinder-setup_<version>_all.deb` in the folder it is in. `make_manifest.py --out` writes
 `cinder-setup_<version>_all.deb` into every release with a Linux build (`install/linux-pkg/make_deb.py`,
 pure Python, the same bytes for the same inputs).
 
@@ -328,7 +406,6 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
   build it will run is false, or the gate choice is not Open; otherwise it says nothing either way),
   and says what happens to the regular Discord only when there is one (its
-
   shortcuts or `%LOCALAPPDATA%\Discord\Update.exe` / `Discord.exe`). CinderInstaller.exe does not look
   the build up and says Cinder "may not be able to change that". `-Gate`, else the last install's
   choice, else Open still decides.
@@ -341,7 +418,8 @@ Phoenix shows "No Access" to accounts Discord has not let in.
 
 Runs from the launchers when a new Discord build appears (Windows: the sign-in watcher runs
 `install.ps1 -CheckUpdate -Gui` once per new unbuilt build; Linux: the `cinder` launcher's slow path
-runs `install.sh --check-update --gui`; macOS: `cinder_mac.py` before building a new build), or by
+runs `install.sh --check-update --gui` once the installed Discord or Cinder has changed, so not
+for a build Discord only offers; macOS: `cinder_mac.py` before building a new build), or by
 hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
 
 - Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`).

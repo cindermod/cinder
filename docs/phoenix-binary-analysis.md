@@ -22,7 +22,7 @@ Root `ld_desktop_src/misc/incubator/libdiscord/`:
 - Test control (`discord-desktop/src/platform/test_control/*`): UI tree reads, press/type, selectors, screenshots, REST routing. Env `DISCORD_DESKTOP_CDP_SOCKET`, `DISCORD_DESKTOP_TEST_SIGN_IN`. Production log string: "test control: ignored, this build reads no debug env knobs".
 - Env overrides `LIBDISCORD_API_BASE`, `LIBDISCORD_GATEWAY_URL`, `LIBDISCORD_CDN_HOST`, `LIBDISCORD_WEB_ORIGIN`, ... exist but production ignores them: "...this build ignores developer env knobs (built without libdiscord-dev's `dev` feature)".
 - Settings keys `desktop.appearance.theme/custom_theme/gradient_preset/zoom`, `desktop.devtools.fps`, `desktop.phoenix.update_channel`, etc. "electron sync": Phoenix reuses/revokes sessions in sync with the Electron client.
-- Data dir names: Linux `discord-phoenix`, macOS `DiscordPhoenix`; Windows TBD (not created yet).
+- Data dir names: Linux `discord-phoenix`, macOS `DiscordPhoenix`, Windows `%LOCALAPPDATA%\DiscordPhoenix`.
 
 ## Ways in (assessment)
 A. Network layer (local proxy + user root CA; rustls-platform-verifier trusts the OS store unless pinned: to test). Read/modify REST + gateway JSON. No binary touching, survives updates. No custom UI.
