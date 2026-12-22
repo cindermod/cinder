@@ -6,18 +6,21 @@
 #import <dlfcn.h>
 #import <objc/runtime.h>
 
+NSString *const CinderDontSend = @"cinder:dont-send";
+
 static BOOL isAPI(NSURL *url) {
     NSString *host = url.host.lowercaseString;
     return [url.scheme isEqualToString:@"https"] && ([host isEqualToString:@"discord.com"] || [host hasSuffix:@".discord.com"])
         && [url.path hasPrefix:@"/api/"];
 }
 
-static const NSTimeInterval kSoon = 15;
+static const NSTimeInterval kSoon = 15, kAgain = 60;
 
 @interface CinderChange ()
 @property(nonatomic) NSData *typed, *changed, *request;
 @property(nonatomic) NSArray<NSString *> *added;
 @property(nonatomic) NSTimeInterval at;
+@property(nonatomic, copy) NSString *edited;  // the message, when it turned out to be an edit
 @end
 @implementation CinderChange
 @end
@@ -82,23 +85,54 @@ static BOOL holds(NSString *text, NSArray<NSString *> *added) {
     return any;
 }
 
-// Whether the plugins have been here already.
-static BOOL wasChanged(NSString *text, NSDictionary *message) {
+// The change this message has had already, if any. `edited`: the message's id, for an edit. Its text can
+// be the same as that of something sent before, so only a change that was made just now can be its own.
+static CinderChange *earlier(NSString *text, NSDictionary *message, NSString *edited) {
     NSData *print = fingerprint(text);
     NSTimeInterval at = sentAt(message);
     NSMutableArray<CinderChange *> *list = changes();
     @synchronized (list) {
+        if (edited) {
+            for (CinderChange *change in list.reverseObjectEnumerator) {
+                BOOL again = [change.edited isEqual:edited] && at < change.at + kAgain && [change.request isEqual:print];
+                BOOL first = !change.sent && at < change.at + kSoon && ([change.changed isEqual:print] || holds(text, change.added));
+                if (!again && !first) continue;
+                change.sent = YES;
+                change.edited = edited;
+                change.request = print;
+                return change;
+            }
+            return nil;
+        }
         for (CinderChange *change in list.reverseObjectEnumerator) {
-            if ([change.changed isEqual:print] || [change.request isEqual:print]) return change.sent = YES;
-            if ([change.typed isEqual:print]) return NO;  // Phoenix sent what was there before
+            if ([change.changed isEqual:print] || [change.request isEqual:print]) { change.sent = YES; return change; }
+            if ([change.typed isEqual:print]) return nil;  // Phoenix sent what was there before
         }
         for (CinderChange *change in list.reverseObjectEnumerator) {
             if (change.request || change.sent || at < change.at - 1 || at > change.at + kSoon || !holds(text, change.added)) continue;
             change.request = print;  // sent again after an error, it is the same one
-            return change.sent = YES;
+            change.sent = YES;
+            return change;
         }
     }
-    return NO;
+    return nil;
+}
+
+// The text before that change, in the form it is sent in. nil if that can't be told.
+static NSString *without(CinderChange *change, NSString *text) {
+    NSArray<NSString *> *added = change.added, *removed = change.removed;
+    if (!added.count || added.count != removed.count) return nil;
+    NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSMutableString *out = [text mutableCopy];
+    NSUInteger at = 0;
+    for (NSUInteger i = 0; i < added.count; i++) {
+        NSString *now = [added[i] stringByTrimmingCharactersInSet:space], *before = [removed[i] stringByTrimmingCharactersInSet:space];
+        NSRange found = now.length ? [out rangeOfString:now options:NSLiteralSearch range:NSMakeRange(at, out.length - at)] : NSMakeRange(NSNotFound, 0);
+        if (found.location == NSNotFound) return nil;
+        [out replaceCharactersInRange:found withString:before];
+        at = found.location + before.length;
+    }
+    return out;
 }
 
 // A GIF from the picker, or a shared invite or gift: a message that is only that link. The user didn't
@@ -117,28 +151,40 @@ BOOL CinderIsPickedLink(NSString *text) {
     return [@[@"gif", @"gifv", @"webp", @"mp4", @"webm"] containsObject:link.path.pathExtension.lowercaseString];
 }
 
-NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransform transform) {
+NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransform transform, BOOL *cancelled) {
     static NSRegularExpression *route;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        route = [NSRegularExpression regularExpressionWithPattern:@"^/api/(?:v[0-9]+/)?channels/([0-9]+)/messages(?:(/[0-9]+)|/announcement)?$" options:0 error:nil];
+        route = [NSRegularExpression regularExpressionWithPattern:@"^/api/(?:v[0-9]+/)?channels/([0-9]+)/(?:messages(?:/([0-9]+)|/announcement)?|(threads))$" options:0 error:nil];
     });
     if (!body.length || !isAPI(request.URL) || [request valueForHTTPHeaderField:@"Content-Encoding"]) return nil;
     NSString *path = request.URL.path;
     NSTextCheckingResult *match = [route firstMatchInString:path options:0 range:NSMakeRange(0, path.length)];
     if (!match) return nil;
-    BOOL edit = [match rangeAtIndex:2].location != NSNotFound;
-    if (![request.HTTPMethod isEqualToString:edit ? @"PATCH" : @"POST"]) return nil;
-    NSMutableDictionary *message = [NSJSONSerialization JSONObjectWithData:body options:NSJSONReadingMutableContainers error:nil];
+    BOOL post = [match rangeAtIndex:3].location != NSNotFound;
+    NSString *edited = [match rangeAtIndex:2].location != NSNotFound ? [path substringWithRange:[match rangeAtIndex:2]] : nil;
+    if (![request.HTTPMethod isEqualToString:edited ? @"PATCH" : @"POST"]) return nil;
+    NSMutableDictionary *whole = [NSJSONSerialization JSONObjectWithData:body options:NSJSONReadingMutableContainers error:nil];
+    if (![whole isKindOfClass:NSMutableDictionary.class]) return nil;
+    // A thread that starts without a message has none; what is typed there is sent as usual afterwards.
+    NSMutableDictionary *message = post ? whole[@"message"] : whole;
     if (![message isKindOfClass:NSMutableDictionary.class]) return nil;
-    NSString *text = message[@"content"];
+    NSString *sent = message[@"content"], *text = sent;
     if (![text isKindOfClass:NSString.class] || !text.length || CinderIsPickedLink(text)) return nil;
-    NSString *channel = [path substringWithRange:[match rangeAtIndex:1]];
-    if (wasChanged(text, message)) return nil;
-    NSString *changed = transform(text, channel);
-    if (!changed || [changed isEqualToString:text]) return nil;
+    CinderChange *change = earlier(text, message, edited);
+    if (change) {
+        text = edited ? without(change, text) : nil;
+        if (!text) return nil;
+    }
+    NSString *changed = transform(text, [path substringWithRange:[match rangeAtIndex:1]], edited);
+    if (changed == CinderDontSend) {
+        if (cancelled) *cancelled = YES;
+        return nil;
+    }
+    changed = changed ?: text;
+    if ([changed isEqualToString:sent]) return nil;
     message[@"content"] = changed;
-    return [NSJSONSerialization dataWithJSONObject:message options:NSJSONWritingWithoutEscapingSlashes error:nil];
+    return [NSJSONSerialization dataWithJSONObject:whole options:NSJSONWritingWithoutEscapingSlashes error:nil];
 }
 
 BOOL CinderReplaceMethod(Class cls, SEL selector, id (^make)(IMP original)) {
@@ -164,35 +210,48 @@ static NSURLRequest *withBody(NSURLRequest *request, NSData *body) {
 }
 
 BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, dispatch_block_t seen) {
-    NSData *(^rewrite)(const void *, NSURLRequest *, NSData *) = ^NSData *(const void *caller, NSURLRequest *request, NSData *body) {
-        if (!ours(caller) || !isAPI(request.URL)) return nil;
+    // YES when it must not be sent.
+    BOOL (^rewrite)(const void *, NSURLRequest *, NSData *__strong *) = ^BOOL(const void *caller, NSURLRequest *request, NSData *__strong *body) {
+        NSData *original = *body;
+        *body = nil;
+        if (!ours(caller) || !isAPI(request.URL)) return NO;
         seen();
+        BOOL cancelled = NO;
         @try {
-            return CinderRewriteMessage(request, body, transform);
+            *body = CinderRewriteMessage(request, original, transform, &cancelled);
         } @catch (NSException *) {
-            return nil;
+            *body = nil;
         }
+        return cancelled;
+    };
+    // Before it starts, so nothing goes out. The app hears of it as of any request that fails.
+    id (^stopped)(BOOL, id) = ^id(BOOL cancelled, NSURLSessionTask *task) {
+        if (cancelled) [task cancel];
+        return task;
     };
     // The caller is the code that sent the message to the session: blocks behind an IMP are jumped to.
     id (^send)(IMP) = ^id(IMP original) {
         SEL selector = @selector(dataTaskWithRequest:);
         return ^id(id session, NSURLRequest *request) {
-            NSData *body = rewrite(__builtin_return_address(0), request, request.HTTPBody);
-            return ((id (*)(id, SEL, id))original)(session, selector, body ? withBody(request, body) : request);
+            NSData *body = request.HTTPBody;
+            BOOL cancelled = rewrite(__builtin_return_address(0), request, &body);
+            return stopped(cancelled, ((id (*)(id, SEL, id))original)(session, selector, body ? withBody(request, body) : request));
         };
     };
     id (^sendThen)(IMP) = ^id(IMP original) {
         SEL selector = @selector(dataTaskWithRequest:completionHandler:);
         return ^id(id session, NSURLRequest *request, id done) {
-            NSData *body = rewrite(__builtin_return_address(0), request, request.HTTPBody);
-            return ((id (*)(id, SEL, id, id))original)(session, selector, body ? withBody(request, body) : request, done);
+            NSData *body = request.HTTPBody;
+            BOOL cancelled = rewrite(__builtin_return_address(0), request, &body);
+            return stopped(cancelled, ((id (*)(id, SEL, id, id))original)(session, selector, body ? withBody(request, body) : request, done));
         };
     };
     id (^uploadThen)(IMP) = ^id(IMP original) {
         SEL selector = @selector(uploadTaskWithRequest:fromData:completionHandler:);
         return ^id(id session, NSURLRequest *request, NSData *data, id done) {
-            NSData *body = rewrite(__builtin_return_address(0), request, data);
-            return ((id (*)(id, SEL, id, id, id))original)(session, selector, body ? withLength(request, body) : request, body ?: data, done);
+            NSData *body = data;
+            BOOL cancelled = rewrite(__builtin_return_address(0), request, &body);
+            return stopped(cancelled, ((id (*)(id, SEL, id, id, id))original)(session, selector, body ? withLength(request, body) : request, body ?: data, done));
         };
     };
     // URLSession is a class cluster. Hook each class that has its own version of a method.

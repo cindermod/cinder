@@ -6,7 +6,7 @@
 
 static NSString *const kSend = @"https://discord.com/api/v9/channels/123/messages";
 static NSString *const kEdit = @"https://discord.com/api/v9/channels/123/messages/456";
-static CinderTransform const upper = ^NSString *(NSString *text, NSString *channel) {
+static CinderTransform const upper = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
     return [NSString stringWithFormat:@"%@ in %@", text.uppercaseString, channel];
 };
 
@@ -100,11 +100,14 @@ static NSString *g_length;
                              @[@"POST", @"https://discord.com/api/v9/channels/123/messages/announcement"]]) {
         NSMutableDictionary *expected = [message mutableCopy];
         expected[@"content"] = @"HI / \"É\" 🔥 in 123";
-        XCTAssertEqualObjects(parsed(CinderRewriteMessage(request(route[0], route[1]), json(message), upper)), expected);
+        XCTAssertEqualObjects(parsed(CinderRewriteMessage(request(route[0], route[1]), json(message), upper, NULL)), expected);
     }
     for (NSArray *route in @[@[@"PATCH", kSend], @[@"POST", kEdit], @[@"GET", kSend], @[@"DELETE", kEdit],
                              @[@"PATCH", @"https://discord.com/api/v9/channels/123/messages/announcement"],
                              @[@"POST", @"https://discord.com/api/v9/channels/123/messages/456/crosspost"],
+                             @[@"POST", @"https://discord.com/api/v9/channels/123/messages/456/threads"],
+                             @[@"POST", @"https://discord.com/api/v9/channels/123/threads"],
+                             @[@"GET", @"https://discord.com/api/v9/channels/123/threads/search"],
                              @[@"POST", @"https://discord.com/api/v9/channels/123/typing"],
                              @[@"POST", @"https://discord.com/api/v9/channels/123/messages/456/ack"],
                              @[@"POST", @"https://discord.com/api/v9/channels/123/messages/bulk-delete"],
@@ -112,20 +115,20 @@ static NSString *g_length;
                              @[@"POST", @"http://discord.com/api/v9/channels/123/messages"],
                              @[@"POST", @"https://notdiscord.com/api/v9/channels/123/messages"],
                              @[@"POST", @"https://discord.com.example.org/api/v9/channels/123/messages"]])
-        XCTAssertNil(CinderRewriteMessage(request(route[0], route[1]), json(message), upper), @"%@", route);
+        XCTAssertNil(CinderRewriteMessage(request(route[0], route[1]), json(message), upper, NULL), @"%@", route);
 }
 
 - (void)testLeavesOtherBodiesAlone {
     NSMutableURLRequest *send = request(@"POST", kSend);
-    XCTAssertNil(CinderRewriteMessage(send, nil, upper));
-    XCTAssertNil(CinderRewriteMessage(send, [@"{" dataUsingEncoding:NSUTF8StringEncoding], upper));
+    XCTAssertNil(CinderRewriteMessage(send, nil, upper, NULL));
+    XCTAssertNil(CinderRewriteMessage(send, [@"{" dataUsingEncoding:NSUTF8StringEncoding], upper, NULL));
     for (id body in @[@[@"content"], @{}, @{@"content": @""}, @{@"content": NSNull.null}, @{@"content": @7}, @{@"flags": @4}])
-        XCTAssertNil(CinderRewriteMessage(send, json(body), upper), @"%@", body);
+        XCTAssertNil(CinderRewriteMessage(send, json(body), upper, NULL), @"%@", body);
     NSData *body = json(@{@"content": @"hi"});
-    XCTAssertNil(CinderRewriteMessage(send, body, ^NSString *(NSString *text, NSString *channel) { return nil; }));
-    XCTAssertNil(CinderRewriteMessage(send, body, ^NSString *(NSString *text, NSString *channel) { return text; }));
+    XCTAssertNil(CinderRewriteMessage(send, body, ^NSString *(NSString *text, NSString *channel, NSString *edited) { return nil; }, NULL));
+    XCTAssertNil(CinderRewriteMessage(send, body, ^NSString *(NSString *text, NSString *channel, NSString *edited) { return text; }, NULL));
     [send setValue:@"zstd" forHTTPHeaderField:@"Content-Encoding"];
-    XCTAssertNil(CinderRewriteMessage(send, body, upper));
+    XCTAssertNil(CinderRewriteMessage(send, body, upper, NULL));
 }
 
 - (void)testKeepsPickedLinks {
@@ -134,15 +137,15 @@ static NSString *g_length;
                              @"https://klipy.com/gifs/x", @"https://example.org/a/cat.GIF?size=2", @"https://discord.gg/abc",
                              @"https://discord.com/invite/abc", @"https://ptb.discord.com/invite/abc",
                              @"https://discord.gift/abc", @"https://discord.com/gifts/abc"])
-        XCTAssertNil(CinderRewriteMessage(send, json(@{@"content": link}), upper), @"%@", link);
+        XCTAssertNil(CinderRewriteMessage(send, json(@{@"content": link}), upper, NULL), @"%@", link);
     for (NSString *text in @[@"https://example.org/page", @"look https://discord.gg/abc", @"https://nottenor.com/view/1", @"https://discord.com/channels/1/2", @"a: b"])
-        XCTAssertNotNil(CinderRewriteMessage(send, json(@{@"content": text}), upper), @"%@", text);
+        XCTAssertNotNil(CinderRewriteMessage(send, json(@{@"content": text}), upper, NULL), @"%@", text);
 }
 
 - (void)testChangesAMessageOnce {
     NSMutableURLRequest *send = request(@"POST", kSend);
-    CinderTransform more = ^NSString *(NSString *text, NSString *channel) { return [text stringByAppendingString:@"!"]; };
-    NSString *(^sent)(NSDictionary *) = ^NSString *(NSDictionary *message) { return parsed(CinderRewriteMessage(send, json(message), more))[@"content"]; };
+    CinderTransform more = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; };
+    NSString *(^sent)(NSDictionary *) = ^NSString *(NSDictionary *message) { return parsed(CinderRewriteMessage(send, json(message), more, NULL))[@"content"]; };
     CinderChange *change = CinderMarkChanged(@"once", @"once!", nil);
     XCTAssertEqualObjects(sent(@{@"content": @"other"}), @"other!");
     XCTAssertFalse(change.sent);
@@ -156,12 +159,12 @@ static NSString *g_length;
 
 - (void)testRecognisesAChangedMessageInAnotherForm {
     NSMutableURLRequest *send = request(@"POST", kSend);
-    CinderTransform more = ^NSString *(NSString *text, NSString *channel) { return [text stringByAppendingString:@"!"]; };
+    CinderTransform more = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; };
     NSString *(^nonce)(NSTimeInterval) = ^(NSTimeInterval ago) {
         return @(((unsigned long long)((NSDate.date.timeIntervalSince1970 - ago) * 1000) - 1420070400000ull) << 22).stringValue;
     };
     BOOL (^changes)(NSString *, NSString *) = ^BOOL(NSString *text, NSString *when) {
-        return CinderRewriteMessage(send, json(when ? @{@"content": text, @"nonce": when} : @{@"content": text}), more) != nil;
+        return CinderRewriteMessage(send, json(when ? @{@"content": text, @"nonce": when} : @{@"content": text}), more, NULL) != nil;
     };
     CinderMarkChanged(@"@Bob /hi", @"@Bob hello there", @[@"hello there"]);
     XCTAssertTrue(changes(@"<@9> /hi", nonce(0)), @"without the new part it still has to be changed");
@@ -170,19 +173,82 @@ static NSString *g_length;
     XCTAssertFalse(changes(@"<@9> hello there", nonce(0)), @"sent again");
     XCTAssertTrue(changes(@"<@8> hello there", nonce(0)), @"another message");
     CinderMarkChanged(@":a: /hi", @":a: hello there", @[@"hello there"]);
-    XCTAssertFalse(changes(@"<:a:1> hello there", nil), @"an edit has no nonce");
+    XCTAssertFalse(changes(@"<:a:1> hello there", nil), @"also without a nonce");
+}
+
+- (void)testForumPosts {
+    NSString *url = @"https://discord.com/api/v9/channels/123/threads?use_nested_fields=1";
+    NSDictionary *post = @{@"name": @"a title", @"auto_archive_duration": @4320, @"applied_tags": @[@"5"],
+                           @"message": @{@"content": @"first", @"sticker_ids": @[], @"attachments": @[@{@"id": @"0", @"filename": @"a.png"}]}};
+    NSMutableDictionary *expected = [post mutableCopy], *message = [post[@"message"] mutableCopy];
+    message[@"content"] = @"FIRST in 123";
+    expected[@"message"] = message;
+    XCTAssertEqualObjects(parsed(CinderRewriteMessage(request(@"POST", url), json(post), upper, NULL)), expected, @"the title stays");
+    for (id other in @[@{@"name": @"a", @"type": @11}, @{@"name": @"a", @"message": @"x"}, @{@"name": @"a", @"message": @{}},
+                       @{@"name": @"a", @"message": @{@"content": @""}}, @{@"name": @"a", @"content": @"x"}])
+        XCTAssertNil(CinderRewriteMessage(request(@"POST", url), json(other), upper, NULL), @"%@", other);
+    for (NSString *method in @[@"PATCH", @"GET"]) XCTAssertNil(CinderRewriteMessage(request(method, url), json(post), upper, NULL));
+}
+
+- (void)testPluginsHearWhichMessageIsEdited {
+    __block NSString *heard = @"nothing";
+    CinderTransform listen = ^NSString *(NSString *text, NSString *channel, NSString *edited) { heard = edited; return nil; };
+    CinderRewriteMessage(request(@"PATCH", kEdit), json(@{@"content": @"hi"}), listen, NULL);
+    XCTAssertEqualObjects(heard, @"456");
+    CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": @"hi"}), listen, NULL);
+    XCTAssertNil(heard);
+}
+
+- (void)testAnEditThatTheBoxTookForANewMessage {
+    // Changes new messages only, as Text Replace does.
+    CinderTransform onlyNew = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
+        return edited ? nil : [text stringByReplacingOccurrencesOfString:@"/hi" withString:@"hello"];
+    };
+    NSString *(^edit)(NSString *) = ^NSString *(NSString *text) {
+        return parsed(CinderRewriteMessage(request(@"PATCH", kEdit), json(@{@"content": text}), onlyNew, NULL))[@"content"];
+    };
+    CinderChange *change = CinderMarkChanged(@"e1 /hi @Bob /hi", @"e1 hello @Bob hello", @[@"hello", @"hello"]);
+    change.removed = @[@"/hi", @"/hi"];
+    XCTAssertEqualObjects(edit(@"e1 hello <@9> hello"), @"e1 /hi <@9> /hi", @"back to what was typed, also in the form it is sent in");
+    change = CinderMarkChanged(@"e2 a b", @"e2 b", @[@""]);
+    change.removed = @[@"a "];
+    XCTAssertNil(edit(@"e2 b"), @"no telling where it was");
+    CinderMarkChanged(@"e3", @"e3!", nil);
+    XCTAssertNil(edit(@"e3!"));
+    // The words of a message that was sent earlier, typed by hand into an edit.
+    change = CinderMarkChanged(@"e4 /hi", @"e4 hello", @[@"hello"]);
+    change.removed = @[@"/hi"];
+    CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": @"e4 hello"}), onlyNew, NULL);
+    XCTAssertTrue(change.sent);
+    XCTAssertNil(edit(@"e4 hello"), @"stays as it was typed");
+}
+
+- (void)testACancelledMessageIsNeverSent {
+    BOOL cancelled = NO;
+    CinderTransform refuse = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text isEqual:@"no"] ? CinderDontSend : nil; };
+    XCTAssertNil(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": @"yes"}), refuse, &cancelled));
+    XCTAssertFalse(cancelled);
+    XCTAssertNil(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": CinderDontSend.mutableCopy}), refuse, &cancelled), @"a text like it is a text");
+    XCTAssertFalse(cancelled);
+    for (NSArray *route in @[@[@"POST", kSend], @[@"PATCH", kEdit]]) {
+        cancelled = NO;
+        XCTAssertNil(CinderRewriteMessage(request(route[0], route[1]), json(@{@"content": @"no"}), refuse, &cancelled));
+        XCTAssertTrue(cancelled);
+    }
 }
 
 - (void)testHooksEveryWayASessionSends {
     static BOOL mine = YES;
     static int seen;
     static const void *caller;
-    XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, upper, ^{ seen++; }));
+    XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, ^NSString *(NSString *text, NSString *channel, NSString *edited) {
+        return [text isEqual:@"stop"] ? CinderDontSend : upper(text, channel, edited);
+    }, ^{ seen++; }));
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.protocolClasses = @[Wire.class];
     Waiter *waiter = [Waiter new];
     NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:waiter delegateQueue:nil];
-    NSData *body = json(@{@"content": @"hi"});
+    __block NSData *body = json(@{@"content": @"hi"});
     NSMutableURLRequest *send = request(@"POST", kSend), *plain = request(@"POST", kSend);
     send.HTTPBody = body;
     for (NSMutableURLRequest *r in @[send, plain]) [r setValue:@(body.length).stringValue forHTTPHeaderField:@"Content-Length"];
@@ -209,6 +275,20 @@ static NSString *g_length;
             if (own) XCTAssertEqual(info.dli_fbase, me.dli_fbase, @"the caller is the code that sent the request");
         }
     XCTAssertEqualObjects(parsed(send.HTTPBody), @{@"content": @"hi"}, @"the app's own request object stays as it was");
+    // A plugin that cancels: nothing goes out, whichever way, and the app hears that it failed.
+    mine = YES;
+    body = json(@{@"content": @"stop"});
+    send.HTTPBody = body;
+    for (int way = 0; way < 3; way++) {
+        g_body = nil;
+        XCTestExpectation *done = [self expectationWithDescription:@"failed"];
+        waiter.done = way == 0 ? done : nil;
+        NSURLSessionTask *task = start(way, ^{ [done fulfill]; });
+        [task resume];
+        [self waitForExpectations:@[done] timeout:10];
+        XCTAssertEqual(task.error.code, NSURLErrorCancelled, @"way %d", way);
+        XCTAssertNil(g_body, @"way %d", way);
+    }
     [session invalidateAndCancel];
 }
 

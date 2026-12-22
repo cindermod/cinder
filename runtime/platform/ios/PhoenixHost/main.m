@@ -9,7 +9,7 @@
 #import <objc/runtime.h>
 
 // PhoenixDraft.h
-extern BOOL CinderHookDrafts(NSString *send, BOOL (^isBox)(UIView *), NSString *(^transform)(NSString *, NSString *), dispatch_block_t changed);
+extern BOOL CinderHookDrafts(NSString *send, BOOL (^isBox)(UIView *), NSString *(^transform)(NSString *, NSString *, NSString *), dispatch_block_t changed);
 
 static int g_failed;
 static NSString *g_body;  // of the last request that carried the form's field
@@ -106,7 +106,7 @@ static void checkDraft(UIWindow *window, dispatch_block_t then) {
     check([parts() containsObject:@"draft-ready"], @"Phoenix has the message box and buttons Cinder needs");
     NSString *forgot = @"Forgot your password?";
     CinderHookDrafts(forgot, ^BOOL(UIView *box) { return [box.accessibilityIdentifier isEqual:@"login"]; },
-                     ^NSString *(NSString *text, NSString *channel) { return [text stringByReplacingOccurrencesOfString:@"/hi" withString:@"hello there"]; }, ^{});
+                     ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByReplacingOccurrencesOfString:@"/hi" withString:@"hello there"]; }, ^{});
     press(named(window, @"Log In"));
     when(^BOOL { return named(window, forgot) != nil; }, 10, ^{
         after(1, ^{

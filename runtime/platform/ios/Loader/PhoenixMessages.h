@@ -5,20 +5,24 @@
 NS_ASSUME_NONNULL_BEGIN
 /// `body` with its message text run through the plugins, or nil to send it as it is. Only a message
 /// the user sends (POST .../channels/<id>/messages, or .../messages/announcement, which Phoenix's outbox
-/// uses for the same message) or edits (PATCH .../messages/<id>) is touched. A message that is only a GIF,
-/// invite or gift link stays as it is.
-FOUNDATION_EXPORT NSData *_Nullable CinderRewriteMessage(NSURLRequest *request, NSData *_Nullable body, CinderTransform transform);
+/// uses for the same message), edits (PATCH .../messages/<id>) or starts a forum post with (POST
+/// .../channels/<id>/threads; its title stays) is touched. A message that is only a GIF, invite or gift
+/// link stays as it is. `cancelled` is set when a plugin doesn't want it sent.
+FOUNDATION_EXPORT NSData *_Nullable CinderRewriteMessage(NSURLRequest *request, NSData *_Nullable body, CinderTransform transform, BOOL *_Nullable cancelled);
 
 /// A message whose text was changed before it became a request.
 @interface CinderChange : NSObject
 @property(atomic) BOOL sent;     // its request has been seen
 @property(atomic) BOOL waiting;  // it is still in the message box
+/// What stood where the `added` parts are now. The box can't always tell an edit from a new message;
+/// when the request turns out to be an edit, these are put back and the plugins asked again.
+@property(atomic, copy, nullable) NSArray<NSString *> *removed;
 @end
 
 /// Call when plugins have changed `typed` to `changed` somewhere else: in the message box, or in React
 /// Native. CinderRewriteMessage then leaves that message alone, so none is changed twice. `added` are
 /// the new parts, if known: Phoenix can send a text in another form than its box shows (mentions).
-/// Keeps fingerprints and `added` of the last 200, no messages. Any thread.
+/// Keeps fingerprints and the changed parts of the last 200, no messages. Any thread.
 FOUNDATION_EXPORT CinderChange *CinderMarkChanged(NSString *typed, NSString *changed, NSArray<NSString *> *_Nullable added);
 /// Whether `text` is only a GIF, invite or gift link. Those stay as they are.
 FOUNDATION_EXPORT BOOL CinderIsPickedLink(NSString *text);
@@ -26,8 +30,9 @@ FOUNDATION_EXPORT BOOL CinderIsPickedLink(NSString *text);
 FOUNDATION_EXPORT BOOL CinderIsWaiting(NSString *text);
 
 /// Runs the plugins on messages in the requests that code for which `ours` says YES gives to
-/// URLSession. `seen` is called for each request to Discord's API from there. NO if there is
-/// nothing to hook. Call it once.
+/// URLSession. A cancelled message fails like one without a connection, and nothing reaches Discord.
+/// `seen` is called for each request to Discord's API from there. NO if there is nothing to hook. Call
+/// it once.
 FOUNDATION_EXPORT BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, dispatch_block_t seen);
 
 /// Replaces an instance method of `cls`, also one it inherits, leaving other classes alone. `make`

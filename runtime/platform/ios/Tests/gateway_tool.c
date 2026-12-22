@@ -13,7 +13,7 @@
 
 typedef struct { char mine[256], ids[4096][64], name[32]; int count; } Sessions;
 static bool wanted(void *context, int event) { (void)context; (void)event; return true; }
-static void ready(void *context, const char *id, size_t n) { snprintf(((Sessions *)context)->mine, 256, "%.*s", (int)n, id); }
+static void ready(void *context, const char *id, size_t n) { snprintf(((Sessions *)context)->mine, 256, "%.*s", id ? (int)n : 1, id ? id : "\n"); }
 static const char *session(void *context, const char *id, size_t n) {
     Sessions *s = context;
     char text[64];

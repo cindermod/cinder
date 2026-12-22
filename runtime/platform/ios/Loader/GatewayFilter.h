@@ -17,7 +17,8 @@ typedef struct {
     void *context;
     /// Whether anyone wants this event now.
     bool (*wanted)(void *context, int event);
-    /// READY names this device's session. Called before anything else of that event, wanted or not.
+    /// READY names this device's session, or none (NULL). Called before anything else of that event,
+    /// wanted or not.
     void (*ready)(void *context, const char *id, size_t length);
     /// What plugins get for a session id. Plain ASCII without quotes. Valid until the next call.
     const char *(*session)(void *context, const char *id, size_t length);

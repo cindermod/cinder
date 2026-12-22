@@ -2,7 +2,10 @@
 #import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
-typedef NSString *_Nullable (^CinderTransform)(NSString *text, NSString *channel);
+/// Runs the plugins on a message the user sends, or edits when `edited` is that message's id. nil: leave
+/// it as it is. CinderDontSend, that same object: a plugin doesn't want it sent, and that is final.
+typedef NSString *_Nullable (^CinderTransform)(NSString *text, NSString *channel, NSString *_Nullable edited);
+FOUNDATION_EXPORT NSString *const CinderDontSend;
 
 /// Adds Cinder to Discord's React Native client: runtime/host/react-native runs in its engine and talks
 /// to CinderHost.
