@@ -1268,7 +1268,8 @@
   },
   "needs": [
    "choices"
-  ]
+  ],
+  "note": "Louder than 200% is only for this phone. Your account keeps 200%."
  },
  "whoReacted": {
   "verdict": "as-is",
