@@ -148,6 +148,22 @@ def test_so_has_every_address_it_leads_to(serve):
         assert serve.hits == ["/x", "/x"]       # the https server alone
 
 
+@pytest.mark.parametrize("ask", [
+    lambda base: mapapply._get(base + "/x", 100, time.monotonic() + 20),
+    lambda base: mapapply._load(base + "/one.json"),
+    lambda base: mapapply.hosted_maps(base, {"platform": "linux", "arch": "x64"}, deadline=20),
+], ids=["_get", "one map", "index.json"])
+def test_the_maps_follow_no_redirect_to_http(serve, monkeypatch, ask):
+    """index.json isn't signed, so nobody on the way may answer for it."""
+    trusting = trusting_the_test_issuer()
+    monkeypatch.setattr(net, "context", lambda: trusting)
+    base = serve("good").rsplit("/", 1)[0]
+    serve.redirect = serve(None)
+    with pytest.raises(OSError, match="redirected to http:.* .not https"):
+        ask(base)
+    assert len(serve.hits) == 1         # the https server alone
+
+
 def test_an_https_redirect_is_followed(serve):
     end = serve("good")
     first = serve("good")
