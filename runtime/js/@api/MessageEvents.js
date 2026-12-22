@@ -196,7 +196,9 @@ const onSend = base => (body, info) => {
     // the reply or the files, which weren't known there yet): its copies, as this run's own.
     const k = carriedAtEnter.get(info);
     const reuse = k && ((l, st) => {
-        if (l !== k.l || st !== k.st || !pick(l) || !fits(k.c.rd, body)) return null;
+        // (only for the message it was asked about: a protecting plugin that ran only on the request
+        // changed it since, so it is asked again, on what that left)
+        if (l !== k.l || st !== k.st || !pick(l) || !fits(k.c.rd, body) || !sameBase(k.base, state)) return null;
         const c = {
             get m() { return clone(k.c.m); },
             get o() { return { ...clone(state.o), allowedMentions: clone(k.c.o.allowedMentions), flags: k.c.o.flags }; },
@@ -302,9 +304,14 @@ function fresh(run) {
         get hasStickers() { rd.stickers = true; return false; }, get hasAttachments() { rd.files = true; return false; },
         openWarningPopout() { },
     };
-    return { m, o, rd, args: [run.channelId, m, o, props] };
+    return { m, o, rd, base: baseOf(run), args: [run.channelId, m, o, props] };
 }
 const assumed = rd => rd.reply || rd.stickers || rd.files;
+// What a listener at Enter was given (the message before it), to tell on the request whether its
+// answer is for the same message.
+const baseOf = run => ({ content: run.m.content, tts: !!run.m.tts, flags: run.o.flags ?? 0, mentions: clone(run.o.allowedMentions) });
+const sameBase = (b, state) => b.content === state.m.content && b.tts === !!state.m.tts && b.flags === (state.o.flags ?? 0) &&
+    b.mentions.repliedUser === state.o.allowedMentions?.repliedUser && JSON.stringify(b.mentions.parse ?? []) === JSON.stringify(state.o.allowedMentions?.parse ?? []);
 // Whether an answer given at Enter holds for the request's body: nothing set that only the request
 // has, and none of what it read as "none" is there.
 const fits = (rd, body) => !rd.set && !(rd.reply && body.message_reference) &&
@@ -314,7 +321,7 @@ const fits = (rd, body) => !rd.set && !(rd.reply && body.message_reference) &&
 // along (run.carry), so it isn't asked twice when the message has none.
 function ended(run, l, st, c, v) {
     if (c.rd.set) return false;
-    if (assumed(c.rd)) { run.carry = { l, st, r: v, c }; return false; }
+    if (assumed(c.rd)) { run.carry = { l, st, r: v, c, base: c.base }; return false; }
     keepAt(run, c);
     run.ran.set(l, st);
     return true;
@@ -360,7 +367,7 @@ function step(run, i, atEnter) {
         if (r && typeof r.then === "function") {
             if (!guard) {   // ordinary, answers later (Translate): the request waits for this answer, it isn't asked again
                 Promise.resolve(r).catch(() => { });
-                run.carry = { l, st, r, c };
+                run.carry = { l, st, r, c, base: c.base };
                 break;
             }
             const got = atEnter ? settleFor(r, ENTER_WAIT_MS) : { done: false };
