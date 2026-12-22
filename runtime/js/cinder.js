@@ -292,13 +292,16 @@
     }
     globalThis.Headers = Headers;
     globalThis.Response = Response;
+    // An error of fetch often ends in the log, which people share. An address can have what somebody typed in it (a
+    // text to translate, a search), so only the site is named.
+    const siteOf = url => /^\w+:\/\/[^/?#@]+(?=[/?#]|$)/.exec(url)?.[0] ?? "";
     globalThis.fetch = (input, init = {}) => new Promise((resolve, reject) => {
         const url = String(input?.url ?? input);
         const headers = {};
         new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
         // As a browser's fetch: no CR, LF or NUL in a header (core/js.cpp checks again, header_ok).
         for (const [k, v] of Object.entries(headers))
-            if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k) || /[\r\n\0]/.test(v)) return reject(new TypeError(`fetch ${url}: bad header ${JSON.stringify(k)}`));
+            if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k) || /[\r\n\0]/.test(v)) return reject(new TypeError(`fetch ${siteOf(url)}: bad header ${JSON.stringify(k)}`));
         let body = init.body ?? "";
         if (typeof body !== "string" && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {
             if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) { body = body.toString(); headers["content-type"] ??= "application/x-www-form-urlencoded"; }
@@ -321,7 +324,7 @@
         const f = fetches.get(id);
         if (!f) return;
         fetches.delete(id);
-        if (status === "0") return f.reject(new TypeError(`fetch ${f.url}: ${error || "failed"}`));
+        if (status === "0") return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${error || "failed"}`));
         const headers = new Headers();
         for (const line of rawHeaders.split("\r\n").slice(1)) {
             const i = line.indexOf(":");
