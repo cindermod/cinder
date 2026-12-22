@@ -75,6 +75,12 @@ const settings = definePluginSettings({
 // made-up name: that older upload was abandoned for the newer one.
 // A message tried again (the same nonce) names each file as its first try did, once that was a
 // made-up name, whatever happened to the uploads since (retried). A new nonce is a new message.
+// A spoiler is marked by this prefix of the file name, in the upload and in the message (Discord's
+// own spelling): a made-up name keeps it, and the message's own name decides (marked or unmarked
+// after the upload began).
+const SPOILER = "SPOILER_";
+const spoilerOf = (n: string) => n.startsWith(SPOILER) ? SPOILER : "";
+const unmarked = (n: string) => n.startsWith(SPOILER) ? n.slice(SPOILER.length) : n;
 type Slot = { channel: string; id: string; original: string; name: string; upload?: string; sent?: boolean; };
 const slots: Slot[] = [];
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
@@ -108,6 +114,10 @@ const tried = new Map<string, string>();
 // The name a message's attachment goes by: its first try's (the same message again), else its own
 // upload slot's.
 function sentName(channel: string, a: any, nonce: unknown) {
+    const name = sentNameAsSlot(channel, a, nonce);
+    return name === a.filename ? name : spoilerOf(a.filename) + unmarked(name);
+}
+function sentNameAsSlot(channel: string, a: any, nonce: unknown) {
     const key = nonce !== undefined && nonce !== null && nonce !== "" ? `${channel}/${nonce}/${a.id}/${a.filename}` : "";
     if (key && tried.has(key)) return tried.get(key)!;
     const name = slotName(channel, a);
@@ -123,13 +133,14 @@ function slotName(channel: string, a: any) {
     let slot = typeof up === "string" && up
         ? newest(s => here(s) && s.upload === up) ?? newest(s => here(s) && !s.upload && s.name === lastPart(up))
         : undefined;
-    if (!slot && a.id !== undefined) slot = newest(s => here(s) && s.id === String(a.id) && s.original === a.filename);
+    if (!slot && a.id !== undefined) slot = newest(s => here(s) && s.id === String(a.id) && unmarked(s.original) === unmarked(a.filename));
     if (!slot) return nameFor(a.filename);   // no upload slot of ours
     slot.sent = true;
     return slot.name;
 }
 
-function anonymise(originalFileName: string) {
+function anonymise(fileName: string) {
+    const spoiler = spoilerOf(fileName), originalFileName = unmarked(fileName);
     const found = extMatcher.exec(originalFileName);
     const ext = found?.index ? found[0] : "";   // ".name" is all name
 
@@ -148,7 +159,7 @@ function anonymise(originalFileName: string) {
         }
     })() ?? originalFileName;
 
-    return newFilename;
+    return spoiler + newFilename;
 }
 
 export default definePlugin({

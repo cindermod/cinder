@@ -438,6 +438,29 @@ const timeout = () => { now += 4500; C.tick(); };
         check("endings: only real ones stay (no '.2 Anna Svensson', no '.anna')", got.map(ending), ["", ".tar.gz", "", ".JPEG", ".sqlite3", "", ""]);
         check("... and nothing of the names is left", got.some(f => /Anna|Svensson|anna|Contract|longending|backup|notes/.test(f)), false);
     }
+    // spoilers: Discord marks them by the file name's prefix "SPOILER_", in the upload and in the
+    // message; a made-up name keeps it, in both, on every try, and the message's own name decides
+    {
+        const [up] = slots(91, [{ id: "0", filename: "SPOILER_cat.png" }]);
+        check("spoiler: the upload's made-up name keeps the mark", [up.startsWith("SPOILER_"), up.includes("cat"), up.endsWith(".png")], [true, false, true]);
+        answer(91, [{ id: 0, upload_url: "https://x", upload_filename: `u/${up}` }]);
+        const nonce = String(nonces++);
+        const first = send(91, [{ id: "0", filename: "SPOILER_cat.png", uploaded_filename: `u/${up}` }], nonce);
+        check("... the message names it the same, marked", first, [up]);
+        check("... tried again: the same", send(91, [{ id: "0", filename: "SPOILER_cat.png", uploaded_filename: `u/${up}` }], nonce), [up]);
+        const [p2] = slots(92, [{ id: "0", filename: "SPOILER_dog.png" }]);
+        check("... a phone host (no uploaded_filename): marked in the message too", send(92, [{ id: "0", filename: "SPOILER_dog.png" }]), [p2]);
+        const [p3] = slots(93, [{ id: "0", filename: "fox.png" }]);
+        check("... marked only after the upload began: the message's name decides", send(93, [{ id: "0", filename: "SPOILER_fox.png" }]), ["SPOILER_" + p3]);
+        const [p4] = slots(94, [{ id: "0", filename: "SPOILER_owl.png" }]);
+        check("... unmarked after the upload began: not marked", send(94, [{ id: "0", filename: "owl.png" }]), [p4.slice("SPOILER_".length)]);
+        const [none] = send(95, [{ id: "0", filename: "SPOILER_bee.png" }]);
+        check("... a file with no upload slot of ours (renamed by hand): marked", [none.startsWith("SPOILER_"), none.includes("bee")], [true, false]);
+        Anon.settings.store.method = 1;   // Consistent
+        const [c] = slots(96, [{ id: "0", filename: "SPOILER_ant.png" }]);
+        check("... the consistent name keeps it as well", c, "SPOILER_" + Anon.settings.store.consistent + ".png");
+        Anon.settings.store.method = 0;
+    }
     // a phone host: the message names the file by id and file name only, after Discord's answer and
     // a settings change
     const [p1] = slots(5, [{ id: "0", filename: "cat.jpg" }]);
