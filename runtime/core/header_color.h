@@ -9,8 +9,9 @@
 // Discord paints a header as two texts of one colour, "Admins" and " — 3", side by side. Such a pair says what colour
 // headers have on screen, whatever the theme (class Row). The words alone don't: anybody can write them in a message.
 // ui/themes.cpp then looks up which of the theme's colours that is and tells the new value with every change of theme.
-// Until a header was seen in such a colour, any text in a quiet grey that has a place counts. A change of theme forgets all of it: the old theme's
-// headers can have the colour of the new one's messages.
+// Until a header was seen in such a colour, any text in a quiet grey that has a place counts. A change of theme forgets
+// all of it: the old theme's headers can have the colour of the new one's messages.
+// On Linux a line of a message comes the same way as a header, so there only a text right where headers begin is one.
 #include <cmath>
 #include <cstring>
 #include "core/mention_color.h"
@@ -64,22 +65,44 @@ inline bool known(const float* c) {
     return mention_color::same(rgb, rgba);
 }
 
+// Where a text is: its top left corner and the height of its lines. any_line: it can be a line of a message too (Linux).
+struct Place { float x, y, line; bool any_line = false; };
+
+// Where headers were seen to begin, for texts that can be any line: the member list has one left edge, messages another.
+// A few, as windows have different ones. UI thread only. A change of theme moves nothing.
+constexpr int kColumns = 4;
+inline float g_columns[kColumns];
+inline int g_ncolumns = 0;       // how many of them are set, the newest first
+inline bool in_column(float x) {
+    for (int i = 0; i < g_ncolumns; i++) if (std::fabs(g_columns[i] - x) < 0.5f) return true;
+    return false;
+}
+// True if that is news.
+inline bool add_column(float x) {
+    if (in_column(x)) return false;
+    if (g_ncolumns < kColumns) g_ncolumns++;
+    for (int i = g_ncolumns - 1; i > 0; i--) g_columns[i] = g_columns[i - 1];
+    g_columns[0] = x;
+    return true;
+}
+inline void forget_columns() { g_ncolumns = 0; }   // (tests)
+
 // Whether a role's name in this colour is a header. After a yes, and once the text is known to be such a name: confirm().
-// placed: the text has a place (below). Every header has one, so a text without one (a message) is none, whatever its
-// colour and whatever is known yet.
-inline bool is(const float* c, bool placed) {
-    if (!placed) return false;
-    if (known(c)) return true;
+// at: the text's place. Every header has one, so a text without one (a message) is none, whatever its colour and whatever
+// is known yet. One that can be any line is a header only where headers begin. Before one was seen, only a nearly pure grey
+// counts there.
+inline bool is(const float* c, const Place* at) {
+    if (!at) return false;
+    const bool unproven = at->any_line && !g_ncolumns;
+    if (at->any_line && g_ncolumns && !in_column(at->x)) return false;
+    if (known(c) && !unproven) return true;
     if (g_seen.load(std::memory_order_relaxed)) return false;
     // Greys, but not the nearly white or black of plain text. A theme can tint them: #8989aa was seen, saturation 0.163.
     // Saturation says little for very light and dark colours, so more of it counts only in the middle.
     if (!(c[2] > 0.2f && c[2] < 0.88f)) return false;
-    return c[1] <= 0.15f || (c[1] <= 0.25f && c[2] > 0.35f && c[2] < 0.75f);
+    return c[1] <= 0.15f || (!unproven && c[1] <= 0.25f && c[2] > 0.35f && c[2] < 0.75f);
 }
 inline void confirm(const float* c) { if (known(c)) g_seen.store(true, std::memory_order_relaxed); }
-
-// Where a text is: its top left corner and the height of its lines.
-struct Place { float x, y, line; };
 
 // Finds the headers among the texts, in the order they are painted in: the name of a role, and as the very next text a
 // count in the same colour, to its right in the same row. Two messages are never in one row. The parts of one message
@@ -94,6 +117,7 @@ public:
     bool painted(const char* t, size_t n, const float* c, const Place* at, IsRole&& is_role) {
         const size_t named = n_;
         n_ = 0;
+        header_ = false;
         if (!at || !n || n > sizeof name_) return false;
         if (!count(t, n)) {
             memcpy(name_, t, n);
@@ -104,12 +128,17 @@ public:
         }
         if (!named || rgba_of(c) != color_ || !(at->x > at_.x) || !(std::fabs(at->y - at_.y) < at_.line / 2)) return false;
         if (!is_role(name_, named)) return false;
+        header_ = true;
         const bool news = learn(color_);
         confirm(c);
         return news;
     }
 
+    // The place of the header that the last text completed, null if it was none.
+    const Place* header() const { return header_ ? &at_ : nullptr; }
+
 private:
+    bool header_ = false;
     char name_[100];
     size_t n_ = 0;
     uint32_t color_ = 0;

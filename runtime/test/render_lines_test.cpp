@@ -25,6 +25,7 @@ bool shiki_code_color(const float* c, float* out) {
     return true;
 }
 std::string themes_header_color(uint32_t) { return {}; }
+void native_page_request_redraw() {}
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
 void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 void vp_log(const char*, ...) {}
@@ -133,13 +134,16 @@ int main() {
         const Runs chat = Runs().add(6, 0.6667f, 0.04f, 0.95f);
         check(!draw("Admins", chat, 300, 100) && !draw("\xE2\x80\x94 3", chat, 300, 122) && !draw("Admins", chat, 300, 144),
               "a message that looks like a count teaches no colour");
+        check(!draw("Admins", tinted, 300, 100), "whole chat line keeps its color");
+        draw("Admins", tinted, 900, 100);
+        check(!draw(" \xE2\x80\x94 3", tinted, 948, 100), "the count of a header keeps its grey");
         r = draw("Admins", tinted, 900, 100);
-        check(r && color(r, 0)[1] == 1.0f, "so does a header in a theme's tinted grey");
-        check(!draw(" \xE2\x80\x94 3", tinted, 948, 100), "its count keeps the grey");
-        r = draw("Admins", tinted);
-        check(r && color(r, 0)[1] == 1.0f, "the header after it");
+        check(r && color(r, 0)[1] == 1.0f, "a header in a theme's tinted grey is coloured from then on");
+        check(!draw("Admins", tinted, 300, 100), "whole chat line keeps its color, once a header was seen");
         check(!draw("Admins", header) && !draw("Admins", Runs().add(6, 0.6429f, 0.0435f, 0.6843f)) && !draw("Admins", Runs().add(6, 0.6458f, 0.0412f, 0.6157f)) &&
               !draw("Admins", Runs().add(6, 0, 0, 0.95f)), "then no muted text, channel or message with a role's name");
+        header_color::theme_changed();
+        check(!draw("Admins", tinted, 300, 100), "whole chat line keeps its color, after a change of theme");
         g_names = false;
     }
     {   // code blocks

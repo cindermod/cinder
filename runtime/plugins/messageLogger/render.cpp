@@ -42,6 +42,7 @@
 #include "core/log.h"
 int32_t role_colors_name(const char* kind, const char* name, size_t n);   // ui/role_colors.cpp
 bool role_colors_names();                              // the same: whether any plugin colours names
+void native_page_request_redraw();                     // ui/native_page.cpp
 bool shiki_active();                                   // plugins/shikiCodeblocks/native.cpp
 bool shiki_code_color(const float* c, float* out);
 
@@ -163,7 +164,12 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, con
         std::string tokens = themes_header_color(rgba);
         if (InterlockedIncrement(&g_header_colors) <= 6) vp_log("render: role headers have the colour #%06x (%s)", rgba >> 8, tokens.c_str());
     }
-    if (header_color::count((const char*)t, n)) return false;
+    if (header_color::count((const char*)t, n)) {
+        // Linux: a header's name is only coloured where one was seen. This one was painted before that was known.
+        const header_color::Place* seen = g_row.header();
+        if (seen && seen->any_line && header_color::add_column(seen->x)) native_page_request_redraw();
+        return false;
+    }
     // Phoenix paints the name and the " — N" count as separate texts; "Name — N" in one text is
     // matched too. JS only answers for names of the open server's hoisted roles.
     size_t dash = n;
@@ -171,7 +177,7 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, con
         if (t[i] == ' ' && t[i + 1] == 0xE2 && t[i + 2] == 0x80 && t[i + 3] == 0x94 && t[i + 4] == ' ') { dash = i; break; }
     if (dash < n) for (size_t i = dash + 5; i < n; i++) if (t[i] < '0' || t[i] > '9') return false;   // "Name — 12"
     if (t[0] == ' ' || memchr(t, '\n', dash)) return false;
-    if (!header_color::is(first, at != nullptr)) return false;
+    if (!header_color::is(first, at)) return false;
     int32_t rgb = role_colors_name("roleHeader", (const char*)t, dash);
     if (rgb <= 0) return false;
     header_color::confirm(first);
@@ -332,13 +338,13 @@ bool render_install(int kind, const char* name, uint8_t* target) {
     return g_ok;
 }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(CINDER_PAINT_LINES)   // (test/header_paint_test.cpp has it on every system)
 const uint8_t* render_line_runs(const uint8_t* t, size_t n, const uint8_t* runs, size_t nruns, const float* origin, float line) {
     if (!t || !n || !runs || !nruns || nruns > 4096) return nullptr;
     static std::vector<uint8_t> copy;   // UI thread only; paint_line reads it before the next line
     copy.assign(runs, runs + nruns * kRunSize);
     header_color::Place at{};
-    if (origin) at = {origin[0], origin[1], line};
+    if (origin) at = {origin[0], origin[1], line, true};   // WrappedLine's paint is inlined: also a message's
     return recolor_text(t, n, copy.data(), nruns, origin ? &at : nullptr) ? copy.data() : nullptr;
 }
 #endif

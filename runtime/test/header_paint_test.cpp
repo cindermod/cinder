@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // plugins/messageLogger/render.cpp: from which painted texts the colour of the role headers in the member list is learned.
-// The texts go through the paint hooks' own entry, laid out in memory as Phoenix has them.
+// The texts go through the paint hooks' own entry, laid out in memory as Phoenix has them, and through the one of Linux.
 // Run from runtime/: test\mention_color_test.cmd, or sh test/mention_color_test.sh
+#define CINDER_PAINT_LINES
 #include "plugins/messageLogger/render.cpp"
 
 #include <cstdarg>
@@ -21,6 +22,8 @@ bool shiki_active() { return false; }
 bool shiki_code_color(const float*, float*) { return false; }
 static int g_themes_told = 0;
 std::string themes_header_color(uint32_t) { g_themes_told++; return {}; }
+static int g_redraws = 0;
+void native_page_request_redraw() { g_redraws++; }
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
 void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 void vp_log(const char*, ...) {}
@@ -95,6 +98,16 @@ static bool span(const std::string& t, const Hsl& c) {
     on_text_paint_inner(4, (uintptr_t)self, 0);
     on_text_paint_inner(3, (uintptr_t)(layout + 0x10), (uintptr_t)stack);
     return p.green();
+}
+// Linux: every line, of the interface or of a message, comes the same way and has a place.
+static bool line(const std::string& t, const Hsl& c, float x, float y) {
+    Text p(t, c);
+    const float origin[2] = {x, y};
+    const uint8_t* r = render_line_runs((const uint8_t*)t.data(), t.size(), p.run, 1, origin, 16);
+    if (!r) return false;
+    float h;
+    memcpy(&h, r + kRunColor, 4);
+    return h > 0.33f && h < 0.34f;
 }
 static bool header(const Hsl& c, float y = 100) {
     bool yes = ui("Admins", c, 900, y);
@@ -172,6 +185,39 @@ int main() {
         check(header(other), "after a change of theme too");
         check(!message("Admins", kChat) && !message("Admins", c), "and messages stay as they are, also in the old colour");
     }
+
+    // Linux: a line of a message can have any colour, and only its place tells it from a header.
+    const Hsl gray = {{0.6f, 0.05f, 0.6f, 1}};
+    for (const Hsl& c : colors) {
+        reset();
+        header_color::forget_columns();
+        auto header_line = [&](const Hsl& of, float x, float y) {
+            bool yes = line("Admins", of, x, y);
+            line(kCount, of, x + 48, y);
+            return yes;
+        };
+        check(!line("Admins", c, 300, 100), "whole chat line keeps its color");
+        line(kCount, c, 300, 122);
+        check(!line("Admins", c, 300, 144), "also after a line that looks like a count");
+        g_redraws = 0;
+        header_line(c, 900, 100);
+        check(g_redraws == 1, "a header at a new place asks for another frame");
+        check(header_line(c, 900, 100), "in which it is coloured");
+        check(header_line(c, 900, 400) && g_redraws == 1, "and so is one further down, at once");
+        check(!line("Admins", c, 300, 100), "whole chat line keeps its color, once a header was seen");
+        check(!line("Admins", gray, 300, 100), "a gray one too");
+        header_color::theme_changed();
+        check(!line("Admins", c, 300, 100), "whole chat line keeps its color, after a change of theme");
+        check(!line("Admins", gray, 300, 100), "a gray one too, although no header was seen in the new theme");
+        header_color::learn(header_color::rgba_of(c.c));   // ui/themes.cpp
+        check(!line("Admins", c, 300, 100), "also if the new theme's headers have it");
+        check(line("Admins", c, 900, 100), "and a header is coloured at once");
+        header_line(c, 700, 100);
+        check(header_line(c, 700, 100) && g_redraws == 2, "a narrower window moves the headers");
+    }
+    reset();
+    header_color::forget_columns();
+    check(line("Admins", gray, 900, 100), "a gray header is coloured from the start, as before");
     printf("header_paint_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }

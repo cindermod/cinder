@@ -273,7 +273,7 @@ void recolor_header(const char* t, size_t n, uint64_t runs, size_t nruns, const 
         if (u[i] == ' ' && u[i + 1] == 0xE2 && u[i + 2] == 0x80 && u[i + 3] == 0x94 && u[i + 4] == ' ') { dash = i; break; }
     if (dash < n) for (size_t i = dash + 5; i < n; i++) if (u[i] < '0' || u[i] > '9') return;
     if (u[0] == ' ' || memchr(t, '\n', dash)) return;
-    if (!header_color::is(first, at != nullptr)) return;
+    if (!header_color::is(first, at)) return;
     int32_t rgb = name_color("roleHeader", t, dash);
     if (rgb <= 0) return;
     header_color::confirm(first);
