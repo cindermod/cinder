@@ -8,7 +8,7 @@ set /a TRY+=1
 if %TRY% GTR 20 (echo could not make a folder in "%TEMP%" & exit /b 2)
 set "OUT=%TEMP%\cinder-installer-test-%RANDOM%%RANDOM%%RANDOM%"
 mkdir "%OUT%" 2>nul || goto pick
-for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" >nul
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" >nul
 cd /d "%~dp0"
 cl /nologo /MT /EHsc /std:c++20 /DUNICODE /D_UNICODE phoenix_test.cpp /Fe"%OUT%\phoenix_test.exe" /Fo"%OUT%\phoenix_test.obj"
 if errorlevel 1 (set RC=1) else (
