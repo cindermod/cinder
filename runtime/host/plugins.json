@@ -55,6 +55,7 @@
   "android": "same",
   "protects": {
    "name": "AnonymiseFileNames",
+   "what": "file names",
    "message.send": [
     "POST /channels/:id/messages"
    ],
@@ -686,6 +687,7 @@
   "android": "same",
   "protects": {
    "name": "NoTrack",
+   "what": "your activity from Discord's analytics",
    "http.block": [
     "POST /science"
    ],
@@ -1057,6 +1059,7 @@
   "android": "same",
   "protects": {
    "name": "SilentTyping",
+   "what": "that you are typing",
    "http.block": [
     "POST /channels/:id/typing"
    ]
