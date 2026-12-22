@@ -5789,6 +5789,65 @@ def _ring_command(run):
     return sets.get(0) == ("mov", "0x8000000000000000") and vol[0] == "movss" and vol[1].startswith("xmm")
 
 
+def _channel_list_click(img):
+    """VoiceChatDoubleClick (ui/channel_click.cpp): what Phoenix runs for a click on a channel in a
+    server's channel list, click(window, app, row, event), 0x3c14e66 on 2.0.101989. The row's builder
+    (the function naming its "ch-chat-ix" and "ch-inv-ix" buttons) gives its captures, 0x30 bytes
+    with the channel's id at +0x20, to a helper that boxes them with a vtable {drop, 0x30, 8, call_once,
+    call, call}; `call` only reorders its arguments and jumps to the click. The click has to open
+    channels (its closures reach nav_core.rs), and the ClickEvent's layout (+0x2e == 2: not the
+    mouse, else the count at +0x08) is checked at the upload button's listener, which reads both."""
+    import struct
+    what = "channel_list_click"
+    builder = _one({b for b, _ in funcs_referencing(img, "ch-chat-ix")} & {b for b, _ in funcs_referencing(img, "ch-inv-ix")},
+                   f"{what}: the channel row's builder")
+    rd = img.secs[".rdata"]
+    lo, hi = rd.VirtualAddress, rd.VirtualAddress + rd.Misc_VirtualSize
+
+    def closures(func):
+        """(size, call, the slot after it) of each closure vtable func has the address of."""
+        for x in img.disasm(*img.func_of(func)):
+            t = rip_target(x) if x.mnemonic == "lea" else None
+            if t is None or not lo <= t < hi - 48:
+                continue
+            at = img.rva_to_off(t)
+            _, size, align, once, call, after = struct.unpack("<6Q", bytes(img.data[at:at + 48]))
+            if align in (1, 2, 4, 8, 16) and size < 0x1000 and all(img.text_rva <= v - img.base < lo for v in (once, call)):
+                yield size, call - img.base, after - img.base
+
+    reorder = [("mov", "rax, rdx"), ("mov", "r10, rcx"), ("mov", "rcx, r8"), ("mov", "rdx, r9"), ("mov", "r8, r10"), ("mov", "r9, rax")]
+    hits = set()
+    for site in {s for f in _callees(img, builder) for s in _call_sites(img, f) if builder <= s < img.func_of(builder)[1]}:
+        run = [(x.mnemonic, x.op_str) for x in _last_run(img, site)]
+        if ("mov", "qword ptr [r8 + 0x20], rdi") not in run:
+            continue
+        callee = next(int(x.op_str, 16) for x in img.disasm(site, site + 5))
+        for size, call, after in closures(callee):
+            ins = list(img.disasm(call, call + 0x20))[:7]
+            if size == 0x30 and call == after and [(x.mnemonic, x.op_str) for x in ins[:6]] == reorder and ins[6].mnemonic == "jmp":
+                hits.add(int(ins[6].op_str, 16))
+    fn = _one(hits, f"{what}: the row's click")
+    if img.func_of(fn)[0] != fn:
+        raise PatchError(f"{what}: {fn:#x} is not a function")
+
+    def opens(func, depth):
+        try:
+            b, e = img.func_of(func)
+        except PatchError:
+            return False
+        if any("nav_core.rs" in r for r in func_refs(img, func)):
+            return True
+        if not depth or e - b > 0x200:
+            return False
+        return any(opens(f, depth - 1) for f in sorted(_callees(img, func)) + [c for _, c, _ in closures(func)])
+
+    if not opens(fn, 6):
+        raise PatchError(f"{what}: {fn:#x} does not open channels")
+    if not find_pattern(img, "48 89 d0 48 8b 49 08 ba 01 00 00 00 80 79 2e 02 74 04 48 8b 51 08 48 89 c1 e9", leaf=True):
+        raise PatchError(f"{what}: the click event is not laid out as known")
+    return fn
+
+
 # The rule for a picked sticker, rule(u8 source, text, len, bool has_uploads, bool has_stickers): the
 # whole function, its three call targets left out.
 _STICKER_RULE = (rb"\x56\x57\x48\x83\xec\x38\x44\x0a\x4c\x24\x70\x40\xb6\x01\x75\x42\x84\xc9\x74\x28\x0f\xb6\xc1"
@@ -6967,7 +7026,152 @@ DERIVED_FIELDS.update({
 })
 
 
+_THEME_RS = _DESKTOP + "mana-gpui/src\\theme.rs"
+_PALETTE_RS = _DESKTOP + "mana-gpui/src\\palette.rs"
+
+
+def _reads_args(ins):
+    """The argument registers (rcx, rdx, r8, r9) a function reads up to its first call or jump."""
+    args, written, read = {"rcx", "rdx", "r8", "r9"}, set(), set()
+    names = {n: a for a in args for n in ([a, a + "d", a + "w", a + "b"] if a[1:].isdigit() else
+                                          [a, "e" + a[1:], a[1:], a[1] + "l", a[1] + "h"])}
+    for x in ins:
+        dst, comma, src = x.op_str.partition(", ")
+        whole = x.mnemonic in ("mov", "lea", "movzx", "movsxd") and "[" not in dst or x.mnemonic == "xor" and dst == src
+        used = src if whole and x.mnemonic != "xor" else "" if whole else x.op_str
+        read |= {names[w] for w in re.findall(r"\w+", used) if w in names} - written
+        if whole and dst in names:
+            written.add(names[dst])
+        if x.mnemonic == "call" or x.mnemonic.startswith("j"):
+            break
+    return read
+
+
+def _win_themes(img):
+    """Themes (runtime/ui/themes.cpp, docs/themes-research.md) on Windows: {symbol: rva, "id": offset}.
+    Anchor: ManaTheme's setters, the functions over 0x800 bytes with a panic Location in mana-gpui's
+    theme.rs (8 on every build so far). Each copies the theme, changes one field and then runs
+    resolve -> set_global -> rebuild derived styles -> per-window themes -> app-wide redraw. All have to
+    agree, and each function has to look like what themes.cpp calls it as:
+      theme_current(app) -> &ManaTheme          theme.rs' one small function; the live table's handle
+                                                is at +0x10 (tag) and +0x18 of what it returns
+      theme_resolve(out, theme)                 the setters' callee that calls a palette.rs function
+      theme_rebuild_derived(app)                two calls before the redraw. It begins with
+                                                theme_current(app) and turns the live table's colours
+                                                into the ones kept outside it (18 on 2.0.101321, 6 on
+                                                2.0.101989, where its pattern and strings are gone)
+      app_refresh_windows(app)                  the redraw's one callee that nothing else calls
+      theme_builtin(id: u8) -> &ThemeDef        what a setter starts from when there is no theme yet, called
+                                                with 0; the setter then takes the result's +0x60 and
+                                                the byte at ID
+    That call also gives the ThemeDef: its colour table at +0x60, as themes.cpp has it, and its built-in
+    id at ID, right behind the table (0xc24; 0xc54 from 2.0.102086 on, with 12 more colours)."""
+    cache = img.__dict__.setdefault("_win_themes", {})
+    if "error" in cache:
+        raise PatchError(cache["error"])
+    if not cache:
+        try:
+            cache.update(_win_themes_find(img))
+        except PatchError as e:
+            cache["error"] = str(e)
+            raise
+    return cache
+
+
+def _win_themes_find(img):
+    def body(f):
+        return img.disasm(*img.func_of(f))
+
+    def starts(f):
+        try:
+            return img.func_of(f)[0] == f
+        except PatchError:
+            return False
+
+    size = {f: img.func_of(f)[1] - f for f in _location_funcs_any(img, _THEME_RS)}
+    setters = sorted(f for f in size if size[f] > 0x800)
+    if len(setters) < 4:
+        raise PatchError(f"themes: expected at least 4 theme setters, found {len(setters)}")
+    code = {f: body(f) for f in setters}
+    calls = {f: [int(x.op_str, 16) for x in code[f] if x.mnemonic == "call" and x.op_str.startswith("0x")] for f in setters}
+    common = {t for t in set.intersection(*map(set, calls.values())) if starts(t)}
+    redraw = _one({b for b, _ in funcs_referencing(img, "mana-gpui: app-wide redraw")} & common, "themes: the app-wide redraw")
+    before = {tuple(c[:c.index(redraw)][-3:]) for c in calls.values()}
+    if len(before) != 1 or len(next(iter(before))) != 3:
+        raise PatchError(f"themes: the setters do not end alike ({len(before)} ways)")
+    rebuild = next(iter(before))[1]
+    current = _one([f for f in size if size[f] <= 0x300], "theme_current: theme.rs' one small function")
+    if _reads_args(body(current)) != {"rcx"}:
+        raise PatchError(f"theme_current: {current:#x} does not take (app)")
+
+    ins = body(rebuild)
+    ops = {x.op_str for x in ins}
+    first = next((x.op_str for x in ins if x.mnemonic == "call"), None)
+    if first != hex(current) or not _reads_args(ins) <= {"rcx"} or any(
+            re.match(r"(rcx|ecx|cx|cl),", x.op_str) for x in ins[:next(k for k, x in enumerate(ins) if x.mnemonic == "call")]):
+        raise PatchError(f"theme_rebuild_derived: {rebuild:#x} does not begin with theme_current(app)")
+    if not any(o.endswith("qword ptr [rax + 0x10]") for o in ops) or not any(o.endswith("qword ptr [rax + 0x18]") for o in ops):
+        raise PatchError(f"theme_rebuild_derived: {rebuild:#x} does not read the live colour table's handle")
+
+    palette = _location_funcs_any(img, _PALETTE_RS)
+    resolve = _one([t for t in common if palette & set(_calls_in(img, *img.func_of(t)))], "theme_resolve")
+    if _reads_args(body(resolve)) != {"rcx", "rdx"}:
+        raise PatchError(f"theme_resolve: {resolve:#x} does not take (out, theme)")
+    refresh = _one([t for t in set(_calls_in(img, *img.func_of(redraw))) if starts(t) and len(_call_sites(img, t)) == 1],
+                   "app_refresh_windows")
+    if _reads_args(body(refresh)) != {"rcx"}:
+        raise PatchError(f"app_refresh_windows: {refresh:#x} does not take (app)")
+
+    defaults = set()      # (builtin, where the table is in what it returns, where the id is)
+    for f in setters:
+        for k, x in enumerate(code[f]):
+            if x.mnemonic != "call" or k == 0 or code[f][k - 1].op_str != "ecx, ecx" or code[f][k - 1].mnemonic != "xor":
+                continue
+            nxt = [(y.mnemonic, y.op_str) for y in code[f][k + 1:k + 6] if y.mnemonic != "nop"]
+            table = next((m[1] for op, o in nxt if op == "add" and (m := re.match(r"rax, (0x[0-9a-f]+)$", o))), None)
+            ident = next((m[1] for op, o in nxt if op == "movzx" and (m := re.match(r"ecx, byte ptr \[rdx \+ (0x[0-9a-f]+)\]$", o))), None)
+            if ("mov", "rdx, rax") in nxt and table and ident and x.op_str.startswith("0x"):
+                defaults.add((f, int(x.op_str, 16), int(table, 16), int(ident, 16)))
+    if len(defaults) != len(setters) or len({d[1:] for d in defaults}) != 1:
+        raise PatchError(f"theme_builtin: expected one default theme in each of {len(setters)} setters, found {len(defaults)}")
+    _, builtin, table, ident = defaults.pop()
+    ops = [(x.mnemonic, x.op_str) for x in body(builtin)] if starts(builtin) else []
+    stride = _one([int(o.split(", ")[-1], 16) for m, o in ops if m == "imul" and o.count(",") == 2], "theme_builtin: the size of a ThemeDef")
+    if len(ops) > 24 or ("mov", "ebx, ecx") not in ops or ("movzx", "eax, bl") not in ops:
+        raise PatchError(f"theme_builtin: {builtin:#x} does not take a u8 id")
+    colours = _theme_colour_count(img)
+    if table != 0x60 or not table + 4 * colours <= ident < stride:
+        raise PatchError(f"theme_builtin: a ThemeDef of {stride:#x} bytes with {colours} colours at {table:#x} and the id at {ident:#x}")
+    return {"theme_current": current, "theme_resolve": resolve, "theme_rebuild_derived": rebuild,
+            "app_refresh_windows": refresh, "theme_builtin": builtin, "id": ident}
+
+
+def _theme_colour_count(img):
+    """How many colours the built-in theme file names: the entries of a colour table, as
+    themes.cpp's read_tokens counts them."""
+    o = img.rva_to_off(_theme_tokens_json(img))
+    m = re.search(rb'"colors"\s*:\s*\{(.*?)\}', bytes(img.data[o:o + 0x20000]), re.S)
+    names = re.findall(rb'"([^"]+)"\s*:\s*"', m[1]) if m else []
+    if len(names) < 100 or names != sorted(names):
+        raise PatchError(f"the theme file's colours are not readable ({len(names)})")
+    return len(names)
+
+
+def _check_theme(name):
+    """Only what the theme setters use counts as `name`, however it was found: themes.cpp calls these and
+    writes into what they return, and a short pattern alone could fit another function."""
+    def check(img, rva):
+        want = _win_themes(img)[name]
+        if rva != want:
+            raise PatchError(f"{name}: {rva:#x} is not the one the theme setters use ({want:#x})")
+    return check
+
+
+_THEME_NAMES = ("theme_current", "theme_resolve", "theme_rebuild_derived", "app_refresh_windows", "theme_builtin")
+DERIVED_FIELDS["theme_def_id"] = lambda img: _win_themes(img)["id"]
 NATIVE_FALLBACKS = {
+    # the setters say which they are, whatever Discord changes inside them
+    **{name: (lambda name: lambda img: _win_themes(img)[name])(name) for name in _THEME_NAMES},
     "shown_notice_clear": sym_shown_notice_clear,
     "shown_notice_render_ret": sym_shown_notice_render_ret,
     "message_notice_new": sym_message_notice_new,
@@ -7167,6 +7371,7 @@ SYMBOLS.append(("message_requests_count", lambda img: _pending_counts(img)["mess
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # NotificationVolume: the play of a bundled in-app sound on the audio thread (its volume is scaled)
+SYMBOLS.append(("channel_list_click", _channel_list_click, "discord.exe"))
 SYMBOLS.append(("composer_sticker_draft", _composer_sticker_draft, "discord.exe"))
 
 SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
@@ -8810,16 +9015,20 @@ LINUX_FOOTER_NAMES = ["footer_copy_text", "footer_version_child_call", "footer_v
 
 def _lx_hitbox_is_hovered(img):
     """Hitbox::is_hovered(&Hitbox: rdi, &Window: rsi) -> bool on Linux, for clicks on plugin
-    elements (ui/click_actions.cpp): a leaf that looks the hitbox id (`mov rdx, [rdi]`) up in the
-    Window's hit test, a SmallVec<[HitboxId; 8]> (`cmp rcx, 9` picks inline or heap), with
-    `cmp [rsi + rdi], rdx` in a loop. Of the functions with that shape, the most called."""
+    elements (ui/click_actions.cpp): it first compares the hitbox id with the Window's captured
+    hitbox, an Option<HitboxId> {tag: u32, id: u64} (`mov ID, [rdi]; cmp dword [rsi + C], 1; ...;
+    cmp [rsi + C + 8], ID`), then looks it up in the hit test, a SmallVec<[HitboxId; 8]>
+    (`cmp LEN, 9`). Of the functions with that shape, the most called. Its neighbour
+    should_handle_scroll has no captured hitbox, and also says yes under elements that block the
+    mouse for everything but the scroll wheel."""
     import re
     cands = []
-    for f in _lx_scan(img, rb"\x48\x83\xf9\x09", max_size=0x80, max_into=0x18):
-        ins = _lx_body(img, f)
-        ops = [(x.mnemonic, x.op_str) for x in ins]
-        if ("mov", "rdx, qword ptr [rdi]") in ops and any(m == "cmp" and re.match(r"^qword ptr \[rsi \+ r\w+\], rdx$", o)
-                                                          for m, o in ops):
+    for f in _lx_scan(img, rb"\x83\xbe....\x01", max_size=0x200, max_into=0x10):
+        ops = [(x.mnemonic, x.op_str) for x in _lx_body(img, f)]
+        ids = [m.group(1) for o, a in ops[:12] if o == "mov" and (m := re.match(r"^(r\w+), qword ptr \[rdi\]$", a))]
+        tags = [int(m.group(1), 16) for o, a in ops[:12] if o == "cmp" and (m := re.match(r"^dword ptr \[rsi \+ (0x[0-9a-f]+)\], 1$", a))]
+        if ids and tags and ("cmp", f"qword ptr [rsi + {tags[0] + 8:#x}], {ids[0]}") in ops[:12] and \
+                any(o == "cmp" and re.match(r"^r\w+, 9$", a) for o, a in ops):
             cands.append((_lx_ncallers(img, f), f))
     cands.sort(reverse=True)
     if not cands or cands[0][0] < 20 or (len(cands) > 1 and cands[1][0] * 2 > cands[0][0]):
@@ -9419,7 +9628,8 @@ def _check_paint_image(img, rva):
                          f"images in text off")
 
 
-LAYOUT_CHECKS = {"paint_image": _check_paint_image}
+LAYOUT_CHECKS = {"paint_image": _check_paint_image,
+                 **{name: _check_theme(name) for name in ("theme_resolve", "theme_rebuild_derived", "theme_builtin")}}
 
 
 def _load_anchors():

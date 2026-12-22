@@ -1,49 +1,24 @@
 # Writing Cinder plugins
 
-Cinder plugins look like Vencord plugins. A plugin is a folder with an `index.tsx` (or `.ts`,
-`.jsx`, `.js`) whose default export is `definePlugin({...})`:
-
-```tsx
-import definePlugin, { OptionType } from "@utils/types";
-import { definePluginSettings } from "@api/Settings";
-import { Devs } from "@utils/constants";
-import { Menu } from "@webpack/common";
-import { findGroupChildrenByChildId } from "@api/ContextMenu";
-import { copyWithToast } from "@utils/clipboard";
-
-const settings = definePluginSettings({
-    withLink: { type: OptionType.BOOLEAN, description: "Copy a link instead of the id", default: false },
-});
-
-export default definePlugin({
-    name: "CopyMessageThing",
-    description: "Adds a message menu item that copies something",
-    authors: [Devs.Inimi],
-    settings,
-
-    contextMenus: {
-        message(children, { message }) {
-            findGroupChildrenByChildId("copy-id", children)?.push(
-                <Menu.MenuItem id="cmt-copy" label="Copy Thing" icon="Copy"
-                    action={() => copyWithToast(settings.store.withLink ? `https://discord.com/channels/@me/${message.channel_id}/${message.id}` : message.id)} />
-            );
-        },
-    },
-
-    flux: {
-        MESSAGE_CREATE({ message, channelId }) {
-            console.log("new message in", channelId, message.content);
-        },
-    },
-
-    start() { },
-    stop() { },
-});
-```
+Start with [the two-minute test](#your-first-plugin), [add a menu action](#add-a-message-menu-action)
+or [port a Vencord plugin](#port-a-vencord-plugin). You can do all three without opening Discord.
 
 ## Your first plugin
 
-From nothing to a plugin running in Discord, with a test:
+Run commands from the repository root with Node.js and npm installed. The first three steps use a
+fake desktop host. No Discord account, messages or clipboard access are needed.
+
+```sh
+npm ci --prefix runtime/tools
+node runtime/tools/new-plugin.mjs ShowMeTheTime --author Example
+node runtime/test/showMeTheTime_test.mjs
+```
+
+Look for **2/2 passed**. The starter appends a signature to outgoing text. Change the separator
+in both the plugin and its test, then run only the last command again. The generator refuses to
+overwrite either file. Use a fresh name for each new plugin.
+
+These are the steps behind those commands and how to try the result in Discord.
 
 1. **Make it.** `node runtime/tools/new-plugin.mjs ShowMeTheTime` (the name as users see it, in
    PascalCase like Vencord's; `--author <Name>` for `Devs.<Name>`, else your git user name). It
@@ -52,9 +27,8 @@ From nothing to a plugin running in Discord, with a test:
    Both work as made: the example adds the setting's text to messages you send.
 2. **Write it.** Change `description`, the settings and the hooks in `index.ts`: see "definePlugin
    fields" and "API" below for what Cinder offers, and "Not available" for what it can't.
-   Porting a Vencord plugin: copy its folder in and change what needs changing; the Vencord
-   imports work as they are (`docs/vencord-triage.md` says which plugins port).
-3. **Test it.** `npm install` in `runtime/tools` once (esbuild; the build scripts do it too), then
+   Porting a Vencord plugin: copy its folder in and change what needs changing; see [Port a Vencord plugin](#port-a-vencord-plugin).
+3. **Test it.** `npm ci --prefix runtime/tools` once (esbuild; the build scripts do it too), then
    `node runtime/test/showMeTheTime_test.mjs`, or every test with `node runtime/test/run_all.mjs`.
    Change the generated test to check what your plugin does (see "Testing" below).
 4. **Build it.** `node runtime/tools/build_plugins.mjs` only bundles the plugins (quick, shows
@@ -64,14 +38,168 @@ From nothing to a plugin running in Discord, with a test:
    with Cinder installed once with `./install-linux.sh --dev` so it loads the checkout's build, then
    restart `cinder`.
 5. **Turn it on.** Plugins start off (unless `enabledByDefault: true`): the "Cinder" row in
-   Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux some
-   hooks are not in yet (REST, outgoing rewrites, context menus, ...: the README's Linux section and
-   `vpcore.log` list them), so a plugin using those runs but does nothing there for now.
+   Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
+   outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
+   before relying on context menus, slash commands or toasts.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
 
 A plugin only for yourself, without building Cinder: a plain JS file in the user plugins folder
 (see the table below).
+
+## Add a message menu action
+
+Save this as `runtime/plugins/copyMessageThing/index.tsx`. Create the folder first. Use the
+`.tsx` extension for JSX. The switch chooses between a message ID and a link.
+
+```tsx
+import { findGroupChildrenByChildId } from "@api/ContextMenu";
+import { definePluginSettings } from "@api/Settings";
+import { copyWithToast } from "@utils/clipboard";
+import { Devs } from "@utils/constants";
+import definePlugin, { OptionType } from "@utils/types";
+import { Menu } from "@webpack/common";
+
+const settings = definePluginSettings({
+    withLink: { type: OptionType.BOOLEAN, description: "Copy a link instead of the ID", default: false }
+});
+
+export default definePlugin({
+    name: "CopyMessageThing",
+    description: "Copy a message ID or link from its menu.",
+    authors: [Devs.Example],
+    settings,
+    contextMenus: {
+        message(children, { message, channel }) {
+            const guild = message.guild_id ?? channel?.guild_id ?? "@me";
+            const url = `https://discord.com/channels/${guild}/${message.channel_id}/${message.id}`;
+            const item = <Menu.MenuItem id="cmt-copy" icon="Copy"
+                label={settings.store.withLink ? "Copy message link" : "Copy message ID"}
+                action={() => copyWithToast(settings.store.withLink ? url : message.id)} />;
+            (findGroupChildrenByChildId("copy-id", children) ?? children).push(item);
+        }
+    }
+});
+```
+
+Save the following as `runtime/test/copyMessageThing_test.mjs`. Run
+`node runtime/test/copyMessageThing_test.mjs` and expect **6/6 passed**. The test records copies
+in an array. Give the fake host both setting callbacks so that changing the switch persists.
+Open the menu before invoking each action so its handler gets the current message.
+
+```js
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
+
+const copies = [], stored = new Map();
+const C = bootCinder({
+    settingGet: (plugin, key) => stored.get(plugin + "." + key),
+    settingSet: (plugin, key, value) => stored.set(plugin + "." + key, value),
+    pluginEnabled: () => true, now: () => 1000,
+    copy: text => copies.push(text), toast: () => true
+});
+const { default: P } = await bundle("plugins/copyMessageThing", { imports: BOOT_IMPORTS });
+C.sync();
+
+function click(guild_id) {
+    const message = { id: "42", channel_id: "7", guild_id, content: "sample" };
+    const menu = JSON.parse(C.messageMenu(P.name, JSON.stringify(message)));
+    check("action is present", menu.add.some(item => item.id === "cmt-copy"), true);
+    C.menuAction(P.name, "cmt-copy");
+    return copies.pop();
+}
+check("ID by default", click("3"), "42");
+P.settings.store.withLink = true;
+check("server", click("3"), "https://discord.com/channels/3/7/42");
+check("direct message", click(undefined), "https://discord.com/channels/@me/7/42");
+done();
+```
+
+For a **user menu**, call `JSON.parse(C.navMenu("user-context", userId, guildId))`.
+This returns an array. Find the item by ID and invoke
+`C.menuAction(item.plugin, "user-context|" + item.id)`. The prefix distinguishes a user's action
+from another menu with the same ID. Message menu actions above use the ID on its own.
+Use a supported icon name such as `"Copy"` for a native menu. A custom SVG can leave the icon
+blank. If `Devs.SomeName` does not carry the original author's ID, keep the author's literal
+`{ name, id }` from upstream instead.
+
+## Port a Vencord plugin
+
+1. Check the [migration inventory](vencord-triage.md) and search `runtime/plugins` for the
+   plugin name. The inventory describes one upstream snapshot. Check for an existing port first.
+2. Keep the upstream authors, copyright and license. Record the original commit, the date and
+   the behavior you change. Review dependencies and external calls before running any code.
+3. Start with the same imports. The [API table](#api) lists supported exports. A module with
+   the same name can expose fewer functions. Run the smallest test first, then the bundle build.
+4. Choose one visible effect. Test it with the plugin on, off and missing a capability. A menu
+   callback needs a menu fixture, a send callback needs a request, and a command needs an invocation.
+   A successful import alone exercises none of those paths.
+5. Check the engine. A top-level `new Intl.Segmenter()` can stop the whole plugin loading.
+   Run `node runtime/test/run_all.mjs showMeTheTime` with your own test name. This loads
+   `runtime/test/quickjs_env.mjs` first and keeps only `Intl.Collator` available. A direct Node
+   invocation has more APIs. Compare the two runs. Include accents and joined emoji in text tests. Run the QuickJS
+   smoke test below when a runtime build is available.
+
+### Settings and commands
+
+A select setting uses `options` with `label` and `value`. Put `default: true` on one option.
+A command argument uses `choices` with `name` and `value`. For example, inside
+`definePluginSettings` you can use this field.
+
+```ts
+format: {
+    type: OptionType.SELECT, description: "Default timestamp format",
+    options: [
+        { label: "Full date and time", value: "F", default: true },
+        { label: "Relative time", value: "R" }
+    ]
+}
+```
+
+Read the saved default with `settings.store.format`. In a command's `execute(args)`, use
+`findOption(args, "format", settings.store.format)` from `@api/Commands`. Validate typed values
+as well as picker selections. Test a valid override, the default, an invalid value and quoted
+text with spaces. In a desktop test, call `C.runCommand('/mytime format:R', "123")` **after**
+bundling a plugin that defines that command and calling `C.sync()`. The returned boolean tells
+you whether a command matched. Wait a turn with `await new Promise(setImmediate)` and assert
+what happened using a fake `copy`, `toast` or `rest`. For local feedback use a toast. Returning
+a message with `flags: 64` from a `BUILT_IN` command does not create an ephemeral reply here.
+
+### Try the same file on a fake phone
+
+Check whether your checkout includes `runtime/test/phone.mjs`. If it does not, use a separate
+checkout of `runtime/ios-plugins` with its own tools dependencies. Copy just the plugin folder
+and test into that checkout. Keep the same plugin source on both hosts. Read the phone checkout's
+`docs/host-contract.md` for the features it provides. Run `node runtime/host/table.mjs --check`
+before adding a plugin to distinguish existing host problems from your changes.
+
+For the generated ShowMeTheTime example, save this as `runtime/test/phone_signature_test.mjs`
+in that checkout and run `node runtime/test/phone_signature_test.mjs`.
+
+```js
+import { startPhone } from "./phone.mjs";
+import { check, done } from "./harness.mjs";
+
+const p = await startPhone({
+    plugins: ["showMeTheTime"], client: ["message.send"],
+    settings: { ShowMeTheTime: { signature: "OK" } }
+});
+const send = () => p.client.from("message.send", "message", {
+    kind: "send", channelId: "7", body: { content: "hello" }
+})?.body?.content ?? "hello";
+p.client.state("message.send", "yes");
+check("available", send(), "hello OK");
+p.client.state("message.send", "missing");
+check("missing feature", p.status("ShowMeTheTime").missing, ["message.send"]);
+check("unchanged", send(), "hello");
+p.client.state("message.send", "yes");
+check("available again", send(), "hello OK");
+done();
+```
+
+Expect **4/4 passed**. For additional features the host cannot infer, declare the dependency
+on the plugin, for example `requires: ["clipboard", "toast"]` for a command that needs both.
+Check `p.status(name).missing` with one capability removed at a time. These tests exercise
+the JavaScript and host contract. Native UI, permissions and device behavior need a separate run.
 
 ## Where plugins live
 
@@ -112,7 +240,8 @@ Plugin logic is tested in node, without Discord: a test in `runtime/test/<name>_
 the plugin with Cinder's own `js/` modules, runs the real `js/cinder.js` with the native side
 faked (`globalThis.__native`: settings, toasts, REST, storage, clock), and drives the plugin through
 the hooks Phoenix calls: gateway events with `__cinder.intercept` (plugins) and `__cinder.flux`
-(stores), REST bodies with `__cinder.http`, menus with `__cinder.navMenu` / `__cinder.menuAction`.
+(stores), REST bodies with `__cinder.http`, message menus with `__cinder.messageMenu`, other menus with
+`__cinder.navMenu` and clicks with `__cinder.menuAction`.
 `runtime/test/fakenitro_test.mjs` is a full example. Where a plugin is a port, the expected results
 are what Vencord's plugin gives for the same input.
 
@@ -126,7 +255,7 @@ handler threw) fails the test unless the test expects it (`allowErrors`).
 `runtime/test/startstop_test.mjs` starts and stops every plugin and fails when one leaves Flux
 listeners, interceptors, intervals or keybinds behind, or logs an error.
 
-Run them all with `node runtime/test/run_all.mjs` (after `npm install` in `runtime/tools` once).
+Run them all with `node runtime/test/run_all.mjs` (after `npm ci --prefix runtime/tools` once).
 Names filter (`node runtime/test/run_all.mjs url menus`), `-v` prints every test's output, and the
 exit code is 1 if any test fails.
 
@@ -454,7 +583,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `Backspace` `Delete` `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is
   reported when the plugin starts. Windows only for now.
   `keybindsNeedMessageClicks: true`: the keys only start replies or edits, so on builds where
-  those can't run (message clicks off, e.g. 2.0.101989 for now) Cinder leaves them to Phoenix and
+  those can't run (message clicks off) Cinder leaves them to Phoenix and
   logs it once; if they turn off later (after a fault), the next keypress gives the keys back. A
   keypress that also calls `MessageActions.jumpToMessage` starts its reply or edit about 400 ms
   later, once the jump has moved the view, and so do the presses that come before then (a held
@@ -491,6 +620,12 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
   list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
+- `onChannelClick(channel, event)` (Cinder only): a click on a channel in a server's channel list,
+  before Discord opens or joins it. `channel` is Cinder's channel object. `event.detail` is the
+  click count, 0 for Enter, Space or a screen reader (let those through: they can't double-click).
+  `event.preventDefault()` makes the click do nothing. The row's own buttons, links and
+  notifications don't come here. Windows only for now (2.0.101989). JS has a 100 ms budget for the
+  answer; without one the click goes ahead.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
   picker cannot list them, so they run when you send a message typed as `/name ...`: a command
   whose only option is a string takes the rest of the line (`/track check this out`), others take
