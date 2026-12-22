@@ -2,6 +2,11 @@
 # Dry runs of install.sh for Linux and macOS (also on Windows under Git Bash), each transcript saved.
 #   python install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT
 set -u
+# The runs unpack made-up packages for real. Without these tools dozens of them fail, and none of
+# the failures says why.
+command -v brotli >/dev/null 2>&1 || command -v node >/dev/null 2>&1 || need="brotli or node"
+command -v unzip >/dev/null 2>&1 || need="${need:+$need, and }unzip"
+[ -z "${need:-}" ] || { echo "run_sh.sh needs $need" >&2; exit 2; }
 out=${1:?usage: run_sh.sh FIXTURES_OUT}
 here=$(cd "$(dirname "$0")" && pwd)
 script=$here/../install.sh
@@ -10,14 +15,38 @@ fail=0
 total=$(head -n 1 "$out/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
 first3=$(head -n 1 "$out/scan-detail.txt" | cut -f3 | awk -F', ' '{ print $1 ", " $2 ", " $3 }')   # its first groups, as the headline lists them
 
-run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
+# macOS /bin/sh can keep VAR=value after a function returns. Isolate each override
+# (especially the failing tar on PATH) and count a failed run in the parent shell.
+with_env() {
+   (
+      while :; do
+         case $1 in *=*) export "$1"; shift ;; *) break ;; esac
+      done
+      fail=0
+      "$@" && [ "$fail" -eq 0 ]
+   ) || fail=$((fail + 1))
+}
+
+# data_of HOME: every folder and file in Cinder's data folder there, the files with their checksum.
+data_of() {
+   for do_d in "$out/$1/.local/share/cinder" "$out/$1/Library/Application Support/Cinder"; do
+      [ -d "$do_d" ] && (cd "$do_d" && { find . ! -type f; find . -type f -exec cksum {} +; } | LC_ALL=C sort)
+   done
+   return 0
+}
+
+run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...: a dry run, which leaves the data folder as it was
    name=$1 os=$2 arch=$3 home=$4 want=$5
    shift 5
+   data_of "$home" >"$out/$name.data-before"
    CINDER_TEST_OS=$os CINDER_TEST_ARCH=$arch CINDER_TEST_HOME="$out/$home" \
       sh "$script" --dry-run "$@" >"$out/$name.sh.txt" 2>&1
    rc=$?
    if [ "$rc" = "$want" ]; then printf 'ok    %-26s exit %s\n' "$name" "$rc"
    else printf 'FAIL  %-26s exit %s (want %s), see %s\n' "$name" "$rc" "$want" "$out/$name.sh.txt"; fail=$((fail + 1)); fi
+   data_of "$home" >"$out/$name.data-after"
+   if cmp -s "$out/$name.data-before" "$out/$name.data-after"; then rm -f "$out/$name.data-before" "$out/$name.data-after"
+   else printf 'FAIL  %-26s changed the data folder: diff %s\n' "$name" "$out/$name.data-before $out/$name.data-after"; fail=$((fail + 1)); fi
 }
 
 run linux-no-phoenix      linux x86_64  home-linux-empty      0 --yes
@@ -34,9 +63,7 @@ run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --ye
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
 # a patch map named in CINDER_MAP_URL: the plan says the map is used if it verifies, else the scan
-CINDER_MAP_URL="$out/fixtures/patch-map.json"; export CINDER_MAP_URL
-run linux-map             linux x86_64  home-linux-phoenix    0 --yes --mode alongside --verbose
-unset CINDER_MAP_URL
+with_env CINDER_MAP_URL="$out/fixtures/patch-map.json" run linux-map linux x86_64 home-linux-phoenix 0 --yes --mode alongside --verbose
 
 # The scan's list (records from make_fixtures.py): the summary always, every line with --verbose.
 has() {   # NAME TEXT: the transcript of run NAME has TEXT
@@ -82,7 +109,7 @@ has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
 has linux-verbose "the voice call status label (rtc_status_label) not found (optional)"
 has linux-verbose "found $((total - 2)) of $total Discord functions"
 has linux-verbose "optional missing: spotify_auto_pause_poll, rtc_status_label"
-CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
+with_env CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
 has linux-required "Some of Cinder's features are off on this version of Discord"
 lacks linux-required "optional missing"
 
@@ -100,7 +127,7 @@ lacks linux-repair-same "Remove the copy of Discord's app Cinder no longer uses"
 
 # lrun: run, then the run's install.log (every "would run:") on the end of its transcript.
 lrun() {
-   CINDER_TEST_LOG="$out/$1.log" run "$@"
+   with_env CINDER_TEST_LOG="$out/$1.log" run "$@"
    cat "$out/$1.log" >>"$out/$1.sh.txt" 2>/dev/null
 }
 # A reinstall says the mode's desktop id every time (linux.json keeps one of its own: a failed
@@ -158,6 +185,31 @@ has linux-paused-check "is supported by Cinder 0.9.0"
 has linux-paused-check "would ask: Update Cinder to 0.9.0 for Discord 2.0.20261218000000? (dry run: taking yes)"
 before linux-paused-check "would ask: Update Cinder" "Updating Cinder"
 before linux-paused-check "would save" "would run: rm -f $out/home-linux-paused/.local/share/cinder/paused"
+# A release install that updates itself (app/patcher/linux_update.py): from the launcher (--gui)
+# install.sh never installs; the launcher's updater does (docs/updater.md, Linux). This Cinder
+# (0.8.1) supports the build (the release says 0.8.0 or newer): the pause goes, nothing is asked.
+for su in home-linux-paused-su home-linux-paused-su-old; do
+   rm -rf "$out/$su" && cp -R "$out/home-linux-paused" "$out/$su"
+   mkdir -p "$out/$su/.local/share/cinder/app/patcher" && printf '' >"$out/$su/.local/share/cinder/app/patcher/linux_update.py"
+done
+lrun linux-selfupdate-gui linux x86_64 home-linux-paused-su 0 --check-update --gui --verbose
+has linux-selfupdate-gui "the launcher's updater installs it"
+lacks linux-selfupdate-gui "Updating Cinder"
+has linux-selfupdate-gui "would run: rm -f $out/home-linux-paused-su/.local/share/cinder/paused"
+lacks linux-selfupdate-gui "update-request.json"
+# A Cinder older than the build needs (0.7.0 < 0.8.0): paused for it, and the updater is asked.
+sed 's/^version=.*/version=0.7.0+old/' "$out/home-linux-paused-su-old/.local/share/cinder/install.conf" >"$out/su.conf" &&
+   mv "$out/su.conf" "$out/home-linux-paused-su-old/.local/share/cinder/install.conf"
+lrun linux-selfupdate-old linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
+has linux-selfupdate-old "paused until the launcher's updater installs it"
+has linux-selfupdate-old "would write $out/home-linux-paused-su-old/.local/share/cinder/update-request.json"
+# for that release and exactly its build (the updater installs no other one with this request)
+has linux-selfupdate-old '"action": "install", "at": '
+has linux-selfupdate-old '"version": "0.9.0", "build": "0.9.0+fake"}'
+# asked first (the manifest is not signed yet; a dry run takes yes)
+has linux-selfupdate-old "would ask: Update Cinder to 0.9.0 for Discord"
+before linux-selfupdate-old "would ask: Update Cinder to 0.9.0" "asking the updater:"
+lacks linux-selfupdate-old "Updating Cinder"
 # The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
 # carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).
 lrun linux-paused-file    linux x86_64  home-linux-paused-file 0 --check-update --verbose
@@ -231,7 +283,7 @@ run linux-gui             linux x86_64  home-linux-gui        0 --yes --verbose
 has linux-gui "0.8.0 (not installed by this script)"
 has linux-verbose "CINDER_BASE_URL, for this run only (not saved)"
 has linux-verbose "base_url  discord_build"
-CINDER_TEST_WAIT=3 run macos-wait macos arm64 home-macos-empty 0 --yes
+with_env CINDER_TEST_WAIT=3 run macos-wait macos arm64 home-macos-empty 0 --yes
 has macos-wait "waiting for macOS permission: click Allow on the Mac (Files & Folders), up to 10 minutes"
 has macos-wait "macOS permission given"
 
@@ -250,11 +302,46 @@ if ! python3 -c 'import brotli' 2>/dev/null; then
       fi
    done
 fi
-PATH=$nd_path CINDER_TEST_NO_DECODER=1 run linux-no-decoder linux x86_64 home-linux-empty 0 --yes --verbose
 PATH=$nd_path
+with_env CINDER_TEST_NO_DECODER=1 run linux-no-decoder linux x86_64 home-linux-empty 0 --yes --verbose
 has linux-no-decoder "with Python's brotli module"
 has linux-no-decoder "Set up Discord's new app"
 lacks linux-no-decoder "could not be unpacked"
+# ...and without the module too: a real run fetches it, a dry run only says so and goes on.
+with_env CINDER_TEST_NO_DECODER=1 CINDER_TEST_PY_BROTLI=0 run linux-no-brotli linux x86_64 home-linux-empty 0 --yes --verbose
+has linux-no-brotli "would fetch the brotli module from PyPI into a temporary folder"
+has linux-no-brotli "Set up Discord's new app"
+lacks linux-no-brotli "setting up a Python venv"
+# ...also when python3 has the module at first and no longer later: a venv that is there is a real
+# install's, and a dry run neither runs nor deletes it.
+np_real=$(command -v python3)
+for np_n in 1 2 3; do
+   np_home=$out/home-linux-venv-$np_n np_bin=$out/npbin-$np_n
+   np_venv=$np_home/.local/share/cinder/.brotli-venv
+   mkdir -p "$np_venv/bin" "$np_bin"
+   echo 0 >"$np_bin/probes"
+   printf '#!/bin/sh\necho used >>"%s/marker"\n' "$np_venv" >"$np_venv/bin/python"
+   printf '#!/bin/sh\nif [ "$*" = "-c import brotli" ]; then\n   n=$(($(cat "%s/probes") + 1))\n   echo $n >"%s/probes"\n   [ $n -le %s ]; exit\nfi\nexec "%s" "$@"\n' \
+      "$np_bin" "$np_bin" "$np_n" "$np_real" >"$np_bin/python3"
+   chmod +x "$np_venv/bin/python" "$np_bin/python3"
+   echo untouched >"$np_venv/marker"
+   np_want=0; [ "$np_n" = 3 ] && np_want=1      # gone right before the unpacking: that step fails
+   with_env CINDER_TEST_NO_DECODER=1 PATH="$(cd "$np_bin" && pwd):$PATH" \
+      run linux-brotli-gone-$np_n linux x86_64 home-linux-venv-$np_n $np_want --yes --verbose
+   lacks linux-brotli-gone-$np_n "setting up a Python venv"
+   if [ "$(cat "$np_venv/marker" 2>/dev/null)" = untouched ]; then echo "ok    linux-brotli-gone-$np_n     the venv is untouched"
+   else echo "FAIL  linux-brotli-gone-$np_n     the venv was used or deleted"; fail=$((fail + 1)); fi
+done
+
+# A dry run downloads for real: it says what, and how much, before it starts.
+has linux-no-phoenix "Dry run: this downloads Cinder ("
+has linux-no-phoenix ") and Discord's app ("
+has linux-no-phoenix "into a temporary folder,"
+has linux-alongside "Dry run: this downloads Cinder ("
+lacks linux-alongside "and Discord's app ("
+has macos-no-phoenix ") and Discord's app ("
+has linux-update "Dry run: this downloads Cinder ("
+lacks linux-uninstall "Dry run: this downloads"
 
 # tar failing while it unpacks Discord's package (a full disk): the step fails, even though the
 # decoder finished. A stand-in tar fails only on the package's extract (--strip-components), after
@@ -266,7 +353,7 @@ case "\$*" in *--strip-components*) "$(command -v tar)" "\$@"; echo "tar: write 
 exec "$(command -v tar)" "\$@"
 TEOF
 chmod +x "$out/tarbin/tar"
-PATH=$(cd "$out/tarbin" && pwd):$PATH run linux-tar-fails linux x86_64 home-linux-empty 1 --yes
+with_env PATH="$(cd "$out/tarbin" && pwd):$PATH" run linux-tar-fails linux x86_64 home-linux-empty 1 --yes
 has linux-tar-fails "Set up Discord's new app failed"
 lacks linux-tar-fails "no Phoenix binary in the package"
 
@@ -284,7 +371,7 @@ exit 0
 TEOF
 } >"$out/nxtarbin/tar"
 chmod +x "$out/nxtarbin/tar"
-PATH=$(cd "$out/nxtarbin" && pwd):$PATH run linux-scan-no-x-bit linux x86_64 home-linux-phoenix 0 --yes --mode alongside
+with_env PATH="$(cd "$out/nxtarbin" && pwd):$PATH" run linux-scan-no-x-bit linux x86_64 home-linux-phoenix 0 --yes --mode alongside
 lacks linux-scan-no-x-bit "bundle is incomplete"
 
 # The same for real (Linux, with a C compiler): install.sh's linux_unpack and linux_install (sourced)
@@ -506,7 +593,7 @@ mkdir -p "$out/dfbin"
 printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\nfake 100000 98976 1024 99%% /\\n"\n' >"$out/dfbin/df"
 chmod +x "$out/dfbin/df"
 dfpath=$(cd "$out/dfbin" && pwd):$PATH
-PATH=$dfpath run linux-no-room linux x86_64 home-linux-empty 0 --yes
+with_env PATH="$dfpath" run linux-no-room linux x86_64 home-linux-empty 0 --yes
 has linux-no-room "not enough free space for Discord's app in ~/.local/opt/cinder-phoenix: it needs about 8.0 MB, 1.0 MB is free"
 has linux-no-room "(a real run would stop here)"
 nr_out=$(PATH=$dfpath sh -c '. "$1"; os=linux dry_run= verbose= log=/dev/null home=/nonexistent dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
@@ -675,9 +762,9 @@ ZEOF
 chmod +x "$out/zbin/zenity"
 zpath=$(cd "$out/zbin" && pwd):$PATH
 wrun() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...: run with the stand-in zenity and a display
-   ZENITY_LOG="$out/$1.zenity.txt"; export ZENITY_LOG; : >"$ZENITY_LOG"
-   PATH=$zpath DISPLAY=:9 run "$@" --window
-   cat "$ZENITY_LOG" >>"$out/$1.sh.txt"
+   zlog="$out/$1.zenity.txt"; : >"$zlog"
+   with_env PATH="$zpath" DISPLAY=:9 ZENITY_LOG="$zlog" run "$@" --window
+   cat "$zlog" >>"$out/$1.sh.txt"
 }
 wrun linux-window         linux x86_64  home-linux-empty      0
 has linux-window "ZENITY --question --title=Cinder"
@@ -698,7 +785,7 @@ has linux-window "is ready (dry run: nothing changed)"
 has linux-window "Cinder works with this version of Discord (found"
 has linux-window "--ok-label=Open Discord"
 lacks linux-window "ZENITY --error"
-ZENITY_ANSWER=cancel wrun linux-window-cancel linux x86_64 home-linux-empty 1
+with_env ZENITY_ANSWER=cancel wrun linux-window-cancel linux x86_64 home-linux-empty 1
 has linux-window-cancel " cancelled"
 lacks linux-window-cancel "ZENITY --error"
 lacks linux-window-cancel "ZENITY --progress --title=Cinder --width=520"
@@ -706,9 +793,9 @@ wrun linux-window-aarch64 linux aarch64 home-linux-empty      1
 has linux-window-aarch64 "ZENITY --error"
 has linux-window-aarch64 "has no build for linux-aarch64 yet"
 # The progress window dies at once, or is closed partway: the install still finishes and says so.
-ZENITY_PROGRESS=die wrun linux-window-nowin linux x86_64 home-linux-empty 0
+with_env ZENITY_PROGRESS=die wrun linux-window-nowin linux x86_64 home-linux-empty 0
 has linux-window-nowin "is ready (dry run: nothing changed)"
-ZENITY_PROGRESS=quit wrun linux-window-closed linux x86_64 home-linux-empty 0
+with_env ZENITY_PROGRESS=quit wrun linux-window-closed linux x86_64 home-linux-empty 0
 has linux-window-closed "is ready (dry run: nothing changed)"
 lacks linux-window-closed "▸ Finish"
 # --verbose: the terminal gets the long summary, the window still gets its result

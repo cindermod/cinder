@@ -387,8 +387,10 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     g_map_loaded = true;
     if (MH_Initialize() != MH_OK) return;
     g_mh_ready = true;
+#if !defined(_M_ARM64)   // x64 hooks (see vp_main)
     loading_quotes_install();
     asset_overrides_install();   // before the first frame draws Phoenix's icons
+#endif
 }
 #endif
 
@@ -474,6 +476,18 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
+#if defined(_M_ARM64)
+    // Windows on ARM64: every hook below is written for the x64 Rust ABI (results through a first
+    // pointer argument where AArch64 Rust uses x8, x64 code stubs), so none starts until it is
+    // ported (platform/mac/*_mac.cpp has the arm64 versions to start from). The symbol map is
+    // loaded and the hook library is up; settings, the settings window and the crash log run.
+    // JS plugins run: every native that reaches Phoenix waits for its part's install and answers
+    // "not available" until then. Plugins' native.cpp (patches and helpers) stays off entirely.
+    vp_log("vpcore: Windows ARM64: Phoenix hooks are not ported yet; settings, the settings window and JS plugins start");
+    cinder_log_native_patches_skipped("not ported to Windows ARM64 yet");
+    cinder_js_start();
+    return 0;
+#endif
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
     // build; what comes after the check still uses fixed ones.
     context_menu_install();
@@ -530,8 +544,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
     gateway_out_install();
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
-    // Themes: theme_resolve, theme_rebuild_derived, app_refresh_windows and theme_builtin's
-    // ThemeDef indexing (0xc28 bytes, table +0x60) are the same on both builds.
+    // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
+    // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
@@ -553,9 +567,13 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
     { extern bool channel_list_install(); channel_list_install(); }
+    // Clicks on channel rows: only on the builds it lists itself.
+    { extern bool channel_click_install(); channel_click_install(); }
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
     // channel, text, len) and its send-path caller handles the outcome the same way.
     { extern bool composer_install(); composer_install(); }
+    // A picked sticker, sent or put in the message box: only on the builds it lists itself.
+    { extern bool composer_sticker_install(); composer_sticker_install(); }
     // Notices: shown_notice get/set/clear and String::clone are unchanged on 2.0.101652, and
     // MessageNotice keeps its layout (second button +0x58, handler +0x70/+0x78, colour +0x90).
     // The renderer's get return address is a per-build symbol.

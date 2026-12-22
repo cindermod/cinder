@@ -54,7 +54,7 @@ async function chooseAttachment(channelId: string, messageId: string) {
         await addFilesToMessage(channelId, messageId, [file]);
         showNotification({ title: "Add Attachments", body: "Attachment added successfully!" });
     } catch (e: any) {
-        logger.error("adding the attachment failed:", e?.message ?? e);
+        logger.error("adding the attachment failed:", e);
         showNotification({ title: "Add Attachments", body: `Could not add the attachment${e?.body?.message ? `: ${e.body.message}` : ""}` });
     }
 }

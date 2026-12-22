@@ -72,6 +72,7 @@ FIELDS = {
     "ui_select_option_size": "leyline Select: size of one SelectOption",
     "ui_style_box": "gpui Interactivity: offset of its boxed style (Div's style())",
     "ui_element_id": "gpui Interactivity: offset of its element id (Option<ElementId>, 0xff: None; for scrolling)",
+    "theme_def_id": "mana ThemeDef: offset of the built-in theme's id, right behind its colour table",
     "ui_redraw_msg": "the window message that only draws (a value, not an offset)",
     "ui_redraw_token": "window RcBox: offset of the token the redraw handler compares first",
     "listeners_mouse_down": "gpui Window: offset of the mouse-down listener Vec",
@@ -93,7 +94,9 @@ TOP = {
     "edits": "what the installer changes, in this order",
     "symbols": "Discord functions the runtime finds by RVA; head is their first bytes, which the runtime checks",
     "fields": "struct offsets and sizes the runtime reads (vp-symbols.json fields)",
-    "missing": "optional symbols the scan did not find on this build; what needs them stays off",
+    "missing": "optional symbols the scan did not find on this build; what needs them stays off "
+               "(a symbol neither here nor in symbols wasn't looked for)",
+    "made": "when the map was made (seconds since 1970): a client never takes an older map over a newer one",
     "checks": "who checked this map, and how",
     "signature": "Ed25519 over the map without this key; null until signed",
 }

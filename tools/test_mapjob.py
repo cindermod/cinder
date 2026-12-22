@@ -7,16 +7,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mapjob  # noqa: E402
 import mapkey  # noqa: E402
 import mapapply  # noqa: E402
+import test_mapshape as shapes  # noqa: E402
 
 SEED = mapkey.seed_from_password("job test password")
 PUB = mapkey.public_key(SEED)
 
 
 def a_map(build, status, channel="stable"):
-    return {"format": 1, "status": status,
-            "discord": {"build": build, "platform": "win", "arch": "x64", "channel": channel},
-            "cinder_min": "0.39.0", "files": {"Discord.exe": {"stock_sha256": "ab" * 32, "patched_sha256": "cd" * 32}},
-            "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {}, "signature": None}
+    m = shapes.a_map(shapes.WIN, channel, build, status)
+    del m["made"]
+    return m
 
 
 def fake_fetch(made, calls=None):
@@ -125,6 +125,30 @@ def test_publish_refusals_are_recorded(tmp_path, monkeypatch):
     assert s["published"] == ["stable-win-x64-2.0.1.json"]
     assert any("ptb-win-x64-2.0.9.json" in n and "doesn't verify" in n for n in s["not_published"])
     assert any("ptb-win-x64-2.0.9.json" in p for p in last_run(root)["problems"])
+
+
+def test_the_job_lists_stale_maps_and_keeps_refreshed_ones(tmp_path, monkeypatch):
+    """A stale map in the tree is named in last-run.json; one rebuilt elsewhere and published stays,
+    though maps/ still has the one it replaced: that is no problem (exit 0)."""
+    import cinder_symbols
+    import map_pubkey
+    import mappipeline as mp
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    root, names = tmp_path / "job", cinder_symbols.declared("w")
+    found = {names[1]: {"rva": "0x1f00", "head": "90" * 16}}
+    job = lambda: mapjob.run(str(root), "0.39.0", key_store="", load_key=lambda p: SEED,   # noqa: E731
+                             fetch=fake_fetch([{**a_map("2.0.1", "verified-static"), "symbols": found, "missing": names[2:]}]))
+    code, s = job()
+    assert code == 0 and s["stale"] == {"stable-win-x64-2.0.1.json": names[:1]} == last_run(root)["stale"]
+    rebuilt = tmp_path / "rebuilt"
+    rebuilt.mkdir()
+    with open(rebuilt / "stable-win-x64-2.0.1.json", "w") as f:
+        json.dump({**a_map("2.0.1", "verified-static"), "symbols": found, "missing": names[:1] + names[2:], "made": 2000}, f)
+    mp.sign_all(str(rebuilt), SEED)
+    mapjob.mappublish.publish([str(rebuilt)], str(root / "tree"))
+    code, s = job()
+    assert code == 0 and s["stale"] == {} and s["problems"] == []
+    assert any("older than the map in the tree" in n for n in s["not_published"])
 
 
 def test_waiting_maps_are_listed_but_not_problems(tmp_path):

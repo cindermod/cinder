@@ -89,7 +89,7 @@ def test_sign():
         with pytest.raises(PermissionError):
             mp.sign_file(path, "wrong", pub)
         assert open(path, "rb").read() == before         # nothing written
-        signed = mp.sign_file(path, password, pub)
+        signed = mp.sign_file(path, password, pub, unchecked=True)
         assert mp.pm.check_signature(json.load(open(path)), pub) and signed["signature"]
         assert json.load(open(os.path.join(out, "index.json")))["maps"][0]["signed"] is True
 
@@ -138,8 +138,9 @@ def test_adapter_registry():
     assert win.name == "win" and win.exe("x") == "Discord.exe"
     assert mpl.PLATFORMS["osx"].exe("x") == "Discord.app/Contents/MacOS/Discord"
     assert mpl.adapter("linux", "x64", need_scan=False).exe("x") == "bin/discord-phoenix"   # tools/test_maplinux.py
-    for platform, arch, why in (("win", "arm64", "no ARM64 finders/runtime yet"),
-                                ("osx", "x64", "arm64-only"), ("ios", "x64", "no scan for this arch"),
+    arm = mpl.adapter("win", "arm64", need_scan=False)
+    assert arm is mpl.ARCH_PLATFORMS[("win", "arm64")] and arm.name == "win" and arm.exe("x") == "Discord.exe"
+    for platform, arch, why in (("osx", "x64", "arm64-only"), ("ios", "x64", "no scan for this arch"),
                                 ("linux", "arm64", "no arm64 finders or runtime"), ("beos", "x64", "no adapter")):
         with pytest.raises(mpl.NotScannable) as e:
             mpl.adapter(platform, arch)
@@ -213,8 +214,9 @@ def test_fetch_skips_unscannable_and_survives_failures():
         import mapplatforms as mpl
         orig, avail, lavail = mpl.Win.unpack, mpl.Win.available, mpl.Linux.available
         oorig, oavail = mpl.Osx.unpack, mpl.Osx.available
-        mpl.Win.unpack = mpl.Osx.unpack = lambda self, distro, dest: (_ for _ in ()).throw(Unpacked("stop here"))
-        mpl.Win.available = mpl.Osx.available = lambda self: (True, "")
+        aorig, aavail = mpl.WinArm64.unpack, mpl.WinArm64.available
+        mpl.Win.unpack = mpl.Osx.unpack = mpl.WinArm64.unpack = lambda self, distro, dest: (_ for _ in ()).throw(Unpacked("stop here"))
+        mpl.Win.available = mpl.Osx.available = mpl.WinArm64.available = lambda self: (True, "")
         mpl.Linux.available = lambda self: (False, "linux: needs cinder-scan (no cinder-scan here)")   # a host without it
         try:
             done = dict(mp.fetch(os.path.join(d, "out"), os.path.join(d, "work"), ("stable", "ptb"), "0.36.0",
@@ -222,9 +224,11 @@ def test_fetch_skips_unscannable_and_survives_failures():
         finally:
             mpl.Win.unpack, mpl.Win.available, mpl.Linux.available = orig, avail, lavail
             mpl.Osx.unpack, mpl.Osx.available = oorig, oavail
+            mpl.WinArm64.unpack, mpl.WinArm64.available = aorig, aavail
     assert seen["asked"][1:] == (("win", "linux", "osx"), ("x64", "arm64"))
-    assert downloads == [("stable", "win", "x64"), ("stable", "osx", "arm64"), ("ptb", "win", "x64")]   # scannable only
-    assert done["stable-win-arm64-2.0.101989.json"].startswith("not scannable: win arm64")
+    assert downloads == [("stable", "win", "x64"), ("stable", "win", "arm64"), ("stable", "osx", "arm64"),
+                         ("ptb", "win", "x64")]                         # scannable only
+    assert done["stable-win-arm64-2.0.101989.json"] == "failed: Unpacked: stop here"
     assert done["stable-linux-x64-2.0.101989.json"] == "not scannable: linux: needs cinder-scan (no cinder-scan here)"
     assert done["stable-osx-x64-2.0.101989.json"].startswith("not scannable: osx x64")
     assert done["stable-osx-arm64-2.0.101989.json"] == "failed: Unpacked: stop here"
@@ -283,7 +287,7 @@ def test_status_local_map(tmp_path, monkeypatch):
     password = "test only"
     pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", pub)
-    signed = mp.sign_file(path, password, pub)
+    signed = mp.sign_file(path, password, pub, unchecked=True)
     assert mp.local_status(root, target) == "signed"
     write(path, json.dumps({**signed, "status": "changed"}).encode())
     assert mp.local_status(root, target) == "invalid-signature"
@@ -447,6 +451,51 @@ def test_android_map_from_the_arm64_finders(tmp_path):
     (h,) = m["files"].values()
     assert h["patched_sha256"] == h["stock_sha256"]
     assert "gateway_poll" in m["missing"]
+
+
+def test_win_arm64_map_from_the_arm64_finders(tmp_path):
+    """win arm64: the real scan (mac finders through pe_arm64) on a made-up ARM64 Discord.exe gives a
+    map with the ARM64 edits (crash-reports-off, the .vpload entry loader), checked by the arm64
+    adapter's gate (picked from the map's arch); an x64 exe is refused by its section reader, and
+    a build without the crash gate fails."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("capstone")
+    import mapplatforms as mpl
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher", "tests"))
+    from test_winarm64_patch import make_pe
+    arm = mpl.adapter("win", "arm64", need_scan=False)
+    stock = tmp_path / "phoenix-2.0.101989"
+    write(os.path.join(stock, "Discord.exe"), make_pe())
+    assert arm.wants("Discord.exe") and arm.wants("DiscordCanary.exe") and not arm.wants("discord_media_core.dll")
+    path, m = mp.make_map(str(stock), "stable", "0.39.0", str(tmp_path / "out"), "win", "arm64", str(tmp_path / "work"))
+    assert os.path.basename(path) == "stable-win-arm64-2.0.101989.json"
+    assert m["status"] == "verified-static" and list(m["files"]) == ["Discord.exe"]
+    patches = [(e["patch"], e.get("kind")) for e in m["edits"]]
+    assert patches[0] == ("crash-reports-off", None) and ("entry-loader", "strip_cert") in patches
+    assert patches[-1] == ("entry-loader", "append_section")
+    gate = next(e for e in m["edits"] if e["patch"] == "crash-reports-off")
+    assert gate["rva"] == "0x1044" and gate["offset"] == "0x1044"
+    assert not any(n.startswith("crash_reports_gate_branch") for n in list(m["symbols"]) + m["missing"])
+    (h,) = m["files"].values()
+    assert h["patched_sha256"] != h["stock_sha256"]
+    assert "gateway_poll" in m["missing"] and m["checks"]["scanner"].startswith("python mac finders")
+    with open(os.path.join(tmp_path, "work", "phoenix-2.0.101989", "vp-symbols.json"), encoding="utf-8") as f:
+        assert json.load(f)["version"].startswith("win-arm64-")
+    ok, why = mp.static_gate(m, str(stock))                             # the default adapter: arm64's
+    assert ok, why
+    x64 = bytearray(make_pe())
+    struct.pack_into("<H", x64, 0x44, 0x8664)
+    write(os.path.join(stock, "Discord.exe"), bytes(x64))
+    with pytest.raises(ValueError, match="ARM64 PE"):
+        arm.read_sections(os.path.join(stock, "Discord.exe"))
+    from test_pe_arm64 import make_pe as make_pe_without_gate
+    bare = tmp_path / "phoenix-2.0.101990"
+    write(os.path.join(bare, "Discord.exe"), make_pe_without_gate())
+    with pytest.raises(RuntimeError, match="crash gate not found"):
+        arm.scan(str(bare), str(tmp_path / "work2"))
+    canary = tmp_path / "phoenix-2.0.102033"
+    write(os.path.join(canary, "DiscordCanary.exe"), make_pe())
+    assert arm.exe(str(canary)) == "DiscordCanary.exe"
 
 
 def test_win_unpack_keeps_the_ptb_and_canary_exe():

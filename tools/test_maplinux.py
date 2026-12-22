@@ -267,8 +267,8 @@ def test_both_scanners_give_the_same_map():
             _, m = mp.make_map(stock_folder(d), "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
             maps.append(m)
     assert maps[1]["checks"]["scanner"].startswith("python phxpatch patcher:")
-    assert [{k: v for k, v in m.items() if k != "checks"} for m in maps][0] == \
-           {k: v for k, v in maps[1].items() if k != "checks"}
+    a, b = ({k: v for k, v in m.items() if k not in ("checks", "made")} for m in maps)
+    assert a == b
 
 
 def test_gate_catches_a_wrong_head_and_a_wrong_sha():
@@ -347,7 +347,7 @@ def test_linux_py_accepts_the_signed_map():
     with tempfile.TemporaryDirectory() as d, scanners(d):
         stock = stock_folder(d)
         path, _ = mp.make_map(stock, "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
-        signed = mp.sign_file(path, password, pub)
+        signed = mp.sign_file(path, password, pub, unchecked=True)
         root = os.path.join(d, "data")
         write(os.path.join(root, "maps", NAME), open(path, "rb").read())
         binary = os.path.join(stock, "bin", "discord-phoenix")
