@@ -39,7 +39,8 @@ const editListeners = new Set();
 function settle(v, o) {
     if (!v || typeof v.then !== "function") return { value: v, ok: true, done: true };
     const got = C.waitHere(v, 5000, [o]);
-    if (got.done && !got.ok) console.error("[MessageEvents] listener failed", got.error);
+    const e = got.error;   // (e: the log has where it was, never its text)
+    if (got.done && !got.ok) console.error("[MessageEvents] listener failed", e);
     if (!got.done) console.warn("[MessageEvents] async listener did not finish within 5 s; sent without its changes");
     return { value: got.value, ok: got.ok, done: got.done };
 }

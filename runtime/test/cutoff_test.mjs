@@ -21,7 +21,7 @@ const C = bootCinder({
     httpGuarded: t => { guarded = JSON.parse(t); },
     noticeShow: (id, text) => { notices.set(String(id), String(text)); return true; }, noticeClear: id => { notices.delete(String(id)); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-}, { allowErrors: /Listener encountered|listener failed|boom/ });
+}, { allowErrors: /Listener encountered|listener failed|boom|: Error\b/ });
 
 // (what the core would send were the call cut off right where a plugin runs: P.at)
 globalThis.co = { at: [], starts: 0, ticks: {}, blocks: [], fb: () => fallback };
@@ -60,7 +60,8 @@ const [T, { default: Anon }] = await bundle([{ ts: `
     export const Starter = definePlugin({ name: "Starter", description: "d", authors: [], protects: "starts",
         start() { const run = ++P.starts; P.ticks[run] = 0; setInterval(() => P.ticks[run]++, 1000); },
         stop() { if (P.stopFails) { P.stopFails--; throw new Error("boom: stop"); } },
-        httpRequest: { "POST /channels/:id/messages"() { } },
+        httpRequest: { "POST /channels/:id/attachments"() { } },
+        onBeforeMessageSend() { }, onBeforeMessageEdit() { },   // (listeners as fields: they count for their routes while it is down)
         httpBlock: { "POST /channels/:id/typing"() { } } });
     export const Last = definePlugin({ name: "Last", description: "d", authors: [],
         httpRequest: {
@@ -133,12 +134,12 @@ co.slotThrow = false; co.slot = true;
 off.add("Early"); C.syncOne("Early"); Anon.settings.store.anonymiseByDefault = false;
 co.at.length = 0; fallback = null;
 C.http(SLOT, "/channels/1/attachments", 0, JSON.stringify({ files: [{ filename: "Anna.png", id: "0" }] }));
-check("the setting off: a cut renames nothing", co.at, [["Last", null]]);
+check("the setting off: a cut renames nothing (the core is told so)", co.at, [["Last", "(as it came)"]]);
 Anon.settings.store.anonymiseByDefault = true;
 off.add("Guard"); C.syncOne("Guard");
 co.at.length = 0; fallback = null; nonce++;
 C.http(SEND, "/channels/1/messages", 0, JSON.stringify({ content: "cut, no files", nonce: String(nonce) }));
-check("a message without files, AnonymiseFileNames the only protecting plugin: a cut doesn't refuse it", co.at, [["Last", null], ["Ordinary", null]]);
+check("a message without files, AnonymiseFileNames the only protecting plugin: a cut doesn't refuse it", co.at, [["Last", "(as it came)"], ["Ordinary", "(as it came)"]]);
 off.delete("Guard"); off.delete("Early"); C.syncOne("Guard"); C.syncOne("Early");
 // a request a protecting plugin may block (SilentTyping): "BLOCK" held while it is due
 co.blocks.length = 0; fallback = null;
@@ -174,6 +175,10 @@ nonce++;
 check("... meanwhile what it protects is held back: a message refused, typing blocked",
     [C.http(SEND, "/channels/1/messages", 0, JSON.stringify({ content: "hi", nonce: String(nonce) })), C.http("block:POST /channels/:id/typing", "/channels/1/typing", 0, ""), guarded["block:POST /channels/:id/typing"]],
     ["{}", "BLOCK", "block"]);
+check("... an edit (its listener is a field) refused too, the upload slot neutral",
+    [C.http("req:PATCH /channels/:id/messages/:id", "/channels/1/messages/2", 0, JSON.stringify({ content: "hi" })),
+        JSON.parse(C.http(SLOT, "/channels/1/attachments", 0, JSON.stringify({ files: [{ filename: "Anna.png", id: "0" }] }))).files[0].filename,
+        guarded["req:PATCH /channels/:id/messages/:id"]], ["{}", "file.png", "refuse"]);
 run(); now += 2500; C.tick();
 check("a protecting plugin's start cut off: started again from the next turn, and on; the first start's timer cleared",
     [co.starts, logs.some(([l, t]) => l === "warn" && /Starter: its start was cut off by the time budget; started again/.test(t)), !!T.Starter.started, co.ticks[1], co.ticks[2] > 0],

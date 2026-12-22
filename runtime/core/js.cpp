@@ -664,17 +664,30 @@ JSValue n_icon_marker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 #endif
     return JS_NewStringLen(ctx, m.data(), m.size());
 }
+// The width, height and radius after an image's address. False when one of them can't be a number.
+bool image_size(JSContext* ctx, int argc, JSValueConst* argv, float* size) {
+    for (int i = 0; i < 3; i++) {
+        double v = 0;
+        if (i + 1 < argc && JS_ToFloat64(ctx, &v, argv[i + 1]) < 0) { JS_FreeValue(ctx, JS_GetException(ctx)); return false; }
+        if (v != v) return false;
+        size[i] = (float)(v > 1e6 ? 1e6 : v < -1e6 ? -1e6 : v);   // both are out of range (inline_icons.cpp), and fit in a float
+    }
+    return true;
+}
 // imageMarker(url, w, h, radius): marker text that draws an image (Vencord's <img>) w x h px from
 // its top-left ("" if unavailable). See core/inline_icons.cpp.
 JSValue n_image_marker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    if (argc < 3) return JS_NewString(ctx, "");
-    double w = 0, h = 0, r = 0;
-    JS_ToFloat64(ctx, &w, argv[1]);
-    JS_ToFloat64(ctx, &h, argv[2]);
-    if (argc > 3) JS_ToFloat64(ctx, &r, argv[3]);
+    float size[3];
+    if (argc < 3 || !image_size(ctx, argc, argv, size)) return JS_NewString(ctx, "");
     bool in_text = argc > 4 && JS_ToBool(ctx, argv[4]) > 0;
-    std::string m = inline_image_marker(arg_str(ctx, argv[0]), (float)w, (float)h, (float)r, in_text);
+    std::string m = inline_image_marker(arg_str(ctx, argv[0]), size[0], size[1], size[2], in_text);
     return JS_NewStringLen(ctx, m.data(), m.size());
+}
+// imageReady(url, w, h, radius): whether the image of that marker is loaded and can be drawn.
+JSValue n_image_ready(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    float size[3];
+    if (argc < 3 || !image_size(ctx, argc, argv, size)) return JS_FALSE;
+    return JS_NewBool(ctx, inline_image_ready(arg_str(ctx, argv[0]), size[0], size[1], size[2]));
 }
 JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !gateway_can_inject()) return JS_FALSE;
@@ -963,7 +976,7 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"channelListRows", n_channel_list_rows, 0},
         {"serverMenus", n_server_menus, 0},
@@ -1180,11 +1193,12 @@ void register_plugins() {
                 default: continue;   // BIGINT / CUSTOM: no native editor
             }
             PluginOption opt{keep(o.value("key", "")), ot, keep(o.value("description", "")), o.contains("default") ? o["default"] : json()};
-            if (o.contains("choices") && o["choices"].is_array())
-                for (const json& c : o["choices"]) opt.choices.push_back({keep(c.value("label", "")), c.contains("value") ? c["value"] : json()});
+            if (o.contains("options") && o["options"].is_array())
+                for (const json& c : o["options"]) opt.choices.push_back({keep(c.value("label", "")), c.contains("value") ? c["value"] : json()});
             if (ot == OptionType::String && o.contains("multiline") && o["multiline"].is_boolean()) opt.multiline = o["multiline"].get<bool>();
             if (o.contains("markers") && o["markers"].is_array())
                 for (const json& m : o["markers"]) if (m.is_number()) opt.markers.push_back(m.get<double>());
+            opt.unavailable = o.value("unavailable", false);
             d.options.push_back(std::move(opt));
         }
         if (!p.value("hidden", false)) cinder_register_plugin(d);
