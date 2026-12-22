@@ -1222,8 +1222,7 @@ std::string json_text(const nlohmann::json& v) {
 
 const char* pooled(const std::string& s) { return intern(s).c_str(); }
 
-void add_label(DivBuf& parent, const char* s, float size, float weight, uint32_t color);
-void stack(DivBuf& out, float gap);
+void add_select_value(DivBuf& parent, const std::string& label, const char* now);
 
 // A dropdown is one control among many: the pages stay, and show its value instead (add_select).
 void no_dropdowns(const char* missing) {
@@ -1235,13 +1234,7 @@ void no_dropdowns(const char* missing) {
 void add_select(DivBuf& parent, const std::string& id, const std::string& label,
                 const std::vector<const char*>& labels, int picked, uint64_t act) {
     if (!g_dropdowns) {
-        DivBuf d;
-        stack(d, 2);
-        if (!label.empty()) add_label(d, pooled(label), 15, 600, g_look.text);
-        const char* now = picked >= 0 && (size_t)picked < labels.size() ? labels[picked] : nullptr;
-        add_label(d, now ? now : "(nothing chosen)", 14, 0, g_look.text);
-        add_label(d, "This dropdown is not available on this Discord version.", 13, 0, g_look.muted);
-        add_div(parent, d);
+        add_select_value(parent, label, picked >= 0 && (size_t)picked < labels.size() ? labels[picked] : nullptr);
         return;
     }
     SelectBuf a, b;
@@ -1492,6 +1485,16 @@ void add_label(DivBuf& parent, const char* s, float size, float weight, uint32_t
     add_text(span, s);
     st_text(span, size, weight, color);
     add_div(parent, span);
+}
+
+// In a dropdown's place, on a build without them (add_select). now: the chosen label, or null.
+void add_select_value(DivBuf& parent, const std::string& label, const char* now) {
+    DivBuf d;
+    stack(d, 2);
+    if (!label.empty()) add_label(d, pooled(label), 15, 600, g_look.text);
+    add_label(d, now ? now : "(nothing chosen)", 14, 0, g_look.text);
+    add_label(d, "This dropdown is not available on this Discord version.", 13, 0, g_look.muted);
+    add_div(parent, d);
 }
 
 // A section: heading, 8px, then the caller's content (returned stack, gap 8, added by section_end).
