@@ -49,7 +49,7 @@ def ratings(mark, note):
 
 def plugin_key(folder):
     # The progress table and library links use the plugin's declared name.
-    return {'secretRingTone': 'SecretRingToneEnabler'}.get(folder.name, folder.name).lower()
+    return {'secretRingTone': 'SecretRingToneEnabler', 'vcDoubleClick': 'VoiceChatDoubleClick'}.get(folder.name, folder.name).lower()
 
 
 def catalog():
@@ -60,7 +60,7 @@ def catalog():
             continue
         row = rows.get(plugin_key(folder))
         if row:
-            name, mark, _, description, note = row
+            name, mark, description, note = row
         elif folder.name == 'updater':
             name, mark = 'Updater', '➖'
             description, note = 'Shows the installed version and changelog.', 'No progress entry yet.'

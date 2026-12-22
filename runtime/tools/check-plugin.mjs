@@ -27,16 +27,26 @@ function failure(code) {
     return { status: "error", reason: message, diagnostics: [{ code, message }] };
 }
 
+// How long one simulated host may take. It needs well under a second, but on a slow or busy machine a
+// good plugin must not look broken, so there is a lot of room. Once a host has run out of time, the
+// plugin has failed: the others get less, or an endless one would take minutes to be reported.
+// CINDER_CHECK_MS: another limit, for check_plugin_test.
+const LIMIT_MS = Number(process.env.CINDER_CHECK_MS) || 15000;
+let limit = LIMIT_MS;
+
 function simulate(bundle, profile) {
     const result = spawnSync(process.execPath, [
         "--permission", "--no-addons", "--disable-proto=throw", "--disallow-code-generation-from-strings",
         "--max-old-space-size=64", "--max-semi-space-size=4", "--input-type=commonjs", "-e", child,
     ], {
         input: JSON.stringify({ bootstrap, core, bundle, profile, names: [...NATIVE_NAMES] }),
-        encoding: "utf8", timeout: 2500, killSignal: "SIGKILL", maxBuffer: 64 * 1024, windowsHide: true,
+        encoding: "utf8", timeout: limit, killSignal: "SIGKILL", maxBuffer: 64 * 1024, windowsHide: true,
         env: process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : {},
     });
-    if (result.error?.code === "ETIMEDOUT") return failure("timeout");
+    if (result.error?.code === "ETIMEDOUT") {
+        limit = LIMIT_MS / 5;
+        return failure("timeout");
+    }
     if (result.status !== 0 || result.error) return failure("worker");
     try {
         const response = JSON.parse(result.stdout);

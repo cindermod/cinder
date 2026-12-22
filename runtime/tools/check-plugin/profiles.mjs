@@ -5,8 +5,8 @@ function desktop(id, label, arch) {
 }
 
 // Intentionally small iOS fixtures. Assume message handling is enabled and connected on both
-// clients (2ac931de, runtime/platform/ios/README.md). React Native also models the cases in
-// runtime/test/phone_{menu.message,http,toast}_test.mjs at that revision. Phoenix exercises
+// clients (as on 2026-12-22). React Native also models the cases in
+// runtime/test/phone_{menu.message,http,toast}_test.mjs then. Phoenix exercises
 // the fallback without a message menu. Omitted features count as "no" in this simulation.
 function ios(client, label, extra) {
     const features = { core: "yes", "message.send": "yes", ...extra };

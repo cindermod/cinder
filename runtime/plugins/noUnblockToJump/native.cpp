@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NoUnblockToJump: a jump to a message of someone you blocked or ignored, or of a likely spammer,
 // goes to the message instead of opening Phoenix's "unblock to jump" dialog, as Vencord's skips the
 // `isBlockedForMessage` test before Discord's modal.
