@@ -122,7 +122,9 @@ The copy gets its own bundle id and sits next to the App Store Discord. It has n
 
 Checked with Discord 359.0 (127764) on an iPhone, in its React Native client: the start, the Cinder section in User Settings, and sent messages. With a rule from `/hi` to `hello`, `/hi` was sent as `hello`, and `` `18:00` `` as a timestamp. Editing a message, sending a failed one again, GIF links, the **Change my messages** switch and the recovery after a bad start are covered by tests only, not yet by use on a phone.
 
-In the same version's Phoenix client, on an iPhone: the Cinder row in User Settings was on screen, and the same rule and time changed sent messages. Editing a message, GIF links, the **Change my messages** switch, Discord's settings search and the recovery after a crash are not yet confirmed there, and neither is showing the changed text from the start.
+In the same version's Phoenix client, on an iPhone: the Cinder row in User Settings was on screen, and the same rule and time changed sent messages.
+
+Both clients were also tested in the iOS 27.3 simulator with a test account: sending, a time in backticks, editing, replying, a mention, a photo caption, a GIF, the settings row and the **Change my messages** switch. In Phoenix also the settings search, a message that is only `/hi`, and that the changed text is there from the first frame. Not tested there: slow mode and a real crash with the account. The first message of a new forum post is not changed yet. In React Native, Discord's command list takes over when a message starts with `/` and you press send, with or without Cinder.
 
 The packager warns about any other version: the loader may crash there at the start, or find nothing to hook. Read the next section before you try one.
 
