@@ -1051,7 +1051,7 @@ fi
 if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
-      --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+      --status|--doctor|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
    esac
    notify-send -a Cinder "Starting Discord without Cinder" "Run cinder --status for help with your private data folder." 2>/dev/null
    exec "$bin" "$@"
