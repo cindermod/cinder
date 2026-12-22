@@ -758,13 +758,13 @@ class _Stop(Exception):
 
 
 def _watch(tmp_path, rcs, rounds, cfg=None):
-    """Runs watch() for `rounds` looks at the folder; each child build exits with the next of rcs."""
+    """Runs watch() for `rounds` looks at the folder; each child build exits with the next of rcs (or is a call of rcs)."""
     src_dir, runtime, build = _setup(tmp_path)
     calls, left = [], [rounds]
 
     def fake_call(cmd, **kw):
         calls.append(cmd)
-        return rcs[len(calls) - 1]
+        return rcs(cmd) if callable(rcs) else rcs[len(calls) - 1]
 
     def fake_sleep(_):
         left[0] -= 1
@@ -827,6 +827,42 @@ def test_watch_builds_again_when_discord_was_started_meanwhile(tmp_path):
         folder.mkdir()
         with mock.patch.object(cinder.buildinfo, "running_from", lambda d, unsure=False: answers.pop(0)):
             assert len(_watch(folder, exits, 3)) == builds and answers == [], n
+
+
+def test_watch_builds_again_when_discord_came_and_went_during_the_build(tmp_path):
+    """Discord blocks the swap but is closed again before the watcher looks: only the child knows it. The next round builds with
+    the same inputs. The child here is the real launch() and run_patcher(); the process list is made up."""
+    looks = [None, None, "Discord.exe", None, None, None]     # the watcher, the build's two looks; then nobody
+    rcs = []
+
+    def build(source, out, version, runtime, **k):
+        dst = os.path.join(out, version)
+        for _ in range(2):      # as update.build: before the work and right before the swap
+            running = buildinfo.running_from(dst)
+            if running:
+                print(f"[swap] FAILED: the previous build {dst} could not be moved aside, {running} runs from it: close Discord first")
+                return buildinfo.IN_USE
+        make_build(dst, os.path.join(source, version), runtime, phash=buildinfo.patcher_hash())
+        return 0
+
+    def child(cmd):
+        rcs.append(cinder.launch(cinder.parse_args(cmd[cmd.index("--build-only"):])))
+        return rcs[-1]
+
+    with mock.patch.dict(sys.modules, {"update": mock.Mock(build=build)}), mock.patch.object(cinder, "report_progress", lambda *a: None), \
+            mock.patch.object(cinder.buildinfo, "running_from", lambda d, unsure=False: looks.pop(0)), \
+            mock.patch.object(cinder, "refresh_map", lambda a, name: None):
+        assert len(_watch(tmp_path, child, 3)) == 2
+    assert rcs == [cinder.updater.EXIT_IN_USE, 0] and looks == []
+
+
+def test_a_build_that_discord_stopped_has_an_exit_code_of_its_own(tmp_path):
+    """Also when the old build's own record says it failed: that isn't what stopped this one."""
+    e = Env(tmp_path)
+    for e.patch_record in (False, True):
+        e.patch_result = (False, cinder.InUse("Discord.exe runs from it"))
+        assert e.run("--build-only", "--force") == cinder.updater.EXIT_IN_USE
+    assert cinder.updater.EXIT_IN_USE not in (0, 1, cinder.updater.EXIT_REPORTED)
 
 
 def test_the_reason_of_a_failed_build_is_the_real_one():

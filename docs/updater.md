@@ -190,7 +190,7 @@ happens next depends on why it failed:
   runtime, patcher, settings) as failed. `last.result` is `rolled-back` with `last.discord` the
   Discord build, and that release is not offered again for that Discord build. A new Discord
   build (or a newer release) offers it again.
-- Any other failure (exit 1: files in use, out of memory; a patch over 30 minutes is killed):
+- Any other failure (exit 4: Discord runs from the old build; exit 1: other files in use, out of memory; a patch over 30 minutes is killed):
   `last.result` is `retry`, the release stays staged and is tried again after 30 minutes. After 3
   tries it is given up like the case above.
 - The applier copy dying at once (antivirus, a broken download): the watcher keeps running (it

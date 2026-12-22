@@ -477,8 +477,12 @@ def start_detached(exe, args=()):
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+class InUse(str):
+    """Why a build failed, when that was only because a program (Discord) ran from the old one: worth another try as it is."""
+
+
 def run_patcher(source, out, name, runtime, app_access, no_runtime=False):
-    """Run update.build in-process. Returns (ok, short reason). Never raises."""
+    """Run update.build in-process. Returns (ok, short reason; an InUse when Discord was in the way). Never raises."""
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
@@ -499,7 +503,8 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False):
     if rc != 0:
         said = [l for l in buf.getvalue().splitlines() if not l.startswith("no signed patch map")]   # (that only means a scan)
         failed = [l for l in said if "FAILED" in l] or [l for l in said if l.startswith("no ")]
-        return False, "\n".join(failed[:6]) or f"patcher exited with {rc}"
+        why = "\n".join(failed[:6]) or f"patcher exited with {rc}"
+        return False, InUse(why) if rc == buildinfo.IN_USE else why
     return True, ""
 
 
@@ -743,14 +748,18 @@ def launch(a):
                 ok = why is None
                 why = why and f"new build is not usable: {why}"
             if not ok:
-                known = reported()   # None: files in use, an exception... retried next start
+                # None: files in use, an exception... retried next start
+                known = None if isinstance(why, InUse) else reported()
         if ok:
             update_state(lambda st: st["failed"].pop(dst, None))
         else:
             log.error("build of %s failed%s: %s", name, "" if known else " (no patcher record: retried next start)", why)
             if not gui:
                 # 2: the patcher's own record for these inputs (the self-update gives a release up
-                # only for that); 1: anything else, worth another try
+                # only for that); 4: Discord ran from the old build (the watcher tries again at its
+                # next look); 1: anything else, worth another try
+                if isinstance(why, InUse):
+                    return updater.EXIT_IN_USE
                 return updater.EXIT_REPORTED if known else 1
             memo = load_state()["failed"].get(dst) or {}
             if known and memo.get("key") == known["key"] and memo.get("stock"):
@@ -954,6 +963,9 @@ def watch(a):
                     if rc == 0:
                         log.info("watch: built %s", name)
                         failed.pop(name, None)
+                    elif rc == updater.EXIT_IN_USE:   # (it may be closed again by now: only the child saw it)
+                        log.info("watch: %s was not built, Discord ran from the old one: trying again at the next look", name)
+                        waits = name
                     elif rc != updater.EXIT_REPORTED and (running := buildinfo.running_from(dst)):
                         # Discord was started while it was building, so the new build could not take the old one's place
                         log.info("watch: %s was not built (exit %d), %s runs from the old one: waiting until it is closed", name, rc, running)

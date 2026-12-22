@@ -77,7 +77,7 @@ def map_dirs(out):
             os.path.join(out, "maps")]
 
 
-SWAP_IN_USE = 2   # build_from_map: the build is made, but the old one is in use (Discord is open)
+SWAP_IN_USE = 2   # build_from_map: the build is made, but the old one can't be moved (a file in it may be open)
 SWAP_FAILED = 3   # ... or the new one could not take its place (the old one is put back)
 
 
@@ -127,7 +127,8 @@ def clear_partial(tmp):
 def swap_in(tmp, dst):
     """Put the finished build tmp in dst's place, the old build moved aside first and deleted after (or
     left for the launcher's clean-up while something runs from it).
-    0 when it is in; SWAP_IN_USE when the old build can't move or something runs from it (Discord); SWAP_FAILED when
+    0 when it is in; buildinfo.IN_USE when a program runs from the old build (Discord); SWAP_IN_USE when the old build
+    can't move for another reason that may be an open file; SWAP_FAILED when
     the new one can't take its place: then the old build is put back, so dst is not left missing.
     tmp is gone either way."""
     old = None
@@ -136,7 +137,7 @@ def swap_in(tmp, dst):
         if running:
             shutil.rmtree(tmp, ignore_errors=True)
             print(f"[swap] FAILED: the previous build {dst} could not be moved aside, {running} runs from it: close Discord first")
-            return SWAP_IN_USE
+            return buildinfo.IN_USE
         # a name of its own: a backup left from an earlier swap in the same second is not "in use"
         stamp, n = int(time.time()), 0
         old = f"{dst}.old-{stamp}"
@@ -178,7 +179,7 @@ def swap_in(tmp, dst):
 def build_from_map(m, where, src, dst, name, runtime, step):
     """Build <dst> from a checked patch map instead of the scan: copy Discord, patch its files with
     the map (mapapply.apply_map checks every hash), add vpcore.dll, vp-symbols.json and build.json.
-    Returns 0, 1 (nothing swapped in) when the map can't be applied here, or SWAP_IN_USE /
+    Returns 0, 1 (nothing swapped in) when the map can't be applied here, or buildinfo.IN_USE / SWAP_IN_USE /
     SWAP_FAILED when the map applied but the swap failed (swap_in): a scan would fail the same swap."""
     import mapapply
     tmp = dst + ".partial"
@@ -255,7 +256,8 @@ def try_map(source, out, name, src):
 def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
           no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None, detail=None,
           use_maps=True):
-    """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure.
+    """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure, buildinfo.IN_USE
+    when a program (Discord) runs from the old build: the same build works once that is closed.
 
     app_access: False, True (the app-access patch must apply) or "auto" (apply it where it is
     ported; elsewhere the build goes on and build.json says gate_open: false).
@@ -290,7 +292,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     running = buildinfo.running_from(dst)     # (swap_in asks again: a scan takes minutes)
     if running:
         print(f"[swap] FAILED: {dst} can't be replaced, {running} runs from it: close Discord first")
-        return 1
+        return buildinfo.IN_USE
 
     if use_maps and not app_access and not no_runtime and os.path.isfile(runtime):
         m, where = try_map(source, out, name, src)
@@ -299,10 +301,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
             rc = build_from_map(m, where, src, dst, name, runtime, step)
             if rc == 0:
                 return 0
-            if rc == SWAP_IN_USE:
+            if rc in (SWAP_IN_USE, buildinfo.IN_USE):
                 # The map fits; only the swap failed. A local scan would end at the same swap.
                 print(f"{name} not built: the current build could not be moved aside (see [swap] above)")
-                return 1
+                return rc if rc == buildinfo.IN_USE else 1
             if rc == SWAP_FAILED:
                 print(f"{name} not built: the new build could not be put in place (see [swap] above)")
                 return 1
@@ -448,8 +450,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     json.dump(info, open(os.path.join(tmp, "build.json"), "w"), indent=2)
     step(98, "Switching to the new build")
     # Swap in the new build. The old one is moved aside first: while it runs it stays where it is.
-    if swap_in(tmp, dst):
-        return 1
+    rc = swap_in(tmp, dst)
+    if rc:
+        return rc if rc == buildinfo.IN_USE else 1
     for e in info["edits"]:
         print(f"{e['file']} [{e['patch']}] {e.get('rva', e.get('offset'))}: {e['why']}")
     print(f"built {dst}")   # (a build.failed.json went with the old folder)

@@ -406,7 +406,7 @@ def test_a_build_a_program_runs_from_stays_where_it_is(tmp_path, monkeypatch, ca
     source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
     build = lambda: update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
     with program(dst):
-        assert build() == 1
+        assert build() == buildinfo.IN_USE
         said = capsys.readouterr().out
         assert "Helper.exe runs from it: close Discord first" in said and "scanning" not in said, said
         assert read(dst / "Discord.exe") == b"the previous build"
@@ -429,7 +429,7 @@ def test_a_running_build_is_refused_before_any_work(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(update.buildinfo, "running_from", lambda d, unsure=False: "Discord.exe" if d == str(dst) else None)
     for use_maps in (True, False):
         assert update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime), use_maps=use_maps,
-                            progress=lambda *a: steps.append(a)) == 1
+                            progress=lambda *a: steps.append(a)) == buildinfo.IN_USE
         said = capsys.readouterr().out.splitlines()
         assert len(said) == 1 and said[0].startswith("[swap] FAILED: ") and said[0].endswith("Discord.exe runs from it: close Discord first"), said
     assert steps == [] and [p.name for p in dst.iterdir()] == ["Discord.exe"]
@@ -441,7 +441,7 @@ def test_discord_started_during_the_work_still_stops_the_swap(tmp_path, monkeypa
     source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
     answers = [None, "Discord.exe"]
     monkeypatch.setattr(update.buildinfo, "running_from", lambda d, unsure=False: answers.pop(0))
-    assert update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime)) == 1
+    assert update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime)) == buildinfo.IN_USE
     said = capsys.readouterr().out
     assert answers == [] and "could not be moved aside, Discord.exe runs from it: close Discord first" in said, said
     assert read(dst / "Discord.exe") == b"the previous build" and not (out / f"phoenix-{BUILD}.partial").exists()

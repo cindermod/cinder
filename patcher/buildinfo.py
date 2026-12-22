@@ -112,6 +112,9 @@ def pick_version(source):
     return vs[-1][1]
 
 
+IN_USE = 4   # update.build's result when a program runs from the old build: nothing is wrong, it can be built once that is closed
+
+
 def running_from(folder, unsure=False):
     """The name of a program that runs from folder (Windows), or None. Windows lets such a folder be moved,
     and most of it be deleted, when nothing in it is open and the program was started in another directory.
