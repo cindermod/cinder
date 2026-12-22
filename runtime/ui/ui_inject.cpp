@@ -240,16 +240,22 @@ size_t g_pane_composer = 0x1830;   // from the symbol map's fields (2.0.101652: 
 // Cinder stays off, instead of Entity::read panicking on a wrong handle.
 const uint8_t* g_composer_type = nullptr;
 
-bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
+// The text behind an &Entity<RichTextState>. False when the handle isn't one, or on a fault.
+bool read_text_raw(const uint8_t* handle, void* app, const char** ptr, size_t* len) {
     SEH_TRY {
-        if (!g_composer_type || memcmp((uint8_t*)pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return false;
-        void* app = *(void**)cx;
-        uint8_t* st = g_entity_read((uint8_t*)pane + g_pane_composer, app);
+        if (!g_composer_type || memcmp(handle + kHandleTypeId, g_composer_type, 16) != 0) return false;
+        uint8_t* st = g_entity_read(handle, app);
         if (!st) return false;
         *ptr = *(const char**)(st + kStateText + 8);
         *len = *(const size_t*)(st + kStateText + 16);
         return *len == 0 || (*ptr && *len < (1u << 20));
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
+    void* app = nullptr;
+    SEH_TRY { app = *(void**)cx; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return read_text_raw((uint8_t*)pane + g_pane_composer, app, ptr, len);
 }
 
 bool copy_guarded(char* dst, const char* src, size_t n) {
@@ -871,6 +877,17 @@ bool ui_inject_tip_host() {
     for (int i = 0; i < kSiteCount; i++)
         if (kSites[i].tip_host) return g_hooked[i];
     return false;
+}
+
+// What a text box holds right now, from its &Entity<RichTextState> (UI thread, the App at hand).
+// ui_inject_draft is only as new as the last chat bar built, which can be older than the last
+// letter. False: not readable, use that one.
+bool ui_inject_box_text(const void* handle, void* app, std::string* out) {
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!g_entity_read || !handle || !app || !read_text_raw((const uint8_t*)handle, app, &p, &n)) return false;
+    out->assign(n, '\0');
+    return copy_guarded(out->data(), p, n);
 }
 
 std::string ui_inject_draft() {
