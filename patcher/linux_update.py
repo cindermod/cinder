@@ -558,9 +558,11 @@ def _unpause(root, s):
         _log(f"Cinder {s.get('version')} supports Discord {build}: no longer paused")
 
 
-def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None):
+def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restart_for=None):
     """--apply-staged: install the staged release if it is due. EXIT_RELAUNCH when a new release is
-    in (the launcher starts again from its new script), else 0 (Discord starts as it would have)."""
+    in (the launcher starts again from its new script), else 0 (Discord starts as it would have).
+    restart_for: the (version, build) on the Restart button that was pressed. It comes with the
+    helper and not from update-request.json, which a check may or may not have taken by now."""
     paths = U.Paths(root)
     now = time.time() if now is None else now
     tell = tell or lx.notify
@@ -581,7 +583,7 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None):
         conf = lx.load_conf(root)
         if conf.get("phoenix") and lx.discord_running(conf["phoenix"]):
             return 0   # this start only hands a link to the running Discord
-        s = _due(paths, now, asked=bool(after_pid))
+        s = _due(paths, now, restart_for)
         return _apply(paths, root, lx, s, run, now, tell) if s else 0
 
 
@@ -603,11 +605,12 @@ def _superseded(paths, version, *, recovering=False):
     return True
 
 
-def _due(paths, now, asked=False):
+def _due(paths, now, restart_for=None):
     """The staged.json of the release to install now, or None: update.json says "staged", the stage
     is of exactly the build it names, and the mode or the user's yes for that build lets it in.
-    asked: the user pressed Restart for this, so the wait after a failed install doesn't hold it off
-    (as on Windows). It counts as a try all the same."""
+    restart_for names exactly that build: the user pressed Restart for it, which is a yes and skips
+    the wait after a failed install (as on Windows). It counts as a try all the same. A Restart for
+    any other build, or one that names none, is treated as an ordinary start."""
     st = U.load_state(paths)
     if st.get("state") != "staged" or _superseded(paths, st.get("latest")):
         return None
@@ -624,7 +627,11 @@ def _due(paths, now, asked=False):
         os.utime(paths.state, (0, 0))
         return None
     mode = U.mode_of(config(paths))
-    if mode == "off" or (mode == "notify" and not wanted_here(st)) or not asked and U.held_off(st, st["latest"], now):
+    if mode == "off":
+        return None
+    if restart_for and tuple(restart_for) == (s["version"], s["build"]):
+        return s
+    if (mode == "notify" and not wanted_here(st)) or U.held_off(st, st["latest"], now):
         return None
     return s
 

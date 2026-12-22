@@ -583,7 +583,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `Backspace` `Delete` `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is
   reported when the plugin starts. Windows only for now.
   `keybindsNeedMessageClicks: true`: the keys only start replies or edits, so on builds where
-  those can't run (message clicks off, e.g. 2.0.101989 for now) Cinder leaves them to Phoenix and
+  those can't run (message clicks off) Cinder leaves them to Phoenix and
   logs it once; if they turn off later (after a fault), the next keypress gives the keys back. A
   keypress that also calls `MessageActions.jumpToMessage` starts its reply or edit about 400 ms
   later, once the jump has moved the view, and so do the presses that come before then (a held
@@ -620,6 +620,12 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
   list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
+- `onChannelClick(channel, event)` (Cinder only): a click on a channel in a server's channel list,
+  before Discord opens or joins it. `channel` is Cinder's channel object. `event.detail` is the
+  click count, 0 for Enter, Space or a screen reader (let those through: they can't double-click).
+  `event.preventDefault()` makes the click do nothing. The row's own buttons, links and
+  notifications don't come here. Windows only for now (2.0.101989). JS has a 100 ms budget for the
+  answer; without one the click goes ahead.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
   picker cannot list them, so they run when you send a message typed as `/name ...`: a command
   whose only option is a string takes the rest of the line (`/track check this out`), others take
