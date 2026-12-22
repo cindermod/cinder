@@ -133,7 +133,7 @@
    "calls": [
     "intercept"
    ],
-   "reactNative": "The same place as gateway.events, before the hand-over.",
+   "reactNative": "The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json.",
    "size": "S",
    "android": "same"
   },
@@ -158,7 +158,7 @@
     "inject"
    ],
    "calls": [],
-   "reactNative": "The Flux dispatcher, with the action the event would have caused.",
+   "reactNative": "lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read.",
    "size": "M",
    "android": "same"
   },
