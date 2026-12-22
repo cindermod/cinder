@@ -72,7 +72,7 @@ export function rename(file, name) {
 // in any way we hear of. What happens in other messages doesn't touch it. Each file counts once, and nothing is saved.
 // A cancelled one is over for good, also if Discord uses the same object once more.
 //
-// When message.send is left out, files that Discord sends together are noted in the same way (always/messages.js), without
+// When Discord has renamed what message.send needs, files that are sent together are noted in the same way, without
 // anything being allowed yet: so there is one question about them.
 const passes = new Map();   // file -> { read, message, end }
 let count = 0;

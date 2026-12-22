@@ -141,7 +141,7 @@ export function start(bridge, features, guards = [], always = []) {
     }
 
     // What always runs. It only finds Discord's modules, and has no word with the runtime.
-    const shared = { own, value, replace, find, library, load, loadUser, protectors, whyNot, isOut: id => (bridge.without || []).includes(id), report: word => tell("report", word),
+    const shared = { own, value, replace, find, library, load, loadUser, protectors, whyNot, report: word => tell("report", word),
         isOn: userHas, decide: (name, again) => { tell("decide", name, again); },
         // A feature that should have been there by now, for example because something went out without it.
         overdue(id) { const f = running.get(id); if (f && f.state === "starting") setState(id, "missing"); } };
