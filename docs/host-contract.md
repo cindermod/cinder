@@ -109,7 +109,7 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - The same goes for `http.block` and `composer.refuse`.
 
 **Failure**
-- Only a failure of Cinder itself falls back to Discord's original: the runtime throws, answers with something invalid, or takes longer than 5 seconds. And only if nothing was cancelled.
+- Only a failure of Cinder itself falls back to Discord's original: the runtime throws, answers with something invalid, or takes longer than 5 seconds. And only if nothing was cancelled, no plugin had finished before, and no plugin that protects something is on there (see “Answers after a failure or a timeout”).
 - A message is changed at most once.
 - A host that crashed Discord at start leaves out its hooks next time.
 
@@ -118,7 +118,7 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - The first answer counts. `httpDone` returns false for every other one.
 - The host remembers which client asked. If that client has restarted or been replaced since, the answer is dropped, even if a new client uses the same number.
 - `httpDone` never comes before `__cinder.http` has returned the number. Messages and edits share one queue: they are answered in the order the user sent them.
-- After 4.5 seconds the runtime answers with the original by itself. If nothing has come after 5 seconds, the host sends the original, and a later answer is dropped.
+- After 4.5 seconds the runtime answers by itself, with what the plugins that finished made of it. If nothing has come after 5 seconds, the host sends the original, or holds it back where a plugin protects something. A later answer is dropped.
 - If a plugin is switched off while it works on an answer, its part is left out and the others go on.
 
 **Privacy**
@@ -137,7 +137,7 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - Whatever changes something is closed by default: deleting or leaving servers, giving them away, deleting channels, roles or many messages, bans, kicks, removing friends, accepting invites. A plugin in `plugins.json` that needs one gets a rule for exactly that, with its name next to it. Only one's own messages can be deleted.
 - Plugins see the address, the query, the body and the status. They never see a header. Fields like `token` and `session_id` are taken out first and put back into a changed body. If one is further down, plugins only learn that the request happened.
 - A stopped request ends. Where Discord only wants to hear that it arrived (typing, tracking, read marks), it gets an empty success. Anywhere else it gets a refusal, because a made-up success would be a lie. `stopped` in `routes.mjs` has the answer for every client.
-- Only a request that a plugin which is on asked for waits, for one second at most, then it goes on unchanged. The same again for its answer. How often that happens is counted as `http-late`. A plugin that says it needs longer (`pending`) has 5 seconds. Discord itself never stands still. What only Cinder's stores read doesn't wait at all.
+- Only a request that a plugin which is on asked for waits, for one second at most, then it goes on unchanged, or isn’t sent where a plugin protects something. The same again for its answer. How often that happens is counted as `http-late`. A plugin that says it needs longer (`pending`) has 5 seconds. Discord itself never stands still. What only Cinder's stores read doesn't wait at all.
 - `rest` takes only a path of Discord's API: no other host, no `..`, no `//`, no hidden slash.
 - After a 429, requests to that address wait as long as Discord says. Only a GET is asked again, once. Files can't be sent yet; such a call fails and says so.
 - What a plugin asks with `rest` doesn't go through `http.*`.
@@ -158,6 +158,19 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 Discord’s apps keep servers in a cache, so in `READY` most servers come with only what has changed (`data_mode: "partial"`), without channels, roles or a name. The runtime then asks the client for each, one at a time: `complete(id)`, answered with `server(id, frame)`. The frame has the fields of a `GUILD_CREATE` from `gateway.json`, taken from Discord’s own stores after it has worked through `READY`, and reading them must not make a request. If roles, channels or the user’s own membership are missing, the answer is `null` and the runtime asks again. Until a server is complete, the stores don’t know its channels and no permission counts as given.
 
 Desktop differs here today: it passes whole gateway events, with only the token replaced, and it has `gateway.send`.
+
+**Answers after a failure or a timeout**
+
+A timeout or a failing plugin only undoes that plugin’s own changes. What plugins that finished changed stays.
+1. Cinder keeps the request body as it stood after the last handler (and, for messages, the last pre-send listener) that finished. A handler that fails, runs out of time (4.5 s), or whose plugin is switched off while it works counts for nothing; its edits, also ones made in place, are never sent. The answer, given at once or through `httpDone(n, …)`, is that last finished body (`""` when nothing changed it). Only a failure in Cinder itself, before any handler finished, answers `""` (the original).
+2. A handler or listener that finished with cancel stands. The answer is `CANCEL`, exactly once, also if the limit passes afterwards.
+3. Requests that belong together stay consistent: a file named in its upload slot (`POST /channels/:id/attachments`) carries the same name in the message that sends it.
+4. Plugins that protect something declare it (`definePlugin({ protects: "file names" })`: AnonymiseFileNames, SilentTyping, NoTrack) and run before all others. If one fails or runs out of time, the request isn’t sent without it. A host that can stop a request gets `CANCEL` and a short toast; it must keep the message in the box (text, attachments, reply target). A host that can’t (desktop today) sends it as before and logs it. A failing protecting block still blocks.
+5. Once the host has its answer, nothing that finishes later changes it. Every pending `n` gets exactly one `httpDone`.
+
+What a client has to do:
+- `CANCEL` on a message means: not sent, and the message box stays as it was.
+- If the runtime gives no answer at all in time, the original goes out, unless a plugin that is on protects something there. The runtime says beforehand where that is: `guarded(true)` for `message.send`, and the third list of `wanted(...)` for `http.block` and `http.request`. There the message goes back into the box and the request isn’t sent, and the user gets a short note.
 
 **Links**
 - Links to Discord itself (`https://discord.com/users/<id>`, `/channels/...`, invites) are opened inside the client that is running. On a phone the system could otherwise open another Discord app.
