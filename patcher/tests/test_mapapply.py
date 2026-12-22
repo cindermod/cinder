@@ -245,6 +245,47 @@ def test_installer_build_step_uses_the_map(tmp_path, monkeypatch, capsys):
                               patcher_hash=buildinfo.patcher_hash()) is None
 
 
+def test_a_map_build_that_cannot_swap_in_stops_without_a_scan(tmp_path, monkeypatch, capsys):
+    """Discord still open with the current build: the map applies, the swap fails ("in use"). The
+    build stops there and says to close Discord; no "no signed patch map applies", no local scan
+    (it would end at the same swap)."""
+    pytest.importorskip("pefile")
+    import update
+    source = tmp_path / "Discord"
+    src = source / f"phoenix-{BUILD}"
+    install(str(src))
+    out = tmp_path / "builds"
+    (out / "maps").mkdir(parents=True)
+    m, _ = make_map()
+    (out / "maps" / mapapply.map_name(EXPECT)).write_text(json.dumps(m))
+    runtime = tmp_path / "vpcore.dll"
+    runtime.write_bytes(b"runtime")
+    dst = out / f"phoenix-{BUILD}"
+    dst.mkdir()
+    (dst / "Discord.exe").write_bytes(b"the build Discord runs")
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    monkeypatch.delenv("CINDER_MAP_URL", raising=False)
+    monkeypatch.setattr(update, "map_dirs", lambda o: [os.path.join(o, "maps")])
+    real = os.replace
+
+    def busy(a, b):
+        if os.path.normpath(str(a)) == os.path.normpath(str(dst)):
+            raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+        return real(a, b)
+    monkeypatch.setattr(os, "replace", busy)
+
+    def no_scan(*a, **k):
+        raise AssertionError("scanned after a failed swap")
+    monkeypatch.setattr(update.phxpatch, "Image", no_scan)
+    rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
+    said = capsys.readouterr().out
+    assert rc == 1, said
+    assert "[swap] FAILED" in said and "close Discord first" in said
+    assert "no signed patch map applies" not in said and "scanning" not in said
+    assert read(dst / "Discord.exe") == b"the build Discord runs"       # the running build untouched
+    assert sorted(p.name for p in out.iterdir()) == ["maps", f"phoenix-{BUILD}"]   # no .partial left
+
+
 def test_installer_build_step_refuses_a_bad_map(tmp_path, monkeypatch):
     """A map that doesn't verify is never applied: try_map finds nothing and says why, so the build
     goes on to the local scan."""
