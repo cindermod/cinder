@@ -79,7 +79,7 @@ export async function runtime(only) {
     // First: it can take half a minute, and esbuild ends when nothing answers it for that long.
     const modules = {}, number = only ? "0.0.0" : version();
     modules.host = await bundleFolder("features", `import { createHost } from "./kernel.mjs";`,
-        `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions }) => ({ id, functions })), hooks: contract.hooks })});`,
+        `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions, phone }) => ({ id, functions, phone })), hooks: contract.hooks })});`,
         { target: "safari16" });
     modules.cinder = readFileSync(join(root, "js/cinder.js"), "utf8");
     await Promise.all(readdirSync(join(root, "js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".js") && f !== "cinder.js")

@@ -434,6 +434,7 @@ C.uiClick = (id, button) => {
     }
     const fn = ({ 0: h?.click, 2: h?.menu, 3: h?.enter, 4: h?.leave })[+button];
     if (!fn) return;
+    if (+button === 0 || +button === 2) C.userActed(h.owner);
     try {
         C.runAs(h.owner, fn, undefined, { button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
     } catch (e) { C.report?.("ui click", e); }

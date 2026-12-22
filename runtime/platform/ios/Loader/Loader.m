@@ -66,6 +66,7 @@ static CinderLoader *loader;
         [top presentViewController:(UIViewController *)screen animated:YES completion:nil];
         return top != nil;
     };
+    CinderHost.shared.window = ^NSObject *{ return [loader hostWindow]; };
     CinderPhoenixClient.shared.onState = ^(NSString *part) { [loader phoenix:part skipsLeft:0]; };
     if (on) loader.transform = ^(NSString *text, NSString *channel) { return [CinderPhoenixClient.shared message:text channel:channel]; };
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]

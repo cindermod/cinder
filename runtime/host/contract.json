@@ -163,6 +163,24 @@
    "android": "same"
   },
   {
+   "id": "answer",
+   "name": "answers only you see",
+   "what": "Answer the user’s own command or tap, with something only they see. Where gateway.inject can’t, in a note above the message box.",
+   "functions": [],
+   "phone": [
+    "answerNeeded",
+    "answerShow",
+    "answerHide"
+   ],
+   "calls": [
+    "answerClosed",
+    "answerCopy"
+   ],
+   "reactNative": "Next to AppToastContainer, above the message box.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "rest",
    "name": "asking Discord’s servers",
    "what": "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers.",

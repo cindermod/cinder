@@ -222,6 +222,15 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - A change can only be made to a message that is on screen.
 - `ValidUser` and `ValidReply` add a name or a message that Discord doesn't have. As soon as Discord has its own, that one counts.
 
+**Answers only you see** (`answer`)
+- A plugin calls `sendBotMessage` of `@api/Commands` as on desktop. Where `gateway.inject` works for it, the message goes into the chat. Where it doesn’t, the same text comes in a note above the message box, with “Only you can see this”, a button to copy it and one to close it. The plugin can’t tell the difference and does nothing for it.
+- Only as an answer to the user: while a command of that plugin runs, and for 10 seconds after a command or a tap on something of that plugin. What a plugin says by itself isn’t shown; the log says that once, without the text.
+- It belongs to the open chat. It goes away when the user opens another one or switches the account, and an answer for a chat that the user has already left isn’t shown.
+- Several stand below each other in one list that scrolls, the newest first, at most 20.
+- The text goes to the note and nowhere else: it isn’t sent, saved or logged. That includes the reason when a command fails.
+- It shows what `Parser` makes of the markdown (lists, headings, code, quotes, lines in bold), the title and fields of an embed, and the names of files. Its first five links stand below the text, where they can be tapped. Copy gives the text as the plugin wrote it.
+- The client’s half is asked first (`react-native/answer.js`), then the system’s (`System/answer.swift`), for a client that has no place for it. The system’s goes away after two minutes, because it may not hear that the chat was left.
+
 Discord’s apps keep servers in a cache, so in `READY` most servers come with only what has changed (`data_mode: "partial"`), without channels, roles or a name. The runtime then asks the client for each, one at a time: `complete(id)`, answered with `server(id, frame)`. The frame has the fields of a `GUILD_CREATE` from `gateway.json`, taken from Discord’s own stores after it has worked through `READY`, and reading them must not make a request. If roles, channels or the user’s own membership are missing, the answer is `null` and the runtime asks again. Until a server is complete, the stores don’t know its channels and no permission counts as given.
 
 Desktop differs here today: it passes whole gateway events, with only the token replaced, and it has `gateway.send`.
@@ -328,7 +337,7 @@ export default host => ({
 });
 ```
 
-- `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
+- `native` has exactly the functions that `contract.json` lists for the feature, in `functions` and in `phone` (those that desktop doesn’t have, because it does the same in another way). Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
 - `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `gaveUp` is taken.
 - `connected()` and `disconnected()` are explained above.
@@ -481,6 +490,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `gateway.rewrite` | Change or drop a gateway event before Discord handles it. | `gatewayWant` `gatewayUnwant` | `intercept` | @api/Gateway, @api/Http |
 | `gateway.send` | Change what Discord sends to the gateway (presence, voice state). | - | `intercept` | - |
 | `gateway.inject` | Hand Discord an event as if the gateway had sent it: update a message, show a local bot message. | `inject` | - | @webpack/common |
+| `answer` | Answer the user’s own command or tap, with something only they see. Where gateway.inject can’t, in a note above the message box. | - | `answerClosed` `answerCopy` | - |
 | `rest` | Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers. | `rest` | `restDone` | cinder/rest |
 | `http.request` | Change the body of an API request. | - | `http` | - |
 | `http.response` | Change the answer to an API request before Discord sees it. | - | `http` | - |

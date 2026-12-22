@@ -35,6 +35,7 @@
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
         ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
+        ["answer", "", "Answer the user’s own command or tap, with something only they see"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
         ["http.request", "", "Change the body of an API request"],
         ["http.response", "", "Change the answer to an API request before Discord sees it"],
@@ -1537,9 +1538,17 @@
         return JSON.stringify(out);
     }
 
+    // What the user did last with something of a plugin: a tap on its button or menu entry, or a command. For a while
+    // the plugin may answer that (@api/Commands sendBotMessage); a command also as long as it runs.
+    const ANSWERS = 10_000;   // ms
+    const acted = new Map(), running = new Map();   // owner -> when; owner -> how many commands
+    const userActed = o => { if (o) acted.set(o, N.now()); };
+    const commandRuns = (o, on) => { userActed(o); if (o) running.set(o, (running.get(o) ?? 0) + (on ? 1 : -1)); };
+    const mayAnswer = o => !!o && (running.get(o) > 0 || acted.has(o) && N.now() - acted.get(o) < ANSWERS);
     function menuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
         if (typeof a?.fn !== "function" || byName.get(a.owner)?.started === false) return;   // switched off while the menu was open
+        userActed(a.owner);
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
@@ -2331,6 +2340,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
+        userActed, commandRuns, mayAnswer,
         messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),

@@ -25,6 +25,7 @@ import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
 import { addUpload, ChannelStore, DraftType, GuildStore, UploadAttachmentStore, UploadManager } from "cinder/stores";
 import { contentTypeOf, openFile } from "@api/Upload";
 import { sendMessage } from "@utils/discord";
+import { showAnswer } from "cinder/answers";
 
 const C = globalThis.__cinder;
 const commands = C.commands ??= new Map();   // name -> { command, plugin, owner }
@@ -50,9 +51,12 @@ export function unregisterCommand(name) {
     return commands.delete(name);
 }
 
-// Shows a message only you see (from "Cinder", like Discord's Clyde), in the channel.
+// Shows a message only you see (from "Cinder", like Discord's Clyde), in the channel. Where the host can't put one
+// there, it comes as a note above the message box, if it answers the user's own command or tap (cinder/answers.js).
+const toldAlone = new Set();
 let lastId = 0n;   // two in one millisecond are still two messages
-export function sendBotMessage(channelId, message) {
+export function sendBotMessage(channelId, message) { return botMessage(channelId, message, C.mayAnswer(C.currentOwner())); }
+function botMessage(channelId, message, isAnswer) {
     const now = Date.now(), id = BigInt(SnowflakeUtils.fromTimestamp(now));
     lastId = id > lastId ? id : lastId + 1n;
     const msg = {
@@ -62,6 +66,15 @@ export function sendBotMessage(channelId, message) {
         timestamp: new Date(now).toISOString(), edited_timestamp: null,
         ...message,
     };
+    if (C.host.full() && globalThis.__native.answerNeeded()) {
+        const o = C.currentOwner();
+        if (isAnswer) showAnswer(channelId, msg);
+        else if (!toldAlone.has(o)) {
+            toldAlone.add(o);
+            console.info(`[${o}] showed something in the chat by itself: here Cinder can only show what answers the user's own command or tap`);
+        }
+        return msg;
+    }
     FluxDispatcher.dispatch({ type: "MESSAGE_CREATE", channelId, message: msg, optimistic: false });
     return msg;
 }
@@ -205,6 +218,7 @@ C.runCommand = (text, channelId) => {
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
     const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
+    C.commandRuns(entry.owner, true);
     C.runAs(entry.owner, () => Promise.resolve().then(async () => {
         const args = parseArgs(command, rest);
         // ATTACHMENT options: their files first. This module's own awaits run unowned, so execute()
@@ -227,8 +241,9 @@ C.runCommand = (text, channelId) => {
     }).catch(err => {
         const msg = `An Error occurred while executing command "${command.name}"`;
         const reason = err instanceof Error ? err.stack || err.message : String(err);
-        console.error(msg, err);
-        sendBotMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` });
-    }));
+        // The reason can have what the user typed in it. On a phone nothing of that goes into the log.
+        console.error(msg, C.host.full() ? err?.name ?? "" : err);
+        botMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` }, true);
+    }).finally(() => C.commandRuns(entry.owner, false)));
     return true;
 };

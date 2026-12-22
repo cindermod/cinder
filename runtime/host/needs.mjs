@@ -34,7 +34,7 @@ export const IMPORTS = {
     "@api/Assets": { "addAssetOverride": "assets" },
     "@api/Badges": { "addProfileBadge": "http.response" },
     "@api/ChatButtons": { "addChatBarButton": "slot.chatbar" },
-    "@api/Commands": { "registerCommand": "commands", "sendBotMessage": "gateway.inject" },
+    "@api/Commands": { "registerCommand": "commands", "sendBotMessage": "answer" },
     "@api/Gateway": { "addGatewayInterceptor": "gateway.rewrite", "addGatewaySendInterceptor": "gateway.send", "watchGatewayDispatch": "gateway.events" },
     "@api/LoadingQuotes": { "setLoadingQuotes": "loading.quotes" },
     "@api/MemberListDecorators": { "addMemberListDecorator": "text.memberRow text.dmRow" },
@@ -61,6 +61,8 @@ export const bare = code => code.replace(/(?<=^|[=(,:!&|?{};\n>[]|\breturn)(\s*)
 
 export function needsOf(plugin, code, { fields, menus, startsItself, features, choices }, cpp, instead = []) {
     const uses = new Set();
+    // It ends a reply that the message box ends by itself: that goes no further than the runtime (js/@webpack/common.js).
+    code = code.replace(/\w+\.FluxDispatcher\.dispatch\(\{\s*type: "DELETE_PENDING_REPLY"/g, "({ type: 0");
     // esbuild: var import_common = require("@webpack/common"); ... (0, import_common.showToast)("...")
     for (const [, variable, module] of code.matchAll(/\bvar (\w+) = (?:__toESM\()?require\("([^"]+)"\)/g)) {
         for (const [, name, part] of code.matchAll(new RegExp(`\\b${variable}\\.(\\w+)(?:\\.(\\w+))?`, "g"))) for (const f of [...imported(module, name), ...part ? imported(module, `${name}.${part}`) : []]) uses.add(f);

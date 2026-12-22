@@ -119,7 +119,7 @@ export function createHost(link, features, contract) {
             report: word => link.report?.(word),
             state: () => stateOf(id),
             // In a test build that tries this feature: whether the plugin whose code runs is the one it is for.
-            mayUse: () => !link.trial?.[id] || link.trial[id].includes(globalThis.__cinder?.currentOwner?.()),
+            mayUse: (what = id) => !link.trial?.[what] || link.trial[what].includes(globalThis.__cinder?.currentOwner?.()),
             log: (level, text) => link.log(level, `[host] ${id}: ${text}`),
         }));
     }
@@ -152,7 +152,8 @@ export function createHost(link, features, contract) {
         } finally { asking = before; }
     }
     const native = {};
-    for (const f of contract.features) for (const name of f.functions) {
+    // phone: functions that only hosts of phones have. The desktop core does the same in another way.
+    for (const f of contract.features) for (const name of [...f.functions, ...f.phone ?? []]) {
         const nobody = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
         if (SHARED.has(name)) {
             const fns = [...modules.values()].map(m => m.native?.[name]).filter(Boolean);

@@ -124,6 +124,8 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("only those we decided to are left out, with the reason", out.map(p => [p.folder, p.leftOut]).sort(), Object.entries({ ...decided.leftOut, ...decided.offLimits }).sort());
     check("and they aren't in the app", info.plugins.filter(p => !!modules[`plugin:${p.folder}`] === !!p.leftOut).map(p => p.folder), []);
     const ids = new Set([...info.features, ...contract.closed.map(f => f.id)]);
+    const answers = ["CustomCommands", "petpet", "PreviewMessage", "FriendInvites", "SilentTyping"].map(n => info.plugins.find(p => p.name === n));
+    check("answering the user needs no gateway.inject", answers.filter(p => [...p.needs.flat(), ...p.also].includes("gateway.inject") || ![...p.needs.flat(), ...p.also].includes("answer")).map(p => p.name), []);
     check("only features there are", info.plugins.flatMap(p => [...p.needs.flat(), ...p.also].filter(f => !ids.has(f))), []);
     const need = Object.fromEntries(info.plugins.map(p => [p.folder, p.needs]));
     check("some of them", ["quickMention", "gifPaste", "betterSessions", "customRPC", "silentTyping", "noTrack", "noMaskedUrlPaste", "vcNarrator"].map(f => need[f]),

@@ -90,6 +90,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     @objc public var openPage: ((URL) -> Void)?
     /// Shows a screen (a UIViewController) of a system feature above what is there. false when there is nothing to show it on.
     @objc public var present: ((NSObject) -> Bool)?
+    /// The window that the user looks at (a UIWindow), for a note over it. Main thread. A framework can't ask for it itself.
+    @objc public var window: (() -> NSObject?)?
     /// What the plugins can do here changed. Any thread.
     var onChange: (() -> Void)?
     /// An element tree for the settings, by its place. "" when it is gone. Any thread.
@@ -422,6 +424,7 @@ final class SystemLink: NSObject, CinderFeatureHost {
     var openLink: ((URL) -> Void)? { host?.openLink }
     var openPage: ((URL) -> Void)? { host?.openPage }
     var present: ((NSObject) -> Bool)? { host?.present }
+    var window: (() -> NSObject?)? { host?.window }
 }
 
 /// The settings screen itself (Settings.swift).

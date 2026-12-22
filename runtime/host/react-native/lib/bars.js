@@ -4,8 +4,10 @@
 import { ui } from "./ui.js";
 
 const CONTAINER = "modules/toast/native/AppToastContainer.tsx";
-const INSETS = "modules/safe_area/useSafeAreaInsets.native.tsx";
-const OVERLAY = "design/void/OverlayView/native/OverlayView.tsx";
+export const INSETS = "modules/safe_area/useSafeAreaInsets.native.tsx";
+export const OVERLAY = "design/void/OverlayView/native/OverlayView.tsx";
+const layers = [];   // components that others draw over every screen (answer.js)
+export const layer = Component => { layers.push(Component); };
 let bars = [], redraw = () => { }, useStyles, seen = false;
 
 // { id, text, title?, button?, tapped(), closed(), icon?, seconds? }
@@ -62,7 +64,7 @@ export function place(cinder, exports, path) {
         try {
             const { React, h, part, Boundary } = ui(cinder);
             if (!useStyles) useStyles = part("createStyles")(styles(part("tokens")));
-            return h(React.Fragment, null, own, h(Boundary, { key: "CINDER" }, h(Bars, { cinder })));
+            return h(React.Fragment, null, own, h(Boundary, { key: "CINDER" }, h(Bars, { cinder })), layers.map((L, i) => h(Boundary, { key: `CINDER-${i}` }, h(L, { cinder }))));
         } catch (e) { cinder.report("bars"); return own; }
     });
     return true;

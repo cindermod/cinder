@@ -35,9 +35,16 @@ struct TreeNode: Decodable {
     }
 }
 
+/// Who hears what is tapped and typed in a tree.
+@MainActor protocol TreeOwner {
+    func tap(_ id: Int)
+    func type(_ id: String, _ text: String)
+}
+extension CinderRuntime: TreeOwner {}
+
 struct TreeView: View {
     let node: TreeNode
-    let runtime: CinderRuntime
+    let runtime: TreeOwner
     /// What the elements around it say it is about.
     var name: String?
 
@@ -139,7 +146,7 @@ private struct Look: ViewModifier {
 /// Typing goes to the plugin; what it answers may come later, so it doesn't replace newer typing.
 private struct TreeField: View {
     let node: TreeNode
-    let runtime: CinderRuntime
+    let runtime: TreeOwner
     let name: String?
     @State private var text = ""
     @FocusState private var focused: Bool
