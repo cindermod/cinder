@@ -858,11 +858,14 @@
         }
     }
     function definePlugin(p) {
-        if (!p || typeof p.name !== "string") throw mistake("definePlugin: name required");
+        const name = p?.name;
+        if (typeof name !== "string") throw mistake("definePlugin: name required");
         // (the core would know it under another name, and its switch would do nothing)
-        if (/[\ud800-\udfff]/u.test(p.name)) throw mistake("definePlugin: the name has half an emoji in it");
+        if (/[\ud800-\udfff]/u.test(name)) throw mistake("definePlugin: the name has half an emoji in it");
+        // From here on the name is this text: a getter could say something else later, or throw wherever Cinder asks for it.
+        try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
-        const old = byName.get(p.name);
+        const old = byName.get(name);
         if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
@@ -984,7 +987,7 @@
     // Each start of a plugin gets a number of its own (startOf): work a plugin began before it was
     // switched off counts for nothing once it is off, also when it was switched on again meanwhile.
     let startSeq = 0;
-    const unread = new Set();   // the names of plugins describe() couldn't describe
+    const unread = new Set();   // the names of plugins describe() couldn't describe: they don't start (syncOne)
     // The number of name's current start: 0 while it is off; -1 for what no plugin owns (the core).
     const startOf = name => { if (!name) return -1; const p = byName.get(name); return !p ? -1 : p.started ? p.cinderRun : 0; };
     function startPlugin(p) {
@@ -992,10 +995,7 @@
         globalThis.__cinder.currentPlugin = p.name;
         let failed = false;
         busy.add(p.name);
-        try {
-            if (unread.has(p.name)) throw new Error("Cinder can't read what it has (see describe)");
-            reportAsync(runAs(p.name, p.start ?? noop, p), `${p.name} start`);
-        } catch (e) { failed = true; report(`${p.name} start`, e); }
+        try { reportAsync(runAs(p.name, p.start ?? noop, p), `${p.name} start`); } catch (e) { failed = true; report(`${p.name} start`, e); }
         globalThis.__cinder.currentPlugin = undefined;
         if (failed) {
             // As Vencord: a plugin whose start() threw is not started (no hooks, no handlers). Its
@@ -2232,14 +2232,15 @@
                             ...(d.type === OptionType.BOOLEAN ? { default: false } : {}) } : {}),
                     })),
             });
-            return `[${plugins.map(p => {
-                try { refreshHidden(p.settings); } catch (e) { report(`${p.name}: which settings it hides`, e); }
-                try { const t = text(describeOne(p)); unread.delete(p.name); return t; } catch (e) {
-                    unread.add(p.name);
-                    report(`${p.name}: can't be described, not started`, e);
+            // (the names as they were registered)
+            return `[${[...byName].map(([name, p]) => {
+                try { refreshHidden(p.settings); } catch (e) { report(`${name}: which settings it hides`, e); }
+                try { const t = text(describeOne(p)); unread.delete(name); return t; } catch (e) {
+                    unread.add(name);
+                    report(`${name}: can't be described, not started`, e);
                     const flag = k => { try { return !!p[k]; } catch { return false; } };
                     return text({
-                        name: p.name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
+                        name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
                         enabledByDefault: flag("enabledByDefault") || flag("required"), required: flag("required"), hidden: false, menus: [], flux: [], gateway: [], options: [],
                     });
                 }
@@ -2262,6 +2263,9 @@
             const p = byName.get(name);
             if (!p) return;
             if (p.cinderStarting) return;
+            // Its hooks aren't known and its fields may throw: nothing of it runs, not even stop(). (One that runs already can be
+            // switched off.)
+            if (unread.has(name) && !p.started) return;
             if (!isEnabled(p)) { p.cinderFailed = false; return stopPlugin(p); }
             if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;

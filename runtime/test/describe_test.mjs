@@ -4,8 +4,8 @@
 // Run: node runtime/test/describe_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-const logs = [], on = new Set(["Good", "Getter"]);
-const C = bootCinder({ now: () => 1000, log: (level, text) => logs.push(text), pluginEnabled: name => on.has(name) }, { allowErrors: /Getter/ });
+const logs = [], on = new Set(["Good", "Getter", "LateName", "LateAuthors"]);
+const C = bootCinder({ now: () => 1000, log: (level, text) => logs.push(text), pluginEnabled: name => on.has(name) }, { allowErrors: /Getter|Late/ });
 await bundle({ ts: `
 import definePlugin from "@utils/types";
 const loop: any = {}; loop.loop = loop;
@@ -17,12 +17,18 @@ definePlugin({ name: "Big", description: "Vencord has such plugins", authors: []
     pick: { type: 4, description: "", options: [{ label: "none", value: 0n, default: true }, { label: "one", value: 1 }] } } } });
 definePlugin({ name: "Loop", description: "x", authors: [], settings: { def: { a: { type: 7, description: "d", default: loop } } } });
 definePlugin({ name: "Cut", description: "cut \ud83d", authors: ["\ude00 too"], settings: { def: { a: { type: 0, description: "", default: "whole \ud83d\ude00, a path \\\\ud83d" } } } });
-definePlugin({ name: "Getter", description: "x", get authors() { throw new Error("no"); }, enabledByDefault: true, start() { globalThis.ran.push("Getter"); } });
+definePlugin({ name: "Getter", description: "x", get authors() { throw new Error("no"); }, enabledByDefault: true, start() { globalThis.ran.push("Getter"); }, stop() { globalThis.ran.push("Getter stop"); } });
+globalThis.late = false;
+definePlugin({ get name() { if (globalThis.late) throw new Error("no"); return "LateName"; }, description: "x", authors: [], start() { globalThis.ran.push("LateName"); },
+    flux: { TEST() { globalThis.ran.push("LateName flux"); } } });
+definePlugin({ name: "LateAuthors", description: "x", get authors() { if (globalThis.late) throw new Error("no"); return []; },
+    start() { globalThis.ran.push("LateAuthors"); }, stop() { globalThis.ran.push("LateAuthors stop"); } });
 definePlugin({ name: "Good", description: "good", authors: [{ name: "Me" }], start() { globalThis.ran.push("Good"); } });
 ` });
 
+globalThis.late = true;
 const text = C.describe(), list = JSON.parse(text), of = name => list.find(p => p.name === name);
-check("every plugin is in the list", list.map(p => p.name), ["Odd", "OneAuthor", "Big", "Loop", "Cut", "Getter", "Good"]);
+check("every plugin is in the list", list.map(p => p.name), ["Odd", "OneAuthor", "Big", "Loop", "Cut", "Getter", "LateName", "LateAuthors", "Good"]);
 check("description and authors are text", [of("Odd").description, of("Odd").authors, of("OneAuthor").authors], ["5", ["7", "Me", "?"], ["Me"]]);
 check("options: type a number, description text, one that is nothing left out", of("Odd").options.map(o => [o.key, o.type, typeof o.description]), [["a", -1, "string"], ["b", 0, "string"]]);
 check("a BigInt is text", [of("Big").options[0].default, of("Big").options[1].default, of("Big").options[1].options.map(o => o.value)], ["0", "0", ["0", 1]]);
@@ -35,8 +41,19 @@ check("no half pair is left in the text the core parses", /(?<!\\)(?:\\\\)*\\ud[
 check("it is listed with its switch", [of("Getter").enabledByDefault, of("Getter").hidden, of("Getter").gateway, /can't read/.test(of("Getter").description)], [true, false, [], true]);
 check("and named in the log", logs.some(l => l.includes("Getter: can't be described")), true);
 for (const p of list) C.syncOne(p.name);
-check("it isn't started, the others are", globalThis.ran, ["Good"]);
+check("neither its start() nor its stop() runs, the others start", globalThis.ran, ["LateName", "Good"]);
+check("a name that can't be read any more is the one it was registered with", [of("LateName").description, of("LateAuthors").authors], ["x", []]);
+C.flux("TEST", '{"t":"TEST","d":{}}');
+check("... also when an event comes in", globalThis.ran, ["LateName", "Good", "LateName flux"]);
+globalThis.late = false;
+C.describe(); C.syncOne("LateAuthors");
+check("one that can be read again starts", globalThis.ran.slice(3), ["LateAuthors"]);
+globalThis.late = true;
+C.describe(); C.syncOne("LateAuthors");
+check("one that runs already goes on", globalThis.ran.slice(4), []);
+on.delete("LateAuthors"); C.syncOne("LateAuthors"); C.syncOne("LateAuthors");
+check("... until it is switched off", globalThis.ran.slice(4), ["LateAuthors stop"]);
 let refused = "";
 try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Half \\ud83d", description: "x" });` }); } catch (e) { refused = e.message; }
-check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 7]);
+check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 9]);
 done();
