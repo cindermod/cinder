@@ -10,7 +10,7 @@ function toast(cinder, text) {
 }
 
 // Nothing came from the runtime. When it is the plugin that failed, the runtime says so itself.
-export const note = cinder => toast(cinder, TEXT);
+export const note = (cinder, text = TEXT) => toast(cinder, text);
 
 // The plugin is off after a crash. The user decides what happens with it, in a dialog of the system's. A message
 // and its files need two requests, so more than one can ask at the same time.

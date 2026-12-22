@@ -6,24 +6,12 @@
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
 import { putBack, takeSent } from "./lib/composer.js";
+import { named, proven, rename, sendsFiles } from "./lib/filenames.js";
+import { checkLast } from "./lib/http.js";
 import { note, offer } from "./lib/note.js";
 
 const SEND = "POST /channels/:id/messages";
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
-
-// Discord converts pictures and videos while it uploads them, which can be after this, and then names the file
-// anew by what it was called on the device. What a plugin named it stays; only the ending follows.
-function rename(file, name) {
-    const dot = name.lastIndexOf("."), base = dot > 0 ? name.slice(0, dot) : name, device = file.filename;
-    let now = name;
-    Object.defineProperty(file, "filename", {
-        configurable: true, enumerable: true, get: () => now,
-        set(next) {
-            const ending = typeof next === "string" && next !== device && /\.[A-Za-z0-9]{1,8}$/.exec(next);
-            if (ending) now = base + ending[0];
-        },
-    });
-}
 
 export default cinder => {
     // The first message to someone is sent twice by Discord: it makes the channel, then calls
@@ -90,12 +78,14 @@ export default cinder => {
                 back();
                 return new Promise(() => { });
             }
-            if (!out || !after) { handled.add(message); return go(message, options); }
-            const files = filesOf(options), names = Array.isArray(after.attachments) ? after.attachments : [];
-            files.forEach((f, i) => {
-                const name = names[i] && names[i].filename;
-                if (typeof name === "string" && name && name !== f.filename) rename(f, name);
+            const names = after && Array.isArray(after.attachments) ? after.attachments : [];
+            filesOf(options).forEach((f, i) => {
+                const was = f.filename, name = names[i] && names[i].filename, now = typeof name === "string" && name ? name : was;
+                // A file that can't be named goes no further than the last look at it (below).
+                if (now !== was) try { rename(f, now); } catch (e) { cinder.report("name"); }
+                named(channelId, f, was, now);
             });
+            if (!out || !after) { handled.add(message); return go(message, options); }
             if (namesOnly) { handled.add(message); return go(message, options); }
             const changed = Object.assign({}, message, { content: after.content, tts: !!after.tts });
             let rest = options;
@@ -107,6 +97,16 @@ export default cinder => {
         const out = cinder.call("message", { kind, channelId, messageId, body: before });
         return out && out.pending !== undefined ? cinder.later(out.pending).then(use) : use(out);
     }
+
+    // The last look, in the request that sends the message: a plugin that hides the names of files must have done it.
+    checkLast((route, channel, body) => {
+        if (!sendsFiles(route)) return true;
+        const guard = cinder.isOn("Cinder") && cinder.guard(SEND);
+        if (!guard || proven(route, channel, body)) return true;
+        cinder.report("names-differ");
+        note(cinder, `Not sent: ${guard.name} protects ${guard.what}, but a file would have gone out without that. Try again, or switch that plugin off.`);
+        return false;
+    });
 
     // The counts tell a send that never came here from one the plugins left alone.
     function hook(actions) {

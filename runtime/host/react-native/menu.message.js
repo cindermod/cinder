@@ -4,7 +4,7 @@
 // Discord loads the sheet when it is first opened.
 import { edit, hook, ui } from "./lib/ui.js";
 import { logged } from "./lib/logged.js";
-import { hiding } from "./lib/menu.js";
+import { hiding, on } from "./lib/menu.js";
 import { messageOf } from "./lib/message.js";
 
 // The runtime's ids (cinder.js STOCK_MESSAGE_GROUPS), and the keys of the labels Discord has for them, from
@@ -21,7 +21,7 @@ export const ROWS = {
 };
 
 export default cinder => ({
-    late: true,
+    late: true, on,
     module(exports, { path }) {
         if (path !== "modules/messages/native/long_press/LongPressMessageActionSheet.tsx") return;
         const hooked = hook(cinder, exports, "default", (tree, { message, channel }) => {

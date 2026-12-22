@@ -1298,6 +1298,7 @@
    "gateway.events"
   ],
   "also": [
+   "redraw",
    "notify"
   ],
   "android": "same"
