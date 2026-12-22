@@ -64,6 +64,7 @@ def test_local_missing_and_forwarded_flags(home, capsys):
     assert cm.main(["--doctor", "--", "--share"]) == 0
     out, err = capsys.readouterr()
     assert str(home) in out and out.count("--doctor --share") == 1 and not err
+    assert "Nothing is sent" in out
     assert cm.main(["--doctor", "--share"]) == 0
     out, err = capsys.readouterr()
     assert "Discord found: fail" in out and "Runtime found: fail" in out

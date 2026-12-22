@@ -1,7 +1,7 @@
 """Small, shareable support report. Never parse doctor text, logs or crash dumps.
 
 Only the literals below and validated release identifiers may appear in output.
-Settings describe configured toggles, not whether a hook actually ran.
+Plugin choices stay private. The report never opens settings.json.
 """
 import json
 import os
@@ -15,28 +15,6 @@ _CHECKS = (
 )
 _ARCH = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64",
          "i386": "x86", "i686": "x86", "x86": "x86", "armv7l": "armv7"}
-# Reviewed built-ins only. A custom plugin name may itself contain private information.
-_PLUGINS = """
-AccountPanelServerProfile AddAttachments AlwaysExpandRoles AlwaysTrust AnonymiseFileNames
-AutoDNDWhilePlaying BetterFormatting BetterGifPicker BetterRoleContext BetterSearch BetterSessions
-BetterUploadButton BiggerStreamPreview BlurNSFW CallTimer CharacterCounter ClearURLs ClientTheme
-CopyEmojiMarkdown CopyFileContents CopyUserURLs CustomCommands CustomIdle CustomRPC Dearrow
-DisableCallIdle DontRoundMyTimestamps Experiments ExpressionManager FakeNitro FakeProfileThemes
-FavoriteEmojiFirst ForceOwnerCrown FriendInvites FullSearchContext GameActivityToggle GifPaste
-GifProviderSwitcher GreetStickerPicker HideMedia iLoveSpam IgnoreActivities ImageLink
-ImplicitRelationships JumpToTop KeepCurrentChannel LoadingQuotes MemberCount MessageClickActions
-MessageLatency MessageLinkEmbeds MessageLogger MutualGroupDMs NewGuildSettings NoBlockedMessages NoF1
-NoMaskedUrlPaste NoPendingCount NoProfileThemes NoReplyMention NoServerEmojis NoSystemBadge NoTrack
-NoTypingAnimation NotificationVolume OnePingPerDM OpenInApp OverrideForumDefaults PauseInvitesForever
-PermissionsViewer petpet PictureInPicture PinDMs PlatformIndicators PreviewMessage QuickMention
-QuickReply ReadAllNotificationsButton RelationshipNotifier ReplaceGoogleSearch ReplyTimestamp
-ReverseImageSearch ReviewDB RoleColorEverywhere SendTimestamps ServerInfo ServerListIndicators Settings
-ShikiCodeblocks ShowAllMessageButtons ShowConnections ShowHiddenChannels ShowHiddenThings ShowMeYourName
-ShowTimeoutDuration SilentMessageToggle SilentTyping SpotifyControls SpotifyCrack SpotifyShareCommands
-TextReplace Translate TypingIndicator TypingTweaks Unindent UnsuppressEmbeds Updater UserMessagesPronouns
-UserVoiceShow ValidReply ValidUser VcNarrator ViewIcons ViewRaw VoiceDownload VoiceMessages VolumeBooster
-WhoReacted XSOverlay
-""".split()
 _VERSION = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,8}(?:\+[0-9a-f]{7,40}(?:-dirty)?)?")
 _DISCORD = re.compile(r"(?:phoenix-)?([0-9]{1,3}\.[0-9]{1,3}\.(?:[0-9]{1,9}|[0-9]{14}\.[0-9]{1,6}))")
 _LIMIT = 1024 * 1024
@@ -67,6 +45,28 @@ def _discord(value):
     return match[1] if match else "unknown"
 
 
+def _update_failure(error):
+    """Classify launcher errors locally. Never include a URL, exception or HTTP reason."""
+    text = error if isinstance(error, str) else ""
+    stage = "Update"
+    for prefix, label in (("could not read the release manifest: ", "Update check"),
+                          ("download failed: ", "Update download")):
+        if text.startswith(prefix):
+            stage, text = label, text[len(prefix):]
+            break
+    if text.startswith("<urlopen error ") and text.endswith(">"):
+        text = text[len("<urlopen error "):-1]
+    result = stage + ": failed"
+    http = re.match(r"HTTP(?: Error)? ([45][0-9]{2})(?=[: ]|$)", text)
+    if http:
+        return result + f" (HTTP {http[1]})"
+    if re.fullmatch(r"(?:(?:\[Errno [0-9]+\]|\[WinError [0-9]+\]) )?"
+                    r"(?:offline|network is unreachable|network is down|a socket operation was attempted to an unreachable network)",
+                    text, re.IGNORECASE | re.ASCII):
+        return result + " (offline)"
+    return result
+
+
 def render(root, system, *, checks, version=None, build=None, runtime_root=None):
     """No arbitrary keys or values from a caller, configuration or exception text."""
     system = system if system in ("Windows", "Linux", "macOS") else "unknown"
@@ -88,26 +88,30 @@ def render(root, system, *, checks, version=None, build=None, runtime_root=None)
     if isinstance(entries, list):
         lines.append("Last runtime build: " + _discord(health.get("build")))
         for kind in ("hook", "field", "symbol", "offsets"):
-            results = [e.get("ok") for e in entries if isinstance(e, dict) and e.get("kind") == kind]
-            good = sum(x is True for x in results)
-            bad = sum(x is False for x in results)
-            if good or bad:
-                lines.append(f"Runtime {kind}: {good} passed, {bad} failed")
+            group = [e for e in entries if isinstance(e, dict) and e.get("kind") == kind]
+            good = sum(e.get("ok") is True for e in group)
+            bad = [e for e in group if e.get("ok") is False]
+            # A baseline-only check leaves offsets unverified on this build. The health
+            # record does not say whether any enabled plugin needed them.
+            unverified = 0
+            if kind == "offsets":
+                unverified = sum(isinstance(e.get("why"), str)
+                                 and e["why"].startswith("struct offsets checked on ")
+                                 and e["why"].endswith(" only") for e in bad)
+            failed = len(bad) - unverified
+            counts = [f"{good} passed", f"{failed} failed"] if good or failed else []
+            if unverified:
+                counts.append(f"{unverified} unverified")
+            if counts:
+                lines.append(f"Runtime {kind}: " + ", ".join(counts))
 
     update = read_record(root, "update.json")
     if update.get("state") == "failed":
-        lines.append("Update: failed")
+        lines.append(_update_failure(update.get("error")))
     last = update.get("last")
     if isinstance(last, dict):
         outcome = last.get("result")
         if outcome in ("ok", "rolled-back", "not-installed"):
             lines.append(f"Last install: {outcome}")
 
-    plugins = read_record(runtime_root, "settings.json").get("plugins")
-    if isinstance(plugins, dict):
-        for state, label in ((True, "enabled"), (False, "disabled")):
-            names = [name for name in _PLUGINS if isinstance(plugins.get(name), dict)
-                     and plugins[name].get("enabled") is state]
-            if names:
-                lines.append(f"Plugins configured {label}: " + ", ".join(names))
     return "\n".join(lines)

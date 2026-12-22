@@ -72,7 +72,7 @@ def test_shared_report_honours_channel_and_pin_without_starting_or_writing(local
     assert "Launcher active: fail" in out and "Build ready: pass" in out
     assert "Runtime found: pass" in out and "Launcher config readable: pass" in out
     assert "Update: failed" in out and "Last runtime build: 2.0.7" in out
-    assert "Plugins configured enabled: ClearURLs" in out
+    assert "ClearURLs" not in out and "Plugins configured" not in out
     assert {p: p.read_bytes() for p in local.rglob("*") if p.is_file()} == before
 
 
@@ -83,6 +83,7 @@ def test_missing_install_and_local_hint(local, capsys):
     assert cinder.main(["--doctor"]) == 0
     out, err = capsys.readouterr()
     assert not err and str(local) in out and out.count("--doctor --share") == 1
+    assert "Nothing is sent" in out
     assert not local.exists()
 
 

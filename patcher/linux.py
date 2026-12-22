@@ -1230,7 +1230,7 @@ def update(root):
 
 # ------------------------------------------------------------------ status and doctor
 
-SHARE_HINT = "For a summary to share, run cinder --doctor --share."
+SHARE_HINT = "Run cinder --doctor --share to preview a report without paths or plugin names. Nothing is sent."
 
 
 def status(root):
