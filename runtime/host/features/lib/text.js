@@ -32,3 +32,11 @@ export function parts(text) {
     }
     return out.length ? { parts: out, ...(tip ? { tip } : {}) } : null;
 }
+
+// The same for an element tree (js/cinder/ui.js): a text node with pictures in it gets parts instead of s.
+const MARKED = new RegExp(`[${START}${END}]`);
+export function readable(node) {
+    if (!node) return node;
+    if (node.t === "text") return MARKED.test(node.s) ? { ...node, s: "", parts: parts(node.s)?.parts ?? [] } : node;
+    return node.c ? { ...node, c: node.c.map(readable) } : node;
+}
