@@ -29,7 +29,7 @@ def install(h):
                  "app/patcher/__pycache__/fields.cpython-312.opt-1.pyc",
                  "app/patcher/__pycache__/keep.cpython-312.pyc", "app/VERSION", "app/cinder-scan", "app/libcinder.so",
                  "app.prev/patcher/linux.py", "app.prev/patcher/net_probe.py", "app.prev/libcinder.so", "updates/0.9.0/staged.json",
-                 "updates/0.9.0/bundle/libcinder.so", "update.json", "update.json.ab12.tmp", "linux.json.prev", "launcher.json",
+                 "updates/0.9.0/bundle/libcinder.so", "update.json", "update.json.ab_d3fgh.tmp", "linux.json.prev", "launcher.json",
                  *(f"runtime/{n}" for n in linux.RUNTIME_FILES if not n.endswith(".new"))):
         t.write(os.path.join(h.root, *name.split("/")), "x")
     # app.prev has its own list, with lines nobody may follow; app has none (as before there was one)
