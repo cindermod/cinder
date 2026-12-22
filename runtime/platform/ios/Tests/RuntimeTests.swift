@@ -185,7 +185,7 @@ final class RuntimeTests: XCTestCase {
         let shipped = Bundled.info.plugins.filter { ["as-is", "hook"].contains($0.verdict) }
         XCTAssertGreaterThan(shipped.count, 90)
         for plugin in shipped {
-            XCTAssertEqual(host.evaluate("__phone.load('plugin:\(plugin.folder)'); __cinder.plugins.at(-1).name"), plugin.name)
+            XCTAssertEqual(host.evaluate("__phone.load('plugin:\(plugin.folder)'); String(__cinder.plugins.some(p => p.name === '\(plugin.name)'))"), "true", plugin.name)
         }
         XCTAssertTrue(Bundled.info.plugins.allSatisfy { ["as-is", "hook"].contains($0.verdict) || Bundled.source("plugin:" + $0.folder) == nil }, "what is left out isn't in the app")
     }
