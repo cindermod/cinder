@@ -444,7 +444,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef _WIN32
         if (const wchar_t* set = _wgetenv(L"CINDER_DATA_DIR"); set && *set)
             MessageBoxW(nullptr, (std::wstring(L"Cinder cannot use the folder that CINDER_DATA_DIR names:\n\n") + set +
-                                  L"\n\nIt has to be a full path that Cinder can write to. Discord runs without Cinder.").c_str(),
+                                  L"\n\nIt has to be the full path of a folder that Cinder can write to, and not a whole drive. Discord runs without Cinder.").c_str(),
                         L"Cinder", MB_OK | MB_ICONWARNING);
 #endif
         return 0;

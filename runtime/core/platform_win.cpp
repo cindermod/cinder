@@ -1,6 +1,6 @@
 // core/platform.h on Windows.
 #include "core/platform.h"
-#include "core/data_dir_win.h"
+#include "core/data_dir.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -60,10 +60,10 @@ fs::path data_dir() {
     fs::path dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
         dir = fs::path(local) / L"Cinder";
-        CreateDirectoryW(dir.c_str(), nullptr);
+        if (safe_base(dir)) CreateDirectoryW(dir.c_str(), nullptr);
     }
     if (local) CoTaskMemFree(local);
-    return dir;
+    return safe_base(dir) ? dir : fs::path();
 }
 
 bool read_file(const fs::path& path, std::string& out) {

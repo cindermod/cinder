@@ -13,7 +13,7 @@ namespace fs = std::filesystem;
 uint64_t now_ms();
 
 // Cinder's own folder: %LOCALAPPDATA%\Cinder, ~/Library/Application Support/Cinder (Windows and
-// Linux: CINDER_DATA_DIR overrides it, on Windows only with an absolute path that can be written to).
+// Linux: CINDER_DATA_DIR overrides it, only with a full path to a folder that is no root; data_dir.h).
 // Created if missing; empty when it could not be found or made, and then Cinder does not start.
 fs::path data_dir();
 

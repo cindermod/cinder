@@ -1,5 +1,5 @@
 @echo off
-rem Builds and runs test\data_dir_test.cpp (core\data_dir_win.h). MSVC.
+rem Builds and runs test\data_dir_test.cpp (core\data_dir.h). MSVC.
 setlocal
 cd /d "%~dp0.."
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 || exit /b 1
