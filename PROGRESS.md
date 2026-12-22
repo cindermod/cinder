@@ -20,7 +20,7 @@ Last updated: 2026-12-22
 
 ## Summary
 
-✅ 82 · 🧩 9 · ⚠️ 45 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 29 · ➖ 2
+✅ 82 · 🧩 9 · ⚠️ 46 · 🚧 0 · ⌛ 6 · ❌ 17 · 🏠 6 · 🚫 29 · ➖ 2
 
 197 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
@@ -104,7 +104,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | HideMedia | ✅ | Hide attachments and embeds for individual messages via hover button | Was HideAttachments. "Hide Media" / "Show Media" in the message menu (Vencord's hover button); kept across restarts |
 | IgnoreActivities | ✅ | Ignore activities from showing up on your status ONLY. You can configure which ones are specifically ignored from the Registered Games and Activities tabs, or use the general settings below | Filters outgoing presence; id/name list instead of per-game toggles |
 | iLoveSpam | ✅ | Do not hide messages from 'likely spammers' | Clears the spammer flag in new, edited and history messages |
-| ImageFilename | ❌ | Display the file name of images & GIFs as a tooltip when hovering over them | Triage: tooltip UI only |
+| ImageFilename | ⚠️ | Display the file name of images & GIFs as a tooltip when hovering over them | A small line under the message, not a tooltip. Not checked live yet |
 | ImageLink | ✅ | Never hide image links in messages, even if it's the only content | The link stays shown above its image or gif, in replies too; Windows only, messages checked live, replies and message requests not yet |
 | ImageZoom | ❌ | Lets you zoom in to images and gifs. Use scroll wheel to zoom in and shift + scroll wheel to increase lens radius / size | Triage: needs an image viewer render hook |
 | ImplicitRelationships | ⚠️ | Shows your implicit relationships in the Friends tab. | The list is in the plugin's settings instead of the Friends tab (Phoenix's Friends page takes no new section): the people Discord's affinities say you talk to most who aren't friends, blocked, pending or ignored, by affinity or by name, with Message and Profile. Not checked live yet |
