@@ -6,7 +6,7 @@
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
 import { putBack, takeBack, takeSent, written } from "./lib/composer.js";
-import { areUploaded, pass, rename } from "./lib/filenames.js";
+import { almostOver, areUploaded, asUploaded, endPass, pass, rename, sendAnew } from "./lib/filenames.js";
 import { filesRun } from "./lib/http.js";
 import { isAsked, question } from "./lib/note.js";
 
@@ -58,10 +58,11 @@ export default cinder => {
         const from = fromBox || namesOnly && written({ text: message.content, params: { channel: { id: channelId } } });
         const files = options && options.attachmentsToUpload || [];
         const back = () => { if (from) putBack(cinder, from, files); return new Promise(() => { }); };
+        sendAnew(filesOf(options));   // what the user has allowed was for another message
         // Nobody wants to see it: then it isn't shown to anybody. The runtime said so, and nothing in it is protected.
-        if (listening && !listening.includes(kind) && !guardOf(kind, options)) return go(message, options);
-        const before = bodyOf(kind, message, options);
-        if (namesOnly && before.bare) return go(message, options);
+        const unseen = listening && !listening.includes(kind) && !guardOf(kind, options), before = unseen ? { bare: true } : bodyOf(kind, message, options);
+        if (before.bare) for (const f of filesOf(options)) try { asUploaded(f); } catch (e) { cinder.report("name"); }
+        if (unseen || namesOnly && before.bare) return go(message, options);
         if (namesOnly) Object.assign(before, { content: "", tts: false });
         // What a plugin protects in it would go out without that. The message is in the box again while the user is asked, so
         // nothing is lost whatever happens meanwhile, and goes on from there.
@@ -76,9 +77,11 @@ export default cinder => {
                 if (answer === "again") return attempt();
                 // This one, as it was typed, and its files with their names.
                 cinder.report("anyway-message");
-                pass(channelId, filesOf(options).map(f => f.filename));
+                const allowed = pass(filesOf(options), channelId);
                 handled.add(message);
-                return go(message, options);
+                const sent = go(message, options);
+                if (sent && typeof sent.then === "function") sent.then(() => almostOver(allowed), () => endPass(allowed));
+                return sent;
             });
         };
         function use(answer) {

@@ -11,7 +11,8 @@ export default cinder => ({
     // Discord has started, and its functions aren't there or aren't as we know them. Then nothing can be held.
     failed() {
         cinder.report("no-gate");
-        const on = cinder.protectors().map(g => g.name);
+        // Not those that hide what the account shows: that isn't a request.
+        const on = cinder.protectors().filter(g => Object.keys(g.on).some(f => f === "message.send" || f.startsWith("http."))).map(g => g.name);
         if (on.length) missing(cinder, on);
     },
 });

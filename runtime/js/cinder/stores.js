@@ -344,6 +344,7 @@ async function spotifyAccessToken(force, gen) {
     return spotifyToken = body?.access_token ?? null;
 }
 async function lookupSpotifyTrack(id) {
+    if (!C.host.has("signin")) return;   // phones: a token is never even asked for
     const have = spotifyTracks.get(id);
     if (typeof have === "object" || (typeof have === "number" && Date.now() - have < 60_000)) return;
     spotifyTracks.set(id, Date.now());
@@ -724,6 +725,7 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 // Once it has reported, requests Phoenix makes for other channels (a background ack) no longer move
 // the selection; before that (or on a build without it) they are the only clue.
 let paneKnown = false;
+C.openChat = () => paneKnown ? selectedChannelId ?? null : undefined;   // undefined: this host hasn't said yet
 // A change is a CHANNEL_SELECT, as Discord's client dispatches one when you open a channel. So is
 // the first report of a channel: Phoenix's own fetches can have moved the selection there already,
 // and nothing dispatched for that.

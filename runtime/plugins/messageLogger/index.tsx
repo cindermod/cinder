@@ -348,6 +348,7 @@ export default definePlugin({
     authors: [Devs.Cinder],
     readsMessages: here,   // on phones only ids come here, and the one history that the user opens
     enabledByDefault: true,
+    keepsData: true,
     settings,
     hidesMenuItems: buttonsToRemove,
 

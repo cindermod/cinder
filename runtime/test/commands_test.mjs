@@ -4,9 +4,11 @@
 // Run: node runtime/test/commands_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
+const posts = [];     // what was sent to a channel for everybody
 const dialogs = [];   // open dialogs' ids, answered with answer()
-const C = bootCinder({ now: () => 1000, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
-    { allowErrors: /still using its file/ });
+const C = bootCinder({ now: () => 1000, pluginEnabled: () => true, openFile: id => { dialogs.push(id); },
+    rest(id, method, url, body) { if (method === "POST") posts.push([url, JSON.parse(body).content]); setImmediate(() => globalThis.__cinderRestDone(id, "200", "{}", "")); return true; } },
+    { allowErrors: /executing command "hold" string$/ });
 const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
 const T = { SUB: 1, STRING: 3, BOOLEAN: 5 };
@@ -108,5 +110,27 @@ await settle();
 globalThis.__cinderFileDone(dialogs.shift(), "", "", undefined);
 await settle();
 check("dialog cancelled: the command does not run", [ran, files()], [1, []]);
+
+// ---- a command that is over late: its plugin is off by then, or another account is there ----
+{
+    let end, fail;
+    const late = { name: "late", description: "x", inputType: 1, execute: () => new Promise((resolve, reject) => { end = resolve; fail = reject; }) };
+    const run = async (between, finish) => {
+        registerCommand(late); bot.length = posts.length = 0;
+        C.runCommand("/late", "10"); await settle();
+        await between?.(); finish(); await settle();
+        unregisterCommand("late");
+        return [posts.splice(0), bot.length];
+    };
+    const ready = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id }, guilds: [], private_channels: [] } }));
+    ready("1");
+    const text = () => end({ content: "for everybody" });
+    check("its text is sent", await run(null, text), [[["/channels/10/messages", "for everybody"]], 0]);
+    check("one that is marked as only for the user isn't", await run(null, () => end({ content: "private", flags: 64 })), [[], 0]);
+    check("switched off meanwhile: nothing is sent", await run(() => unregisterCommand("late"), text), [[], 0]);
+    check("off and on again: still nothing", await run(() => { unregisterCommand("late"); registerCommand({ ...late }); }, text), [[], 0]);
+    check("nor does it say that it failed", await run(() => unregisterCommand("late"), () => fail(new Error("stopped"))), [[], 0]);
+    check("another account: nothing is sent from it", await run(() => ready("2"), text), [[], 0]);
+}
 
 done();

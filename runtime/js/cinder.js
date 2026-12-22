@@ -12,11 +12,15 @@
     const fmt = a => typeof a === "string" ? a
         : a instanceof Error ? `${a.name}: ${a.message}\n${a.stack ?? ""}`
         : (() => { try { return JSON.stringify(a); } catch { return String(a); } })();
-    const log = level => (...args) => N.log(level, args.map(fmt).join(" "));
+    // The third value is the plugin whose code runs: a phone writes only that to the system's log, and
+    // keeps the text in memory (docs/host-contract.md, "Privacy").
+    const log = level => (...args) => N.log(level, args.map(fmt).join(" "), globalThis.__cinder?.currentOwner?.() ?? "");
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
+    // Where it was starts with the plugin's name, if it was one's.
     function report(where, e) {
-        console.error(`${where}:`, e);
+        const [name] = where.split(" ", 1);
+        N.log("error", `${where}: ${fmt(e)}`, byName.has(name) ? name : globalThis.__cinder?.currentOwner?.() ?? "");
     }
 
     // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
@@ -34,7 +38,10 @@
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
         ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
+        ["activity.hide", "", "Leave activities out of what your account shows"],
+        ["activity.own", "", "Show one activity on your profile, made of what you typed in CustomRPC’s settings"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
+        ["answer", "", "Answer the user’s own command or tap, with something only they see"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
         ["http.request", "", "Change the body of an API request"],
         ["http.response", "", "Change the answer to an API request before Discord sees it"],
@@ -200,7 +207,7 @@
         // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
         // author colour of ui/message_header.cpp on the desktop core).
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
-        choices: "choices",
+        choices: "choices", hidesActivity: "activity.hide", ownActivity: "activity.own",
     };
     // Sending and editing. A handler for these requests is part of message.send: a phone's http.request
     // leaves them out.
@@ -216,6 +223,8 @@
         if (routes.some(r => MESSAGE_ROUTES.includes(r))) out.add("message.send");
         if (routes.length && routes.every(r => MESSAGE_ROUTES.includes(r))) out.delete("http.request");
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        // The same two ways: a host needs one of them.
+        for (const f of ["activity.hide", "activity.own"]) if (out.has(f) && hostHas("gateway.send") !== hostHas(f)) out.delete(hostHas("gateway.send") ? f : "gateway.send");
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
@@ -319,7 +328,31 @@
     // functions to generators driven by .then (esbuild's lowering, tools/plugin_syntax.mjs); user
     // plugins loaded as plain JS keep native await, whose continuations run unowned.
     const promiseThen = Promise.prototype.then;
-    const bindTo = (f, o) => typeof f === "function" ? function (v) { return runAs(o, f, this, v); } : f;
+    const bindTo = (f, o) => {
+        const a = ask;
+        return typeof f === "function" ? function (v) { return withAsk(a, runAs, o, f, this, v); } : f;
+    };
+    // What the user just did with a plugin: a command, or a tap on its button or menu entry. The code that this starts
+    // may answer it (@api/Commands sendBotMessage), also after an await or a setTimeout: it is carried along as the owner
+    // is. Whatever else the plugin does meanwhile, such as hearing of a message, isn't part of it and can't answer.
+    const ANSWERS = 3, ANSWER_TIME = 10_000;   // per tap or command; ms after it, and a command also while it runs
+    let ask = null;
+    const account = () => globalThis.__cinder.accountGeneration?.();
+    function withAsk(a, fn, ...args) {
+        const prev = ask;
+        ask = a;
+        try { return fn(...args); } finally { ask = prev; }
+    }
+    const asked = (o, name, channelId, fn, running = false) => withAsk(o ? { owner: o, name, channelId, account: account(), left: ANSWERS, running, until: N.now() + ANSWER_TIME } : null, fn);
+    // Takes one of the answers. The ask it belongs to, or null: then nothing may be shown.
+    function takeAnswer(channelId) {
+        if (!ask || ask.owner !== owner || ask.left <= 0 || !ask.running && N.now() > ask.until) return null;
+        if (ask.account !== account() || ask.channelId !== undefined && ask.channelId !== String(channelId)) return null;
+        ask.left--;
+        return ask;
+    }
+    // A command is over: from now on its time counts.
+    const askOver = () => { if (ask) { ask.running = false; ask.until = N.now() + ANSWER_TIME; } };
     Promise.prototype.then = function then(onFulfilled, onRejected) {
         const o = owner;
         return o === null ? promiseThen.call(this, onFulfilled, onRejected) : promiseThen.call(this, bindTo(onFulfilled, o), bindTo(onRejected, o));
@@ -334,11 +367,11 @@
     // start() still waiting, a fetch answer arriving later, a listener it forgot to remove) gets
     // an id that never fires. Only its stop() may set timers then (a last save, a cleanup).
     const isOff = o => o !== null && byName.get(o)?.started === false && !busy.has(o);
-    function addTimer(fn, ms, every, args, o) {
+    function addTimer(fn, ms, every, args, o, a = null) {
         const id = ++timerSeq;
         if (isOff(o)) { console.debug(`[Cinder] plugin ${o} is off: a timer it set after its stop() was not set`); return id; }
         const wait = every ? Math.max(1, +ms || 0) : Math.max(0, +ms || 0);
-        timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null });
+        timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null, ask: a });
         N.wake();
         return id;
     }
@@ -603,7 +636,7 @@
     globalThis.window ??= globalThis;
     // The global timers belong to the plugin running (see owners above); shared modules use the
     // unowned ones in __cinder.timers instead.
-    globalThis.setTimeout = (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, owner);
+    globalThis.setTimeout = (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, owner, ask);
     globalThis.setInterval = (fn, ms = 0, ...args) => addTimer(fn, ms, true, args, owner);
     globalThis.clearTimeout = globalThis.clearInterval = clearTimer;
     globalThis.queueMicrotask = fn => { Promise.resolve().then(fn); };
@@ -1573,10 +1606,12 @@
         return JSON.stringify(out);
     }
 
+    // A tap on something of a plugin, in the chat that is open.
+    const tapped = (o, fn) => asked(o, o, globalThis.__cinder.openChat?.(), fn);
     function menuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
         if (typeof a?.fn !== "function" || byName.get(a.owner)?.started === false) return;   // switched off while the menu was open
-        try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
+        try { reportAsync(tapped(a.owner, () => runAs(a.owner, a.fn)), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
     // Whether a plugin (or shared module) has its own INITIAL_GUILD handler or subscriber.
@@ -1991,6 +2026,9 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         set noteOwner(fn) { noteOwner = fn; },
+        // For a host that starts the runtime again (a reset on phones): the numbers of answers that come later
+        // go on from here, so a client that still waits never takes a new one for its own.
+        set laterFrom(n) { laterSeq = n; },
         set checkBody(fn) { checkBody = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
@@ -2038,6 +2076,8 @@
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
+                // The settings with `secret: true`, also hidden ones. A phone keeps them in its keychain.
+                secrets: Object.entries(p.settings?.def ?? {}).filter(([, d]) => d?.secret === true).map(([key]) => key),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
@@ -2403,6 +2443,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
+        tapped, asked, askOver, takeAnswer,
         messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         readsMessages: name => readers.has(name), readers: () => plugins.filter(p => readers.has(p.name)).map(p => ({ name: p.name, on: p.started || isEnabled(p) })), contentsWanted, bareMessage, askedFor,
         // Whether a plugin that is on wants to see what is sent ("send") or edited ("edit"). MessageEvents adds its listeners.
@@ -2421,7 +2462,7 @@
         // it set, the plugins it had marked busy (in start() or stop()) and currentPlugin are stale.
         // At an entry from native code nothing runs yet, so none of them applies.
         afterInterrupt() {
-            owner = null;
+            owner = ask = null;
             busy.clear();
             globalThis.__cinder.currentPlugin = undefined;
         },
@@ -2431,7 +2472,7 @@
         tick() {
             // Each call into plugin code sets its owner and puts the previous one back; a call cut
             // off by the time budget (uncatchable) may not have. Nothing runs under an owner here.
-            owner = null;
+            owner = ask = null;
             const now = N.now();
             let next = -1;
             for (const [id, t] of [...timers]) {
@@ -2439,7 +2480,7 @@
                 if (t.at <= now) {
                     if (t.every) t.at = now + t.every; else timers.delete(id);
                     const where = t.owner ? `${t.owner} timer` : "timer";
-                    try { reportAsync(runAs(t.owner, t.fn, undefined, ...t.args), where); } catch (e) { report(where, e); }
+                    try { reportAsync(withAsk(t.ask, runAs, t.owner, t.fn, undefined, ...t.args), where); } catch (e) { report(where, e); }
                 }
             }
             for (const t of timers.values()) { const w = Math.max(0, t.at - N.now()); if (next < 0 || w < next) next = w; }
