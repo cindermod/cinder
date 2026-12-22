@@ -125,7 +125,7 @@ check("a command Cinder can't read: goes out, logged once", [C.http(COMMAND, "/i
     logs.filter(([l, t]) => l === "warn" && /can't read/.test(t)).length], ["", "", 1]);
 
 reset();
-check("a command's file option: the listener knows", [command([text("t", "pic")], {}), pt.seen[0].files], ["", false]);
+check("a command without files: props.hasAttachments is false", [command([text("t", "pic")]), pt.seen[0].files], ["", false]);
 reset();
 off.add("Guard"); C.syncOne("Guard");
 check("the protecting plugin off: the command goes as it is", command([text("text", "my secret")]), "");
