@@ -302,7 +302,7 @@ DESCRIPTIONS = {
 PATCHES = {
     "crash-reports-off": "turn off crash reports",
     "krisp-host-check": "keep noise suppression working",
-    "app-access": "unlock the new app for test accounts",
+    "app-access": "open Discord's access gate",
     "entry-loader": "let Cinder load",
 }
 

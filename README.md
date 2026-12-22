@@ -22,7 +22,7 @@ and wait for the first installer.
 
 | Build from source | What works today |
 | --- | --- |
-| [Windows x64](docs/development.md#windows) | The widest plugin support, including themes and custom menus. |
+| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. Themes don’t work yet on Phoenix 2.0.101989, the newest version. |
 | [Linux x86-64](docs/development.md#linux) | Plugins and themes work. Some menus and message decorations are missing. |
 | [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 

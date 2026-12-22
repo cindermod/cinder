@@ -1,7 +1,7 @@
 # Security policy
 
-Cinder runs inside Discord's desktop client, next to your logged-in account, and its installer
-patches Discord's files. We take security problems in it seriously and would rather hear about
+Cinder runs inside Discord's desktop client, next to your logged-in account. On Windows and macOS it
+runs a modified copy of Discord. Discord's own installation stays as it is. We take security problems in it seriously and would rather hear about
 them privately first.
 
 ## Reporting a vulnerability
@@ -11,8 +11,8 @@ these ways:
 
 - **Email:** `security@inimi.dev`, with a subject line starting with **`[CINDER]`**
   (for example `[CINDER] patch map signature bypass`). Mail without the prefix may be missed.
-- **GitHub** (once the repository is public): the repository's **Security** tab, then
-  **Report a vulnerability** (private vulnerability reporting). Until then, use email.
+- **GitHub:** the repository's **Security** tab, then **Report a vulnerability** (private
+  vulnerability reporting). If you don't see it, use email.
 
 Please include:
 
@@ -116,9 +116,14 @@ If anything below is not true, that is a vulnerability: please report it.
   fixed list compiled into Cinder (`runtime/core/experiment_override.h`), each only while the plugin
   listed with it is on; there is no plugin, JS or settings API to force another. A name about who
   may use Phoenix (access), rollouts or eligibility is refused even if it is on the list, so this
-  never reaches Discord's Phoenix access gate. Phoenix's own evaluation still runs first (its
+  never reaches Discord's Phoenix access gate. (The Windows launcher has a separate patch for that, see
+  below.) Phoenix's own evaluation still runs first (its
   exposure logging unchanged), and nothing is saved or sent: turning the plugin off gives Discord's
   answer again. Changing the list is a change to what plugins can do (see below).
+- **Access gate:** Discord opens Phoenix to some accounts only. On Windows the patcher can change that
+  check in Cinder's copy of Discord. `install.ps1` turns this on (`-Gate Leave` leaves the check as it
+  is), and it only takes effect on versions the patch was made for (`gate` in `install/compat.json`).
+  Linux and macOS have no such patch.
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.

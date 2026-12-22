@@ -452,7 +452,7 @@ def main():
     ap.add_argument("--runtime", default=DEFAULT_RUNTIME, help="vpcore.dll to bundle")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--no-runtime", action="store_true", help="patches only, no vpcore.dll")
-    ap.add_argument("--app-access", action="store_true", help="TEMP: bypass the phoenix-app-access gate (test accounts)")
+    ap.add_argument("--app-access", action="store_true", help="also apply the app-access patch (Discord's access gate)")
     a = ap.parse_args()
     return build(source=a.source, out=a.out, version=a.version, force=a.force,
                  no_runtime=a.no_runtime, app_access=a.app_access, runtime=a.runtime)

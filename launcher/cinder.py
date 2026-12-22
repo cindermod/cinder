@@ -27,7 +27,7 @@ Kept in launcher-state.json, with "stock_started" while Cinder itself starts sto
 Usage (pythonw for no console; launcher\\Cinder.cmd does that):
   pythonw launcher\\cinder.py [--out DIR] [--force] [--build-only] [-- discord args]
   python  launcher\\cinder.py --install-shortcut      # Start Menu entry "Cinder"
-  --app-access  TEMPORARY, test accounts only: also apply the app-access patch.
+  --app-access  also apply the app-access patch (Discord's access gate); fails where it is not ported.
   --gate-only   Discord with only its access gate opened: no Cinder runtime, no plugins
                 (a separate build under <out>\\gate; for when Cinder does not support a build yet).
   --doctor      show local diagnostics and exit. Add --share to omit private details.
@@ -714,7 +714,7 @@ def launch(a):
     reason = "--force" if a.force else check()
     log.info("current Phoenix: %s; build %s: %s", name, dst, reason or "up to date")
     if a.app_access:
-        log.warning("app-access patch requested (TEMPORARY, test accounts only)")
+        log.warning("app-access patch requested")
 
     if reason:
         known = None if (a.force or getattr(a, "retry", False)) else reported()
@@ -1251,7 +1251,7 @@ def parse_args(argv):
                     help="stay running and patch each new Discord build as soon as Discord installs it")
     ap.add_argument("--interval", type=int, default=WATCH_INTERVAL, help=argparse.SUPPRESS)
     ap.add_argument("--app-access", action="store_true",
-                    help="TEMPORARY, test accounts only: also bypass the phoenix-app-access gate")
+                    help="also apply the app-access patch (Discord's access gate); fails where it is not ported")
     ap.add_argument("--gate-only", action="store_true",
                     help="Discord with only its access gate opened (no Cinder runtime, no plugins)")
     ap.add_argument("--stock", action="store_true", help="start stock Discord Phoenix")
