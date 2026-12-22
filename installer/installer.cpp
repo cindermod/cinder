@@ -538,8 +538,9 @@ std::wstring do_install(bool desktop) {
 
 // What an uninstall removes from Cinder's folder without "purge", besides app: the same names as
 // install.ps1's $CinderDirs and $CinderFiles (launcher/tests/test_uninstall_lists.py compares them).
-// Settings, plugins, themes and the logs of the launcher and the runtime stay.
-constexpr const wchar_t* kOurDirs[] = {L"builds", L"takeover", L"updates", L"app.prev", L"app.new", L"app.old", L"app.failed"};
+// Settings, plugins, themes and the logs of the launcher and the runtime stay. takeover goes only when it is
+// empty: what is still in it was not given back.
+constexpr const wchar_t* kOurDirs[] = {L"builds", L"updates", L"app.prev", L"app.new", L"app.old", L"app.failed"};
 constexpr const wchar_t* kOurFiles[] = {
     L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock",
     L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
@@ -547,25 +548,48 @@ constexpr const wchar_t* kOurFiles[] = {
     // written beside a file and renamed over it: left behind when that was cut short
     L"launcher.json.*.tmp", L"launcher-state.*.tmp", L"update.json.*.tmp", L"update-request.json.*.tmp",
     L"install.json.*.tmp", L"install.ps1.*.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new",
-    L"launcher.json.broken", L"install.json.broken"};
-// Never removed, also with "purge": not a setting of Cinder's but the key a developer's PC signs patch
-// maps with (tools/mapkey.py), which happens to live in this folder.
-constexpr const wchar_t* kKeep[] = {L"map-signing"};
+    L"launcher.json.broken*", L"install.json.broken*"};
+// What the runtime keeps there, removed with "purge": the same names as install.ps1's $CinderData. Anything
+// else stays, and the result names it: Cinder's folder also has things that are not Cinder's, like the key
+// a developer's PC signs patch maps with (map-signing, tools/mapkey.py).
+constexpr const wchar_t* kOurData[] = {
+    L"settings.json", L"settings.json.*", L"datastore.json", L"datastore.json.*", L"msglog.jsonl", L"msglog.jsonl.*",
+    L"notification-log.json", L"notification-log.json.*", L"health.json", L"errors.json", L"import-vencord.json",
+    L"import-vencord.imported.json", L"vpcore.log", L"vpcore.log.*", L"launcher.log", L"launcher.log.*", L"core.lock",
+    L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
+
+// name matches pattern, where "*" is any text. (Not Windows' own matching, which also looks at short names.)
+bool matches(const wchar_t* pattern, const wchar_t* name) {
+    if (*pattern == L'*') return matches(pattern + 1, name) || (*name && matches(pattern, name + 1));
+    if (!*pattern || !*name) return *pattern == *name;
+    return towlower(*pattern) == towlower(*name) && matches(pattern + 1, name + 1);
+}
+
+// The names in dir, without "." and "..".
+std::vector<std::pair<std::wstring, bool>> entries(const std::wstring& dir) {   // (name, it is a folder)
+    std::vector<std::pair<std::wstring, bool>> out;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do {
+        std::wstring name = fd.cFileName;
+        if (name != L"." && name != L"..") out.push_back({name, (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0});
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return out;
+}
+
+std::wstring path_leaf(const std::wstring& p) { return p.substr(p.find_last_of(L'\\') + 1); }
 
 // Deletes the files (not folders) in dir that match name, which may have a "*".
 void delete_files(const std::wstring& dir, const std::wstring& name) {
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((dir + L"\\" + name).c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
-    do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
+    for (const auto& [entry, folder] : entries(dir))
+        if (!folder && matches(name.c_str(), entry.c_str())) DeleteFileW((dir + L"\\" + entry).c_str());
 }
 
 // install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and
 // discord:// back from the record in install.json, which goes away below. Returns its exit code: 0 when it
-// finished, 3 when something could not be put back (then it deleted nothing). "purge" is done here afterwards (the script could not delete this running program); it only
+// finished; with anything else nothing more is deleted (3: something could not be put back). "purge" is done here afterwards (the script could not delete this running program); it only
 // tells the script to take along a copy of Discord's app that it downloaded.
 DWORD undo_script_install(bool purge) {
     std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
@@ -655,6 +679,10 @@ std::wstring give_back() {
 
 std::wstring do_uninstall(bool purge) {
     post_status(L"Removing Cinder...");
+    // Every path below starts at LOCALAPPDATA: never at a drive's root or in the current folder.
+    std::wstring base = local_app();
+    if (base.size() < 4 || !((base[1] == L':' && base[2] == L'\\') || (base[0] == L'\\' && base[1] == L'\\')) || !exists(base))
+        return L"!Windows does not say where your app data is (LOCALAPPDATA). Nothing was changed.";
     std::wstring app = app_dir(), home = cinder_home(), self = self_path();
     // Apps & Features starts the copy in Cinder\app. A running program can be moved but not deleted:
     // out of the way, so that app can go now. The helper at the end removes the moved file.
@@ -670,9 +698,9 @@ std::wstring do_uninstall(bool purge) {
     // deleted: the app, the record, the backups and the script are what a second try needs.
     stop_cinder_watcher();   // (it would take them over again)
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    DWORD script = 0;
+    DWORD script = 0;   // (0 also without one)
     if (exists(home + L"\\install.ps1") && (exists(home + L"\\install.json") || !taken_shortcuts().empty())) script = undo_script_install(purge);
-    std::wstring left = script == 3 ? L"\nDetails: " + home + L"\\install.log" : give_back();
+    std::wstring left = script ? L"\nDetails: " + home + L"\\install.log" : give_back();
     if (SUCCEEDED(com)) CoUninitialize();
     if (!left.empty()) {
         if (last != app && exists(app)) MoveFileExW(last.c_str(), self.c_str(), 0);
@@ -689,26 +717,29 @@ std::wstring do_uninstall(bool purge) {
         DeleteFileW((known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + n + L".lnk").c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
     for (const wchar_t* d : kOurDirs) remove_tree(home + L"\\" + d);
+    RemoveDirectoryW((home + L"\\takeover").c_str());   // only when empty
     for (const wchar_t* f : kOurFiles) delete_files(home, f);
     for (const wchar_t* f : {L"install.json", L"install.ps1"}) delete_files(home, f);
     if (!in_app || last != app) remove_tree(app);
+    std::wstring stayed;
     if (purge) {
-        // Settings, DataStore, plugin and theme folders: everything else under Cinder.
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW((cinder_home() + L"\\*").c_str(), &fd);
-        if (h != INVALID_HANDLE_VALUE) {
-            do {
-                std::wstring name = fd.cFileName;
-                if (name == L"." || name == L".." || _wcsicmp(name.c_str(), L"app") == 0) continue;
-                // Cinder\ptb and Cinder\canary are their own Cinder installs, not stable's settings.
-                if (S.channel == 0 && (_wcsicmp(name.c_str(), L"ptb") == 0 || _wcsicmp(name.c_str(), L"canary") == 0)) continue;
-                if (std::any_of(std::begin(kKeep), std::end(kKeep), [&](const wchar_t* k) { return _wcsicmp(name.c_str(), k) == 0; })) continue;
-                std::wstring p = cinder_home() + L"\\" + name;
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(p);
-                else DeleteFileW(p.c_str());
-            } while (FindNextFileW(h, &fd));
-            FindClose(h);
+        for (const auto& [name, folder] : entries(home)) {
+            std::wstring path = home + L"\\" + name;
+            if (std::any_of(std::begin(kOurData), std::end(kOurData), [&](const wchar_t* p) { return matches(p, name.c_str()); })) {
+                if (folder) remove_tree(path);
+                else DeleteFileW(path.c_str());
+            } else if (folder && name == L"phoenix" && exists(path + L"\\.cinder-phoenix")) {
+                // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there
+                for (const auto& [part, sub] : entries(path)) {
+                    if (sub && (matches(L"phoenix-*.*.*", part.c_str()) || part == L"install-state")) remove_tree(path + L"\\" + part);
+                }
+                DeleteFileW((path + L"\\.cinder-phoenix").c_str());
+                RemoveDirectoryW(path.c_str());   // only when empty
+            }
         }
+        for (const auto& [name, folder] : entries(home))
+            if (path_leaf(last) != name && name != L"app" && name != L"ptb" && name != L"canary") stayed += (stayed.empty() ? L"" : L", ") + name;
+        if (!stayed.empty()) stayed = L"\nLeft in " + home + L", as they are not Cinder's: " + stayed;
     }
     if (in_app) {
         // This installer's own file goes once this process has exited (or all of app, when it could
@@ -739,7 +770,7 @@ std::wstring do_uninstall(bool purge) {
     } else if (purge) {
         RemoveDirectoryW(cinder_home().c_str());
     }
-    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed.";
+    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed." + stayed;
 }
 
 struct Job { bool install; bool flag; };

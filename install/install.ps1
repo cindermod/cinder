@@ -581,6 +581,8 @@ function Init-Paths {
         $script:RoamingAppData = Join-Path $TestHome 'AppData\Roaming'
         $script:DesktopDir = Join-Path $TestHome 'Desktop'
     } else {
+        # every path below starts here: never at a drive's root or in the current folder
+        if ("$env:LOCALAPPDATA" -notmatch '^([A-Za-z]:\\|\\\\)[^\\]' -or -not (Test-Path -LiteralPath $env:LOCALAPPDATA -PathType Container)) { throw 'Windows does not say where your app data is (LOCALAPPDATA)' }
         $script:LocalAppData = $env:LOCALAPPDATA
         $script:RoamingAppData = $env:APPDATA
         $script:DesktopDir = [Environment]::GetFolderPath('Desktop')
@@ -643,7 +645,11 @@ function Get-RegValue([string]$Key, [string]$Name) {
 
 function Read-Json([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    try { return Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json } catch { return $null }
+    try {   # (not Get-Content: without a mark Windows PowerShell 5.1 reads UTF-8 as the system's code page)
+        $text = [IO.File]::ReadAllText($Path)
+        if ($text -match '^\s*\{') { return $text | ConvertFrom-Json }
+    } catch { }
+    return $null
 }
 
 # A field of a record's entry, $null when it is not there (a record can be incomplete).
@@ -683,7 +689,9 @@ function Detect-System {
     # by looking at the shortcuts and discord:// themselves (Restore-EntryPoints).
     foreach ($f in @(@($script:RecordPath, $script:Record), @($script:LauncherCfg, $script:LCfg))) {
         if ($f[1].Count -or -not (Test-Path -LiteralPath $f[0]) -or (Read-Json $f[0])) { continue }
-        Act "keep the unreadable $($f[0]) as $($f[0]).broken" { Copy-Item -LiteralPath $f[0] ($f[0] + '.broken') -Force }
+        $to = $f[0] + '.broken'; $n = 0   # never over an earlier copy
+        while (Test-Path -LiteralPath $to) { $n++; $to = "$($f[0]).broken-$n" }
+        Act "keep the unreadable $($f[0]) as $to" { [IO.File]::Copy($f[0], $to, $false) }
     }
     $script:InstalledVersion = $null
     $vt = Join-Path $script:AppDir 'version.txt'
@@ -1452,7 +1460,7 @@ function Save-Takeover {
 # shortcuts start Discord\Discord.exe.
 function Discord-Own {
     $ico = Join-Path $script:DiscordDir 'app.ico'
-    $icon = if (Test-Path -LiteralPath $ico) { "$ico,0" } else { $null }
+    $icon = if (Test-Path -LiteralPath $ico -PathType Leaf) { "$ico,0" } else { $null }
     $exe = Join-Path $script:DiscordDir $script:AppExe; $update = Join-Path $script:DiscordDir 'Update.exe'
     if (Test-Path -LiteralPath $exe -PathType Leaf) { return @{ target = $exe; args = ''; dir = $script:DiscordDir; icon = $icon } }
     if (Test-Path -LiteralPath $update -PathType Leaf) { return @{ target = $update; args = "--processStart $($script:AppExe)"; dir = $script:DiscordDir; icon = $icon } }
@@ -1467,7 +1475,23 @@ function Discord-Own {
 # starts Discord itself. One that cannot be put back, or cannot be read (then it is not known to be
 # Cinder's), is left alone and stays in the record, with why in $script:NotBack.
 # The record can be broken, incomplete or missing: Discord's shortcuts that open Cinder count too.
+# A backup is used only when it is a shortcut that can be read, and deleted only when it is in Cinder's own
+# takeover folder.
 $script:NotBack = @()
+function Check-ShortcutBackup([string]$Path) {
+    $f = Get-Item -LiteralPath $Path -Force
+    if (-not $f.PSIsContainer -and $f.Length -gt 0 -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $s = Read-Shortcut $Path
+        if ($s -and $s.target -and ($DryRun -or $s.target -ine (Join-Path $script:AppDir 'Cinder.exe'))) { return }
+    }
+    throw "its backup $Path cannot be read: put a working copy there, or move it away"
+}
+function Remove-Backup([string]$Path) {
+    $f = Get-Item -LiteralPath $Path -Force
+    if ($f.PSIsContainer -or $f.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        $f.DirectoryName -ine [IO.Path]::GetFullPath((Join-Path $script:CinderHome 'takeover'))) { return }
+    Remove-Item -LiteralPath $Path -Force
+}
 function Taken-Shortcuts {
     if ($script:Side -ne 'stable') { return @() }
     $exe = Join-Path $script:AppDir 'Cinder.exe'
@@ -1489,8 +1513,13 @@ function Restore-EntryPoints {
                 if ((Test-Path -LiteralPath $t.path) -and -not ($now -and $now.target) -and -not $DryRun) {
                     throw 'it cannot be read, so it is not known where it points: delete it if you do not need it'
                 }
-                if ($now -and $now.target -ine $exe -and -not $DryRun) { "left $($t.path): it no longer points at Cinder"; continue }
-                if ($t.backup -and (Test-Path -LiteralPath $t.backup)) { Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Item -LiteralPath $t.backup -Force }; continue }
+                $saved = $t.backup -and (Test-Path -LiteralPath $t.backup)
+                if ($now -and $now.target -ine $exe -and -not $DryRun) {
+                    "left $($t.path): it no longer points at Cinder"
+                    if ($saved) { try { Check-ShortcutBackup $t.backup; Remove-Backup $t.backup } catch { "$($_.Exception.Message) (left there)" } }
+                    continue
+                }
+                if ($saved) { Check-ShortcutBackup $t.backup; Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Backup $t.backup }; continue }
                 $own = Discord-Own
                 if (-not $own) { throw "its backup is gone and Discord is not installed: install Discord, or delete this shortcut" }
                 "$($t.path): its backup is gone, so it starts $($own.target)"
@@ -1703,7 +1732,7 @@ function Do-Uninstall {
     if ($removeOwned) {
         Run-Step $sPx {
             if (-not (Test-Path -LiteralPath (Join-Path $owned '.cinder-phoenix'))) { "$owned has no Cinder marker; left alone"; return }
-            Act "remove $owned" { Remove-Item -LiteralPath $owned -Recurse -Force }
+            Remove-OwnedPhoenix $owned
         }
     }
     End-Plan
@@ -1711,23 +1740,44 @@ function Do-Uninstall {
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
+    if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
+}
+
+# A Phoenix this script downloaded: only what it and Discord's updater put there. Anything else in the
+# folder (-Dir can be any folder) stays, and then the folder too.
+function Remove-OwnedPhoenix([string]$Folder) {
+    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force)) {
+        if ($e.Name -notmatch '^phoenix-\d+\.\d+\.\d+(\.[a-z]+(-\d+)?)?$' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
+        Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
+    }
+    Remove-EmptyFolder $Folder
+}
+
+# Deletes a folder only when nothing is in it.
+function Remove-EmptyFolder([string]$Folder) {
+    if (Test-Path -LiteralPath $Folder) { Act "remove $Folder if it is empty" { try { [IO.Directory]::Delete($Folder, $false) } catch { } } }
 }
 
 # What an uninstall removes from Cinder's folder without -Purge, besides app, install.json and this
 # script: the same names as CinderInstaller.exe's kOurDirs and kOurFiles
 # (launcher/tests/test_uninstall_lists.py compares them). Settings, plugins, themes and the logs of the
-# launcher and the runtime stay.
-$CinderDirs = 'builds', 'takeover', 'updates', 'app.prev', 'app.new', 'app.old', 'app.failed'
+# launcher and the runtime stay. takeover goes only when it is empty: what is still in it was not given back.
+$CinderDirs = 'builds', 'updates', 'app.prev', 'app.new', 'app.old', 'app.failed'
 $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock',
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
     # written beside a file and renamed over it: left behind when that was cut short
     'launcher.json.*.tmp', 'launcher-state.*.tmp', 'update.json.*.tmp', 'update-request.json.*.tmp',
     'install.json.*.tmp', 'install.ps1.*.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new',
-    'launcher.json.broken', 'install.json.broken'
-# Never removed, also with -Purge: not a setting of Cinder's but the key a developer's PC signs patch
-# maps with (tools/mapkey.py), which happens to live in this folder.
-$CinderKeep = @('map-signing')
+    'launcher.json.broken*', 'install.json.broken*'
+# What the runtime keeps there, removed with -Purge (as patcher/linux.py's DATA_NAMES). Anything else stays,
+# and the message names it: Cinder's folder also has things that are not Cinder's, like the key a developer's
+# PC signs patch maps with (map-signing, tools/mapkey.py).
+$CinderData = 'settings.json', 'settings.json.*', 'datastore.json', 'datastore.json.*', 'msglog.jsonl', 'msglog.jsonl.*',
+    'notification-log.json', 'notification-log.json.*', 'health.json', 'errors.json', 'import-vencord.json',
+    'import-vencord.imported.json', 'vpcore.log', 'vpcore.log.*', 'launcher.log', 'launcher.log.*', 'core.lock',
+    'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
+$script:StayedBehind = ''
 
 function Remove-Cinder {
     $n = $script:LnkName
@@ -1747,14 +1797,14 @@ function Remove-Cinder {
         if (-not (@($CinderFiles + 'install.json') | Where-Object { $e.Name -like $_ })) { continue }
         Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force }
     }
+    Remove-EmptyFolder (Join-Path $script:CinderHome 'takeover')
     if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
-        # everything else under Cinder (settings, plugin data, themes) except a Phoenix it installed
-        foreach ($e in Get-ChildItem -LiteralPath $script:CinderHome -Force) {
-            if ($e.FullName -ieq $script:Record['phoenix_owned']) { continue }
-            if ($script:Side -eq 'stable' -and ($e.Name -ieq 'ptb' -or $e.Name -ieq 'canary')) { continue }   # their own Cinder
-            if ($e.Name -ieq 'install.ps1' -or $CinderKeep -contains $e.Name) { continue }
+        foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force)) {
+            if (-not ($CinderData | Where-Object { $e.Name -like $_ })) { continue }
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
+        $script:StayedBehind = (@(Get-ChildItem -LiteralPath $script:CinderHome -Force | ForEach-Object { $_.Name } |
+            Where-Object { $_ -notin 'install.ps1', 'ptb', 'canary', 'phoenix' -and -not $DryRun }) -join ', ')
     }
     # this script's own copy goes last (it may be what is running)
     $self = Join-Path $script:CinderHome 'install.ps1'

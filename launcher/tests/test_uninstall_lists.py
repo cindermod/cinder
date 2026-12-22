@@ -25,17 +25,35 @@ def cpp_list(name):
     return re.findall(r'L"([^"]+)"', code(re.search(rf"\b{name}\[\] = \{{(.+?)\}};", CPP, re.S)[1], "//"))
 
 
-FILES, DIRS, KEEP = ps_list("CinderFiles"), ps_list("CinderDirs"), ps_list("CinderKeep")
+FILES, DIRS, DATA = ps_list("CinderFiles"), ps_list("CinderDirs"), ps_list("CinderData")
 
 
 def test_both_uninstallers_remove_the_same():
     assert len(FILES) > 20 and sorted(FILES) == sorted(cpp_list("kOurFiles"))
     assert len(DIRS) > 5 and sorted(DIRS) == sorted(cpp_list("kOurDirs"))
-    assert KEEP == cpp_list("kKeep") == ["map-signing"]
+    assert len(DATA) > 15 and sorted(DATA) == sorted(cpp_list("kOurData"))
+    linux = re.search(r"^DATA_NAMES = \((.+?)\)\n", (ROOT / "patcher/linux.py").read_text(encoding="utf-8"), re.S | re.M)
+    if linux:   # the runtime's own files have the same names everywhere
+        assert set(DATA) <= set(re.findall(r'"([^"]+)"', linux[1]))
 
 
-def gone(name):
-    return any(fnmatch.fnmatchcase(name, p) for p in [*FILES, *DIRS, "app", "install.json", "install.ps1"])
+def test_nothing_is_deleted_without_a_name():
+    """Both delete by these lists only: with purge too there is no "everything else in the folder", and a
+    backup that was not given back keeps its folder."""
+    assert "takeover" not in DIRS
+    ps = PS[PS.index("function Remove-Cinder {"):]
+    ps = ps[:ps.index("\n}\n")]
+    for block in ps.split("foreach ($e in ")[1:]:
+        assert re.search(r"if \(-not \((@\(\$CinderFiles|\$CinderData)", block.split("Remove-Item")[0]), block
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("remove_tree(")
+    assert 'L"\\\\takeover").c_str())' in cpp and 'remove_tree(home + L"\\\\takeover")' not in cpp
+    # the script's exit code, whatever it is, comes before anything that deletes
+    assert "script ? L" in cpp[:cpp.index("RegDelete")]
+
+
+def gone(name, purge=False):
+    return any(fnmatch.fnmatchcase(name, p) for p in [*FILES, *DIRS, "app", "install.json", "install.ps1", *(DATA if purge else ())])
 
 
 def test_every_file_of_the_updater_and_launcher_is_removed():
@@ -53,3 +71,6 @@ def test_what_belongs_to_the_user_is_never_matched():
     for n in ("settings.json", "settings.json.bak", "datastore.json", "plugins", "themes", "vpcore.log", "launcher.log",
               "launcher.log.1", "ptb", "canary", "phoenix", "map-signing", "update.txt", "install.tmp", "my update.json"):
         assert not gone(n), n
+    for n in ("map-signing", "ptb", "canary", "phoenix", "notes.txt", "my settings.json", "settings.json2", "takeover"):
+        assert not gone(n, purge=True), n
+    assert all(gone(n, purge=True) for n in ("settings.json", "settings.json.bak", "userplugins", "themes", "vpcore.log", "launcher.log.1"))
