@@ -180,17 +180,113 @@ function Log-Keep-Path {
     return Join-Path $script:CinderHome 'install.log'
 }
 
+# A line of the log without what nobody should share when they ask for help: what follows the site in an address, the
+# user's name in a path, and ids. The same as clean_log in patcher/buildinfo.py.
+function Clean-Log([string]$Text) {
+    $Text = $Text -replace '((?<=[A-Za-z0-9+.-][A-Za-z0-9]):(?:\\*/){2})(?:[^\s/?#"<>`\\]*@)?([A-Za-z0-9_.-]*(?::[0-9]+)?)[^\s"<>`]*', '$1$2'
+    $Text = $Text -replace '((?<=[A-Za-z0-9+.-][A-Za-z0-9])%(?:25)*3a(?:%(?:25)*2f){2})[^\s"<>`]*', '$1'
+    $Text = $Text -replace '((?:(?<=:)|(?<=[/\\][a-z]))[/\\]+users[/\\]+|\\[/\\]*users[/\\]+|/[/\\]*users\\[/\\]*)[^\\/:"<>|]+', '$1~'
+    $Text = $Text -creplace '(/+Users/+|/+home/+)[^\\/:"<>|\s]+', '$1~'
+    return $Text -replace '(?<![0-9])(?<![0-9]\.)[1-9][0-9]{15,}', ':id'
+}
+# People can put anything where a log is expected: a link to another file, a second name of one (a hard link), a folder.
+# PowerShell can't open a file without following a link, so this never writes to a log at all: it makes a new file beside it
+# and gives that the log's name. Removing a name and renaming never follow it, so nothing behind it is touched even if
+# somebody swaps it in between. Test-PlainLog keeps what isn't a plain file with one name just where it is.
+function Test-PlainLog([string]$Path) {
+    try { $a = [IO.File]::GetAttributes($Path) }     # of a link itself
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $true }
+    catch { return $false }
+    if ($a -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) { return $false }
+    return (Get-Item -LiteralPath $Path -Force -ErrorAction Stop).LinkType -ne 'HardLink'
+}
+# Cinder's folder may be a link, to another disk for example. A channel's folder in it (ptb, canary) may not: behind such a
+# link can be any folder, and names like install.log exist in many. Nothing there counts as a log.
+function Test-LogFolder([string]$Path) {
+    if ($Path -ieq (Join-Path $script:LocalAppData 'Cinder')) { return $true }
+    try { $a = [IO.File]::GetAttributes($Path) }     # of a link itself
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $true }
+    catch { return $false }
+    return ($a -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) -eq [IO.FileAttributes]::Directory
+}
+# These lines become the log at Path.
+function Set-Log([string]$Path, [string[]]$Lines) {
+    $new = Join-Path (Split-Path $Path) ('.log-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::WriteAllLines($new, $Lines, (New-Object Text.UTF8Encoding $false))
+        if (-not (Test-PlainLog $Path)) { throw 'not a plain file' }
+        [IO.File]::Delete($Path)
+        [IO.File]::Move($new, $Path)
+    } finally { if ([IO.File]::Exists($new)) { [IO.File]::Delete($new) } }
+}
+# The first line of every log says what isn't in it. One that Cinder wrote before that line was there is started
+# again, and one that begins like nothing Cinder ever wrote is somebody else's: it stays as it is (restart_old_logs in patcher/buildinfo.py).
+$script:LogNote = "Cinder's log (2). "
+$script:LogFirst = $script:LogNote + 'No names, texts, links or ids'
+# "now" (begins with that line), "older" (as Cinder's logs did before), "empty" or "foreign". As log_start in
+# patcher/buildinfo.py, with the cases in runtime/test/log_starts.json.
+function Get-LogStart([string]$Path) {
+    $name = Split-Path $Path -Leaf
+    $in = New-Object IO.FileStream $Path, ([IO.FileMode]::Open), ([IO.FileAccess]::Read), ([IO.FileShare]'ReadWrite, Delete')
+    try { $b = New-Object byte[] 4096; $n = $in.Read($b, 0, 4096) } finally { $in.Dispose() }
+    if ($n -eq 0) { return 'empty' }
+    $lines = @((New-Object Text.UTF8Encoding $false).GetString($b, 0, $n).TrimStart([char]0xFEFF) -split "`n" | Where-Object { $_.Trim(' ', "`t", "`r") })
+    if (-not $lines.Count) { return 'older' }
+    if ($lines[0].StartsWith("Cinder's log", [StringComparison]::Ordinal)) {
+        if ($lines[0].StartsWith($script:LogNote, [StringComparison]::Ordinal)) { return 'now' }
+        return 'older'
+    }
+    $launcher = '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} '
+    if ($name -like 'launcher.*') {
+        if (@($lines -cmatch "$launcher|^(cinder: |Cinder: |Cinder |Discord .* Cinder)").Count) { return 'older' }
+        return 'foreign'
+    }
+    $shape = if ($name -match '^(vpcore|cinder)\.') { '^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} ' }
+             elseif ($name -like 'install.*') { '^===== [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}  install\.' } else { $launcher }
+    if ($lines[0] -cmatch $shape) { return 'older' }
+    return 'foreign'
+}
+function Restart-OldLogs {
+    $root = Join-Path $script:LocalAppData 'Cinder'
+    foreach ($folder in $root, (Join-Path $root 'ptb'), (Join-Path $root 'canary')) {
+        if (-not (Test-LogFolder $folder)) {
+            if ($folder -ine $script:CinderHome) { W "  $folder isn't a plain folder: the logs in it are left as they are." 'Yellow' }   # else Keep-Log says it
+            continue
+        }
+        foreach ($name in 'vpcore', 'cinder', 'launcher', 'redirect', 'install') {
+            foreach ($end in '.log', '.log.1') {
+                $old = Join-Path $folder ($name + $end)
+                try {
+                    if (-not (Test-Path -LiteralPath $old) -or -not (Test-PlainLog $old) -or (Get-Item -LiteralPath $old).Length -eq 0) { continue }
+                    if ((Get-LogStart $old) -eq 'older') { Set-Log $old @($script:LogFirst) }
+                } catch { }   # another program has it open: that one does it when it starts
+            }
+        }
+    }
+}
+
 function Keep-Log([string]$Result) {
     if (-not $script:LogPath -or -not (Test-Path -LiteralPath $script:LogPath)) { return }
     $keep = Log-Keep-Path
     try {
-        if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Copy-Item -LiteralPath $script:LogPath $keep -Force }
+        if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Set-Log $keep (@($script:LogFirst) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8 | ForEach-Object { Clean-Log $_ })) }
         elseif ($Uninstall -and $Result -eq 'ok') { return }   # the uninstall took install.log away with the rest
         else {
-            if (-not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
-            if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB) { Move-Item -LiteralPath $keep "$keep.1" -Force }
+            $own = Test-LogFolder $script:CinderHome
+            if ($own -and -not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
+            Restart-OldLogs
+            if (-not $own) { W "  This run isn't logged: $($script:CinderHome) isn't a plain folder. Only the Cinder folder itself may be a link." 'Yellow'; return }
+            if (-not (Test-PlainLog $keep)) { W "  This run isn't logged: $keep isn't a plain file. Move away what is there." 'Yellow'; return }
+            if ((Test-Path -LiteralPath $keep) -and (Get-LogStart $keep) -eq 'foreign') { W "  This run isn't logged: $keep isn't a log of Cinder's. Move away what is there." 'Yellow'; return }
+            if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB -and (Test-PlainLog "$keep.1") -and
+                (-not (Test-Path -LiteralPath "$keep.1") -or (Get-LogStart "$keep.1") -ne 'foreign')) {
+                [IO.File]::Delete("$keep.1")
+                [IO.File]::Move($keep, "$keep.1")
+            }
+            $before = @(if (Test-Path -LiteralPath $keep) { Get-Content -LiteralPath $keep -Encoding UTF8 })
+            if (-not $before.Count) { $before = @($script:LogFirst) }
             $head = "===== $(Get-Date -Format s)  install.ps1 $($script:RunArgs)  ($Result)"
-            Add-Content -LiteralPath $keep -Value (@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8)) -Encoding UTF8
+            Set-Log $keep ($before + @(@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8) | ForEach-Object { Clean-Log $_ }))
         }
         if ($Result -ne 'ok') { W "  log: $keep" 'DarkGray' }
     } catch { }
@@ -797,7 +893,7 @@ function Fixture([string]$Url) {
 # @{ file } to read, or @{ url; fetch } to download (fetch: the address to ask, the URL itself, or
 # with CINDER_TEST_WEB=1 in a dry run the fixture as a file:// URI, so tests go through the web path).
 function Resolve-Source([string]$Url) {
-    if ($Url -match '^https://') {
+    if ($Url -match '^https://' -or ($Url -match '^http://' -and (Url-Ok $Url))) {
         if ($DryRun -and $env:CINDER_FIXTURES) {
             $f = Fixture $Url
             if ($env:CINDER_TEST_WEB -eq '1') { return @{ url = $Url; fetch = ([Uri]$f).AbsoluteUri } }
@@ -809,22 +905,61 @@ function Resolve-Source([string]$Url) {
     throw "refusing $Url (not https)"
 }
 
+# https. For tests also http on this computer, with CINDER_ALLOW_LOCAL=1.
+function Url-Ok([Uri]$Url) {
+    return $Url.Scheme -eq 'https' -or ($Url.Scheme -eq 'http' -and $env:CINDER_ALLOW_LOCAL -eq '1' -and
+        @('127.0.0.1', 'localhost') -contains $Url.Host)
+}
+
+# Only TLS 1.2 and 1.3 for the downloads. The setting belongs to the whole process: Main puts it back.
+function Limit-Tls {
+    $want = [Net.SecurityProtocolType]::Tls12
+    # .NET before 4.8 has no Tls13, and Windows before build 20348 can't do it: asking for it there can break 1.2 too.
+    if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls13' -and [Environment]::OSVersion.Version.Build -ge 20348) {
+        $want = $want -bor [Net.SecurityProtocolType]::Tls13
+    }
+    $why = ''
+    try { [Net.ServicePointManager]::SecurityProtocol = $want } catch { $why = ": $($_.Exception.Message)" }
+    if ([Net.ServicePointManager]::SecurityProtocol -ne $want) {
+        throw "Could not limit downloads to TLS 1.2 or newer$why. Nothing was downloaded. Try again in a new PowerShell window."
+    }
+}
+
+# The response for an address of Resolve-Source. Only follows https redirects, one at a time, the same
+# in Windows PowerShell 5.1 and PowerShell 7.
+function Open-Url([string]$Url, [string]$Method = 'GET') {
+    $u = [Uri]$Url
+    if ($u.IsFile) { $r = [Net.WebRequest]::Create($u); $r.Method = $Method; return $r.GetResponse() }   # (CINDER_TEST_WEB)
+    for ($hop = 0; $hop -lt 10; $hop++) {
+        $site = "$($u.Scheme)://$($u.Authority)"   # (people share the log: no path, query or name of a redirect)
+        if (-not (Url-Ok $u)) { throw "redirected to $site (not https)" }
+        if ($hop) { Log "redirected to $site" }
+        $r = [Net.WebRequest]::Create($u)
+        $r.Method = $Method; $r.UserAgent = 'cinder-install'; $r.AllowAutoRedirect = $false
+        $r.ConnectionGroupName = 'cinder-install'   # never a connection this session opened before Limit-Tls
+        $resp = $r.GetResponse()
+        if (@(301, 302, 303, 307, 308) -notcontains [int]$resp.StatusCode) { return $resp }
+        $to = $resp.Headers['Location']
+        $resp.Close()
+        if (-not $to) { throw "$site redirects to nowhere" }
+        try { $u = [Uri]::new($u, $to) } catch { throw "$site redirects to something that is no address" }
+    }
+    throw "too many redirects from $Url"
+}
+
 function Get-Text([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return [IO.File]::ReadAllText($src.file) }
     Log "GET $Url"
-    $wc = New-Object Net.WebClient
-    $wc.Headers['User-Agent'] = 'cinder-install'
-    try { return $wc.DownloadString($src.fetch) } finally { $wc.Dispose() }
+    $resp = Open-Url $src.fetch
+    try { return (New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() } finally { $resp.Close() }
 }
 
 function Head-Size([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return (Get-Item -LiteralPath $src.file).Length }
     try {
-        $r = [Net.WebRequest]::Create($src.fetch); $r.Method = 'HEAD'
-        if ($r -is [Net.HttpWebRequest]) { $r.UserAgent = 'cinder-install' }
-        $resp = $r.GetResponse(); $n = $resp.ContentLength; $resp.Close(); return $n
+        $resp = Open-Url $src.fetch 'HEAD'; $n = $resp.ContentLength; $resp.Close(); return $n
     } catch { return 0 }
 }
 
@@ -837,11 +972,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
         if ($src.ContainsKey('file')) { $in = [IO.File]::OpenRead($src.file); if (-not $Size) { $Size = $in.Length } }
         else {
             Log "GET $Url"
-            $req = [Net.WebRequest]::Create($src.fetch)
-            if ($req -is [Net.HttpWebRequest]) { $req.UserAgent = 'cinder-install'; $req.AllowAutoRedirect = $true }
-            $resp = $req.GetResponse()
-            # https (file only for a CINDER_TEST_WEB dry run)
-            if ($resp.ResponseUri.Scheme -ne ([Uri]$src.fetch).Scheme) { throw "redirected to $($resp.ResponseUri) (not https)" }
+            $resp = Open-Url $src.fetch
             if (-not $Size -and $resp.ContentLength -gt 0) { $Size = $resp.ContentLength }
             $in = $resp.GetResponseStream()
         }
@@ -916,6 +1047,7 @@ function Supported([string]$Build) {
 
 function Phoenix-Offers {
     $offers = @()
+    $script:WrongAnswers = @()   # the channels Discord answered for with a package of another one (never taken)
     $cdn = if ($script:Arch -eq 'x86_64') { 'x64' } else { 'arm64' }
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if ($d -and $script:Side -eq 'stable') {   # the release's tested builds are stable's
@@ -932,6 +1064,7 @@ function Phoenix-Offers {
         try { $j = (Get-Text "$($DiscordApi)?channel=$ch&platform=win&arch=$cdn") | ConvertFrom-Json } catch { Log "latest $ch`: $($_.Exception.Message)"; continue }
         $url = $j.full.url
         if (-not (Discord-UrlOk $url)) { Log "skipping $ch`: $url is not on Discord's package host"; continue }
+        if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
         $v = ($j.full.host_version -join '.')
         if ($offers | Where-Object { $_.Url -eq $url }) { continue }
         $sup = Supported $v
@@ -950,6 +1083,9 @@ function Choose-Phoenix {
     }
     if (-not $script:Phx) { Log-Or-Say "  Setup could not find Discord's new desktop app (Phoenix). Cinder can download it directly from Discord." }
     $offers = @(Phoenix-Offers)
+    if ($Channel -and $script:WrongAnswers -contains $Channel -and -not ($Channel -eq 'stable' -and $offers.Count)) {   # (stable has the release's tested build)
+        Fail "Discord's answer for its $Channel channel names a package of another channel. Nothing was changed. Try again later."
+    }
     if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "Check your connection and try again. If no download appears, Discord may not offer its new app for $($script:OsArch) yet." }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
     $labels += $(if ($script:Phx) { "Keep Phoenix $($script:PhxVersion)" } else { 'Cancel and install Discord yourself, then rerun this installer' })
@@ -959,6 +1095,14 @@ function Choose-Phoenix {
     $ok = if ($Channel) { $offers | Where-Object { $_.Channel -eq $Channel } | Select-Object -First 1 }
         elseif ($pinOk) { $pinOk }
         else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
+    # A repair never goes back to an older build of the same channel by itself: the app that is there stays.
+    $same = $script:PhxChannel -eq $Channel -or ($Channel -eq 'stable' -and $script:PhxChannel -notin 'ptb', 'canary')
+    if ($Repair -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
+        $ok = $null
+        if (-not (Supported $script:PhxVersion)) {
+            Say "  Cinder $($script:Release) does not support Discord $($script:PhxVersion) yet. It stays, because the other build is older. To go back to it, run this installer without -Yes and choose it."
+        }
+    }
     if ($Update -and -not $Channel) {
         # -Update moves Cinder's own Phoenix to the pinned build when that is newer (Do-Install
         # calls this only then); never to an untested build.
@@ -1287,6 +1431,7 @@ function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, [bool]$GateWorks
             else { ' Your regular Discord keeps working either way.' })
     }
     Say-Para $t
+    Say-Para "Client mods are against Discord's Terms of Service and can put your account at risk."
 }
 
 # TEXT as lines of at most 92 characters, indented by two spaces.
@@ -1897,7 +2042,6 @@ function Save-Screen([string]$Path) {
 
 function Main {
     if (-not [Environment]::Is64BitOperatingSystem) { Fail 'Cinder needs 64-bit Windows' }
-    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
     Init-Paths
     $script:Work = Join-Path ([IO.Path]::GetTempPath()) ('cinder-install-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $script:Work | Out-Null
@@ -1907,12 +2051,15 @@ function Main {
     Detect-System
     $script:OsArch = "windows-$($script:Arch)"
     $result = 'failed'
+    $tlsBefore = [Net.ServicePointManager]::SecurityProtocol
     try {
+        if (-not $Uninstall) { Limit-Tls }   # (an uninstall downloads nothing)
         if ($Uninstall) { Do-Uninstall }
         elseif ($CheckUpdate) { Do-CheckUpdate }
         else { Do-Install }
         $result = 'ok'
     } finally {
+        try { [Net.ServicePointManager]::SecurityProtocol = $tlsBefore } catch { }   # (with irm | iex it is the user's own session)
         if ($script:PlanTop -ge 0) { End-Plan }
         Set-Cursor $true
         Keep-Log $result

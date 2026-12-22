@@ -2,6 +2,7 @@
 // (launcher/updater.py's update.json), which notices and toasts it gives (the only UI where the
 // settings pages are off), and that its buttons only hand the launcher requests.
 // Run: node runtime/test/updater_test.mjs  (needs npm install in runtime/tools).
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

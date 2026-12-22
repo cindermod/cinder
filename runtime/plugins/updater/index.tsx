@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2025 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Cinder's Updater, after Vencord's Updater tab (src/components/settings/tabs/updater): the
  * version, "Check for Updates", the new release's changelog, "Update now" / "Restart" and the
  * automatic-update switch. Cinder updates itself from the launcher, not from inside Discord

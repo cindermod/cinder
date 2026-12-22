@@ -13,41 +13,14 @@
  * Vencord's icons do. Connections come from the user profiles Phoenix loads (opening a profile)
  * and, for authors whose profile has not been loaded yet, from a "Connections" item that loads it
  * (GET /users/:id/profile, as Discord does) and shows them in a notification.
- * The icon size and spacing settings are kept for Vencord settings compatibility; Phoenix's menu
- * has no icons to size.
+ * Vencord's settings for the size and spacing of the icons aren't here: there is no row of icons.
  */
 
 import { showNotification } from "@api/Notifications";
-import { definePluginSettings } from "@api/Settings";
 import { copyWithToast } from "@utils/clipboard";
 import { Devs } from "@utils/constants";
-import definePlugin, { OptionType } from "@utils/types";
+import definePlugin from "@utils/types";
 import { Menu, RestAPI } from "@webpack/common";
-
-const enum Spacing {
-    COMPACT,
-    COZY,
-    ROOMY
-}
-
-const settings = definePluginSettings({
-    iconSize: {
-        type: OptionType.NUMBER,
-        description: "Icon size (px)",
-        default: 32,
-        min: 1
-    },
-    iconSpacing: {
-        type: OptionType.SELECT,
-        description: "Icon margin",
-        default: Spacing.COZY,
-        options: [
-            { label: "Compact", value: Spacing.COMPACT },
-            { label: "Cozy", value: Spacing.COZY }, // US Spelling :/
-            { label: "Roomy", value: Spacing.ROOMY }
-        ]
-    }
-});
 
 interface ConnectedAccount { type: string; id: string; name: string; verified?: boolean; }
 
@@ -125,7 +98,6 @@ export default definePlugin({
     description: "Show connected accounts in user popouts and the DM sidebar",
     tags: ["Friends", "Appearance"],
     authors: [Devs.TheKodeToad],
-    settings,
 
     stop() {
         connectionsCache.clear();

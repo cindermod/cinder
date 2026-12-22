@@ -169,12 +169,12 @@ async function getApplicationAsset(appID: string, key: string): Promise<string> 
         const cacheKey = `${appID} ${key}`;
         const cached = settings.store.externalAssets?.[cacheKey];
         if (cached) return `mp:${cached}`;
-        if (failedLinks.has(cacheKey)) throw new Error(`image link not resolved earlier: ${key}`);
-        if (!isWholeLink(key)) throw new Error(`not a whole image link: ${key}`);
+        if (failedLinks.has(cacheKey)) throw new Error("image link not resolved earlier");
+        if (!isWholeLink(key)) throw new Error("not a whole image link");
         try {
             const { body } = await RestAPI.post({ url: `/applications/${appID}/external-assets`, body: { urls: [key] } });
             const path = (Array.isArray(body) ? body : []).find(a => a?.url === key)?.external_asset_path;
-            if (!path) throw new Error(`no external asset for ${key}`);
+            if (!path) throw new Error("no external asset for an image link");
             settings.store.externalAssets = { ...plain(settings.store.externalAssets), [cacheKey]: path };
             return `mp:${path}`;
         } catch (e) {
@@ -408,7 +408,7 @@ export async function setRpc(disable = !settings.store.enablePresence) {
         try {
             activity = await createActivity(profile);
         } catch (error) {
-            logger.error(`Failed to publish profile "${profile.label}"`, error);
+            logger.error("Failed to publish a profile", error);
         }
     }
 
@@ -427,6 +427,7 @@ export default definePlugin({
     description: "Add a fully customisable Rich Presence (Game status) to your Discord profile",
     tags: ["Activity", "Customisation"],
     authors: [Devs.captain, Devs.AutumnVN, Devs.nin0dev, Devs.c0nnorgg],
+    requires: ["gateway.send"],
     dependencies: ["UserSettingsAPI"],
     requiresRestart: false,
     settings,
