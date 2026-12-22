@@ -130,7 +130,7 @@ def live_ok(m):
     passing checks.live; any other status makes no such claim."""
     if m.get("status") not in ("verified", "supported"):
         return True, "no live claim"
-    live = (m.get("checks") or {}).get("live")
+    live = m["checks"].get("live") if isinstance(m.get("checks"), dict) else None
     if not isinstance(live, dict) or live.get("result") != "pass" or not live.get("attestation_sha256"):
         return False, f"status {m.get('status')!r} without a passing checks.live"
     return True, f"live launch passed ({live.get('when')}, {live.get('by')})"
@@ -140,7 +140,7 @@ def ai_ok(m):
     """(ok, why) for a map that went through allmaps.py --ai: only one an AI approved, exactly as it is
     now (its content_sha256), may be signed, published or listed. A map without checks.ai was made
     without that mode."""
-    ai = (m.get("checks") or {}).get("ai")
+    ai = m["checks"].get("ai") if isinstance(m.get("checks"), dict) else None
     if ai is None:
         return True, "made without --ai"
     if not isinstance(ai, dict) or ai.get("answer") != "approved":

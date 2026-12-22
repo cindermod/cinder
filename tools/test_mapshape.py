@@ -272,6 +272,11 @@ def test_more_ways_to_bring_code():
     assert _changed(lambda m, e: None) is None
 
 
+def test_what_a_terminal_gets():
+    assert s.shown("a\x1b[2Jb\r\n\x07\x9b\u202ec d\u00e9") == "a?[2Jb?????c d\u00e9"
+    assert s.shown("a\n\tb\x1b", keep="\n\t") == "a\n\tb?" and s.shown(None) == "None"
+
+
 def test_systems_without_rules_wait_for_a_person():
     m = a_map(WIN)
     m["discord"]["arch"] = "arm64"

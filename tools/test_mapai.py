@@ -389,7 +389,7 @@ def test_a_symbol_that_was_wrong_on_the_build_before(tmp_path, monkeypatch, agre
 def test_an_answer_takes_back_what_the_person_was_asked(tmp_path, monkeypatch):
     """Nobody reads the patch. The AI finds out by itself and approves without waiting for a yes."""
     w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN}, "away", "ask")
-    w.start()
+    w.start("--channels", "stable")
     ai = Ai(w)
     r = ai.next()
     ai.ok("try_finder", names=["loading_tip_text"], edits=edit("loading_tip_text"))
@@ -435,6 +435,15 @@ def test_waiting_in_one_call(tmp_path, monkeypatch):
         time.sleep(0.3)
         reviewer.tell("refused", why="x")
         assert ai.next("refused")["why"] == "x"
+        # also when the client asks again before the old call has noticed, and whichever of the two gets it
+        for n in range(20):
+            c, r = stream(ai, 2)
+            r.readline()
+            r.close()
+            c.close()
+            time.sleep(n * 0.01)
+            reviewer.tell("again", n=n)
+            assert ai.next("again")["n"] == n
         # it breaks when nothing came: the last thing isn't told twice
         c, r = stream(ai, 1)
         r.readline()
@@ -448,7 +457,7 @@ def test_waiting_in_one_call(tmp_path, monkeypatch):
 
 def test_it_reads_cinders_code_and_nothing_else(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
-    w.start()
+    w.start("--channels", "stable")
     ai = Ai(w)
     r = ai.next()
     used = ai.ok("symbol", name="theme_builtin")["used_in"]
@@ -549,7 +558,7 @@ def test_nonsense(tmp_path, monkeypatch):
     ai.next("finished")
     assert w.end() == 0
     reason = w.read("maps", "stable-win-x64-2.0.9.json")["checks"]["ai"]["reason"]
-    assert reason.isascii() and "\x1b" not in reason and len(reason) <= 500
+    assert reason.startswith("[31mred quoted xxx") and reason.isprintable() and len(reason) == mapai.MAX_REASON
 
 
 def test_only_this_machine_with_the_password(tmp_path, monkeypatch):
@@ -626,6 +635,13 @@ def test_an_approved_map_is_signed_by_hand_only():
     assert shapes.s.why_not(name, m, ai=True) is None and "checks" in shapes.s.why_not(name, m)
     m["checks"]["ai"]["more"] = ["x"]
     assert shapes.s.why_not(name, m, ai=True)
+
+
+def test_what_the_person_sees_cannot_move_the_cursor(capsys, monkeypatch):
+    am._say("one\n\ttwo \x1b[2J\rthree \u202e")
+    monkeypatch.setattr(am, "a_person_is_here", lambda: False)
+    assert am._ask("Run \x1b[1A it?") is False
+    assert capsys.readouterr().out.splitlines() == ["one", "\ttwo ?[2J?three ?", "Run ?[1A it? Nobody is here to answer: add --yes."]
 
 
 # --- what a patch may be
@@ -717,6 +733,7 @@ def elf(code, base=0x1000, machine=62):
 
 def test_looking_into_an_x64_file(tmp_path):
     pytest.importorskip("capstone")
+    pytest.importorskip("numpy")
     code = bytearray(b"\xcc" * 0x100)
     code[0:7] = b"\x48\x8d\x05" + struct.pack("<i", 0x80 - 7)              # lea rax, [rip + the text at 0x1080]
     code[7:12] = b"\xe8" + struct.pack("<i", 0x40 - 12)                   # call 0x1040

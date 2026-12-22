@@ -52,10 +52,11 @@ import mappipeline as mp  # noqa: E402
 import mapplatforms  # noqa: E402
 import mapsetup  # noqa: E402
 import mappublish  # noqa: E402
+import mapshape  # noqa: E402
 import mapverify  # noqa: E402
 import discord_manifests as dm  # noqa: E402
 import mapapply  # noqa: E402
-from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, new_run, put, runs, size_of, write_own  # noqa: E402
+from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, a_person_is_here, new_run, put, runs, size_of, write_own  # noqa: E402
 from ownfolder import age, clean, hide, read_json as _read_json  # noqa: E402
 
 CINDER_MIN = "0.39.0"            # the oldest Cinder these maps work with; raise it when one needs a newer
@@ -824,7 +825,12 @@ def _host():
 
 # --- the run
 
-def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo.run, get_hosted=hosted, reviewer=None,
+def _say(text):
+    """Print it, but nothing that could move the cursor: some of it comes from an AI."""
+    print(mapshape.shown(text, keep="\n\t"), flush=True)
+
+
+def run(args, log=_say, poll=dm.poll, download=dm.download, run_worker=hostinfo.run, get_hosted=hosted, reviewer=None,
         ask=None):
     """One run (args: parser()). Returns (exit code, report). reviewer: a mapai.Reviewer; then every map
     needs its approval. ask(text): a person's yes or no, before a finder patch runs."""
@@ -936,7 +942,8 @@ def _read_terminal():
 def _ask(text, stop=None):
     """A yes from the person at the terminal; no when there is none. stop: checked while waiting; None when it
     says that nobody needs the answer any more."""
-    if not sys.stdin or not sys.stdin.isatty():
+    text = mapshape.shown(text, keep="\n\t")
+    if not a_person_is_here():
         print(f"{text} Nobody is here to answer: add --yes.")
         return False
     if stop:
@@ -1034,9 +1041,9 @@ def doctor(args, log=print, poll=dm.poll):
     return 0 if good else 1
 
 
-def _with_ai(root, args, log=print, **kw):
+def _with_ai(root, args, log=_say, **kw):
     """run() with an AI: the server is up, the AI is told how to connect, and it has said it is ready."""
-    args.ai_patches = args.ai_patches or ("ask" if sys.stdin and sys.stdin.isatty() else "run")
+    args.ai_patches = args.ai_patches or ("ask" if a_person_is_here() else "run")
     reviewer = mapai.Reviewer(args.ai_wait * 60, log)
     server, connect = mapai.Server(reviewer), Unpacked()
     try:
