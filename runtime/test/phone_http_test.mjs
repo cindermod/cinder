@@ -81,6 +81,41 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
         check("without the plugin it is sent as it is", [(await plain).status, server.sent.at(-1).body.files[0].filename], [200, "my name.png"]);
     }
 }
+{   // ---- the same before the runtime has said anything, and when it never does: the saved settings decide ----
+    const upload = { url: "/channels/1/attachments", body: { files: [{ filename: "my name.png", id: "0" }] } }, science = { url: "/science", body: { events: [{ type: "a" }] } };
+    const plugins = ["anonymiseFileNames", "silentTyping", "noTrack"], silent = { from: () => undefined, post() { }, receive() { } };
+    const server = api(), p = await start(server, { plugins, bridge: silent }), status = r => r.then(x => x.status, e => e.status);
+    const all = () => [upload, science, { url: "/metrics/v2", body: { metrics: [1] } }, { url: "/channels/1/typing" }, { url: "/channels/1/greet", body: {} }].map(o => status(http(p).post(o)));
+    const first = all();
+    await round(p); p.discord.fire(1000); await round(p);
+    check("only what a plugin protects waits, for as long as the runtime may need to start", [server.sent.map(s => s.url), await isOpen(first[0])], [["/channels/1/greet"], true]);
+    p.discord.fire(5000); await round(p);
+    check("no answer: not sent", [await Promise.all(first), server.sent.length], [[403, 204, 204, 204, 200], 1]);
+    for (const name of ["AnonymiseFileNames", "SilentTyping", "NoTrack"]) p.setPlugin(name, false);
+    check("the plugins are off: sent at once, as Discord wrote it", [await Promise.all(all()), server.sent.at(-5).body.files[0].filename], [[200, 200, 200, 200, 200], "my name.png"]);
+
+    // The runtime is slow to start, but comes.
+    const server2 = api(), later = [], q = await start(server2, { plugins, bridge: { post: (...a) => later.push(a) } });
+    const sending = status(http(q).post(upload));
+    await round(q);
+    check("it waits", server2.sent.length, 0);
+    for (const a of later.splice(0)) q.host.from(...a);
+    await round(q);
+    ok("and is sent with another name", await sending === 200 && server2.sent[0].body.files[0].filename !== "my name.png");
+
+    // It fails after it has said what to ask about.
+    for (const how of [r => { r.host.from = () => undefined; }, r => { r.C.http = () => { throw Error("broken"); }; }]) {
+        const server3 = api(), r = await start(server3, { plugins });
+        how(r);
+        const typing = () => status(http(r).post({ url: "/channels/1/typing" })), one = typing();
+        await round(r); r.discord.fire(1000); await round(r);
+        check("nobody sees typing", [await one, server3.sent.length], [204, 0]);
+        r.setPlugin("SilentTyping", false);
+        const two = typing();
+        await round(r); r.discord.fire(1000); await round(r);
+        check("until the plugin is off", [await two, server3.sent.length], [200, 1]);
+    }
+}
 {   // ---- http.request: RelationshipNotifier only watches ----
     const server = api();
     const p = await start(server, { plugins: ["relationshipNotifier"], system: { toast: ANY, navigate: ANY } });
@@ -377,7 +412,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     check("each is told what to ask about, what is only watched, and where a plugin protects something", [wanted["http.block"], wanted["http.url"], wanted["http.response"][0], wanted["http.response"][1].includes("GET /channels/:id/messages")], [[["POST /channels/:id/typing"], [], ["POST /channels/:id/typing"]], [[]], [], true]);
     ok("messages belong to message.send", !wanted["http.request"].flat().some(r => r.endsWith("/messages") && r.startsWith("POST")));
     check("block: the answer Discord gets", p.client.from("http.block", "block", "POST /channels/:id/typing", "/channels/1/typing"), { status: 204, body: {} });
-    check("not blocked", p.client.from("http.block", "block", "POST /science", "/science"), null);
+    check("not blocked", p.client.from("http.block", "block", "POST /science", "/science"), {});
     check("the others leave it", [p.client.from("http.url", "url", "GET /gifs/search", "/gifs/search?q=1"), p.client.from("http.request", "request", "GET /gifs/search", "/gifs/search", "", ""), p.client.from("http.response", "response", "GET /gifs/search", "/gifs/search", 200, "{}", "")], [null, {}, {}]);
     p.C.http = () => "CANCEL";
     check("a request can be cancelled, an answer can't", [p.client.from("http.request", "request", "GET /gifs/search", "/gifs/search", "", ""), p.client.from("http.response", "response", "GET /gifs/search", "/gifs/search", 200, "{}", "")], [{ cancel: { status: 403, body: { code: 0, message: "Stopped by a plugin" } } }, {}]);
