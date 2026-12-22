@@ -19,7 +19,7 @@ const UPDATE = 2, NOOP = 0, INSERT = 1, REMOVE = 3, MESSAGE = 1, SEPARATOR = 0;
 // A MessageRecord: a new object for every change of a message.
 export const message = (id, more = {}) => ({
     id, channel_id: "1", type: 0, content: "hi", state: "SENT", nonce: null, timestamp: new Date(1000), editedTimestamp: null, flags: 0,
-    mentions: [], mentionRoles: [], attachments: [], embeds: [], reactions: [], stickerItems: [], interaction: null, webhookId: null,
+    mentions: [], mentionRoles: [], attachments: [], embeds: [], reactions: [], stickerItems: [], interaction: null, webhookId: null, answers: null, gone: false,
     author: { id: "5", username: "ann", globalName: "Ann", discriminator: "0", avatar: null, bot: false, email: "not for plugins", token: "not for plugins", getAvatarSource() { } },
     hasFlag(f) { return (this.flags & f) === f; }, ...more,
 });
@@ -60,6 +60,7 @@ export function makeChat({ without = [], files = {}, guildId = "2" } = {}) {
                         id: m.id, channelId: m.channel_id, guildId: guildId ?? undefined, type: m.type, state: m.state,
                         username: head ? m.author.globalName : undefined, timestamp: head ? "Today at 1:00" : undefined, timestampAccessibilityLabel: head ? "Today, 1 o'clock" : undefined,
                         content: markup.get(m).length ? markup.get(m) : undefined, textColor: `${theme} textColor`,
+                        referencedMessage: m.answers ? { state: 0, message: Object.freeze({ id: m.answers.id, channelId: m.channel_id, authorId: m.answers.author.id, username: m.answers.author.globalName, content: "short" }) } : m.gone ? { state: 1, content: "deleted" } : undefined,
                         embeds: m.embeds.length ? m.embeds.map(e => ({ id: e.id ?? "", type: e.type, spoiler: "", fields: [], url: e.url })) : undefined,
                     },
                 };

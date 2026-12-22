@@ -121,6 +121,10 @@ void install(jsi::Runtime &rt, id instance) {
         [CinderHost.shared note:0 feature:string(rt, args, n, 0) phoenix:NO];
         return jsi::Value::undefined();
     });
+    // Read when a message or a request got no answer, so without the runtime.
+    method(rt, bridge, "isOn", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        return jsi::Value((bool)[CinderHost.shared isOn:string(rt, args, n, 0)]);
+    });
     method(rt, bridge, "report", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         NSString *word = string(rt, args, n, 0);
         if ([word isEqualToString:@"running"]) g_status(word); else g_count(word);

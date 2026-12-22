@@ -25,29 +25,43 @@
   "android": "same"
  },
  "alwaysExpandRoles": {
-  "verdict": "hook",
-  "hook": "profileRoles",
-  "android": "same",
+  "verdict": "no",
+  "why": "A profile on a phone always shows all roles.",
+  "android": "can't",
   "cpp": {
    "does": "Turns the “expanded” flag of the profile’s role list around.",
-   "shared": "No. It is a flag inside Discord’s view."
+   "shared": "Not needed on phones."
   }
  },
  "alwaysTrust": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "linkTrust",
   "android": "same",
   "cpp": {
    "does": "Answers yes to “is this domain trusted” and skips the download warning.",
-   "shared": "Yes. A call links.trusted(url) makes it one file."
-  }
+   "shared": "Yes, as a value: it can read the choice `links.trusted`. The file warning stays its own option."
+  },
+  "phone": "Only the “leaving Discord” question. Discord’s warning about dangerous files stays, so the second option does nothing on phones.",
+  "note": "On phones, only the “You are leaving Discord” question goes away. Discord still warns about files that can be dangerous."
  },
  "anonymiseFileNames": {
   "verdict": "as-is",
   "needs": [
    "http.request"
   ],
-  "android": "same"
+  "android": "same",
+  "protects": {
+   "name": "AnonymiseFileNames",
+   "message.send": [
+    "POST /channels/:id/messages"
+   ],
+   "http.request": [
+    "POST /channels/:id/attachments"
+   ]
+  }
  },
  "autoDndWhilePlaying": {
   "verdict": "no",
@@ -70,11 +84,14 @@
  },
  "betterGifPicker": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "gifPicker",
   "android": "same",
   "cpp": {
    "does": "Sets the picker’s start page to Favorites.",
-   "shared": "No. State inside Discord’s view."
+   "shared": "Yes, as a value: the choice `gifs.startPage`."
   }
  },
  "betterRoleContext": {
@@ -144,24 +161,27 @@
  "callTimer": {
   "verdict": "hook",
   "needs": [
-   "voice.elapsed",
-   "gateway.events"
+   "choices"
   ],
   "hook": "callTimer",
   "android": "same",
   "cpp": {
    "does": "Adds the time to the voice panel’s status text.",
-   "shared": "Yes. The time already comes from JavaScript; a call text.voiceStatus makes it one file."
-  }
+   "shared": "Yes, as a value: the choice `calls.timer`."
+  },
+  "phone": "Behind the title of the voice panel and of the small bar. The time comes from Discord’s connection, so it starts anew after a move to another channel."
  },
  "characterCounter": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "charCounter",
-  "phone": "Phones have a counter near the limit. This shows it always.",
+  "phone": "“123/2000” while there is text. Close to the limit, Discord’s own counter shows what is left.",
   "android": "same",
   "cpp": {
    "does": "Makes the counter visible and writes “123/2000”.",
-   "shared": "No. It runs per keystroke inside Discord’s view."
+   "shared": "Yes, as a value: the choice `composer.counter`."
   }
  },
  "clearURLs": {
@@ -255,20 +275,26 @@
  "disableCallIdle": {
   "verdict": "hook",
   "hook": "callIdle",
-  "phone": "First check that phones end idle calls at all. The hook may only change that check, not the experiment it reads.",
+  "phone": "Same as on desktop. Only the timer is stopped; the experiment that Discord reads isn’t touched.",
   "android": "same",
   "cpp": {
    "does": "Makes the check for an idle call never say yes.",
-   "shared": "No. One comparison inside Discord."
-  }
+   "shared": "Yes, as a value: the choice `calls.idle`."
+  },
+  "needs": [
+   "choices"
+  ]
  },
  "dontRoundMyTimestamps": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "relativeTime",
   "android": "same",
   "cpp": {
    "does": "Replaces the rounding of relative times with rounding down.",
-   "shared": "Yes. A call text.relativeTime(seconds) makes it one file."
+   "shared": "Yes, as a value: the choice `time.rounding`."
   }
  },
  "experiments": {
@@ -319,14 +345,13 @@
  "favoriteEmojiFirst": {
   "verdict": "hook",
   "needs": [
-   "native.lists",
-   "gateway.events"
+   "choices"
   ],
   "hook": "emojiAutocomplete",
   "android": "same",
   "cpp": {
    "does": "Sorts the rows of the emoji list while typing.",
-   "shared": "Yes, together with NoServerEmojis: a call composer.emojiRows(rows)."
+   "shared": "Yes, as a value: the choice `emojis.first`."
   }
  },
  "forceOwnerCrown": {
@@ -363,14 +388,15 @@
  "gifPaste": {
   "verdict": "hook",
   "needs": [
-   "composer.text"
+   "choices"
   ],
   "hook": "gifPicker",
   "android": "same",
   "cpp": {
    "does": "Passes “insert” instead of “send” when a GIF is picked.",
-   "shared": "No. One flag inside Discord’s picker."
-  }
+   "shared": "Yes, as a value: the choice `gifs.tap`."
+  },
+  "phone": "Same as on desktop. Only in chats."
  },
  "gifProviderSwitcher": {
   "verdict": "as-is",
@@ -426,11 +452,14 @@
  },
  "imageLink": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "imageLink",
   "android": "same",
   "cpp": {
    "does": "Answers no to “hide the text that is only this picture’s link”.",
-   "shared": "No. A question inside Discord’s row builder."
+   "shared": "Yes, as a value: the choice `messages.imageLink`."
   }
  },
  "implicitRelationships": {
@@ -572,7 +601,7 @@
  "noMaskedUrlPaste": {
   "verdict": "hook",
   "hook": "pasteLink",
-  "phone": "First check that phones do this at all.",
+  "phone": "Nothing in the phone client seems to make a masked link when pasting. To look at on a phone; if so, there is nothing to switch off.",
   "android": "same",
   "cpp": {
    "does": "Answers “not a link” when pasting over a selection.",
@@ -585,8 +614,12 @@
   "android": "same",
   "cpp": {
    "does": "Answers 0 for the number of friend requests and takes message requests out of the total.",
-   "shared": "No. Two numbers inside Discord."
-  }
+   "shared": "Yes, as a value: the choice `requests.friendCount`."
+  },
+  "needs": [
+   "choices"
+  ],
+  "phone": "Message requests: the number on their button. Friend requests: the line “3 incoming, 1 outgoing”; phones have no badge for them."
  },
  "noProfileThemes": {
   "verdict": "as-is",
@@ -608,34 +641,40 @@
  "noServerEmojis": {
   "verdict": "hook",
   "needs": [
-   "gateway.events"
+   "choices"
   ],
   "hook": "emojiAutocomplete",
   "android": "same",
   "cpp": {
    "does": "Filters the rows of the emoji list while typing.",
-   "shared": "Yes, with FavoriteEmojiFirst."
+   "shared": "Yes, as a value: the choice `emojis.shown`. The core would need to know which server an emoji is from, as the C++ is told now."
   }
  },
  "noSystemBadge": {
   "verdict": "hook",
   "hook": "appBadge",
-  "phone": "The number on the app icon. Discord’s servers also set it with a push, which Cinder can’t see.",
+  "phone": "The number on the app icon. One that comes with a push is set by the system, which Cinder can’t stop.",
   "android": "different",
   "cpp": {
    "does": "Stops the taskbar and tray badge.",
-   "shared": "No. Each system has its own badge."
-  }
+   "shared": "Yes, as a value: the choice `app.badge`."
+  },
+  "needs": [
+   "choices"
+  ]
  },
  "notificationVolume": {
   "verdict": "hook",
   "hook": "soundVolume",
-  "phone": "Only sounds inside the app. The system plays those of notifications.",
+  "phone": "Only sounds inside the app while it is open. The system plays those of notifications.",
   "android": "same",
   "cpp": {
    "does": "Multiplies the volume of each sound Discord plays.",
-   "shared": "No. Each system plays sounds in its own way."
-  }
+   "shared": "Yes, as a value: the choice `sounds.volume`."
+  },
+  "needs": [
+   "choices"
+  ]
  },
  "noTrack": {
   "verdict": "as-is",
@@ -644,15 +683,28 @@
    "http.request"
   ],
   "phone": "Discord’s native crash reporter starts before Cinder and is not covered.",
-  "android": "same"
+  "android": "same",
+  "protects": {
+   "name": "NoTrack",
+   "http.block": [
+    "POST /science"
+   ],
+   "http.request": [
+    "POST /science",
+    "POST /metrics/v2"
+   ]
+  }
  },
  "noTypingAnimation": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "typingDots",
   "android": "same",
   "cpp": {
    "does": "Makes the dots’ animation answer “not running”.",
-   "shared": "No. Inside Discord’s drawing."
+   "shared": "Yes, as a value: the choice `typing.dots`."
   }
  },
  "onePingPerDM": {
@@ -675,11 +727,14 @@
  },
  "overrideForumDefaults": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "forumDefaults",
   "android": "same",
   "cpp": {
    "does": "Answers Discord’s two questions for a forum’s defaults with the settings.",
-   "shared": "Yes. A call forum.defaults(channel) makes it one file."
+   "shared": "Yes, as a value: the choices `forums.layout` and `forums.order`."
   }
  },
  "pauseInvitesForever": {
@@ -741,7 +796,6 @@
    "menu.user",
    "menu.channel",
    "modal",
-   "gateway.inject",
    "gateway.events"
   ],
   "also": [
@@ -752,7 +806,8 @@
   "cpp": {
    "does": "Changes the sort key of pinned chats and makes the list sort again.",
    "shared": "Partly. A call dms.order(ids) leaves a few lines per client."
-  }
+  },
+  "phone": "A category’s title is a row of its own. A tap folds the category, a long press opens its menu. Discord’s favorites stay above."
  },
  "platformIndicators": {
   "verdict": "as-is",
@@ -831,12 +886,14 @@
   "android": "same"
  },
  "replyTimestamp": {
-  "verdict": "hook",
-  "hook": "replyPreview",
+  "verdict": "as-is",
+  "needs": [
+   "text.replyName"
+  ],
   "android": "same",
   "cpp": {
    "does": "Adds the time to the name in a reply’s preview.",
-   "shared": "Yes. A call text.replyName(message, name) makes it one file."
+   "shared": "Yes. The text is made in JavaScript now (messageReplyName); the C++ can ask for it with the reply it draws."
   }
  },
  "reverseImageSearch": {
@@ -917,19 +974,13 @@
   "android": "same"
  },
  "shikiCodeblocks": {
-  "verdict": "hook",
-  "needs": [
-   "fetch"
-  ],
-  "also": [
-   "theme"
-  ],
-  "hook": "codeColors",
+  "verdict": "no",
   "android": "same",
   "cpp": {
    "does": "Recolours the text of code blocks while it is drawn.",
    "shared": "No. Only the theme download is JavaScript already."
-  }
+  },
+  "why": "On phones the native side picks the colours, and only for accounts in Discord’s experiment for coloured code. Experiments are off limits."
  },
  "showAllMessageButtons": {
   "verdict": "no",
@@ -956,24 +1007,9 @@
   "android": "same"
  },
  "showHiddenChannels": {
-  "verdict": "as-is",
-  "needs": [
-   "gateway.rewrite",
-   "text.channelRow",
-   "gateway.events"
-  ],
-  "also": [
-   "gateway.send",
-   "http.response",
-   "http.block",
-   "composer.refuse",
-   "modal",
-   "menu.channel",
-   "redraw",
-   "image.inline",
-   "gateway.inject"
-  ],
-  "android": "same"
+  "verdict": "no",
+  "why": "It changes the permissions that Discord gets from its servers. On phones nothing of Cinder's touches those.",
+  "android": "can't"
  },
  "showHiddenThings": {
   "verdict": "as-is",
@@ -1018,7 +1054,13 @@
    "commands",
    "gateway.inject"
   ],
-  "android": "same"
+  "android": "same",
+  "protects": {
+   "name": "SilentTyping",
+   "http.block": [
+    "POST /channels/:id/typing"
+   ]
+  }
  },
  "spotifyControls": {
   "verdict": "as-is",
@@ -1237,12 +1279,16 @@
  "volumeBooster": {
   "verdict": "hook",
   "hook": "volume",
-  "phone": "The audio engine may cut anything above its own limit. Check that first.",
+  "phone": "The account never gets more than 200%. Check on a phone whether the sound engine plays more than that.",
   "android": "same",
   "cpp": {
    "does": "Raises the end of the volume slider.",
-   "shared": "No. Inside Discord’s slider."
-  }
+   "shared": "Yes, as a value: the choice `calls.maxVolume`."
+  },
+  "needs": [
+   "choices"
+  ],
+  "note": "Louder than 200% is only for this phone. Your account keeps 200%."
  },
  "whoReacted": {
   "verdict": "as-is",

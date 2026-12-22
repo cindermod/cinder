@@ -89,7 +89,7 @@ const next = async p => { p.tick(300); await p.settle(); };
     const { d, p, h, openModal, hasModalOpen } = await start([], { without: ["design/components/Sheet/native/ActionSheet.native.tsx"] });
     const closed = [];
     const key = openModal(() => h("div", {}, "x"), { onCloseCallback: () => closed.push(1) });
-    await p.settle(); p.discord.fire(500); await p.settle();
+    await p.settle(); for (let i = 0; i < 70; i++) p.discord.fire(500); await p.settle();
     check("it doesn't stay open for the plugin", [d.sheets.length, closed, hasModalOpen(key)], [0, [1], false]);
     const broken = await start([], { files: { "design/components/TextInput/native/TextInput.native.tsx": () => ({ TextInput() { throw Error("input"); } }) } });
     broken.openModal(() => broken.h("div", {}, "text", broken.h("input", {})));

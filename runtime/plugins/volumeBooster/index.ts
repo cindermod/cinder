@@ -145,7 +145,7 @@ function restore<T>(proto: unknown, account: string | undefined, drop: Drop, wha
 
 const settings = definePluginSettings({
     multiplier: {
-        description: "Volume Multiplier",
+        description: "Volume Multiplier. Loud sound can damage your hearing, most of all in headphones: turn others up slowly.",
         type: OptionType.SLIDER,
         markers: makeRange(1, 5, 0.5),
         default: 2,
@@ -159,6 +159,9 @@ export default definePlugin({
     description: "Allows you to set the user and stream volume above the default maximum",
     tags: ["Voice", "Utility"],
     settings,
+
+    // For hosts that read choices (phones), which keep what is saved to the account at 200% themselves.
+    choices: { "calls.maxVolume": () => settings.store.multiplier },
 
     httpRequest: {
         "PATCH /users/@me/settings-proto/:id": cap,

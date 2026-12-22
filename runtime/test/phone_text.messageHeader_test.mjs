@@ -23,7 +23,7 @@ const times = chat => chat.list.filter(r => r.message).map(r => r.message.timest
 
 {   // ---- MessageLatency, ShowMeYourName: from the first look to a change ----
     const { p, chat } = await start({ plugins: ["messageLatency", "showMeYourName"] });
-    check("Discord hasn't loaded a chat yet", [p.state("text.messageHeader"), p.state("text.authorName"), p.status("MessageLatency")], ["starting", "starting", { state: "yes", missing: [], without: ["image.inline"].filter(f => p.state(f) !== "starting"), started: true }]);
+    check("Discord hasn't loaded a chat yet", [p.state("text.messageHeader"), p.state("text.authorName"), p.status("MessageLatency")], ["starting", "starting", { state: "yes", missing: [], without: ["image.inline"].filter(f => p.state(f) !== "starting"), started: true, notes: [] }]);
     const id = ms => String(BigInt(ms) << 22n);
     const late = message(id(9000), { nonce: id(4000) }), intime = message(id(9500), { nonce: id(9400), author: { ...late.author, id: "6", username: "bob", globalName: "Bob" } });
     chat.open(p, "1", [late, intime]);
@@ -58,6 +58,24 @@ const times = chat => chat.list.filter(r => r.message).map(r => r.message.timest
     p.setPlugin("ShowMeYourName", false);
     await p.next();
     check("and off", [chat.row(other.id).username, chat.row(late.id).timestamp], ["Cee", `${TIME}  ·  delay of 5 seconds`]);
+    check("nothing failed", [p.failed, p.reports.filter(r => r !== "running")], [[], []]);
+}
+{   // ---- ReplyTimestamp: the name above a reply ----
+    const { p, chat } = await start({ plugins: ["replyTimestamp"] });
+    const at = (...d) => new Date(2026, 0, ...d), id = d => String(BigInt(d.getTime() - 1420070400000) << 22n);
+    const { message: m } = await import("./phone_chat.mjs"), bob = { ...m("0").author, id: "6", username: "bob", globalName: "Bob" };
+    const old = m(id(at(14, 18, 39)), { author: bob }), time = d => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const list = [m(id(at(14, 20, 0)), { answers: old }), m(id(at(15, 0, 5)), { answers: old }), m(id(at(18, 9, 0)), { answers: old }), m(id(at(30, 9, 0)), { answers: old }), m(id(at(31, 9, 0)), { gone: true })];
+    chat.open(p, "1", list);
+    await p.next();
+    const names = list.map(x => chat.row(x.id).referencedMessage?.message?.username), t = time(at(14, 18, 39));
+    check("the time, as it is seen from the reply", names, [`Bob [${t}]`, `Bob [Yesterday at ${t}]`, `Bob [Last Wednesday at ${t}]`, `Bob [${at(14).toLocaleDateString()}]`, undefined]);
+    check("the rest of the line is Discord's, and so is a deleted one", [chat.row(list[0].id).referencedMessage.message.content, chat.row(list[4].id).referencedMessage], ["short", { state: 1, content: "deleted" }]);
+    chat.set([...list]);
+    check("the same questions aren't asked again", p.asks.filter(a => a[1] === "rows").length, 1);
+    p.setPlugin("ReplyTimestamp", false);
+    await p.next();
+    check("switched off", chat.row(list[0].id).referencedMessage.message.username, "Bob");
     check("nothing failed", [p.failed, p.reports.filter(r => r !== "running")], [[], []]);
 }
 {   // ---- PlatformIndicators and ShowHiddenThings: icons become words ----

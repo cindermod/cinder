@@ -16,9 +16,8 @@ export const words = ({ parts, tip }) => {
 
 // token: Discord's name for the colour of the text around it, which an icon without a colour of its own takes.
 function Small({ cinder, part: { icon, image }, token }) {
-    const { h, RN, part } = ui(cinder);
-    const plain = part("useToken")(token);
-    if (icon) return h(Picture, { cinder, icon, size: Math.min(icon.size || LARGEST, LARGEST), plain });
+    const { h, RN } = ui(cinder);
+    if (icon) return h(Picture, { cinder, icon, size: Math.min(icon.size || LARGEST, LARGEST), plain: token });
     const scale = Math.min(1, LARGEST / Math.max(image.width, image.height, 1));
     const width = image.width * scale || LARGEST, height = image.height * scale || LARGEST;
     return h(RN.Image, { source: { uri: image.url }, resizeMode: "contain", style: { width, height, borderRadius: image.radius * scale } });

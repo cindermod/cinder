@@ -76,6 +76,8 @@ static CinderLoader *loader;
     for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationWillTerminateNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { [watch leaving]; }];
 
+    // Off until reading events has proven stable: they change what Discord itself gets to see.
+    [without addObjectsFromArray:@[@"gateway.inject", @"gateway.rewrite"]];
     BOOL hooked = CinderHookReactNative(without, ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
         if ([part isEqualToString:@"started"]) [CinderHost.shared prepare];
         if ([part isEqualToString:@"running"]) {

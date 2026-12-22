@@ -95,7 +95,8 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     const script = discord && new vm.Script(await reactNative(), { filename: "cinder-react-native.js" });
     function startDiscord(files) {
         const timers = [];
-        const ctx = vm.createContext({ setTimeout: (f, ms) => timers.push({ f, ms }), clearTimeout: n => { if (timers[n - 1]) timers[n - 1].f = () => { }; } });
+        const clear = n => { if (timers[n - 1]) timers[n - 1].f = () => { }; };
+        const ctx = vm.createContext({ setTimeout: (f, ms) => timers.push({ f, ms }), clearTimeout: clear, setInterval: (f, ms) => timers.push({ f, ms, again: true }), clearInterval: clear });
         let session;
         ctx.__cinderHost = {
             without,
@@ -107,6 +108,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             receive: fn => receivers.set(session, fn),
             report: word => reports.push(word),
             note: id => notes.push(id),
+            isOn: name => name === "Cinder" ? saved.get("Cinder.changeMessages") !== "false" : on.has(name),
             failed: text => failed.push(text),
             ...bridge,
         };
@@ -133,7 +135,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             for (const [path, , , lazy] of files) if (!lazy) __r(path);
         `, ctx);
         // fire(ms): the timers up to this long have run out.
-        return { r: ctx.__r, session, ctx, fire: ms => { for (const t of timers) if (t.ms <= ms) { const f = t.f; t.f = () => { }; f(); } } };
+        return { r: ctx.__r, session, ctx, fire: ms => { for (const t of [...timers]) if (t.ms <= ms) { const f = t.f; if (!t.again) t.f = () => { }; f(); } } };
     }
     if (client) out.client = out.startClient(client);
     if (discord) out.discord = startDiscord(discord);
