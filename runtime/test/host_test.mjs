@@ -88,7 +88,7 @@ const { h1, h2, h3, h4, h5 } = await bundle({ ts: `
     import definePlugin from "@utils/types";
     import { showToast } from "@webpack/common";
     export const h1 = definePlugin({ name: "KeysOnly", description: "d", authors: [], onKeyDown() { } });
-    export const h2 = definePlugin({ name: "Typing", description: "d", authors: [], start() { }, typingDecorate: () => "" });
+    export const h2 = definePlugin({ name: "Typing", description: "d", authors: [], start() { this.ready = true; }, typingDecorate: () => "" });
     export const h3 = definePlugin({ name: "Windowed", description: "d", authors: [],
         start() { this.opened = (globalThis.__native.modalOpen("{}")); this.again = globalThis.__native.modalClose(1); } });
     export const h4 = definePlugin({ name: "Speaks", description: "d", authors: [], requires: ["speech"], start() { } });
@@ -101,6 +101,14 @@ check("phone: a plugin nothing can start: off, can't be used, its line", [h1.sta
 check("phone: its saved setting stays", stored.has("KeysOnly.enabled"), false);
 check("phone: something missing, but start() runs: on, with its line", [h2.started, d.Typing.unusable, d.Typing.notes],
     [true, undefined, ["Doesn't work with this version of Discord: the text of the typing indicator"]]);
+{
+    const { e1 } = await bundle({ ts: `
+        import definePlugin from "@utils/types";
+        export const e1 = definePlugin({ name: "Empty", description: "d", authors: [], start() { }, stop() { }, typingDecorate: () => "" });
+    ` });
+    C.sync();
+    check("phone: an empty start() starts nothing, so it is as without one", [e1.started, describe(C).Empty.unusable], [false, true]);
+}
 check("phone: a missing function does nothing, answers false, never throws", [h3.started, h3.opened, h3.again], [true, false, false]);
 check("phone: logged once per plugin, with the feature", logs.filter(([l, t]) => l === "warn" && /Windowed/.test(t)).map(([l, t]) => [l, t]),
     [["warn", "[Windowed] Not available on this platform: a plugin’s own window: an element tree, text fields, pictures (__native.modalOpen)"]]);
