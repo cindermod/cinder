@@ -208,6 +208,8 @@ final class RuntimeTests: XCTestCase {
         for bad in ["https://discord.com/users/1", "https://ptb.discord.com/channels/@me/1", "https://discord.gg/x", "file:///etc/passwd", "tel:1", "javascript:alert(1)", "discord://x", ""] {
             XCTAssertNil(LinksFeature.allows(bad), bad)
         }
+        for page in ["https://discord.com/login", "https://discord.gg/x"] { XCTAssertNotNil(LinksFeature.allowsInside(page), page) }
+        for other in ["https://example.com", "discord://x", "javascript:alert(1)", "https:", ""] { XCTAssertNil(LinksFeature.allowsInside(other), other) }
     }
 
     // MARK: the settings
@@ -225,6 +227,7 @@ final class RuntimeTests: XCTestCase {
         runtime.refresh()
         try await until("status") { !runtime.status.isEmpty }
         XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform"])
+        XCTAssertEqual(runtime.active, [], "nothing is on")
         XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
         XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
         XCTAssertFalse(runtime.isAvailable(find("AlwaysTrust")))
@@ -250,6 +253,20 @@ final class RuntimeTests: XCTestCase {
             runtime.tap(row.click!)
             try await until("unfolded") { nodes().contains { $0.v == "/hi" } }
         }
+        // VoiceOver has a name for every field and button.
+        var names: [String: String] = [:]
+        func visit(_ node: TreeNode, _ outer: String?) {
+            for (i, child) in (node.c ?? []).enumerated() {
+                let name = node.name(ofChild: i, outer: outer)
+                if child.t == "input" { names[child.v ?? child.id ?? ""] = name ?? child.ph }
+                if (child.click ?? 0) != 0 { XCTAssertFalse((child.words.isEmpty ? name ?? "" : child.words).isEmpty, "a button without a name") }
+                visit(child, name)
+            }
+        }
+        visit(try XCTUnwrap(runtime.trees[slot]), nil)
+        XCTAssertTrue(names["/hi"]?.contains("Find") == true, "\(names)")
+        XCTAssertTrue(names["hello"]?.contains("Replace") == true, "\(names)")
+        XCTAssertFalse(names.values.contains(""), "\(names)")
         let field = try XCTUnwrap(nodes().first { $0.v == "/hi" }?.id)
         runtime.type(field, "/hey")
         try await until("saved") { runtime.preferences.find == "/hey" }
@@ -319,11 +336,12 @@ final class RuntimeTests: XCTestCase {
                 XCTAssertFalse(text.contains("Phoenix"))
             }
         }
-        let details = [CinderMessagesState.looking, .leftOut, .skipped, .unsupported].map { $0.notice(on: true)!.detail }
+        XCTAssertFalse(CinderMessagesState.ready.notice(on: true)!.detail.contains("chat"), "opening a chat proves nothing")
+        let details = [CinderMessagesState.looking, .ready, .leftOut, .skipped, .unsupported].map { $0.notice(on: true)!.detail }
         let skipped = [0, 1, 7].map { CinderMessagesState.skipped.notice(on: true, skipsLeft: $0)!.detail }
         XCTAssertTrue(skipped[0].hasSuffix("the next time you open Discord."))
         XCTAssertTrue(skipped[1].hasSuffix("after one more start."))
         XCTAssertTrue(skipped[2].hasSuffix("after 7 more starts."))
-        XCTAssertEqual(Set(details).count, 4, "each reason has its own text")
+        XCTAssertEqual(Set(details).count, 5, "each reason has its own text")
     }
 }

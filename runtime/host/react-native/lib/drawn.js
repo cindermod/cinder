@@ -19,7 +19,7 @@ export function drawn(cinder, changed, { inUse = () => false, more = () => { } }
         const list = asking;
         asking = [];
         if (!list.length) return;
-        cinder.post("ask", list);
+        cinder.post("rows", list);
         const old = [];
         for (const key of known.keys()) {
             if (known.size - old.length <= LIMIT) break;

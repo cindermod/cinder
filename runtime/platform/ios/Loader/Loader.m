@@ -5,6 +5,7 @@
 // nothing changes which client Discord chooses to show. Host.mm adds Cinder to Discord's React Native
 // client and Phoenix.m to its Phoenix client; messages the user sends pass through the plugins there
 // and are not kept or logged.
+#import <SafariServices/SafariServices.h>
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <mach-o/dyld.h>
@@ -53,6 +54,9 @@ static CinderLoader *loader;
     loader.messages = on ? CinderMessagesStateLooking : CinderMessagesStateLeftOut;
     CinderHost.shared.onReport = ^(NSString *word) { [loader count:word]; };
     CinderHost.shared.openLink = ^(NSURL *url) { [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; };
+    CinderHost.shared.openPage = ^(NSURL *url) {
+        [[loader topController] presentViewController:[[SFSafariViewController alloc] initWithURL:url] animated:YES completion:nil];
+    };
     CinderPhoenixClient.shared.onState = ^(NSString *part) { [loader phoenix:part skipsLeft:0]; };
     if (on) loader.transform = ^(NSString *text, NSString *channel) { return [CinderPhoenixClient.shared message:text channel:channel]; };
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]
@@ -78,7 +82,10 @@ static CinderLoader *loader;
             [loader reactNative:part];
             if ([part isEqualToString:kComposer]) [watch settle:YES];
         });
-    }, ^(NSString *what) { [loader count:what]; });
+    }, ^(NSString *what) {
+        [loader count:what];
+        if ([what isEqualToString:@"messages"]) dispatch_async(dispatch_get_main_queue(), ^{ [loader inPlace]; });
+    });
     if (!hooked) {
         if (on) loader.messages = CinderMessagesStateUnsupported;
         os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
@@ -88,6 +95,13 @@ static CinderLoader *loader;
 + (void)messagesHooked {
     loader.messages = CinderMessagesStateActive;
     if (loader.client) [loader describeHost];
+}
+
+// Discord's functions for messages are hooked. Whether its message box uses them shows with the first one.
+- (void)inPlace {
+    if (self.messages != CinderMessagesStateLooking) return;
+    self.messages = CinderMessagesStateReady;
+    if (self.client) [self describeHost];
 }
 
 - (void)count:(NSString *)what {
@@ -105,7 +119,7 @@ static CinderLoader *loader;
     if ([part isEqualToString:@"started"]) {
         self.host[@"reactNative"] = @[part];
         self.composer = NO;
-        if (self.messages == CinderMessagesStateActive) self.messages = CinderMessagesStateLooking;
+        if (self.messages == CinderMessagesStateActive || self.messages == CinderMessagesStateReady) self.messages = CinderMessagesStateLooking;
     } else self.host[@"reactNative"] = [self.host[@"reactNative"] ?: @[] arrayByAddingObject:part];
     [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
     if ([part isEqualToString:kComposer]) {
@@ -119,7 +133,7 @@ static CinderLoader *loader;
     self.host[@"phoenixParts"] = [self.host[@"phoenixParts"] ?: @[] arrayByAddingObject:part];
     [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
     // What the loader said at launch was about React Native.
-    NSNumber *state = @{@"messages": @(CinderMessagesStateActive), @"messages-ready": @(CinderMessagesStateLooking),
+    NSNumber *state = @{@"messages": @(CinderMessagesStateActive), @"messages-ready": @(CinderMessagesStateReady),
                         @"messages-skipped": @(CinderMessagesStateSkipped), @"messages-missing": @(CinderMessagesStateUnsupported)}[part];
     if (state) {
         self.messages = state.integerValue;

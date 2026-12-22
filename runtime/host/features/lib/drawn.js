@@ -2,7 +2,7 @@
 // a plugin. The client draws with the last answer it has, asks for all new things at once, and draws a thing
 // again when its answer has changed. react-native/lib/drawn.js does the client's side.
 //
-//   From the client: ask([[key, ...question], ...])   key: any text, one for each thing it draws. The same key
+//   From the client: rows([[key, ...question], ...])   key: any text, one for each thing it draws. The same key
 //                                                     with another question replaces the first.
 //                    forget([key, ...])               it isn't drawn any more
 //   To the client:   wanted(what)                     what running plugins add: false for nothing, true, or a
@@ -44,7 +44,7 @@ export function drawn(host, answer, wanted = () => true) {
     }
     return {
         from: {
-            ask(list) {
+            rows(list) {
                 for (const [key, ...question] of list) {
                     const before = asked.get(key);
                     asked.delete(key);   // to the end: the newest
