@@ -2,6 +2,8 @@
 import { startPhone } from "./phone.mjs";
 import { check, done, ok } from "./harness.mjs";
 
+// A part of the phone that others build, and that does nothing here.
+const ANY = new Proxy({}, { get: () => () => { } });
 const PATH = "modules/gateway/GatewaySocketDispatcher.tsx";
 // Discord's class as far as it matters: every dispatch is queued, with Discord's own object.
 const gateway = got => ({
@@ -68,7 +70,7 @@ const started = async (got, extra = {}) => {
     ok("and none in the log", !SECRET.test(p.log.join()) && !p.log.some(l => l.includes("general")));
 }
 {   // ---- a real plugin: RelationshipNotifier, from its normal file ----
-    const p = await started([], { plugins: ["relationshipNotifier"], system: { toast: { show() { } }, navigate: {} } });
+    const p = await started([], { plugins: ["relationshipNotifier"], system: { toast: ANY, navigate: ANY } });
     const shown = [];
     globalThis.__native.notify = (title, body) => { if (title === "Relationship Notifier") shown.push(body); };   // the feature notify isn't built yet
     await p.receive("READY", READY());
