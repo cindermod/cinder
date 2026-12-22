@@ -179,6 +179,18 @@ check("/tenor: follows the provider; no results", [new URL(requests[0]).hostname
 globalThis.fetch = async () => ({ ok: false, status: 503 });
 await run("/tenor cat");
 check("/tenor: the provider fails", [toasts.at(-1), tree()], ["Giphy did not answer", null]);
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, users: [{ id: "5", username: "eve", global_name: "Eve" }],
+    private_channels: [{ id: "500", type: 1, recipient_ids: ["5"] }, { id: "501", type: 3, recipient_ids: ["5"] }, { id: "502", type: 3, name: "Friends", recipient_ids: ["5"] }],
+    guilds: [{ id: "70", name: "Home", owner_id: "9", roles: [], channels: [{ id: "77", type: 0, name: "general" }] }] } }));
+s.provider = "tenor";
+globalThis.fetch = async url => ({ ok: true, status: 200, json: async () => url.includes("/search?") ? { results: [tenorItem("1")] } : {} });
+const said = [];
+for (const ch of ["77", "500", "501", "502", "999"]) {
+    C.runCommand("/tenor cat", ch); await settle();
+    said.push(/send it to (.*?)(\[img|✕|$)/.exec(text(tree()))?.[1]);
+    for (const [k, v] of uiSlots) if (k.startsWith("modal:") && v) C.modalClosed(k.slice(6));
+}
+check("/tenor: says where the GIF goes", said, ["#general", "Eve", "the group", "Friends", "the channel you typed it in"]);
 check("/tenor: pictures keep their shape", [fit(498, 280), fit(100, 400), fit(0, 0)], [{ width: 170, height: 96 }, { width: 30, height: 120 }, { width: 170, height: 120 }]);
 
 done();

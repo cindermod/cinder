@@ -33,22 +33,37 @@ let lastStatus: string | null = null;   // the synced status setting, as last se
 let playing = false, timer: any = null, seenPresence = false;
 let fetching: Promise<void> | null = null;
 let gen = accountGeneration();   // the account all of the above is about
-let identified: any = null;      // the presence of the last IDENTIFY: it goes out before READY says whose it is
+// From IDENTIFY to its READY nobody has said yet whose connection it is: nothing is decided or written
+// then, only the last presence that went out is kept (identified), and that a decision was due (owed).
+let connecting = false, identified: any = null, owed = false;
 
-// Another account is in: start over, with only what its own IDENTIFY said. Called before anything here
-// is used, as a presence can go out before this plugin gets the READY.
-function sameAccount() {
-    if (gen === accountGeneration()) return;
+// Whether another account is in than the one all of the above is about: then it is forgotten.
+function switched() {
+    if (gen === accountGeneration()) return false;
     gen = accountGeneration();
     if (savedStatus) logger.info("another account: the status to put back is forgotten");
     savedStatus = lastStatus = null;
     fetching = null;
     clearTimeout(timer);
     timer = null;
-    playing = false;
-    const presence = identified;
+    playing = owed = false;
+    return true;
+}
+
+function identify(presence: any) {
+    connecting = true;
+    identified = presence ?? null;
+    if (timer) owed = true;
+    clearTimeout(timer);
+    timer = null;
+}
+
+function ready() {
+    const presence = identified, due = !switched() && owed;
+    connecting = owed = false;
     identified = null;
     see(presence, "IDENTIFY");
+    if (due && !timer) timer = setTimeout(apply, SETTLE_MS);   // (a reconnect of the same account)
 }
 
 const settings = definePluginSettings({
@@ -145,13 +160,13 @@ function fetchStatus() {
 // Vencord's RUNNING_GAMES_CHANGE handler, on the detected state once it has settled.
 async function apply() {
     timer = null;
-    sameAccount();
-    if (timer) return;   // another account, with a game of its own
+    if (switched()) return;
     const from = gen;
     if (lastStatus === null) {
         logger.info("status setting not known yet, fetching it");
         await fetchStatus();
         if (timer || from !== accountGeneration()) return;   // the state changed meanwhile: that run decides
+        if (connecting) { owed = true; return; }
         if (lastStatus === null) return logger.info("status setting still not known: nothing changed");
     }
     const status = lastStatus, target = settings.store.statusToSet;
@@ -174,7 +189,11 @@ async function apply() {
 }
 
 function see(presence: any, from: string) {
-    sameAccount();
+    if (connecting) {
+        identified = presence ?? identified;
+        return;
+    }
+    switched();
     if (!presence || !Array.isArray(presence.activities)) return;
     const now = presence.activities.some((a: any) => a?.type === 0);
     const types = presence.activities.map((a: any) => a?.type).join(",") || "none";
@@ -198,8 +217,7 @@ export default definePlugin({
 
     flux: {
         READY(e: any) {
-            sameAccount();
-            identified = null;
+            ready();
             if (typeof e?.userSettingsProto !== "string") {
                 logger.info("READY has no userSettingsProto: the status setting is fetched when needed");
                 return;
@@ -208,7 +226,7 @@ export default definePlugin({
             logger.info(`READY: status setting ${lastStatus}`);
         },
         USER_SETTINGS_PROTO_UPDATE(e: any) {
-            sameAccount();
+            switched();
             if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
             const status = statusOf(e.settings.proto);
             // A partial update leaves out what did not change; a full one leaves out defaults.
@@ -221,21 +239,22 @@ export default definePlugin({
 
     // Only watched: whether Phoenix's presence has a game in it. Nothing is changed.
     gatewaySend: {
-        IDENTIFY(d: any) { see(d?.presence, "IDENTIFY"); identified = d?.presence ?? null; },
+        IDENTIFY(d: any) { identify(d?.presence); },
         PRESENCE_UPDATE(d: any) { see(d, "op 3"); },
     },
 
     start() { gen = accountGeneration(); },
 
     stop() {
-        sameAccount();
+        switched();
         // The status this plugin changed goes back (as when the game stops): with savedStatus kept,
         // the next start's first status update would only forget it.
-        if (savedStatus) {
+        if (savedStatus && !connecting) {   // (not while it is open whose status it would be)
             logger.info(`stopped: ${lastStatus} -> ${savedStatus}`);
             void setStatus(savedStatus);
-            savedStatus = null;
         }
+        savedStatus = null;
+        connecting = owed = false;
         clearTimeout(timer);
         timer = null;
         playing = false;

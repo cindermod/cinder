@@ -188,6 +188,34 @@ check("an answer for the account before is dropped", await after(3000), []);
 
 check("account 1, and a reconnect of it", [await playingAs("1"), (ready("1", "dnd"), await presence("dnd", []), await after(3000))], [["dnd"], ["online"]]);
 
+// READY can take longer than the 3 s: until it is there nobody knows whose status it would be.
+check("account 1 plays, then signs out", await playingAs("1"), ["dnd"]);
+await identify("invisible", []);
+check("account 2's sign-in without a game, READY is slow: nothing is written", await after(3000), []);
+await presence("invisible", []);
+check("... nor for a presence meanwhile", await after(10000), []);
+ready("2", "invisible");
+check("... nor after READY", await after(3000), []);
+
+check("a decision is due when account 2 signs in", [await playingAs("1"), await presence("dnd", [])], [["dnd"], "same"]);
+await identify("invisible", []);
+check("... it waits for READY", await after(3000), []);
+ready("2", "invisible");
+check("... and is dropped for another account", await after(3000), []);
+
+check("a reconnect of account 1 while a decision is due", [await playingAs("1"), await presence("dnd", [])], [["dnd"], "same"]);
+await identify("dnd", []);
+check("... it waits for READY", await after(3000), []);
+ready("1", "dnd");
+check("... and is made then", await after(3000), ["online"]);
+
+check("the game ends while account 1 is away", await playingAs("1"), ["dnd"]);
+await identify("dnd", []); ready("1", "dnd");
+check("... its status is put back after READY", await after(3000), ["online"]);
+
+check("switched off between sign-in and READY", [await playingAs("1"), (await identify("idle", []), patches.length = 0, enabled = false, C.syncOne("AutoDNDWhilePlaying"), await flush(), patches.filter(p => p.startsWith("PATCH ")).length)], [["dnd"], 0]);
+enabled = true; C.syncOne("AutoDNDWhilePlaying");
+
 check("switched off after a switch", [await playingAs("1"), (ready("2", "idle"), patches.length = 0, enabled = false, C.syncOne("AutoDNDWhilePlaying"), await flush(), patches.filter(p => p.startsWith("PATCH ")).length)], [["dnd"], 0]);
 
 done();

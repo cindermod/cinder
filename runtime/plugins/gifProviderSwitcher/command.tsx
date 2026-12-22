@@ -15,7 +15,7 @@ import { Grid } from "@components/Grid";
 import { sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { hasModalOpen, openModal } from "@utils/modal";
-import { Modal, showToast, Toasts, useRef, useState } from "@webpack/common";
+import { Modal, showToast, Toasts, useRef, UserStore, useState } from "@webpack/common";
 
 import type { DiscordGif } from ".";
 
@@ -35,7 +35,16 @@ export function fit(width: number, height: number) {
     return { width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) };
 }
 
-function Results({ gifs, query, name, pick, ...modalProps }: any) {
+// The window can open after you went on to another channel, so it says where the GIF goes.
+function placeOf(channel: any) {
+    if (channel?.name) return channel.guild_id ? `#${channel.name}` : channel.name;
+    const id = channel?.type === 1 && (channel.recipient_ids?.[0] ?? channel.recipients?.[0]?.id ?? channel.recipients?.[0]);
+    const user = id && UserStore.getUser(String(id));
+    if (user) return user.globalName ?? user.global_name ?? user.username;
+    return channel?.type === 3 ? "the group" : "the channel you typed it in";
+}
+
+function Results({ gifs, query, name, place, pick, ...modalProps }: any) {
     const [sending, setSending] = useState(false);
     const busy = useRef(false);   // from the first click on, `sending` only from the next drawing
     const click = async (gif: DiscordGif) => {
@@ -46,7 +55,7 @@ function Results({ gifs, query, name, pick, ...modalProps }: any) {
         else { busy.current = false; setSending(false); }
     };
     return (
-        <Modal {...modalProps} size="md" title={`${name}: ${query}`} subtitle={sending ? "Sending..." : "Click a GIF to send it"}>
+        <Modal {...modalProps} size="md" title={`${name}: ${query}`} subtitle={sending ? "Sending..." : `Click a GIF to send it to ${place}`}>
             <Grid columns={COLUMNS} gap={8}>
                 {gifs.map((gif: DiscordGif) => (
                     <div
@@ -94,7 +103,7 @@ export const tenorCommand = (source: () => { provider: Provider; name: string; l
             provider.registerShare(gif.id, query, locale).catch(() => { });
             return true;
         };
-        const key = openModal(props => <Results {...props} gifs={gifs} query={query} name={name} pick={pick} />);
+        const key = openModal(props => <Results {...props} gifs={gifs} query={query} name={name} place={placeOf(ctx.channel)} pick={pick} />);
         if (!hasModalOpen(key)) showToast("Cinder can't open a window here yet", Toasts.Type.FAILURE);
     }
 });
