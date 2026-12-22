@@ -173,7 +173,17 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 
 **Privacy**
 - Messages, ids and names aren't written to a log.
-- `fetch` never uses Discord's session or cookies.
+- What plugins print, and the texts of errors, can hold anything: a service may repeat what it was sent. On phones the system's log gets a fixed word (`error`, `warning`, `note`, `exception`) and the name of the plugin or the feature, never the text. `log(level, text, who)` has that name as its third value, and the host takes only names it knows. The text is in Cinder's own log: in memory, 300 lines at most, open to the user in Cinder's settings, never on disk and never sent.
+- An error a plugin makes says what kind it was and its status, not the message or the service's answer.
+- `fetch` never uses Discord's session or cookies. On phones it takes only https addresses without a login in them, 16 MB at most. A redirect is checked again, and another host doesn't get the request's own headers, because a key can be in them.
+- Pictures in an element tree that Cinder draws itself (its settings) follow the same rules, with 8 MB at most, and come only from Discord's picture servers: `cdn.discordapp.com`, `media.discordapp.net`, `images-ext-1.discordapp.net` and `images-ext-2.discordapp.net`. Any other server would learn who looks at a picture, and when. A picture from elsewhere stays empty. A plugin that needs another server gets it added to `Pictures.hosts` (`runtime/platform/ios/Framework/Pictures.swift`) and here.
+
+**What is stored on phones**
+- The settings, in the app's preferences. Plugins' data (`@api/DataStore`), in a file of the app that stays out of the phone's backups: it holds ids, and plugins make it again. Settings are in backups, without the secrets. [Crash notes](crash-notes.md), without any text.
+- A setting with `secret: true` (a key, a password) is only in the keychain, on this device alone, and readable only while it is unlocked. Its page shows it as a password. Cinder's log replaces it with dots, and `pluginSettings` leaves it out. One that is still in the plain settings moves, and is deleted there once the keychain has it. If the keychain doesn't take a new one, the secret is in memory until the app closes. If it doesn't delete one, or an earlier one is still in it, that one is never used again and is deleted at the next start that can. The page says each of these. Desktop treats it as any other text for now.
+- Switching a plugin off deletes nothing. Its page says so where the plugin saves lists or data of its own (`keeps`, found out by `runtime/host/build.mjs`).
+- "Reset Cinder" deletes all of it: the settings of this and of earlier versions, the keychain entries, the plugins' data, the crash notes and the log. It asks first and says what is lost. The plugins are stopped and the runtime starts anew, so nothing that one still had in memory can be saved again. Afterwards Cinder looks up what is still stored (`stored` in `Host.swift`), and says so if there is anything or if it can't tell. If the app ends in the middle of it, the next start finishes it first.
+- The system can start the app after a reboot before the phone was unlocked once. Saved settings look empty then. Until the first unlock Cinder uses none and saves none, so nothing is written over them.
 - On phones, Cinder never handles the token. `rest` hands a request to the client's own function, which adds the sign-in itself. A host that can't do that doesn't have `rest`.
 
 **Gateway events on phones**
@@ -182,8 +192,20 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - `session_id` is `this-device` for the session of this device, and `other-device-1`, `other-device-2` and so on for the others, in the order they came. The stores compare them to find this device's voice state and to keep the others apart. A number stays the same while the app runs. It is never made from the real id, so no hash either.
 - **Phoenix has limits**, because its host unpacks the messages itself and Cinder reads a copy: 32 MB packed and 64 MB unpacked for one message, 16 MB of memory for the stream, 64 MB waiting to be read, and 48 MB held until the runtime has said what it wants. Data that is broken, too big or in a format Cinder doesn't know ends the reading until the next start, and `gateway.events` becomes `missing`. Discord always goes on as before.
 - In Phoenix the hook goes in when the app starts, and only if a plugin that is on needs events. It has its own crash note: if the app dies while the first events are read, the next start goes without. A plugin that is switched on later gets its events after a restart.
-- `gateway.send` isn't available on phones for now.
 - **Phoenix's menus** need the message that was pressed, and Phoenix's own can't be read. So its host keeps the last ones Discord received, with only the fields of the shape `message`: 200 in each of the last 5 chats, 4 MB in all, only in memory. A deleted one leaves at once. The list is emptied with every READY, at sign-out, and when no plugin that is on needs it. A menu opened in a way that doesn't say which message it is for gets no entries.
+- `gateway.send` isn't available on phones.
+
+**What the account shows, on phones**
+- `activity.hide` can only take away. A plugin has `hidesActivity({ type, application_id, name })` and says yes or no for each activity. It never gets the list that Discord sends and never gives one back.
+- The client's half keeps Discord's own objects and compares the shorter list with Discord's, piece by piece, before it is used. If it isn't only less, Discord's own list goes out unchanged.
+- A custom status is never asked about and never hidden.
+- Each change of the settings has a number, and so has each answer. The newest settings win: an answer with an older number is thrown away, and an activity that went and came back is asked about again.
+- Discord connects before Cinder is ready. While a plugin that hides activities is on in the saved settings, no activity goes out until it has been asked, only the status and the custom status.
+- Without a good answer an activity isn't shown, for as long as it takes. After 5 seconds the plugin's page says "Cinder isn't answering, activities are held back", and Cinder's log has a line. The user's way out is switching the plugin off. The client looks at the saved settings for that itself, so it works also when the runtime doesn't answer.
+- If such a plugin is off after a crash, activities stay out until the user decides about it, whatever other plugins say.
+- `activity.own` shows one activity of the user's own, and only CustomRPC can use it. The host makes it itself, field by field, from the profile that is saved and selected in that plugin's settings. The plugin isn't asked. When it began is the only thing that may come from the clock, if the user chose that.
+- It belongs to one account: each has its own profiles on phones, and Discord's side looks again whose it is right before it shows it. It is taken away at once, with everything that was still waiting, when the plugin is off and when the user signs out. It is only kept in memory, so nothing is left after a crash.
+- A change waits until the user has stopped typing for 3 seconds, and 15 seconds after the last one.
 
 **Requests on phones** (`http.*`, `rest`)
 - `runtime/host/routes.mjs` says which addresses of Discord's API are open to plugins. Signing in, tokens, MFA, the account, payments, purchases and experiments are closed, and so is every address that isn't listed. A client's half checks this itself, before anything goes to the runtime.
@@ -489,6 +511,8 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `gateway.servers` | Whole servers in the stores: names, channels, roles and what the user may do. On phones the gateway sends only what has changed, and the client answers complete(id) with the rest from its own cache. | - | `flux` | - |
 | `gateway.rewrite` | Change or drop a gateway event before Discord handles it. | `gatewayWant` `gatewayUnwant` | `intercept` | @api/Gateway, @api/Http |
 | `gateway.send` | Change what Discord sends to the gateway (presence, voice state). | - | `intercept` | - |
+| `activity.hide` | Leave activities out of what your account shows. It can only take away: a plugin says yes or no for each of Discord’s own. | - | - | - |
+| `activity.own` | Show one activity on your profile, made of what you typed in CustomRPC’s settings. No other plugin can use it. | - | - | - |
 | `gateway.inject` | Hand Discord an event as if the gateway had sent it: update a message, show a local bot message. | `inject` | - | @webpack/common |
 | `rest` | Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers. | `rest` | `restDone` | cinder/rest |
 | `http.request` | Change the body of an API request. | - | `http` | - |

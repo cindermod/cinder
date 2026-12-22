@@ -7,7 +7,9 @@ The SwiftUI app is a development host for testing the framework on an iPhone or 
 | Part | What it is |
 | --- | --- |
 | `Framework/Host.swift` | Runs the runtime on a thread of its own and connects it to the system and to Discord's clients |
-| `Framework/Store.swift` | The settings, in the layout of desktop's `settings.json` |
+| `Framework/Store.swift`, `Secrets.swift` | The settings, in the layout of desktop's `settings.json`, and the secret ones, in the keychain |
+| `Framework/Log.swift` | What plugins print: in memory for the user, a fixed word for the system's log |
+| `Framework/Web.swift`, `Pictures.swift` | Requests of plugins and pictures: only https, with limits |
 | `Framework/Settings.swift`, `Tree.swift` | The plugin list, and pages made from what each plugin says about its options |
 | `System/<id>.swift` | Host functions that iOS does itself: clipboard, links, requests |
 | `Phoenix/<id>.m` | Host functions for Discord's Phoenix client |

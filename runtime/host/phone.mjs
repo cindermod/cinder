@@ -2,6 +2,7 @@
 // (kernel.mjs says what is in it, and here also source(name): a module's text) and calls
 //   const phone = start(info)       info: build.mjs
 //   phone.sync()                    after a setting changed: starts and stops plugins
+//   phone.stop()                    stops them all, before a reset starts the runtime again
 //   phone.status()                  for the settings: { TextReplace: { state, missing, without, started, notes } }
 // Tests do the same (test/phone.mjs), so what runs on a phone is what is tested.
 import { choose } from "./features/lib/choose.js";
@@ -34,7 +35,7 @@ export function start({ boot, plugins, choices = {} }) {
         return { state: p.leftOut ? "never" : missing.length ? "no" : "yes", missing, without };
     }
     const states = () => JSON.parse(host.info()).features;
-    const saved = N.pluginEnabled;
+    let saved = N.pluginEnabled;
     let allowed = new Set();
     // Required ones are asked for by cinder.js itself, without this.
     N.pluginEnabled = (name, byDefault) => allowed.has(name) && !!saved(name, byDefault);
@@ -50,6 +51,7 @@ export function start({ boot, plugins, choices = {} }) {
     };
     const note = name => { trail[LANE] = name ? numberOf(name) : 0; trail[LANE + 2] = name ? STEP : 0; };
     if (trail) C.noteOwner = note;
+    if (link.engine) C.laterFrom = link.engine * 1e6;   // how often the runtime was thrown away before this one
     // What the settings say and what runs come from the same answer, for every plugin in the list.
     C.host.decidedBy(name => byName.has(name) ? allowed.has(name) : undefined);
     for (const name of boot) load(name);
@@ -65,7 +67,7 @@ export function start({ boot, plugins, choices = {} }) {
             for (const p of plugins) {
                 if (loaded.has(`plugin:${p.folder}`) || !N.pluginEnabled(p.name, p.enabledByDefault)) continue;
                 if (trail) note(p.name);
-                try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${e?.stack ?? e}`); } finally { if (trail) note(null); }
+                try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${e?.stack ?? e}`, p.name); } finally { if (trail) note(null); }
             }
             // One that is always on runs without asking. Only a crash can switch it off.
             for (const p of plugins) if (p.required) for (const q of C.plugins) if (q.name === p.name) q.required = !!saved(p.name, true);
@@ -79,12 +81,14 @@ export function start({ boot, plugins, choices = {} }) {
 
     return globalThis.__phone = {
         load, sync, host, C,
+        // Before the native side throws this engine away (a reset): no plugin runs any more.
+        stop() { saved = () => false; sync(); },
         status() {
             const now = states();
             // A plugin that wanted Discord to decide something, while one before it in the list wants it otherwise.
             const { overruled } = choose(C.plugins, choices, (p, f) => C.runAs(p.name, f, p));
             // note: what is different here (plugins.json).
-            const notes = ({ name, note }) => [...(note ? [note] : []), ...overruled.filter(o => o.plugin === name).map(o => `${o.by} decides here: ${choices[o.choice].name}`)];
+            const notes = ({ name, note }) => [...(note ? [note] : []), ...overruled.filter(o => o.plugin === name).map(o => `${o.by} decides here: ${choices[o.choice].name}`), ...host.notes(name)];
             return JSON.stringify(Object.fromEntries([...byName].map(([name, p]) => [name, { ...status(p, now), started: !!C.plugins.find(x => x.name === name)?.started, notes: notes(p) }])));
         },
     };
