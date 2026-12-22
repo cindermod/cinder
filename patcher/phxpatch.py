@@ -434,7 +434,6 @@ def sym_gateway_peek(img):
     references the literal "\"READY\"". Called on each inflated text frame
     before the real parse, so hooking it sees every event as plain JSON.
     """
-    fns = funcs_referencing(img, '"READY"')
     exact = set()
     for s in img.strings('"READY"'):
         for site in img.refs(s):
@@ -691,26 +690,6 @@ def canon_src_path(path):
     for old, new in SRC_RENAMES:
         path = path.replace(new, old)
     return path
-
-
-def _location_funcs(img, path, line):
-    """Functions that reference a panic Location {file: &str, line: u32, col: u32} for path:line."""
-    out = set()
-    for path, srva in [(p, s) for p in src_path_variants(path) for s in img.strings(p)]:
-        want = np.uint64(img.base + srva)
-        for sec_rva, q in _qwords(img):
-            for i in np.nonzero(q == want)[0]:
-                slot = sec_rva + int(i) * 8
-                if i + 2 >= len(q) or int(q[i + 1]) != len(path):
-                    continue
-                if int(q[i + 2]) & 0xFFFFFFFF != line:
-                    continue
-                for site in img.refs(slot):
-                    try:
-                        out.add(img.func_of(site))
-                    except PatchError:
-                        pass
-    return out
 
 
 GPUI_TEXT_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
@@ -2365,7 +2344,6 @@ def _win_select(img):
 
 
 def _win_select_find(img):
-    import re, bisect
     into_any, size = _win_type_into_any(img, "leyline::hosted::select::Select", "ui_select")
     ctors = [f for f in _str_id_ctors(img) if any(r.endswith("hosted\\select.rs") for r in func_refs(img, f))]
     if not ctors:
@@ -2558,7 +2536,6 @@ def sym_ui_child_text_input(img):
     """fn(out: *mut Div, parent: *mut Div, input: *mut TextInput) -> out: `call into_any::<
     TextInput>` (it moves the 0x310-byte TextInput), push, move the 0x88-byte Div. Leyline's
     Div::child copies sit together: it is within 0x1000 bytes of the one the Switch row calls last."""
-    import bisect
     row = sym_ui_switch_row(img)
     anchor = _calls_in(img, row, img.func_of(row)[1])[-1]
     if img._funcs is None:
@@ -5234,7 +5211,6 @@ def sym_emoji_search(img):
     (0xe4b8b58 on 2.0.101321, 0xef8f2e0 on 2.0.101652, 0xfbc5341 on 2.0.101989), its only caller;
     the rows it leaves there are what emoji_query returns. Hooked instead of emoji_query so both
     plugins can be on."""
-    import re
     q = _symbol_any(img, "emoji_query")
     beg, end = img.func_of(q)
     ins = list(img.disasm(beg, end))
@@ -6987,8 +6963,8 @@ def sym_click_hitbox_is_hovered(img):
 
 def sym_paint_svg(img):
     """Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) -> Result: the
-    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x4xxx]`). 2.0.101989's
-    gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
+    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x43b4]` on
+    2.0.101989, 0x57b4 from canary 2.0.102086 on). 2.0.101989's gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
     -1, `cmp dword [r + 8], -1`); there the 8-argument wrapper that passes None is taken (the
     small caller that stores the -1), so the runtime's call is the same on every build."""
     import re, collections
@@ -7005,7 +6981,7 @@ def sym_paint_svg(img):
         if b != t:
             continue
         ins = img.disasm(b, e)
-        if any(re.search(r"\[rcx \+ 0x4[0-9a-f]{3}\]", x.op_str) for x in ins[:40]):
+        if any(re.search(r"\[rcx \+ 0x[4-7][0-9a-f]{3}\]", x.op_str) for x in ins[:40]):
             inner.add(b)
     inner = _one(inner, "paint_svg")
     ins = img.disasm(*img.func_of(inner))
@@ -8883,7 +8859,7 @@ def _linux_themes(img):
       theme_resolve          the common callee that calls a palette.rs function
       theme_rebuild_derived  two calls before the redraw (after set_global)
       app_refresh_windows    the redraw's only callee with a single caller
-      theme_builtin          builtin(id) -> &ThemeDef: `imul r, r, 0xc28` without the +0x60
+      theme_builtin          builtin(id) -> &ThemeDef: `imul r, r, <its size>` without the +0x60
       theme_tokens_json      the built-in theme file (same as Windows)"""
     cache = img.__dict__.setdefault("_linux_themes", {})
     if "_error" in cache:
@@ -8926,16 +8902,54 @@ def _linux_themes(img):
             fe = _lx_fn(img, t)
             if not fe or fe[1] - fe[0] > 0x40:
                 continue
-            ops = [x.op_str for x in img.disasm(*fe)]
-            if any(re.match(r"^r\w+, r\w+, 0xc28$", o) for o in ops) and not any(o.endswith(", 0x60") for o in ops):
-                builtin.append(t)
+            size = _lx_theme_def_size(img.disasm(*fe))
+            if size:
+                builtin.append((t, size))
+        builtin, size = _one(builtin, "theme_builtin")
         cache.update({"theme_current": current, "theme_resolve": resolve, "theme_rebuild_derived": rebuild,
-                      "app_refresh_windows": refresh, "theme_builtin": _one(builtin, "theme_builtin"),
-                      "theme_tokens_json": _theme_tokens_json(img)})
+                      "app_refresh_windows": refresh, "theme_builtin": builtin,
+                      "theme_tokens_json": _theme_tokens_json(img), "_def_size": size, "_setters": setters})
         return cache
     except PatchError as e:
         cache["_error"] = str(e)
         raise
+
+
+def _lx_theme_def_size(ins):
+    """The size of a ThemeDef in theme_builtin: `imul r, r, SIZE` without the +0x60 of the function that
+    gives the colour table. 0xc28, and 0xc58 with 12 more colours. None in another function."""
+    import re
+    if any(x.op_str.endswith(", 0x60") for x in ins):
+        return None
+    m = next((re.match(r"^r\w+, r\w+, (0x[0-9a-f]+)$", x.op_str) for x in ins if x.mnemonic == "imul"), None)
+    return int(m[1], 16) if m and 0x800 <= int(m[1], 16) < 0x4000 else None
+
+
+def _lx_theme_def_id(img):
+    """Where a ThemeDef has its built-in id (dark, light, ..). It is behind the colour table, so it moves
+    with every colour Discord adds (0xc24, then 0xc54 with 12 more). Every setter reads it from the theme
+    it starts from when there is none yet, as on Windows (_win_themes)."""
+    t = _linux_themes(img)
+    return _lx_def_id([_lx_body(img, f) for f in t["_setters"]],
+                      lambda x: _lx_direct(img, [x]) == [t["theme_builtin"]], t["_def_size"])
+
+
+def _lx_def_id(setters, is_builtin, size):
+    """`call theme_builtin; mov r, rax; add r, 0x60; movzx e, byte ptr [rax + ID]` in every setter: 0x60 is
+    the colour table, ID the last thing in the theme's `size` bytes. All have to agree."""
+    import re
+    at = set()
+    for ins in setters:
+        here = set()
+        for k, x in enumerate(ins):
+            if x.mnemonic != "call" or not is_builtin(x):
+                continue
+            after = ins[k + 1:k + 6]
+            table = any(y.mnemonic == "add" and re.match(r"^r\w+, 0x60$", y.op_str) for y in after)
+            here |= {int(m[1], 16) for y in after if table and y.mnemonic == "movzx"
+                     and (m := re.match(r"^e\w+, byte ptr \[rax \+ (0x[0-9a-f]+)\]$", y.op_str))}
+        at.add(_one({o for o in here if size - 0x10 <= o < size}, "theme_def_id: a setter's default theme"))
+    return _one(at, "theme_def_id: the setters")
 
 
 def _lx_location_funcs(img, path):
@@ -9491,8 +9505,8 @@ def _lx_paint_svg(img):
     """gpui Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) on Linux, the
     8 arguments of the Windows one: Discord's gpui added a 9th, an Option (None: dword +8 = -1) that
     this wrapper passes as None. The callee is the function svg.rs calls with the window's scale
-    factor read from rdi (`[rdi + 0x4xxx]`) and the option checked (`cmp dword [r + 8], -1`); the
-    wrapper is its small caller that stores that -1."""
+    factor read from rdi (`[rdi + 0x43d4]`; 0x57d4 on canary 2.0.102113) and the option checked
+    (`cmp dword [r + 8], -1`); the wrapper is its small caller that stores that -1."""
     import re, collections
     calls = collections.Counter()
     for f in _location_funcs_any(img, _LX_GPUI + "elements/svg.rs"):
@@ -9507,7 +9521,7 @@ def _lx_paint_svg(img):
         except PatchError:
             continue
         ins = img.disasm(b, e)
-        if (any(re.search(r"\[rdi \+ 0x4[0-9a-f]{3}\]", x.op_str) for x in ins[:40]) and
+        if (any(re.search(r"\[rdi \+ 0x[4-7][0-9a-f]{3}\]", x.op_str) for x in ins[:40]) and
                 any(x.mnemonic == "cmp" and re.match(r"^dword ptr \[\w+ \+ 8\], -1$", x.op_str) for x in ins)):
             inner.add(b)
     inner = _one(inner, "paint_svg (9 arguments)")
@@ -9664,7 +9678,8 @@ def _lx_scroll_handle(img):
     bounds (+0x50) and max_offset (+0x60) of a handle it gives its own scrolling box."""
     import re
     offs = set()
-    for f in _lx_scan(img, rb"\xc6[\x40-\x47]\x6a\x00", max_into=0x100):
+    # `[r + 0x6a]`; r12, which canary 2.0.102113 uses, takes one byte more (0x24)
+    for f in _lx_scan(img, rb"\xc6(?:[\x40-\x43\x45-\x47]|\x44\x24)\x6a\x00", max_into=0x100):
         loads = {}
         bounds = clear = None
         for x in _lx_body(img, f, 0x100):
@@ -9706,7 +9721,8 @@ def linux_fields(img):
     for fn in (lambda: _linux_settings(img)["fields"], lambda: _linux_native(img)["fields"],
                lambda: _lx_element_id(img), lambda: _lx_viewport(img),
                lambda: _lx_scroll_handle(img), lambda: _lx_rail_items(img),
-               lambda: _lx_footer_text(img)["fields"], lambda: _lx_listener_fields(img),
+               lambda: _lx_footer_text(img)["fields"], lambda: {"theme_def_id": _lx_theme_def_id(img)},
+               lambda: _lx_listener_fields(img),
                lambda: _lx_request_frame_force(img),
                lambda: {"text_run_size": _lx_text_align(img)[1]},
                lambda: {"rest_future_size": _rest_future(img)["size"]}):
@@ -9735,7 +9751,6 @@ def file_key(img):
 
 def symbol_names(img):
     """The symbols symbols(img) looks for, in order."""
-    import os
     if img.is_elf:
         return [name for name, _ in LINUX_SYMBOLS]
     here = file_key(img)
@@ -9745,7 +9760,6 @@ def symbol_names(img):
 def symbols(img, progress=None, found=None):
     """progress(done, total, name), if given, is called before each symbol is looked up;
     found(name, rva) after each one that is found (also those found late, through callers)."""
-    import os
     if img.is_elf:
         out, errors = {}, []
         for i, (name, fn) in enumerate(LINUX_SYMBOLS):
@@ -10133,7 +10147,6 @@ OPTIONAL_PATCHES = {
 
 def plan(img, optional=()):
     out, errors = [], []
-    import os
     here = file_key(img)
     for name, fn, files in PATCHES + [OPTIONAL_PATCHES[o] for o in optional]:
         if here not in files:
