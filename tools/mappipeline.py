@@ -131,6 +131,10 @@ def static_gate(m, stock, plat=None):
     for e in m.get("edits", []):
         edits.setdefault(e["file"], []).append(e)
     for rel, h in m["files"].items():
+        if not edits.get(rel):          # not patched: verify has checked its stock hash already
+            if h.get("patched_sha256") != h.get("stock_sha256"):
+                problems.append(f"{rel}: the map has no edits for it, but other bytes than stock")
+            continue
         with open(os.path.join(stock, rel), "rb") as f:
             data = f.read()
         for e in edits.get(rel, []):

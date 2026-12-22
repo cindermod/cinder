@@ -9,6 +9,7 @@ the pipeline can't make maps for yet; fetch skips those.
 "win" x64 and "linux" x64 are wired in, and "osx", "ios" and "android" arm64 (symbols-only, with
 the mac arm64 finders; android through patcher/elf_arm64.py).
 """
+import hashlib
 import json
 import os
 import shutil
@@ -26,40 +27,50 @@ class NotScannable(Exception):
     """The pipeline can't make maps for this platform or arch yet; str(e) says why."""
 
 
+class _Unbrotli:
+    """A brotli file read as what is inside it, for tarfile's stream mode: the tar (up to 1 GB) is
+    never written to disk, which takes longer than unpacking it."""
+
+    def __init__(self, f):
+        import brotli
+        self.f, self.d, self.have = f, brotli.Decompressor(), bytearray()
+
+    def read(self, n):
+        while len(self.have) < n and not self.d.is_finished():
+            chunk = self.f.read(1 << 18)
+            if not chunk:
+                raise ValueError("the package ends in the middle")
+            self.have += self.d.process(chunk)
+        out = bytes(self.have[:n])
+        del self.have[:n]
+        return out
+
+
 def unpack_distro(distro, dest, wants=None):
     """Discord's .distro (brotli tar, app under files/) into dest, in Python only (no tar or 7z), on
     any host OS. Only regular files are written (links and devices are skipped), never outside
     dest, and with wants(rel) only the files it accepts (rel: the path under files/, "/"-separated).
     Returns dest."""
-    import brotli
-    tar_path = distro + ".tar"
-    d = brotli.Decompressor()
-    with open(distro, "rb") as src, open(tar_path, "wb") as dst:
-        while chunk := src.read(1 << 20):
-            dst.write(d.process(chunk))
     tmp = dest + ".partial"
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
-    try:
-        with tarfile.open(tar_path) as t:
-            for mem in t:
-                name = mem.name.replace("\\", "/")
-                while name.startswith("./"):
-                    name = name[2:]
-                if not name.startswith("files/") or not mem.isfile():
-                    continue
-                rel = name[len("files/"):]
-                parts = rel.split("/")
-                if not rel or ".." in parts or "" in parts or ":" in rel:   # never outside dest
-                    continue
-                if wants and not wants(rel):
-                    continue
-                path = os.path.join(tmp, *parts)
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with t.extractfile(mem) as fin, open(path, "wb") as fout:
-                    shutil.copyfileobj(fin, fout, 1 << 20)
-    finally:
-        os.remove(tar_path)
+    with open(distro, "rb") as src, tarfile.open(fileobj=_Unbrotli(src), mode="r|", bufsize=1 << 20) as t:
+        for mem in t:
+            name = mem.name.replace("\\", "/")
+            while name.startswith("./"):
+                name = name[2:]
+            if not name.startswith("files/") or not mem.isfile():
+                continue
+            rel = name[len("files/"):]
+            parts = rel.split("/")
+            if not rel or ".." in parts or "" in parts or ":" in rel:   # never outside dest
+                continue
+            if wants and not wants(rel):
+                continue
+            path = os.path.join(tmp, *parts)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with t.extractfile(mem) as fin, open(path, "wb") as fout:
+                shutil.copyfileobj(fin, fout, 1 << 20)
     shutil.rmtree(dest, ignore_errors=True)
     os.replace(tmp, dest)
     return dest
@@ -104,6 +115,17 @@ class Platform:
         """(ok, why not): whether this host has what the scan needs (Python packages, a native
         helper). The pipeline skips the platform with the reason when it hasn't."""
         return True, ""
+
+    FINDERS = None                    # the patcher/ files a scan depends on (None: all of them)
+
+    def finders(self):
+        """Which finders this host would scan with, as one string: a map made by others may be out
+        of date (tools/allmaps.py makes it again). The same on every host: line endings don't count."""
+        h = hashlib.sha256()
+        for name in sorted(self.FINDERS or (n for n in os.listdir(PATCHER) if n.endswith(".py"))):
+            with open(os.path.join(PATCHER, name), "rb") as f:
+                h.update(name.encode() + b"\0" + f.read().replace(b"\r\n", b"\n"))
+        return f"{self.name} patcher:{h.hexdigest()[:16]}"
 
     def wants(self, rel):
         """Whether the unpack keeps this file (rel: "/"-separated, under the app folder)."""
@@ -155,6 +177,11 @@ class Win(Platform):
     # what update.build patches (the app exe is named after the channel), and the file that names it
     FILES = ("discord.exe", "discordptb.exe", "discordcanary.exe", "discord_media_core.dll", "discord_clips.exe",
              "discord-packaging.json")
+
+    @property
+    def FINDERS(self):
+        import buildinfo
+        return buildinfo.PATCHER_FILES          # what makes an installed build stale, too
 
     def exe(self, stock):
         """The app exe update.build patches: Discord.exe, DiscordPTB.exe or DiscordCanary.exe
@@ -245,6 +272,14 @@ class Linux(Platform):
         except NotScannable as e:
             return False, str(e)
         return True, ""
+
+    def finders(self):
+        """cinder-scan by its own sha256, else the Python finders."""
+        kind, helper = self.scanner()
+        if kind != "cinder-scan":
+            return super().finders()
+        import patchmap
+        return f"cinder-scan sha256:{patchmap.sha256_file(helper)[:16]}"
 
     def scan_cmd(self, helper):
         """The helper's command line before its arguments (tests swap in a stand-in)."""
@@ -486,6 +521,7 @@ class Arm64Symbols(Platform):
     EXE = ""
     REQUIRED_KEY = None                  # cinder_symbols platform letter, or None: all optional
     PY_MODULES = ("numpy", "capstone")
+    FINDERS = ("mac_symbols.py", "mac_ui_symbols.py", "macho.py", "native_anchors.py", "cinder_symbols.py")
 
     def exe(self, stock):
         return self.EXE
@@ -633,6 +669,7 @@ class Android(Arm64Symbols):
     is symbols-only, and every symbol is optional (there is no Android runtime yet). The stock
     folder is named phoenix-<versionCode>. Android has no desktop .distro feed."""
     name = "android"
+    FINDERS = Arm64Symbols.FINDERS + ("elf_arm64.py",)
     EXE = "lib/arm64-v8a/libapp.so"
 
     def unpack(self, apk, dest):
