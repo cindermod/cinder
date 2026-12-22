@@ -39,6 +39,8 @@ void read_import(const std::string& text, bool ok) {
     nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
     if (!ok || !d.is_object()) {
         set_status("That file is not a settings backup.");
+    } else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1) {
+        set_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
     } else if (d.contains("cinder")) {
         set_status(cinder_settings_import(d) ? "Settings imported."
             : "Could not import settings. Check that the backup is valid and the Cinder folder is writable.");

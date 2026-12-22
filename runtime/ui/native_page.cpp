@@ -413,6 +413,8 @@ DWORD WINAPI backup_thread(LPVOID param) {
             std::string text = read_file(file, &ok);
             nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
             if (!ok || !d.is_object()) set_backup_status("That file is not a settings backup.");
+            else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
+                set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
             else if (d.contains("cinder")) {
                 if (cinder_settings_import(d)) set_backup_status("Settings imported.");
                 else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");

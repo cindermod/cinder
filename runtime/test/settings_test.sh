@@ -16,6 +16,17 @@ out=$dir/test
 ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -pthread $SAN_FLAGS -ffunction-sections -Wl,--gc-sections \
     -I. -Ithird_party/json -Iplatform/linux/include \
     test/settings_test.cpp core/settings.cpp platform/linux/platform_linux.cpp -o "$out"
+for mode in snapshot broken notice restored; do
+    "$out" "$dir/persistent" "$mode"
+done
+for mode in snapshot broken dismissed; do
+    "$out" "$dir/dismissed" "$mode"
+done
+"$out" "$dir/unsaved" unsaved
+"$out" "$dir/unsaved" unsaved
+for mode in mixed missing linked hardlink collision stays unsafe guard short; do
+    "$out" "$dir/$mode" "$mode"
+done
 "$out" "$dir/recovery" truncated
 "$out" "$dir/recovery" again
 "$out" "$dir/blocked" blocked
