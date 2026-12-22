@@ -75,9 +75,11 @@ def need_requirements():
 
 def need_brotli():
     try:
-        import brotli  # noqa: F401
+        import brotli
     except ImportError:
         sys.exit("the brotli module is missing (pip install brotli): Cinder.exe --expand-brotli needs it")
+    if not hasattr(brotli.Decompressor, "can_accept_more_data"):
+        sys.exit("the brotli module is too old (pip install -U 'brotli>=1.2'): Cinder.exe can't limit how much it unpacks")
 
 
 def check_brotli(app):

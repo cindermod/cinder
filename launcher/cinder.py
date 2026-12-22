@@ -145,6 +145,17 @@ def load_config(path=None):
     return cfg if isinstance(cfg, dict) else {}
 
 
+def config_damaged(path=None):
+    """launcher.json is there, but load_config() can't make anything of it."""
+    try:
+        with open(path or CONFIG_PATH, encoding="utf-8") as f:
+            return not isinstance(json.load(f), dict)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
 def pick_build(source, cfg):
     """The Phoenix folder name to use: launcher.json's pin while that build is installed, else the
     current one (buildinfo.pick_version)."""
@@ -637,7 +648,14 @@ def retry_shortcut(on):
 def in_place_on(source, cfg=None):
     """launcher.json in_place, for a Discord in this Windows user's own %LOCALAPPDATA%. A folder
     anywhere else may be shared with other users: patching it would change Discord for them too."""
-    if (load_config() if cfg is None else cfg).get("in_place") is not True:
+    cfg = load_config() if cfg is None else cfg
+    on = cfg.get("in_place") is True
+    if not on and not cfg and config_damaged():
+        # Unreadable is not "off": a Discord that Cinder has patched in place stays looked after.
+        inside = os.path.normcase(os.path.abspath(source)) + os.sep
+        on = any(m.get("patched") is True and os.path.normcase(os.path.abspath(d)).startswith(inside)
+                 for d, m in load_state()["in_place"].items())
+    if not on:
         return False
     home = os.path.normcase(os.path.realpath(LOCAL)) + os.sep
     if os.path.normcase(os.path.realpath(source)).startswith(home):
@@ -656,7 +674,8 @@ def in_place_build(src, a):
     memo = dict(load_state()["in_place"].get(src) or {})
     maps = [os.path.join(os.path.dirname(sys.executable) if buildinfo.FROZEN else REPO, "maps"), os.path.join(a.out, "maps")]
     return inplace_mode.Build(src, CHANNEL, a.runtime, maps, memo,
-                              lambda: update_state(lambda st: st["in_place"].__setitem__(src, dict(memo))))
+                              lambda: update_state(lambda st: st["in_place"].__setitem__(src, dict(memo))),
+                              copies=os.path.join(CINDER_HOME, "unpatch"))
 
 
 def discord_open(source):
@@ -717,11 +736,12 @@ def launch_in_place(a, src):
             f"Cinder needs a file name in Discord's folder that something else already uses:\n\n{', '.join(build.names)}\n\n"
             f"Rename that file and go on? It is not deleted.\n"
             f"No: Discord starts without Cinder.\n\nFolder: {src}", MB_YESNO | MB_ICONWARNING) == IDYES:
-        build.set_aside()
-        answer, why = with_progress("Cinder", title, prepare) or failed
+        if build.set_aside():
+            answer, why = with_progress("Cinder", title, prepare) or failed
     if answer == inplace_mode.BROKEN and message_box(
             f"Some of Discord's files aren't Discord's own any more, and Cinder can't undo that:\n\n{why}\n\n"
-            f"Download them again from Discord? Without that, Discord starts as it is.\n\nDetails: {LOG_PATH}",
+            f"Download them again from Discord? Without that, Discord starts as it is, and may not work.\n"
+            f"Reinstalling Discord puts them right too.\n\nDetails: {LOG_PATH}",
             MB_YESNO | MB_ICONWARNING) == IDYES:
         done, why = with_progress("Cinder", "Getting Discord's files from Discord...", build.fetch) or (False, "it did not finish")
         if done:
@@ -758,8 +778,11 @@ def has_record(src):
 
 
 def set_config(**change):
-    """Change launcher.json (None removes a key), atomically."""
+    """Change launcher.json (None removes a key), atomically. One that can't be read is kept beside it."""
     cfg = load_config()
+    if not cfg and config_damaged():
+        with contextlib.suppress(OSError):
+            shutil.copyfile(CONFIG_PATH, CONFIG_PATH + ".damaged")
     for k, v in change.items():
         if v is None:
             cfg.pop(k, None)
@@ -775,7 +798,7 @@ def unpatch(a):
     if discord_open(a.source):
         log.info("unpatch: Discord is running")
         return updater.EXIT_BUSY
-    was = load_config().get("in_place")
+    was = True if in_place_on(a.source) else load_config().get("in_place")
     set_config(in_place=None)
     rc = 0
     for src in inplace_mode.phoenix_folders(a.source):
@@ -790,7 +813,7 @@ def unpatch(a):
             done, why = build.fetch()
             answer = inplace_mode.STOCK if done else answer
         if answer != inplace_mode.STOCK:
-            log.error("unpatch: %s: %s", build.name, why)
+            log.error("unpatch: %s: %s. Reinstalling Discord brings back its own files.", build.name, why)
             rc = 1
     return rc
 

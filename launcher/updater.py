@@ -604,9 +604,10 @@ def busy(paths, procs=None, ignore=(), discord_dirs=()):
     other process running from app\\ (a launcher still watching the Discord it started).
     discord_dirs: Discord's own folder too, where Cinder patches it in place."""
     procs = process_paths() if procs is None else procs
-    dirs = [os.path.normcase(os.path.abspath(d)) + os.sep for d in (paths.builds, paths.app, *discord_dirs)]
+    # realpath: Windows reports a process's real path, also when %LOCALAPPDATA% is a junction or short
+    dirs = [os.path.normcase(os.path.realpath(d)) + os.sep for d in (paths.builds, paths.app, *discord_dirs)]
     return sorted(p for pid, p in procs.items()
-                  if pid not in ignore and any(os.path.normcase(os.path.abspath(p)).startswith(d) for d in dirs))
+                  if pid not in ignore and any(os.path.normcase(os.path.realpath(p)).startswith(d) for d in dirs))
 
 
 # ---------------------------------------------------------------- the watcher's round
