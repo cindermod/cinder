@@ -578,6 +578,41 @@ def test_an_install_cut_short_is_put_back():
     assert not LU.finish_interrupted(h.root, h.lx(), now=3001)
 
 
+def test_update_now_during_a_background_download_does_not_replace_the_active_stage():
+    h = Home("auto")
+    other = Web()
+
+    class Download(Web):
+        def open(self, url, timeout=60):
+            if url.endswith("/install.sh"):
+                # A second check would remove the first download and unpack into the same folder.
+                with contextlib.redirect_stdout(io.StringIO()):
+                    LU.want(h.root, h.lx(), opener=other.open)
+                assert not other.asked and os.path.isfile(h.paths.request)
+            return super().open(url, timeout)
+
+    w = Download()
+    h.tick(w, now=1000)
+    assert h.state()["state"] == "staged" and staged_build(h) == NEW, h.state()
+    assert not os.path.exists(h.paths.request) and LU.wanted_here(h.state())
+    assert w.asked.count(BASE + "/install.sh") == 1
+
+
+def test_update_now_during_a_notify_check_uses_the_next_manifest():
+    h = Home("notify")
+    other = Web()
+
+    def update_now():
+        with contextlib.redirect_stdout(io.StringIO()):
+            LU.want(h.root, h.lx(), opener=other.open)
+
+    w = Racing(update_now)
+    h.tick(w, now=1000)
+    assert not other.asked and w.asked.count(BASE + "/manifest.json") == 2
+    assert h.state()["state"] == "staged" and h.state()["wanted_for"] == {"version": "0.15.0", "build": NEW}
+    assert not os.path.exists(h.paths.request)
+
+
 def test_update_now_and_the_mode_from_the_command_line():
     h = Home("notify")
     out = io.StringIO()
