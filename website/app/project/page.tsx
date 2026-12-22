@@ -1,7 +1,9 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
+import AuthorList from '../../components/AuthorList';
 import links from '../../components/links.json';
 import content from '../../generated/content.json';
+import plugins from '../../generated/plugins.json';
 
 export const metadata = { title: 'About Cinder' };
 
@@ -55,19 +57,10 @@ export default function About() {
         <section id="authors">
           <h2>Plugin authors</h2>
           <p>
-            Thank you to the Vencord community and everyone whose work made these ports possible. The{' '}
-            {content.count} bundled plugins credit {content.author_count} names. Open a name to find
-            their plugins.
+            Thank you to the Vencord community and everyone whose work made the {content.count} bundled
+            plugins possible.
           </p>
-          <details className="author-list">
-            <summary>Browse {content.author_count} plugin authors</summary>
-            <label id="find-author" hidden>
-              Find an author or plugin
-              <input type="search" autoComplete="off" placeholder="Name or plugin" />
-              <span role="status"></span>
-            </label>
-            <div className="authors" dangerouslySetInnerHTML={{ __html: content.authors }} />
-          </details>
+          <AuthorList plugins={plugins.map(([name, , , authors]) => [name, authors])} />
         </section>
         <section id="foundations">
           <h2>Projects behind Cinder</h2>

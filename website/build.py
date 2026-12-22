@@ -1,4 +1,5 @@
 """Extract site data from Cinder sources for Next.js."""
+from hashlib import sha256
 from html import escape
 import json
 from pathlib import Path
@@ -134,11 +135,18 @@ def team():
     return ''.join(cards)
 
 
+def author_id(key):
+    # Settings refer to authors by this. It comes from the key in the source, so a changed display name keeps it, and
+    # the pages can carry it without showing the name.
+    return sha256(key.encode()).hexdigest()[:12]
+
+
 def plugin_authors(records):
     # The runtime's Devs proxy uses each key as the display name. Fail on
     # unfamiliar credit syntax instead of silently dropping a contributor.
     names = {name.lower(): name for name, _, _ in records}
     authors = {}
+    credited = {}
     seen = set()
     for path in sorted(SOURCE.glob('*/index.*')):
         if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
@@ -155,16 +163,15 @@ def plugin_authors(records):
         if not credits or re.sub(pattern, '', items).replace(',', '').strip():
             raise ValueError(f'Check plugin authors for {plugin}')
         for key, literal in credits:
-            authors.setdefault(key or literal, set()).add(plugin)
+            name = key or literal
+            if authors.setdefault(author_id(name), name) != name:
+                raise ValueError(f'Two authors share an id: {name}')
+            ids = credited.setdefault(plugin, [])
+            if author_id(name) not in ids:
+                ids.append(author_id(name))
     if seen != set(names.values()):
         raise ValueError('Some plugins are missing credits')
-    cards = []
-    for author in sorted(authors, key=str.casefold):
-        plugins = sorted(authors[author], key=str.casefold)
-        links = ''.join(f'<a href="/library#{escape(p)}">{escape(p)}</a>' for p in plugins)
-        cards.append(f'<details><summary>{escape(author)} <span>({len(plugins)})</span></summary>{links}</details>')
-    return {'author_count': str(len(cards)), 'authors': '\n'.join(cards)}
-
+    return authors, credited
 
 
 def build():
@@ -180,11 +187,13 @@ def build():
     data = {
         'date': UPDATED, 'count': len(plugins), 'team': team(), 'platforms': systems(),
         'chapters': handbook.index(), 'wave': handbook.source('plugins/wave/index.ts'),
-        **plugin_authors(plugins),
     }
+    # The pages never contain these names. Only scripts use them, once the owner's settings are there.
+    authors, credited = plugin_authors(plugins)
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
-    for key, obj in [('content', data), ('plugins', [(name, clean(desc), states) for name, desc, states in plugins]), ('chapters', docs)]:
+    for key, obj in [('content', data), ('chapters', docs), ('authors', authors),
+                     ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     print(f'{len(plugins)} plugins, progress dated {UPDATED}')
 
