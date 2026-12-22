@@ -173,7 +173,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
   - `scan(stock, work)`, which returns a folder with `build.json` and `vp-symbols.json`. A symbols-only platform may leave the edits empty; its files then keep their stock hash as the patched one;
   - `apply_file(stock, edits)` and `old_bytes_ok(data, edit)` for the gate.
 - **Which targets are wired in:**
-  - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 isn't: no ARM64 finders or runtime yet.
+  - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 is too: symbols, fields and two edits (crash-reports-off and the entry loader), with the mac arm64 finders (below). Its maps are checked statically only. There is no Windows ARM64 runtime yet (no ARM64 `vpcore.dll`, hooks not ported) and no map has been checked on a device, so a win arm64 map doesn't make Cinder run on Windows ARM64. A platform can have one adapter per arch: `ARCH_PLATFORMS` maps (platform, arch) to its adapter, and `adapter()` and the static gate pick it from the map's arch.
   - `linux` x64 is (below). `linux` arm64 isn't: there are no arm64 finders or runtime, and Discord ships no linux arm64 build.
   - `osx`, `ios` and `android` arm64 are wired in, with the mac arm64 finders (below). osx x64 isn't, because `patcher/macho.py` and the runtime are arm64-only.
 - If `build.json` has a `scanner`, the map's `checks.scanner` records it (the linux adapter sets it), so the signed map says what found its symbols.
@@ -193,6 +193,29 @@ Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which 
   - Nothing is required, because there is no iOS runtime yet.
   - The mobile client has no gpui UI, so the desktop UI symbols are listed in `missing`.
 - `macho.py` also looks for strings in `__RODATA`, where the iOS framework keeps them. `mac_symbols.build_map_binary(path, version)` scans a bare Mach-O.
+
+### The win arm64 adapter
+
+Discord ships Windows on ARM64 as its own build in the same feed (`arch=arm64`): the same Phoenix, compiled for AArch64 (`Discord.exe` is an `IMAGE_FILE_MACHINE_ARM64` PE, not ARM64X). The mac finders run on it through `patcher/pe_arm64.py`, which gives a PE the `MachOImage` interface:
+- **Addresses** are RVAs. `Discord.exe` (515 MB) is memory-mapped, not read; `.text` and `.rdata` are numpy views of the mapping.
+- **Function starts:** the `.pdata` entries (ARM64 `RUNTIME_FUNCTION`s; packed Flag 2 fragments left out), every BL target (leaf functions have no `.pdata` entry), the first instruction after a `.pdata` function's range when it isn't padding, and every code address a base-relocated pointer holds (vtable slots of leaf functions). A function ends where the next one starts.
+- **Range-extension thunks:** `.text` (287 MB) is larger than a BL's reach, so the linker puts `adrp x16; add x16; br x16` thunks between functions (40,559 on 2.0.101989). `callers()`, `call_index()` and `disasm()` see through them: a branch to a thunk counts as one to its target, and the thunk's own ADRP + ADD isn't a reference.
+- **Pointers** are absolute on disk; `qwords()` turns every `IMAGE_REL_BASED_DIR64` slot of `.rdata` and `.data` into the RVA it points at.
+- **Section names:** `.text` answers to `__TEXT,__text`, `.rdata` to `__TEXT,__const` and `__DATA_CONST,__const`, `.data` to `__DATA,__data`.
+- **Paths:** Rust source paths are Windows paths with mixed separators (`…/discord-desktop/src\platform\rpc_modals.rs`); `strings()` matches a `/`-separated `.rs` path against either.
+- **The map:** symbols, fields and two edits, made by `patcher/winarm64_patch.py`, the ARM64 counterparts of x64's:
+  - **crash-reports-off:** the crash gate's DSN-is-None checks (`cmn xN, #1; b.eq`, the mac finder's `crash_reports_gate_branch*`) become `b` to the same "no DSN" block. The edited branches leave the symbols, as on x64.
+  - **entry-loader:** a `.vpload` section and the entry's `bl __security_init_cookie; bl __scrt_common_main_seh` replaced by `adrp x16, .vpload; blr x16` (a BL can't reach past 128 MB, and the section is at the page-aligned end of the image). The stub sets the cookie, calls `LoadLibraryExW(L"vpcore.dll", 0, LOAD_LIBRARY_SEARCH_APPLICATION_DIR)` through kernel32's IAT slot and tail-branches to `__scrt_common_main_seh`. The entry point doesn't move (CFG), the certificate is cut off, and a missing vpcore.dll leaves Discord unmodded. The patched exe is written by streaming (`write_patched`), not read whole.
+
+  Every symbol is optional: there is no ARM64 runtime yet, and no map has been checked on a device. `verified-static` on a win arm64 map means only what the static gate checks: the stock hashes, each edit's old bytes, the symbol heads, and that the edits give the patched hash. It doesn't mean the patched Discord starts or that Cinder loads in it. The unpack keeps only the channel's exe (`Discord.exe`, `DiscordPTB.exe` or `DiscordCanary.exe`); the stock folder is `phoenix-<build>` as on x64. `read_sections` refuses a non-ARM64 PE.
+- **win arm64 locators** (`patcher/winarm64_symbols.py`) run after the mac finders, for the names they missed:
+  - `tokio_enter`, `tokio_try_current`: tokio's CONTEXT is read through the TEB's TLS slot array (`ldr xT, [x18, #0x58]`, `_tls_index`, the block, then CONTEXT's offset: 0x3940 on 2.0.101989), not a Mach-O TLV call.
+  - `text_paint`, `wrapped_line_paint`, `shaped_line_paint`, `shaped_line_paint_runs`, `rich_text_glyph_runs`: gpui moved text.rs's panic Locations and paint_line lost its line.rs ones (as phxpatch's x64 finders found). text_paint is the text.rs function with the 0x38/0x5c strides at any line, paint_line its callee that both line wrappers (`cmp xN, #1` / `#0x20`) call.
+  - `gateway_ws_next`: the select's branch tags start at 0x18 with 8 numbered branches (the mac finder expects 0x17 and 7); matched by the `sub`/`cmp`/`csel` shape with 6 or more branches.
+  - `ws_buffer_frame_a/b`: the self+0xf8 test loads into any register.
+- **Coverage on stable 2.0.101989:** 63 symbols, including all 21 of x64's `required("w")` (a static match by the finders, not a runtime check); the osx map of the same build has 66. Still missing are mac-only locators matching struct offsets and register choices that differ here (`toast_show`, `ui_field_state_text`, `click_hitbox_is_hovered`, ...).
+
+Malformed input fails with `PeError` (a `MachOError` and a `ValueError`); `patcher/tests/test_pe_arm64.py` has a made-up ARM64 PE, the malformed cases and a seeded mutation fuzz.
 
 ### The android adapter
 
