@@ -12,6 +12,7 @@ const C = bootCinder({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     waitIO: ms => { waits++; now += ms; },
     toast: msg => { toasts.push(msg); return true; }, uiSet: (slot, json) => uiSlots.set(slot, json),
+    imageMarker: src => `[img:${src}]`,
     modalOpen: () => windows, modalClose: key => C.modalClosed(key),
     rest: (id, method, url, body) => {
         sent.push([method, url, JSON.parse(body).content]);
@@ -156,7 +157,7 @@ const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []
 const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick?.(); renderAll(); };
 const tree = () => JSON.parse([...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).map(([, v]) => v).pop() ?? "null");
-const tiles = () => nodes(tree()).filter(x => x.click && nodes(x).some(n => n.t === "img"));
+const tiles = () => nodes(tree()).filter(x => x.click && text(x).startsWith("[img:"));
 const run = async line => { const ran = C.runCommand(line, "77"); await settle(); return ran; };
 
 reset(); s.provider = "tenor";
