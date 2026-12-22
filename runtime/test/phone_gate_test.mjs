@@ -222,7 +222,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     check("switched off meanwhile: it goes, with its own name", [e.contents(), e.names()], [["look"], [MINE]]);
 }
 {   // ---- nothing is put into a name, so nothing can get out: whoever reads it, and however a request is made ----
-    const { endPass, hasPass, pass } = await import("../host/react-native/lib/filenames.js");
+    const { endPass, hasPass, pass, settle, uploaded } = await import("../host/react-native/lib/filenames.js");
     const PLAIN = /^[ -~]*$/, names = ["holiday-anna.png", "letter.pdf"];
     const open = () => { const files = names.map((filename, i) => ({ filename, currentSize: i + 1 })); pass(files); return files; };
     const moment = async n => { for (let i = 0; i < n; i++) await null; };
@@ -247,6 +247,9 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     check("both files in one request", [hasPass(asks(f)), hasPass(asks(f))], [true, false]);
     f = open();
     check("the same as text", hasPass(JSON.stringify(asks(f))), true);
+    // Its place is remembered too, or the message would ask a second time.
+    uploaded(JSON.stringify(asks(open())), { attachments: names.map((n, i) => ({ id: String(i), upload_filename: `text/${n}` })) });
+    check("and its message knows the files", settle({ attachments: names.map((n, i) => ({ id: String(i), filename: "x", uploaded_filename: `text/${n}` })) }).body?.attachments.map(a => a.filename), names);
     f = open();
     check("one after the other", f.map(x => hasPass(asks([x]))), [true, true]);
     f = open();

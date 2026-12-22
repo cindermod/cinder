@@ -94,7 +94,7 @@ export const areUploaded = files => files.length > 0 && files.every(f => places.
 // none, and what uses it is held later.
 const alike = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 export function uploaded(body, answer) {
-    const files = body && body.files, given = answer && answer.attachments;
+    const files = body && (typeof body === "string" ? JSON.parse(body) : body).files, given = answer && answer.attachments;
     if (!Array.isArray(files) || !Array.isArray(given)) return;
     given.forEach(place => {
         if (!place || typeof place.upload_filename !== "string") return;
