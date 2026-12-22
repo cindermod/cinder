@@ -34,7 +34,7 @@ trap 'kill $server 2>/dev/null; rm -f "$out" "$port_file" "$out.lib/libcurl.so.4
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$port_file" ] && break; sleep 0.2; done
 port=$(cat "$port_file")
 "$out" "$port"
-for refuses in nothing names "redirect limits" limits tls body; do
+for refuses in nothing names "redirect limits" limits tls body hops; do
     (unset FAKE_CURL_REAL; FAKE_CURL_REFUSES=$refuses LD_LIBRARY_PATH="$out.lib" "$out" "$port")
 done
 real=$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p | awk '$1 == "libcurl.so.4" && /x86-64/ { print $NF; exit }')

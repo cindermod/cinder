@@ -4,15 +4,27 @@
 // libcurl's place, which refuses options as other versions do. Built and run by test/fetch_test.sh
 // (Linux), which starts the server.
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <vector>
 #include "core/fetch.h"
 #include "core/link_schemes.h"
 #include "core/log.h"
 
-void vp_log(const char*, ...) {}   // core/vpcore.cpp's log
+static std::mutex g_log_lock;
+static std::vector<std::string> g_log;
+void vp_log(const char* fmt, ...) {   // core/vpcore.cpp's log
+    char line[512];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(line, sizeof(line), fmt, a);
+    va_end(a);
+    std::lock_guard<std::mutex> l(g_log_lock);
+    g_log.push_back(line);
+}
 
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -42,15 +54,26 @@ static int options(const std::string& refuses) {
     FetchResult a = get(cinder_fetch), b = get(cinder_fetch_no_redirect), c = get(cinder_fetch, "POST");
     if (refuses == "nothing" || refuses == "names") {
         std::string by = refuses == "names" ? "bits" : "names";
-        CHECK(a.body == "tls>=1.2 allowed:http,https/" + by + " redirects:https/" + by);
+        CHECK(a.body == "tls>=1.2 allowed:http,https/" + by + " redirects:https/" + by + "/10");
         CHECK(b.body == "tls>=1.2 allowed:http,https/" + by + " redirects:none");
         CHECK(c.body == b.body);
     } else if (refuses == "redirect limits") {
         CHECK(a.status == 200 && a.body == "tls>=1.2 allowed:http,https/names redirects:none");
         CHECK(b.body == a.body && c.body == a.body);
-    } else {   // "limits", "tls", "body": no request at all
+    } else {   // "limits", "tls", "body", "hops": no request at all
         for (auto* r : {&a, &b, &c}) CHECK(r->status == 0 && r->body.empty() && has(r->error, "libcurl refused option"));
     }
+    // Three requests, but each refusal is in the log once, and never with the address.
+    std::lock_guard<std::mutex> l(g_log_lock);
+    size_t limit = 0, option = 0;
+    for (auto& s : g_log) {
+        limit += has(s, "can't limit redirects");
+        option += has(s, "libcurl refused option");
+        CHECK(!has(s, "example") && !has(s, "://"));
+    }
+    CHECK(limit == (refuses == "redirect limits" || refuses == "limits"));
+    CHECK(option == (refuses == "limits" || refuses == "tls" || refuses == "body" || refuses == "hops"));
+    CHECK(g_log.size() == limit + option);
     printf("libcurl that refuses %s: %d/%d passed\n", refuses.c_str(), g_checks - g_failed, g_checks);
     return g_failed ? 1 : 0;
 }

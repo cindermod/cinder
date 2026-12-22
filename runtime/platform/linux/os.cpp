@@ -16,6 +16,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -268,6 +269,7 @@ enum {
     CURLOPT_WRITEDATA = 10001, CURLOPT_URL = 10002, CURLOPT_POSTFIELDS = 10015, CURLOPT_USERAGENT = 10018,
     CURLOPT_HTTPHEADER = 10023, CURLOPT_HEADERDATA = 10029, CURLOPT_CUSTOMREQUEST = 10036,
     CURLOPT_ACCEPT_ENCODING = 10102, CURLOPT_TIMEOUT = 13, CURLOPT_SSLVERSION = 32, CURLOPT_NOBODY = 44, CURLOPT_FOLLOWLOCATION = 52,
+    CURLOPT_MAXREDIRS = 68,
     CURLOPT_CONNECTTIMEOUT = 78, CURLOPT_NOSIGNAL = 99, CURLOPT_PROTOCOLS_STR = 10318, CURLOPT_REDIR_PROTOCOLS_STR = 10319,
     CURLOPT_PROTOCOLS = 181, CURLOPT_REDIR_PROTOCOLS = 182,
     CURLOPT_WRITEFUNCTION = 20011, CURLOPT_HEADERFUNCTION = 20079, CURLOPT_POSTFIELDSIZE_LARGE = 30120,
@@ -311,6 +313,14 @@ bool limit_protocols(Curl& c, CURL* h, int by_name, const char* names, int by_bi
     return c.easy_setopt(h, by_name, names) == 0 || c.easy_setopt(h, by_bits, bits) == 0;
 }
 
+// Once per option and run: it is the same for every request that needs the option.
+void log_refused(int option) {
+    static std::mutex lock;
+    static std::set<int> said;
+    std::lock_guard<std::mutex> l(lock);
+    if (said.insert(option).second) vp_log("fetch: libcurl refused option %d, so requests that need it are not sent", option);
+}
+
 FetchResult run(const std::string& method, const std::string& url,
                 const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow) {
     FetchResult r;
@@ -336,6 +346,7 @@ FetchResult run(const std::string& method, const std::string& url,
         redirects = false;
     }
     must(CURLOPT_FOLLOWLOCATION, redirects ? 1L : 0L);
+    must(CURLOPT_MAXREDIRS, 10L);   // (WinHTTP's limit; before libcurl 8.3 there is none)
     if (method == "HEAD") must(CURLOPT_NOBODY, 1L);
     else if (method != "GET") must(CURLOPT_CUSTOMREQUEST, method.c_str());
     if (!body.empty()) {
@@ -351,6 +362,7 @@ FetchResult run(const std::string& method, const std::string& url,
     c.easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
     int rc = refused ? 0 : c.easy_perform(h);
     if (refused) {
+        log_refused(refused);
         r.error = "libcurl refused option " + std::to_string(refused);
     } else if (rc == 0) {
         long status = 0;
