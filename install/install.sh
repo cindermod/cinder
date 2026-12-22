@@ -95,17 +95,17 @@ main() {
 
 usage() {
    cat <<'EOF'
-Cinder installer (Linux and macOS)
+Cinder installer (Linux and macOS) for Discord plugins
 
   sh install.sh [--mode replace|alongside] [--phoenix PATH] [--channel stable|ptb|canary] [--dir DIR]
   sh install.sh --update | --repair | --check-update
   sh install.sh --uninstall [--purge] [--keep-phoenix]
 
-  --mode replace     opening Discord opens Cinder (menu entry, discord:// links, `discord` command;
-                     on macOS the Dock tile, links and login item). The default.
-  --mode alongside   Cinder is its own app; stock Discord stays as it is
+  --mode replace     launch Discord with Cinder from the menu, discord:// links or the `discord` command.
+                     On macOS this applies to the Dock, links and login item.
+  --mode alongside   open Cinder separately and keep your usual Discord shortcuts
   --yes              no questions (defaults), --verbose every command, --dry-run change nothing
-  --window           Linux: install in windows (zenity), no terminal needed
+  --window           use the Linux graphical installer (zenity) without a terminal
   CINDER_BASE_URL    where releases come from (now: see the top of this script)
   CINDER_ALLOW_LOCAL=1  testing only: CINDER_BASE_URL may be a local release folder
 EOF
@@ -235,7 +235,7 @@ cols() {
 }
 
 banner() {
-   [ -n "$tty_out" ] || { say "Cinder installer"; return; }
+   [ -n "$tty_out" ] || { say "Cinder installer for Discord plugins"; return; }
    printf '\n'
    printf '   %s    )%s\n' "$c_flame" "$c_reset"
    printf '   %s   ) \\%s    %sCinder%s\n' "$c_flame" "$c_reset" "$c_bold$c_ember" "$c_reset"
@@ -1529,7 +1529,7 @@ do_install() {
    [ "$action" = install ] && plain_plan
    if [ -z "$yes" ] && [ "$action" = install ]; then confirm "Install Cinder?" || die "cancelled"; fi
    if [ -n "$win" ] && [ "$action" = install ]; then
-      win_dialog --question "Install Cinder $release?
+      win_dialog --question "Install Cinder $release to use plugins in Discord?
 
 Cinder will:$win_plan
 
@@ -1602,7 +1602,7 @@ choose_phoenix() {
          $6 == 1 && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
          END { print (line ? line : keep) }' "$offers")
    elif [ -n "$channel" ] || [ -n "$verbose" ]; then
-      menu pick 1 "Which Phoenix build?" "$@"
+      menu pick 1 "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
    else
       pick=1   # the build this release was tested with (phoenix_offers lists it first)
       vlog "Phoenix build: $(sed -n 1p "$offers" | cut -d'|' -f1)"
@@ -1645,9 +1645,9 @@ gate_note() {
    [ "$action" = install ] || return 0
    section "Good to know"
    win_gate=
-   gate_line "Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only."
-   gate_line "If yours isn't one of them yet, Discord shows \"No Access\" after you log in. Cinder can't"
-   gate_line "change that, and your regular Discord keeps working either way."
+   gate_line "Cinder runs on Discord's new desktop app (Phoenix). Only some accounts have access."
+   gate_line "If your account lacks access, Discord shows \"No Access\" after you log in."
+   gate_line "Cinder can't grant access. Your regular Discord keeps working either way."
    return 0
 }
 # A line of the gate note: on the terminal, and in --window's question as one paragraph.
@@ -1687,7 +1687,7 @@ plain_plan() {
    [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app${pick_version:+ ($pick_version)} from Discord ($(human "${pick_size:-0}"))"
    if [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
    else plan_line "be its own app in your menu; your regular Discord stays as it is"; fi
-   [ -n "$want_phoenix" ] && plan_line "ask you to log in to Discord once, in the new app"
+   [ -n "$want_phoenix" ] && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
    return 0
 }
@@ -1755,10 +1755,10 @@ linux_preflight() {
    # Never from the launchers (--gui, output in launcher.log): a password prompt there would wait
    # where nobody sees it.
    if [ -n "$pf_cmd" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; then
-      section "One thing first"
-      say "  Cinder needs$miss, not installed yet. This installs it:"
+      section "Required Linux packages"
+      say "  Cinder needs$miss. The installer can run this command for you."
       say "    sudo $pf_cmd"
-      if confirm "Install it now? (your password may be asked)"; then
+      if confirm "Install the required packages now? (sudo may ask for your Linux password)"; then
          if sudo sh -c "$pf_cmd || { command -v apt-get >/dev/null && apt-get update && $pf_cmd; }" </dev/tty >>"$log" 2>&1; then
             pf_missing
             [ -z "$miss" ] && { say "  $c_ok$g_ok$c_reset installed"; return 0; }
@@ -1995,7 +1995,7 @@ summary_install() {
       else open_line="Open Cinder from your app menu."; fi
    elif [ "$mode" = replace ]; then open_line="Open Discord, as always."
    else open_line="Open Cinder from Applications or the Dock."; fi
-   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app; after that it opens with Cinder." || login_line=
+   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app to start using Cinder." || login_line=
    if [ -n "$verbose" ]; then
       if [ "$os" = linux ]; then
          start="cinder (or Discord in your app menu)"
@@ -2016,7 +2016,7 @@ summary_install() {
       [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then later="Later: cinder --update to update, cinder --uninstall to remove it."
+   if [ "$os" = linux ]; then later="Run cinder --update to update Cinder or cinder --uninstall to remove it."
    else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
@@ -2397,7 +2397,7 @@ win_open() {
    win_ok || return 0
    if ! mkfifo "$work/win.fifo" 2>/dev/null; then
       vlog "no progress window: mkfifo failed in $work"
-      win_dialog --info "Installing Cinder. This takes a few minutes; a window says when it is done." --timeout=5 || :
+      win_dialog --info "Installing Cinder may take a few minutes. A window will appear when setup finishes." --timeout=5 || :
       return 0
    fi
    win_bg "$work/win.fifo" --progress --title=Cinder --width=520 --text="Installing Cinder" --percentage=0 \
