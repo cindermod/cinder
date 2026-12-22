@@ -1625,6 +1625,8 @@ OPEN_WISH_SECS = 900   # an older wish has been forgotten: Discord must not open
 
 def take_open_wish():
     """The Discord arguments of a start that came during Cinder's update, once; else None."""
+    if "open_after" not in load_state():     # (nearly always: nothing to write then)
+        return None
     w = update_state(lambda st: st.pop("open_after", None))
     try:
         fresh = 0 <= time.time() - w["at"] < OPEN_WISH_SECS

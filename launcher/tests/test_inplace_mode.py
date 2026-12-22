@@ -907,6 +907,7 @@ def test_the_exe_goes_away_right_before_it_is_started(w, monkeypatch, args, upda
     build the start fails as before."""
     w.run()
     w.answer, real, seen, new = 7, w.start, [], os.path.join(w.source, "phoenix-2.0.101990")
+    w.mp.setattr(im.Build.__init__, "__defaults__", (lambda *a, **k: (None, None, ["no map"]),))    # (none for the new build)
 
     def start(exe, a=()):
         if not seen:
