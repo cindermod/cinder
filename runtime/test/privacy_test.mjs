@@ -108,6 +108,7 @@ const ALL = ["Raw", "First", "Second", "Third", "Slowpoke", "Guard", "GuardB", "
 const only = (...names) => { for (const k of ALL) enabled.set(k, names.includes(k)); C.sync(); };
 const reset = () => { answers.length = 0; toasts.length = 0; warns.length = 0; priv.asked.length = 0; priv.seen.length = 0; };
 const msg = (content, extra) => JSON.stringify({ content, tts: false, nonce: "1", ...extra });
+let nonces = 100;   // (a message of its own each time: a new nonce; the same nonce is the same message tried again)
 const pend = text => { const v = JSON.parse(text); if (typeof v?.pending !== "number") throw new Error(`not pending: ${text}`); return v.pending; };
 const timeout = () => { now += 4500; C.tick(); };
 
@@ -346,7 +347,7 @@ const timeout = () => { now += 4500; C.tick(); };
     const RES = "res:POST /channels/:id/attachments";
     const slot = () => parse(C.http(SLOT, "/channels/1/attachments", 0, JSON.stringify({ files: [{ filename: "image.png", id: "0" }] }))).files[0].filename;
     const answer = up => C.http(RES, "/channels/1/attachments", 200, JSON.stringify({ attachments: [{ id: 0, upload_url: "https://x", upload_filename: up }] }));
-    const send = up => parse(C.http(SEND, "/channels/1/messages", 0, msg("", { attachments: [{ id: "0", filename: "image.png", uploaded_filename: up }] })))?.attachments?.[0]?.filename;
+    const send = up => parse(C.http(SEND, "/channels/1/messages", 0, msg("", { nonce: String(nonces++), attachments: [{ id: "0", filename: "image.png", uploaded_filename: up }] })))?.attachments?.[0]?.filename;
     // Discord's answers out of order, upload names that carry the file name (Discord's form)
     const a = slot(), b = slot();
     answer(`u/2/${b}`); answer(`u/1/${a}`);
@@ -426,21 +427,31 @@ const timeout = () => { now += 4500; C.tick(); };
     Anon.settings.store.anonymiseByDefault = true;
     Anon.settings.store.method = 0;   // Random
     const RES = "res:POST /channels/:id/attachments";
-    const slots = (ch, files) => parse(C.http(SLOT, `/channels/${ch}/attachments`, 0, JSON.stringify({ files }))).files.map(f => f.filename);
+    const slots = (ch, files) => { const r = parse(C.http(SLOT, `/channels/${ch}/attachments`, 0, JSON.stringify({ files }))); return (r === "(original)" ? files : r.files).map(f => f.filename); };
     const answer = (ch, list) => C.http(RES, `/channels/${ch}/attachments`, 200, JSON.stringify({ attachments: list }));
-    const send = (ch, atts) => (parse(C.http(SEND, `/channels/${ch}/messages`, 0, msg("", { attachments: atts })))?.attachments ?? []).map(a => a.filename);
+    const send = (ch, atts, nonce = String(nonces++)) => (parse(C.http(SEND, `/channels/${ch}/messages`, 0, msg("", { nonce, attachments: atts })))?.attachments ?? []).map(a => a.filename);
     // a phone host: the message names the file by id and file name only, after Discord's answer and
     // a settings change
     const [p1] = slots(5, [{ id: "0", filename: "cat.jpg" }]);
     answer(5, [{ id: 0, upload_url: "https://x", upload_filename: "u/opaque" }]);
     Anon.settings.store.anonymiseByDefault = false;
     check("phone shape (no uploaded_filename), after the answer and a settings change: the slot's name", send(5, [{ id: "0", filename: "cat.jpg" }]), [p1]);
-    check("... sent again (a retried message): the same name", send(5, [{ id: "0", filename: "cat.jpg" }]), [p1]);
+    check("... sent again (a new message, no new upload): the slot's name", send(5, [{ id: "0", filename: "cat.jpg" }]), [p1]);
     Anon.settings.store.anonymiseByDefault = true;
     // a retried upload: the abandoned slot's name is never used
     const [gone] = slots(6, [{ id: "0", filename: "dog.png" }]);
     const [retry] = slots(6, [{ id: "0", filename: "dog.png" }]);
-    check("a retried upload: the message takes the retry's name, not the abandoned one's", [send(6, [{ id: "0", filename: "dog.png" }])[0] === retry, gone !== retry], [true, true]);
+    check("a retried upload: the message takes the retry's name, not the abandoned one's", [send(6, [{ id: "0", filename: "dog.png" }], "dog")[0] === retry, gone !== retry], [true, true]);
+    check("... the message tried again (same nonce): the same name", send(6, [{ id: "0", filename: "dog.png" }], "dog"), [retry]);
+    // an upload made with the setting off and abandoned, the setting on, the file again: the message
+    // and every try of it after that keep the made-up name, never the original
+    Anon.settings.store.anonymiseByDefault = false;
+    slots(10, [{ id: "0", filename: "pic.png" }]);
+    Anon.settings.store.anonymiseByDefault = true;
+    const [made] = slots(10, [{ id: "0", filename: "pic.png" }]);
+    const tries = [1, 2, 3].map(() => send(10, [{ id: "0", filename: "pic.png" }], "pic")[0]);
+    check("abandoned plain upload, made-up retry: every try of the message keeps the made-up name", tries, [made, made, made]);
+    check("... a new message of that file (no new upload): the made-up one too, never the abandoned original", send(10, [{ id: "0", filename: "pic.png" }])[0] === made, true);
     // two ids, the same file name, named in reverse order
     const [a0, a1] = slots(7, [{ id: "0", filename: "image.png" }, { id: "1", filename: "image.png" }]);
     check("two ids with the same file name, in reverse order: each its own", send(7, [{ id: "1", filename: "image.png" }, { id: "0", filename: "image.png" }]), [a1, a0]);

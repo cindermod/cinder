@@ -67,8 +67,11 @@ const settings = definePluginSettings({
 //   (it ends with the name the slot asked for);
 // - else (a phone host sends no uploaded_filename) by channel, id and original name: the newest
 //   such slot, since a retried upload asks again and the older one was abandoned.
-// A slot stays after its message (marked sent): a message sent again finds the same name; one not
-// sent yet is chosen first.
+// A slot stays after its message (marked sent); one not sent yet is chosen first, but never a slot
+// that kept the original name (made with the setting off) when a newer one of the same file has a
+// made-up name: that older upload was abandoned for the newer one.
+// A message tried again (the same nonce) names each file as its first try did, once that was a
+// made-up name, whatever happened to the uploads since (retried). A new nonce is a new message.
 type Slot = { channel: string; id: string; original: string; name: string; upload?: string; sent?: boolean; };
 const slots: Slot[] = [];
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
@@ -80,20 +83,38 @@ function nameFor(originalFileName: string) {
     return anonymise(originalFileName);
 }
 
-// The newest slot that fits, one not sent yet first.
+// The newest slot that fits, one not sent yet first; after a slot with a made-up name, none older
+// that kept the original one.
 function newest(fits: (s: Slot) => boolean) {
-    let pick: Slot | undefined;
+    let pick: Slot | undefined, madeUp = false;
     for (let i = slots.length - 1; i >= 0; i--) {
         const s = slots[i];
         if (!fits(s)) continue;
+        const plain = s.name === s.original;
+        if (plain && madeUp) continue;
+        madeUp ||= !plain;
         if (!s.sent) return s;
         pick ??= s;
     }
     return pick;
 }
 
-// The name a message's attachment goes by: its own upload slot's.
-function sentName(channel: string, a: any) {
+// "<channel>/<nonce>/<attachment id>/<file name>" -> the made-up name its message's first try used.
+const tried = new Map<string, string>();
+
+// The name a message's attachment goes by: its first try's (the same message again), else its own
+// upload slot's.
+function sentName(channel: string, a: any, nonce: unknown) {
+    const key = nonce !== undefined && nonce !== null && nonce !== "" ? `${channel}/${nonce}/${a.id}/${a.filename}` : "";
+    if (key && tried.has(key)) return tried.get(key)!;
+    const name = slotName(channel, a);
+    if (key && name !== a.filename) {
+        tried.set(key, name);
+        if (tried.size > 500) tried.delete(tried.keys().next().value!);
+    }
+    return name;
+}
+function slotName(channel: string, a: any) {
     const up = a.uploaded_filename;
     const here = (s: Slot) => s.channel === channel;
     let slot = typeof up === "string" && up
@@ -154,7 +175,7 @@ export default definePlugin({
         "POST /channels/:id/messages"(body, { path }) {
             if (!Array.isArray(body?.attachments) || !body.attachments.length) return;
             const channel = channelOf(path);
-            const attachments = body.attachments.map(a => a?.filename ? { ...a, filename: sentName(channel, a) } : a);
+            const attachments = body.attachments.map(a => a?.filename ? { ...a, filename: sentName(channel, a, body.nonce) } : a);
             return { ...body, attachments };
         },
     },

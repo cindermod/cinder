@@ -203,4 +203,84 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
     }
     check(`desktop: ${RUNS} random orders of events (seed ${SEED}): the rule holds (${sent} sent)`, failures, 0);
 }
+
+// ---- AnonymiseFileNames: uploads asked for, answered or not, abandoned, retried; messages sent and
+// tried again, in both shapes (with Discord's upload name, and without: a phone); the setting
+// switched on and off at random. The rule, for each file of each message:
+// - a message tried again (the same nonce) names a file as its first try did once that was a
+//   made-up name, whatever happened to the uploads since;
+// - with Discord's upload name of a known upload: that upload's name (unless the rule above);
+// - the original name only when the newest upload of that file kept it (made with the setting
+//   off), or there is none and the setting is off.
+{
+    failures = 0;
+    const SLOT = "req:POST /channels/:id/attachments", RES = "res:POST /channels/:id/attachments";
+    const E = bootCinder({
+        now: () => 1000,
+        hostInfo: () => JSON.stringify({ contract: 1, platform: "ios", client: "react-native", arch: "arm64", features: PHONE }),
+        httpDone: () => true, pluginEnabled: name => name === "AnonymiseFileNames",
+    }, { without: ["runJobs", "waitIO"] });
+    const [{ default: Anon }] = await bundle(["plugins/anonymiseFileNames/index.ts"], { imports: BOOT_IMPORTS });
+    E.sync();
+    Anon.settings.store.method = 0;   // Random: every name its own
+    const FILES = ["a.png", "b.png"], IDS = ["0", "1"], CHANNELS = ["1", "2"];
+    let counter = 0, checked = 0;
+    for (let run = 0; run < Math.ceil(RUNS / 10); run++) {
+        const slots = [], messages = [], first = new Map(), log = [];
+        for (let step = 0; step < 40; step++) {
+            const r = rnd();
+            const ch = pick(CHANNELS);
+            if (r < 0.1) { Anon.settings.store.anonymiseByDefault = !Anon.settings.store.anonymiseByDefault; log.push(`setting ${Anon.settings.store.anonymiseByDefault ? "on" : "off"}`); }
+            else if (r < 0.45) {   // an upload slot for one or two files
+                // (ids differ within a request, as Discord's do; file names may repeat)
+                const ids = rnd() < 0.5 ? IDS : [...IDS].reverse();
+                const files = (rnd() < 0.7 ? [0] : [0, 1]).map(k => ({ id: ids[k], filename: pick(FILES) }));
+                const a = E.http(SLOT, `/channels/${ch}/attachments`, 0, JSON.stringify({ files }));
+                const names = a === "" ? files.map(f => f.filename) : JSON.parse(a).files.map(f => f.filename);
+                const made = files.map((f, k) => ({ ch, id: f.id, original: f.filename, name: names[k], token: null, at: counter++ }));
+                slots.push(...made);
+                log.push(`slot ${ch}: ${made.map(m => `${m.id}/${m.original}->${m.name}`).join(" ")}`);
+                if (rnd() < 0.6) {   // Discord's answer (else: never seen, or the upload is abandoned)
+                    const list = made.map(m => ({ id: +m.id, upload_url: "https://x", upload_filename: rnd() < 0.5 ? `u/${counter++}/${m.name}` : `u/opaque${counter++}` }));
+                    E.http(RES, `/channels/${ch}/attachments`, 200, JSON.stringify({ attachments: list }));
+                    list.forEach((l, k) => { made[k].token = l.upload_filename; });
+                }
+            } else {   // a message: a new one, or one tried again (the same nonce)
+                let m;
+                if (messages.length && rnd() < 0.4) {
+                    m = pick(messages);
+                    // tried again: the same files; with Discord's upload names the latest the host knows
+                    m = { ...m, atts: m.atts.map(a => {
+                        const newer = slots.filter(s => s.ch === m.ch && s.id === a.id && s.original === a.filename && s.token).pop();
+                        return m.shape && newer && rnd() < 0.5 ? { ...a, uploaded_filename: newer.token } : a;
+                    }) };
+                } else {
+                    const shape = rnd() < 0.5;   // with Discord's upload names
+                    const mine = slots.filter(s => s.ch === ch);
+                    const atts = (mine.length && rnd() < 0.8 ? [pick(mine)] : [{ id: pick(IDS), original: pick(FILES), token: null }])
+                        .map(s => ({ id: s.id, filename: s.original, ...(shape && s.token ? { uploaded_filename: s.token } : {}) }));
+                    m = { ch, nonce: String(counter++), atts, shape };
+                    messages.push(m);
+                }
+                const a = E.http(SEND, `/channels/${m.ch}/messages`, 0, JSON.stringify({ content: "", nonce: m.nonce, attachments: m.atts }));
+                const got = a === "" ? m.atts.map(x => x.filename) : JSON.parse(a).attachments.map(x => x.filename);
+                log.push(`send ${m.ch}#${m.nonce}: ${m.atts.map((x, k) => `${x.id}/${x.filename}${x.uploaded_filename ? `@${x.uploaded_filename}` : ""}->${got[k]}`).join(" ")}`);
+                m.atts.forEach((x, k) => {
+                    checked++;
+                    const name = got[k], key = `${m.ch}/${m.nonce}/${x.id}/${x.filename}`;
+                    if (first.has(key)) { if (name !== first.get(key)) fail(`tried again, ${x.filename} became ${name}, not ${first.get(key)} as before`, log); return; }
+                    if (name !== x.filename) first.set(key, name);
+                    const known = x.uploaded_filename && slots.find(s => s.ch === m.ch && s.token === x.uploaded_filename);
+                    if (known && name !== known.name) fail(`${x.filename} with upload ${x.uploaded_filename} named ${name}, not that upload's ${known.name}`, log);
+                    if (name === x.filename) {
+                        const newest = slots.filter(s => s.ch === m.ch && s.id === x.id && s.original === x.filename).pop();
+                        if (newest ? newest.name !== newest.original : Anon.settings.store.anonymiseByDefault)
+                            fail(`${x.filename} went out under its original name (newest upload: ${newest ? newest.name : "none"}, setting ${Anon.settings.store.anonymiseByDefault ? "on" : "off"})`, log);
+                    }
+                });
+            }
+        }
+    }
+    check(`uploads: ${Math.ceil(RUNS / 10)} random runs of 40 events (seed ${SEED}): each file named by the rule (${checked} files)`, failures, 0);
+}
 done();
