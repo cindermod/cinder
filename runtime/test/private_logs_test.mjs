@@ -32,10 +32,11 @@ const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.m
         globalThis.__cinderRestDone(rests.at(-1)[0], status, '{"message":"SECRET"}', error);
         return p;
     };
-    check("no ids, no query, not what the system says", await failed(`/channels/${ID}/messages/search`, { content: "SECRET" }), "GET /channels/:id/messages/search: status 404");
+    check("no ids, no query, not what the system says", await failed(`/channels/${ID}/messages/search`, { content: "SECRET" }), "GET /channels/:id/messages/search: HTTP 404");
     for (const [path, route] of [["/invites/SECRET", "/invites/:id"], ["/guilds/templates/secret", "/guilds/templates/:id"], [`/webhooks/${ID}/SECRET-token`, "/webhooks/:id/:id"], [`/interactions/${ID}/aW50SECRET/callback`, "/interactions/:id/:id/callback"],
         [`/channels/${ID}/messages/${ID}/reactions/secret/@me`, "/channels/:id/messages/:id/reactions/:id/@me"], ["/entitlements/gift-codes/secret", "/entitlements/gift-codes/:id"], ["/users/@me/relationships", "/users/@me/relationships"]])
         check(route, await failed(path, undefined, "0"), `GET ${route}: no answer`);
+    check("Cinder's own words for it stay", await failed("/users/@me", undefined, "0", "timed out"), "GET /users/@me: timed out");
     check("a request that can't be made", await said(RestAPI.get(`/off/${ID}`)), "GET /off/:id: not supported");
     const f = said(fetch("https://site.example/SECRET?q=SECRET#SECRET"));
     globalThis.__cinderFetchDone(fetches.at(-1)[0], "0", "Could not resolve https://site.example/SECRET");
@@ -46,11 +47,38 @@ const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.m
 {   // ---- what the log makes of it: the kind, a status number, the place in the code ----
     const line = (level, ...args) => { log.length = 0; console[level](...args); return log.join(); };
     const e = Object.assign(new TypeError("SECRET"), { status: 404, body: { code: 10003, message: "SECRET" } });
-    ok("an error", /^error it failed: TypeError, status 404, code 10003\n +at /.test(line("error", "it failed:", e)) && !log[0].includes("SECRET"), log[0]);
+    check("an error", line("error", "it failed:", e), "error it failed: TypeError, status 404, code 10003");
     ok("the same without a level, and alone", !line("info", e).includes("SECRET") && !line("log", "x", e).includes("SECRET"));
     ok("an odd one", !line("error", "x", Object.assign(new Error("SECRET"), { name: "SECRET words", status: "SECRET", code: "SECRET", stack: "Error: SECRET\n  SECRET\n    at https://x/SECRET:1" })).includes("SECRET"), log[0]);
-    check("one that can't be read", line("warn", "x", Object.defineProperty(new Error("SECRET"), "name", { get() { throw e; } })).split("\n")[0], "warn x Error");
+    check("one that can't be read", line("warn", "x", Object.defineProperty(new Error("SECRET"), "name", { get() { throw e; } })), "warn x Error");
     check("a thrown text, an answer, a list", [line("error", "x", "SECRET"), line("warn", "x", { status: 500, body: "SECRET" }), line("error", "x", ["SECRET"])], ["error x (a text)", "warn x (an answer, status 500)", "error x (an object)"]);
+    // ---- the place: only in a file of ours ----
+    const at = (...lines) => line("error", "x", Object.assign(new Error("SECRET"), { stack: lines.join("\n") })).split("\n").slice(1).map(l => l.trim());
+    const files = fs.readdirSync(path.join(R, "js"), { recursive: true }).filter(f => f.endsWith(".js")).map(f => `js/${f.replaceAll("\\", "/")}`);
+    check("every module of Cinder's is known, on the desktop and on a phone", files.flatMap(f => [f, f.slice(3)].filter(name => at(`    at f (${name}:12:3)`)[0] !== `at ${f}:12`)), []);
+    check("and nothing that is gone", at(...["js/@api/Gone.js", "js/index.js", "@webpack/other.js"].map(f => `    at f (${f}:1:1)`)), []);
+    check("how the engines write it", at("    at start (js/cinder/rest.js:5:7)", "    at js/cinder/rest.js:6", "    at async get (js/cinder/rest.js:7:1)", "    at Object.a.b [as c] (js/cinder/rest.js:8:1)"), [5, 6, 7, 8].map(n => `at js/cinder/rest.js:${n}`));
+    check("a text that looks like a place, and names that somebody wrote", at("Error: SECRET", "    at SECRET", "    at SECRET words", "    at SECRET (SECRET.js:1:2)", "    at https://x/SECRET:1:2", "  at SECRET js/cinder.js", "    at SECRET (js/cinder/rest.js:9:1)", "    at js/cinder/rest.js:SECRET"),
+        ["at js/cinder/rest.js:9"]);
+    check("the same in the error's own text", line("error", "x", new Error("a\n    at SECRET (SECRET.js:1:2)\n    at SECRET words")).includes("SECRET"), false);
+    const [{ default: Mine }] = await bundle([{ ts: 'import definePlugin from "@utils/types"; export default definePlugin({ name: "Mine", description: "d", authors: [], start() { throw new Error("SECRET"); } });' }]);
+    log.length = 0;
+    C.sync();
+    ok("a plugin's own file is known once it is defined", Mine.cinderFailed && /^error Mine start: Error\n    at bundle\.mjs:\d+/.test(log[0]), log[0]);
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 0;
+    const plugin = C.definePlugin({ name: "Nowhere", description: "d", authors: [] });
+    Error.stackTraceLimit = limit;
+    check("one that is defined where no place is known is defined all the same", plugin.name, "Nowhere");
+    // ---- what can't be read ----
+    const trap = get => new Proxy(new Error("SECRET"), { get, getPrototypeOf: () => { throw new Error("SECRET"); } });
+    const odd = [Object.defineProperty(new Error("SECRET"), "status", { get() { throw e; } }), Object.defineProperty(new Error("SECRET"), "stack", { get() { throw e; } }), Object.assign(new Error("SECRET"), { body: Object.defineProperty({}, "code", { get() { throw e; } }) }),
+        Object.assign(new Error("SECRET"), { stack: { toString() { throw e; } }, name: { toString() { throw e; } }, message: 5 }), trap(() => { throw e; }), trap(() => trap(() => { throw e; })),
+        { get status() { throw e; } }, { toJSON() { throw e; }, toString() { throw e; } }, Object.create(null), Symbol("SECRET"), () => "SECRET", 5n];
+    ok("reading it never breaks anything, at any level", ["error", "warn", "info", "log", "debug"].every(level => odd.every(v => { log.length = 0; console[level]("x", v); return log.length === 1 && log[0].startsWith(`${level} x`); })));
+    ok("nor says anything, where something has gone wrong", odd.every(v => !line("error", "x", v).includes("SECRET")), odd.map(v => line("error", "x", v)).join(" | "));
+    let reads = 0;
+    check("read once", line("warn", "x", { get status() { return reads++ ? "SECRET" : 500; } }), "warn x (an answer, status 500)");
     // The engine's own sentences: QuickJS's, and those of other engines. In fixed words, without the name.
     const reason = (E, text) => line("error", "x", new E(text)).split("\n")[0];
     const says = [[TypeError, "cannot read property 'SECRET' of undefined", "cannot read property of undefined"], [TypeError, "Cannot read properties of null (reading 'SECRET')", "cannot read property of null"],
@@ -64,8 +92,11 @@ const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.m
     try { JSON.parse("SECRET {"); } catch (x) { real = x; }
     ok("a real one", line("error", "x", real).startsWith("error x SyntaxError, invalid JSON") && !log[0].includes("SECRET"), log[0]);
     check("numbers stay, and what a plugin's author writes while trying something out", [line("error", "x", 5, true, null, ""), line("info", "x", "word", { a: 1 })], ["error x 5 true null ", 'info x word {"a":1}']);
-    check("ids and addresses, whoever writes them", [line("info", `opened ${ID}, 7 of 1234567`), line("log", "from https://me:SECRET@site.example/SECRET?q=SECRET#SECRET, then"), line("warn", "discord://-/channels/SECRET/SECRET")],
-        ["info opened :id, 7 of 1234567", "log from https://site.example then", "warn discord://-"]);
+    // One list for this and for core/log_clean.h. The cases with "written" are for the last step only: that one cleans
+    // every line from here once more.
+    const cases = JSON.parse(fs.readFileSync(path.join(R, "test/log_cases.json"), "utf8")).filter(c => !c.written).map(c => [c.in, c.out]);
+    cases.push(["name.123456789012345678 took 0.12345678901234567 ms", "name.:id took 0.12345678901234567 ms"]);
+    check("ids and addresses, whoever writes them", cases.map(([text]) => line("info", text)), cases.map(([, out]) => `info ${out}`));
     const { Logger } = globalThis.shims;
     log.length = 0;
     new Logger("P").error("it failed:", e, "SECRET");
@@ -94,6 +125,16 @@ for (const [service, key] of [["google"], ["deepl", "deeplApiKey"], ["kagi", "ka
     }
 }
 Translate.settings.store.autoTranslate = false;
+for (const service of ["google", "deepl", "kagi"]) {
+    Translate.settings.store.service = service;
+    const said = [];
+    for (const answer of ['SECRET {"', '"SECRET"', "null", '["SECRET"]', '{"translations":"SECRET","translation":{"SECRET":1}}', '{"translations":[{"text":["SECRET"]}]}', '{"translations":[]}', "<html>SECRET</html>"]) {
+        globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => answer, json: async () => JSON.parse(answer) });
+        const e = await Translate.translate("received", "SECRET").then(() => ({ message: "fine" }), x => x);
+        said.push(...new Set([e.message, String(e.stack ?? "").includes("SECRET")]));
+    }
+    check(`${service}: an answer that can't be read is only that, for whoever catches it`, [...new Set(said)], ["The answer of the translation service wasn't readable", false]);
+}
 
 // ---- GifProviderSwitcher: a search ----
 globalThis.fetch = async url => { throw new TypeError(`error sending request for url (${url}) SECRET`); };

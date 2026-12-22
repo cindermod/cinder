@@ -257,7 +257,8 @@ def session_id():
 
 
 KEEP = 2
-LEFTOVER_RE = re.compile(r"phoenix-\d+\.\d+\.\d+\.(partial|old-\d+)")  # update.py temp folders
+# update.py temp folders: phoenix-<ver>.partial, .old-<time> and .old-<time>-<n> (swap_in, a name taken)
+LEFTOVER_RE = re.compile(r"phoenix-\d+\.\d+\.\d+\.(partial|old-\d+(?:-\d+)?)")
 
 log = logging.getLogger("cinder")
 
@@ -415,10 +416,9 @@ def setup_logging(path=None):
     path = path or LOG_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
     log.setLevel(logging.INFO)
-    buildinfo.restart_old_logs(os.path.join(LOCAL, "Cinder") if path == LOG_PATH else os.path.dirname(path))
-    log.addHandler(buildinfo.LogFile(path))
     if sys.stderr is not None:  # None under pythonw
         log.addHandler(logging.StreamHandler(sys.stderr))
+    buildinfo.log_to(log, path, os.path.join(LOCAL, "Cinder") if path == LOG_PATH else os.path.dirname(path))
 
 
 @contextlib.contextmanager

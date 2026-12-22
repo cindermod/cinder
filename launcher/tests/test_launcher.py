@@ -215,6 +215,42 @@ def test_prune_keeps_newest_two(tmp_path):
     assert got == ["phoenix-2.0.1", "phoenix-2.0.10.partial", "phoenix-2.0.2", "phoenix-2.0.9.old-123"]
 
 
+def test_prune_removes_backups_under_both_names(tmp_path):
+    """update.py's swap_in names a backup .old-<time>, or .old-<time>-<n> when that is taken. Both
+    are leftovers the cleanup removes, or a full copy of Discord stays behind for good."""
+    out = str(tmp_path)
+    write(os.path.join(out, "phoenix-2.0.9", "build.json"), "{}")
+    for name in ("phoenix-2.0.9.old-1700000000", "phoenix-2.0.9.old-1700000000-1", "phoenix-2.0.9.old-1700000000-12"):
+        write(os.path.join(out, name, "build.json"), "{}")
+    os.makedirs(os.path.join(out, "phoenix-2.0.9.old-x"))          # not a name update.py makes: left alone
+    cinder.prune(out, keep=2, protect=())
+    assert sorted(os.listdir(out)) == ["phoenix-2.0.9", "phoenix-2.0.9.old-x"]
+
+
+def test_a_backup_swap_in_could_not_delete_is_cleaned_up(tmp_path):
+    """The real swap: .old-<time> taken, the new backup can't be deleted (a file in it held), and the
+    launcher's cleanup removes it."""
+    try:
+        import pefile  # noqa: F401  (update.py imports the scanner)
+        import update
+    except ImportError as e:
+        raise unittest.SkipTest(f"patcher not importable: {e}")
+    out = tmp_path / "builds"
+    dst = out / "phoenix-2.0.9"
+    write(os.path.join(dst, "build.json"), "{}")
+    os.makedirs(out / "phoenix-2.0.9.old-1700000000")               # taken by an earlier swap
+    tmp = out / "phoenix-2.0.9.partial"
+    write(os.path.join(tmp, "build.json"), "{}")
+    real = update.shutil.rmtree
+    held = lambda p, *a, **k: None if ".old-" in str(p) else real(p, *a, **k)   # the backup stays
+    with mock.patch.object(update.time, "time", lambda: 1700000000.0), mock.patch.object(update.shutil, "rmtree", held):
+        assert update.swap_in(str(tmp), str(dst)) == 0
+    assert sorted(p.name for p in out.iterdir()) == ["phoenix-2.0.9", "phoenix-2.0.9.old-1700000000",
+                                                      "phoenix-2.0.9.old-1700000000-1"]
+    cinder.prune(str(out), keep=2, protect=())
+    assert sorted(p.name for p in out.iterdir()) == ["phoenix-2.0.9"]
+
+
 def test_prune_never_removes_protected(tmp_path):
     out = str(tmp_path)
     for v in ("2.0.1", "2.0.2", "2.0.3"):
@@ -1160,6 +1196,186 @@ def test_every_log_from_before_is_started_again(tmp_path):
     assert ids.read_text().endswith("\n1\n") and (tmp_path / "install.log").read_text() == buildinfo.LOG_FIRST
     assert all((tmp_path / p).read_text() == buildinfo.LOG_FIRST + "new\n" for p in logs if p not in ("vpcore.log", "install.log"))
     buildinfo.restart_old_logs(str(tmp_path / "nothing"))
+
+
+def not_logs(folder):
+    """Puts something else where logs should be: {name: a check that it is untouched}. All of it in this folder, which the
+    test has just made, and so is what the links point to."""
+    letter, made = os.path.join(folder, "letter.txt"), {}
+    with open(letter, "w") as f:
+        f.write("12:00 my own letter\n")
+    same = lambda: open(letter).read() == "12:00 my own letter\n"
+    os.link(letter, os.path.join(folder, "launcher.log"))
+    made["launcher.log"] = lambda: same() and os.stat(letter).st_nlink == 2
+    os.mkdir(os.path.join(folder, "redirect.log"))
+    made["redirect.log"] = lambda: os.path.isdir(os.path.join(folder, "redirect.log")) and not os.listdir(os.path.join(folder, "redirect.log"))
+    try:        # needs a privilege on Windows
+        os.symlink("letter.txt", os.path.join(folder, "install.log"))
+        os.symlink("nothing", os.path.join(folder, "cinder.log"))
+        made["install.log"] = lambda: same() and os.path.islink(os.path.join(folder, "install.log"))
+        made["cinder.log"] = lambda: os.path.islink(os.path.join(folder, "cinder.log")) and not os.path.exists(os.path.join(folder, "nothing"))
+    except OSError:
+        pass
+    if os.name == "nt" or os.geteuid() != 0:        # root can write anything
+        path = os.path.join(folder, "vpcore.log")
+        with open(path, "w") as f:
+            f.write("12:00 read only\n")
+        os.chmod(path, 0o400)
+        made["vpcore.log"] = lambda: open(path).read() == "12:00 read only\n"
+    return made
+
+
+def folder_link(target, link):
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(target, link)     # needs no privilege
+    else:
+        os.symlink(target, link)
+
+
+def test_only_a_plain_file_with_one_name_is_a_log(tmp_path):
+    """Writing through a link would change somebody's own file."""
+    home = str(tmp_path)
+    made = not_logs(home)
+    assert sorted(buildinfo.restart_old_logs(home)) == sorted(made)
+    for name, untouched in made.items():
+        for create in (True, False):
+            try:
+                os.close(buildinfo.open_log(os.path.join(home, name), create))
+                assert False, name
+            except buildinfo.NotALog:
+                pass
+        try:
+            buildinfo.LogFile(os.path.join(home, name)).close()
+            assert False, name
+        except buildinfo.NotALog:
+            pass
+        assert untouched(), name
+        assert not buildinfo.is_plain(os.path.join(home, name)) or name == "vpcore.log", name
+
+
+def test_a_launcher_without_a_log_says_so_once_and_goes_on(tmp_path):
+    import contextlib as cl, io, logging
+    home = str(tmp_path)
+    made = not_logs(home)
+    log, said = logging.getLogger("cinder-test-no-log"), io.StringIO()
+    log.propagate = False
+    with cl.redirect_stderr(said):
+        buildinfo.log_to(log, os.path.join(home, "launcher.log"), home)
+        for i in range(3):
+            log.warning("line %d", i)
+    log.handlers.clear()
+    assert said.getvalue().count("launcher.log isn't written") == 1 and "line" not in said.getvalue(), said.getvalue()
+    assert all(untouched() for untouched in made.values())
+    # In a folder where only the others are odd, this one has the log, and says it about them.
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "letter.txt").write_text("my own letter\n")
+    os.link(other / "letter.txt", other / "vpcore.log")
+    buildinfo.log_to(log, str(other / "launcher.log"), str(other))
+    for h in log.handlers:
+        h.close()
+    log.handlers.clear()
+    text = (other / "launcher.log").read_text()
+    assert text.count("vpcore.log isn't a plain file of Cinder's") == 1 and (other / "letter.txt").read_text() == "my own letter\n"
+
+
+def test_cinders_folder_may_be_a_link_to_another_disk(tmp_path):
+    disk, link = tmp_path / "disk", tmp_path / "Cinder"
+    disk.mkdir()
+    (disk / "vpcore.log").write_text("12:00 SECRET\n")
+    folder_link(str(disk), str(link))
+    assert buildinfo.restart_old_logs(str(link)) == []
+    assert (disk / "vpcore.log").read_text() == buildinfo.LOG_FIRST
+    h = buildinfo.LogFile(str(link / "launcher.log"))
+    h.doRollover()
+    h.close()
+    assert sorted(os.listdir(disk)) == ["launcher.log", "launcher.log.1", "vpcore.log"]
+
+
+def test_a_full_log_never_moves_over_something_else(tmp_path):
+    letter, path = tmp_path / "letter.txt", tmp_path / "launcher.log"
+    letter.write_text("my own letter\n")
+    os.link(letter, str(path) + ".1")
+    import logging
+    h = buildinfo.LogFile(str(path))
+    for i in range(3):
+        h.emit(logging.LogRecord("x", logging.INFO, "", 0, "old %d", (i,), None))
+    h.doRollover()
+    h.emit(logging.LogRecord("x", logging.INFO, "", 0, "new", (), None))
+    h.close()
+    text = path.read_text()
+    assert text.startswith(buildinfo.LOG_FIRST) and "new" in text and "old" not in text
+    assert letter.read_text() == "my own letter\n" and os.stat(letter).st_nlink == 2
+
+
+def test_two_helpers_in_a_row_both_stay_in_the_log(tmp_path):
+    """Linux: buildinfo.py FOLDER <what a helper said, the first time into no log or an empty one."""
+    import subprocess as sp
+    tool = os.path.join(REPO, "patcher", "buildinfo.py")
+    for case in ("none", "empty"):
+        home = tmp_path / case
+        home.mkdir()
+        if case == "empty":
+            (home / "launcher.log").write_text("")
+        for said in ("first /home/SECRET/x\n", "second https://site.example/SECRET\n"):
+            r = sp.run([sys.executable, tool, str(home)], input=said.encode(), capture_output=True)
+            assert r.returncode == 0, r.stderr
+        assert (home / "launcher.log").read_text() == buildinfo.LOG_FIRST + "first /home/~/x\nsecond https://site.example\n"
+    home = tmp_path / "link"
+    home.mkdir()
+    (home / "letter.txt").write_text("my own letter\n")
+    os.link(home / "letter.txt", home / "launcher.log")
+    r = sp.run([sys.executable, tool, str(home)], input=b"x\n", capture_output=True, text=False)
+    assert r.returncode == 1 and b"launcher.log isn't written" in r.stderr and (home / "letter.txt").read_text() == "my own letter\n"
+
+
+def test_the_installers_never_write_through_a_link(tmp_path):
+    import re, shutil
+    import subprocess as sp
+    ran = 0
+    run_sh, run_ps = shutil.which("sh"), [e for e in ("powershell", "pwsh") if os.name == "nt" and shutil.which(e)]
+    for shell in ([run_sh] if run_sh else []) + run_ps:
+        root = tmp_path / os.path.splitext(os.path.basename(shell))[0]
+        odd, fine = root / "a" / "Cinder", root / "disk"
+        (root / "b").mkdir(parents=True)
+        odd.mkdir(parents=True)
+        fine.mkdir()
+        made = not_logs(str(odd))
+        (fine / "install.log").write_text("12:00 SECRET\n")
+        (fine / "launcher.log").write_text("12:00 SECRET\n")
+        folder_link(str(fine), str(root / "b" / "Cinder"))
+        (root / "said.txt").write_text("a line from /home/SECRET/x\n")
+        if shell == run_sh:
+            source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
+            part = source[source.index("clean_log() {"):source.index("say() { printf")]
+            script = part + 'log=said.txt action=install\nfor state_dir in "$PWD/a/Cinder" "$PWD/b/Cinder" "$PWD/b/Cinder"; do keep_run_log 0; done\n' \
+                'mkdir dry; ln said.txt dry/log; dry_run=1 CINDER_TEST_LOG="$PWD/dry/log"; keep_run_log 0; CINDER_TEST_LOG="$PWD/dry/new"; keep_run_log 0\n'
+            (root / "run.sh").write_bytes(script.encode())
+            r = sp.run([shell, "run.sh"], cwd=root, stdin=sp.DEVNULL, capture_output=True, text=True)
+        else:
+            source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
+            part = source[source.index("function Log-Keep-Path"):source.index("function Banner")]
+            script = "function W { Write-Output ($args -join ' ') }\n" + part + """
+$script:LogPath = Join-Path $PWD 'said.txt'
+foreach ($h in 'a', 'b', 'b') { $script:LocalAppData = Join-Path $PWD $h; $script:CinderHome = Join-Path $script:LocalAppData 'Cinder'; Keep-Log 'ok' }
+New-Item -ItemType Directory dry | Out-Null; New-Item -ItemType HardLink -Path dry/log -Target said.txt | Out-Null
+$DryRun = $true; $env:CINDER_TEST_LOG = Join-Path $PWD 'dry/log'; Keep-Log 'ok'; $env:CINDER_TEST_LOG = Join-Path $PWD 'dry/new'; Keep-Log 'ok'
+"""
+            (root / "run.ps1").write_text(script, encoding="utf-8-sig")
+            r = sp.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "run.ps1"], cwd=root, stdin=sp.DEVNULL, capture_output=True, text=True)
+        said = r.stdout + r.stderr
+        for name, untouched in made.items():
+            assert untouched(), (shell, name, said)
+        if "install.log" in made:
+            assert "not logged" in said or "isn't logged" in said, (shell, said)
+        text = (fine / "install.log").read_text(encoding="utf-8")
+        assert text.startswith(buildinfo.LOG_FIRST) and text.count("a line from /home/~/x") == 2 and "SECRET" not in text, (shell, text, said)
+        assert (root / "said.txt").read_text() == "a line from /home/SECRET/x\n" and (root / "dry" / "new").read_text(encoding="utf-8").startswith(buildinfo.LOG_FIRST), (shell, said)
+        assert not [n for d in (odd, fine, root / "dry") for n in os.listdir(d) if n.startswith(".log")], shell
+        ran += 1
+    if not ran:
+        raise unittest.SkipTest("neither sh nor PowerShell")
 
 
 def test_the_first_line_is_the_same_everywhere():

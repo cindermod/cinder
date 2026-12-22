@@ -18,7 +18,7 @@
  {"in": "opened 123456789012345678, 7 of 1234567", "out": "opened :id, 7 of 1234567"},
  {"in": "80351110224678912 <@80351110224678912> a80351110224678912b", "out": ":id <@:id> a:idb"},
  {"in": "0.30000000000000004 and 1.12345678901234567890", "out": "0.30000000000000004 and 1.12345678901234567890"},
- {"in": "123456789012345 bytes, rcx=0000024512345678", "out": "123456789012345 bytes, rcx=0000024512345678"},
+ {"in": "123456789012345 bytes, rcx=0000024512345678", "out": "123456789012345 bytes, rcx=0000024512345678", "written": true},
  {"in": "Discord 2.0.101321, +0x6b620b8, 12:30", "out": "Discord 2.0.101321, +0x6b620b8, 12:30"},
  {"in": "1https://site.example/SECRET", "out": "1https://site.example", "written": true},
  {"in": "{\"url\":\"https:\\/\\/site.example\\/SECRET\"}", "out": "{\"url\":\"https:\\/\\/site.example\"}", "written": true},

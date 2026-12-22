@@ -6,7 +6,8 @@
 #include <windows.h>
 #include "core/seh.h"
 #include "core/log.h"
-#include "core/log_clean.h"
+#include "core/log_file.h"
+#include "core/wpath.h"
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #ifdef _WIN32
@@ -49,20 +50,16 @@ static std::mutex g_log_mu;
 
 static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 
+// Something else is where vpcore.log should be (core/log_file.h): the log viewer says so.
+static bool g_log_refused = false;
+bool cinder_log_refused() { return g_log_refused; }
+
 static void open_log(const std::wstring& dir) {
     if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
-    const std::wstring path = dir + L"/vpcore.log";
-    if (cinder_log_is_other(_wfopen(path.c_str(), L"rb"), g_log_ids))
-        if (FILE* f = _wfopen(path.c_str(), L"wb")) fclose(f);   // see cinder_log_is_other
-    cinder_logs([&](const std::string& name) {   // all names are plain letters
-        const std::wstring p = dir + L"/" + std::wstring(name.begin(), name.end());
-        if (p != path && cinder_log_is_other(_wfopen(p.c_str(), L"rb"), false, false))
-            if (FILE* f = _wfopen(p.c_str(), L"wb")) { fprintf(f, "%s\n", cinder_log_note(false)); fclose(f); }
-    });
-    g_log = _wfsopen(path.c_str(), L"a", _SH_DENYNO);
-    if (!g_log) return;
-    fseek(g_log, 0, SEEK_END);
-    if (ftell(g_log) == 0) { fprintf(g_log, "%s\n", cinder_log_note(g_log_ids)); fflush(g_log); }
+    std::vector<std::string> refused;
+    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, &refused);
+    g_log_refused = !g_log;
+    for (const std::string& name : refused) vp_log("logs: %s isn't a plain file of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
 void vp_log(const char* fmt, ...) {

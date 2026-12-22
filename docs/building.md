@@ -140,6 +140,14 @@ goes into all four, and the number in the first line of a log goes up with it (`
 That first line says what isn't in the log. Whichever of Cinder's programs starts first empties every log that begins with
 another line, with the older half beside it (`.log.1`), so the line is true for all of it.
 
+Only a plain file with one name is a log. A link, a second name of another file (a hard link), a folder or something that can't
+be written stays exactly as it is, and that log isn't written: whatever went into it would change somebody's own file. There is
+no other file instead, because nobody would look for it, and it would need the same care everywhere. The other logs, the log
+viewer, `cinder --status` and the installers say so. Cinder's folder itself may be a link, for example to another disk, if it
+belongs to the user. So a log is opened with `cinder_log_open` (`runtime/core/log_file.h`) or `open_log` (`patcher/buildinfo.py`)
+and never in another way: they open it without following a link, look at the open file, and use that same handle for everything.
+The two installers can't do that in their languages. They write a new file and give it the log's name, which never follows a link.
+
 To see ids while debugging, make an empty file `log-ids.txt` in Cinder's folder, beside the log, and restart Discord. The first
 line then says not to share it.
 

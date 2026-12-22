@@ -371,10 +371,9 @@ def app_of(binary):
 def setup_logging(path=LOG_PATH):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     log.setLevel(logging.INFO)
-    buildinfo.restart_old_logs(os.path.dirname(path))
-    log.addHandler(buildinfo.LogFile(path))
     if sys.stderr is not None and sys.stderr.isatty():
         log.addHandler(logging.StreamHandler(sys.stderr))
+    buildinfo.log_to(log, path, os.path.dirname(path))
 
 
 @contextlib.contextmanager

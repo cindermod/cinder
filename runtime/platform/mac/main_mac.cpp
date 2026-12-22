@@ -25,7 +25,7 @@
 #include <thread>
 
 #include "core/log.h"
-#include "core/log_clean.h"
+#include "core/log_file.h"
 void cinder_import_vencord_file(const std::filesystem::path& dir);   // core/import_vencord.cpp
 void gateway_mac_install();                                          // platform/mac/gateway_mac.cpp
 void http_mac_install();                                             // platform/mac/http_mac.cpp
@@ -175,18 +175,9 @@ bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 
 void open_log(const std::filesystem::path& dir) {
     if (FILE* f = fopen((dir / "log-ids.txt").c_str(), "rb")) { g_log_ids = true; fclose(f); }
-    const std::filesystem::path path = dir / "cinder.log";
-    if (cinder_log_is_other(fopen(path.c_str(), "rb"), g_log_ids))
-        if (FILE* f = fopen(path.c_str(), "wb")) fclose(f);   // see cinder_log_is_other
-    cinder_logs([&](const std::string& name) {
-        const std::filesystem::path p = dir / name;
-        if (p != path && cinder_log_is_other(fopen(p.c_str(), "rb"), false, false))
-            if (FILE* f = fopen(p.c_str(), "wb")) { fprintf(f, "%s\n", cinder_log_note(false)); fclose(f); }
-    });
-    g_log = fopen(path.c_str(), "a");
-    if (!g_log) return;
-    fseek(g_log, 0, SEEK_END);
-    if (ftell(g_log) == 0) { fprintf(g_log, "%s\n", cinder_log_note(g_log_ids)); fflush(g_log); }
+    std::vector<std::string> refused;
+    g_log = cinder_log_open(dir, "cinder.log", g_log_ids, &refused);
+    for (const std::string& name : refused) vp_log("logs: %s isn't a plain file of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
 bool g_start_main = false;   // constant-initialised: set by the constructor, read by init_last.cpp's

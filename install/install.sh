@@ -40,6 +40,7 @@ CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # 1: offer to download Phoenix from Discord's servers when none is installed (or with --channel).
 DOWNLOAD_PHOENIX_ALLOWED=1
 DISCORD_API=https://discord.com/api/updates/distributions/phoenix/manifests/latest
+CHECK_NET_SECS=10   # what a launcher's --check-update may spend on the network before Discord starts
 
 main() {
    set -u
@@ -149,6 +150,7 @@ cleanup() {
    # --window: a window still up (an error or a signal ended the run)
    [ -n "${win_pid:-}" ] && kill "$win_pid" 2>/dev/null
    [ -n "${win_wait_pid:-}" ] && kill "$win_wait_pid" 2>/dev/null
+   [ -n "${cu_say:-}" ] && kill "$cu_say" 2>/dev/null
    # A step still running (Ctrl-C, or a kill): it runs in the background, where a script's jobs
    # ignore SIGINT, so it would go on installing (and its download, unpack or linux.py with it).
    if [ -n "${step_pid:-}" ]; then
@@ -186,16 +188,34 @@ clean_log() {
       -e 's!(/+Users/+|/+home/+)[^\\/:"<>|[:space:]]+!\1~!g' -e 's!(^|[^0-9.]|[^0-9][.])([1-9][0-9]{15,})!\1:id!g'
 }
 
+# People can put anything where a log is expected: a link to another file, a second name of one (a hard link), a folder.
+# A shell can't look at a file and write to the same one, so it never writes to a log at all: it makes a new file beside
+# it and gives that the log's name. Renaming replaces the name and never follows it, so nothing behind it is touched even
+# if somebody swaps it in between. plain_log keeps what isn't a plain file with one name just where it is.
+# (open_log in patcher/buildinfo.py. This runs before there is a Python.)
+plain_log() {
+   if [ ! -e "$1" ] && [ ! -L "$1" ]; then return 0; fi
+   [ -w "$1" ] && [ -n "$(find "$1" -prune -type f -links 1 2>/dev/null)" ]   # (renaming could replace a read-only one)
+}
+# put_log FILE: stdin becomes this log.
+put_log() {
+   put_tmp=$(mktemp "$(dirname "$1")/.log.XXXXXX" 2>/dev/null) || return 1
+   if cat >"$put_tmp" 2>/dev/null && plain_log "$1" && mv -f "$put_tmp" "$1" 2>/dev/null; then return 0; fi
+   rm -f "$put_tmp"
+   return 1
+}
+
 # The first line of every log says what isn't in it. One that begins with another line is from before, and is started
-# again (restart_old_logs in patcher/buildinfo.py).
+# again (restart_old_logs in patcher/buildinfo.py). Only in a folder of the user's own; it may be a link to one.
 log_note="Cinder's log (2). "
 restart_old_logs() {
-   for old_log in "$1"/vpcore.log "$1"/cinder.log "$1"/launcher.log "$1"/redirect.log "$1"/install.log; do
-      for old_log in "$old_log" "$old_log.1"; do
-         [ -s "$old_log" ] || continue
+   [ -O "$1" ] || return 0
+   for old_log in vpcore cinder launcher redirect install; do
+      for old_log in "$1/$old_log.log" "$1/$old_log.log.1"; do
+         [ -s "$old_log" ] && plain_log "$old_log" || continue
          case $(head -c 200 "$old_log" 2>/dev/null | tr -d '\000') in
             "$log_note"*) ;;
-            *) first_line >"$old_log" ;;
+            *) first_line | put_log "$old_log" ;;
          esac
       done
    done 2>/dev/null
@@ -209,7 +229,7 @@ first_line() { printf '%sNo names, texts, links or ids\n' "$log_note"; }
 keep_run_log() {
    [ -n "${log:-}" ] && [ -s "$log" ] || return 0
    if [ -n "${dry_run:-}" ]; then
-      { first_line; clean_log <"$log"; } >"${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}" 2>/dev/null
+      { first_line; clean_log <"$log"; } | put_log "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}"
       return 0
    fi
    [ -n "${state_dir:-}" ] || return 0
@@ -217,10 +237,16 @@ keep_run_log() {
    mkdir -p "$state_dir" 2>/dev/null || return 0
    restart_old_logs "$state_dir"
    kept=$state_dir/install.log
-   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ]; then mv -f "$kept" "$kept.1"; fi
-   [ -s "$kept" ] || first_line >"$kept" 2>/dev/null
+   if ! [ -O "$state_dir" ] || ! plain_log "$kept"; then
+      printf '  This run is not logged: %s is not a plain file of yours. Move away what is there.\n' "$kept" >&2
+      return 0
+   fi
+   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ] && plain_log "$kept.1"; then mv -f "$kept" "$kept.1"; fi
    if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
-   { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } | clean_log >>"$kept" 2>/dev/null
+   {
+      if [ -s "$kept" ]; then cat "$kept"; else first_line; fi
+      { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } | clean_log
+   } 2>/dev/null | put_log "$kept"
    return 0
 }
 
@@ -915,8 +941,34 @@ fetch() {
       return
    fi
    vlog "GET $f_url"
+   if [ -n "${net_by:-}" ]; then   # a launcher waits (do_check_update): retries and all, done by then
+      f_left=$((net_by - $(date +%s)))
+      [ "$f_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
+      if need curl; then
+         by_deadline curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time "$f_left" --retry 2 --retry-max-time "$f_left" -o "$f_dest" "$f_url"
+      else by_deadline wget -q --https-only --timeout="$f_left" --tries=1 -O "$f_dest" "$f_url"; fi
+      return
+   fi
    if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget -q --https-only -O "$f_dest" "$f_url"; fi
+}
+
+# by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
+# counts silence. (Not timeout(1): macOS and small systems have none.)
+by_deadline() {
+   "$@" &
+   step_pid=$!   # cleanup ends it too
+   while kill -0 "$step_pid" 2>/dev/null; do
+      if [ "$(date +%s)" -ge "$net_by" ]; then
+         vlog "no answer in time"
+         kill -9 "$step_pid" 2>/dev/null
+         break
+      fi
+      sleep 0.1 2>/dev/null || sleep 1
+   done
+   wait "$step_pid" 2>/dev/null
+   bd_rc=$? step_pid=
+   return "$bd_rc"
 }
 
 # A URL's stand-in under CINDER_FIXTURES (dry run): the URL minus https://; Discord's API by its query.
@@ -998,7 +1050,7 @@ load_manifest() {
    check_base
    man=$work/manifest.txt
    fetch "${CINDER_BASE_URL%/}/manifest.txt" "$man" 2>>"$log" ||
-      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt"
+      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
@@ -1649,9 +1701,9 @@ choose_phoenix() {
    case $line in Latest\ *) pick_channel=$(printf '%s' "$line" | sed 's/^Latest \([a-z]*\):.*/\1/') ;; esac
    discord_url_ok "$pick_url" || die "refusing $pick_url (not Discord's package host)"
    [ -n "$pick_size" ] || pick_size=$(head_size "$pick_url")
-   if ! unbrotli_cmd >/dev/null; then
-      if [ "$os" = macos ]; then cp_h="brew install brotli"; else cp_h=$(pkg_hint brotli); fi
-      die "unpacking Discord's package needs brotli (or node, or on Linux python3): $cp_h"
+   # Linux: python3 can do it, and linux_preflight names that with everything else that is missing.
+   if [ "$os" = macos ] && ! unbrotli_cmd >/dev/null; then
+      die "unpacking Discord's package needs brotli (or node): brew install brotli"
    fi
    if [ "$os" = macos ] && [ -e "$owned_default/Discord.app" ] && [ -z "$phx_owned" ]; then
       die "$owned_default/Discord.app is there and Cinder did not put it there; it stays. Use it with --phoenix, or move it."
@@ -2172,7 +2224,19 @@ do_check_update() {
    [ -f "$conf" ] || { say "Cinder is not installed by this script (no $conf); nothing to check."; return 0; }
    [ -z "$other_install" ] || { say "Cinder $installed_version is not installed by this script; nothing to check."; return 0; }
    [ -n "$gui" ] || banner "update check · $os"
+   # A launcher waits for this check before it starts Discord, so the network gets a deadline (the
+   # questions don't). Without an answer the launcher goes on; `cinder --status` shows the note.
+   cu_note=$state_dir/runtime/check-failed
+   if [ -n "${CINDERLAUNCH_CHECKED:-}" ]; then
+      net_by=$(($(date +%s) + CHECK_NET_SECS))
+      [ -d "$state_dir/runtime" ] && [ -z "$dry_run" ] &&
+         printf '%s: could not ask whether a Cinder release supports this Discord (no connection, or no answer within %s s)\n' "$(date '+%Y-%m-%d %H:%M')" "$CHECK_NET_SECS" >"$cu_note"
+      # An answer usually takes no second. When it does, say that something is going on.
+      (sleep 2; gui_note "Getting Discord ready. It opens in a moment.") &
+      cu_say=$!
+   fi
    load_manifest
+   [ -n "$dry_run" ] || rm -f "$cu_note"
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -2186,6 +2250,8 @@ do_check_update() {
       phoenix_offers
       offered=$(grep '^Latest' "$offers" | head -n 1 | cut -d'|' -f2)
    fi
+   net_by=
+   [ -z "${cu_say:-}" ] || { kill "$cu_say" 2>/dev/null; cu_say=; }
    target=${offered:-$current}
    [ -n "$target" ] || { say "Could not tell which Discord build is installed."; return 1; }
    if [ "$target" = "$skipped_build" ]; then say "Discord $target: skipped earlier; nothing to do."; return 0; fi

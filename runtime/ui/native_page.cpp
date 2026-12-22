@@ -74,6 +74,7 @@ bool modal_request_open(const std::string& key);      // ui/modal.cpp
 bool modal_request_close(const std::string& key);     // ui/modal.cpp
 void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
+extern bool cinder_log_refused();                // something else is where vpcore.log should be (core/vpcore.cpp)
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 extern int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
 #ifdef _WIN32
@@ -632,6 +633,10 @@ std::string redact(const std::string& in) {
 void logv_load() {
     std::vector<std::string> lines;
     std::filesystem::path p = log_path();
+#ifndef __APPLE__
+    // Something else is there, so nothing of it is shown (core/log_file.h).
+    if (cinder_log_refused()) { p.clear(); lines.push_back("vpcore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
+#endif
     std::ifstream f(p, std::ios::binary);
     if (!p.empty() && f) {
         f.seekg(0, std::ios::end);

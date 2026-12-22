@@ -48,27 +48,17 @@ int main() {
     check(cinder_log_route("/users/@me/settings-proto/1"), "/users/@me/settings-proto/:id");
     check(cinder_log_route("SECRET"), "(no route)");
     // an old log is started again
+    auto other = [](const std::string& t, bool ids, bool whole = true) { return std::string(cinder_log_is_other(t.data(), t.size(), ids, whole) ? "again" : "goes on"); };
     for (bool ids : {false, true}) {
         const char* first[] = {"12:00:00.000 vpcore loaded", cinder_log_note(false), cinder_log_note(true)};
-        for (int i = 0; i < 3; i++) {
-            FILE* f = tmpfile();
-            if (!f) continue;
-            fprintf(f, "%s\r\nmore\r\n", first[i]);
-            rewind(f);
-            check(cinder_log_is_other(f, ids) ? "again" : "goes on", i == (ids ? 2 : 1) ? "goes on" : "again");
-        }
+        for (int i = 0; i < 3; i++)
+            for (const char* end : {"\r\nmore\r\n", "\n", ""}) check(other(std::string(first[i]) + end, ids), i == (ids ? 2 : 1) ? "goes on" : "again");
     }
-    for (const char* first : {"Cinder's log. No names, texts, links or ids", "", cinder_log_note(true), cinder_log_note(false)}) {
-        FILE* t = tmpfile();
-        if (!t) continue;
-        fprintf(t, "%s\n", first);
-        rewind(t);
-        check(cinder_log_is_other(t, false, false) ? "again" : "goes on", strstr(first, "(2)") ? "goes on" : "again");   // another program's log
-    }
+    for (const char* first : {"Cinder's log. No names, texts, links or ids", "", cinder_log_note(true), cinder_log_note(false)})
+        check(other(std::string(first) + "\n", false, false), strstr(first, "(2)") ? "goes on" : "again");   // another program's log
     size_t logs = 0;
     cinder_logs([&](const std::string& name) { logs += name == "vpcore.log" || name == "ptb/launcher.log.1" || name == "install.log"; });
     check(std::to_string(logs), "3");
-    check(cinder_log_is_other(nullptr, false) ? "again" : "goes on", "goes on");
     printf("%d/%d\n", total - bad, total);
     return bad != 0;
 }

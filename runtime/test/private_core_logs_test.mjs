@@ -24,7 +24,7 @@ const KNOWN = {
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()"],
     "core/http.cpp": ["why"],
     "core/js.cpp": ["where", 'msg ? msg : "?"', "stack.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()",
-        "error.c_str()", "p.name.c_str()", "folder.c_str()", "JS_GetVersion()", "type.c_str()"],
+        "error.c_str()", "p.name.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "type.c_str()"],
     "core/links.cpp": ["name"],
     "core/plugins.cpp": ["waiting.c_str()"],
     "core/probe.cpp": ["tag", "buf"],
@@ -34,6 +34,7 @@ const KNOWN = {
     "core/symbols.cpp": ["name", "what"],
     "core/updater_native.cpp": ["action.c_str()", 'req.contains("build") ? build.c_str() : ""', "mode.c_str()", "state.c_str()",
         'str_of(st, "latest", "?").c_str()'],
+    "core/vpcore.cpp": ["name.c_str()"],
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],
@@ -51,7 +52,7 @@ const KNOWN = {
     "platform/mac/gateway_mac.cpp": ["which", "name", "names[i]"],
     "platform/mac/guard_mac.cpp": ["s.name"],
     "platform/mac/http_mac.cpp": ["what"],
-    "platform/mac/main_mac.cpp": ["exe_path().c_str()"],
+    "platform/mac/main_mac.cpp": ["exe_path().c_str()", "name.c_str()"],
     "platform/mac/message_top_mac.cpp": ["why"],
     "platform/mac/native_page_mac.cpp": ["f.name"],
     "platform/mac/notify_mac.mm": ["what", 'err.localizedDescription.UTF8String ?: "?"', 'err ? (err.localizedDescription.UTF8String ?: "?") : ""'],
@@ -121,8 +122,10 @@ check("and nothing on the list is out of date", Object.entries(KNOWN).flatMap(([
 for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
     const s = source(f), body = s.slice(s.indexOf("void vp_log(const char* fmt, ...) {"));
     ok(`${f}: every line is cleaned`, /cinder_log_clean\(line/.test(body.slice(0, body.indexOf("\n}\n"))) && !/vfprintf/.test(s));
-    check(`${f}: only the time, the cleaned line and the first line are written`, [...s.matchAll(/(?:fprintf\(g_log, |fwrite\()([^,]+)/g)].map(m => m[1]).sort(), ['"%02d:%02d:%02d.%03d "', '"%s\\n"', "line"]);
+    check(`${f}: only the time and the cleaned line are written`, [...s.matchAll(/(?:fprintf\(g_log, |fwrite\()([^,]+)/g)].map(m => m[1]).sort(), ['"%02d:%02d:%02d.%03d "', "line"]);
 }
+// Every log is opened in one place, which looks at what is there (core/log_file.h).
+check("nobody opens a log another way", files.filter(f => f !== "core/log_file.h" && /(\b_?w?fs?open|\bofstream \w*)\s*\([^;\n]*\.log\b/i.test(source(f))), []);
 ok("the debug commands say that the log isn't to be shared", /DON'T SHARE THIS LOG/.test(source(DEBUG)) && /DON'T SHARE THIS LOG/.test(source("core/probe.cpp")));
 
 // What this test must catch.

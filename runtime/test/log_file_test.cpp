@@ -1,0 +1,107 @@
+// core/log_file.h: only a plain file with one name is a log. Everything here happens in the folder given as argument,
+// which the caller has just made and removes; the links in it only point to files in it.
+#include "core/log_file.h"
+#include <fstream>
+#include <initializer_list>
+#include <sstream>
+namespace fs = std::filesystem;
+
+static int bad = 0, total = 0;
+// got: in order, so what a run says comes before what it has left behind (the operands of + have no order).
+static void check(const char* what, std::initializer_list<std::string> parts, const std::string& want) {
+    std::string got;
+    for (const auto& p : parts) got += (got.empty() ? "" : "|") + p;
+    total++;
+    if (got == want) return;
+    bad++;
+    printf("FAIL %s\n    got  %s\n    want %s\n", what, got.c_str(), want.c_str());
+}
+static std::string text(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); std::string t = s.str(); t.erase(std::remove(t.begin(), t.end(), '\r'), t.end()); return t; }
+static void put(const fs::path& p, const std::string& t) { std::ofstream(p, std::ios::binary) << t; }
+static const std::string NOTE = std::string(cinder_log_note(false)) + "\n", MINE = "12:00 my own letter\n";
+
+// Opens vpcore.log in the folder and writes a line. What was refused, or "no log".
+static std::string run(const fs::path& folder) {
+    std::vector<std::string> refused;
+    FILE* f = cinder_log_open(folder, "vpcore.log", false, &refused);
+    if (f) { fprintf(f, "line\n"); fclose(f); }
+    std::string out = f ? "written" : "no log";
+    for (const auto& r : refused) out += " " + r;
+    return out;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    const fs::path root = fs::path(argv[1]);
+    if (!fs::is_empty(root)) { printf("the folder must be empty\n"); return 2; }
+    int n = 0;
+    auto folder = [&] { fs::path d = root / ("case" + std::to_string(++n)); fs::create_directory(d); return d; };
+    std::error_code ec;
+    {   // plain ones
+        fs::path d = folder();
+        check("a new log", {run(d), text(d / "vpcore.log")}, "written|" + NOTE + "line\n");
+        check("goes on", {run(d), text(d / "vpcore.log")}, "written|" + NOTE + "line\nline\n");
+        put(d / "vpcore.log", "12:00 old\n"); put(d / "launcher.log", "12:00 old\n"); put(d / "install.log.1", NOTE + "kept\n"); put(d / "redirect.log", "");
+        check("old ones start again", {run(d), text(d / "vpcore.log"), text(d / "launcher.log"), text(d / "install.log.1"), text(d / "redirect.log")},
+              "written|" + NOTE + "line\n|" + NOTE + "|" + NOTE + "kept\n|");
+        fs::create_directory(d / "ptb"); put(d / "ptb" / "launcher.log", "12:00 old\n");
+        run(d);
+        check("another channel's as well", {text(d / "ptb" / "launcher.log")}, NOTE);
+    }
+    {   // a symbolic link
+        fs::path d = folder(), letter = d / "letter.txt";
+        put(letter, MINE);
+        fs::create_symlink(letter, d / "vpcore.log", ec);
+        if (ec) printf("SKIP symbolic links: %s\n", ec.message().c_str());
+        else {
+            fs::create_symlink(letter, d / "launcher.log"); fs::create_symlink(d / "nothing", d / "install.log");
+            check("links: nothing is written", {run(d), text(letter)}, "no log launcher.log install.log|" + MINE);
+            check("and they are still links", {std::to_string(fs::is_symlink(d / "vpcore.log")), std::to_string(fs::is_symlink(d / "launcher.log")), std::to_string(fs::exists(d / "nothing"))}, "1|1|0");
+        }
+    }
+    {   // a second name of a file
+        fs::path d = folder(), letter = d / "letter.txt";
+        put(letter, MINE);
+        fs::create_hard_link(letter, d / "vpcore.log"); fs::create_hard_link(letter, d / "launcher.log.1");
+        check("hard links: nothing is written", {run(d), text(letter), std::to_string(fs::hard_link_count(letter))}, "no log launcher.log.1|" + MINE + "|3");
+    }
+    {   // folders, one that can't be written
+        fs::path d = folder();
+        fs::create_directory(d / "vpcore.log"); fs::create_directory(d / "redirect.log");
+        check("folders: left alone", {run(d), std::to_string(fs::is_directory(d / "vpcore.log"))}, "no log redirect.log|1");
+        fs::path r = folder();
+        put(r / "vpcore.log", MINE); put(r / "launcher.log", MINE);
+        for (const char* f : {"vpcore.log", "launcher.log"}) fs::permissions(r / f, fs::perms::owner_read);
+#ifndef _WIN32
+        if (geteuid() != 0)
+#endif
+        check("read only: left alone", {run(r), text(r / "vpcore.log"), text(r / "launcher.log")}, "no log launcher.log|" + MINE + "|" + MINE);
+        for (const char* f : {"vpcore.log", "launcher.log"}) fs::permissions(r / f, fs::perms::owner_all);
+    }
+    // On Windows a link needs a privilege. The caller can make them: "links" has a link vpcore.log to letter.txt in it, and
+    // "junction" is one to the folder "disk".
+    if (argc > 2) {
+        const fs::path made = argv[2], letter = made / "links" / "letter.txt";
+        if (fs::symlink_status(made / "links" / "vpcore.log").type() != fs::file_type::not_found) check("a link made by the caller", {run(made / "links"), text(letter)}, "no log|" + MINE);
+        check("a junction works", {run(made / "junction"), text(made / "disk" / "vpcore.log")}, "written|" + NOTE + "line\n");
+    }
+    {   // the folder itself is a link: that is how people keep it on another disk
+        fs::path real = folder(), link = root / "linked";
+        put(real / "vpcore.log", "12:00 old\n");
+        fs::create_directory_symlink(real, link, ec);
+        if (ec) printf("SKIP a linked folder: %s\n", ec.message().c_str());
+        else check("a linked folder works", {run(link), text(real / "vpcore.log")}, "written|" + NOTE + "line\n");
+        check("a folder that isn't there", {run(root / "nowhere")}, "no log");
+    }
+#ifndef _WIN32
+    {   // a pipe, which would hold up the start, and somebody else's folder
+        fs::path d = folder();
+        mkfifo((d / "vpcore.log").c_str(), 0600);
+        check("a pipe", {run(d)}, "no log");
+        bool no = false;
+        if (geteuid() != 0) check("somebody else's folder", {std::to_string(cinder_log_open_fd("/etc/vpcore.log", true, &no)), std::to_string(no), std::to_string(fs::exists("/etc/vpcore.log"))}, "-1|1|0");
+    }
+#endif
+    printf("%d/%d\n", total - bad, total);
+    return bad != 0;
+}

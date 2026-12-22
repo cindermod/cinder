@@ -777,9 +777,11 @@ clean={clean}
 bin={phoenix}
 so={runtime}
 rt="$data/runtime"
-# What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share
-# (patcher/buildinfo.py): people send that log when they ask for help.
-say() {{ "$py" "$clean" "$data" <"$1" >>"$data/launcher.log" 2>/dev/null; rm -f "$1"; }}
+export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
+# What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
+# send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
+note() {{ mktemp "$rt/say.XXXXXX" 2>/dev/null || echo /dev/null; }}
+say() {{ [ "$1" = /dev/null ] || {{ "$py" "$clean" "$data" <"$1" 2>/dev/null; rm -f "$1"; }}; }}
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
 esac
@@ -789,8 +791,9 @@ want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/d
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
 [ -d "$rt" ] || mkdir -p "$rt" 2>/dev/null
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
-   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$rt/check.$$" 2>&1
-   say "$rt/check.$$"
+   said=$(note)
+   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$said" 2>&1
+   say "$said"
    [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
    exec "$bin" "$@"   # Cinder was uninstalled from the question
 fi
@@ -800,9 +803,10 @@ if [ -f "$data/paused" ] && [ "$(sed -n 2p "$data/paused")" = "$(stat -Lc '%s %Y
    exec "$bin" "$@"
 fi
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; then
-   CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$rt/scan.$$" 2>&1
+   said=$(note)
+   CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1
    rc=$?
-   say "$rt/scan.$$"
+   say "$said"
    case $rc in
       0) ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
@@ -814,7 +818,7 @@ fi
 # The symbols come from a signed map older than this Cinder: look for a refreshed one now and then, in the
 # background, for the next start (refresh_map).
 if [ -n "$(find "$rt/map-refresh" -mmin +360 2>/dev/null)" ]; then
-   ( {{ CINDER_DATA_DIR="$data" "$py" "$cli" --refresh-map </dev/null >"$rt/refresh.$$" 2>&1; say "$rt/refresh.$$"; }} >/dev/null 2>&1 & )
+   ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --refresh-map </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
 fi
 # A runtime built with CINDER_SANITIZE=address: libasan goes first in LD_PRELOAD (write_preload; read after
 # the scan above, which rewrites it).
@@ -1260,6 +1264,11 @@ def status(root):
                 pass
         else:
             print("  scan       not yet for this Discord build (happens at the next start)")
+    try:   # the check before the last start that needed one (install.sh do_check_update)
+        with open(os.path.join(root, "runtime", "check-failed"), errors="replace") as f:
+            print(f"  check      {f.readline().strip()[:200]}")
+    except OSError:
+        pass
     so = conf.get("runtime", "")
     why = runtime_load_problem(so) if os.path.isfile(so) else None
     if why:
@@ -1297,13 +1306,15 @@ def print_health(root):
         print("  health     no report yet (written when Discord starts with Cinder)")
     lines = []
     try:
-        with open(os.path.join(root, "vpcore.log"), errors="replace") as f:
-            for line in f:
-                if "vpcore loaded:" in line:
-                    lines = []
-                elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)
-                      and not line[13:].startswith(("symbol ", "field ", "hook "))):
-                    lines.append(line[13:].rstrip())
+        for line in buildinfo.read_log(os.path.join(root, "vpcore.log")).splitlines():
+            if "vpcore loaded:" in line:
+                lines = []
+            elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)
+                  and not line[13:].startswith(("symbol ", "field ", "hook "))):
+                lines.append(line[13:].rstrip())
+    except buildinfo.NotALog as e:
+        print(f"  log        vpcore.log isn't written: {e}")
+        return
     except OSError:
         return
     if lines:

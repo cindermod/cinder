@@ -189,6 +189,27 @@ function Clean-Log([string]$Text) {
     $Text = $Text -creplace '(/+Users/+|/+home/+)[^\\/:"<>|\s]+', '$1~'
     return $Text -replace '(?<![0-9])(?<![0-9]\.)[1-9][0-9]{15,}', ':id'
 }
+# People can put anything where a log is expected: a link to another file, a second name of one (a hard link), a folder.
+# PowerShell can't open a file without following a link, so this never writes to a log at all: it makes a new file beside it
+# and gives that the log's name. Removing a name and renaming never follow it, so nothing behind it is touched even if
+# somebody swaps it in between. Test-PlainLog keeps what isn't a plain file with one name just where it is.
+function Test-PlainLog([string]$Path) {
+    try { $a = [IO.File]::GetAttributes($Path) }     # of a link itself
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $true }
+    catch { return $false }
+    if ($a -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) { return $false }
+    return (Get-Item -LiteralPath $Path -Force -ErrorAction Stop).LinkType -ne 'HardLink'
+}
+# These lines become the log at Path.
+function Set-Log([string]$Path, [string[]]$Lines) {
+    $new = Join-Path (Split-Path $Path) ('.log-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::WriteAllLines($new, $Lines, (New-Object Text.UTF8Encoding $false))
+        if (-not (Test-PlainLog $Path)) { throw 'not a plain file' }
+        [IO.File]::Delete($Path)
+        [IO.File]::Move($new, $Path)
+    } finally { if ([IO.File]::Exists($new)) { [IO.File]::Delete($new) } }
+}
 # The first line of every log says what isn't in it. One that begins with another line is from before, and is started
 # again (restart_old_logs in patcher/buildinfo.py).
 $script:LogNote = "Cinder's log (2). "
@@ -200,10 +221,10 @@ function Restart-OldLogs {
             foreach ($end in '.log', '.log.1') {
                 $old = Join-Path $folder ($name + $end)
                 try {
-                    if (-not (Test-Path -LiteralPath $old) -or (Get-Item -LiteralPath $old).Length -eq 0) { continue }
+                    if (-not (Test-Path -LiteralPath $old) -or -not (Test-PlainLog $old) -or (Get-Item -LiteralPath $old).Length -eq 0) { continue }
                     $first = [string](Get-Content -LiteralPath $old -TotalCount 1 -Encoding UTF8 -ErrorAction Stop)
-                    if (-not $first.StartsWith($script:LogNote, [StringComparison]::Ordinal)) { Set-Content -LiteralPath $old -Value $script:LogFirst -Encoding ASCII -ErrorAction Stop }
-                } catch { }   # being written
+                    if (-not $first.StartsWith($script:LogNote, [StringComparison]::Ordinal)) { Set-Log $old @($script:LogFirst) }
+                } catch { }   # another program has it open: that one does it when it starts
             }
         }
     }
@@ -213,15 +234,20 @@ function Keep-Log([string]$Result) {
     if (-not $script:LogPath -or -not (Test-Path -LiteralPath $script:LogPath)) { return }
     $keep = Log-Keep-Path
     try {
-        if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Set-Content -LiteralPath $keep -Value (@($script:LogFirst) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8 | ForEach-Object { Clean-Log $_ })) -Encoding UTF8 }
+        if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Set-Log $keep (@($script:LogFirst) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8 | ForEach-Object { Clean-Log $_ })) }
         elseif ($Uninstall -and $Result -eq 'ok') { return }   # the uninstall took install.log away with the rest
         else {
             if (-not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
-            if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB) { Move-Item -LiteralPath $keep "$keep.1" -Force }
             Restart-OldLogs
-            if (-not (Test-Path -LiteralPath $keep)) { Set-Content -LiteralPath $keep -Value $script:LogFirst -Encoding ASCII }
+            if (-not (Test-PlainLog $keep)) { W "  This run isn't logged: $keep isn't a plain file. Move away what is there." 'Yellow'; return }
+            if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB -and (Test-PlainLog "$keep.1")) {
+                [IO.File]::Delete("$keep.1")
+                [IO.File]::Move($keep, "$keep.1")
+            }
+            $before = @(if (Test-Path -LiteralPath $keep) { Get-Content -LiteralPath $keep -Encoding UTF8 })
+            if (-not $before.Count) { $before = @($script:LogFirst) }
             $head = "===== $(Get-Date -Format s)  install.ps1 $($script:RunArgs)  ($Result)"
-            Add-Content -LiteralPath $keep -Value (@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8) | ForEach-Object { Clean-Log $_ }) -Encoding UTF8
+            Set-Log $keep ($before + @(@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8) | ForEach-Object { Clean-Log $_ }))
         }
         if ($Result -ne 'ok') { W "  log: $keep" 'DarkGray' }
     } catch { }

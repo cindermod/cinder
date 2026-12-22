@@ -67,7 +67,7 @@ const nativeBase = {
 // The errors the test causes: the throwing start()s, the rejecting menu action and timer, and the
 // unreadable datastore.json.
 const expectedErrors = [
-    "Throws start: Error\n", "AsyncThrows start: Error\n", "Menus menu action async-item: Error\n", "timer: Error\n",
+    "Throws start: Error\n", "AsyncThrows start: Error\n", "Menus menu action async-item: Error\n", "timer: Error",
     String.raw`\[DataStore\] datastore\.json could not be read(; kept as datastore\.json\.bad-1, starting empty| nor set aside: changes are not saved this session, so it is not overwritten)`,
 ];
 const C = bootCinder(nativeBase, { allowErrors: new RegExp(`^(${expectedErrors.join("|")})`) });
@@ -135,7 +135,7 @@ check("an async action that rejects: logged with the plugin and item", logged("M
 // ---- timers ---------------------------------------------------------------------------------
 setTimeout(async () => { throw new Error("timer boom"); }, 10);
 await after(20);
-check("an async timer callback that rejects: logged", logged("timer: Error\n"), true);
+check("an async timer callback that rejects: logged", logged("timer: Error"), true);
 
 // ---- message click listeners ------------------------------------------------------------------
 M.calls.length = 0;

@@ -4,6 +4,7 @@
 // test/private_core_logs_test.mjs reads them all. The launcher and the installer do the same (clean_log in
 // patcher/buildinfo.py, install/install.sh and install.ps1). test/log_cases.json has the cases for all of them.
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -104,15 +105,12 @@ inline const char* cinder_log_note(bool show_ids) {
     return show_ids ? CINDER_LOG_NOTE "DON'T SHARE IT: it shows ids, because of log-ids.txt in this folder"
                     : CINDER_LOG_NOTE "No names, texts, links or ids";
 }
-// Whether a log starts with another line, so with less taken out than now. Such a log is started again: then the first
-// line is true for all of it. Closes the file. whole: also when only the ids differ.
-inline bool cinder_log_is_other(FILE* f, bool show_ids, bool whole = true) {
-    if (!f) return false;
-    char line[128] = "";
-    bool any = fgets(line, sizeof line, f) != nullptr;
-    fclose(f);
-    line[strcspn(line, "\r\n")] = 0;
-    return any && (whole ? strcmp(line, cinder_log_note(show_ids)) != 0 : strncmp(line, CINDER_LOG_NOTE, sizeof CINDER_LOG_NOTE - 1) != 0);
+// Whether a log starts with another line, so with less taken out than now: text is how it begins. Such a log is started
+// again: then the first line is true for all of it. whole: also when only the ids differ.
+inline bool cinder_log_is_other(const char* text, size_t n, bool show_ids, bool whole = true) {
+    std::string line(text, n);
+    line.resize((std::min)(line.find_first_of("\r\n"), n));
+    return whole ? line != cinder_log_note(show_ids) : line.compare(0, sizeof CINDER_LOG_NOTE - 1, CINDER_LOG_NOTE) != 0;
 }
 // Every log that Cinder writes in its folder and in those of the other channels, with the older half of each: the
 // first start empties all that are from before, whoever writes them. As in patcher/buildinfo.py. fn(path under the folder)

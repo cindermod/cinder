@@ -3,7 +3,7 @@ touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
 """
-import contextlib, io, json, os, subprocess, sys, tempfile, types
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -238,6 +238,45 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         assert text == linux.buildinfo.LOG_FIRST + "from https://site.example end\nin /home/~/x\nscan of /home/~/bin :id\n", text
         assert open(os.path.join(data, "vpcore.log")).read() == linux.buildinfo.LOG_FIRST
         assert os.listdir(os.path.join(data, "runtime")) == []
+
+
+def test_the_check_before_a_start_gets_the_data_folder():
+    """install.sh --check-update looks in $CINDER_DATA_DIR: in the default folder it would find no install
+    and check nothing when Cinder's data is elsewhere."""
+    if os.name == "nt":
+        return   # (runs the launcher with sh)
+    with temp_home() as h:
+        del os.environ["CINDER_DATA_DIR"]       # as for a start from the menu
+        data, out = os.path.join(h.home, "else where"), os.path.join(h.home, "out")
+        write(os.path.join(data, "install.sh"), f'echo "$CINDER_DATA_DIR" "$@" >>"{out}"\n')
+        ok = write(os.path.join(h.home, "true"), "#!/bin/sh\nexit 0\n", 0o755)
+        conf = {"python": ok, "cli": "linux.py", "phoenix": ok, "runtime": write(os.path.join(h.home, "libcinder.so"), ""),
+                "launcher": os.path.join(h.home, "bin", "cinder")}
+        subprocess.run(["sh", linux.write_launcher(conf, data)], capture_output=True, timeout=30)
+        assert open(out).read() == f"{data} --check-update --gui\n"
+
+
+def test_the_installer_names_everything_that_is_missing_at_once():
+    """A Linux with neither Python, tar nor a brotli decoder: one message, before anything is changed."""
+    if not sys.platform.startswith("linux"):
+        return
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    with temp_home() as h:
+        tools, release = os.path.join(h.home, "bin"), os.path.join(h.home, "release")
+        os.makedirs(tools)
+        for n in ("sh", "awk", "sed", "grep", "cut", "head", "tail", "tr", "sort", "wc", "cat", "cp", "mv", "rm", "mkdir", "mktemp",
+                  "date", "uname", "dirname", "basename", "stat", "od", "sha256sum", "sleep", "find", "id", "chmod", "touch", "env"):
+            os.symlink(shutil.which(n), os.path.join(tools, n))
+        for n in ("apt-get", "curl"):       # no package manager runs, and nothing is asked of the network
+            write(os.path.join(tools, n), "#!/bin/sh\nexit 7\n", 0o755)
+        write(os.path.join(release, "manifest.txt"), "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\n" + "".join(
+            f"compat\tlinux-{a}\t2.0.1\tok\t1.0.0\nphoenix\tlinux-{a}\t2.0.1\t5\t{'0' * 64}\t"
+            f"https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.1/full.distro\t1\n" for a in ("x86_64", "aarch64")))
+        env = {"HOME": h.home, "PATH": tools, "CINDER_ALLOW_LOCAL": "1", "CINDER_BASE_URL": release, "TMPDIR": h.home}
+        r = subprocess.run([shutil.which("sh"), script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        said = r.stdout + r.stderr
+        assert r.returncode == 1 and "Cinder needs: python3 python3-venv tar. Install it with: sudo apt install python3 python3-venv tar" in said, said
+        assert os.listdir(h.root) in ([], ["install.log"]), os.listdir(h.root)
 
 
 def test_undo_keeps_what_it_could_not_undo():
