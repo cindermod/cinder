@@ -11,11 +11,14 @@ param(
     [int] $Every = 6,                                   # hours between runs
     [string] $CleanOlderThan = '7d',                    # work\: packages and run folders this old go ('' keeps all)
     [string] $Python = (Get-Command python -ErrorAction Stop).Source,
-    [string] $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path,
+    [string] $Repo = '',                                # the Cinder checkout (this one)
     [string] $Name = 'Cinder patch maps'
 )
 $ErrorActionPreference = 'Stop'
-if (Test-Path (Join-Path $env:LOCALAPPDATA 'Cinder\map-signing\key.dpapi')) {
+# Not as a default above: with -File, Windows PowerShell 5.1 has no $PSScriptRoot there yet
+if (-not $Repo) { $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path }
+$key = Join-Path $env:LOCALAPPDATA 'Cinder\map-signing\key.dpapi'
+if ((Test-Path $key) -or (Test-Path "$key.elsewhere")) {
     throw "The user $env:USERNAME has the map signing key. The job reads files from the internet: register it as a user without the key."
 }
 $job = Join-Path $Repo 'tools\mapjob.py'

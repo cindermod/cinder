@@ -44,7 +44,7 @@ import mapapply  # noqa: E402
 import mapkey  # noqa: E402
 import mapshape  # noqa: E402
 from mapshape import No, need  # noqa: E402
-from ownfolder import Lock, Locked, is_link, read_json, write_whole  # noqa: E402
+from ownfolder import Lock, Locked, a_person_is_here, is_link, read_json, write_whole  # noqa: E402
 
 MAX_MAP = 256 << 10              # bytes; the largest is 23 KB
 MAX_MAPS = 200                   # files looked at in FROM
@@ -155,7 +155,7 @@ def is_on(own):
 def switch(own, on, ask=input, terminal=None):
     """Turn signing on (after the phrase, typed by somebody at a terminal) or off."""
     if on:
-        if not (sys.stdin and sys.stdin.isatty() if terminal is None else terminal):
+        if not (a_person_is_here() if terminal is None else terminal):
             print("Only a person at a terminal can switch this on.", file=sys.stderr)
             return 1
         print("From then on, maps the scheduled job made get signed without anybody looking at them. The signer\n"

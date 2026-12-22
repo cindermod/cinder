@@ -42,7 +42,7 @@ import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import discord_manifests as dm  # noqa: E402
 import mapapply  # noqa: E402
-from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, new_run, put, runs, size_of, write_own  # noqa: E402
+from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, a_person_is_here, new_run, put, runs, size_of, write_own  # noqa: E402
 from ownfolder import age, clean, hide, read_json as _read_json  # noqa: E402
 
 CINDER_MIN = "0.39.0"            # the oldest Cinder these maps work with; raise it when one needs a newer
@@ -532,7 +532,7 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
 
 def _ask(text):
     """A yes from the person at the terminal; no when there is none."""
-    if not sys.stdin or not sys.stdin.isatty():
+    if not a_person_is_here():
         print(f"{text} Nobody is here to answer: add --yes.")
         return False
     try:

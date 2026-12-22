@@ -46,6 +46,23 @@ def is_link(path):
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)    # REPARSE_POINT
 
 
+def a_person_is_here():
+    """Whether somebody can answer a question: stdin is a terminal. Windows says that of NUL, too, so there it has to
+    be a console."""
+    try:
+        if not sys.stdin or not sys.stdin.isatty():
+            return False
+        if WINDOWS:
+            import ctypes
+            import msvcrt
+            from ctypes import wintypes
+            handle = wintypes.HANDLE(msvcrt.get_osfhandle(sys.stdin.fileno()))
+            return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(wintypes.DWORD())))
+        return True
+    except (OSError, ValueError):                     # closed, or not a real file
+        return False
+
+
 def _norm(path):
     return os.path.normcase(os.path.realpath(path))
 
