@@ -263,7 +263,7 @@ class Env:
 
     def run(self, *extra):
         with mock.patch.object(cinder, "run_patcher", self.fake_patcher), \
-             mock.patch.object(cinder, "with_progress", lambda title, text, fn: fn()), \
+             mock.patch.object(cinder, "with_progress", lambda title, text, fn, **kw: fn()), \
              mock.patch.object(cinder, "start_detached", lambda exe, args=(): self.started.append(exe)), \
              mock.patch.object(cinder, "message_box", lambda text, flags: self.boxes.append(text) or self.answer), \
              mock.patch.object(cinder, "CONFIG_PATH", self.config), \

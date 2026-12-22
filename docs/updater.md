@@ -308,8 +308,12 @@ stock while it has to.
 ## Windows
 
 - **Launcher** (`launcher/cinder.py`, frozen as `Cinder.exe`): crash detection and the failed-build
-  memo; fallback as above. The progress window gets a "Start Discord without Cinder now" button
-  (patching goes on in the background and is used at the next start).
+  memo; fallback as above. The progress window has an "Open Discord without Cinder now" button
+  (patching goes on in the background and is used at the next start). A second start that finds
+  another one busy for more than 3 seconds brings that one's window to the front, says that Cinder is
+  already getting Discord ready and has the same button; else it waits its turn. Once Discord was
+  opened without Cinder, the starts that began before it open no second one: they only hand on their
+  link (`launcher-state.json` `stock_at`).
 - **Watcher** (`Cinder.exe --watch`, HKCU Run at sign-in): every 2 minutes as today (new Discord
   builds, `discord://`), plus:
   - Replace mode: each `Discord.lnk` Cinder took over (`install.json` `takeover`, copied into
