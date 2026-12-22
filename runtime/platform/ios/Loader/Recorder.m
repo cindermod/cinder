@@ -3,12 +3,13 @@
 //
 // One line per request, to the file that CINDER_RECORD names, given at launch:
 //   <seconds> <client> <method> <route> name:<address|body|both|no|unseen> [events:<yes|no|unseen>]
-// client: phoenix, or other (React Native and the system). route: the path with every id as :id, and of a host that
+// client: phoenix or react-native, the one that is loaded. route: the path with every id as :id, and of a host that
 // isn't Discord's only what kind it is. name: where the text of CINDER_RECORD_NAME appears, in any spelling a file
 // name can get. events: for /science, whether its list has any. unseen: a body that can't be looked at here.
 // Never a body, a header, an address or an id.
 #if CINDER_RECORDER
 #import <UIKit/UIKit.h>
+#import <mach-o/dyld.h>
 #import <objc/runtime.h>
 #import "PhoenixMessages.h"
 
@@ -38,15 +39,24 @@ static NSString *routeOf(NSURL *url) {
     return [parts componentsJoinedByString:@"/"];
 }
 
+// Discord opens this framework only when it starts that client.
+static NSString *client(void) {
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && strstr(name, "/PhoenixFatClient.framework/")) return @"phoenix";
+    }
+    return @"react-native";
+}
+
 static BOOL has(NSString *text) { return unique && text.length && [unique firstMatchInString:text options:0 range:NSMakeRange(0, text.length)]; }
 
-static void record(const void *caller, NSURLRequest *request, NSData *body, BOOL unseen) {
+static void record(NSURLRequest *request, NSData *body, BOOL unseen) {
     if (!file || !request.URL) return;
     unseen = unseen || request.HTTPBodyStream || [request valueForHTTPHeaderField:@"Content-Encoding"];
     NSString *text = !unseen && body.length ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:body encoding:NSISOLatin1StringEncoding] : nil;
     BOOL address = has(request.URL.absoluteString), inside = has(text);
     NSString *route = routeOf(request.URL);
-    NSString *line = [NSString stringWithFormat:@"%.2f %@ %@ %@ name:%@", NSDate.date.timeIntervalSince1970, CinderIsPhoenix(caller) ? @"phoenix" : @"other",
+    NSString *line = [NSString stringWithFormat:@"%.2f %@ %@ %@ name:%@", NSDate.date.timeIntervalSince1970, client(),
                       request.HTTPMethod ?: @"GET", route, address && inside ? @"both" : address ? @"address" : inside ? @"body" : unseen ? @"unseen" : @"no"];
     if ([route hasSuffix:@"/science"]) {
         id whole = text ? [NSJSONSerialization JSONObjectWithData:body options:0 error:nil] : nil;
@@ -79,7 +89,7 @@ static void hook(void) {
                     // One that was stopped before it started never leaves.
                     if (first && me.state != NSURLSessionTaskStateCanceling && me.state != NSURLSessionTaskStateCompleted) {
                         NSURLRequest *request = me.currentRequest ?: me.originalRequest;
-                        record(__builtin_return_address(0), request, request.HTTPBody, [me isKindOfClass:NSURLSessionUploadTask.class]);
+                        record(request, request.HTTPBody, [me isKindOfClass:NSURLSessionUploadTask.class]);
                     }
                 } @catch (NSException *) {}
                 ((void (*)(id, SEL))original)(me, @selector(resume));
