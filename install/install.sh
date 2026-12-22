@@ -810,7 +810,12 @@ detect_system() {
    # The installers' os-arch names: Linux uses aarch64, macOS arm64.
    [ "$os" = linux ] && [ "$arch" = arm64 ] && arch=aarch64
    osarch=$os-$arch
-   need curl || need wget || die "needs curl or wget"
+   if ! need curl; then
+      need wget || die "needs curl or wget"
+      # (an uninstall downloads nothing)
+      [ "$action" = uninstall ] || wget_fits ||
+         die "this wget can't be limited to https with TLS 1.2 or newer. Install curl or GNU Wget 1.16.1 or newer, then run this again"
+   fi
    if command -v sha256sum >/dev/null 2>&1; then sha_cmd=sha256sum
    elif command -v shasum >/dev/null 2>&1; then sha_cmd="shasum -a 256"
    else die "needs sha256sum or shasum"; fi
@@ -962,12 +967,66 @@ fetch() {
       [ "$f_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
       if need curl; then
          by_deadline curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time "$f_left" --retry 2 --retry-max-time "$f_left" -o "$f_dest" "$f_url"
-      else by_deadline wget -q --https-only --timeout="$f_left" --tries=1 -O "$f_dest" "$f_url"; fi
+      else wget_https "$f_url" "$f_dest"; fi
       return
    fi
    if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
-   else wget -q --https-only -O "$f_dest" "$f_url"; fi
+   else wget_https "$f_url" "$f_dest"; fi
 }
+
+# wget_https URL DEST: only follows https redirects, as curl does with --proto-redir. wget takes one step
+# at a time (--max-redirect=0) and says with -S where the next one is: its --https-only doesn't count for redirects.
+# In wget2 (Fedora's wget) it does, and -S says nothing about a redirect without a text, so wget2 follows them itself.
+# People share the log, so only the status and the site a redirect leads to go into it.
+wget_https() {
+   wh_url=$1 wh_n=0 wh_steps="-S --max-redirect=0"
+   case $(wget --version 2>/dev/null) in *"GNU Wget2"*) wh_steps="--max-redirect=10 --no-metalink" ;; esac
+   wh_tls=$(wget_tls)
+   : >"$2" || return 1   # (nothing old may look like the answer)
+   while [ "$wh_n" -lt 10 ]; do
+      wh_n=$((wh_n + 1))
+      if [ -n "${net_by:-}" ]; then
+         wh_left=$((net_by - $(date +%s)))
+         [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
+         by_deadline wget -q --https-only --secure-protocol="$wh_tls" $wh_steps --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
+      else wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+      wh_rc=$?
+      LC_ALL=C sed -n 's!^ *\(HTTP/[0-9.]\{1,3\} [0-9]\{3\}\).*!\1!p' "$work/wget.txt" >>"$log"
+      wh_to=$(tr -d '\r' <"$work/wget.txt" | LC_ALL=C sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
+      rm -f "$work/wget.txt"
+      if [ "$wh_rc" = 0 ]; then
+         [ -s "$2" ] && return 0
+         vlog "nothing came: an empty file, too many redirects or one that isn't https"   # (no error for wget2)
+         return 1
+      fi
+      case $wh_to in
+         '') vlog "wget ended with $wh_rc"; return "$wh_rc" ;;
+         https://*) wh_url=$wh_to ;;
+         //*) wh_url=https:$wh_to ;;
+         /*) wh_host=${wh_url#https://} wh_url=https://${wh_host%%/*}$wh_to ;;
+         *) wh_to=$(web_site "$wh_to"); vlog "redirected to ${wh_to:-another address} (not https)"; return 1 ;;
+      esac
+      vlog "redirected to $(web_site "$wh_url")"
+   done
+   vlog "too many redirects"
+   return 1
+}
+
+# web_site URL: only its scheme, name and port. Nothing for an address without a site.
+web_site() { printf '%s\n' "$1" | LC_ALL=C sed -n 's!^\([A-Za-z]*://\)\([^/?#]*@\)\{0,1\}\([A-Za-z0-9.-]*\(:[0-9]*\)\{0,1\}\).*!\1\3!p'; }
+
+# wget_tls: the value of --secure-protocol for TLS 1.2 or newer. That is TLSv1_2 in wget (built with OpenSSL before
+# 1.1.0 it uses exactly 1.2) and in wget2. The first wget2 (Debian 12's 1.99.1) doesn't know that name, gives it to
+# GnuTLS as it is and then can't connect at all, so it gets what newer ones make of it.
+wget_tls() {
+   case $(wget --version 2>/dev/null) in
+      *"GNU Wget2 1.99."[01]*) echo NORMAL:-VERS-SSL3.0:-VERS-TLS1.0:-VERS-TLS1.1 ;;
+      *) echo TLSv1_2 ;;
+   esac
+}
+
+# wget_fits: does this wget know the options of wget_https? An old or small one doesn't, and says so before --version.
+wget_fits() { wget --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --version >/dev/null 2>&1; }
 
 # by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
 # counts silence. (Not timeout(1): macOS and small systems have none.)
@@ -1743,7 +1802,7 @@ choose_phoenix() {
 head_size() {
    [ -n "$dry_run" ] && [ -n "${CINDER_FIXTURES:-}" ] && { wc -c <"$(fixture_path "$1")" | tr -d ' '; return; }
    need curl || return 0
-   curl -fsSIL --proto '=https' --proto-redir '=https' "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
+   curl -fsSIL --proto '=https' --proto-redir '=https' --tlsv1.2 "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
 }
 
 # Discord's access gate, said before anything is downloaded: Discord opens its new desktop app
