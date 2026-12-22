@@ -189,7 +189,7 @@ export function request(action: Exclude<Action, null>, offer?: Offer): Sent {
 function quitSoon(offer?: Offer, tries = 8) {
     N.updateQuit?.(...(offer ? [offer.version, offer.build] : []));   // returns only if Discord is not closed
     if (tries > 1) setTimeout(() => quitSoon(offer, tries - 1), 2000);
-    else showToast(isOff() ? OFF_REFUSED : `Cinder couldn’t restart Discord. ${readInfo()?.platform === "linux" ? "Quit Discord and start it again" : "Quit Discord completely"} to install the update.`, Toasts.Type.MESSAGE);
+    else showToast(isOff() ? OFF_REFUSED : `Cinder couldn’t restart Discord. ${readInfo()?.platform === "linux" ? "Quit Discord completely and start it again" : "Quit Discord completely"} to install the update.`, Toasts.Type.MESSAGE);
 }
 
 // After Update now the launcher downloads the release: tell "ready" (or stop on a failure) as soon
@@ -286,7 +286,7 @@ export function UpdaterPage() {
                     title="Automatically update"
                     description={info?.mode === "off"
                         ? "Updates are off in launcher.json (\"updates\": \"off\")."
-                        : `Download updates automatically; they install ${installsWhen(info)}. Leave this off to have Cinder ask first. This is the default until releases are signed.`}
+                        : `Download updates automatically and install them ${installsWhen(info)}. Leave this off to have Cinder ask first. This is the default until releases are signed.`}
                     value={info?.mode === "auto"}
                     disabled={!canSwitch}
                     onChange={(v: boolean) => {
