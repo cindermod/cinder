@@ -38,6 +38,11 @@ struct PluginDef {
     // Vencord's start(): runs once at load, after the core hooks. Register patches here
     // (context menus, gateway handlers); they only take effect while the plugin is enabled.
     void (*start)() = nullptr;
+#if defined(_M_ARM64)
+    // Windows ARM64: why the plugin can't run here (js/cinder.js describe(): unusable, with its
+    // notes), or nullptr. Its card says so and its switch stays off.
+    const char* arm64_off = nullptr;
+#endif
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);

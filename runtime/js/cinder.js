@@ -178,7 +178,9 @@
     //   when all of the feature's functions are there, else "no". A feature without functions of its
     //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
     //   and has every plugin's C++.
-    let hostInfo = null, listedStates = null, featureState = {};
+    // hookStates: a desktop core whose hooks into Phoenix come one part at a time (Windows ARM64,
+    // core/js.cpp n_host_info "hookFeatures") says which features that need one run here.
+    let hostInfo = null, listedStates = null, featureState = {}, hookStates = false;
     function deepFreeze(v) {
         if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
         return v;
@@ -202,6 +204,9 @@
             try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
             featureState["message.cancel"] = on ? "yes" : "no";
         }
+        const hooks = !listedStates && info?.hookFeatures;
+        hookStates = !!hooks && typeof hooks === "object" && !Array.isArray(hooks);
+        if (hookStates) for (const [f, on] of Object.entries(hooks)) if (f in featureState && on !== true) featureState[f] = "no";
     }
     readHost();
     const hostState = f => listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
@@ -292,6 +297,9 @@
     // it is, so it is on again on a host that has it.
     function hostUsable(p) {
         if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        // A plugin that protects something (definePlugin({ protects })) must not look as if it did
+        // where one of its ways in is missing (a core whose hooks come part by part): off, with why.
+        if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f))) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
         return !entries.length || entries.some(hostHas);
@@ -304,6 +312,8 @@
         for (const state of ["no", "missing"]) {
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
+        if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f)))
+            lines.push(`Off here: it protects ${p.protects}, and not all of what it needs for that is in on this platform yet`);
         // (what a message check doesn't reach, anywhere: #408)
         if (p.protects && (p.onBeforeMessageSend || p.onBeforeMessageEdit))
             lines.push("Not checked: forum posts, threads started with a message, and the text of slash commands");

@@ -39,6 +39,9 @@ using Parse = void (*)(void* out, const uint8_t* ptr, size_t len);   // Windows-
 Parse g_parse_a_orig = nullptr;
 Parse g_parse_b_orig = nullptr;
 bool g_pass = false;
+// Which parts really run (on, not passthru): for core/js.cpp's hostInfo, so a plugin that needs one
+// shows as not available instead of looking as if it worked.
+std::atomic<bool> g_events_on{false}, g_send_on{false};
 
 // ---- passthru: what each hook saw, logged at 1..5, then 10, 100, 1000, ...
 enum Count { kParseA, kParseB, kSend, kOnMessage, kWsNext, kCounts };
@@ -350,10 +353,14 @@ void install_out() {
         if (arm64_hook_sret(names[i], fns[i], (void**)&g_bf_orig[i])) n++;
     }
     vp_log("gateway out: %d of 2 websocket send paths hooked", n);
+    g_send_on = !g_pass && g_static_vtable && n > 0;
 }
 }  // namespace
 
 bool gateway_can_inject() { return g_on_message_orig && g_decode_text; }
+bool gateway_arm64_events_on() { return g_events_on; }
+bool gateway_arm64_send_on() { return g_send_on; }
+bool gateway_arm64_inject_on() { return !g_pass && gateway_can_inject(); }
 
 void gateway_inject(std::string frame) {
     { std::lock_guard<std::mutex> lk(g_inject_mu); g_inject_queue.push_back(std::move(frame)); }
@@ -365,8 +372,9 @@ void gateway_arm64_install() {
     if (mode == Arm64Hooks::off) return;
     g_pass = mode == Arm64Hooks::passthru;
     vp_log("gateway: Windows ARM64 hooks, %s", g_pass ? "passthru (forward and count only)" : "on");
-    arm64_hook_sret("gateway_parse_a", (void*)&parse_a_c, (void**)&g_parse_a_orig);
-    arm64_hook_sret("gateway_parse_b", (void*)&parse_b_c, (void**)&g_parse_b_orig);
+    bool a = arm64_hook_sret("gateway_parse_a", (void*)&parse_a_c, (void**)&g_parse_a_orig);
+    bool b = arm64_hook_sret("gateway_parse_b", (void*)&parse_b_c, (void**)&g_parse_b_orig);
+    g_events_on = !g_pass && a && b;   // events come through both parse paths
     install_out();
     install_inject();
 }

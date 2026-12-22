@@ -869,7 +869,24 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 #else
     const char* arch = "unknown";
 #endif
+#if !defined(_M_ARM64)
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"}";
+#else
+    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
+    // Windows ARM64: Phoenix's hooks come one part at a time (platform/win_arm64, CINDER_ARM64_HOOKS).
+    // "hookFeatures" says which of the features that need a hook into Phoenix run here (js/cinder.js
+    // takes a false one as "no"), so a plugin that needs one, above all one that protects something,
+    // shows as not available instead of looking as if it worked.
+    extern bool gateway_arm64_events_on(), gateway_arm64_send_on(), gateway_arm64_inject_on();
+    extern bool http_arm64_request_on(), http_arm64_response_on();
+    const bool ev = gateway_arm64_events_on(), req = http_arm64_request_on(), res = http_arm64_response_on();
+    json hooks = {{"gateway.events", ev}, {"gateway.rewrite", ev}, {"gateway.send", gateway_arm64_send_on()},
+                  {"gateway.inject", gateway_arm64_inject_on()}, {"http.request", req}, {"http.response", res},
+                  {"http.block", res}, {"http.url", false}, {"message.send", req}, {"message.cancel", false},
+                  {"composer.refuse", false}, {"commands", false}};
+    s += ", \"hookFeatures\": " + hooks.dump();
+    s += "}";
+#endif
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
 
@@ -1185,6 +1202,14 @@ void register_plugins() {
             opt.unavailable = o.value("unavailable", false);
             d.options.push_back(std::move(opt));
         }
+#if defined(_M_ARM64)
+        if (p.value("unusable", false)) {   // a part it needs isn't ported to Windows ARM64 (or not on)
+            std::string why;
+            if (p.contains("notes") && p["notes"].is_array())
+                for (const json& n : p["notes"]) if (n.is_string()) why += (why.empty() ? "" : "\n") + n.get<std::string>();
+            d.arm64_off = keep(why.empty() ? std::string("Not available on Windows ARM64 yet") : why);
+        }
+#endif
         if (!p.value("hidden", false)) cinder_register_plugin(d);
         JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false)};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());

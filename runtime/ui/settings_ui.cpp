@@ -144,7 +144,12 @@ bool parse_number(const std::wstring& w, double& out) {
 }
 
 // ---- settings access
+#if defined(_M_ARM64)
+// A plugin that can't run on Windows ARM64 (yet) shows as off, whatever is saved (it stays saved).
+bool enabled_of(const PluginDef& p) { return !p.arm64_off && cinder_setting_bool(p.name, "enabled", p.enabledByDefault); }
+#else
 bool enabled_of(const PluginDef& p) { return cinder_setting_bool(p.name, "enabled", p.enabledByDefault); }
+#endif
 
 json value_of(const PluginDef& p, const PluginOption& o) {
     json v = cinder_setting(p.name, o.key);
@@ -349,6 +354,7 @@ void draw(HDC dc, int W, int H) {
         // On every card, so nobody reports each plugin on its own (vpcore.log says the same once).
         meta += cinder_plugin_has_native(p.name) ? L"\nWindows ARM64: Discord hooks not ported yet, native part off"
                                                  : L"\nWindows ARM64: Discord hooks not ported yet";
+        if (p.arm64_off) meta += L"\nCan't be switched on here:\n" + widen(p.arm64_off);
 #endif
         const int nh = text_h(dc, S.name, name, tx1 - tx0), dh = text_h(dc, S.body, desc, tx1 - tx0),
                   mh = text_h(dc, S.caption, meta, tx1 - tx0);
@@ -598,6 +604,9 @@ void activate(HWND w, Hit h) {   // a copy: the popup menu's loop can repaint, w
     const PluginDef& p = cinder_plugins()[h.plugin];
     bool ok = true;
     if (h.kind == kExpand) S.expanded[h.plugin] ^= 1;
+#if defined(_M_ARM64)
+    else if (h.kind == kEnable && p.arm64_off) {}   // can't run here: the card says why
+#endif
     else if (h.kind == kEnable) ok = cinder_setting_set_bool(p.name, "enabled", !enabled_of(p));
     else if (h.kind == kField) {
         if (p.options[h.option].type == OptionType::Select) ok = pick_choice(w, h);

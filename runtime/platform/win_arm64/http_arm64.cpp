@@ -37,6 +37,7 @@ Poll g_poll = nullptr;
 Encode g_encode = nullptr;
 Drop g_drop = nullptr;
 bool g_pass = false;
+std::atomic<bool> g_response_on{false}, g_request_on{false};   // really on (core/js.cpp's hostInfo)
 uint32_t g_state_off = 0;   // generator state byte of the request future (0 = not yet polled)
 uint32_t g_future_size = 0;
 const void* g_static_vtable = nullptr;
@@ -209,6 +210,9 @@ uint32_t movz_w_imm(const uint8_t* fn, int max_ins, uint32_t min) {
 }
 }  // namespace
 
+bool http_arm64_request_on() { return g_request_on; }
+bool http_arm64_response_on() { return g_response_on; }
+
 void http_arm64_install() {
     const Arm64Hooks mode = arm64_hooks_mode();
     if (mode == Arm64Hooks::off) return;
@@ -231,7 +235,9 @@ void http_arm64_install() {
     }
     if (!cinder_hook("rest_future_drop", (void*)&hook_drop, (void**)&g_drop)) return;
     if (!arm64_hook_sret("rest_future_poll", (void*)&hook_poll, (void**)&g_poll)) return;
-    arm64_hook_sret("rest_encode_body", (void*)&hook_encode, (void**)&g_encode);
+    bool encode = arm64_hook_sret("rest_encode_body", (void*)&hook_encode, (void**)&g_encode);
+    g_response_on = !g_pass;
+    g_request_on = !g_pass && encode;
     vp_log("http: REST hooks %s (future %#x bytes, state at +%#x)", g_pass ? "in passthru" : "on", g_future_size, g_state_off);
 }
 #endif
