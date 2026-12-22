@@ -437,7 +437,19 @@ static DWORD WINAPI vp_main(LPVOID self) {
         }
     }
 #endif
-    if (!g_dir.empty()) {
+    // Without its folder Cinder stays off: a path built on an empty one lands in the working directory
+    // or at the root of the drive.
+    if (g_dir.empty()) {
+        vp_log("vpcore: no data folder, Discord runs without Cinder");
+#ifdef _WIN32
+        if (const wchar_t* set = _wgetenv(L"CINDER_DATA_DIR"); set && *set)
+            MessageBoxW(nullptr, (std::wstring(L"Cinder cannot use the folder that CINDER_DATA_DIR names:\n\n") + set +
+                                  L"\n\nIt has to be a full path that Cinder can write to. Discord runs without Cinder.").c_str(),
+                        L"Cinder", MB_OK | MB_ICONWARNING);
+#endif
+        return 0;
+    }
+    {
         const std::filesystem::path dir(g_dir);
         cinder_settings_init(dir / "settings.json");
         msglog_open(dir / "msglog.jsonl");
