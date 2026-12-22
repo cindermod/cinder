@@ -7,6 +7,8 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 import hashlib, json, os, sys, time, unittest
 from unittest import mock
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import real_home  # noqa: E402,F401  (first: no test reaches the real Cinder and Discord folders)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cinder  # noqa: E402
 import buildinfo  # noqa: E402
@@ -491,6 +493,71 @@ def test_retry_patches_a_remembered_failure_again(tmp_path):
     e.patch_result = (True, "")
     assert e.run("--retry") == 0
     assert len(e.patcher_calls) == 2 and e.state_now()["failed"] == {}
+
+
+# ---------------------------------------------------------------- the count kept inside Discord
+
+OFF = "cinder-starts 1\nkey k\nsession 1\nbad 2\nopen 0\noff 1\n"
+
+
+def starts(e, text=None):
+    """The counter's file, in a home of this test's own. text: write it first."""
+    p = os.path.join(os.path.dirname(e.config), "Cinder", "starts.txt")
+    if text is not None:
+        write(p, text)
+    return p
+
+
+def test_trying_again_also_clears_the_count_inside_discord(tmp_path):
+    e = Env(tmp_path)
+    with mock.patch.object(cinder, "LOCAL", str(tmp_path)):
+        p = starts(e, OFF)
+        e.run()
+        assert os.path.isfile(p)                    # an ordinary start leaves it to Cinder in Discord
+        e.run("--retry")
+        assert not os.path.exists(p)
+        # and "No: try with Cinder once more", right after the second crash and at a later start
+        crash, no = 0xC0000005, 7
+        e.answer = no
+        e.confirm(crash)
+        starts(e, OFF)
+        e.confirm([crash, None])
+        assert not os.path.exists(p) and len(e.boxes) == 1
+        for _ in range(cinder.CRASH_LIMIT):
+            cinder.update_state(lambda st: st["crashes"].setdefault(e.last.started[1], {"count": 0}).__setitem__("count", 2), e.state)
+        starts(e, OFF)
+        e.run()
+        assert not os.path.exists(p) and len(e.boxes) == 2
+
+
+def test_a_discord_that_runs_with_cinder_off_proves_nothing(tmp_path):
+    """It lasted, but not with Cinder: the release before must stay, and so must the way to try again."""
+    e = Env(tmp_path)
+    shortcut, confirmed = [], []
+    with mock.patch.object(cinder, "LOCAL", str(tmp_path)), mock.patch.object(buildinfo, "FROZEN", True), \
+            mock.patch.object(cinder, "retry_shortcut", shortcut.append), \
+            mock.patch.object(cinder.updater, "confirmed", lambda paths: confirmed.append(paths)):
+        e.run()
+        starts(e, OFF)
+        assert e.confirm(None) is None and shortcut == [True] and confirmed == []
+        for text in (OFF.replace("off 1", "off 0"), "", "off 11\n", None):
+            if text is None:
+                os.remove(starts(e))
+            else:
+                starts(e, text)
+            shortcut.clear(), confirmed.clear()
+            e.confirm(None)
+            assert shortcut == [False] and len(confirmed) == 1, text
+
+
+def test_the_count_inside_discord_has_the_same_limits_and_its_own_file_per_channel():
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, "runtime", "core", "starts.h"), encoding="utf-8") as f:
+        h = f.read()
+    assert f"kLimit = {cinder.CRASH_LIMIT};" in h and f"kGoodMs = {cinder.CONFIRM_SECS * 1000};" in h
+    assert os.path.basename(cinder.starts_file()) == "starts.txt"
+    with mock.patch.object(cinder, "CHANNEL", "ptb"):
+        assert cinder.starts_file() == os.path.join(cinder.LOCAL, "Cinder", "starts-ptb.txt")
 
 
 def test_failed_build_is_patched_again_when_the_runtime_changes(tmp_path):

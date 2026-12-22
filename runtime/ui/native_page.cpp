@@ -62,6 +62,7 @@ extern char** environ;
 #include <unordered_set>
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/starts_win.h"
 #include "ui/native_page.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
@@ -762,6 +763,7 @@ void relaunch_now() {
     CloseHandle(pi.hProcess);
     vp_log("settings: relaunch via the patched Discord.exe (%ls), pid %lu waits for %lu", exe, pi.dwProcessId, GetCurrentProcessId());
     cinder_settings_flush();
+    starts_ended();
     TerminateProcess(GetCurrentProcess(), 0);
 #elif defined(__APPLE__)
     std::string app = relaunch_app();
@@ -2609,6 +2611,8 @@ const void* find_set_value_vtable(uint8_t* exe) {
 #endif
 }
 }  // namespace
+
+void cinder_relaunch() { relaunch_now(); }
 
 // Switch::label/description where the build inlined them into each caller (2.0.101652): the same
 // steps with the inner part's setter (ui_switch_inner_*), which the patcher checked works on the

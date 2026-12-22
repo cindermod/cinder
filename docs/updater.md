@@ -275,6 +275,7 @@ or the patcher):
 | the patch or scan failed (the patcher's own failed record for these inputs) | `check_build` / `--scan-only` exit | window / notify-send / dialog, once per build |
 | the runtime cannot load (Linux glibc) | `ldd` in the scan (#86) | notify-send |
 | **Discord with Cinder crashes at start twice in a row** | the launcher waits up to 90 s for the started process | window / notify-send / dialog |
+| the same, however Discord was started (Windows) | Cinder's own count inside Discord | window |
 
 **Crash loop.** The launcher keeps the process it started for 90 seconds (without holding its
 lock, so another start is not held up). Exiting in that time with a crash status (Windows: an
@@ -285,6 +286,23 @@ not a crash: a second Discord hands its link to the first one and exits. A kill 
 good run. Still running after 90 seconds, or any other non-crash exit, clears the count. At two
 crashes in a row the user is asked: Yes starts stock Discord now and on later starts until
 Discord or Cinder updates; No clears the count and starts Cinder again.
+
+**The same count inside Discord (Windows).** The launcher only sees the Discord it started itself.
+So Cinder in Discord counts too (`runtime/core/starts.h`), whoever started it: it writes "started"
+to `%LOCALAPPDATA%\Cinder\starts.txt` (`starts-ptb.txt`, `starts-canary.txt`) before it sets
+anything up, and takes it back after 90 seconds or when Discord quits by itself. After two starts
+in a row that did neither, Cinder sets nothing up. Discord then runs without it, and a window says
+so: "Try Cinder again" restarts Discord with Cinder, "OK" leaves it off until Discord or Cinder
+changes. It asks once per Windows sign-in.
+
+- Starts from an earlier Windows sign-in don't count, so shutting down or losing power never adds
+  up.
+- Quitting Discord never counts, unless its exit code says that it crashed. Ending it with Task
+  Manager in its first 90 seconds does count: that is also how people end a Discord that hangs.
+- A second `Discord.exe` (a link opens one) isn't counted.
+- A file that is damaged or can't be written turns nothing off.
+- "Cinder (try again)" and "No" in the launcher's question clear this count too. While Cinder is off
+  this way, a Discord that keeps running doesn't confirm a new Cinder release.
 
 **Failed builds.** Only a failure the patcher itself recorded (`build.json`, or
 `build.failed.json` next to a kept good build, with status failed and the current Discord,
