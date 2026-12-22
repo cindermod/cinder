@@ -13,6 +13,7 @@
 #include <fstream>
 #include <mutex>
 #include <random>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -125,7 +126,11 @@ static void recovery(const std::filesystem::path& path, const std::string& which
         auto bytes = file_bytes(entry.path());
         CHECK(!cinder_settings_export_to(entry.path()));
         CHECK(file_bytes(entry.path()) == bytes);
-        if (bytes == damaged && warning.find(entry.path().string()) != std::string::npos) found = true;
+        if (bytes == damaged && warning.find(entry.path().string()) != std::string::npos) {
+            found = true;   // the uninstallers know it by exactly this name
+            static const std::regex name("settings\\.json\\.damaged-[0-9]{13}-([0-9]|[1-9][0-9])");
+            CHECK(std::regex_match(entry.path().filename().string(), name));
+        }
         if (bytes == truncated) previous = true;
     }
     CHECK(found);

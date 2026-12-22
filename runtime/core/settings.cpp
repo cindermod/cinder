@@ -225,8 +225,13 @@ bool preserve(const std::string& bytes) {
             g_recovery = it->path();
             return true;
         }
+    // Always 13 digits, the date in milliseconds: an uninstall deletes these copies only by their exact names
+    // (DATA_NAMES in patcher/linux.py, dataNames in CinderInstaller.swift).
+    char stamp[24];
+    snprintf(stamp, sizeof stamp, "%013lld", (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
     auto prefix = g_path;
-    prefix += ".damaged-" + std::to_string(plat::now_ms()) + "-";
+    prefix += std::string(".damaged-") + stamp + "-";
     for (unsigned i = 0; i < 100; ++i) {
         auto copy = prefix;
         copy += std::to_string(i);
