@@ -6,11 +6,12 @@
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
 import { putBack, takeBack, takeSent, written } from "./lib/composer.js";
-import { almostOver, areUploaded, asUploaded, endPass, pass, rename, sendAnew } from "./lib/filenames.js";
+import { areUploaded, follow, pass, rename, sendAnew, together } from "./lib/filenames.js";
 import { filesRun } from "./lib/http.js";
 import { isAsked, question } from "./lib/note.js";
 
 const SEND = "POST /channels/:id/messages", EDIT = "PATCH /channels/:id/messages/:id";
+const ACTIONS = "actions/MessageActionCreators.tsx";
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
 
 export default cinder => {
@@ -28,9 +29,10 @@ export default cinder => {
     const filesOf = o => o && Array.isArray(o.attachmentsToUpload) ? o.attachmentsToUpload.filter(f => f && typeof f.filename === "string") : [];
 
     // What a plugin sees is the body of the request (as on desktop); options is Discord's name for the rest.
-    // While no plugin that is on reads messages, without the text and the names of the files.
+    // Without the text and the names of the files, unless a plugin that is on reads messages. As long as the runtime hasn't
+    // said so, none does.
     const bodyOf = (kind, message, options) => {
-        const o = options || {}, bare = cinder.contents() === false && !guardOf(kind, options);
+        const o = options || {}, bare = cinder.contents() !== true && !guardOf(kind, options);
         const body = bare ? { bare, tts: !!message.tts } : { content: message.content, tts: !!message.tts };
         if (o.messageReference) body.message_reference = o.messageReference;
         if (o.allowedMentions) body.allowed_mentions = o.allowedMentions;
@@ -61,7 +63,6 @@ export default cinder => {
         sendAnew(filesOf(options));   // what the user has allowed was for another message
         // Nobody wants to see it: then it isn't shown to anybody. The runtime said so, and nothing in it is protected.
         const unseen = listening && !listening.includes(kind) && !guardOf(kind, options), before = unseen ? { bare: true } : bodyOf(kind, message, options);
-        if (before.bare) for (const f of filesOf(options)) try { asUploaded(f); } catch (e) { cinder.report("name"); }
         if (unseen || namesOnly && before.bare) return go(message, options);
         if (namesOnly) Object.assign(before, { content: "", tts: false });
         // What a plugin protects in it would go out without that. The message is in the box again while the user is asked, so
@@ -80,7 +81,7 @@ export default cinder => {
                 const allowed = pass(filesOf(options), channelId);
                 handled.add(message);
                 const sent = go(message, options);
-                if (sent && typeof sent.then === "function") sent.then(() => almostOver(allowed), () => endPass(allowed));
+                follow(allowed, sent);
                 return sent;
             });
         };
@@ -152,6 +153,23 @@ export default cinder => {
         };
     }
 
+    // Discord has renamed something, so no message comes through here, and each upload would have a question of its own.
+    // This only notes which files Discord sends together: its function gets the very same objects. When this part is left
+    // out after a crash, that isn't there either: such a start stays as close to plain Discord as it can.
+    function note(actions) {
+        const { sendMessage } = actions;
+        actions.sendMessage = function (channelId, message, wait, options) {
+            let noted;
+            try {
+                const files = filesOf(options);
+                if (files.length > 1 && cinder.protectors().some(g => g.names)) noted = together(files, channelId);
+            } catch (e) { cinder.report("files"); }
+            const sent = sendMessage.apply(this, arguments);
+            if (noted) follow(noted, sent);
+            return sent;
+        };
+    }
+
     // The message box must depend on a module we hooked. Until it does, whatever looks like the
     // message module is hooked as well: an object that only resembles it may load first.
     const hooked = [];
@@ -162,14 +180,14 @@ export default cinder => {
         on: {
             listening(kinds) { listening = kinds; },
         },
-        module(exports, { id, deps }) {
+        module(exports, { id, path, deps }) {
             const actions = cinder.value(exports, "default");
             if (actions && NAMES.every(k => typeof cinder.value(actions, k) === "function")) {
                 hook(actions);
                 hooked.push(id);
                 cinder.report("messages");
                 check();
-            }
+            } else if (path === ACTIONS && typeof cinder.value(actions, "sendMessage") === "function") note(actions);
             if (cinder.own(exports, "chatInputHandleSendText")) {
                 composerDeps = deps;
                 check();
