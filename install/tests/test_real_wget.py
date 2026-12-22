@@ -42,7 +42,8 @@ def servers(cert):
             if self.server is made[2]:
                 asked.append(path)
             to = {"/full": f"{second}/deep/text", "/host": second[6:] + "/text", "/path": "/text", "/away": f"{plain}/text",
-                  "/relative": "text", "/circle": "/circle", "/far": f"{second}/away"}.get(path)
+                  "/relative": "text", "/circle": "/circle", "/far": f"{second}/away",
+                  "/bare": "/text"}.get(path)
             if path == "/stall":
                 time.sleep(12)
             if count[0] > MOST_REQUESTS:
@@ -50,6 +51,8 @@ def servers(cert):
             elif to:
                 self.send_response(302)
                 self.send_header("Location", to)
+                if path != "/bare":     # (a short page comes with most redirects; it must never be taken for the file)
+                    body = b"<html>moved</html>\n"
             elif path in ("/text", "/deep/text"):
                 body = b"text\n"
                 self.send_response(200)
@@ -171,10 +174,11 @@ def test_redirects(servers, cert, tmp_path, program, deadline):
     first, _, asked = servers
     body = "net_by=$(($(date +%s) + 90))\n" if deadline else ""
     out, all_ = run(tmp_path, program, cert / "cert.pem", body + "".join(
-        f'get "{first}/{p}" {p}\n' for p in ("text", "full", "host", "path", "away", "far", "relative", "circle", "missing")))
+        f'get "{first}/{p}" {p}\n' for p in ("text", "full", "host", "path", "away", "far", "relative", "circle", "missing", "bare")))
     # (wget_https follows no relative one for wget; wget2 does it by itself)
-    assert out[:9] == ["text 0 text", "full 0 text", "host 0 text", "path 0 text", "away failed", "far failed",
-                       "relative failed" if program == "wget" else "relative 0 text", "circle failed", "missing failed"], all_
+    assert out[:10] == ["text 0 text", "full 0 text", "host 0 text", "path 0 text", "away failed", "far failed",
+                       "relative failed" if program == "wget" else "relative 0 text", "circle failed", "missing failed",
+                       "bare 0 text"], all_
     if program == "wget":
         assert sum(bool(re.fullmatch(r"redirected to http://localhost:\d+/text \(not https\)", ln)) for ln in out) == 2, all_
         assert "too many redirects" in out, all_
