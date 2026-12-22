@@ -128,7 +128,7 @@ Maps are made on a build machine, not in GitHub Actions. The script is plain Pyt
 ```
 python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out maps/
 python tools/mappipeline.py build <stock phoenix-<build> folder> --platform linux --channel stable --cinder-min 0.36.0 --out maps/
-python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.36.0 [--channels stable,ptb,canary] [--platforms win,linux] [--keep-downloads]
+python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.36.0 [--channels stable,ptb,canary] [--platforms win,linux]
 python tools/mappipeline.py sign maps/stable-win-x64-2.0.101989.json
 python tools/mappipeline.py index maps/
 python tools/mappipeline.py status --out maps/ [--channels stable,ptb,canary] [--json]
@@ -153,10 +153,10 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 - **Output:** `<out>/<channel>-<platform>-<arch>-<build>.json` (unsigned), its `.debug.jsonc` and `<out>/index.json`. The index lists each map's name, discord, status, cinder_min, checks, whether it is signed, and its sha256. A signed map is never overwritten.
 - **`fetch`** asks Discord's manifest feed (`tools/discord_manifests.py`) for the latest build of every channel, platform and arch it serves. For each target an adapter can scan, and that has no map in `--out` yet, it:
   - downloads the full `.distro` and checks its sha256;
-  - unpacks it in Python (a brotli tar; the app is under `files/`) into `<work>/stock/<platform>-<arch>/<Discord|DiscordPTB|DiscordCanary>/phoenix-<build>`;
+  - unpacks it in Python (a brotli tar; the app is under `files/`) into a new folder of this run, `<work>/run-<random>/<channel>-<platform>-<arch>-<build>/stock/<Discord|DiscordPTB|DiscordCanary>/phoenix-<build>`;
   - builds the map.
   - A target no adapter can scan is listed as `not scannable: <why>`, and one that fails as `failed: <error>`. Neither stops the run.
-  - `--platforms` limits the run to some platforms. `--keep-downloads` keeps each `.distro` in `<work>/downloads` and reuses it on the next run while its sha256 still matches the feed (otherwise it is deleted once unpacked).
+  - `--platforms` limits the run to some platforms. Packages stay in `<work>` and are used again while their sha256 still matches the feed. Nothing in `<work>` is deleted; [Disk space](map-schedule.md#disk-space) says how to free it.
 - **Timing:** `fetch` and `build` print one stderr line per phase as it ends, `time: <channel>-<platform>-<arch>-<build> <phase> 12.3 s`, for the feed poll, `download` (with its size in MB, or `cached`), `unpack`, `scan`, `map + static gate` (with the symbol and field counts) and each target's `total`. The run ends with `time: fetch total … s, peak RAM … MB`: the peak working set of the process on Windows (with psutil installed; the win scan runs in that process), elsewhere the larger of the process's and its largest child's (cinder-scan) peak RSS.
 - **Signing on a schedule:** `tools/mapjob.py` runs fetch, signs what passed the static gate with a key stored on the build machine (`key-setup`, `sign --all --key-store`) and publishes: see [map-schedule.md](map-schedule.md).
 - **`sign`** by hand is the maintainer's step.

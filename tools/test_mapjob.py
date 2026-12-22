@@ -52,7 +52,7 @@ def test_a_run_builds_signs_and_publishes(tmp_path, monkeypatch):
     assert sorted(os.listdir(root / "tree")) == ["index.json", "stable-win-x64-2.0.1.json"]
     assert os.listdir(root / "experimental") == ["canary-win-x64-2.0.9.json"]          # never signed
     assert json.loads((root / "experimental" / "canary-win-x64-2.0.9.json").read_text())["signature"] is None
-    assert not (root / "job.lock").exists() and json.loads((root / "last-run.json").read_text())["exit"] == 1
+    assert json.loads((root / "last-run.json").read_text())["exit"] == 1
     # the next run: the signed map is kept, the experimental one is tried again
     made[1] = a_map("2.0.9", "verified-static", "canary")
     code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=fake_fetch(made), load_key=lambda p: SEED)
@@ -102,7 +102,7 @@ def test_a_fetch_that_raises_is_recorded(tmp_path):
     assert code == 4
     last = last_run(root)
     assert last["exit"] == 4 and any("name resolution failed" in p for p in last["problems"])
-    assert not os.path.exists(os.path.join(root, "job.lock"))
+    mapjob.Lock(os.path.join(root, "job.lock")).release()                   # free again
     assert any("Traceback" in line for line in logged)
 
 
@@ -166,7 +166,8 @@ def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
                          log=logged.append)
     assert code == 4 and s["exit"] == 4                     # the reviewer, #202: the summary said exit 0
     assert any("last-run.json not written" in p for p in s["problems"])
-    assert not (root / "job.lock").exists() and not (root / "last-run.json.part").exists()
+    assert not (root / "last-run.json.part").exists()
+    mapjob.Lock(str(root / "job.lock")).release()
     assert any("last-run.json not written" in line for line in logged)
 
 
@@ -186,35 +187,32 @@ def test_a_verified_map_without_live_evidence_is_a_problem(tmp_path, monkeypatch
 def test_one_run_at_a_time(tmp_path):
     root = tmp_path / "job"
     root.mkdir()
-    (root / "job.lock").write_text("123 now\n")
-    code, _ = mapjob.run(str(root), "0.39.0", fetch=lambda *a, **k: [])
-    assert code == 3 and (root / "job.lock").exists()
-    os.utime(root / "job.lock", (0, 0))                     # a lock from a run that died long ago
+    with mapjob.Lock(str(root / "job.lock")):
+        os.utime(root / "job.lock", (0, 0))                 # a run that takes long still has it
+        code, _ = mapjob.run(str(root), "0.39.0", fetch=lambda *a, **k: 1 / 0)
+        assert code == 3
     code, _ = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED)
-    assert code == 0 and not (root / "job.lock").exists()
+    assert code == 0                                        # what is left of an earlier run is only a file
+    # a fetch by hand is unpacking: nothing is made or cleaned beside it, and the job says so
+    with mapjob.Lock(str(root / "work" / "work.lock")):
+        for kw in ({}, {"fetch": lambda *a, **k: [], "clean_older_than": 0}):
+            code, s = mapjob.run(str(root), "0.39.0", key_store="", load_key=lambda p: SEED, **kw)
+            assert code == 3 and "work.lock" in s["problems"][0]
 
 
-def test_prune_deletes_only_the_older_builds_the_job_made(tmp_path):
-    made, where = mapjob.NotedFolders(str(tmp_path / "stock")), tmp_path / "stock" / "win-x64" / "DiscordCanary"
-
-    def unpack(dest):
-        os.makedirs(os.path.join(dest, "modules"))
-        for rel in ("DiscordCanary.exe", "modules/clips.exe"):
-            with open(os.path.join(dest, rel), "w") as f:
-                f.write("stock")
-    for b in ("2.0.99", "2.0.101989", "2.0.102000", "2.0.102033"):
-        made.fill(f"win-x64/DiscordCanary/phoenix-{b}", unpack)
-    (where / "phoenix-2.0.102000" / "modules" / "notes.txt").write_text("somebody's")
-    (where / "phoenix-2.0.5").mkdir()                                   # not the job's
-    (where / "phoenix-2.0.5" / "Discord.exe").write_text("somebody's")
-    (where / "backup").mkdir()
-    (tmp_path / "stock" / "readme.txt").write_text("somebody's")
-    (tmp_path / "stock" / "win-x64" / "readme.txt").write_text("somebody's")
-    removed, stayed = mapjob.prune_stock(str(tmp_path))
-    at = "win-x64/DiscordCanary/phoenix-"
-    assert sorted(removed) == [at + "2.0.101989", at + "2.0.99"] and sorted(stayed) == [at + "2.0.102000", at + "2.0.5"]
-    assert sorted(os.listdir(where)) == ["backup", "phoenix-2.0.102000", "phoenix-2.0.102033", "phoenix-2.0.5"]
-    assert (where / "phoenix-2.0.102000" / "modules" / "notes.txt").exists() and (where / "phoenix-2.0.5" / "Discord.exe").exists()
-    assert sorted(os.listdir(where / "phoenix-2.0.102033")) == ["DiscordCanary.exe", "modules"]
-    assert (tmp_path / "stock" / "readme.txt").exists() and (tmp_path / "stock" / "win-x64" / "readme.txt").exists()
-    assert mapjob.prune_stock(str(tmp_path / "nothing")) == ([], [])
+def test_the_job_deletes_only_old_run_folders_and_only_when_told(tmp_path):
+    work = tmp_path / "job" / "work"
+    (work / "stock" / "win-x64" / "Discord" / "phoenix-2.0.9").mkdir(parents=True)       # from before, or somebody's
+    (work / "stock" / "win-x64" / "Discord" / "phoenix-2.0.9" / "Discord.exe").write_text("x")
+    old, new = (mapjob.ownfolder.new_run(str(work), "run") for _ in range(2))
+    marker = os.path.join(old, mapjob.ownfolder.RUN_MARKER)
+    with open(marker) as f:
+        about = json.load(f)
+    with open(marker, "w") as f:
+        json.dump(about | {"when": about["when"] - 8 * 86400}, f)
+    kw = dict(key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED)
+    code, s = mapjob.run(str(tmp_path / "job"), "0.39.0", **kw)
+    assert code == 0 and os.path.exists(old) and "cleaned" not in s
+    code, s = mapjob.run(str(tmp_path / "job"), "0.39.0", clean_older_than=mapjob.ownfolder.age("7d"), **kw)
+    assert code == 0 and s["cleaned"] == 1 and not os.path.exists(old) and os.path.exists(new)
+    assert (work / "stock" / "win-x64" / "Discord" / "phoenix-2.0.9" / "Discord.exe").read_text() == "x"

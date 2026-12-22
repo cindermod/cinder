@@ -15,7 +15,7 @@ WorkingDirectory=/srv/map-job/cinder
 # the key, handed to the job as $CREDENTIALS_DIRECTORY/cinder-map-key (mapkey.load reads it first);
 # the file is the one key-setup wrote, 0600 and owned by runner
 LoadCredential=cinder-map-key:/home/runner/.config/cinder/map-signing/key
-ExecStart=/usr/bin/python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.39.0 --key-store --to maps@example.com:/srv/maps
+ExecStart=/usr/bin/python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.39.0 --key-store --to maps@example.com:/srv/maps --clean-older-than 7d
 # the job keeps everything in --root; the rest of the system is read-only to it
 ProtectSystem=strict
 ReadWritePaths=/srv/map-job

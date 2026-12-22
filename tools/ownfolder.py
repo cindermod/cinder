@@ -1,16 +1,17 @@
-"""A folder a tool may write to and clean up, without ever touching somebody else's files.
+"""Writing files without ever touching somebody else's (tests: tools/test_ownfolder.py).
 
-The rules (tests: tools/test_ownfolder.py):
-- A folder is the tool's own only when the tool made it or found it empty: then it puts a marker file
-  in it. A folder with anything in it and no marker is refused, before a byte is written.
-- Some places are always refused: a home folder, a drive's root, the repository, the system's folders,
-  and where Discord and Cinder live. The real path counts, links resolved.
-- Only what is written down is deleted: downloads by name, and the files of a job folder by name, size
-  and time. Whatever else lies there stays, and so does the folder around it.
-- Nothing is deleted or written through a link or a junction. That is looked at again right before
-  each delete.
-- A file is replaced only by a finished new one, and what was there before is kept.
+The rule: nothing is deleted on the way.
+- Every run writes into a brand-new folder of its own with a random name (new_run) and leaves it there.
+- What a run unpacks is large, so it is emptied when it isn't needed any more: through the handle that
+  has been open since the file was created (Unpacked). Whatever is at its path by then doesn't matter.
+- clean() lists the run folders, and deletes whole ones after somebody said yes. A run folder is one
+  whose marker has the folder's own random name.
+- A file people keep is never overwritten: the old one is moved aside first, as it is (put).
+- A folder is the tool's own (OwnFolder) only when it made it or found it empty. Links are refused.
+- One process at a time (Lock), held by the system: it can't go stale, and it ends with the process.
 """
+import argparse
+import contextlib
 import json
 import os
 import re
@@ -21,21 +22,26 @@ import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WINDOWS = os.name == "nt"
 MARKER = ".cinder-maps.json"
 MARK = {"kind": "cinder-allmaps", "format": 1,
-        "about": "This folder belongs to Cinder's tools/allmaps.py. It deletes only files it has written down."}
-LIST = "made.json"               # in work/: the jobs and downloads; in a job folder: its files
+        "about": "This folder belongs to Cinder's tools/allmaps.py."}
+RUN_MARKER = "cinder-run.json"   # in each run folder: {"kind": "cinder-run", "folder": its name, "for", "when"}
 
 
 class NotOurs(Exception):
     """The folder can't be used, or something in it isn't what the tool made; str(e) says it."""
 
 
+class Locked(Exception):
+    """Another process is at work here."""
+
+
 def is_link(path):
     """Whether path itself is a symlink, a junction or another kind of redirection."""
     try:
         st = os.lstat(path)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)    # REPARSE_POINT
 
@@ -49,11 +55,234 @@ def _within(path, folder):
     return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
+def really_in(path, folder):
+    """Whether path is where it seems to be: in folder (a real path), and no link on the way or itself."""
+    here = os.path.normcase(path)
+    return not is_link(path) and os.path.normcase(os.path.realpath(path)) == here and _within(here, os.path.normcase(folder))
+
+
+def read_json(path):
+    """The JSON object in path, or {}."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            got = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+# --- the lock
+
+class Lock:
+    """with Lock(path): one process at a time. The system holds it for as long as the process lives,
+    so a run that takes days keeps it and one that dies doesn't. The file itself stays."""
+
+    def __init__(self, path):
+        if is_link(path) or os.path.isdir(path):
+            raise NotOurs(f"{path} is a link or a folder, not a lock file")
+        self.fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        try:
+            if WINDOWS:
+                import msvcrt
+                os.lseek(self.fd, 1 << 20, os.SEEK_SET)       # a byte past the end: the file stays readable
+                msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(self.fd)
+            self.fd = None
+            raise Locked(f"{path} is held by another run") from None
+
+    def release(self):
+        if self.fd is not None:
+            os.close(self.fd)                                 # which lets go of it
+            self.fd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.release()
+
+
+# --- run folders
+
+def new_run(parent, what, **about):
+    """A new folder <parent>/<what>-<random> with its marker. parent: a real folder of the caller's."""
+    if not os.path.isdir(parent) or not really_in(parent, parent):
+        raise NotOurs(f"{parent} is a link or not a folder: nothing is made there")
+    path = os.path.join(parent, f"{what}-{os.urandom(8).hex()}")
+    os.mkdir(path)                                    # fails when there is one, so it is new
+    with open(os.path.join(path, RUN_MARKER), "x", encoding="utf-8", newline="\n") as f:
+        json.dump({"kind": "cinder-run", "folder": os.path.basename(path), "for": what, "when": int(time.time())} | about, f)
+    return path
+
+
+def about_run(path):
+    """The marker of a run folder, or None when path isn't one: a link, no marker, or a marker with
+    another name in it (a renamed or copied folder is somebody's)."""
+    marker = os.path.join(path, RUN_MARKER)
+    if is_link(path) or is_link(marker):
+        return None
+    about = read_json(marker)
+    name = os.path.basename(path)
+    if about.get("kind") != "cinder-run" or about.get("folder") != name or not re.fullmatch(r"[a-z-]+-[0-9a-f]{16}", name) \
+            or not isinstance(about.get("when"), int):
+        return None
+    return about
+
+
+def runs(parent, what=None):
+    """[(path, marker)] of the run folders in parent, the oldest first."""
+    out = []
+    if os.path.isdir(parent) and really_in(parent, parent):
+        for fn in sorted(os.listdir(parent)):
+            path = os.path.join(parent, fn)
+            about = about_run(path)
+            if about and what in (None, about.get("for")):
+                out.append((path, about))
+    return sorted(out, key=lambda r: r[1]["when"])
+
+
+def size_of(path):
+    """(files, bytes) in a folder. Links are counted, not followed."""
+    files = total = 0
+    for root, _, names in os.walk(path):
+        for fn in names:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(root, fn)).st_size
+                files += 1
+    return files, total
+
+
+def age(text):
+    """Seconds in "7d", "12h" or "30m" (an argparse type)."""
+    m = re.fullmatch(r"(\d{1,5})([dhm])", text.strip())
+    if not m:
+        raise argparse.ArgumentTypeError("a time such as 7d, 12h or 30m")
+    return int(m.group(1)) * {"d": 86400, "h": 3600, "m": 60}[m.group(2)]
+
+
+def clean(parent, ask, older_than=0, log=print):
+    """List the run folders in parent that are at least older_than seconds old, and delete them, whole,
+    when ask(text) says yes. Returns (listed, deleted). The caller holds the lock of parent."""
+    now, found = time.time(), []
+    for path, about in runs(parent):
+        if now - about["when"] >= older_than:
+            files, size = size_of(path)
+            found.append((path, about))
+            log(f"{size / 1e6:9.1f} MB  {files:4} files  {time.strftime('%Y-%m-%d %H:%M', time.localtime(about['when']))}  {path}")
+    if not found:
+        log("Nothing to clean up.")
+        return 0, 0
+    if not ask(f"Delete these {len(found)} folders with everything in them?"):
+        log("Nothing was deleted.")
+        return len(found), 0
+    gone = 0
+    for path, about in found:
+        if about_run(path) != about or not really_in(path, parent):    # looked at again, just now
+            log(f"Not deleted, it changed: {path}")
+            continue
+        try:
+            shutil.rmtree(path)                       # doesn't follow links or junctions
+            gone += 1
+        except OSError as e:
+            log(f"Not deleted, or not all of it: {path}: {e}")
+    log(f"Deleted {gone} of {len(found)} folders.")
+    return len(found), gone
+
+
+class Unpacked(list):
+    """The files a run has unpacked, open since they were made. empty() gives their disk space back,
+    whatever is at their paths by then: it is those very files that shrink, and nothing is deleted."""
+
+    def make(self, path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.append(open(path, "xb"))
+        return self[-1]
+
+    def empty(self):
+        for f in self:
+            with contextlib.suppress(OSError, ValueError):
+                f.truncate(0)
+            with contextlib.suppress(OSError):
+                f.close()
+        self.clear()
+
+
+# --- files people keep
+
+def _staged(folder, path, data):
+    """A finished new file in folder (a run folder on the same disk) with what path is to say."""
+    tmp = os.path.join(folder, f"{os.urandom(4).hex()}-{os.path.basename(path)}")
+    with open(tmp, "xb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    with open(tmp, "rb") as f:
+        if f.read() != data:
+            raise OSError(f"{path}: the new file reads back differently")
+    return tmp
+
+
+def _same(path, data):
+    try:
+        with open(path, "rb") as f:
+            return not is_link(path) and f.read() == data
+    except OSError:
+        return False
+
+
+def write_own(path, text, run, aside=None):
+    """Replace one of the tool's own files (a report, its state, an index) with a finished new one.
+    NotOurs when something else than a file is there. aside: for a JSON file; one that can't be read
+    as JSON is moved there first, because nobody knows what it was."""
+    if os.path.lexists(path) and (is_link(path) or not os.path.isfile(path)):
+        raise NotOurs(f"{path} is a link or a folder, so nothing was written there")
+    if aside and os.path.lexists(path) and not read_json(path):
+        return put({path: text}, aside, run)
+    data = text.encode("utf-8")
+    if not _same(path, data):
+        os.replace(_staged(run, path, data), path)
+
+
+def put(files, aside, run):
+    """Put files, {path: text}, in place. All of them are complete on the disk (in the folder run)
+    before the first one is; what is at a path already is moved into the folder aside, as it is, and
+    never overwritten. When a move fails, the ones before it are taken back. If even that fails, the
+    error says where the old file is."""
+    todo = {p: text.encode("utf-8") for p, text in files.items()}
+    for path in todo:
+        if os.path.lexists(path) and (is_link(path) or not os.path.isfile(path)):
+            raise NotOurs(f"{path} is a link or a folder, so nothing was changed")
+    staged = {p: _staged(run, p, data) for p, data in todo.items() if not _same(p, data)}
+    stamp, back = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(3).hex()}", []     # (from, to), to be undone
+    try:
+        for path, new in staged.items():
+            if os.path.lexists(path):
+                old = os.path.join(aside, f"{stamp}-{os.path.basename(path)}")
+                os.rename(path, old)
+                back.append((path, old))
+            os.rename(new, path)
+            back.append((new, path))
+    except OSError as e:
+        lost = []
+        for was, now in reversed(back):
+            try:
+                os.rename(now, was)
+            except OSError:
+                lost.append(f"{was} is at {now} now")
+        raise OSError(f"{e}" + (f". It couldn't be put back: {'; '.join(lost)}" if lost else ". Everything is as it was")) from e
+
+
+# --- a folder of one's own
+
 def _protected():
     """(folders that are refused with everything in them, folders that are only refused themselves)."""
     home, env = os.path.expanduser("~"), os.environ.get
     deep, alone = [REPO], [home, tempfile.gettempdir()]
-    if os.name == "nt":
+    if WINDOWS:
         deep += [env(k) for k in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData")]
         for base in filter(None, (env("LOCALAPPDATA"), env("APPDATA"))):
             alone.append(base)
@@ -80,184 +309,11 @@ def refused(path):
     for p in deep:
         if _within(real, p):
             return f"it is in {p}, which isn't this tool's to use"
-        if _within(p, real) and p != real:
+        if _within(p, real):
             return f"{p} is inside it"
-    if real in alone or any(_within(p, real) for p in alone):
+    if any(_within(p, real) for p in alone):
         return "it is a folder that holds other things too"
     return ""
-
-
-def write_text(path, text):
-    """Write a finished file or nothing: into a new temporary file next to it, read back, then moved
-    into place (a link there is replaced, not followed)."""
-    tmp = os.path.join(os.path.dirname(path), f".new-{os.urandom(8).hex()}")
-    f = open(tmp, "x", encoding="utf-8", newline="\n")
-    try:
-        with f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        with open(tmp, encoding="utf-8", newline="") as f:
-            if f.read() != text:
-                raise OSError(f"{path}: the new file reads back differently: nothing was replaced")
-        os.replace(tmp, path)
-    except BaseException:
-        os.remove(tmp)
-        raise
-
-
-def read_json(path):
-    """The JSON object in path, or {}."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            got = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return got if isinstance(got, dict) else {}
-
-
-def files_in(folder):
-    """{relative path with "/": [size, time]} of the regular files in folder. Links and junctions
-    are neither listed nor entered."""
-    out, todo = {}, [""]
-    while todo:
-        rel = todo.pop()
-        with os.scandir(os.path.join(folder, rel)) as entries:
-            for e in entries:
-                here = f"{rel}/{e.name}" if rel else e.name
-                if is_link(e.path):
-                    continue
-                if e.is_dir(follow_symlinks=False):
-                    todo.append(here)
-                elif e.is_file(follow_symlinks=False):
-                    st = os.lstat(e.path)              # a DirEntry's own copy can be old on Windows
-                    out[here] = [st.st_size, st.st_mtime_ns]
-    return out
-
-
-def really_in(path, folder):
-    """Whether path is where it seems to be: in folder (a real path), and no link on the way or itself."""
-    here = os.path.normcase(path)
-    return not is_link(path) and os.path.normcase(os.path.realpath(path)) == here and _within(here, os.path.normcase(folder))
-
-
-def _remove(path, folder):
-    """Delete one file in folder, looked at again just now. True when it is gone."""
-    if not really_in(path, folder):
-        return False
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
-    except OSError:
-        return False
-    return True
-
-
-def drop_noted(path, noted):
-    """Delete the files of the folder path (a real path) that noted has, {relative path: [size, time]},
-    as long as they are unchanged, and then the empty folders. Returns what is left, [relative path];
-    with anything left its folders stay."""
-    if not really_in(path, path):
-        return ["."]
-    for rel, seen in files_in(path).items():
-        if noted.get(rel) == seen:
-            _remove(os.path.join(path, *rel.split("/")), path)
-    left, folders = list(files_in(path)), [path]
-    for f in folders:                                  # grows while it is read; links aren't entered
-        with os.scandir(f) as entries:
-            for e in entries:
-                if is_link(e.path):
-                    left.append(os.path.relpath(e.path, path).replace("\\", "/"))
-                elif e.is_dir(follow_symlinks=False):
-                    folders.append(e.path)
-    for f in reversed(folders):
-        if really_in(f, path):
-            try:
-                os.rmdir(f)                            # only ever takes an empty one
-            except OSError:
-                pass
-    return sorted(left)
-
-
-class NotedFolders:
-    """Folders a tool fills in a place that has other things in it too, such as the unpacked Discord
-    builds in work/stock. base/made.json has every file they were filled with; only those are deleted."""
-
-    def __init__(self, base):
-        self.base = os.path.realpath(base)
-        self.path = os.path.join(self.base, LIST)
-
-    def _list(self):
-        got = read_json(self.path)
-        return ({k: v for k, v in (got.get("folders") or {}).items() if self._safe(k) and isinstance(v, dict)},
-                [k for k in got.get("begun") or () if self._safe(k)])
-
-    @staticmethod
-    def _safe(rel):
-        return isinstance(rel, str) and all(re.fullmatch(r"\.?\w[\w.-]*", p) for p in rel.split("/"))
-
-    def _save(self, folders, begun):
-        write_text(self.path, json.dumps({"folders": folders, "begun": begun}) + "\n")
-
-    def _full(self, rel):
-        return os.path.join(self.base, *rel.split("/"))
-
-    def fill(self, rel, fill):
-        """Make the folder base/<rel> with fill(path), in place of one this tool made before. NotOurs
-        when there is one with files it didn't make. The new one is whole before the old one goes."""
-        path = self._full(rel)
-        parent, name = os.path.split(path)
-        os.makedirs(parent, exist_ok=True)
-        if not really_in(parent, self.base):
-            raise NotOurs(f"{parent} is a link: nothing is written there.")
-        folders, begun = self._list()
-        if os.path.lexists(path) and rel not in folders:
-            raise NotOurs(f"{path} is there already and this tool didn't write down that it made it: move it away first.")
-        new = f"{rel.rpartition('/')[0]}/.new-{os.urandom(8).hex()}".lstrip("/")
-        self._save(folders, begun + [new])                                # before it exists
-        try:
-            os.mkdir(self._full(new))
-            fresh = os.path.join(self._full(new), name)
-            fill(fresh)
-            files = files_in(fresh)
-            left = self.drop(rel)
-            if left:
-                raise NotOurs(f"{path} has files this tool didn't make ({', '.join(left[:3])}): move them away first.")
-            folders, begun = self._list()
-            self._save(folders | {rel: files}, begun)                     # and before it is moved
-            os.rename(fresh, path)
-        finally:
-            self._drop_begun(new)
-        return path
-
-    def _drop_begun(self, rel):
-        """An unfinished folder: its name is one nobody else would take, so what is in it is ours."""
-        path = self._full(rel)
-        if os.path.lexists(path) and (not really_in(path, self.base) or drop_noted(path, files_in(path))):
-            return
-        folders, begun = self._list()
-        self._save(folders, [b for b in begun if b != rel])
-
-    def drop(self, rel):
-        """Delete base/<rel> as it was filled. Returns what stays, [relative path] (["."]: all of it)."""
-        folders, begun = self._list()
-        path = self._full(rel)
-        if not os.path.lexists(path):
-            left = []
-        elif rel not in folders or not really_in(path, self.base):
-            return ["."]
-        else:
-            left = drop_noted(path, folders[rel])
-        if not left and rel in folders:
-            del folders[rel]
-            self._save(folders, begun)
-        return left
-
-    def clean(self):
-        """Delete what a run that died left unfinished."""
-        for rel in self._list()[1]:
-            self._drop_begun(rel)
 
 
 class OwnFolder:
@@ -270,29 +326,25 @@ class OwnFolder:
             raise NotOurs(f"{self.path} can't be used: {why}. Give a folder of its own, such as "
                           f"{os.path.join(os.path.expanduser('~'), 'cinder-maps')}.")
         self.work = os.path.join(self.path, "work")
-        self.downloads = os.path.join(self.work, "downloads")
-        self.exists = os.path.lexists(self.path)
-        if self.exists:
+        self.exists = False
+        if os.path.lexists(self.path):
             if not os.path.isdir(self.path):
                 raise NotOurs(f"{self.path} is not a folder.")
-            marked = self._marked()
-            if not marked and os.listdir(self.path):
+            self.exists = self._marked()
+            if self.exists:
+                self.check()
+            elif os.listdir(self.path):
                 raise NotOurs(f"{self.path} has files in it that this tool didn't make, so it stays as it is. Give a new "
                               f"folder, such as {os.path.join(self.path, 'cinder-maps')}.")
-            self.exists = marked
-            if marked:
-                self._check_parts()
 
     def _marked(self):
         path = os.path.join(self.path, MARKER)
         return not is_link(path) and read_json(path).get("kind") == MARK["kind"]
 
-    def _folders(self):
-        return [os.path.join(self.path, p) for p in self.parts] + [self.downloads]
-
-    def _check_parts(self):
-        for d in self._folders():
-            if is_link(d) or (os.path.lexists(d) and not os.path.isdir(d)):
+    def check(self):
+        """NotOurs when one of the subfolders is a link now, or something else than a folder."""
+        for d in (os.path.join(self.path, p) for p in self.parts):
+            if os.path.lexists(d) and (not os.path.isdir(d) or not really_in(d, self.path)):
                 raise NotOurs(f"{d} is a link or not a folder: nothing is done here.")
 
     def make(self):
@@ -301,150 +353,13 @@ class OwnFolder:
         if not self._marked():
             if os.listdir(self.path):                  # somebody was quicker
                 raise NotOurs(f"{self.path} isn't empty any more: nothing is done here.")
-            write_text(os.path.join(self.path, MARKER), json.dumps(MARK, indent=1) + "\n")
-        for d in self._folders():
-            os.makedirs(d, exist_ok=True)
-        self._check_parts()
+            with open(os.path.join(self.path, MARKER), "x", encoding="utf-8", newline="\n") as f:
+                json.dump(MARK, f, indent=1)
+        self.check()
+        for p in self.parts:
+            os.makedirs(os.path.join(self.path, p), exist_ok=True)
+        self.check()
         self.exists = True
-
-    def _real(self, path):
-        """Whether path is where it seems to be: in this folder, and no link on the way or itself."""
-        return self._marked() and really_in(path, self.path)
-
-    # --- what is written down
-
-    def _list(self):
-        got = read_json(os.path.join(self.work, LIST))
-        return {k: [n for n in got.get(k, ()) if isinstance(n, str) and re.fullmatch(r"[\w][\w.-]*", n)] for k in ("jobs", "downloads")}
-
-    def _note(self, kind, name, there):
-        made = self._list()
-        if there != (name in made[kind]):
-            (made[kind].append if there else made[kind].remove)(name)
-            write_text(os.path.join(self.work, LIST), json.dumps(made, indent=1) + "\n")
-
-    def _remove(self, path):
-        return self._marked() and _remove(path, self.path)
-
-    # --- downloads: files named by the tool, noted before they are begun
-
-    def may_download(self, name):
-        """Note that work/downloads/<name> is ours from now on. NotOurs when a file with that name (or
-        its .part) is there that we didn't make."""
-        paths = [os.path.join(self.downloads, name + end) for end in ("", ".part")]
-        if any(is_link(p) for p in paths) or not self._real(self.downloads):
-            raise NotOurs(f"{paths[0]} is a link: nothing is downloaded there.")
-        if name not in self._list()["downloads"]:
-            if any(os.path.lexists(p) for p in paths):
-                raise NotOurs(f"{paths[0]} is there already and this tool didn't make it: move it away first.")
-            self._note("downloads", name, True)
-
-    def drop_download(self, name):
-        """Delete a download of ours, whole or begun."""
-        if name in self._list()["downloads"]:
-            gone = [self._remove(os.path.join(self.downloads, name + end)) for end in ("", ".part")
-                    if os.path.lexists(os.path.join(self.downloads, name + end))]
-            if all(gone):
-                self._note("downloads", name, False)
-
-    # --- jobs: a new folder each, whose files are noted as they are made
-
-    def new_job(self, name):
-        """A new empty folder in work/, noted before it is made."""
-        while True:
-            job = f"{name}-{os.urandom(4).hex()}"
-            path = os.path.join(self.work, job)
-            if not os.path.lexists(path):
-                break
-        self._note("jobs", job, True)
-        os.mkdir(path)
-        return path
-
-    def drop_job(self, path):
-        """Delete a job folder: the files note_files() wrote down, as long as they are unchanged, and
-        then the empty folders. Returns what is left, [relative path]; with anything left the
-        folder stays."""
-        name = os.path.basename(path)
-        if name not in self._list()["jobs"] or os.path.dirname(path) != self.work:
-            return [name]
-        if not os.path.lexists(path):
-            self._note("jobs", name, False)
-            return []
-        if not self._real(path):
-            return [name]
-        noted = read_json(os.path.join(path, LIST)).get("files")
-        left = [r for r in drop_noted(path, noted if isinstance(noted, dict) else {}) if r != LIST]
-        if not left and self._remove(os.path.join(path, LIST)):
-            try:
-                os.rmdir(path)
-            except FileNotFoundError:
-                pass
-            self._note("jobs", name, False)
-        return left
-
-    def clean(self, wanted=(), all_downloads=False):
-        """Delete what earlier runs left behind and wrote down: their job folders, and unless
-        all_downloads are to stay, the downloads not in wanted. Returns the job files that stay because
-        nobody wrote them down."""
-        left = []
-        for name in self._list()["downloads"]:
-            if name not in wanted and not all_downloads:
-                self.drop_download(name)
-        for name in self._list()["jobs"]:
-            left += [os.path.join(self.work, name, rel) for rel in self.drop_job(os.path.join(self.work, name))]
-        return left
-
-    # --- files people keep
-
-    def put(self, path, text, old_copies):
-        """Write path (in this folder) with text, whole or not at all. What was there before is first
-        copied into the folder old_copies, unless it says the same."""
-        folder = os.path.dirname(path)
-        for d in (folder, old_copies):
-            os.makedirs(d, exist_ok=True)
-            if not self._real(d):
-                raise NotOurs(f"{d} is a link: nothing is written there.")
-        if is_link(path) or os.path.isdir(path):
-            raise NotOurs(f"{path} is a link or a folder: nothing is written there.")
-        try:
-            with open(path, "rb") as f:
-                old = f.read()
-        except FileNotFoundError:
-            old = None
-        if old is not None and old != text.encode("utf-8"):
-            self.keep_copy(path, old_copies)
-        write_text(path, text)
-
-    def keep_copy(self, path, old_copies):
-        """A copy of path in old_copies, under a new name; it is there and the same when this returns."""
-        base, dot, ends = os.path.basename(path).rpartition(".debug.jsonc")
-        if not dot:
-            base, ends = os.path.splitext(os.path.basename(path))
-        else:
-            ends = ".debug.jsonc"
-        stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
-        while True:
-            copy = os.path.join(old_copies, f"{base}.{stamp}{f'-{n}' if n else ''}{ends}")
-            try:
-                with open(copy, "xb") as out, open(path, "rb") as f:
-                    shutil.copyfileobj(f, out)
-                break
-            except FileExistsError:
-                n += 1
-        with open(copy, "rb") as a, open(path, "rb") as b:
-            if a.read() != b.read():
-                raise OSError(f"{copy}: the copy isn't the same as {path}: nothing was replaced")
-        return copy
-
-
-def note_files(job, names):
-    """Write down the files of a job folder that a step has just made, so they can be deleted later:
-    names are files, or folders (ending in "/") with everything in them. A run that dies leaves a list
-    of everything but its last step."""
-    files = {rel: seen for rel, seen in files_in(job).items()
-             if any(rel == n or n.endswith("/") and rel.startswith(n) for n in names)}
-    noted = read_json(os.path.join(job, LIST)).get("files")
-    write_text(os.path.join(job, LIST), json.dumps({"files": (noted if isinstance(noted, dict) else {}) | files}) + "\n")
 
 
 if __name__ == "__main__":

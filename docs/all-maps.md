@@ -19,10 +19,10 @@ canary moved to 2.0.102109 and nobody has a map for it: Windows x64, Linux x64, 
 
 1. **Looks up** stable, ptb and canary for Windows, Linux and Mac, x64 and arm64, in Discord's own manifest feed.
 2. **Skips what is done.** A map is made again when Discord changed the build, or when the finders changed. If the new map says the same as the old one, the old one stays, with its signature.
-3. **Downloads** Discord's package from Discord's own servers and checks its sha256. A download that was cut off goes on where it stopped, also in the next run.
+3. **Downloads** Discord's package from Discord's own servers and checks its sha256. A download that was cut off goes on where it stopped, also in the next run. A package that is there already is used again.
 4. **Unpacks and scans** in a process of its own, runs the static check, and measures time and peak memory.
 5. **Compares** with the map it replaces, or with the newest older build's, and says what was lost and which plugins that touches. A lost function isn't always a lost feature, because some have a second way, so it says "may not work".
-6. **Puts the map away** and deletes the download.
+6. **Puts the map away.**
 
 Builds nobody has a map for come first, then the systems most people use. One failure never stops the others.
 
@@ -50,16 +50,28 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 | --- | --- |
 | `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json` |
 | `experimental/` | maps that failed the static check |
-| `replaced/` | a copy of every map that a newer one took the place of |
+| `replaced/` | the maps that newer ones took the place of |
 | `report.md`, `report.json` | the last run |
 | `logs/` | the last scan of each build |
-| `work/` | downloads and scans; emptied as it goes |
+| `work/` | Discord's packages and a folder for each run, until you run `clean` |
 | `state.json` | which finders each build was scanned with, and what it cost |
 
-**It never touches other files.** The folder must be new or empty. The tool puts a marker (`.cinder-maps.json`) in it, and stops with a sentence when a folder has something in it and no marker. Your home folder, a drive's root, the repository, system folders, and Discord's and Cinder's folders are always refused.
-- It deletes only downloads and scan files that it wrote down when it made them (`work/made.json`), and only while they are unchanged. Anything else stays, also in `work/`, and also after a crash.
-- It doesn't follow links or junctions.
-- A new map is written completely before it replaces one.
+**It deletes nothing by itself.** The folder must be new or empty. The tool puts a marker (`.cinder-maps.json`) in it, and stops with a sentence when a folder has something in it and no marker. Your home folder, a drive's root, the repository, system folders, and Discord's and Cinder's folders are always refused, and so are links and junctions.
+- Each run writes into a new folder with a random name in `work/` and leaves it there. What it unpacked is emptied when the scan is done.
+- Discord's packages stay in `work/` too. They are found again by their sha256, so nothing is downloaded twice.
+- A map that gets replaced moves to `replaced/`. A map and its readable copy are put in place together, or not at all.
+- Two runs, or a run and `clean`, can't use the folder at the same time. The system holds the lock, so a crash doesn't leave it behind.
+
+## Disk space
+
+A package is 220 to 360 MB. A run over everything that can be done today leaves about 2.7 GB of them, and each Windows scan also leaves the copy of Discord that it patched. Every run ends with a line that says how much there is. To free it:
+
+```
+python tools/allmaps.py clean                             # lists the folders with their sizes, and asks
+python tools/allmaps.py clean --older-than 7d --yes       # for a timer
+```
+
+It deletes the folders of runs and packages whole, with everything in them, so don't keep files of your own in there. It only takes folders that carry the tool's marker with their own random name.
 
 **The maps are unsigned.** Inimi signs all of them at once, with one password:
 
@@ -71,7 +83,7 @@ Nothing in `allmaps.py` signs, publishes or knows a key. It never touches the Di
 
 ## Options and exit codes
 
-`--channels`, `--platforms` and `--arches` take lists such as `win,linux`. `--force` makes everything again. `--keep-downloads` keeps Discord's packages. `--timeout` is in seconds.
+`--channels`, `--platforms` and `--arches` take lists such as `win,linux`. `--force` makes everything again. `--timeout` is in seconds.
 
 | Exit code | |
 | --- | --- |

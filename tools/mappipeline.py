@@ -1,7 +1,7 @@
 """Make unsigned patch maps on a build machine (issue #173; docs/patch-maps.md).
 
     python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out DIR
-    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] [--keep-downloads] --cinder-min 0.36.0
+    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] --cinder-min 0.36.0
     python tools/mappipeline.py sign DIR/<name>.json | sign --all DIR [--key-store [PATH]]
     python tools/mappipeline.py key-setup [--key-store PATH]
     python tools/mappipeline.py index DIR
@@ -62,10 +62,11 @@ import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
-from ownfolder import NotedFolders  # noqa: E402
+import ownfolder  # noqa: E402
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
+WORK_LOCK = "work.lock"          # in a work folder: whoever writes there holds it (ownfolder.Lock)
 KEY_ITEM = "map signing key"
 
 
@@ -180,26 +181,36 @@ def write_map(m, out, info=None, folder=None):
     return path
 
 
-def write_index(out):
-    """out/index.json: one entry per map in out (mappublish.index_entry: name, discord, status,
-    checks, signed, sha256, files). Live launch attestations (<name>.live.json) and other JSON
-    files in out are not maps and are left out."""
-    maps = []
-    for fn in sorted(os.listdir(out)):
+def index_of(out, new=None):
+    """(entries, the text of index.json) for the maps in out: mappublish.index_entry of each (name,
+    discord, status, checks, signed, sha256, files). Live launch attestations (<name>.live.json) and
+    other JSON files in out are not maps and are left out. new: {name: text} of maps that are about
+    to be written there."""
+    maps, new = [], new or {}
+    for fn in sorted({*os.listdir(out), *new}):
         if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
             continue
         path = os.path.join(out, fn)
         try:
-            with open(path, encoding="utf-8") as f:
-                m = json.load(f)
+            if fn in new:
+                m = json.loads(new[fn])
+            else:
+                with open(path, encoding="utf-8") as f:
+                    m = json.load(f)
         except (OSError, ValueError):
             continue
         if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
             continue
-        maps.append(mappublish.index_entry(fn, m, path))
+        maps.append(mappublish.index_entry(fn, m, path, hashlib.sha256(new[fn].encode()).hexdigest() if fn in new else None))
+    return maps, json.dumps({"format": 1, "maps": maps}, indent=1) + "\n"
+
+
+def write_index(out):
+    """Write out/index.json (index_of), whole or not at all. Returns its entries."""
+    maps, text = index_of(out)
     path = os.path.join(out, INDEX)
     with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps({"format": 1, "maps": maps}, indent=1) + "\n")
+        f.write(text)
     os.replace(path + ".part", path)
     return maps
 
@@ -247,27 +258,48 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
 
 # --- fetch
 
-def _cached_distro(b, folder):
-    """The .distro dm.download would have written for b, if it is there with the feed's sha256."""
-    path = os.path.join(folder, f"{b['channel']}-{b['platform']}-{b['arch']}-{b['build']}.distro")
-    if os.path.isfile(path) and pm.sha256_file(path) == str(b.get("package_sha256", "")).lower():
-        return path
-    return None
+def package(work, b, download=dm.download):
+    """The path of build b's package, whole and with the feed's sha256: one that is in a package folder
+    of work already, else downloaded into a new one. A download that was cut off goes on from a copy
+    of what is there. Packages stay until somebody cleans up (ownfolder.clean)."""
+    name = f"{b['channel']}-{b['platform']}-{b['arch']}-{b['build']}.distro"
+    sha256, cut = str(b.get("package_sha256", "")).lower(), None
+    for folder, about in ownfolder.runs(work, "package"):
+        if about.get("sha256") == sha256:
+            path = os.path.join(folder, name)
+            if os.path.isfile(path) and pm.sha256_file(path) == sha256:
+                return path
+            if os.path.isfile(path + ".part") and os.path.getsize(path + ".part"):
+                cut = path + ".part"
+    folder = ownfolder.new_run(work, "package", sha256=sha256, package=name)
+    if cut:
+        shutil.copyfile(cut, os.path.join(folder, name + ".part"))
+    return download(b, folder)
 
 
-def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, scan=None,
-          platforms=dm.PLATFORMS, arches=dm.ARCHES, timer=None, keep_downloads=False):
+def fetch(out, work, *args, **kw):
+    """_fetch, alone in WORK: ownfolder.Locked when another run is at work there."""
+    work = os.path.realpath(work)
+    os.makedirs(work, exist_ok=True)
+    with ownfolder.Lock(os.path.join(work, WORK_LOCK)):
+        return _fetch(out, work, *args, **kw)
+
+
+def _fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, scan=None,
+           platforms=dm.PLATFORMS, arches=dm.ARCHES, timer=None):
     """The latest build of every channel, platform and arch the feed has: for each one an adapter
     can scan, download, unpack and make its map unless out has one. A target that can't be scanned
     is skipped with the reason, and one that fails doesn't stop the others. Returns
     [(name, status or what happened)]. timer: a Timer for the phases (feed, download, unpack, scan,
-    map + static gate, total); keep_downloads: keep each .distro in WORK/downloads and reuse it
-    next time when its sha256 still matches the feed."""
+    map + static gate, total).
+
+    Nothing in WORK is deleted: a run writes into a new folder of its own there and leaves it, with
+    what it unpacked emptied, and packages are kept and used again (ownfolder.clean frees the space)."""
     timer = timer or Timer()
     with timer.phase("feed", "poll") as note:
         builds, skipped = poll(channels, tuple(platforms), tuple(arches))
         note["note"] = f"{len(builds)} builds"
-    done = [(f"{s['channel']}-{s['platform']}-{s['arch']}", f"skipped: {s}") for s in skipped]
+    done, run = [(f"{s['channel']}-{s['platform']}-{s['arch']}", f"skipped: {s}") for s in skipped], None
     for b in builds:
         expect = {k: b[k] for k in ("channel", "platform", "arch", "build")}
         name = map_name(expect)
@@ -279,33 +311,24 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
         if os.path.isfile(os.path.join(out, name)):
             done.append((name, "has a map already"))
             continue
-        scratch, target, t0 = None, name[:-len(".json")], time.monotonic()
+        target, t0, unpacked = name[:-len(".json")], time.monotonic(), ownfolder.Unpacked()
         try:
-            dl = os.path.join(work, "downloads")
             with timer.phase(target, "download") as note:
-                distro = _cached_distro(b, dl) if keep_downloads else None
-                if distro:
-                    note["note"] = "cached"
-                else:
-                    distro = download(b, dl)
-                if os.path.isfile(distro):
-                    note["note"] = f"{os.path.getsize(distro) / 1e6:.1f} MB" + (", cached" if note.get("note") else "")
+                asked = []
+                distro = package(work, b, lambda *a: asked.append(a) or download(*a))
+                note["note"] = f"{os.path.getsize(distro) / 1e6:.1f} MB" + ("" if asked else ", cached")
+            run = run or ownfolder.new_run(work, "run")
+            stock = os.path.join(run, target, "stock", CHANNEL_DIRS[b["channel"]], f"phoenix-{b['build']}")
             with timer.phase(target, "unpack"):
-                stock = NotedFolders(os.path.join(work, "stock")).fill(
-                    f"{b['platform']}-{b['arch']}/{CHANNEL_DIRS[b['channel']]}/phoenix-{b['build']}",
-                    lambda dest: plat.unpack(distro, dest))
-            if not keep_downloads:
-                os.remove(distro)
-            scratch = tempfile.mkdtemp(prefix="scan-", dir=work)
-            _, m = make_map(stock, b["channel"], cinder_min, out, b["platform"], b["arch"], scratch, scan, timer)
+                plat.unpack(distro, stock, unpacked)
+            _, m = make_map(stock, b["channel"], cinder_min, out, b["platform"], b["arch"], os.path.join(run, target, "scan"), scan, timer)
             done.append((name, m["status"]))
         except NotScannable as e:
             done.append((name, f"not scannable: {e}"))
         except Exception as e:                          # one target never fails the whole run
             done.append((name, f"failed: {type(e).__name__}: {e}"))
         finally:
-            if scratch:
-                shutil.rmtree(scratch, ignore_errors=True)
+            unpacked.empty()
             timer.rows.append((target, "total", time.monotonic() - t0, ""))
             print(f"time: {target} total {time.monotonic() - t0:.1f} s", file=timer.out or sys.stderr, flush=True)
     return done
@@ -472,8 +495,6 @@ def main(argv=None):
     f.add_argument("--out", required=True)
     f.add_argument("--work", required=True, help="downloads, stock folders and scans")
     f.add_argument("--platforms", default=",".join(dm.PLATFORMS), help="only these platforms (default: all)")
-    f.add_argument("--keep-downloads", action="store_true",
-                   help="keep each .distro in WORK/downloads and reuse it while its sha256 matches the feed")
     s = sub.add_parser("sign", help="sign a map, or --all in a folder (asks for the key item's password, "
                                     "or uses the stored key with --key-store)")
     s.add_argument("map", nargs="?", help="the map to sign (or use --all DIR)")
@@ -571,9 +592,12 @@ def main(argv=None):
         return 0 if m["status"] == "verified-static" else 1
     if a.cmd == "fetch":
         t0, timer = time.monotonic(), Timer()
-        results = fetch(a.out, a.work, tuple(c for c in a.channels.split(",") if c), a.cinder_min,
-                        platforms=tuple(p for p in a.platforms.split(",") if p), timer=timer,
-                        keep_downloads=a.keep_downloads)
+        try:
+            results = fetch(a.out, a.work, tuple(c for c in a.channels.split(",") if c), a.cinder_min,
+                            platforms=tuple(p for p in a.platforms.split(",") if p), timer=timer)
+        except ownfolder.Locked as e:
+            print(e, file=sys.stderr)
+            return 3
         for name, what in results:
             print(f"{name}: {what}")
         ram = peak_ram_mb()

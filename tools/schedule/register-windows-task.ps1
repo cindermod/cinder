@@ -9,6 +9,7 @@ param(
     [Parameter(Mandatory)] [string] $CinderMin,
     [string] $To = '',
     [int] $Every = 6,                                   # hours between runs
+    [string] $CleanOlderThan = '7d',                    # work\: packages and run folders this old go ('' keeps all)
     [string] $Python = (Get-Command python -ErrorAction Stop).Source,
     [string] $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path,
     [string] $Name = 'Cinder patch maps'
@@ -17,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 $job = Join-Path $Repo 'tools\mapjob.py'
 $jobArgs = @("`"$job`"", '--root', "`"$Root`"", '--cinder-min', $CinderMin, '--key-store')
 if ($To) { $jobArgs += @('--to', $To) }
+if ($CleanOlderThan) { $jobArgs += @('--clean-older-than', $CleanOlderThan) }
 $log = Join-Path $Root 'job.log'
 # cmd /c so the job's output lands in job.log next to last-run.json
 $action = New-ScheduledTaskAction -Execute 'cmd.exe' -WorkingDirectory $Repo `
