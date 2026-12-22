@@ -197,6 +197,8 @@ export default definePlugin({
     httpGuards: {
         "POST /channels/:id/attachments": body => !!settings.store.anonymiseByDefault && Array.isArray(body?.files) && body.files.some(f => typeof f?.filename === "string"),
         "POST /channels/:id/messages": body => Array.isArray(body?.attachments) && body.attachments.some(a => a?.filename),
+        "POST /channels/:id/threads": body => Array.isArray(body?.message?.attachments) && body.message.attachments.some(a => a?.filename),
+        "POST /interactions": body => Array.isArray(body?.data?.attachments) && body.data.attachments.some(a => a?.filename),
     },
 
     httpRequest: {
