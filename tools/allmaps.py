@@ -19,7 +19,7 @@ else in it. A run deletes nothing: each has a new folder in ROOT/work and leaves
 unpacked emptied. clean lists those folders with their sizes and deletes them after a yes
 (tools/ownfolder.py).
 
-Maps are left UNSIGNED in ROOT/maps: Inimi signs them (`mappipeline.py sign --all ROOT/maps`).
+Maps are left UNSIGNED in ROOT/maps: the maintainer signs them (`mappipeline.py sign --all ROOT/maps`).
 Nothing here signs, publishes, or touches the Discord or Cinder installed on this machine.
 
 Exit codes: 0 every target that can be done has a map; 1 one or more don't (the report says which
@@ -110,7 +110,7 @@ def _read_map(folder, name):
 class Root(OwnFolder):
     """The one folder the tool keeps everything in:
 
-        maps/          the maps, unsigned until Inimi signs them there
+        maps/          the maps, unsigned until the maintainer signs them there
         experimental/  maps that failed the static check
         replaced/      the maps that newer ones took the place of
         work/          Discord's packages and a folder for each run; stays until `clean`
@@ -518,7 +518,7 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
     for t in targets:
         t.pop("feed", None)
     report |= {"headline": headline(targets), "targets": targets + on_request(poll), "unsigned": unsigned,
-               "sign": f"{unsigned} map(s) wait for Inimi's signature: "
+               "sign": f"{unsigned} map(s) wait for the maintainer's signature: "
                        f"python tools/mappipeline.py sign --all \"{root.maps}\"",
                "work": _work(root), "exit": 0 if all(RESULTS[t["result"]][1] for t in targets) else 1}
     log("\n" + report_text(report))
