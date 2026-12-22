@@ -3381,27 +3381,94 @@ def _closure_builders(img, closure):
     return out
 
 
+_X86_REG64 = {n: r[0] for r in ([f"r{x}x", f"e{x}x", f"{x}x", f"{x}l", f"{x}h"] for x in "abcd") for n in r} | \
+    {n: r[0] for r in ([f"r{x}", f"e{x}", x, f"{x}l"] for x in ("si", "di", "bp", "sp")) for n in r} | \
+    {f"r{k}{x}": f"r{k}" for k in range(8, 16) for x in ("", "d", "w", "b")}
+
+
+def _reads_through(ins, arg):
+    """{offset: {"byte", "qword", ..}}: what a function reads through the pointer it gets in register
+    `arg`, followed in code order through the registers and stack slots it is moved to."""
+    held, out = {arg}, {}
+    for x in ins:
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic == "call":
+            held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+            continue
+        for size, reg, at in re.findall(r"(\w+) ptr \[(\w+)(?: \+ (0x[0-9a-f]+|\d+))?\]", src or x.op_str):
+            if reg in held:
+                out.setdefault(int(at or "0", 0), set()).add(size)
+        if x.mnemonic == "mov" and src in held:
+            held.add(dst)
+        elif x.mnemonic not in ("cmp", "test", "push"):
+            held.discard(_X86_REG64.get(dst, dst))
+    return out
+
+
 def _member_rows(img):
-    """The member list row builders (MemberRowProps as argument 2): the "member-row" functions
-    that call the two "member-row" helpers every builder calls. a and b take 5 arguments (a has
-    one caller, b two), c takes 6; the same on 2.0.101321 and 2.0.101652."""
+    """The member list row builders, row(out, &MemberRowProps, ..), that ui/member_row.cpp hooks:
+    a, under the hosted list (hosted_row.rs); b, the server member list's (mana_member_list.rs), the
+    one it writes to; and c, what is left. Of the functions naming "member-row", those that read the
+    props where member_row.cpp does: the shown name at +0x240 (a SmolStr), the user at +0x270, the
+    owner's crown at +0x29e. The same three on 2.0.101321 to 2.0.102113; 2.0.101989 has a fourth
+    builder, for the role popout, with other props."""
     cache = img.__dict__.setdefault("_member_rows", {})
     if cache:
         return cache
-    rows = {b for b, _ in funcs_referencing(img, "member-row")}
-    callers = {f: {img.func_of(c)[0] for c in _call_sites(img, f)} for f in rows}
-    helpers = [f for f in rows if len(callers[f]) == 3 and callers[f] <= rows]
-    builders = set.intersection(*(callers[h] for h in helpers)) if helpers else set()
-    if len(helpers) < 2 or len(builders) != 3:
-        raise PatchError(f"member rows: {len(helpers)} helpers, {len(builders)} builders")
-    five = [f for f in builders if _stack_args(img, f) == 5]
-    six = [f for f in builders if _stack_args(img, f) == 6]
-    one = [f for f in five if len(callers[f]) == 1]
-    two = [f for f in five if len(callers[f]) == 2]
-    if len(six) != 1 or len(one) != 1 or len(two) != 1:
-        raise PatchError("member rows: builders do not split into a, b and c")
-    cache.update(a=one[0], b=two[0], c=six[0])
+    rows = []
+    for f in sorted({b for b, _ in funcs_referencing(img, "member-row")}):
+        reads = _reads_through(img.disasm(*img.func_of(f)), "rdx")
+        if "xmmword" in reads.get(0x240, ()) and "qword" in reads.get(0x250, ()) and "qword" in reads.get(0x270, ()) \
+                and "byte" in reads.get(0x29e, ()):
+            rows.append(f)
+
+    def users(name):       # the functions of the member list's file `name`, in the crate or its -view part
+        out = set()
+        for crate in ("discord-desktop-channel-members", "discord-desktop-channel-members-view"):
+            out |= _location_funcs_any(img, _DESKTOP + crate + "/src\\" + name)
+        return out
+
+    def above(f):          # who draws with builder f: through one or two wrappers
+        first = {c for c in _callers(img, f) if img.func_of(c)[1] - c <= 0x200}
+        second = {c for w in first for c in _callers(img, w)}
+        return second | {c for w in second if img.func_of(w)[1] - w <= 0x200 for c in _callers(img, w)}
+    over = {f: above(f) for f in rows}
+    a = _one([f for f in rows if over[f] & users("hosted_row.rs")], "member_row_a: the hosted list's row builder")
+    lists = users("mana_member_list.rs")
+    b = _one([f for f in rows if over[f] & lists], "member_row_b: the server member list's row builder")
+    if a == b or len(rows) != 3:
+        raise PatchError(f"member rows: expected 3 builders with the props member_row.cpp reads, found {len(rows)}")
+    # member_row.cpp also reads the server's id at +8. Not every build's builder does, but the list puts it there.
+    if not any(_puts_guild_id(img, f, b) for f in over[b] & lists):
+        raise PatchError(f"member_row_b: the member list does not store the server's id in {b:#x}'s props")
+    cache.update(a=a, b=b, c=next(f for f in rows if f not in (a, b)))
     return cache
+
+
+def _check_member_row(kind):
+    """member_row.cpp writes into the props of the row it hooks: another function with the same start is
+    worse than none."""
+    def check(img, rva):
+        want = _member_rows(img)[kind]
+        if rva != want:
+            raise PatchError(f"member_row_{kind}: {rva:#x} is not that row's builder ({want:#x})")
+    return check
+
+
+def _puts_guild_id(img, f, row):
+    """Whether f builds the props it draws `row` with in its own frame (`lea rcx, [rbp + P]` before the
+    call that leads to row) with a register's value at P + 8."""
+    ins = img.disasm(*img.func_of(f))
+    wrappers = {c for c in _callers(img, row)}
+    wrappers |= {c for w in wrappers for c in _callers(img, w)} - {f}
+    for k, x in enumerate(ins):
+        if x.mnemonic != "call" or not x.op_str.startswith("0x") or int(x.op_str, 16) not in wrappers:
+            continue
+        lea = next((y.op_str for y in reversed(ins[max(0, k - 8):k]) if y.mnemonic == "lea" and y.op_str.startswith("rcx, ")), "")
+        m = re.match(r"rcx, \[rbp \+ (0x[0-9a-f]+)\]$", lea)
+        if m and any(y.mnemonic == "mov" and re.match(rf"qword ptr \[rbp \+ {int(m[1], 16) + 8:#x}\], r\w+$", y.op_str) for y in ins[:k]):
+            return True
+    return False
 
 
 def sym_voice_name_leaf(img):
@@ -9279,7 +9346,8 @@ def _check_paint_image(img, rva):
                          f"images in text off")
 
 
-LAYOUT_CHECKS = {"paint_image": _check_paint_image}
+LAYOUT_CHECKS = {"paint_image": _check_paint_image,
+                 **{f"member_row_{kind}": _check_member_row(kind) for kind in "abc"}}
 
 
 def _load_anchors():

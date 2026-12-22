@@ -106,6 +106,7 @@ EXPECTED = {
             "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ringtone_secret_roll": 0x9b7d045,
+            "member_row_a": 0xddd0640, "member_row_b": 0xddd6181, "member_row_c": 0x124ad8cd,
             "forum_default_layout": 0xcd90610, "forum_default_sort": 0xcd919f0,
             "ui_switch_new": 0xf52a588, "ui_button_new": 0xe7896cf, "ui_select_new": 0xf5133f2,
             "gif_picker_new": 0x2f2e4f7, "gif_picker_view_store": 0x2f31a1b, "gif_picker_chat_pick": 0x615c592,
