@@ -77,8 +77,8 @@ export default definePlugin({
     authors: [Devs.zt, Devs.sadan],
     settings,
 
-    // Vencord's buildSeveralUsers, as text: the first (count) names, then "and {count} others",
-    // count being the number of users typing minus two (as Vencord has it).
+    // Vencord's buildSeveralUsers, as text: two names, then how many more. Vencord names all but two
+    // people and still says "and {all but two} others", which counts five people as six.
     typingSeveralText() {
         if (!settings.store.alternativeFormatting) return "";
         const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
@@ -87,8 +87,7 @@ export default definePlugin({
         const ids = Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
             .filter(id => id !== me && !RelationshipStore.isBlockedOrIgnored(id));
         if (ids.length <= 3) return "";
-        const count = ids.length - 2;
-        return ids.slice(0, count).map(id => avatarMark(id, channel.guild_id) + displayName(id, channel.guild_id) + ", ").join("") + `and ${count} others are typing...`;
+        return ids.slice(0, 2).map(id => avatarMark(id, channel.guild_id) + displayName(id, channel.guild_id) + ", ").join("") + `and ${ids.length - 2} others are typing...`;
     },
 
     // A string Phoenix makes while it builds its typing bar: a typing user's name gets their avatar
