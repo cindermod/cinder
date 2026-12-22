@@ -293,7 +293,7 @@ def files_base(final_manifest_url):
     return os.path.dirname(final_manifest_url)
 
 
-RELEASE_KEY = ''
+RELEASE_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
 
 
 def verify_manifest(data, signature):

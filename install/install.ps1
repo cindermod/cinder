@@ -60,7 +60,7 @@ foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes',
 }
 foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Variable -Name $n -Value ([string]$Bound[$n]) }
 
-$ReleaseKey = ''
+$ReleaseKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
 $CinderDefaultBase = 'https://cinder.inimi.dev/dl'
 $CinderBaseUrl = if ($env:CINDER_BASE_URL) { $env:CINDER_BASE_URL } else { $CinderDefaultBase }
 if ($CinderBaseUrl -match '^file:///?(.+)$') { $CinderBaseUrl = $Matches[1] }

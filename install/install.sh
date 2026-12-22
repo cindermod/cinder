@@ -32,7 +32,7 @@
 #
 # The whole script is one function called on the last line, so a download cut short never runs.
 
-release_key=''
+release_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
 CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
 CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
