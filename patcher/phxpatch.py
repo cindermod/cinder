@@ -5777,7 +5777,9 @@ def _spoiler_is_open(img):
     """RevealAllSpoilers (ui/spoilers.cpp): whether a spoiler was opened, is_open(set*, key*) -> bool with
     key {u64 message id, u16 index}, 0xa007393 on 2.0.101989. It is a hash set's lookup (entries of
     0x10 bytes compared as that key), checked whole. The message text (chat-timeline-view's text.rs)
-    asks it through a small function that first looks at "all spoilers are open"."""
+    asks it through a small function that first looks at "all spoilers are open". Another set with such a
+    key could share the lookup, so it has to have the five callers it was read with, each building the
+    key right before."""
     what = "spoiler_is_open"
     fn = _one(find_pattern(img, "56 57 48 83 ec 28 48 83 79 18 00 0f 84 9b 00 00 00 48 89 d6 48 89 cf 48 83 c1 20 e8 ?? ?? ?? ?? "
               "48 89 c1 48 c1 e9 39 48 8b 17 4c 8b 47 08 66 0f 6e c1 66 0f 60 c0 f2 0f 70 c0 00 66 0f 70 c0 44 4c 8b 0e 44 0f b7 56 08 "
@@ -5788,6 +5790,14 @@ def _spoiler_is_open(img):
                "48 89 10 66 44 89 40 08 48 89 c2 e8 ?? ?? ?? ?? 90 48 83 c4 38 c3"), f"{what}: the text's question")
     if ask not in _callers(img, fn):
         raise PatchError(f"{what}: {ask:#x} does not ask {fn:#x}")
+    sites = _call_sites(img, fn)
+    if len(sites) != 5 or _jmp_sites(img, fn):
+        raise PatchError(f"{what}: {fn:#x} has {len(sites)} callers, not the 5 that ask for spoilers")
+    for site in sites:
+        run = "; ".join(f"{x.mnemonic} {x.op_str}" for x in _last_run(img, site)[-6:])
+        key = re.search(r"mov qword ptr \[(r\w+)\], r\w+; mov word ptr \[\1 \+ 8\], \w+", run)
+        if not key or (key[1] != "rdx" and f"mov rdx, {key[1]}" not in run[key.end():]):
+            raise PatchError(f"{what}: the call at {site:#x} builds another key")
     if not any("discord-desktop-chat-timeline-view/src\\text.rs" in r for f in _callers(img, ask) for r in func_refs(img, f)):
         raise PatchError(f"{what}: the message text does not ask {ask:#x}")
     return fn

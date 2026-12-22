@@ -11,6 +11,7 @@
 // table of atomics. While the list is replaced a lookup may still see the old one or miss an id;
 // the redraw that follows asks again.
 #include <windows.h>
+#include "core/seh.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -59,6 +60,17 @@ bool checked_build(const char* build) {
     return false;
 }
 
+// Whether it still is that lookup: its start, and the compare of an entry with the key (u64, then u16).
+bool looks_up_spoilers(const uint8_t* fn) {
+    static const uint8_t start[] = {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x83, 0x79, 0x18, 0x00, 0x0f, 0x84, 0x9b, 0x00, 0x00, 0x00};
+    static const uint8_t compare[] = {0x4c, 0x3b, 0x4f, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x44, 0x3b, 0x57, 0xf8, 0x74, 0x25};
+    SEH_TRY {
+        return memcmp(fn, start, sizeof start) == 0 && memcmp(fn + 0x7a, compare, sizeof compare) == 0;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 }  // namespace
 
 // The messages whose spoilers are open, instead of the ones before; the last 1000 count. False when
@@ -85,6 +97,7 @@ bool spoilers_install() {
     if (!checked_build(build)) { vp_log("spoilers: off, not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* fn = cinder_symbol_opt("spoiler_is_open");
     if (!fn) { vp_log("spoilers: lookup not found on this build"); return false; }
+    if (!looks_up_spoilers(fn)) { vp_log("spoilers: off, the lookup is not the known one"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&is_open_hook, (void**)&g_orig);
     bool made = st == MH_OK;
     if (st == MH_OK) st = MH_EnableHook(fn);

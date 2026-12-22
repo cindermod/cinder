@@ -55,7 +55,19 @@ check("menu: gone once open", items(two), []);
 fresh();
 works = false;
 check("menu: not where Cinder can't", items(two), []);
+click("101");
+check("a click Cinder doesn't take", given, null);
 works = true;
+check("menu: still there afterwards", items(two).length, 1);
+click("103");
+check("the next click only opens its own", given, ["103"]);
+click("101");
+check("and the first one works again", given, ["103", "101"]);
+works = false;
+C.dispatchFlux("CHANNEL_SELECT", { channelId: "21" });
+works = true;
+C.dispatchFlux("CHANNEL_SELECT", { channelId: "20" });
+check("closing is tried again too", given, []);
 
 fresh();
 for (let i = 0; i < 1005; i++) { post(msg(String(5000 + i), "||s||")); click(String(5000 + i)); }

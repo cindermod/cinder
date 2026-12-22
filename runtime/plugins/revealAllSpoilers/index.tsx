@@ -33,11 +33,15 @@ import { MessageStore } from "cinder/stores";
 declare const __native: { revealSpoilers?(ids: string): boolean; };
 
 const LIMIT = 1000;   // as many as ui/spoilers.cpp keeps
-const revealed = new Set<string>();
+let revealed = new Set<string>();   // what Cinder has now
 let channel: string | null = null;
 
-/** Gives Cinder the whole list; false when it can't open spoilers on this build. */
-const apply = () => __native.revealSpoilers?.(JSON.stringify([...revealed])) ?? false;
+/** Gives Cinder the whole list. False when it doesn't take it: then nothing changed, here neither. */
+function apply(ids: Set<string>) {
+    if (!__native.revealSpoilers?.(JSON.stringify([...ids]))) return false;
+    revealed = ids;
+    return true;
+}
 
 const SPOILER = /\|\|[^]+?\|\|/;
 const hasSpoiler = (m: any): boolean => SPOILER.test(m?.content ?? "")
@@ -47,19 +51,10 @@ const hasSpoiler = (m: any): boolean => SPOILER.test(m?.content ?? "")
 function reveal(messages: any[]) {
     const ids = messages.filter(m => m?.id && !revealed.has(m.id) && hasSpoiler(m)).map(m => m.id);
     if (!ids.length) return;
-    for (const id of ids) revealed.add(id);
-    for (const id of revealed) {   // the oldest go first
-        if (revealed.size <= LIMIT) break;
-        revealed.delete(id);
-    }
-    apply();
+    apply(new Set([...revealed, ...ids].slice(-LIMIT)));   // the oldest go first
 }
 
-function forget() {
-    if (!revealed.size) return;
-    revealed.clear();
-    apply();
-}
+const forget = () => { if (revealed.size) apply(new Set()); };
 
 export default definePlugin({
     name: "RevealAllSpoilers",
@@ -74,7 +69,7 @@ export default definePlugin({
 
     contextMenus: {
         message(children, { message }) {
-            if (!message?.id || revealed.has(message.id) || !hasSpoiler(message) || !apply()) return;
+            if (!message?.id || revealed.has(message.id) || !hasSpoiler(message) || !apply(revealed)) return;
             children.push(<Menu.MenuItem id="vc-reveal-spoilers" label="Reveal Spoilers" icon="Eye" action={() => reveal([message])} />);
         },
     },

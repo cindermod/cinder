@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -16,7 +17,7 @@ static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
 
 static std::string g_build;
-static uint8_t g_fn[16];
+static uint8_t g_fn[0xb7];
 static bool g_found = true;
 static MH_STATUS g_enable = MH_OK;
 static int g_removed = 0;
@@ -50,6 +51,12 @@ int main() {
     g_found = false;
     CHECK(!spoilers_install() && !g_hook && !spoilers_reveal({5}));
     g_found = true;
+    const uint8_t start[] = {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x83, 0x79, 0x18, 0x00, 0x0f, 0x84, 0x9b, 0x00, 0x00, 0x00};
+    const uint8_t compare[] = {0x4c, 0x3b, 0x4f, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x44, 0x3b, 0x57, 0xf8, 0x74, 0x25};
+    CHECK(!spoilers_install() && !g_hook);                       // other code there
+    memcpy(g_fn, start, sizeof start);
+    CHECK(!spoilers_install() && !g_hook);
+    memcpy(g_fn + 0x7a, compare, sizeof compare);
     g_enable = MH_ERROR_MEMORY_ALLOC;
     CHECK(!spoilers_install() && g_removed == 1 && !spoilers_reveal({5}));
     g_enable = MH_OK;
