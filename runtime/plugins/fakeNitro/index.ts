@@ -18,13 +18,19 @@
  *   Vencord's rules (one link, or any with transformCompoundSentence) on the message as it arrives.
  * Stream quality: Phoenix picks the quality from the same Nitro flag; whether Discord's media
  * servers accept it is up to them. Not yet: animated (APNG) stickers, which Vencord sends as a GIF
- * upload, are left as stickers; the "can't embed links here" warning (sending can't wait for it).
+ * upload, are left as stickers. The "can't embed links here" question comes for the emojis of a message
+ * typed in the message box, where Cinder can keep it there. An edit, a sticker and a message that
+ * doesn't go through Enter go out without a question.
  */
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
+import { closeModal, hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, EmojiStore, GuildMemberStore, GuildStore, PermissionsBits, PermissionStore, UserStore } from "@webpack/common";
+import { ChannelStore, EmojiStore, GuildMemberStore, GuildStore, PermissionsBits, PermissionStore, showToast, UserStore } from "@webpack/common";
+import { hostHas } from "cinder/host";
+
+import { openCannotEmbedModal } from "./CannotEmbedModal";
 
 const mediaSizes = [16, 32, 48, 56, 64, 96, 128, 160, 256, 512, 1024];
 const DEFAULT_EMOJI_SIZE = 48;
@@ -89,7 +95,7 @@ const settings = definePluginSettings({
         default: "{{NAME}}"
     },
     disableEmbedPermissionCheck: {
-        description: "Whether to disable the embed permission check when sending fake emojis and stickers (Cinder does not check embed permission yet)",
+        description: "Whether to disable the embed permission check when sending fake emojis and stickers (Cinder checks it for emojis, where it can keep a message in the message box)",
         type: OptionType.BOOLEAN,
         default: false
     }
@@ -189,6 +195,8 @@ function bypassSendEmojis(content: string, channelId: string) {
 function rewriteOutgoing(body: any, channelId: string, send: boolean) {
     const s = settings.store;
     if (!body || typeof body !== "object" || typeof body.content !== "string" && !body.sticker_ids?.length) return;
+    // The yes was for one message, and this is it.
+    if (send && asked?.ok && asked.channelId === channelId) forgetQuestion();
     const before = body.content ?? "";
     let content = before, changed = false;
 
@@ -212,6 +220,53 @@ function rewriteOutgoing(body: any, channelId: string, send: boolean) {
     if (content === before && !changed) return;
     body.content = content;
     return body;
+}
+
+// ---- asking before a fake emoji goes where links aren't shown ----
+
+// The message the question is about. ok: it may go. at: when Enter was last pressed for it.
+let asked: { channelId: string; text: string; ok: boolean; at: number; modal?: string; } | null = null;
+// Enter held down repeats faster than this, and must not count as an answer.
+const REPEAT_MS = 1000;
+
+function forgetQuestion() {
+    const modal = asked?.modal;
+    asked = null;
+    if (modal !== undefined) closeModal(modal);
+}
+
+// Whether to keep the typed message in the box for now.
+function askFirst(channelId: string, text: string) {
+    const s = settings.store;
+    // Without a way to keep the message in the box, holding it back would lose it.
+    if (!s.enableEmojiBypass || s.disableEmbedPermissionCheck || !hostHas("message.cancel")) return false;
+    if (hasPermission(channelId, PermissionsBits.EMBED_LINKS) || bypassSendEmojis(text, channelId) === text) return false;
+
+    const now = Date.now();
+    if (asked && asked.channelId === channelId && asked.text === text) {
+        if (asked.ok) return false;
+        // The question is open and Enter is pressed again: that is a yes. So a window that nobody
+        // sees never keeps a message from being sent.
+        const held = now - asked.at < REPEAT_MS;
+        asked.at = now;
+        if (held) return true;
+        asked.ok = true;
+        if (asked.modal !== undefined) closeModal(asked.modal);
+        return false;
+    }
+
+    forgetQuestion();
+    const question: NonNullable<typeof asked> = asked = { channelId, text, ok: false, at: now };
+    question.modal = openCannotEmbedModal(settings, () => {
+        question.ok = true;
+        showToast("Press Enter to send it");
+    }, () => {
+        question.modal = undefined;
+        if (asked === question && !question.ok) asked = null;
+    });
+    if (hasModalOpen(question.modal)) return true;
+    asked = null;
+    return false;
 }
 
 // ---- incoming: fake emoji and sticker links shown as the real thing ----
@@ -328,6 +383,10 @@ export default definePlugin({
     description: "Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality",
     tags: ["Emotes", "Appearance", "Customisation", "Chat"],
     settings,
+
+    stop: forgetQuestion,
+
+    refuseSend: askFirst,
 
     gateway: {
         READY(d: any) {
