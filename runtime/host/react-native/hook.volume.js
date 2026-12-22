@@ -54,8 +54,8 @@ export default cinder => {
     }
     function sliders(tree) {
         const times = choice("calls.maxVolume");
-        // Never louder than the account may know without the two places above.
-        if (times === undefined || times <= 1 || !hooked.pending || hooked.console === false) return undefined;
+        // Never louder than the account may know without the two places above. Discord loads both at its start.
+        if (times === undefined || times <= 1 || !hooked.pending || !hooked.console) return undefined;
         const out = raise(tree, MOST * times);
         return out === tree ? undefined : out;
     }
