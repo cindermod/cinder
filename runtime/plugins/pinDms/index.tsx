@@ -99,6 +99,7 @@ let sentHeaders = "";
 export function syncPins(force = true) {
     const secs = sections();
     shown = secs;
+    if (!Native.setPins) requestRedraw();   // a phone also shows whether a category is collapsed
     const ids = secs.flatMap(s => s.ids);
     const key = ids.join(",");
     if (force || key !== sent) {
@@ -117,7 +118,7 @@ export function syncPins(force = true) {
 }
 
 function resort() {
-    if (!Native.setPins) return requestRedraw();
+    if (!Native.setPins) return;   // a phone's host asks for dmSections instead
     // Phoenix re-sorts its DM list only while handling an event; a call ending in a channel that
     // does not exist is one that changes nothing else.
     FluxDispatcher.dispatch({ type: "CALL_DELETE", d: { channel_id: "1" } });

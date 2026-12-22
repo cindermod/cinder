@@ -85,6 +85,11 @@ for (const list of ["Fast", "Flash", "Legend"]) {   // ---- each of Discord's li
     await p.next();
     check("a closed one goes, its title stays", rows(root), ["u14", "[All]", "u12", "u16", "u13"]);
 }
+{   // ---- a chat that is one of Discord's favorites stays there ----
+    const lists = makeLists({ users: USERS, dms: CHATS() });
+    const p = await start(lists, [category("a", "Fav", ["104"]), category("b", "Both", ["104", "102"])]);
+    check("and a category with nothing else has no title", rows(lists.show(p, "dms")), ["u14", "[Both]", "u12", "u13", "u15", "u16"]);
+}
 {   // ---- another Discord ----
     const PATH = "modules/main_tabs_v2/native/tabs/messages/";
     const lists = makeLists({ users: USERS, dms: CHATS(), files: { [`${PATH}items/MessagesItemChannel.tsx`]: () => ({ MessagesItemChannelFast: {} }) } });
