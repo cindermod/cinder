@@ -33,12 +33,16 @@ fs::path data_dir() {
     std::error_code ec;
     if (!d.parent_path().empty()) fs::create_directories(d.parent_path(), ec);
     if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return {};
-    int fd = open(d.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return {};
+    // The user's own link (the folder moved to another disk) is followed; what it leads to has to be
+    // private already, since it may be any directory. patcher/linux.py's folder_problem agrees.
     struct stat st{};
+    bool linked = lstat(d.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+    if (linked && st.st_uid != geteuid()) return {};
+    int fd = open(d.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | (linked ? 0 : O_NOFOLLOW));
+    if (fd < 0) return {};
     // Only migrate the default folder. An override may point at an unrelated directory.
     bool ok = fstat(fd, &st) == 0 && st.st_uid == geteuid() &&
-              (!(st.st_mode & 0077) || (d == standard && fchmod(fd, 0700) == 0));
+              (!(st.st_mode & 0077) || (d == standard && !linked && fchmod(fd, 0700) == 0));
     close(fd);
     return ok ? d : fs::path();
 }

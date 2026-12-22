@@ -1,8 +1,12 @@
 #include "core/platform.h"
+#undef NDEBUG
 #include <cassert>
+#include <cstdio>
 #include <cstdlib>
 #include <sys/stat.h>
 #include <unistd.h>
+
+void vp_log(const char*, ...) {}
 
 int main() {
     char dir[] = "/tmp/cinder-modes-XXXXXX";
@@ -21,5 +25,25 @@ int main() {
     assert(!stat(file.c_str(), &st) && (st.st_mode & 0777) == 0600);
     std::string text;
     assert(plat::read_file(file, text) && text == "new");
+
+    // a link of the user's: followed when it leads to a private folder, whose mode stays as it is
+    auto real = std::filesystem::path(dir) / "other disk", link = std::filesystem::path(dir) / "link";
+    assert(!mkdir(real.c_str(), 0700) && !symlink(real.c_str(), link.c_str()));
+    setenv("CINDER_DATA_DIR", link.c_str(), 1);
+    assert(plat::data_dir() == link);
+    assert(plat::write_file_atomic(link / "settings.json", "linked") && plat::read_file(real / "settings.json", text) && text == "linked");
+    assert(!chmod(real.c_str(), 0755));
+    assert(plat::data_dir().empty());
+    assert(!stat(real.c_str(), &st) && (st.st_mode & 0777) == 0755);
+    // the same for the default folder
+    unsetenv("CINDER_DATA_DIR");
+    std::filesystem::remove_all(root);
+    assert(!symlink(real.c_str(), root.c_str()));
+    assert(plat::data_dir().empty() && !chmod(real.c_str(), 0700) && plat::data_dir() == root);
+    // a link to nothing, and a file
+    std::filesystem::remove_all(real);
+    assert(plat::data_dir().empty() && !std::filesystem::exists(real));
+    assert(!unlink(root.c_str()) && plat::write_file_atomic(root, "a file") && plat::data_dir().empty());
     std::filesystem::remove_all(dir);
+    puts("linux_modes_test: ok");
 }

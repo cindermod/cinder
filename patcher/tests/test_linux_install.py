@@ -220,6 +220,7 @@ def test_the_check_before_a_start_gets_the_data_folder():
     with temp_home() as h:
         del os.environ["CINDER_DATA_DIR"]       # as for a start from the menu
         data, out = os.path.join(h.home, "else where"), os.path.join(h.home, "out")
+        os.mkdir(data, 0o700)
         write(os.path.join(data, "install.sh"), f'echo "$CINDER_DATA_DIR" "$@" >>"{out}"\n')
         ok = write(os.path.join(h.home, "true"), "#!/bin/sh\nexit 0\n", 0o755)
         conf = {"python": ok, "cli": "linux.py", "phoenix": ok, "runtime": write(os.path.join(h.home, "libcinder.so"), ""),
@@ -468,6 +469,16 @@ def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
         assert px in err.getvalue() and os.path.isdir(px)
 
 
+def refused(f, *a):
+    """The message f(*a) stops with, which the user sees as it is: no traceback."""
+    try:
+        f(*a)
+    except SystemExit as e:
+        assert isinstance(e.code, str) and e.code.startswith("cinder: "), e.code
+        return e.code
+    raise AssertionError("not refused")
+
+
 def test_private_directory_and_settings():
     if os.name != "posix":
         return
@@ -480,12 +491,7 @@ def test_private_directory_and_settings():
         custom = os.path.join(h.home, "shared")
         os.mkdir(custom)
         os.chmod(custom, 0o755)
-        try:
-            linux.private_root(custom)
-        except PermissionError:
-            pass
-        else:
-            raise AssertionError("accepted a shared override")
+        assert "chmod 700 -- " in refused(linux.private_root, custom)
         assert os.stat(custom).st_mode & 0o777 == 0o755
 
 
@@ -500,12 +506,7 @@ def test_shared_override_rejected_before_installer_handoff():
         os.environ["CINDER_DATA_DIR"] = custom
         with patch.object(linux, "load_conf", side_effect=AssertionError("read settings before checking permissions")):
             for option in ("--update", "--uninstall", "--purge"):
-                try:
-                    run_main(option)
-                except PermissionError:
-                    pass
-                else:
-                    raise AssertionError(f"{option} accepted a shared override")
+                assert "chmod 700 -- " in refused(run_main, option), option
         assert os.stat(custom).st_mode & 0o777 == 0o755
         assert not os.listdir(custom)
 
@@ -536,7 +537,7 @@ def test_launcher_explains_why_discord_opens_without_cinder():
         os.mkdir(root)
         os.chmod(root, 0o755)
         # Stand-ins for Linux stat, the notification service and both commands.
-        write(os.path.join(h.home, "stat"), '#!/bin/sh\necho "$(id -u):755"\n', 0o755)
+        write(os.path.join(h.home, "stat"), '#!/bin/sh\n[ "$1" = -c ] && exec id -u\necho "$(id -u):755"\n', 0o755)
         write(os.path.join(h.home, "notify-send"), '#!/bin/sh\necho "$*"\n', 0o755)
         bin = write(os.path.join(h.home, "discord"), '#!/bin/sh\necho "Discord $*"\n', 0o755)
         cli = write(os.path.join(h.home, "cli"), '#!/bin/sh\necho "cli $*"\n', 0o755)
@@ -550,18 +551,106 @@ def test_launcher_explains_why_discord_opens_without_cinder():
         status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
         assert status.returncode == 1 and not status.stdout and status.stderr == out.stderr
         assert shlex.split(status.stderr.splitlines()[1]) == ["chmod", "700", "--", root]
-        # A link must never get a chmod suggestion, even if the target is ours.
+        # A link must never get a chmod command to copy, even if the target is ours.
         moved = root + ".real"
         os.rename(root, moved)
         os.symlink(moved, root)
         status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
         assert status.returncode == 1 and "chmod" not in status.stderr and "reinstall" in status.stderr
+        private = '#!/bin/sh\n[ "$1" = -c ] && exec id -u\necho "$(id -u):700"\n'
+        # It is followed when it leads to a private folder, but not when somebody else made it.
+        write(os.path.join(h.home, "stat"), private, 0o755)
+        ok = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert ok.returncode == 0 and ok.stdout.strip() == "cli --status" and not ok.stderr
+        write(os.path.join(h.home, "stat"), private.replace("exec id -u", "echo 12345 && exit"), 0o755)
+        status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert status.returncode == 1 and "you own" in status.stderr
+        # Its disk is not there: said, and Discord still starts.
+        os.rename(moved, moved + ".away")
+        out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
+        assert out.returncode == 0 and "Discord link" in out.stdout and "Is its disk connected" in out.stderr
+        os.rename(moved + ".away", root + ".back")
         os.unlink(root)
-        os.rename(moved, root)
-        write(os.path.join(h.home, "stat"), '#!/bin/sh\necho "$(id -u):700"\n', 0o755)
+        os.rename(root + ".back", root)
+        write(os.path.join(h.home, "stat"), private, 0o755)
         ok = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
         assert ok.returncode == 0 and ok.stdout.strip() == "cli --status" and not ok.stderr
         assert os.stat(root).st_mode & 0o777 == 0o755 and not os.listdir(root)
+
+
+def linked_folder(h, mode, custom=False):
+    """Cinder's data folder as a link to one on "another disk"."""
+    real = os.path.join(h.home, "disk", "cinder data")
+    os.makedirs(real)
+    os.chmod(real, mode)
+    if custom:
+        h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "linked")
+    else:
+        os.rmdir(h.root)
+    os.symlink(real, h.root)
+    return real
+
+
+def mode_of(path):
+    return os.stat(path).st_mode & 0o777
+
+
+def test_install_into_a_linked_data_folder():
+    if os.name != "posix":
+        return
+    for custom, mode in ((False, 0o755), (False, 0o700), (True, 0o700)):
+        with temp_home() as h:
+            real = linked_folder(h, mode, custom)
+            write(os.path.join(real, "install.log"), "the installer was here first")
+            with contextlib.redirect_stderr(io.StringIO()):
+                fake_install(h, checkout=False)
+            assert os.path.islink(h.root) and os.path.isfile(os.path.join(real, "linux.json"))
+            assert mode_of(real) == 0o700 and linux.folder_problem(h.root) is None
+
+
+def test_a_linked_data_folder_from_before_becomes_private():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        real = linked_folder(h, 0o755)
+        write(os.path.join(real, "linux.json"), "{}")
+        write(os.path.join(real, "settings.json"), "{}")
+        linux.private_root(h.root)
+        assert mode_of(real) == 0o700
+
+
+def test_a_link_to_an_unrelated_or_missing_folder_is_refused():
+    if os.name != "posix":
+        return
+    for custom in (False, True):
+        with temp_home() as h:
+            real = linked_folder(h, 0o755, custom)
+            write(os.path.join(real, "holiday.jpg"), "")
+            said = refused(linux.private_root, h.root)
+            assert "is a link to a folder that others can open" in said and "chmod" not in said
+            assert mode_of(real) == 0o755 and os.listdir(real) == ["holiday.jpg"]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                assert run_main("--status") == 1
+            assert "is a link to a folder that others can open" in out.getvalue()
+            os.rename(real, real + ".away")
+            for option in ("--uninstall", "--update"):
+                assert "Is its disk connected" in refused(run_main, option)
+            assert not os.path.exists(real)
+
+
+def test_install_refuses_a_shared_folder_without_a_traceback():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "shared")
+        os.mkdir(h.root)
+        os.chmod(h.root, 0o755)
+        assert "chmod 700 -- " in refused(fake_install, h, False)
+        assert not os.listdir(h.root) and mode_of(h.root) == 0o755
+        os.rmdir(h.root)
+        write(h.root, "a file")
+        assert "cannot use the data folder" in refused(fake_install, h, False)
 
 
 if __name__ == "__main__":

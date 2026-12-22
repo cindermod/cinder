@@ -128,28 +128,74 @@ def load_conf(root):
         return {}
 
 
-def folder_advice(root, owned):
+def folder_advice(root, owned, linked=False):
     """Explain how to repair a dedicated folder without changing a shared directory."""
     if not owned:
         return "Choose a private folder you own for CINDER_DATA_DIR and reinstall Cinder."
+    if linked:   # (no command to copy: it would change whatever the link leads to)
+        return (f"Cinder needs a private data folder, and {root} is a link to a folder that others can open. If only "
+                "Cinder uses that folder, allow only yourself in it (mode 700) and restart Discord. If it is shared, "
+                "choose a new folder for CINDER_DATA_DIR and reinstall Cinder.")
     return ("Cinder needs a private data folder. If only Cinder uses this folder, run\n"
             f"chmod 700 -- {shlex.quote(root)}\nthen restart Discord. If it is shared, choose a new "
             "folder for CINDER_DATA_DIR and reinstall Cinder.")
 
 
-def private_root(root):
-    os.makedirs(root, mode=0o700, exist_ok=True)
-    if os.name != "posix":  # portable installer tests
-        return
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def link_gone_advice(root):
+    return (f"Cinder's data folder {root} is a link to a folder that is not there. Is its disk connected? "
+            "Otherwise remove the link and reinstall Cinder.")
+
+
+def folder_problem(root):
+    """Why Cinder must not keep its files in root, or None. A link is fine when the user made it and it
+    leads to a private folder of theirs. platform_linux.cpp's data_dir() and the launcher agree."""
+    if os.name != "posix" or not os.path.lexists(root):
+        return None
+    linked = os.path.islink(root)
     try:
-        st = os.fstat(fd)
-        if st.st_uid != os.geteuid() or (st.st_mode & 0o077 and root != default_data_dir()):
-            raise PermissionError(folder_advice(root, st.st_uid == os.geteuid() and not os.path.islink(root)))
-        if st.st_mode & 0o077:
-            os.fchmod(fd, 0o700)
-    finally:
-        os.close(fd)
+        st = os.stat(root)
+    except FileNotFoundError:
+        return link_gone_advice(root)
+    if not os.path.isdir(root):
+        return f"Cinder's data folder {root} is not a folder."
+    me = os.geteuid()
+    if st.st_uid != me or os.lstat(root).st_uid != me:
+        return folder_advice(root, False)
+    return folder_advice(root, True, linked) if st.st_mode & 0o077 else None
+
+
+# What install.sh may have put there before linux.py --install runs.
+INSTALLER_FILES = {"install.log", "install.log.1", "install.conf", "progress.txt", "progress-detail.txt", "paused", ".brotli-venv"}
+
+
+def only_cinders(root):
+    names = set(os.listdir(root))
+    return "linux.json" in names or names <= INSTALLER_FILES
+
+
+def private_root(root):
+    """The data folder, made private to the user, or a clear message instead of using a shared one.
+    Only the default folder's mode is changed, and behind a link only when Cinder's files are there."""
+    try:
+        if os.path.islink(root) and not os.path.exists(root):
+            sys.exit("cinder: " + link_gone_advice(root))
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        if os.name != "posix":  # portable installer tests
+            return
+        linked = os.path.islink(root)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | (0 if linked else os.O_NOFOLLOW))
+        try:
+            st = os.fstat(fd)
+            if st.st_mode & 0o077 and st.st_uid == os.geteuid() and root == default_data_dir() \
+                    and (not linked or os.lstat(root).st_uid == os.geteuid() and only_cinders(root)):
+                os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
+        problem = folder_problem(root)
+    except OSError as e:
+        sys.exit(f"cinder: cannot use the data folder: {e}")
+    if problem:
+        sys.exit(f"cinder: {problem}")
 
 
 def save_conf(root, conf):
@@ -989,23 +1035,26 @@ for arg in "$@"; do
       --share|--share=*) exec "$py" "$cli" "$@" ;;
    esac
 done
-# Give help before using any files under a custom root, even on a cache hit.
-if [ "{custom}" = yes ] && [ -d "$data" ]; then
+# Give help before using any files under a custom or linked folder, even on a cache hit.
+advice=
+if [ -L "$data" ] && [ ! -d "$data" ]; then
+   advice={gone}
+elif [ -L "$data" ] || {{ [ "{custom}" = yes ] && [ -d "$data" ]; }}; then
    advice={new_folder}
-   if [ ! -L "$data" ]; then
-      case "$(stat -c '%u:%a' -- "$data" 2>/dev/null)" in
-         "$(id -u)":*00) advice='' ;;
-         "$(id -u)":*) advice={repair} ;;
-      esac
-   fi
-   if [ -n "$advice" ]; then
-      printf '%s\\n' "$advice" >&2
-      case "${{1:-}}" in
-         --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) exit 1 ;;
-      esac
-      notify-send -a Cinder "Starting Discord without Cinder" "Run cinder --status for help with your private data folder." 2>/dev/null
-      exec "$bin" "$@"
-   fi
+   me=$(id -u)
+   # the link's (or folder's) own owner, then the owner and mode of the folder it leads to
+   case "$(stat -c '%u' -- "$data" 2>/dev/null) $(stat -Lc '%u:%a' -- "$data" 2>/dev/null)" in
+      "$me $me":*00) advice= ;;
+      "$me $me":*) if [ -L "$data" ]; then advice={linked}; else advice={repair}; fi ;;
+   esac
+fi
+if [ -n "$advice" ]; then
+   printf '%s\\n' "$advice" >&2
+   case "${{1:-}}" in
+      --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+   esac
+   notify-send -a Cinder "Starting Discord without Cinder" "Run cinder --status for help with your private data folder." 2>/dev/null
+   exec "$bin" "$@"
 fi
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
@@ -1180,6 +1229,7 @@ def write_launcher(conf, root):
     body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
                            custom="yes" if root != default_data_dir() else "no",
                            new_folder=q(folder_advice(root, False)), repair=q(folder_advice(root, True)),
+                           linked=q(folder_advice(root, True, True)), gone=q(link_gone_advice(root)),
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
                            runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK)
@@ -1502,10 +1552,10 @@ SHARE_HINT = "Run cinder --doctor --share to preview a report without paths or p
 
 
 def status(root):
-    if os.name == "posix" and root != default_data_dir() and os.path.lexists(root):
-        st = os.lstat(root)
-        if os.path.islink(root) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
-            print(folder_advice(root, st.st_uid == os.geteuid() and not os.path.islink(root)))
+    if root != default_data_dir() or os.path.islink(root):   # (the default folder is made private by itself)
+        problem = folder_problem(root)
+        if problem:
+            print(problem)
             return 1
     conf = load_conf(root)
     if not conf:
