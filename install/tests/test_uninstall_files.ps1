@@ -161,15 +161,17 @@ try {
     Check 'and what stayed is named' $script:StayedBehind '.log-notes.txt, map-signing, notes.txt, takeover'
     Check 'a linked plugin folder is unlinked, not emptied' (Test-Path -LiteralPath "$top\outside\source.js") $true
     Check 'the signing key is whole' (Test-Path -LiteralPath (Join-Path $script:CinderHome 'map-signing\key.dpapi')) $true
-    foreach ($f in 'phoenix-2.0.9\Discord.exe', 'phoenix-2.0.10.partial\x', 'install-state\phoenix.toml', '.cinder-phoenix', 'my films\a.mkv') {
+    foreach ($f in 'phoenix-2.0.9\Discord.exe', 'phoenix-2.0.10.partial\x', 'phoenix-2.0.8.old-1700000000-1\x', 'install-state\phoenix.toml', '.cinder-phoenix', 'my films\a.mkv',
+        'phoenix-2.0.9.photos\a.jpg', 'phoenix-2.0.9.old-1\a.jpg') {
         $p = Join-Path "$top\own" $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x')
     }
     # the user's: a file with the name of a build, and a link to a folder of theirs
     [IO.File]::WriteAllText("$top\own\phoenix-2.0.9.txt", 'mine'); New-Item -ItemType Junction -Path "$top\own\phoenix-3.0.0" -Value "$top\outside" | Out-Null
     function Own([string]$Name) { return ((Get-ChildItem -LiteralPath "$top\$Name" -Force | ForEach-Object { $_.Name } | Sort-Object) -join ' ') }
     Remove-OwnedPhoenix "$top\own"
-    Check 'and that is said' $script:StayedInPhoenix "$top\own: my films, phoenix-2.0.9.txt, phoenix-3.0.0"
-    Check 'a downloaded Phoenix goes, what else is in its folder stays' "$(Own 'own') $(Test-Path -LiteralPath "$top\outside\source.js")" 'my films phoenix-2.0.9.txt phoenix-3.0.0 True'
+    Check 'and that is said' $script:StayedInPhoenix "$top\own: my films, phoenix-2.0.9.old-1, phoenix-2.0.9.photos, phoenix-2.0.9.txt, phoenix-3.0.0"
+    Check 'a downloaded Phoenix goes, what else is in its folder stays' "$(Own 'own') $(Test-Path -LiteralPath "$top\outside\source.js")" 'my films phoenix-2.0.9.old-1 phoenix-2.0.9.photos phoenix-2.0.9.txt phoenix-3.0.0 True'
+    Check 'with the files in it' ((('my films\a.mkv', 'phoenix-2.0.9.photos\a.jpg', 'phoenix-2.0.9.old-1\a.jpg') | ForEach-Object { [IO.File]::ReadAllText("$top\own\$_") }) -join ' ') 'x x x'
     foreach ($f in 'phoenix-2.0.9\Discord.exe', 'install-state', '.cinder-phoenix\x') {
         $p = Join-Path "$top\own2" $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
     New-Item -ItemType Junction -Path "$top\own3" -Value "$top\own2" | Out-Null

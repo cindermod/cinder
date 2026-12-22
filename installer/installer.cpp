@@ -1079,9 +1079,10 @@ std::wstring remove_entry(const std::wstring& home) {
     return stuck;
 }
 
-// A build's folder, "phoenix-2.0.9" or "phoenix-2.0.10.partial" (as install.ps1's Remove-OwnedPhoenix).
+// A build's folder: "phoenix-2.0.9", or with an ending that Cinder gives it, .partial, .old-<seconds> and .old-<seconds>-<n>
+// (patcher/update.py). No other ending: that is a folder of the user's. The same rule as install.ps1's Remove-OwnedPhoenix.
 bool is_build_name(const std::wstring& name) {
-    static const std::wregex re(LR"(phoenix-[0-9]+\.[0-9]+\.[0-9]+(\.[a-z]+(-[0-9]+)?)?)", std::regex::icase);
+    static const std::wregex re(LR"(phoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?)", std::regex::icase);
     return std::regex_match(name, re);
 }
 
