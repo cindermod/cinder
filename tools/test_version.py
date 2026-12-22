@@ -1,4 +1,6 @@
 """Tests for tools/version.py: python -m pytest tools/test_version.py (or python tools/test_version.py)"""
+import testguard
+testguard.start_alone()   # before the code under test works out its paths
 import os
 import subprocess
 import sys

@@ -1,6 +1,7 @@
 // core/platform.h on Linux. Desktop services go through the helpers of platform/linux/os.cpp
 // (wl-copy/xclip, zenity/kdialog, xdg-open), each "not available" when its program is missing.
 #include "core/platform.h"
+#include "core/data_dir.h"
 #include "platform/linux/os.h"
 #include <cerrno>
 #include <cstdio>
@@ -24,14 +25,33 @@ uint64_t now_ms() {
 // $XDG_DATA_HOME/cinder (~/.local/share/cinder); CINDER_DATA_DIR overrides it (tests, a second
 // profile).
 fs::path data_dir() {
-    fs::path d;
-    if (const char* o = getenv("CINDER_DATA_DIR"); o && *o) d = o;
-    else if (const char* x = getenv("XDG_DATA_HOME"); x && *x) d = fs::path(x) / "cinder";
-    else if (const char* h = getenv("HOME"); h && *h) d = fs::path(h) / ".local/share/cinder";
-    else return {};
+    fs::path standard;
+    if (const char* x = getenv("XDG_DATA_HOME"); x && *x) standard = fs::path(x) / "cinder";
+    else if (const char* h = getenv("HOME"); h && *h) standard = fs::path(h) / ".local/share/cinder";
+    const char* o = getenv("CINDER_DATA_DIR");
+    fs::path d = o && *o ? fs::path(o) : standard;
+    if (!safe_base(d)) return {};   // (empty, relative or a root: before anything is made)
+    // Without a slash at the end: with one, the folder counts as its own parent below (made for everybody to look into),
+    // and a link as what it leads to.
+    std::string name = d.native();
+    while (name.ends_with('/') || name.ends_with("/.")) name.pop_back();
+    d = name;
     std::error_code ec;
-    fs::create_directories(d, ec);
-    return fs::is_directory(d, ec) ? d : fs::path();
+    if (!d.parent_path().empty()) fs::create_directories(d.parent_path(), ec);
+    if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return {};
+    if (!safe_resolved(d)) return {};   // (a link may lead to a root: before anything is changed there)
+    // The user's own link (the folder moved to another disk) is followed; what it leads to has to be
+    // private already, since it may be any directory. patcher/linux.py's folder_problem agrees.
+    struct stat st{};
+    bool linked = lstat(d.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+    if (linked && st.st_uid != geteuid()) return {};
+    int fd = open(d.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | (linked ? 0 : O_NOFOLLOW));
+    if (fd < 0) return {};
+    // Only migrate the default folder. An override may point at an unrelated directory.
+    bool ok = fstat(fd, &st) == 0 && st.st_uid == geteuid() &&
+              (!(st.st_mode & 0077) || (d == standard && !linked && fchmod(fd, 0700) == 0));
+    close(fd);
+    return ok ? d : fs::path();
 }
 
 bool read_file(const fs::path& path, std::string& out) {
@@ -46,10 +66,10 @@ bool read_file(const fs::path& path, std::string& out) {
 }
 
 bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime) {
-    std::string tmp = path.string() + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    std::string tmp = path.string() + ".tmp.XXXXXX";
+    int fd = mkstemp(tmp.data());
     if (fd < 0) return false;
-    bool ok = true;
+    bool ok = fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;
     for (size_t off = 0; ok && off < data.size();) {
         ssize_t w = write(fd, data.data() + off, data.size() - off);
         if (w < 0 && errno == EINTR) continue;

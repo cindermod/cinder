@@ -20,6 +20,7 @@ Location are the string and Location helpers' work, stubbed here; the
 real builds are checked in test_build_scans.py (CINDER_TEST_PHOENIX).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_always_trust.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

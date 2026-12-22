@@ -5,31 +5,37 @@
  *
  * Cinder port of Vencord's CustomIdle (Devs.newwares), partial. Vencord patches Discord's idle
  * timer: a timeout of its own (0 never goes idle), and on coming back, a notice to go online.
- * Phoenix's idle timer is native, so here only "0" (no auto-idle) works: when Phoenix goes idle by
- * itself, the presence update it sends (status "idle" with `since`/`afk` set, which a status you
- * picked never has) goes out with the status you picked instead (online), as if you had not left.
- * A status you picked yourself (idle, do not disturb, invisible) is never changed.
- * Not on Cinder: another timeout than Phoenix's 10 minutes, and "remain in idle" (Phoenix goes
- * online again by itself when you come back).
+ * Phoenix's idle timer is native: native.cpp puts this plugin's timeout into it instead of Phoenix's
+ * fixed 10 minutes. That is on Windows, on the builds where Cinder's patcher finds the timer.
+ * Everywhere else (Linux, macOS, a build where it isn't found) Phoenix keeps its 10 minutes and only
+ * 0 has an effect, so only 0 and 10 are offered there.
+ * With 0, should Phoenix go idle by itself anyway, the presence update it sends (status "idle" with
+ * `since`/`afk` set, which a status you picked never has) goes out as online. Its `afk` stays as
+ * Phoenix set it: Discord sends notifications to your phone while it is true. A status you picked
+ * yourself (idle, do not disturb, invisible) is never changed.
+ * Phoenix makes idle imply AFK, so a timeout shorter than the AFK timeout ("Push Notification
+ * Inactive Timeout") also starts notifications on your phone at the idle time.
+ * Not on Cinder: Vencord's "remain in idle" (Phoenix goes online by itself when you come back).
  */
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 
+// Absent where the native side is not built (macOS).
+const Native = VencordNative.pluginHelpers.CustomIdle as { timerFound?(): boolean; } | undefined;
+const timerFound = Native?.timerFound?.() === true;
+
 const settings = definePluginSettings({
     idleTimeout: {
-        description: "Minutes before Discord goes idle (0 to disable auto-idle; on Cinder only 0 works, other values keep Phoenix's 10 minutes)",
+        description: timerFound
+            ? "Minutes before Discord goes idle (0: never). Idle also turns on notifications on your phone, so a short time starts them earlier. A change can take up to 10 minutes; restart Discord to use it right away."
+            : "Minutes before Discord goes idle (0: never). Other times don't work on this system or Discord version: Discord keeps its 10 minutes.",
         type: OptionType.SLIDER,
-        markers: makeRange(0, 60, 5),
+        // Vencord's, and a few short ones: Phoenix's - and + only stop at markers.
+        markers: timerFound ? [0, 1, 2, 3, ...makeRange(5, 60, 5)] : [0, 10],
         default: 10,
-        stickToMarkers: false,
-        restartNeeded: true
-    },
-    remainInIdle: {
-        description: "When you come back to Discord, remain idle until you confirm you want to go online (not on Cinder)",
-        type: OptionType.BOOLEAN,
-        default: true
+        stickToMarkers: false
     }
 });
 
@@ -37,14 +43,15 @@ const settings = definePluginSettings({
 // user picks goes out with neither.
 const isAutoIdle = (p: any) => p?.status === "idle" && (p.afk === true || (typeof p.since === "number" && p.since > 0));
 
-// The status you picked: the last one Phoenix sent that was not an automatic idle.
-let chosen = "online";
+// The status you picked: the last one Phoenix sent that was not an automatic idle. Not known until
+// it has sent one, so turning the plugin on never changes an idle you had picked before.
+let chosen: string | undefined;
 
 export function rewrite(p: any) {
     if (!p || typeof p.status !== "string") return undefined;
     if (!isAutoIdle(p)) { chosen = p.status; return undefined; }
     if (settings.store.idleTimeout !== 0 || chosen !== "online") return undefined;
-    return { ...p, status: "online", since: 0, afk: false };
+    return { ...p, status: "online", since: 0 };
 }
 
 export default definePlugin({
@@ -54,16 +61,13 @@ export default definePlugin({
     authors: [Devs.newwares],
     settings,
 
+    start() { chosen = undefined; },
+
     gatewaySend: {
         IDENTIFY(d: any) {
             const p = rewrite(d?.presence);
             return p ? { ...d, presence: p } : undefined;
         },
         PRESENCE_UPDATE: rewrite,
-    },
-
-    getIdleTimeout() { // milliseconds, as Vencord's
-        const { idleTimeout } = settings.store;
-        return idleTimeout === 0 ? Infinity : idleTimeout * 60000;
     },
 });

@@ -53,7 +53,7 @@ check("six", C.typingSeveral(), "[2]u2, [3]u3, and 4 others are typing...");
 images = false;
 check("six, no pictures", C.typingSeveral(), "u2, u3, and 4 others are typing...");
 
-const avatar = "\u2007" + "\u{E0100}\u200c".repeat(13) + "\u2003";
+const avatar = "\u2007" + "\u{E0100}\u200c".repeat(17) + "\u2003";
 check("role colour with avatar", Plugin.userColor("typing", { name: avatar + "u2" }), "#abcdef");
 check("incomplete avatar left alone", Plugin.userColor("typing", { name: avatar.slice(0, -1) + "u2" }), undefined);
 done();

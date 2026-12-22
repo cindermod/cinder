@@ -25,6 +25,7 @@
 #include "core/http_url.h"
 #include "core/symbols.h"
 #include "core/log.h"
+#include "core/log_clean.h"
 void* cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx);
 const void* cinder_bytes_static_vtable();
 uint32_t cinder_rest_future_size();
@@ -286,7 +287,7 @@ void run(Job& j) {
     }
     if (ok && !safe_free(fut)) { g_broken = true; vp_log("rest: freeing a request faulted, REST off"); }
     HeapFree(GetProcessHeap(), 0, opts);   // after the future: it borrowed opts
-    vp_log("rest: method %d %.80s -> %d, %zu bytes%s%s", j.method, j.path.c_str(), status, body.size(),
+    vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
            error.empty() ? "" : ", ", error.c_str());
     finish(j, status, std::move(body), std::move(error));
 }
