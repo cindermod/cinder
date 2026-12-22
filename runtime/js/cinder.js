@@ -1987,10 +1987,13 @@
             if (!fns.length) return "";
             let frame;
             try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
-            let token;   // only here: no object a handler gets ever holds it
+            // Taken out before any handler runs, and only here: what handlers get, also after a failure, is
+            // always made from own, never again from frameText.
+            let token, own = null;
             if (outgoing && frame.d && typeof frame.d === "object" && typeof frame.d.token === "string") {
                 token = frame.d.token;
                 frame.d.token = TOKEN_HIDDEN;
+                own = JSON.stringify(frame.d);
             }
             // What a handler that fails had changed so far goes: the next one gets the payload as it was before.
             // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
@@ -2000,8 +2003,7 @@
             const undo = (who, e) => {
                 report(`${who} gateway ${type}`, e);
                 changed = good !== null;
-                frame.d = changed ? JSON.parse(good) : JSON.parse(frameText).d;
-                if (token !== undefined && frame.d && typeof frame.d === "object") frame.d.token = TOKEN_HIDDEN;
+                frame.d = changed ? JSON.parse(good) : own !== null ? JSON.parse(own) : JSON.parse(frameText).d;
             };
             for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
