@@ -47,6 +47,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/js_lock.h"
 #include "core/updater_native.h"
 #include "core/flux_slices.h"
+#include "core/health.h"
 #include <cstdlib>
 #include <thread>
 #include <atomic>
@@ -98,6 +99,7 @@ JSContext* g_ctx = nullptr;
 JsLock& g_mu = *new JsLock;
 // The plugins' startup sync, which READY's rewrite waits for (core/js_lock.h). Never freed either.
 JsStartup& g_startup = *new JsStartup;
+uint64_t g_loaded_ms = 0;   // when the plugins were loaded (the startup's log line)
 std::filesystem::path g_user_dir;
 std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
 
@@ -825,6 +827,13 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // __native.hostInfo(): what this host is (docs/host-contract.md), as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
 // before hostInfo. Nothing about the account or the user is in it.
+// __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
+// in): js/cinder.js's feature "message.cancel".
+std::atomic<bool> g_composer_at_enter{false};
+JSValue n_composer_at_enter(JSContext*, JSValueConst, int, JSValueConst*) {
+    return g_composer_at_enter.load() ? JS_TRUE : JS_FALSE;
+}
+
 JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 #if defined(__linux__)
     const char* platform = "linux";
@@ -943,7 +952,7 @@ void install_native() {
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsGen", n_settings_gen, 0},
-        {"hostInfo", n_host_info, 0},
+        {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
@@ -1177,6 +1186,7 @@ void sync_plugins() {
         bool threw = false;
         call_cinder("syncOne", {p.name}, &threw);
         if (threw) vp_log("js: plugin %s did not start/stop cleanly (see the error above)", p.name.c_str());
+        g_startup.started(p.name);   // (a READY waiting for the startup: had its turn)
     }
 }
 
@@ -1391,11 +1401,22 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         }
     }
     vp_log("js: %d plugin(s) loaded, %d failed (QuickJS %s (%s))", loaded, failed, JS_GetVersion(), qjs_commit_short().c_str());
+    // From here a READY waits for the plugins that are on to start (cinder_js_start): every
+    // platform installs its gateway hooks after this and starts the plugins after those
+    // (vpcore.cpp vp_main on Windows and Linux, platform/mac/main_mac.cpp cinder_main).
+    {
+        std::vector<std::string> on;
+        for (const JsPlugin& p : g_js_plugins)
+            if (p.required || cinder_plugin_enabled(p.name.c_str(), p.def)) on.push_back(p.name);
+        g_startup.hold(std::move(on));
+        g_loaded_ms = plat::now_ms();
+    }
     return true;
 }
 
 void cinder_js_start() {
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
+        g_startup.end();
         js_queue_close(jsq());
         return;
     }
@@ -1404,6 +1425,17 @@ void cinder_js_start() {
         std::string s = std::to_string(id);
         post([s] { call_cinder("paneChannel", {s}); });
     });
+    // The lock is taken per plugin, so clicks, menus and REST bodies are not held up for the whole
+    // sync; a READY that arrives meanwhile (or since the plugins were loaded) waits for every plugin
+    // to start (g_startup), rather than being rewritten by the few started so far. The message menu
+    // patches below go in after: READY doesn't wait for them.
+    uint64_t t0 = plat::now_ms();
+    vp_log("js: starting the plugins, %llu ms after they were loaded (Cinder's hooks went in meanwhile)",
+           (unsigned long long)(t0 - g_loaded_ms));
+    g_startup.begin();
+    sync_plugins();
+    g_startup.end();
+    vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));
     // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch).
     for (const JsPlugin& p : g_js_plugins) {
         std::string name = p.name;
@@ -1434,12 +1466,6 @@ void cinder_js_start() {
             }
         }, "js");
     }
-    // The lock is taken per plugin, so clicks, menus and REST bodies are not held up for the whole
-    // sync; a READY that arrives meanwhile waits for every plugin to start (g_startup), rather than
-    // being rewritten by the few started so far.
-    g_startup.begin();
-    sync_plugins();
-    g_startup.end();
     plat::start_thread(1 << 20, js_thread);
 }
 
@@ -1495,6 +1521,32 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
     JsScope js(100);
     return call_cinder("refuseSend", {text, std::to_string(channel_id)}) == "true";
 }
+
+// Enter in the message box (ui/composer.cpp, UI thread): the pre-send listeners that can run on the
+// typed text (@api/MessageEvents preSend). True: don't send, keep the box as it is.
+// A run cut off (a listener over the time budget) leaves the box as it is when a plugin that
+// protects something has a pre-send listener (preSendStuck shows the note); else it is sent, and
+// the listeners run on the request as on a core without this hook.
+// 0: send; 1: kept in the box (a listener cancelled, or a protecting one failed); 2: kept in the box
+// while a protecting listener is still checking (preSend's "HOLD").
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
+    if (!g_ctx) return 0;
+    bool threw = false;
+    {
+        // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
+        // the budget), then the run goes on in the background with the message kept in the box.
+        JsScope js(100);
+        std::string r = call_cinder("preSend", {text, std::to_string(channel_id)}, &threw);
+        if (r == "CANCEL") return 1;
+        if (r == "HOLD") return 2;
+    }
+    if (!threw) return 0;
+    JsScope js(50);
+    return call_cinder("preSendStuck", {}) == "true" ? 1 : 0;
+}
+
+// ui/composer.cpp: its submit hook is in (feature "message.cancel").
+void cinder_set_composer_at_enter(bool on) { g_composer_at_enter.store(on); }
 
 // A sticker picked in the sticker picker that Phoenix would send at once, from the UI thread
 // (ui/composer_sticker.cpp): true when a plugin's stickerToDraft wants it in the message box.
@@ -1738,9 +1790,9 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
 // a timed wait that ends when the lock is let go, and the JS thread lets a waiting rewrite in before
 // its next job. False: JS stayed busy (one job ran past the wait) and the frame goes to Phoenix
-// unchanged. READY waits without a bound, as it did before the wait was bounded, and for the startup
-// sync first (js_lock_after_startup; that part is not in the reported wait). CINDER_DIAG reports
-// the waits; READY's are kept apart.
+// unchanged. READY waits for the plugins' startup first, and for the lock, all within
+// kReadyStartupWaitMs (js_lock_after_startup; the startup part is not in the reported wait).
+// CINDER_DIAG reports the waits; READY's are kept apart.
 static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_ready_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
 static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready) {
     uint32_t us = 0;
@@ -1767,19 +1819,47 @@ void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready
     *skipped = g_gw_skipped.load(std::memory_order_relaxed);
 }
 
+// READY or INITIAL_GUILD that came while the plugins start: whether one wants it is known only once
+// they have (a plugin may ask for it in its start: gatewayWant), so it waits first and asks then.
+static bool wanted_now(const std::string& type) {
+    if (!g_icpt_any) return false;
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    return wanted_locked(type, true);
+}
+
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
-    if (!g_icpt_any || !g_ctx) return {};
+    if (!g_ctx) return {};
+    bool ready = js_carries_session(type), held = ready && g_startup.running();
     bool rewrites = false;
-    {
+    if (!held) {
+        if (!g_icpt_any) return {};
         std::lock_guard<std::mutex> lk(g_flux_mu);
         bool wanted = false;
         wanted = wanted_locked(type, true);
         if (!wanted) return {};
         rewrites = rewrites_locked(type);
     }
-    bool ready = type == "READY";
-    auto take = [&] { return gateway_lock(type, js_gateway_wait_ms(ready, rewrites), ready); };
-    if (!(ready ? js_lock_after_startup(g_startup, g_mu, take) : take())) return {};
+    if (ready) {
+        uint64_t t0 = plat::now_ms();
+        bool late = false;
+        auto take = [&](uint32_t wait_ms) { return gateway_lock(type, wait_ms, true); };
+        auto missed = [&](const std::vector<std::string>& names) {
+            late = true;
+            std::string list;
+            for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
+            if (list.empty()) list = "(the one starting then)";
+            // (told once READY has the JS lock, or gave up on it: no plugin starts meanwhile)
+            vp_log("js: %s waited %llu ms for the plugins to start and went on without: %s (they see the next "
+                   "one: a reconnect or a restart)", type.c_str(), (unsigned long long)(plat::now_ms() - t0), list.c_str());
+            cinder_health("startup", type.c_str(), false, "went on before these plugins had started: " + list);
+        };
+        if (!js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) return {};
+        if (held && !late) {
+            vp_log("js: %s waited %llu ms for the plugins to start", type.c_str(), (unsigned long long)(plat::now_ms() - t0));
+            cinder_health("startup", type.c_str(), true);
+        }
+        if (held && !wanted_now(type)) { g_mu.unlock(); return {}; }
+    } else if (!gateway_lock(type, js_gateway_wait_ms(false, rewrites), false)) return {};
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     // The stores first take the events queued ahead of this one (bounded; core/js_lock.h js_feed_ahead).
     js_feed_ahead(g_mu, jsq(), [](const std::function<void()>& feed) {

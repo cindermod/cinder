@@ -350,4 +350,29 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     await wait(3000);
     check("wanted by both, back in the first: asked for", [asked().length, view(here)?.text.includes("linked")], [2, true]);
 }
+// Pictures marked as spoilers: covered, and not even loaded, until they are clicked.
+{
+    const png = (n, extra = {}) => ({ id: n, content_type: "image/png", filename: `${n}.png`, url: `https://cdn.discordapp.com/attachments/1/2/${n}.png`, width: 400, height: 200, ...extra });
+    const shows = id => view(msg("4000000000000009" + id, GEN, link(GEN, "4100000000000000" + id)));
+    const cover = v => v.text.filter(t => t.includes("Spoiler, click to show")).length;
+    const pics = v => v.img.filter(u => u.includes("/attachments/") || u.includes("example.com"));
+    const click = el => {
+        if (el == null || typeof el !== "object") return false;
+        if (Array.isArray(el)) return el.some(click);
+        if (typeof el.type === "function") return click(el.type(el.props ?? {}));
+        if (el.props?.onClick) { el.props.onClick(); return true; }
+        return click(el.props?.children);
+    };
+    gw("MESSAGE_CREATE", msg("410000000000000011", GEN, "", { attachments: [png("open"), png("flag", { flags: 8 }), png("name", { filename: "SPOILER_name.png" })] }));
+    check("a spoiler by its flag and one by its name are covered, the open one is not", [pics(shows("11")).map(u => u.split("/").pop()), cover(shows("11"))], [["open.png"], 2]);
+    const el = Plugin.renderMessageAccessory({ message: msg("400000000000000911", GEN, link(GEN, "410000000000000011")) });
+    check("a click", click(el), true);
+    check("shows that one and leaves the other covered", [pics(shows("11")).map(u => u.split("/").pop()), cover(shows("11"))], [["open.png", "flag.png"], 1]);
+    const embed = url => ({ type: "image", url, thumbnail: { url, width: 100, height: 100 } });
+    gw("MESSAGE_CREATE", msg("410000000000000012", GEN, "look ||https://example.com/a.png|| and https://example.com/b.png", { embeds: [embed("https://example.com/a.png"), embed("https://example.com/b.png")] }));
+    check("a picture from a link in hidden text is covered, the other link's is not", [pics(shows("12")), cover(shows("12"))], [["https://example.com/b.png"], 1]);
+    stored.set("MessageLinkEmbeds.automodEmbeds", JSON.stringify("always"));
+    gw("MESSAGE_CREATE", msg("410000000000000013", GEN, "", { attachments: [png("small", { flags: 8 })] }));
+    check("the small preview covers it too", [pics(shows("13")), cover(shows("13"))], [[], 1]);
+}
 done();

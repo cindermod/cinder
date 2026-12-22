@@ -3,6 +3,9 @@
 Start with [the two-minute test](#your-first-plugin), [add a menu action](#add-a-message-menu-action)
 or [port a Vencord plugin](#port-a-vencord-plugin). You can do all three without opening Discord.
 
+To write one that also runs on a phone, follow [one plugin for desktop and phone](portable-plugin/README.md): a setting, a send hook and a menu
+action, with a test on made-up hosts.
+
 ## Your first plugin
 
 Run commands from the repository root with Node.js and npm installed. The first three steps use a
@@ -38,9 +41,9 @@ These are the steps behind those commands and how to try the result in Discord.
    with Cinder installed once with `./install-linux.sh --dev` so it loads the checkout's build, then
    restart `cinder`.
 5. **Turn it on.** Plugins start off (unless `enabledByDefault: true`): the "Cinder" row in
-   Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux some
-   hooks are not in yet (REST, outgoing rewrites, context menus, ...: the README's Linux section and
-   `vpcore.log` list them), so a plugin using those runs but does nothing there for now.
+   Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
+   outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
+   before relying on context menus, slash commands or toasts.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
 
@@ -314,7 +317,7 @@ Imports use Vencord's paths. What exists:
 | `@api/Http` | `addHttpInterceptor("request" \| "response" \| "block" \| "url", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/Assets` | `addAssetOverride(path, replacement)` / `removeAssetOverride(path)` / `assetOverridesSupported()` / `assetOverridesPlatformSupported()` (Cinder only, Windows only): another file in place of one of Phoenix's embedded assets, by path (`"lottie/icons/Gif.json"`, `"rive/GlowButton.riv"`). `replacement` is another embedded path (`"lottie/icons/Gift.json"` or `{ path }`, in the same asset folder as `path`, else the asset loads as it is) or the file's contents as text (`{ data: "<svg ...>" }`: text assets such as SVG or lottie JSON only, not binary files; up to 8 MiB). An override belongs to the plugin that added it: another plugin's `removeAssetOverride` leaves it, and where two plugins override one path the later add wins. Phoenix keeps an icon it has drawn (per path and size), so an override reaches what is drawn after it is in: icons already on screen change after a restart. A native plugin that has to be in from the first frame registers in C++ instead: `static AssetOverride x{"PluginName", path, replacement};` (`core/asset_overrides.h`), in place when that plugin is on at Discord's start, so turning it on or off shows after a restart |
 | `@api/LoadingQuotes` | `setLoadingQuotes(id, quotes, { discord })` / `removeLoadingQuotes(id)` / `loadingQuotesSupported()` / `loadingQuotesPlatformSupported()` (Cinder only, Windows only: the last says whether this platform can show them at all): the quotes Phoenix's connecting screen shows in its "Did you know" tip. Every source's quotes go in one pool (plus Discord's own tips when a source passes `discord: true`); a pick stays the same for the whole screen. Use your plugin's name as `id`: the pool is saved in settings.json and shown at the next start before plugins run, then only for sources whose plugin is on. Plain text, up to 1000 quotes of 1000 bytes. `setLoadingQuotes` returns false on a build without the hook |
-| `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` included, for up to 5 s while the request waits; other plugins' JS waits meanwhile, so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` is not supported yet. `addMessageClickListener(fn)` gets the clicks `onMessageClick` gets (see below) |
+| `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` and their own timers included, for up to 5 s while the request waits; other plugins' JS waits meanwhile (their timers don't run then), so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` keeps the message from being sent (see `onBeforeMessageSend` below, and [slow handlers](portable-plugin/README.md#slow-handlers) for other hosts). `addMessageClickListener(fn)` gets the clicks `onMessageClick` gets (see below) |
 | `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)`, `contentTypeOf(name)` (Cinder only; files are `{ name, data }` or `File`s) |
 | `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
 | `@api/Badges` | `addProfileBadge(badge)`, `removeProfileBadge(badge)`, `BadgePosition` (profile badges: `description`, `iconSrc`, `link`, `position`, `shouldShow({ userId, guildId })`, `getBadges(...)`; `name`, `rarity` (`BadgeRarity`) and `largeIconSrc` are used in "Your badges", the list that opens when you click a badge on your own profile). `iconSrc` must be on `cdn.discordapp.com` or be a Discord badge icon hash; `component` and `onClick` are not supported. `guildId` is the open server (Phoenix fetches profiles without one). Badges show when Phoenix next fetches the profile |
@@ -344,11 +347,10 @@ variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GE
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Blob`, `File`,
 `FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,
 `ArrayBuffer`s, typed arrays, `Blob`s or `FormData`, and responses have `text()`, `json()`,
-`arrayBuffer()`, `bytes()`, `blob()`; `redirect: "manual"` gives a 3xx with its
-`Location` header instead of following it, on Windows and Linux; on macOS it rejects. A followed
-redirect on Windows keeps the headers you set, `Authorization` included, even to another host
-(curl on Linux drops it there), so send a credential with `redirect: "manual"` and fall back to a
-plain request only when that rejects, as ReviewDB's `rdbFetch` does),
+`arrayBuffer()`, `bytes()`, `blob()`; a redirect is only
+followed for a GET or HEAD without headers of your own, a body or an `@` in the URL, so a credential
+never goes on to another address; any other request gets the 3xx itself, with its `Location` header.
+`redirect: "manual"` gives you the 3xx for every request, on Windows and Linux; on macOS it rejects),
 `TextEncoder`/`TextDecoder` (UTF-8), `URL`, `URLSearchParams`, `open(url)` (http(s) links in the
 browser, and the app links OpenInApp uses: `spotify:`, `steam://`, `com.epicgames.launcher://`,
 `tidal://`, `itunes://`), all of ES2023.
@@ -490,6 +492,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   disabled at the ends). Each click closes the menu, as Phoenix's items do: no dragging. `props.message`
   is the cached message (`id`, `channel_id`, `content`, `author`, `deleted`, `editHistory`) or
   just `{ id }` when Cinder has not seen it.
+- Taking one of Phoenix's stock items out of `children` hides it. Report, Copy ID, and items about safety
+  or blocked users always stay.
 - `contextMenus: { "user-context"(children, props) {...} }`, and `"channel-context"`,
   `"gdm-context"`, `"guild-context"`, `"expression-picker"`, `"dev-context"`, `"user-profile-actions"`
   (also through `addContextMenuPatch`): the user menu (members, avatars, DM list), a server
@@ -583,7 +587,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `Backspace` `Delete` `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is
   reported when the plugin starts. Windows only for now.
   `keybindsNeedMessageClicks: true`: the keys only start replies or edits, so on builds where
-  those can't run (message clicks off, e.g. 2.0.101989 for now) Cinder leaves them to Phoenix and
+  those can't run (message clicks off) Cinder leaves them to Phoenix and
   logs it once; if they turn off later (after a fault), the next keypress gives the keys back. A
   keypress that also calls `MessageActions.jumpToMessage` starts its reply or edit about 400 ms
   later, once the jump has moved the view, and so do the presses that come before then (a held
@@ -662,7 +666,34 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   without one the sticker is sent, so don't rely on it to keep something from being sent.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
-  `{ cancel: true }` is not supported yet.
+  `{ cancel: true }` keeps the message from being sent. On Windows at Enter it stays in the box
+  (the text, files and reply). A message that a listener cancels on the request (it reached the
+  request without that Enter, or a listener cancels only there) is refused: the desktop core makes
+  the request's body `{}`, which Discord turns down, so Phoenix shows the message as failed and none
+  of it leaves; the note "Not sent: <plugin> ..." says why. A refused edit isn't saved (Discord
+  answers it as if nothing changed), and the note says so. A refused message's files are at Discord
+  already by then (uploaded first, with the names the upload gave them), but no message shows them.
+  Where the host can stop a request (a phone), it isn't sent.
+  A plugin that protects something (`definePlugin({ protects: "..." })`) runs first; when its
+  listener fails, takes over 5 s, or the plugin was switched off and on while the message was sent,
+  the message isn't sent either (kept in the box at Enter, refused on the request). An ordinary
+  listener that fails or is too slow loses only its own changes. Not checked at all: forum posts,
+  threads started with a message, and the text of slash commands (#408).
+  `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
+  comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
+  `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.
+  As in Vencord, a send listener is called once per message. On Windows it runs at Enter, on what
+  was typed, and its answer goes into the request. Enter can't see the reply target, stickers or
+  files yet, so there `options.messageReference` and `options.stickerIds` read as none and
+  `hasAttachments`/`hasStickers` as false. If the message turns out to have what a listener read
+  there, that listener is asked again on the request, which knows it; a `{ cancel: true }` given
+  only there refuses the message (above). Setting the reply target or
+  the stickers can't be done at Enter either: such a listener is asked again on the request. Every
+  listener still has its say at Enter, so a cancel there counts whatever the ones before it read or
+  set; on the request the ones after a listener asked again are asked again only when it changed
+  their message. A listener is also asked again when its plugin was switched off and on, and all
+  of them when Discord's request carries other text than was typed. A listener with side effects (a
+  counter, a paid translation) should be written for these cases.
 - Stores are rebuilt from the gateway (Cinder asks Discord for a full READY, as a client
   without a cache would) and from the message history Phoenix loads over REST.
   Messages keep their `reactions` current from the reaction events; `ReadStateStore.hasUnread`
