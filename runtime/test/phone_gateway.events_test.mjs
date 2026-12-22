@@ -210,6 +210,67 @@ const started = async (got, extra = {}) => {
     check("at once when the user opens it", [ChannelStore.getChannel("61")?.name, can(VIEW, "61")], ["channel 61", true]);
     check("nothing went wrong", [p.log.filter(l => l.startsWith("error")), p.failed, p.reports.filter(r => r === "server" || r === "event")], [[], [], []]);
 }
+{   // ---- servers that aren't there yet: each has its turn ----
+    const begin = async () => {
+        const p = await startPhone({ client: ["gateway.events"] }), asked = [];
+        p.client.state("gateway.events", "yes");
+        const ready = (...ids) => p.client.from("gateway.events", "event", "READY", JSON.stringify({ d: { ...READY(), guilds: ids.map(id => ({ id, data_mode: "partial" })), merged_members: ids.map(() => []) } }));
+        // answer(id): what the client answers; undefined: nothing at all
+        const run = async (ms, answer) => {
+            asked.length = 0;
+            for (let t = 0; t < ms; t += 50) {
+                p.sent.length = 0;
+                p.tick(50);
+                await p.settle();
+                for (const [feature, name, id] of p.sent) if (feature === "gateway.events" && name === "complete") {
+                    asked.push(id);
+                    const a = answer?.(id);
+                    if (a !== undefined) p.client.from("gateway.events", "server", id, a);
+                }
+            }
+            return asked;
+        };
+        return { p, ready, run, opened: id => p.client.from("gateway.events", "opened", id), stored: id => p.shim("@webpack/common").GuildStore.getGuild(id)?.name };
+    };
+    const whole = (id, channels = [{ id: `${id}1`, type: 0, name: "c" }]) => JSON.stringify({ d: { id, name: `S${id}`, owner_id: "9", roles: [], channels, threads: [], members: [], emojis: [], stickers: [] } });
+    let b = await begin();
+    b.ready("30", "50");
+    const first = await b.run(5000, id => id === "50" ? whole(id) : undefined);
+    check("one that doesn't answer doesn't hold up the next", [first.slice(0, 2), b.stored("50"), first.filter(x => x === "50").length], [["30", "50"], "S50", 1]);
+    ok("and is asked again", first.filter(x => x === "30").length > 3, first);
+    for (const [what, answer] of [["null", null], ["nothing", undefined]]) {
+        b = await begin();
+        b.ready("30");
+        const asked = (await b.run(60000, () => answer)).length;
+        check(`${what}: so many times, then it sleeps`, [asked, (await b.run(60000, () => answer)).length], [60, 0]);
+        b.opened("30");
+        await b.run(200, whole);
+        check(`${what}: opened, it wakes up`, b.stored("30"), "S30");
+        check(`${what}: complete, it is asked for no more`, (b.opened("30"), await b.run(5000, whole)), []);
+    }
+    // One that sleeps next to one without channels, which has a pause of its own.
+    b = await begin();
+    b.ready("30", "50");
+    const mixed = id => id === "50" ? whole(id, []) : null;
+    await b.run(100000, mixed);
+    const seldom = await b.run(100000, mixed);
+    ok("only the one without channels, seldom", seldom.length >= 1 && seldom.length <= 4 && seldom.every(x => x === "50"), seldom);
+    b.opened("30");
+    check("the sleeping one first when it is opened", (await b.run(1000, id => id === "30" ? whole(id) : mixed(id)))[0], "30");
+    check("both are there", [b.stored("30"), b.stored("50")], ["S30", "S50"]);
+    // A server that shows no channels and then stops answering keeps its pause too.
+    b = await begin();
+    b.ready("50");
+    await b.run(10000, mixed);
+    ok("without channels and then silent: still seldom", (await b.run(100000, () => undefined)).length <= 5);
+    // Only sleeping ones left, then a new session.
+    b = await begin();
+    b.ready("30");
+    await b.run(60000, () => null);
+    b.ready("30");
+    await b.run(500, whole);
+    check("a new session asks again", b.stored("30"), "S30");
+}
 {   // ---- Cinder fails, Discord doesn't ----
     const got = [];
     const p = await started(got);

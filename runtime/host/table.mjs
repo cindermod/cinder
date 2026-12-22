@@ -96,9 +96,9 @@ const usedBy = features.map(f => ({
 const names = folder => readdirSync(at(folder)).map(f => f.replace(/\.\w+$/, ""));
 const halves = new Set(names("features")), client = new Set(names("react-native")), ios = readdirSync(at("../platform/ios/Framework")).filter(f => f.endsWith(".swift")).map(f => read(`../platform/ios/Framework/${f}`)).join("");
 const swift = new Set([...names("../platform/ios/System"), ...[...ios.matchAll(/@objc\(CinderSystem_(\w+)\)\nfinal class/g)].map(m => m[1].replace(/_/g, "."))]);
-const left = /\[without addObjectsFromArray:@\[(.*?)\]\];/.exec(read("../platform/ios/Loader/Loader.m"));
+const left = /NSArray \*notReady = @\[(.*?)\];/.exec(read("../platform/ios/Loader/Loader.m"));
 // Without this line nobody knows what is off, and the count would be too high.
-if (!left) { console.error("Loader.m: the list of what isn't ready ([without addObjectsFromArray:@[...]]) isn't there. Change table.mjs with it."); process.exit(1); }
+if (!left) { console.error("Loader.m: the list of what isn't ready (notReady = @[...]) isn't there. Change table.mjs with it."); process.exit(1); }
 const off = [...left[1].matchAll(/@"([^"]+)"/g)].map(m => m[1]);
 function there(id) {
     if (id === "core" || swift.has(id)) return true;
@@ -106,13 +106,16 @@ function there(id) {
     const [, as, alone] = halves.has(id) && /as: "([^"]+)"|(alone): true/.exec(read(`features/${id}.js`)) || [];
     return as ? there(as) : !!alone || client.has(id) && (halves.has(id) || id.startsWith("hook."));
 }
-// A plugin that calls its own C++ doesn't work without it, whatever else is there. Native?.x() asks first.
-function ownNative(folder) {
+// The ones that a feature does here instead: helpers: { VcNarrator: { speak: ... } }.
+const helpers = (name, id) => (new RegExp(`\\b${name}: \\{\\n([^]*?)\\n {8,12}\\},`).exec(/helpers: \{[^]*/.exec(read(`features/${id}.js`))?.[0] ?? "")?.[1].match(/^\s*\w+(?=:)/gm) ?? []).map(s => s.trim());
+// A plugin that calls its own C++ doesn't work without it, whatever else is there. Native?.x() and Native.x!() ask first.
+function ownNative(folder, plugin) {
     const text = readdirSync(at(`../plugins/${folder}`), { recursive: true }).filter(f => /\.[jt]sx?$/.test(f)).map(f => read(`../plugins/${folder}/${f}`)).join("\n");
     const name = /(\w+) = VencordNative\.pluginHelpers/.exec(text)?.[1];
-    return name ? [...new Set([...text.matchAll(new RegExp(`\\b${name}\\.(\\w+)\\(`, "g"))].map(m => m[1]))] : [];
+    const here = new Set([...halves].filter(id => id !== "lib" && there(id)).flatMap(id => helpers(plugin, id)));
+    return name ? [...new Set([...text.matchAll(new RegExp(`\\b${name}\\.(\\w+)\\(`, "g"))].map(m => m[1]))].filter(f => !here.has(f)) : [];
 }
-const lacks = p => [...[...p.needs, ...(p.hook ? [`hook.${p.hook}`] : [])].filter(id => !there(id)).map(id => `\`${id}\``), ...(folders.includes(p.folder) && ownNative(p.folder).length ? [`its own C++ (${ownNative(p.folder).join(", ")})`] : [])];
+const lacks = p => [...[...p.needs, ...(p.hook ? [`hook.${p.hook}`] : [])].filter(id => !there(id)).map(id => `\`${id}\``), ...(folders.includes(p.folder) && ownNative(p.folder, p.name).length ? [`its own C++ (${ownNative(p.folder, p.name).join(", ")})`] : [])];
 const waiting = all.filter(p => ["as-is", "hook", "later"].includes(p.verdict)).map(p => ({ ...p, lacks: lacks(p) })).filter(p => p.lacks.length);
 const works = v => by(v).filter(p => !waiting.some(w => w.folder === p.folder)).length;
 

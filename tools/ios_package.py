@@ -24,6 +24,8 @@ PHOENIX_NEEDS = {
     "changing messages": (b"\0dataTaskWithRequest:completionHandler:\0",),
     "showing the changed text at once": (b"_TtC14LibdiscordHost8InputBox\0", b"\0chatInput\0", b"8Handlers\0", b"\0hardwareEnterPressed\0"),
 }
+# What Loader.m leaves out for now (notReady there).
+NOT_READY = ("gateway.inject", "gateway.rewrite")
 # (version, build) the loader was checked with. host.js is bytecode for this engine and jsi.h its interface.
 TESTED = {("359.0", "127764")}
 # Parts of the original that can't be signed with another account, or that only its signature needs.
@@ -123,7 +125,20 @@ def remove(path):
     shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
 
 
-def convert(out, frameworks, bundle_id, name):
+def trials(values):
+    """--try feature=Plugin, as Loader.m reads it from the app: {feature: [plugins]}."""
+    tried = {}
+    for value in values or ():
+        feature, _, plugin = value.partition("=")
+        if feature not in NOT_READY or not re.fullmatch(r"[A-Za-z0-9]+", plugin):
+            raise PackageError("--try wants " + " or ".join(f"{f}=PluginName" for f in NOT_READY))
+        tried.setdefault(feature, [])
+        if plugin not in tried[feature]:
+            tried[feature].append(plugin)
+    return tried
+
+
+def convert(out, frameworks, bundle_id, name, tried=None):
     """Turn the unpacked original in `out` into the test app. Returns its folder."""
     # An IPA has no links. One could make the steps below write outside `out`.
     if any(path.is_symlink() for path in out.rglob("*")):
@@ -159,13 +174,18 @@ def convert(out, frameworks, bundle_id, name):
     binary.chmod(0o755)
     info.update(CFBundleIdentifier=bundle_id, CFBundleName=name, CFBundleDisplayName=name)
     info.pop("CFBundleURLTypes", None)  # discord:// links stay with the real app
+    info.pop("CinderTry", None)
+    if tried:
+        info["CinderTry"] = tried
+        print("TEST BUILD: tries " + ", ".join(f"{f} with {' and '.join(p)}" for f, p in tried.items())
+              + ". Don't give it to anybody else.", file=sys.stderr)
     (app / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
     for framework in FRAMEWORKS:
         shutil.copytree(frameworks / framework, app / "Frameworks" / framework, symlinks=True)
     return app.rename(app.with_name(name.replace(" ", "") + ".app"))
 
 
-def package(ipa, frameworks, out, bundle_id, name):
+def package(ipa, frameworks, out, bundle_id, name, tried=None):
     if not name.replace(" ", "").isalnum():
         raise PackageError("use letters, digits and spaces in the app name")
     if out.exists():
@@ -180,7 +200,7 @@ def package(ipa, frameworks, out, bundle_id, name):
     out.mkdir(parents=True)
     try:
         subprocess.run(["ditto", "-x", "-k", str(ipa), str(out)], check=True)
-        return convert(out, frameworks, bundle_id, name)
+        return convert(out, frameworks, bundle_id, name, tried)
     except BaseException:
         shutil.rmtree(out, ignore_errors=True)  # nothing half done to install by mistake
         raise
@@ -193,8 +213,10 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path, help="a new folder")
     parser.add_argument("--bundle-id", default="dev.inimi.DiscordTest")
     parser.add_argument("--name", default="Discord Test")
+    parser.add_argument("--try", dest="tried", action="append", metavar="FEATURE=PLUGIN",
+                        help="only for our own test builds: switch on a feature that isn't ready, for one plugin (docs/gateway-trial.md)")
     args = parser.parse_args()
     try:
-        print(package(args.ipa, args.frameworks, args.out, args.bundle_id, args.name))
+        print(package(args.ipa, args.frameworks, args.out, args.bundle_id, args.name, trials(args.tried)))
     except (PackageError, OSError, subprocess.CalledProcessError, plistlib.InvalidFileException) as exc:
         parser.error(str(exc))

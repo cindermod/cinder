@@ -26,8 +26,10 @@ export function start({ boot, plugins, choices = {} }) {
 
     // What a plugin can't have here: missing, what it doesn't work without; without, what it only loses.
     // A feature that is still being looked for counts as there.
+    // In a test build, a feature that is only tried is there for the plugins it is tried with.
+    const untried = (p, id) => !!link.trial?.[id] && !link.trial[id].includes(p.name);
     function status(p, states) {
-        const lacks = ids => ids.filter(id => states[id] !== "yes" && states[id] !== "starting");
+        const lacks = ids => ids.filter(id => states[id] !== "yes" && states[id] !== "starting" || untried(p, id));
         const missing = lacks(p.needs);
         return { state: p.verdict === "no" || p.verdict === "ask" ? "never" : missing.length ? "no" : "yes", missing, without: lacks(p.also) };
     }

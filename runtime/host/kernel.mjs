@@ -12,6 +12,7 @@
 //              Returns JSON text, or nothing. Only the system may answer with a value.
 //   log(level, text, who)   who: the plugin or the feature it is about. Only that may reach a system's log.
 //   report(word)
+//   trial      only in a test build: { "gateway.inject": ["PreviewMessage"] }, what is tried and with which plugins
 //
 // The native side calls the returned object (globalThis.__host):
 //   connect(client, ids, session)        a client of Discord's started ("react-native", "phoenix") that has
@@ -118,6 +119,8 @@ export function createHost(link, features, contract) {
             // A fixed word for diagnostics. Never anything from Discord.
             report: word => link.report?.(word),
             state: () => stateOf(id),
+            // In a test build that tries this feature: whether the plugin whose code runs is the one it is for.
+            mayUse: () => !link.trial?.[id] || link.trial[id].includes(globalThis.__cinder?.currentOwner?.()),
             log: (level, text) => link.log(level, `[host] ${id}: ${text}`, id),
         }));
     }
@@ -163,7 +166,8 @@ export function createHost(link, features, contract) {
     }
     // What a plugin's own native code offers it on desktop, for the ones that a feature does here: helpers in
     // features/, by plugin (speech.js).
-    const helpersOf = plugin => Object.assign({}, ...[...modules].filter(([id, m]) => m.helpers?.[plugin] && stateOf(id) === "yes").map(([, m]) => m.helpers[plugin]));
+    // Also while Discord hasn't loaded that part yet: a plugin asks for them once, when its file runs.
+    const helpersOf = plugin => Object.assign({}, ...[...modules].filter(([id, m]) => m.helpers?.[plugin] && ["yes", "starting"].includes(stateOf(id))).map(([, m]) => m.helpers[plugin]));
     native.nativeHelpers = plugin => JSON.stringify(Object.keys(helpersOf(plugin)));
     native.nativeCall = (plugin, name, args) => {
         const fns = helpersOf(plugin);
