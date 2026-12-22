@@ -943,6 +943,28 @@ def test_uninstall_hands_off_to_the_one_line_installer():
         assert os.path.isfile(conf) and os.path.isfile(one_line)   # install.sh removes them itself, after its last step
 
 
+def test_the_users_cinder_can_be_a_link_or_a_folder():
+    if os.name != "posix":
+        return
+    for kind in ("folder", "link to a folder", "dangling link"):
+        with temp_home() as h:
+            path, away = os.path.join(h.home, ".local", "bin", "cinder"), os.path.join(h.home, "render tool")
+            write(os.path.join(path if kind == "folder" else away, "notes.txt"), "mine")
+            if kind != "folder":
+                os.makedirs(os.path.dirname(path))
+                os.symlink(away if kind == "link to a folder" else away + "-gone", path)
+            before = os.readlink(path) if os.path.islink(path) else None
+            if kind == "folder":
+                assert "is a folder" in refused(fake_install, h, False) and os.listdir(h.root) == []
+                assert quiet_uninstall(h, purge=True)[0] is None and os.listdir(path) == ["notes.txt"]
+                continue
+            with contextlib.redirect_stderr(io.StringIO()):
+                fake_install(h, checkout=False)
+            assert linux.is_our_launcher(path) and os.listdir(away) == ["notes.txt"], kind
+            assert quiet_uninstall(h, purge=True)[0] is None
+            assert os.readlink(path) == before and os.listdir(away) == ["notes.txt"] and not os.path.exists(h.root), kind
+
+
 def test_update_starts_only_cinders_install_sh():
     from unittest import mock
 

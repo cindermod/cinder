@@ -1572,6 +1572,9 @@ def install(a, root):
         conf["desktop_id"] = a.desktop_id
     if a.bindir:
         conf["launcher"] = os.path.join(os.path.abspath(os.path.expanduser(a.bindir)), "cinder")
+    if os.path.isdir(launcher_path(conf)) and not os.path.islink(launcher_path(conf)):   # (before anything is replaced)
+        sys.exit(f"cinder: {launcher_path(conf)} is a folder, and Cinder's command needs that name. Nothing was installed. "
+                 "Move the folder, or choose another place for the command with --bindir.")
     if os.path.isfile(os.path.join(REPO, "install-linux.sh")):
         conf["source"] = REPO   # for `cinder --update`
         # A checkout install takes over from the one-line installer (install.sh): its saved copy

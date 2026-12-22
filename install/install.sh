@@ -2365,9 +2365,11 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 write_file() {
    if [ -n "$dry_run" ]; then vlog "would write $1 (mode $2)"; return 0; fi
    mkdir -p "$(dirname "$1")"
+   # (mv would put the new file into a folder of that name, also through a link)
+   if [ -d "$1" ] && [ ! -L "$1" ]; then return 1; fi
    # (beside it, under a name nobody has yet)
    wf=$(mktemp "$(dirname "$1")/.$(basename "$1").XXXXXX") || return 1
-   printf '%s\n' "$3" >"$wf" && chmod "$2" "$wf" && mv "$wf" "$1" && return 0
+   printf '%s\n' "$3" >"$wf" && chmod "$2" "$wf" && { [ ! -d "$1" ] || rm -f "$1"; } && mv "$wf" "$1" && return 0
    rm -f "$wf"
    return 1
 }
@@ -2707,7 +2709,7 @@ linux_uninstall() {
       fi
       [ -n "$dry_run" ] || there "$state_dir/.cinder-folder" || : >"$state_dir/.cinder-folder"   # (linux.json goes)
       act rm -f "$bindir/cinder" || { fail_step; return 1; }
-      if there "$state_dir/backup/bin/cinder"; then act mv "$state_dir/backup/bin/cinder" "$bindir/cinder" || { fail_step; return 1; }; fi
+      if there "$state_dir/backup/bin/cinder" && ! there "$bindir/cinder"; then act mv "$state_dir/backup/bin/cinder" "$bindir/cinder" || { fail_step; return 1; }; fi
       act rm -f "$state_dir/linux.json" || { fail_step; return 1; }
    elif [ -x "$bindir/cinder" ] && lu=$(launcher_value "$bindir/cinder" data) && [ -n "$lu" ] && same_folder "$lu" "$state_dir"; then
       # (one of the user's with that name is not started, nor one that is for another folder)

@@ -227,13 +227,36 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
 mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall finishes"
 
    case="a program of the user's called cinder, linux.py gone"; home_with own; rm -rf "$d/app"
-   printf '#!/bin/sh\necho "$@" >"%s"\n' "$h/ran" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; cp "$h/.local/bin/cinder" "$tmp/own"
-   uninstall "$script"; [ $? = 0 ] && [ ! -e "$h/ran" ] && cmp -s "$tmp/own" "$h/.local/bin/cinder" && [ ! -e "$d/install.sh" ]; ok $? "$case: it is not started, and the uninstall finishes"
+   printf '#!/bin/sh\necho "$@" >"%s"\n' "$h/ran" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; cp "$h/.local/bin/cinder" "$tmp/a-program"
+   uninstall "$script"; [ $? = 0 ] && [ ! -e "$h/ran" ] && cmp -s "$tmp/a-program" "$h/.local/bin/cinder" && [ ! -e "$d/install.sh" ]; ok $? "$case: it is not started, and the uninstall finishes"
 
    launcher() { printf "#!/bin/sh\n# Written by \`linux.py --install\`\ncli=%s\nexit 3\n" "$d/app/patcher/linux.py" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; }
    case="stopped just before its end"; home_with end; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"; echo '{}' >"$d/settings.json"
-   mv "$tmp/own" "$d/backup/bin/cinder"
+   mv "$tmp/a-program" "$d/backup/bin/cinder"
    uninstall "$script"; [ $? = 0 ] && grep -q ran "$h/.local/bin/cinder" && [ ! -e "$d/linux.json" ] && [ -f "$d/settings.json" ] && [ -f "$d/.cinder-folder" ]; ok $? "$case: finished, the user's own cinder is back"
+   # the user's own command is a folder, a link to one, or a link to nothing: mv would go into the folder
+   odd() {   # KIND PATH: makes it. odd_is KIND PATH: it is still that, and nothing was put into the folder
+      mkdir -p "$h/target" "$(dirname "$2")"; echo mine >"$h/target/notes"
+      case $1 in folder) mkdir "$2"; echo mine >"$2/notes" ;; link) ln -s "$h/target" "$2" ;; dangling) ln -s "$h/nowhere" "$2" ;; esac
+   }
+   odd_is() {
+      [ "$(ls -A "$h/target")" = notes ] || return 1
+      case $1 in folder) [ ! -L "$2" ] && [ "$(ls -A "$2")" = notes ] ;; link) [ "$(readlink "$2")" = "$h/target" ] ;; dangling) [ "$(readlink "$2")" = "$h/nowhere" ] ;; esac
+   }
+   for kind in folder link dangling; do
+      case="the user's cinder is a $kind, linux.py gone"; home_with "odd-$kind"; rm -rf "$d/app"; odd "$kind" "$h/.local/bin/cinder"
+      uninstall "$script"; [ $? = 0 ] && odd_is "$kind" "$h/.local/bin/cinder" && [ ! -e "$d/install.sh" ]; ok $? "$case: it stays, and the uninstall finishes"
+      case="stopped just before its end, the user's cinder was a $kind"; home_with "odd-end-$kind"; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"
+      odd "$kind" "$d/backup/bin/cinder"
+      uninstall "$script"; [ $? = 0 ] && odd_is "$kind" "$h/.local/bin/cinder" && [ ! -e "$d/linux.json" ]; ok $? "$case: it is back"
+      case="the user's discord is a $kind"; home_with "odd-cmd-$kind"; rm "$bak" "$cmd" "$d/installer-undo"; odd "$kind" "$cmd"
+      repair; rc=$?
+      if [ "$kind" = folder ]; then [ "$rc" != 0 ] && odd_is folder "$cmd"; ok $? "$case: Replace stops, and it stays"
+      else
+         [ "$rc" = 0 ] && [ ! -L "$cmd" ] && grep -q cinder-install "$cmd" && [ "$(ls -A "$h/target")" = notes ]; ok $? "$case: Cinder's takes its place, not a place in the folder"
+         uninstall "$script"; [ $? = 0 ] && odd_is "$kind" "$cmd"; ok $? "$case: it is back afterwards"
+      fi
+   done
    case="the app deleted by hand"; home_with hand; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"
    mkdir -p "$h/.local/share/applications"; echo 'X-Cinder=true' >"$h/.local/share/applications/com.discord.libdiscord.desktop"
    uninstall "$script"; [ $? != 0 ] && [ -f "$h/.local/bin/cinder" ] && [ -f "$d/linux.json" ] && [ -f "$d/install.sh" ]; ok $? "$case: it says what to do, and nothing goes"
