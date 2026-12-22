@@ -21,7 +21,8 @@ export async function copyWithToast(text, toastMessage = "Copied to clipboard!")
     Clipboard.copy(text);
     showToast({ text: toastMessage, variant: "success" });
 }
-// Links open in the browser (Cinder only opens http(s) links).
+// A profile opens in the client where the host can open one there, else in the browser (js/cinder.js
+// openUrl). Invites open in the browser.
 export const openPrivateChannel = userId => open(`https://discord.com/users/${userId}`);
 export const openUserProfile = async id => open(`https://discord.com/users/${id}`);
 export const openInviteModal = async code => open(`https://discord.gg/${code}`);
