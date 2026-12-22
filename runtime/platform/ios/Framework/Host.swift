@@ -136,6 +136,18 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         return plugin.required || store.isOn(name, byDefault: plugin.enabledByDefault)
     }
 
+    /// Whether a crash has switched this plugin off, although the user has it on (isOn). While that is so,
+    /// what it protects isn't sent (docs/host-contract.md).
+    @objc(isOff:) public func isOff(_ name: String) -> Bool { crashes.isOff(plugin: name) }
+
+    /// What the user says to that: run the plugin again, or switch it off.
+    @objc(decide:again:) public func decide(_ name: String, again: Bool) {
+        guard isOff(name), Bundled.info.plugins.contains(where: { $0.name == name }) else { return }
+        crashes.switched(name, on: again)
+        store.set(name, "enabled", again)
+        changed(name, "enabled")
+    }
+
     /// Starts the runtime, so the first message doesn't wait for it.
     @objc public func prepare() {
         thread.async { [weak self] in _ = self?.start() }

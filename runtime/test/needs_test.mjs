@@ -73,6 +73,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     const cpp = { "native.cpp": "" };
     check("nothing but C++: not here", (await needs(plugin(""), cpp))[0], ["cpp"]);
     check("a choice takes its place, and its start() is for the C++", (await needs(plugin(`start() { VencordNative.pluginHelpers.X.go(); }, flux: { MESSAGE_CREATE() { } }, choices: { "gifs.tap": "insert" }`), cpp))[0], ["hook.gifPicker"]);
+    check("its start() is for the C++, so it isn't what starts it here", (await needs(plugin(`start() { VencordNative.pluginHelpers.X.go(); }, flux: { MESSAGE_CREATE() { } }`), cpp))[0], ["gateway.events"]);
     const own = call => plugin(`contextMenus: { message() { ${call} } }`, `const Native = VencordNative.pluginHelpers.X as any;`);
     check("it calls its C++", (await needs(own("Native.go();"), cpp))[0], ["cpp", "menu.message"]);
     check("it asks first whether that is there", [(await needs(own("Native?.go();"), cpp))[0], (await needs(own("Native.go?.();"), cpp))[0]], [["menu.message"], ["menu.message"]]);
@@ -81,7 +82,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
 }
 {   // ---- one that protects something ----
     const guard = await describe(plugin(`protects: "names", httpRequest: { "POST /channels/:id/messages"() { }, "POST /channels/:id/attachments"() { } }, chatBarButton: { icon: () => null, render: () => null }`, "", "Guard"));
-    check("needs everything it does that with", [guard.needs, guard.protects], [["message.send", "http.request"], { "message.send": ["POST /channels/:id/messages"], "http.request": ["POST /channels/:id/attachments"] }]);
+    check("needs everything it does that with", [guard.needs, guard.protects], [["message.send", "http.request"], { what: "names", "message.send": ["POST /channels/:id/messages"], "http.request": ["POST /channels/:id/attachments"] }]);
     const script = await reactNative([guard, { name: "Other", needs: [] }]);
     ok("Discord's side is told, before any plugin runs", script.includes('"Guard"') && script.includes("/attachments") && !script.includes('"Other"'));
 }
@@ -101,6 +102,8 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     const need = Object.fromEntries(info.plugins.map(p => [p.folder, p.needs]));
     check("some of them", ["quickMention", "gifPaste", "betterSessions", "customRPC", "silentTyping", "noTrack", "noMaskedUrlPaste"].map(f => need[f]),
         [["menu.message"], ["hook.gifPicker"], ["signin"], ["gateway.send"], ["http.block"], ["http.request", "http.block"], ["cpp"]]);
+    const phone = await startPhone({ plugins: ["fakeNitro", "alwaysTrust"], client: [] });
+    check("one that is left out can't be on, whatever is saved", [phone.status("FakeNitro").state, phone.status("FakeNitro").started], ["never", false]);
     // Paid features, Discord's rollout and other people's DRM.
     for (const f of ["fakeNitro", "fakeProfileThemes", "clientTheme", "experiments", "spotifyCrack"]) ok(`${f} isn't on phones`, decided.offLimits[f] && !modules[`plugin:${f}`]);
     ok("each reason is a sentence", Object.values(decided).every(list => Object.values(list).every(t => /^[A-Z].{10,}\.$/.test(t))));

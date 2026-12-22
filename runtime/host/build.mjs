@@ -43,20 +43,21 @@ async function bundleFolder(folder, first, last, options) {
 }
 
 // What plugins protect (definePlugin({ protects })), for a client that has to know it before any plugin runs, or when
-// none can: { "message.send": [routes], "http.request": [...], "http.block": [...] }.
+// none can: { what, "message.send": [routes], "http.request": [...], "http.block": [...] }.
 function protects(p) {
     if (typeof p.protects !== "string" || !p.protects) return undefined;
     const routes = Object.keys(p.httpRequest ?? {}), found = {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
         "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
     };
-    return Object.fromEntries(Object.entries(found).filter(([, list]) => list.length));
+    return { what: p.protects, ...Object.fromEntries(Object.entries(found).filter(([, list]) => list.length)) };
 }
 
 // plugins: runtime()'s info.plugins
+const guards = plugins => plugins.filter(p => p.protects).map(({ name, needs, protects }) => ({ name, needs: needs.filter(n => !Array.isArray(n)), ...protects }));
 export const reactNative = plugins => bundleFolder("react-native", `import { start } from "./react-native/kernel.js";`,
     `const bridge = globalThis.__cinderHost; delete globalThis.__cinderHost;
-     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(plugins.filter(p => p.protects).map(({ name, needs, protects }) => ({ name, needs, ...protects })))});`,
+     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guards(plugins))});`,
     { target: "es2017", supported: { "async-await": false } });
 
 const SELECT = 4;   // OptionType in js/cinder.js

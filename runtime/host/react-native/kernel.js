@@ -24,6 +24,8 @@
 //   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
 //   isOn(name)                       whether the user has this plugin on, in the saved settings. "Cinder": whether
 //                                    plugins may change messages at all. Must not need the runtime
+//   isOff(name)                      whether it is off all the same, because of a crash (docs/crash-notes.md)
+//   decide(name, again)              what the user says to that: run it again, or switch it off
 // guards: what protecting plugins protect, and what each needs (build.mjs)
 export function start(bridge, features, guards = []) {
     const TIMEOUT = 5000;
@@ -150,8 +152,15 @@ export function start(bridge, features, guards = []) {
             // The routes of this feature on which a plugin protects something that the user has on. It reads the
             // saved settings each time, so it is right before the runtime has started, when the runtime fails, and
             // as soon as the user switches that plugin off.
-            guarded: () => [].concat(...guards.filter(g => g[id] && g.needs.every(n => [].concat(n).some(there)) && tell("isOn", g.name) === true).map(g => g[id])),
+            guarded: () => [].concat(...guards.filter(g => g[id] && g.needs.every(there) && tell("isOn", g.name) === true).map(g => g[id])),
             isOn: name => tell("isOn", name) === true,
+            // The plugin that protects something on this route of the feature, and that the user has on, but that
+            // is off after a crash: { name, what }. The user never switched it off, so nothing goes out without it.
+            crashed(route) {
+                const g = guards.find(g => g[id] && g[id].includes(route) && g.needs.every(there) && tell("isOn", g.name) === true && tell("isOff", g.name) === true);
+                return g && { name: g.name, what: g.what };
+            },
+            decide: (name, again) => { tell("decide", name, again); },
         };
         try {
             running.set(id, { feature: features[id](cinder), state: "starting", errors: 0 });
