@@ -66,7 +66,8 @@ for (const [platform, want] of [["linux", [false, false, true]], ["macos", [fals
 
 // ---- a phone host: what it lists -------------------------------------------------------------
 logs.length = 0;
-let features = { "core": "yes", "toast": "yes", "menu.message": "starting", "keys": "no", "text.typing": "missing", "gateway.events": "yes", "settings.pages": "yes" };
+let features = { "core": "yes", "toast": "yes", "menu.message": "starting", "keys": "no", "text.typing": "missing", "gateway.events": "yes", "settings.pages": "yes",
+    "composer.stickerToDraft": "no", "message.authorColor": "yes" };
 const stored = new Map();
 const C = bootCinder({
     ...base, hostInfo: () => JSON.stringify({ contract: 1, platform: "ios", client: "react-native", arch: "arm64", features }),
@@ -104,6 +105,34 @@ check("phone: ... and its settings page says so", describe(C).Windowed.notes, ["
 check("phone: requires a feature that isn't there: can't be used", [h4.started, describe(C).Speaks.unusable, describe(C).Speaks.notes],
     [false, true, ["Not available on this platform: speak a text aloud"]]);
 check("phone: everything there: no lines", [h5.started, "notes" in d.Toasts, "unusable" in d.Toasts], [true, false, false]);
+
+// Hooks only some hosts have (#279 StickerPaste, #284 onChannelClick, #287 the author's colour): a
+// plugin whose only way in is one the host says no to (or doesn't list) doesn't start, says so, and
+// keeps its saved setting.
+{
+    const { s1, s2, s3, s4 } = await bundle({ ts: `
+        import definePlugin from "@utils/types";
+        export const s1 = definePlugin({ name: "Sticky", description: "d", authors: [], stickerToDraft: () => true });
+        export const s2 = definePlugin({ name: "ChanClick", description: "d", authors: [], onChannelClick() { } });
+        export const s3 = definePlugin({ name: "Colors", description: "d", authors: [], userColor: () => "#fff" });
+        export const s4 = definePlugin({ name: "Both", description: "d", authors: [], stickerToDraft: () => true, onChannelClick() { } });
+    ` });
+    stored.set("Sticky.enabled", true);
+    C.sync();
+    const e = describe(C);
+    check("phone: stickerToDraft where the host says no: off, can't be used, its line", [s1.started, e.Sticky.unusable, e.Sticky.notes],
+        [false, true, ["Not available on this platform: put a sticker picked in the sticker picker into the message box instead of sending it"]]);
+    check("phone: ... its saved setting stays", stored.get("Sticky.enabled"), true);
+    check("phone: onChannelClick where the host doesn't list channel.click: off, can't be used", [s2.started, e.ChanClick.unusable, e.ChanClick.notes],
+        [false, true, ["Not available on this platform: a click on a channel in a server’s channel list, which a plugin can take over"]]);
+    check("phone: userColor with message.authorColor but no color.user: runs, says what is missing", [s3.started, e.Colors.unusable, e.Colors.notes],
+        [true, undefined, ["Not available on this platform: the colour of a name where Discord doesn’t use the role colour"]]);
+    check("phone: neither hook there: can't be used", [s4.started, e.Both.unusable], [false, true]);
+    const keep = globalThis.__native;
+    const D = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix" }) });
+    check("desktop: the three hooks are there", ["composer.stickerToDraft", "channel.click", "message.authorColor"].map(D.host.state), ["yes", "yes", "yes"]);
+    globalThis.__cinder = C; globalThis.__native = keep;   // back to the phone
+}
 
 // The host's answer changes: keyboard shortcuts come (a phone with a keyboard), speech too.
 features = { ...features, keys: "yes", speech: "yes" };
