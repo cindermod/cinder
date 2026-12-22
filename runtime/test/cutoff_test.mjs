@@ -205,7 +205,7 @@ co.stopFails = 1; logCut = 1;
 run();   // (its stop fails; the cut: the log line of that failure throws, out of the clean-up)
 C.afterInterrupt(); run();
 check("... a cut in the clean-up is noticed: not left starting for good, but off as failed, with the notice",
-    [!!T.Starter.started, co.starts, T.Starter.cinderStarting, T.Starter.cinderFailed, notices.has("cinder-down-Starter")], [false, 1, false, true, true]);
+    [!!T.Starter.started, co.starts, T.Starter.cinderStarting, T.Starter.cinderFailed, [...notices.values()].some(t => t.startsWith("Starter "))], [false, 1, false, true, true]);
 off.add("Starter"); C.syncOne("Starter");
 reset(); co.starts = 0; co.ticks = {};
 off.delete("Starter"); armed = 1; try { C.syncOne("Starter"); } catch { }
