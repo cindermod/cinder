@@ -363,7 +363,7 @@ def test_unreadable_version_never_uses_stale_registry(monkeypatch):
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(updater, "open", locked, raising=False)
-    monkeypatch.setattr(updater, "display_version", lambda: "0.14.0+abc")
+    monkeypatch.setattr(updater, "display_version", lambda paths: "0.14.0+abc")
     assert h.tick(w) is None and not h.started and h.state()["state"] == "idle"
 
 

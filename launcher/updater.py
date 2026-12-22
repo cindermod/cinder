@@ -206,17 +206,27 @@ def installed_build(paths):
     except (OSError, UnicodeError):
         return None
     if os.path.isfile(os.path.join(paths.app, "Cinder.exe")):
-        v = display_version()
+        v = display_version(paths)
         return v if parse_version(v) else None
     return None
 
 
-def display_version():
-    """HKCU Uninstall\\Cinder DisplayVersion, or None."""
+def channel_suffix(paths):
+    """"", "-ptb" or "-canary": each channel's Cinder has registry entries of its own, named as both
+    installers name them (install.ps1, installer.cpp)."""
+    leaf = os.path.basename(os.path.normpath(paths.home)).lower()
+    return f"-{leaf}" if leaf in ("ptb", "canary") else ""
+
+
+def uninstall_key(paths):
+    return r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder" + channel_suffix(paths)
+
+
+def display_version(paths):
+    """This Cinder's Apps & Features DisplayVersion (HKCU), or None."""
     with contextlib.suppress(OSError, ImportError):
         import winreg
-        key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, uninstall_key(paths)) as k:
             v = winreg.QueryValueEx(k, "DisplayVersion")[0]
             return v if isinstance(v, str) else None
     return None
@@ -1034,8 +1044,7 @@ RUN_ONCE_MAX = 260   # characters; Windows ignores a longer command
 def run_once_name(paths):
     """CinderUpdate, CinderUpdate-ptb, CinderUpdate-canary: one per Cinder, as the uninstallers
     (install.ps1 Remove-Cinder, installer.cpp do_uninstall) know it."""
-    leaf = os.path.basename(os.path.normpath(paths.home)).lower()
-    return "CinderUpdate" + (f"-{leaf}" if leaf in ("ptb", "canary") else "")
+    return "CinderUpdate" + channel_suffix(paths)
 
 
 def set_run_once(name, command):
@@ -1251,7 +1260,7 @@ def set_installed(paths, build):
             write_json(paths.record, rec)
     except OSError as e:
         _warn("could not record version %s in install.json: %s", build, e)
-    set_display_version(build)
+    set_display_version(paths, build)
 
 
 def unpause(paths, s):
@@ -1282,12 +1291,11 @@ def repause(paths, raw):
     except OSError as e:
         _warn("could not update launcher.json: %s", e)
 
-def set_display_version(build):
+def set_display_version(paths, build):
     """Apps & Features shows the installed version (install.ps1 Register-Cinder wrote the key)."""
     with contextlib.suppress(OSError, ImportError):
         import winreg
-        key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, uninstall_key(paths), 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, build)
 
 

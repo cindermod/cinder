@@ -10,8 +10,9 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import updater  # noqa: E402
 
-updater.set_display_version = lambda build: None   # never the real Apps & Features entry
-updater.display_version = lambda: None
+DISPLAY_VERSION = updater.display_version, updater.set_display_version
+updater.set_display_version = lambda paths, build: None   # never the real Apps & Features entry
+updater.display_version = lambda paths: None
 updater.set_run_once = lambda name, command: None   # never the real RunOnce key
 
 BASE = "https://example.test/releases/latest/download"
@@ -143,6 +144,27 @@ def test_request_is_taken_once():
     assert updater.take_request(h.paths) is None and not os.path.exists(h.paths.request)
 
 
+def test_each_channel_has_its_own_apps_and_features_entry():
+    """A stand-in for winreg: {key: DisplayVersion}."""
+    base = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
+    reg = {base: "0.14.0+s", base + "-ptb": "0.13.0+p", base + "-canary": "0.12.0+c"}
+
+    class winreg:
+        HKEY_CURRENT_USER = KEY_SET_VALUE = REG_SZ = 0
+        OpenKey = staticmethod(lambda root, key, *a: contextlib.nullcontext(key) if key in reg else (_ for _ in ()).throw(FileNotFoundError(key)))
+        QueryValueEx = staticmethod(lambda key, name: (reg[key], 1))
+        SetValueEx = staticmethod(lambda key, name, z, kind, v: reg.__setitem__(key, v))
+    read, write = DISPLAY_VERSION
+    stable, ptb, canary = (updater.Paths(os.path.join("x", "Cinder", *c)) for c in ((), ("ptb",), ("canary",)))
+    with mock.patch.dict(sys.modules, winreg=winreg):
+        assert [read(p) for p in (stable, ptb, canary)] == ["0.14.0+s", "0.13.0+p", "0.12.0+c"]
+        write(ptb, "0.15.0+p")
+        assert reg == {base: "0.14.0+s", base + "-ptb": "0.15.0+p", base + "-canary": "0.12.0+c"}
+        del reg[base + "-canary"]
+        write(canary, "0.15.0+c")                  # not registered: nothing is made up, nobody else's changes
+        assert read(canary) is None and len(reg) == 2
+
+
 # ---------------------------------------------------------------- check
 
 def test_no_configured_base_is_never_asked():
@@ -204,11 +226,11 @@ def test_an_install_by_cinder_installer_updates_too():
     os.remove(os.path.join(h.paths.app, "version.txt"))
     with open(os.path.join(h.paths.app, "CinderInstaller.exe"), "wb") as f:
         f.write(b"MZ installer")
-    with mock.patch.object(updater, "display_version", lambda: "0.14.0+abc"):
+    with mock.patch.object(updater, "display_version", lambda paths: "0.14.0+abc"):
         assert h.tick(Web()) == "exit"
         assert updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}) == 0
     assert h.read("app", "Cinder.exe") == b"MZ Cinder new" and h.read("app", "CinderInstaller.exe") == b"MZ installer"
-    with mock.patch.object(updater, "display_version", lambda: "not a version"):
+    with mock.patch.object(updater, "display_version", lambda paths: "not a version"):
         os.remove(os.path.join(h.paths.app, "version.txt"))
         assert updater.installed_build(h.paths) is None
 

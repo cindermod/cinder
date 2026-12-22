@@ -124,8 +124,8 @@ KILLED = """
 import os, sys, json
 sys.path[:0] = json.loads(sys.argv[1])
 import updater
-updater.set_display_version = lambda b: None
-updater.display_version = lambda: None
+updater.set_display_version = lambda p, b: None
+updater.display_version = lambda p: None
 paths, entry = updater.Paths(sys.argv[2]), os.path.join(sys.argv[2], "runonce")
 updater.set_run_once = lambda n, c: os.path.exists(entry) and os.remove(entry) if c is None else open(entry, "w").write(c)
 real = updater._rename
