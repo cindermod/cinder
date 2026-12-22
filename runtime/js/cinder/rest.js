@@ -10,6 +10,8 @@
 const N = globalThis.__native;
 const pending = new Map();
 let seq = 0;
+// The address in an error's message, which often ends in the log: people share that, so without ids and the query.
+const routeOf = url => url.split("?")[0].replace(/\d{15,}/g, ":id").replace(/^(\/invites\/)[^/]+/, "$1:code");
 
 globalThis.__cinderRestDone = (id, status, body, error) => {
     const p = pending.get(id);
@@ -19,7 +21,7 @@ globalThis.__cinderRestDone = (id, status, body, error) => {
     let parsed = body;
     try { parsed = body ? JSON.parse(body) : undefined; } catch { }
     if (error || !st)
-        return p.reject(Object.assign(new Error(`${p.method} ${p.url}: ${error || "failed"}`), { ok: false, status: st, body: parsed, text: body }));
+        return p.reject(Object.assign(new Error(`${p.method} ${routeOf(p.url)}: ${error || "failed"}`), { ok: false, status: st, body: parsed, text: body }));
     p.resolve({ ok: true, status: st, body: parsed, text: body, headers: {} });
 };
 
@@ -59,7 +61,7 @@ function send(method, opts) {
         pending.set(id, { resolve, reject, method, url });
         if (!N.rest(id, method, url, body, contentType)) {
             pending.delete(id);
-            reject(new Error(`${method} ${url}: not supported`));
+            reject(new Error(`${method} ${routeOf(url)}: not supported`));
         }
     });
 }

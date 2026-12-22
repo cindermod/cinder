@@ -109,7 +109,7 @@ async function openShortLink(url: string) {
         if (app) showToast("Opened link in native app");
         target = app ?? resolved;
     } catch (e: any) {
-        logger.warn(`could not resolve ${url}: ${e?.message ?? e}`);
+        logger.warn(`could not resolve a short link: ${e?.message ?? e}`);
     }
     open(target);
 }

@@ -178,7 +178,7 @@ async function fetchStickerBlob(sticker: any) {
     for (let size = 4096; size >= 16; size /= 2) {
         const url = formatStickerURL(sticker, size);
         const res = await fetch(url);
-        if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
+        if (!res.ok) throw new Error(`Failed to fetch the sticker: ${res.status}`);
         if (Number(res.headers.get("Content-Length")) > MAX_STICKER_BYTES) continue;
         const blob = await res.blob();
         if (blob.size <= MAX_STICKER_BYTES) return blob;
@@ -200,7 +200,7 @@ export async function doClone(guildId: string, sticker: any) {
         try {
             message = JSON.parse(e.text).message;
         } catch { }
-        logger.error(`Failed to clone ${sticker.name} to guild ${guildId}`, e?.status ?? "", e?.message ?? e);
+        logger.error("Failed to clone a sticker", e?.status ?? "", e?.message ?? e);
         showToast(`Failed to clone: ${message}`, Toasts.Type.FAILURE);
     }
 }
