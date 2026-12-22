@@ -86,7 +86,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ExpressionManager | ⚠️ | ⭐ | Clone Emotes & Stickers. Adds context menu options to quickly clone, edit, or delete them. Also adds Copy & Save options for stickers | Was ExpressionCloner. Clone emoji and stickers through Vencord's dialog (#48, checked live); no sticker items in the picker, Remove From Recents or Edit |
 | F8Break | 🚫 |  | Pause the client when you press F8 with DevTools (+ breakpoints) open. | JS devtools only |
 | FakeNitro | ✅ | ⭐ | Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality | Ported |
-| FakeProfileThemes | ⚠️ |  | Allows profile theming by hiding the colors in your bio thanks to invisible 3y3 encoding | 3y3 themes shown on profiles; no editor section; not checked live |
+| FakeProfileThemes | ⚠️ |  | Allows profile theming by hiding the colors in your bio thanks to invisible 3y3 encoding | 3y3 themes shown on profiles; "Copy 3y3" with colour swatches and a small preview in the settings; no section in the profile editor; not checked live |
 | FavoriteEmojiFirst | ✅ | ⭐ | Puts your favorite emoji first in the emoji autocomplete. | Favourites first in the `:` autocomplete |
 | FixCodeblockGap | 🏠 | ⭐ | Removes the gap between codeblocks and text below it | Phoenix leaves no gap under code blocks |
 | FixDiscordCss | 🚫 | ⭐ | Fixes Discord's css lag | CSS only |
