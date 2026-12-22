@@ -108,6 +108,15 @@ def load_conf(root):
         return {}
 
 
+def folder_advice(root, owned):
+    """Explain how to repair a dedicated folder without changing a shared directory."""
+    if not owned:
+        return "Choose a private folder you own for CINDER_DATA_DIR and reinstall Cinder."
+    return ("Cinder needs a private data folder. If only Cinder uses this folder, run\n"
+            f"chmod 700 -- {shlex.quote(root)}\nthen restart Discord. If it is shared, choose a new "
+            "folder for CINDER_DATA_DIR and reinstall Cinder.")
+
+
 def private_root(root):
     os.makedirs(root, mode=0o700, exist_ok=True)
     if os.name != "posix":  # portable installer tests
@@ -116,7 +125,7 @@ def private_root(root):
     try:
         st = os.fstat(fd)
         if st.st_uid != os.geteuid() or (st.st_mode & 0o077 and root != default_data_dir()):
-            raise PermissionError(f"Use a dedicated directory owned by you with mode 0700 for CINDER_DATA_DIR ({root})")
+            raise PermissionError(folder_advice(root, st.st_uid == os.geteuid() and not os.path.islink(root)))
         if st.st_mode & 0o077:
             os.fchmod(fd, 0o700)
     finally:
@@ -797,6 +806,24 @@ cli={cli}
 bin={phoenix}
 so={runtime}
 rt="$data/runtime"
+# Give help before using any files under a custom root, even on a cache hit.
+if [ "{custom}" = yes ] && [ -d "$data" ]; then
+   advice={new_folder}
+   if [ ! -L "$data" ]; then
+      case "$(stat -c '%u:%a' -- "$data" 2>/dev/null)" in
+         "$(id -u)":*00) advice='' ;;
+         "$(id -u)":*) advice={repair} ;;
+      esac
+   fi
+   if [ -n "$advice" ]; then
+      printf '%s\\n' "$advice" >&2
+      case "${{1:-}}" in
+         --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) exit 1 ;;
+      esac
+      notify-send -a Cinder "Starting Discord without Cinder" "Run cinder --status for help with your private data folder." 2>/dev/null
+      exec "$bin" "$@"
+   fi
+fi
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
 esac
@@ -928,6 +955,8 @@ def write_launcher(conf, root):
     # be cut or run).
     q = shlex.quote
     body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
+                           custom="yes" if root != default_data_dir() else "no",
+                           new_folder=q(folder_advice(root, False)), repair=q(folder_advice(root, True)),
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
                            runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)))
     with open(launcher + ".new", "w") as f:
@@ -1238,6 +1267,11 @@ def update(root):
 # ------------------------------------------------------------------ status and doctor
 
 def status(root):
+    if os.name == "posix" and root != default_data_dir() and os.path.lexists(root):
+        st = os.lstat(root)
+        if os.path.islink(root) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            print(folder_advice(root, st.st_uid == os.geteuid() and not os.path.islink(root)))
+            return 1
     conf = load_conf(root)
     if not conf:
         print("Cinder is not installed (run install-linux.sh from a checkout).")

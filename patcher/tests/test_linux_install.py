@@ -471,6 +471,60 @@ def test_shared_override_rejected_before_installer_handoff():
         assert not os.listdir(custom)
 
 
+def test_status_explains_custom_folder_permissions_without_changing_them():
+    if os.name != "posix":
+        return
+    import shlex
+    with temp_home() as h:
+        root = os.path.join(h.home, "Cinder's data $HOME")
+        os.mkdir(root)
+        os.chmod(root, 0o755)
+        os.environ["CINDER_DATA_DIR"] = root
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert run_main("--status") == 1
+        assert "chmod 700 -- " + shlex.quote(root) in out.getvalue()
+        assert "shared" in out.getvalue() and "CINDER_DATA_DIR" in out.getvalue()
+        assert os.stat(root).st_mode & 0o777 == 0o755 and not os.listdir(root)
+
+
+def test_launcher_explains_why_discord_opens_without_cinder():
+    if os.name != "posix":
+        return
+    import shlex
+    with temp_home() as h:
+        root = os.path.join(h.home, "Cinder's data $HOME")
+        os.mkdir(root)
+        os.chmod(root, 0o755)
+        # Stand-ins for Linux stat, the notification service and both commands.
+        write(os.path.join(h.home, "stat"), '#!/bin/sh\necho "$(id -u):755"\n', 0o755)
+        write(os.path.join(h.home, "notify-send"), '#!/bin/sh\necho "$*"\n', 0o755)
+        bin = write(os.path.join(h.home, "discord"), '#!/bin/sh\necho "Discord $*"\n', 0o755)
+        cli = write(os.path.join(h.home, "cli"), '#!/bin/sh\necho "cli $*"\n', 0o755)
+        conf = {"python": "/bin/sh", "cli": cli, "phoenix": bin, "runtime": "/missing",
+                "launcher": os.path.join(h.home, "bin", "cinder")}
+        script = linux.write_launcher(conf, root)
+        env = dict(os.environ, PATH=h.home + os.pathsep + os.environ["PATH"])
+        out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
+        assert out.returncode == 0 and "Discord link" in out.stdout
+        assert "private" in out.stdout and "cinder --status" in out.stdout and "chmod 700 -- " in out.stderr
+        status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert status.returncode == 1 and not status.stdout and status.stderr == out.stderr
+        assert shlex.split(status.stderr.splitlines()[1]) == ["chmod", "700", "--", root]
+        # A link must never get a chmod suggestion, even if the target is ours.
+        moved = root + ".real"
+        os.rename(root, moved)
+        os.symlink(moved, root)
+        status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert status.returncode == 1 and "chmod" not in status.stderr and "reinstall" in status.stderr
+        os.unlink(root)
+        os.rename(moved, root)
+        write(os.path.join(h.home, "stat"), '#!/bin/sh\necho "$(id -u):700"\n', 0o755)
+        ok = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert ok.returncode == 0 and ok.stdout.strip() == "cli --status" and not ok.stderr
+        assert os.stat(root).st_mode & 0o777 == 0o755 and not os.listdir(root)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

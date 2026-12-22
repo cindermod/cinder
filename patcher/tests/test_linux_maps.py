@@ -88,6 +88,9 @@ def source(root):
 
 
 def status(root, phoenix):
+    # This fixture creates the maps directory before install would make its root private.
+    if os.name == "posix":
+        os.chmod(root, 0o700)
     linux.save_conf(root, {"phoenix": phoenix, "version": "test", "runtime": os.path.join(root, "runtime", "libcinder.so")})
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

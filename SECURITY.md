@@ -98,7 +98,10 @@ If anything below is not true, that is a vulnerability: please report it.
   but may lack symbols, which turns those features off, and a mistake a later map fixed is back.
   Cinder's log names the symbols a map was never searched for.
 - **Linux data privacy** uses an owner-only data directory. Existing custom directories must
-  be owned by the current user with mode 0700. New runtime settings, runtime logs and
+  be owned by the current user with mode 0700. For an existing custom folder, run
+  `cinder --status` for the exact command. Only change permissions on a directory dedicated
+  to Cinder. If the directory is shared, set `CINDER_DATA_DIR` to a new private folder and
+  reinstall. New runtime settings, runtime logs and
   `linux.json` use mode 0600.
 - **On Linux** the Discord binary is never patched, so a map only supplies symbols. When Discord
   changes, `patcher/linux.py` reuses the symbols it cached for that binary (from a map or a scan)
