@@ -1342,7 +1342,10 @@ def watch(a):
                 updates.end()
                 return 0
             updates.round(a, cfg)
+            skipped = cfg.get("pin")
             cfg = end_of_skip(a, cfg)
+            if skipped and not cfg.get("pin"):
+                asked.clear()       # the question comes again
             name = pick_build(a.source, cfg)
             # (in place, Discord's updates are asked about before they are there: DiscordUpdates)
             if name and name not in asked and cfg.get("check_update") and not in_place_on(a.source, cfg) and \

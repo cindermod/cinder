@@ -1772,9 +1772,10 @@ function Do-CheckUpdate {
             $script:Record['skipped'] = $target; Save-Json $script:RecordPath $script:Record
             if (-not $script:PhxOwned) {
                 $built = Phoenix-Builds $script:BuildsDir | Where-Object { Test-Path -LiteralPath (Join-Path $script:BuildsDir "$($_.Name)\build.json") } | Select-Object -Last 1
-                if ($built -and (Test-Path -LiteralPath (Join-Path $script:Phx $built.Name))) {
+                if ($built) {
+                    # Cinder's own copy is enough: the launcher keeps it after Discord removed its folder
                     $cfg['pin'] = $built.Name; Save-Json $script:LauncherCfg $cfg
-                    Say "Skipped: Cinder keeps starting Discord $($built.Version) while Discord keeps that folder."
+                    Say "Skipped: Cinder keeps starting Discord $($built.Version) until it supports $target. You're asked again in two weeks."
                 } else { Say 'Skipped, but the older Discord build is gone: Cinder tries the new one and falls back to stock Discord.' }
             } else { Say "Skipped: Discord's new app stays at $current, with Cinder." }
         }

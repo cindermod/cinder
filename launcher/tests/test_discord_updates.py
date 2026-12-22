@@ -428,6 +428,31 @@ def test_a_skip_with_the_copy_ends_when_cinder_supports_the_new_build(copy, monk
     assert "pin" not in cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + 9000)
 
 
+def test_the_question_comes_again_after_a_skip(copy, monkeypatch):
+    class Stop(Exception):
+        pass
+    w, asked, rounds = copy, [], []
+    script = w.path("install.ps1")
+    T.write(script, b"")
+    w.config(pin=BUILD, check_update=script)
+
+    def answer(path):
+        asked.append(len(rounds))
+        w.config(pin=BUILD, check_update=script)        # skipped again
+
+    def idle(*_):
+        rounds.append(1)
+        if len(rounds) == 2:                            # two weeks later
+            cinder.update_state(lambda st: st.__setitem__("skipped", {"pin": BUILD, "at": 1}))
+        if len(rounds) == 5:
+            raise Stop
+    monkeypatch.setattr(cinder, "run_check_update", answer)
+    monkeypatch.setattr(cinder, "idle", idle)
+    with pytest.raises(Stop):
+        cinder.watch(cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime]))
+    assert asked == [2]
+
+
 def test_a_skip_with_the_copy_can_be_taken_back(copy):
     assert cinder.main(["--discord-update", "now"]) == 0
     assert "pin" not in cinder.load_config()
