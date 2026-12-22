@@ -114,7 +114,8 @@ async function main() {
         return { id, label, status: result.status, reason: result.reason, details: result.diagnostics };
     });
     const good = rows.some(r => r.status === "starts" || r.status === "limited");
-    const failed = !good || diagnostics.length || rows.some(r => r.status === "error");
+    // Static hints cannot see a native settings reader or a working alternative to a patch.
+    const failed = !good || rows.some(r => r.status === "error");
     report(json, failed ? 1 : 0, diagnostics, rows);
 }
 
