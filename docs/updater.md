@@ -374,6 +374,9 @@ stock while it has to.
   folder points at. For an install made by `install.ps1`, `CinderInstaller.exe` first runs the saved
   script's `-Uninstall`: only `install.json` knows how Discord's shortcuts and `discord://` were. If
   that fails, the record, the backups and the script stay, and the window says so.
+  A Discord shortcut whose backup is gone starts Discord's own exe again. When Discord isn't
+  installed, or the shortcut can't be written, `install.ps1 -Uninstall` stops before it deletes
+  anything and says what is left to do.
 - **Stale stages**: at watcher start, stages no state points at are deleted.
 - **Notify**: the runtime shows the update notice in Discord (below). Outside Discord (stock while
   paused or falling back) the launcher's window is the only message, once per cause.

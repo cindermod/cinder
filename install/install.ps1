@@ -1382,7 +1382,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     # Switching or repairing: what the last install took over goes back first.
     Restore-EntryPoints
     Save-ProtoBefore
-    $script:Takeover = @()
+    $script:Takeover = @($script:Record['takeover'] | Where-Object { $_ })   # what could not be put back
     Save-Takeover
     New-Shortcut (Join-Path $script:ProgramsDir "$($script:LnkName).lnk") $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null
     $dl = Join-Path $script:DesktopDir "$($script:LnkName).lnk"
@@ -1393,10 +1393,10 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     elseif (Test-Path -LiteralPath $gl) { Act "remove $gl" { Remove-Item -LiteralPath $gl -Force } }
     if ($Mode -ne 'Replace') { 'alongside: Discord''s own shortcuts and links stay as they are'; return }
     $bk = Join-Path $script:CinderHome 'takeover'
-    $n = 0
+    $n = 0; $i = 0
     foreach ($s in @(Discord-Shortcuts)) {
         $n++
-        $backup = Join-Path $bk "shortcut-$n.lnk"
+        do { $i++; $backup = Join-Path $bk "shortcut-$i.lnk" } while ($script:Takeover | Where-Object { $_.kind -eq 'shortcut' -and $_.backup -ieq $backup })
         Act "back up $($s.path) to $backup" { New-Item -ItemType Directory -Force -Path $bk | Out-Null; Copy-Item -LiteralPath $s.path $backup -Force }
         $icon = if ($s.info.icon -and $s.info.icon -notmatch '^,') { $s.info.icon } else { "$($s.info.target),0" }
         $script:Takeover += @{ kind = 'shortcut'; path = $s.path; backup = $backup }
@@ -1436,21 +1436,46 @@ function Save-Takeover {
 }
 
 
+# What starts Discord itself: @{ target; args; dir; icon }, or $null when it is not installed. Its own
+# shortcuts start Discord\Discord.exe.
+function Discord-Own {
+    $ico = Join-Path $script:DiscordDir 'app.ico'
+    $icon = if (Test-Path -LiteralPath $ico) { "$ico,0" } else { $null }
+    $exe = Join-Path $script:DiscordDir $script:AppExe; $update = Join-Path $script:DiscordDir 'Update.exe'
+    if (Test-Path -LiteralPath $exe) { return @{ target = $exe; args = ''; dir = $script:DiscordDir; icon = $icon } }
+    if (Test-Path -LiteralPath $update) { return @{ target = $update; args = "--processStart $($script:AppExe)"; dir = $script:DiscordDir; icon = $icon } }
+    $v = Current-Build $script:DiscordDir
+    if (-not $v) { return $null }
+    $dir = Join-Path $script:DiscordDir "phoenix-$v"
+    return @{ target = (Join-Path $dir (App-Exe $dir)); args = ''; dir = $dir; icon = $icon }
+}
+
 # Puts back what install.json says was taken over, each only while it still points at Cinder
-# (Discord may have rewritten it since; then Discord's version stays).
+# (Discord may have rewritten it since; then Discord's version stays). A shortcut whose backup is gone
+# starts Discord itself. One that cannot be put back stays in the record, with why in $script:NotBack.
+$script:NotBack = @()
 function Restore-EntryPoints {
     Restore-Protocol
+    $script:NotBack = @()
     $list = $script:Record['takeover']
     if (-not $list) { return }
     $exe = Join-Path $script:AppDir 'Cinder.exe'
+    $kept = @()
     foreach ($t in $list) {
         if ($t.kind -eq 'shortcut') {
-            $now = Read-Shortcut $t.path
-            if ($now -and $now.target -ine $exe -and -not $DryRun) { "left $($t.path): it no longer points at Cinder"; continue }
-            if (Test-Path -LiteralPath $t.backup) { Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Item -LiteralPath $t.backup -Force } }
+            try {
+                if (Test-Path -LiteralPath $t.path) { [IO.File]::OpenRead($t.path).Dispose() }   # in use: it would read as no shortcut at all
+                $now = Read-Shortcut $t.path
+                if ($now -and $now.target -ine $exe -and -not $DryRun) { "left $($t.path): it no longer points at Cinder"; continue }
+                if (Test-Path -LiteralPath $t.backup) { Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Item -LiteralPath $t.backup -Force }; continue }
+                $own = Discord-Own
+                if (-not $own) { throw "its backup is gone and Discord is not installed: install Discord, or delete this shortcut" }
+                "$($t.path): its backup is gone, so it starts $($own.target)"
+                New-Shortcut $t.path $own.target $own.args $own.dir 'Discord' $own.icon
+            } catch { $kept += $t; $script:NotBack += "$($t.path): $($_.Exception.Message)"; "could not put back $($t.path): $($_.Exception.Message)" }
         }
     }
-    $script:Record['takeover'] = @()
+    $script:Record['takeover'] = $kept
 }
 
 # discord:// as it is now: @{ command; icon; existed }.
@@ -1638,7 +1663,11 @@ function Do-Uninstall {
     if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
     Draw-Plan 'Uninstalling'
     Run-Step $sClose { Close-Cinder }
-    Run-Step $sEntry { Restore-EntryPoints }
+    Run-Step $sEntry {
+        Restore-EntryPoints
+        # before anything is removed: the record and this script are what a second try needs
+        if ($script:NotBack.Count) { throw ($script:NotBack -join '; ') + '. Then uninstall again; nothing was deleted' }
+    }
     Run-Step $sRm { Remove-Cinder }
     if ($removeOwned) {
         Run-Step $sPx {

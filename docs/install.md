@@ -554,6 +554,7 @@ python install/tests/record.py OUT/run.cast [--at 28] -- sh install/install.sh -
 sh install/tests/run_sh.sh OUT                                                          # every sh scenario
 pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back
+powershell -File install/tests/test_restore_shortcuts.ps1                               # Discord's shortcuts back, also without a backup
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 ```
 
