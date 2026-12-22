@@ -63,6 +63,7 @@ extern char** environ;
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
+#include "ui/page_parts.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
@@ -139,7 +140,8 @@ void* g_fn[F_COUNT] = {};
 // Set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread; cleared again
 // when a page or modal build faults (native pages off). Redraws do not depend on it (g_redraw_ready).
 std::atomic<bool> g_ready{false};
-bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
+bool g_widgets = true;   // Switch and Button found (settings pages, plugin modals); element trees need none
+bool g_dropdowns = true; // Select found: without it a dropdown's value is shown, and that it can't be changed (add_select)
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
 #ifdef _WIN32
 // Both written once by native_page_init (Cinder's start thread), then published by g_redraw_ready
@@ -1220,9 +1222,28 @@ std::string json_text(const nlohmann::json& v) {
 
 const char* pooled(const std::string& s) { return intern(s).c_str(); }
 
+void add_label(DivBuf& parent, const char* s, float size, float weight, uint32_t color);
+void stack(DivBuf& out, float gap);
+
+// A dropdown is one control among many: the pages stay, and show its value instead (add_select).
+void no_dropdowns(const char* missing) {
+    if (g_dropdowns) vp_log("native page: %s not usable on this build, dropdowns show their value only", missing);
+    g_dropdowns = false;
+}
+
 // Discord's dropdown. Option values are their indexes ("0", "1", ...); picked < 0: none.
 void add_select(DivBuf& parent, const std::string& id, const std::string& label,
                 const std::vector<const char*>& labels, int picked, uint64_t act) {
+    if (!g_dropdowns) {
+        DivBuf d;
+        stack(d, 2);
+        if (!label.empty()) add_label(d, pooled(label), 15, 600, g_look.text);
+        const char* now = picked >= 0 && (size_t)picked < labels.size() ? labels[picked] : nullptr;
+        add_label(d, now ? now : "(nothing chosen)", 14, 0, g_look.text);
+        add_label(d, "This dropdown is not available on this Discord version.", 13, 0, g_look.muted);
+        add_div(parent, d);
+        return;
+    }
     SelectBuf a, b;
     fn<SelNew>(F_SEL_NEW)(a.b, pooled(id), id.size());
     if (!label.empty()) {
@@ -2681,16 +2702,17 @@ bool lx_dims() {
     for (const Dim& d : dims) {
         int64_t v = cinder_field(d.name, -1);
         if (v <= 0 || (size_t)v > d.max) {
+            if (page_part(d.name) == PagePart::kDropdowns) { no_dropdowns(d.name); continue; }
             vp_log("native page: %s %lld not usable on this build, native pages off", d.name, (long long)v);
             return false;
         }
         *d.v = (size_t)v;
     }
-    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton ||
-        kSelectSlot + 16 > kSelect) {
+    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton) {
         vp_log("native page: widget sizes and slots disagree, native pages off");
         return false;
     }
+    if (kSelectSlot + 16 > kSelect) no_dropdowns("ui_select_slot");
     read_button_styles();
     return true;
 }
@@ -2741,10 +2763,9 @@ bool win_dims() {
     // Widget sizes and callback slots: the patcher reads them off the code (fields ui_*, as on
     // Linux); 2.0.101989's Switch, Button and Select are larger than 2.0.101321's. The defaults
     // above are 2.0.101321's and 2.0.101652's: only there may a field be missing (2.0.101321's
-    // Switch and Select have no finder). On any other build a missing field turns the widgets
-    // off, since Phoenix would write a larger widget into a buffer sized by the default.
+    // Switch and Select have no finder). On any other build a missing field turns the widgets (or
+    // only the dropdowns) off, since Phoenix would write a larger widget into a buffer sized by the default.
     const bool defaults_ok = cinder_is_baseline() || strcmp(cinder_build(), "phoenix-2.0.101652") == 0;
-    const char* missing = nullptr;
     struct Dim { const char* name; size_t* v; size_t max; };
     const Dim dims[] = {
         {"ui_switch_size", &kSwitch, sizeof(SwitchBuf)},
@@ -2759,20 +2780,22 @@ bool win_dims() {
     for (const Dim& d : dims) {
         int64_t v = cinder_field_opt(d.name, 0);
         if (!v) {   // not in the map: the default, on the builds it is right for
-            if (!defaults_ok && !missing) missing = d.name;
-            continue;
+            if (defaults_ok) continue;
+            v = -1;
         }
         if (v < 0 || (size_t)v > d.max) {
+            if (page_part(d.name) == PagePart::kDropdowns) { no_dropdowns(d.name); continue; }
             vp_log("native page: %s %lld not usable on this build, settings pages and plugin modals off", d.name, (long long)v);
             g_widgets = false;
             continue;
         }
         *d.v = (size_t)v;
     }
-    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton || kSelectSlot + 16 > kSelect) {
+    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton) {
         vp_log("native page: widget sizes and slots disagree, settings pages and plugin modals off");
         g_widgets = false;
     }
+    if (kSelectSlot + 16 > kSelect) no_dropdowns("ui_select_slot");
     vp_log("native page: widgets Switch %#zx (inner %#zx, slot %#zx), Button %#zx (slot %#zx), Select %#zx (slot %#zx, option %#zx)",
            kSwitch, kSwitchInner, kSwitchSlot, kButton, kButtonSlot, kSelect, kSelectSlot, kSelOpt);
     return true;
@@ -2825,10 +2848,10 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_FIELD_NEW || i == F_FIELD_TEXT || i == F_INPUT_NEW || i == F_INPUT_PLACEHOLDER ||
                    i == F_CHILD_INPUT || i == F_ENTITY_GET) {
             vp_log("native page: %s not found, no text fields (search, text options)", kFns[i]);
+        } else if (page_part(kFns[i]) == PagePart::kDropdowns) {
+            no_dropdowns(kFns[i]);
 #ifdef _WIN32
-        } else if (i == F_SW_NEW || i == F_SW_LABEL || i == F_SW_DESC || i == F_SW_ROW || i == F_BTN_NEW ||
-                   i == F_CHILD_BTN || i == F_SEL_NEW || i == F_SEL_LABEL || i == F_SEL_OPT_NEW ||
-                   i == F_SEL_OPTIONS || i == F_SEL_VALUE || i == F_SEL_INTO_ANY) {
+        } else if (page_part(kFns[i]) == PagePart::kWidgets) {
             // Widgets: only the settings pages and plugin modals use them; plugin elements go on.
             if (g_widgets) vp_log("native page: %s not found on this build, settings pages and plugin modals off", kFns[i]);
             g_widgets = false;
@@ -2920,6 +2943,9 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_FIELD_NEW || i == F_FIELD_TEXT || i == F_INPUT_NEW || i == F_INPUT_PLACEHOLDER ||
                    i == F_CHILD_INPUT || i == F_ENTITY_GET) {
             vp_log("native page: %s not found, no text fields (search, text options)", kFns[i]);
+            continue;
+        } else if (page_part(kFns[i]) == PagePart::kDropdowns) {
+            no_dropdowns(kFns[i]);
             continue;
         } else {
             vp_log("native page: %s not found on this build, native pages off", kFns[i]);
