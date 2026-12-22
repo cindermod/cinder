@@ -217,3 +217,18 @@ and set it back after.
    stays 80% (log: `changed elsewhere, dropped`), and after a restart too.
 4. Plugin off: a volume over 200 can't be set (the slider stops at 200%), nothing is logged.
 5. Set the volume back to what it was.
+
+## FakeNitro (the question where links aren't shown)
+
+Windows. Needs an account without Nitro, and a channel of a test server where it may write but not
+embed links.
+1. In that channel, pick an emoji of another server and press Enter: "Hold on!" opens, the message
+   stays in the box, nothing is sent. If it is sent at once instead, note what the message box gives
+   Cinder for a picked emoji (`<:name:id>` is what the plugin looks for).
+2. "Let it through": the window closes, a toast says to press Enter, and Enter sends the message once.
+   Note whether the message box has the focus again by itself.
+3. Again, and press Enter twice instead: the first opens the window, the second (more than a second
+   later) sends it. Holding Enter down doesn't.
+4. With a reply and a file in the box: both are still there after "Cancel".
+5. "Don't show again": the plugin's setting is on, and no question comes any more. Switch it back.
+6. A channel where links are shown, a direct message and an emoji of the same server: no question.
