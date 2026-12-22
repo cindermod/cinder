@@ -98,6 +98,17 @@ bool arm64_exe_range(uint8_t** lo, uint8_t** hi) {
     return true;
 }
 
+void* arm64_bytes_drop_checked(const uint64_t* b) {
+    uint8_t *lo = nullptr, *hi = nullptr;
+    if (!b || !arm64_exe_range(&lo, &hi)) return nullptr;
+    auto inside = [&](uint64_t p) { return p >= (uint64_t)lo && p < (uint64_t)hi; };
+    uint64_t vt = 0, drop = 0;
+    if (!arm64_safe_read(&vt, b, sizeof vt)) return nullptr;
+    if (!inside(vt) || (vt & 7) || !inside(vt + 5 * 8)) return nullptr;
+    if (!arm64_safe_read(&drop, (const uint64_t*)vt + 4, sizeof drop)) return nullptr;
+    return inside(drop) ? (void*)drop : nullptr;
+}
+
 const void* arm64_bytes_static_vtable() {
     static const void* vt = decode_static_vtable();
     return vt;

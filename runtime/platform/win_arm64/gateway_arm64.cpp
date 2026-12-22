@@ -142,6 +142,14 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
 
     std::string res = cinder_js_gateway_send(op, ptr, len);
     if (res.empty()) return orig(out, self, stream, frame);
+    // The old payload is dropped through its own vtable only when that and its drop are in
+    // Phoenix's image (as core/gateway_out.cpp on x64): a frame layout that moved leaves it alone.
+    BytesDrop drop = (BytesDrop)arm64_bytes_drop_checked(frame);
+    if (!drop) {
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 3) vp_log("gateway out: op %d not rewritten, its payload's Bytes vtable is not in Phoenix's image", op);
+        return orig(out, self, stream, frame);
+    }
     if (op == 2) {
         unsigned long long changed = capability_change(ptr, len, res);
         vp_log("gateway out: op 2 rewritten, %zu -> %zu bytes, capability bits changed: %#llx", len, res.size(), changed);
@@ -153,7 +161,7 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
         g_sent.push_back(std::move(res));
         const uint8_t* buf = (const uint8_t*)g_sent.back().data();
         size_t n = g_sent.back().size();
-        ((BytesDrop)((void**)frame[0])[4])((void*)frame[3], ptr, len);   // drop the old payload
+        drop((void*)frame[3], ptr, len);   // drop the old payload
         frame[0] = (uint64_t)g_static_vtable;
         frame[1] = (uint64_t)buf;
         frame[2] = n;

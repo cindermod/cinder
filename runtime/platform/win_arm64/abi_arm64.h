@@ -49,6 +49,11 @@ bool arm64_guarded(F&& f) {
 bool arm64_safe_read(void* dst, const void* src, size_t n);
 // Phoenix's image (base .. base + SizeOfImage), for telling code and data pointers apart.
 bool arm64_exe_range(uint8_t** lo, uint8_t** hi);
+// The drop (vtable slot 4) of a bytes::Bytes {vtable, ptr, len, data} at b, or nullptr unless the
+// vtable and its drop both lie in Phoenix's image and are readable (as core/http.cpp's bytes_drop
+// does on x64): an offset that is wrong on some build leaves the Bytes alone instead of calling
+// through a stray pointer.
+void* arm64_bytes_drop_checked(const uint64_t* b);
 
 // bytes' STATIC_VTABLE (its clone and drop do nothing), decoded from bytes_static_clone's
 // `adrp x9; add x9, x9, #o` and checked by its slot 0 being the clone: replaced payloads and bodies

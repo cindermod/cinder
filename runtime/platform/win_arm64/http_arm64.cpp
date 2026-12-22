@@ -71,10 +71,12 @@ std::string route_of(const std::string& path) {
 // core/http.cpp).
 bool set_bytes(uint64_t* b, const std::string& s) {
     if (!g_static_vtable) return false;
+    BytesDrop drop = (BytesDrop)arm64_bytes_drop_checked(b);   // vtable and drop in Phoenix's image
+    if (!drop) return false;
     uint8_t* buf = (uint8_t*)malloc(s.size() ? s.size() : 1);
     if (!buf) return false;
     memcpy(buf, s.data(), s.size());
-    ((BytesDrop)((void**)b[0])[4])((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
+    drop((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
     b[0] = (uint64_t)g_static_vtable;
     b[1] = (uint64_t)buf;
     b[2] = s.size();
