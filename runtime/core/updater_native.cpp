@@ -150,7 +150,7 @@ void ensure_watcher() {
         vp_log("updater ui: could not start the watcher (%lu)", GetLastError());
     }
 #elif defined(__linux__)
-    // No watcher: one round of linux_update.tick takes the request (it holds update-check.lock,
+    // No watcher: one round of linux_update.tick takes the request (it holds update.lock,
     // so a second one started meanwhile exits). Without Cinder's preload (os_spawn), output to
     // launcher.log as the launcher's own background check.
     json c = linux_conf();

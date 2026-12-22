@@ -638,7 +638,7 @@ def test_update_now_and_the_mode_from_the_command_line():
 def test_one_round_at_a_time():
     h = Home("auto")
     w = Web()
-    with U.file_lock(os.path.join(h.root, "update-check.lock")):
+    with U.file_lock(h.paths.lock):
         assert h.tick(w, now=1000) == 0 and not w.asked   # another round runs
     h.tick(w, now=1000)
     assert w.asked and h.state()["state"] == "staged"

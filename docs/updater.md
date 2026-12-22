@@ -372,6 +372,15 @@ installer's, `install.sh` saved in the data folder, no checkout in `linux.json`)
 fields and give-up rules as Windows: the generic half is `launcher/updater.py`, which the bundle
 carries as `patcher/updater.py`. There is no watcher, so the launcher script does both halves:
 
+- Checks, downloads, installs and recovery share `update.lock`. A restart uses the selected
+  build even if the next check is overdue. A busy `cinder --update-now` reports a queued
+  request and exits with status 1. It can only report a current version after checking.
+- The bundle's `VERSION` must match the complete build ID. Before install, Cinder rechecks
+  every unpacked file and `install.sh` against the inventory in `staged.json`. Its digest
+  lives in `update.json`. Missing or changed files clear Ready and trigger a fresh check.
+  This detects local damage. Release authenticity still depends on the manifest.
+- If a crash left `app/` missing, the launcher uses the previous copy of the CLI to restore
+  the app under the same lock before running any checks.
 - check and stage: `linux.py --update-check` in the background (Discord is not held up) when
   `update.json` is older than 6 hours or a request is waiting. Mode "auto" (or an "install"
   request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
@@ -415,7 +424,7 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
 
 - the Updater page (runtime/core/updater_native.cpp): Check for Updates and Update now write
   `update-request.json` and start one `linux.py --update-check` (one round at a time, under
-  `update-check.lock`); Restart starts a helper (without Cinder's preload) that waits for Discord
+  `update.lock`); Restart starts a helper (without Cinder's preload) that waits for Discord
   to close, runs `linux.py --apply-staged --after-pid`, then the launcher (`$CINDER_LAUNCHER`), so
   Discord comes back with the new release, or with the old one if the install failed.
 
