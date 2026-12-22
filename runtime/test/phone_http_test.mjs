@@ -1,6 +1,6 @@
 // http.block, http.url, http.request and http.response on a phone, with the plugins' normal files.
 import { startPhone } from "./phone.mjs";
-import { api, http, isOpen, PATH, SECRET, watch } from "./phone_http.mjs";
+import { api, http, isOpen, PATH, placed, SECRET, uploader, watch } from "./phone_http.mjs";
 import { check, done, ok } from "./harness.mjs";
 import * as routes from "../host/routes.mjs";
 import { makeDiscord } from "./phone_discord.mjs";
@@ -126,43 +126,69 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     const ends = ["/channels/1/typing", "/science", "/metrics/v2"].map(url => http(p).post({ url, body: {} }).then(r => r.status));
     check("typing and tracking are stopped at once, and nobody is told", [await Promise.all(ends), server.sent.length, d.alerts.length], [[204, 204, 204], 0, 0]);
     const upload = () => http(p).post({ url: "/channels/1/attachments", body: { files: [{ filename: "my name.png", id: "0" }] } });
-    check("a file isn't, and the user is asked", [await upload().catch(e => e.status), server.sent.length, d.alerts.length], [403, 0, 1]);
+    const waiting = upload();
+    await round(p);
+    check("a file isn't, and the user is asked", [await isOpen(waiting), server.sent.length, d.alerts.length], [true, 0, 1]);
     check("other requests go out", [(await http(p).post({ url: "/channels/1/pins" })).status, server.sent.length], [200, 1]);
     d.alerts[0].buttons[0].onPress();
     await round(p);
-    await upload();
+    await waiting;
     const name = server.sent.at(-1).body.files[0].filename;
-    ok("tried again: with another name", name !== "my name.png" && /\.png$/.test(name), name);
+    ok("tried again: it goes on by itself, with another name", name !== "my name.png" && /\.png$/.test(name), name);
     // Switched off by the user, by hand: that is their word.
     const q = await start(api(), { plugins: ["silentTyping"], crashed: ["SilentTyping"], discord: d.files });
     q.setPlugin("SilentTyping", false);
     await round(q);
     check("switched off by the user: typing is shown", (await http(q).post({ url: "/channels/1/typing" })).status, 200);
 }
-{   // ---- Discord uploads when the message is sent, and names the file anew after converting it (359.0) ----
-    const server = api(({ url }) => ({ status: 200, body: /attachments/.test(url) ? { attachments: [{ id: 0, upload_filename: "slot/x" }] } : {} }));
-    const actions = { "actions/MessageActionCreators.tsx": r => ({ default: {
-        async sendMessage(channel, message, wait, options) {
-            const files = options.attachmentsToUpload;
-            for (const f of files) {
-                f.filename = f.converted ?? f.device;
-                await r(PATH).HTTP.post({ url: `/channels/${channel}/attachments`, body: { files: [{ filename: f.filename, id: "0" }] } });
-            }
-            await r(PATH).HTTP.post({ url: `/channels/${channel}/messages`, body: { content: message.content, attachments: files.map((f, i) => ({ id: String(i), filename: f.filename })) } });
-        }, _sendMessage() { }, editMessage() { }, getSendMessageOptions() { },
-    } }) };
-    const p = await start(server, { plugins: ["anonymiseFileNames"], discord: actions });
-    const send = async f => {
-        const sending = p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "look" }, undefined, { attachmentsToUpload: [f] });
-        for (let i = 0; i < 20; i++) await p.settle();
-        await sending;
-        const [slot, message] = server.sent.splice(0);
-        return [slot.body.files[0].filename, message.body.attachments[0].filename];
+const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
+{   // ---- a file's name, from the upload to the message ----
+    const begin = async (options = {}) => {
+        const server = api(placed), up = uploader(options), toasts = [];
+        const p = await start(server, { plugins: ["anonymiseFileNames"], ...options, discord: { ...up.modules, [TOAST]: () => ({ showToast(t) { toasts.push(t.text); } }) } });
+        const send = async (files, more) => {
+            for (const f of files) { const chosen = up.choose("1", f); for (let i = 0; i < 12; i++) await p.settle(); await chosen; }
+            const sending = p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "look" }, undefined, { attachmentsToUpload: files, ...more }).then(() => { }, () => { });
+            for (let i = 0; i < 24; i++) await p.settle();
+            await sending;
+            const all = server.sent.splice(0), names = all.filter(s => /attachments$/.test(s.url)).map(s => s.body.files[0].filename);
+            const message = all.find(s => /messages$/.test(s.url));
+            return { slots: names, message: message && message.body.attachments?.map(a => a.filename) };
+        };
+        return { p, up, toasts, send };
     };
-    for (const [what, file, ending] of [["the same picture", { filename: "my name.png", device: "my name.png" }, "png"], ["a converted one", { filename: "my name.HEIC", device: "my name.HEIC", converted: "my name.jpg" }, "jpg"]]) {
-        const [slot, message] = await send(file);
-        ok(`${what}: neither the upload nor the message has its name`, slot === message && !/my name/.test(message) && message.endsWith(`.${ending}`), `${slot} ${message}`);
+    for (const early of [false, true]) {
+        const when = early ? "uploaded when it is chosen" : "uploaded when the message is sent";
+        const { up, send, toasts } = await begin({ early });
+        for (const [what, file, ending] of [["the same picture", up.file("my name.png"), "png"], ["a converted one", up.file("my name.HEIC", { converted: "my name.jpg" }), "jpg"]]) {
+            const { slots: [slot], message } = await send([file]);
+            ok(`${when}, ${what}: neither the upload nor the message has its name`, slot === message?.[0] && !/my.name/.test(slot) && slot.endsWith(`.${ending}`), `${slot} ${message}`);
+        }
+        const two = await send([up.file("my name.png"), up.file("my other name.png")]);
+        ok(`${when}: two at once`, two.message?.length === 2 && new Set(two.message).size === 2 && !/my/.test([...two.slots, ...two.message].join()), JSON.stringify(two));
+        check(`${when}: nothing to tell`, toasts, []);
     }
+    // The plugin runs, and is set to leave names alone.
+    const left = await begin({ settings: { AnonymiseFileNames: { anonymiseByDefault: false } } });
+    check("a name that the plugin leaves alone", [(await left.send([left.up.file("my name.HEIC", { converted: "my name.jpg" })])).message, left.toasts], [["my name.jpg"], []]);
+}
+{   // ---- what Discord reports about its use, with things in it that plugins must not see ----
+    const server = api();
+    const p = await start(server, { plugins: ["noTrack"] });
+    const event = (type, more) => ({ type, properties: { client_heartbeat_session_id: "SECRET", n: 1, ...more } });
+    const game = event("launch_game"), batch = events => ({ url: "/science", body: { token: "SECRET", events } });
+    await http(p).post(batch([event("app_opened"), event("channel_opened")]));
+    check("nothing of it goes out", server.sent.splice(0).map(s => s.body), [{ events: [], token: "SECRET" }]);
+    ok("and plugins saw nothing they mustn't", p.crossed.some(c => c.includes("app_opened")) && !SECRET.test(p.crossed.join()));
+    check("not held: nothing to count", p.reports.filter(r => /tracking|held|blocked/.test(r)), []);
+    // What can't be read at all.
+    const odd = { url: "/metrics/v2", body: { metrics: [{ session_id: "SECRET" }] } };
+    const all = [];
+    for (let i = 0; i < 200; i++) all.push(http(p).post(i % 2 ? odd : { url: "/science", body: "text" }).then(r => r.status));
+    check("a request that can't be read ends at once, each of 200", [...new Set(await Promise.all(all))], [204]);
+    check("none goes out, also not later", [server.sent.length, p.discord.fire(60000), await p.settle(), server.sent.length].filter(n => n !== undefined), [0, 0]);
+    const count = r => p.reports.filter(x => x === r).length;
+    check("counted by kind, and as blocked, not as held", [count("unread-tracking"), count("blocked-tracking"), count("unread-metrics"), count("blocked-metrics"), p.reports.filter(r => /^held/.test(r)).length], [100, 100, 100, 100, 0]);
 }
 {   // ---- http.request: RelationshipNotifier only watches ----
     const server = api();
@@ -173,7 +199,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     ok("its headers stay there", p.crossed.some(c => c.includes("DELETE /users/@me/guilds/:id")) && !SECRET.test(p.crossed.join()));
 }
 {   // ---- http.request: AnonymiseFileNames, with the message the file is for ----
-    const server = api(), sent = [];
+    const server = api(placed), sent = [];
     const p = await start(server, {
         plugins: ["anonymiseFileNames", "textReplace"],
         settings: { AnonymiseFileNames: { method: 1, consistent: "file" }, TextReplace: { stringRules: [{ id: "1", name: "", find: "a", replace: "aa", onlyIfIncludes: "" }], regexRules: [] } },
@@ -190,7 +216,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     const alone = { filename: "my name.png", id: "0" };
     p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "" }, true, { attachmentsToUpload: [alone] });
     check("also a file without text", [alone.filename, sent[1][1].content], ["file.png", ""]);
-    await http(p).post({ url: "/channels/1/messages", body: { content: sent[0][1].content, attachments: [{ id: "0", filename: file.filename }] } });
+    await http(p).post({ url: "/channels/1/messages", body: { content: sent[0][1].content, attachments: [{ id: "0", filename: file.filename, uploaded_filename: "0c5e/file.png" }] } });
     check("the message's request isn't changed a second time", server.sent[1].body.content, "aa");
 }
 {   // ---- http.url and http.response: NoBlockedMessages and BetterSearch ----

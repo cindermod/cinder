@@ -174,6 +174,36 @@ export function putBack(cinder, message, files) {
     });
 }
 
+// Takes a message out of the box again that putBack has put there, because it is sent after all. False when it isn't there
+// as it was: then the user has changed it, and it is theirs. What else is in the box stays.
+export function takeBack(cinder, message, files) {
+    const { params, text } = message, channelId = params.channel.id, { store, type } = drafts(cinder);
+    const at = order.get(message), was = held.get(channelId), open = boxes.find(b => b.channelId === channelId);
+    if (at === undefined || !was) return false;
+    try {
+        if (text) {
+            const { parts, rest } = cut(was, open ? textIn(open) : store.getDraft(channelId, type)), mine = parts.find(p => p.at === at);
+            if (!mine || mine.text !== text) return false;
+            was.parts = parts.filter(p => p !== mine);
+            was.block = was.parts.map(p => p.text).join("\n");
+            const all = [was.block, rest].filter(Boolean).join("\n");
+            saveDraft(cinder, channelId, all);
+            if (open) { if (all) open.ref.current.setText(all); else open.ref.current.clearText(); }
+        }
+        if (files.length) {
+            const there = cinder.value(cinder.find("stores/UploadAttachmentStore.tsx"), "default").getUploads(channelId, type) || [];
+            cinder.value(cinder.find("actions/UploadAttachmentActionCreators.tsx"), "default")
+                .setUploads({ channelId, uploads: there.filter(f => !files.includes(f)), draftType: type });
+        }
+        if (was.reply && was.reply.at === at) {
+            was.reply = undefined;
+            const gone = cinder.value(cinder.find("modules/replies/PendingReplyActionCreators.tsx"), "deletePendingReply");
+            if (typeof gone === "function") gone(channelId);
+        }
+    } catch (e) { cinder.report("take-back"); return false; }
+    return true;
+}
+
 // Empties the box as Discord does when it sends.
 function clear(cinder, { params }) {
     saveDraft(cinder, params.channel.id, "");
