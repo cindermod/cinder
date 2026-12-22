@@ -40,6 +40,11 @@ $runs = [ordered]@{
     'win-update-ptb'   = @('-Update', '-Channel', 'ptb', '-TestHome', (Join-Path $Out 'home-windows-ptb'))
     'win-check-canary' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Out 'home-windows-canary-new'))
     'win-check-ptb'    = @('-CheckUpdate', '-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Out 'home-windows-ptb'))
+    # the canary app is gone: that channel again when a release supports its build, else a message; never stable
+    'win-update-gone'  = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    'win-repair-gone'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    'win-gone-again'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    'win-gone-stable'  = @('-Update', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-gone'))
     # -Channel: that channel's build, also with -Yes; -Repair with no Phoenix says it downloads one
     'win-channel'      = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-repair-empty' = @('-Repair', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
@@ -49,6 +54,7 @@ $runs = [ordered]@{
     # (for real, inside a copy: CINDER_TEST_LNK) before the installed version is read
     'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
+$wantExit = @{ 'win-update-gone' = 1; 'win-repair-gone' = 1 }   # the others: 0
 $shellName = Split-Path -Leaf $Shell
 $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
     'win-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }; 'win-cu-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }
@@ -56,6 +62,7 @@ $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_
     'win-map' = @{ CINDER_MAP_URL = (Join-Path $Fixtures 'fixtures\patch-map.json') }
     'win-swap-cut' = @{ CINDER_TEST_LNK = '1' }
     'win-check-canary' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
+    'win-gone-again' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
     'win-check-ptb' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
@@ -95,9 +102,9 @@ foreach ($j in 'install.json', 'launcher.json') {
     foreach ($from in $froms) { $t = $t.Replace($from, $to) }
     [IO.File]::WriteAllText($f, $t.Replace('2.0.101652', '2.0.101321'))
 }
-# The homes with a canary app or a PTB Cinder: home-windows-old again, its app from that channel. In -new and
-# -ptb this release is installed already, so only Discord can be new.
-foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('ptb', 'ptb', '\ptb'))) {
+# The homes with a canary app or a PTB Cinder: home-windows-old again, its app from that channel. In -new, -gone
+# and -ptb this release is installed already, so only Discord can be new.
+foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('gone', 'canary', ''), @('ptb', 'ptb', '\ptb'))) {
     $to = Join-Path $Out "home-windows-$($h[0])"
     Remove-Item -LiteralPath $to -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path (Join-Path $to 'AppData\Local\Cinder'), (Join-Path $to 'AppData\Roaming') | Out-Null
@@ -112,6 +119,7 @@ foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('pt
         [IO.File]::WriteAllText($f, $t.Replace('"channel": "stable"', "`"channel`": `"$($h[1])`""))
     }
 }
+Remove-Item -LiteralPath (Join-Path $Out 'home-windows-gone\AppData\Local\Cinder\phoenix') -Recurse -Force
 # the same release, but it supports the build Discord offers (2.0.101700)
 $latest = Join-Path $Out 'release-latest'
 Remove-Item -LiteralPath $latest -Recurse -Force -ErrorAction SilentlyContinue
@@ -145,7 +153,7 @@ foreach ($name in $runs.Keys) {
     $limit = if ($name -eq 'win-live') { 600000 } else { 180000 }
     if (-not $p.WaitForExit($limit)) { $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
     "{0,-18} exit {1}  {2}" -f $name, $p.ExitCode, $screen
-    if ($p.ExitCode -ne 0) { $fail++ }
+    if ($p.ExitCode -ne [int]$wantExit[$name]) { $fail++ }
 }
 # Has NAME TEXT... / Lacks NAME TEXT...: the screen a person saw (FILE: another file of the run).
 # Runs of spaces and line breaks count as one space: the checks hold however a paragraph wraps.
@@ -197,6 +205,11 @@ Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discor
 Lacks 'win-update' @("Download Discord's new app")
 Has 'win-update-canary' @('Get Cinder ready for your Discord'); Lacks 'win-update-canary' @("Download Discord's new app")
 Has 'win-update-ptb' @('Up to date'); Lacks 'win-update-ptb' @('Which Phoenix build?', "Download Discord's new app")
+foreach ($name in 'win-update-gone', 'win-repair-gone') {
+    Has $name @('The Discord Canary app that Cinder downloaded is gone', 'Nothing was changed.', '-Channel canary', '-Channel stable')
+    Lacks $name @("Download Discord's new app", 'Installing')
+}
+foreach ($name in 'win-gone-again', 'win-gone-stable') { Has $name @("Download Discord's new app from Discord") }
 foreach ($name in 'win-check-canary', 'win-check-ptb') { Has $name @("Download Discord's new app from Discord"); Lacks $name @('Up to date') }
 Has 'win-no-phoenix' @('Dry run: this downloads Cinder (', ") and Discord's app (", 'into a temporary folder,')
 Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
@@ -241,6 +254,8 @@ $logWant = [ordered]@{
     'win-cu-no-decoder' = @('with cinder', 'Cinder.exe --expand-brotli: ', 'verified ', 'cinder-windows-x86_64.zip')
     # -Update moves Cinder's own Phoenix to the pinned build, not to a newer supported one (2.0.101680)
     'win-update-old'  = @('Phoenix build: Phoenix 2.0.101652 ')
+    'win-gone-again'  = @('Phoenix build: Latest canary: Phoenix 2.0.101700 ')
+    'win-gone-stable' = @('Phoenix build: Latest stable: Phoenix 2.0.101700 ')
     'win-check-canary' = @('Phoenix build: Latest canary: Phoenix 2.0.101700 ')
     'win-check-ptb'   = @('Phoenix build: Latest ptb: Phoenix 2.0.101700 ')
     'win-channel'     = @('Phoenix build: Latest ptb: Phoenix 2.0.101700 ')
