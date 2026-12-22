@@ -53,6 +53,11 @@ export function unregisterCommand(name) {
 // Shows a message only you see (from "Cinder", like Discord's Clyde), in the channel. A host that can't show
 // one gets its text as a toast, so that a command never seems to do nothing.
 const LONGEST_TOAST = 200;
+function toastOf(content) {
+    if (typeof content !== "string") return "";
+    const text = content.replace(/\n?```\n?/g, "\n").trim(), characters = [...text];   // an emoji is one, not two halves
+    return characters.length > LONGEST_TOAST ? `${characters.slice(0, LONGEST_TOAST).join("").replace(/[\u200d\ufe0f]+$/, "")}...` : text;
+}
 let lastId = 0n;   // two in one millisecond are still two messages
 export function sendBotMessage(channelId, message) {
     const now = Date.now(), id = BigInt(SnowflakeUtils.fromTimestamp(now));
@@ -66,8 +71,8 @@ export function sendBotMessage(channelId, message) {
     };
     if (C.host.has("gateway.inject")) FluxDispatcher.dispatch({ type: "MESSAGE_CREATE", channelId, message: msg, optimistic: false });
     else {
-        const text = msg.content.replace(/\n?```\n?/g, "\n").trim();
-        if (text) showToast(text.length > LONGEST_TOAST ? `${text.slice(0, LONGEST_TOAST)}...` : text);
+        const text = toastOf(msg.content);
+        if (text) showToast(text);
     }
     return msg;
 }
