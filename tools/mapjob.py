@@ -6,8 +6,8 @@ leave them unsigned in a folder. It has no key and no login, and it can't sign o
 
 It reads files from the internet with nobody watching, so it runs as a user who can do nothing with a
 map: a user without the signing key and without a login to the map server. It doesn't start as a user who
-has the key. Signing is somebody else's step: Inimi by hand (`mappipeline.py sign --all DIR/maps`), or
-tools/mapsign.py as another user, once Inimi switches that on.
+has the key. Signing is somebody else's step: the maintainer by hand (`mappipeline.py sign --all DIR/maps`), or
+tools/mapsign.py as another user, once the maintainer switches that on.
 
 DIR holds everything the job keeps:
     maps/          every map made, unsigned, with its .debug.jsonc and index.json
