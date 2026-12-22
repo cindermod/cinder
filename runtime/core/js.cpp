@@ -596,6 +596,15 @@ JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) 
     return JS_FALSE;
 #endif
 }
+// serverMenus(): whether this platform's Cinder can add to the menu of a server (ui/nav_menus.cpp; Windows
+// only for now).
+JSValue n_server_menus(JSContext*, JSValueConst, int, JSValueConst*) {
+#ifdef _WIN32
+    return JS_TRUE;
+#else
+    return JS_FALSE;
+#endif
+}
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     double id = 0;
     if (argc > 0) JS_ToFloat64(ctx, &id, argv[0]);
@@ -816,6 +825,13 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // __native.hostInfo(): what this host is (docs/host-contract.md), as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
 // before hostInfo. Nothing about the account or the user is in it.
+// __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
+// in): js/cinder.js's feature "message.cancel".
+std::atomic<bool> g_composer_at_enter{false};
+JSValue n_composer_at_enter(JSContext*, JSValueConst, int, JSValueConst*) {
+    return g_composer_at_enter.load() ? JS_TRUE : JS_FALSE;
+}
+
 JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 #if defined(__linux__)
     const char* platform = "linux";
@@ -927,13 +943,14 @@ void install_native() {
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"channelListRows", n_channel_list_rows, 0},
+        {"serverMenus", n_server_menus, 0},
         {"assetOverrides", n_asset_overrides, 1},
         {"assetOverridesPlatform", n_asset_overrides_platform, 0},
         {"loadingQuotes", n_loading_quotes, 1},
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsGen", n_settings_gen, 0},
-        {"hostInfo", n_host_info, 0},
+        {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
@@ -1140,8 +1157,8 @@ void register_plugins() {
                 default: continue;   // BIGINT / CUSTOM: no native editor
             }
             PluginOption opt{keep(o.value("key", "")), ot, keep(o.value("description", "")), o.contains("default") ? o["default"] : json()};
-            if (o.contains("choices") && o["choices"].is_array())
-                for (const json& c : o["choices"]) opt.choices.push_back({keep(c.value("label", "")), c.contains("value") ? c["value"] : json()});
+            if (o.contains("options") && o["options"].is_array())
+                for (const json& c : o["options"]) opt.choices.push_back({keep(c.value("label", "")), c.contains("value") ? c["value"] : json()});
             if (ot == OptionType::String && o.contains("multiline") && o["multiline"].is_boolean()) opt.multiline = o["multiline"].get<bool>();
             if (o.contains("markers") && o["markers"].is_array())
                 for (const json& m : o["markers"]) if (m.is_number()) opt.markers.push_back(m.get<double>());
@@ -1462,6 +1479,14 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     return true;
 }
 
+// A click on a channel in the channel list, from the UI thread (ui/channel_click.cpp); clicks: 0 for the
+// keyboard or a screen reader. True when a plugin's onChannelClick prevented it.
+bool cinder_js_channel_click(uint64_t channel_id, int clicks) {
+    if (!g_ctx) return false;
+    JsScope js(100);
+    return call_cinder("channelClick", {std::to_string(channel_id), std::to_string(clicks)}) == "true";
+}
+
 // Text sent from Phoenix's message box that starts with "/", from the UI thread (ui/composer.cpp).
 // True when a Cinder command took it (the text must then not be sent).
 bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
@@ -1477,6 +1502,32 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
     JsScope js(100);
     return call_cinder("refuseSend", {text, std::to_string(channel_id)}) == "true";
 }
+
+// Enter in the message box (ui/composer.cpp, UI thread): the pre-send listeners that can run on the
+// typed text (@api/MessageEvents preSend). True: don't send, keep the box as it is.
+// A run cut off (a listener over the time budget) leaves the box as it is when a plugin that
+// protects something has a pre-send listener (preSendStuck shows the note); else it is sent, and
+// the listeners run on the request as on a core without this hook.
+// 0: send; 1: kept in the box (a listener cancelled, or a protecting one failed); 2: kept in the box
+// while a protecting listener is still checking (preSend's "HOLD").
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
+    if (!g_ctx) return 0;
+    bool threw = false;
+    {
+        // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
+        // the budget), then the run goes on in the background with the message kept in the box.
+        JsScope js(100);
+        std::string r = call_cinder("preSend", {text, std::to_string(channel_id)}, &threw);
+        if (r == "CANCEL") return 1;
+        if (r == "HOLD") return 2;
+    }
+    if (!threw) return 0;
+    JsScope js(50);
+    return call_cinder("preSendStuck", {}) == "true" ? 1 : 0;
+}
+
+// ui/composer.cpp: its submit hook is in (feature "message.cancel").
+void cinder_set_composer_at_enter(bool on) { g_composer_at_enter.store(on); }
 
 // A sticker picked in the sticker picker that Phoenix would send at once, from the UI thread
 // (ui/composer_sticker.cpp): true when a plugin's stickerToDraft wants it in the message box.
