@@ -59,6 +59,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include <mutex>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "core/log.h"
@@ -1190,7 +1191,8 @@ void register_plugins() {
         if (!p.value("hidden", false)) cinder_register_plugin(d);
         g_js_plugins.push_back(std::move(jp));
     } catch (const json::exception& e) {
-        vp_log("js: plugin %s left out, its description is not as expected: %s", json_str(p, "name", "?").c_str(), e.what());
+        // (never what(): it quotes the text that was read)
+        vp_log("js: plugin %s left out, its description is not as expected (JSON error %d)", json_str(p, "name", "?").c_str(), e.id);
     }
 }
 
@@ -1412,9 +1414,12 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         if (!read_file(path, src)) continue;
         JsScope one(3000);
         (eval_entry("user:" + ustr(path), src) ? loaded : failed)++;
-    } catch (const std::exception& e) {
+    } catch (const std::system_error& e) {   // (never what(): a file system error has the whole path in it)
         failed++;
-        vp_log("js: a user plugin was left out: %s", e.what());
+        vp_log("js: a user plugin was left out (%s error %d)", e.code().category().name(), e.code().value());
+    } catch (const std::exception&) {
+        failed++;
+        vp_log("js: a user plugin was left out");
     }
     register_plugins();
     {
