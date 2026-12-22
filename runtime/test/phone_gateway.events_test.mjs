@@ -72,6 +72,7 @@ const started = async (got, extra = {}) => {
 {   // ---- a real plugin: RelationshipNotifier, from its normal file ----
     const p = await started([], { plugins: ["relationshipNotifier"], system: { toast: ANY, navigate: ANY } });
     const shown = [];
+    globalThis.__native.appFocused = () => false;   // so that it is a notification, not a toast
     globalThis.__native.notify = (title, body) => { if (title === "Relationship Notifier") shown.push(body); };   // the feature notify isn't built yet
     await p.receive("READY", READY());
     await p.receive("GUILD_DELETE", { id: "30", unavailable: true });
