@@ -19,9 +19,12 @@ use crate::patterns::{self, Tables};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
+pub mod chat;
 pub mod clicks;
 pub mod field_state;
 pub mod fields;
+pub mod links;
+pub mod lists;
 pub mod menu;
 pub mod menus;
 pub mod modal;
@@ -96,6 +99,9 @@ const LAST: &[Symbol] = &[
     ("click_msg_edit_handler", "clicks", clicks::symbol),
     ("click_msg_reply_handler", "clicks", clicks::symbol),
     ("reset_composer", "composer", plugins::symbol),
+    ("deep_link_open", "links", links::symbol),
+    ("dm_list_keys", "lists", lists::symbol),
+    ("dm_list_heights", "lists", lists::symbol),
     ("msg_text_build", "message text", plugins::symbol),
     ("ui_site_settings_footer", "sites", ui::site),
     ("rust_alloc", "runtime", runtime::symbol),
@@ -106,6 +112,30 @@ const LAST: &[Symbol] = &[
     ("menu_user_build_guild", "user menu", user_menu::symbol),
     ("menu_user_build_members", "user menu", user_menu::symbol),
     ("char_counter_props", "char counter", plugins::symbol),
+    ("emoji_search", "chat", chat::symbol),
+    ("emoji_rows_drop", "chat", chat::symbol),
+    ("display_name_paint", "lists", lists::symbol),
+    ("display_name_glyphs", "lists", lists::symbol),
+    ("paint_glyph", "lists", lists::symbol),
+    ("paint_glyph_plain", "lists", lists::symbol),
+    ("pending_friends_row", "lists", lists::symbol),
+    ("pending_home_total", "lists", lists::symbol),
+    ("message_requests_count", "lists", lists::symbol),
+    ("typing_dots_anim", "chat", chat::symbol),
+    ("typing_dots_anim_ret", "chat", chat::symbol),
+    ("composer_sticker_draft", "chat", chat::symbol),
+    ("msg_image_link_hide", "chat", chat::symbol),
+    ("msg_image_link_reply", "chat", chat::symbol),
+    ("masked_link_paste", "links", links::symbol),
+    ("masked_link_domain_trusted", "links", links::symbol),
+    ("masked_link_domain_trusted_ret", "links", links::symbol),
+    ("masked_link_domain_trusted_ret2", "links", links::symbol),
+    ("masked_link_download_warning", "links", links::symbol),
+    ("jump_rejection_for_message", "links", links::symbol),
+    ("masked_link_download_ret", "links", links::symbol),
+    ("masked_link_download_attachment_ret", "links", links::symbol),
+    ("forum_default_layout", "lists", lists::symbol),
+    ("forum_default_sort", "lists", lists::symbol),
     ("modal_open", "modal", modal::symbol),
     ("modal_close", "modal", modal::symbol),
     ("client_mods_false", "data", modal::data_symbol),
@@ -116,6 +146,15 @@ const LAST: &[Symbol] = &[
 
 /// phxpatch's NATIVE_FALLBACKS that are ported: what finds a symbol where its pattern fits nothing.
 const FALLBACKS: &[(&str, Finder)] = &[
+    ("composer_plus_clicked", chat::symbol),
+    ("dm_row_render", lists::symbol),
+    ("header_author_name", lists::symbol),
+    ("header_time_build", lists::symbol),
+    ("member_row_a", lists::symbol),
+    ("member_row_b", lists::symbol),
+    ("member_row_c", lists::symbol),
+    ("profile_roles_section", lists::symbol),
+    ("voice_name_leaf", lists::symbol),
     ("menu_chain_icon", menus::symbol),
     ("menu_chain_item_new", menus::symbol),
     ("menu_chain_push", menus::symbol),
@@ -186,8 +225,7 @@ pub fn check(s: &Scan, name: &str, rva: u64) -> R<()> {
 
 /// The NATIVE_FALLBACKS that are not: where their pattern fits nothing, phxpatch may still find them.
 const NOT_PORTED: &[&str] = &[
-    "composer_plus_clicked", "dm_row_render", "header_author_name", "header_time_build", "member_row_a", "member_row_b", "member_row_c",
-    "profile_roles_section", "rtc_panel_text", "voice_name_leaf", "volume_to_slider_position",
+    "rtc_panel_text", "volume_to_slider_position",
 ];
 
 /// `_native_symbols`: a symbol by its pattern, else by its fallback.
@@ -245,6 +283,9 @@ fn callee(x: &Ins) -> Option<u64> { calls_in(std::slice::from_ref(x)).next() }
 
 fn is(x: &Ins, mnemonic: &str, op: &str) -> bool { x.mnemonic == mnemonic && x.op_str == op }
 
+/// `op_str.split(",")[0]`: the first operand, which most instructions write.
+fn first(x: &Ins) -> &str { x.op_str.split(',').next().unwrap_or("") }
+
 /// The functions with a reference to `text`, by start.
 fn naming(s: &Scan, text: &str) -> R<BTreeSet<u64>> { Ok(s.funcs_referencing(text)?.into_iter().map(|f| f.0).collect()) }
 
@@ -254,8 +295,31 @@ fn callees(s: &Scan, f: u64) -> R<BTreeSet<u64>> {
     Ok(calls_in(&s.lx_body(f, None)?).collect())
 }
 
+/// `_callers`: the functions calling `f` (sites outside any function are skipped).
+fn callers(s: &Scan, f: u64) -> BTreeSet<u64> { s.caller_ranges_in(f).into_iter().map(|r| r.0).collect() }
+
 /// The function that starts at `f`, if it has at most `most` bytes.
 fn small(s: &Scan, f: u64, most: u64) -> Option<(u64, u64)> { s.lx_fn(f).filter(|r| r.0 == f && r.1 - r.0 <= most) }
+
+/// The register one of the first `n` instructions keeps `arg` in (`mov R, arg`).
+fn kept(ins: &[Ins], n: usize, arg: &str) -> Option<String> {
+    ins.iter().take(n).find(|x| x.mnemonic == "mov" && x.op_str.strip_suffix(arg).is_some_and(|o| o.ends_with(", "))).map(|x| first(x).to_string())
+}
+
+/// Where the direct jumps among `ins` go.
+fn jump_targets(ins: &[Ins]) -> BTreeSet<u64> { ins.iter().filter(|x| x.mnemonic.starts_with('j') && x.op_str.starts_with("0x")).filter_map(|x| parse_int(&x.op_str)).map(|t| t as u64).collect() }
+
+/// `_last_run`: the instructions that always run right before the call at `site`: after the function's
+/// last call, jump or jump target before it.
+fn last_run(s: &Scan, site: u64) -> R<Vec<Ins>> {
+    let mut ins = s.lx_body(site, None)?;
+    let targets = jump_targets(&ins);
+    if targets.contains(&site) { return Ok(Vec::new()); }
+    ins.retain(|x| x.address < site);
+    let start = ins.iter().rposition(|x| x.mnemonic == "call" || x.mnemonic.starts_with('j')).map_or(0, |k| k + 1);
+    let start = start.max(ins.iter().rposition(|x| targets.contains(&x.address)).unwrap_or(0));
+    Ok(ins.split_off(start))
+}
 
 fn has(ins: &[Ins], mnemonic: &str, op: impl Fn(&str) -> bool) -> bool {
     ins.iter().any(|x| x.mnemonic == mnemonic && op(&x.op_str))
