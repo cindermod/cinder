@@ -554,7 +554,7 @@ export default definePlugin({
     name: "ExpressionManager",
     description: "Clone, edit and delete emojis and stickers, and copy sticker links",
     tags: ["Emotes", "Utility"],
-    authors: [Devs.Ven, Devs.Nuckyz, Devs.Kyuuhachi],
+    authors: [Devs.Ven, Devs.Nuckyz, Devs.scattagain, Devs.sadan, Devs.Kyuuhachi],
     settings,
 
     start() { running = true; },

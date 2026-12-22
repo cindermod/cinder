@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SpotifyCrack, noSpotifyAutoPause: Discord pauses your Spotify after you have been talking in
 // voice for a while. Vencord makes that function return early.
 //

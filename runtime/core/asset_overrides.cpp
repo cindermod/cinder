@@ -184,7 +184,7 @@ bool asset_overrides_set(const std::string& json) {
                         : e.data.size() > kMaxData ? "data over 8 MiB"
                         : !g_alloc ? "data needs rust_alloc, not on this build" : nullptr;
         if (why) {
-            vp_log("asset overrides: %.120s left out: %s", path.c_str(), why);
+            vp_log("asset overrides: one left out: %s", why);
             dropped++;
             continue;
         }
