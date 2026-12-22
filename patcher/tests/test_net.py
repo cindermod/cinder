@@ -207,13 +207,13 @@ def test_nothing_opens_a_url_past_net():
 
 
 # Made with openssl for this file only. The issuer's key was thrown away.
-KEY = """\
------BEGIN EC PRIVATE KEY-----
+KEY = ("-----BEGIN EC PRIVATE KEY-----\n"      # private-check: ok (a made-up test key, nobody trusts it)
+       """\
 MHcCAQEEIOW/LyAt4NN/8OpAp11/kYsRQuQWcN1/ylm4/3+5ur87oAoGCCqGSM49
 AwEHoUQDQgAE6kT6gUDw0S/nwIkWWNoRTGdCTh5jRfjdA/0YrptP4KrA1IlxidIg
 ye7bL3QISDu4f4WW5a0j5OtS4V9yaZebhQ==
 -----END EC PRIVATE KEY-----
-"""
+""")
 CERTS = {
     "ca": """\
 -----BEGIN CERTIFICATE-----
