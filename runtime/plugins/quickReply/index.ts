@@ -41,6 +41,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { MessageFlags } from "@vencord/discord-types/enums";
 import { ChannelStore, FluxDispatcher as Dispatcher, MessageActions, MessageStore, MessageTypeSets, PermissionsBits, PermissionStore, RelationshipStore, SelectedChannelStore, UserStore } from "@webpack/common";
+import { primaryKey } from "cinder/keys";
 
 let currentlyReplyingId: string | null = null;
 let currentlyEditingId: string | null = null;
@@ -119,16 +120,17 @@ export default definePlugin({
     // Its keys only start replies and edits: left to Phoenix where those can't run.
     keybindsNeedMessageClicks: true,
     keybinds: [
-        { key: "ArrowUp", ctrl: true },
-        { key: "ArrowDown", ctrl: true },
-        { key: "ArrowUp", ctrl: true, shift: true },
-        { key: "ArrowDown", ctrl: true, shift: true },
+        // primary: Cmd on macOS, Ctrl elsewhere (Vencord: IS_MAC ? metaKey : ctrlKey).
+        { key: "ArrowUp", primary: true },
+        { key: "ArrowDown", primary: true },
+        { key: "ArrowUp", primary: true, shift: true },
+        { key: "ArrowDown", primary: true, shift: true },
     ],
 
     onKeyDown(e: KeyboardEvent) {
         const isUp = e.key === "ArrowUp";
         if (!isUp && e.key !== "ArrowDown") return;
-        if (!e.ctrlKey || e.altKey) return;
+        if (!primaryKey(e) || e.altKey) return;
 
         if (e.shiftKey)
             nextEdit(isUp);
