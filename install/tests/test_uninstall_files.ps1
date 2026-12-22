@@ -31,9 +31,10 @@ $top = Join-Path ([IO.Path]::GetTempPath()) $id
 $reg = "HKCU:\Software\$id"
 $ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\x', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
     'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.a1b2.tmp', 'update.lock',
-    'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.a1b2.tmp', 'progress.txt')
+    'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.a1b2.tmp', 'progress.txt',
+    '.log-0123456789abcdef0123456789abcdef')
 $users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'themes\a.css')
-$never = @('notes.txt', 'takeover\not given back.lnk', 'canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')
+$never = @('.log-notes.txt', 'notes.txt', 'takeover\not given back.lnk', 'canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')
 
 # (nothing, when the folder is gone)
 function Left { return ((Get-ChildItem -LiteralPath $script:CinderHome -Force -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') }
@@ -91,7 +92,7 @@ function Kept { return ((('app', 'builds', 'launcher.json', 'install.json', 'ins
 function Values([string]$Key) { return (((Get-Item -LiteralPath "$reg\$Key").Property | Sort-Object) -join ', ') }
 try {
     Run 'stable' $false
-    Check 'the settings, the log and what is not this Cinder stay' (Left) 'canary datastore.json launcher.log map-signing notes.txt ptb settings.json takeover themes userplugins'
+    Check 'the settings, the log and what is not this Cinder stay' (Left) '.log-notes.txt canary datastore.json launcher.log map-signing notes.txt ptb settings.json takeover themes userplugins'
     Check 'its own sign-in entries go, others stay' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder PTB, Other | CinderUpdate-ptb, Other'
     Check 'the entry, the record and the script were there until the end' $script:before 'True True True'
     Check 'and then its own entry goes' "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath "$reg\Uninstall\Cinder-ptb")" 'False True'
@@ -144,8 +145,8 @@ try {
     Check 'and what the entry starts finishes' "$(Start-New (Get-ItemProperty -LiteralPath $script:UninstallKey).UninstallString) $(Entry) $(Kept)" '0 none '
     Remove-Item -LiteralPath $script:CinderHome -Recurse -Force
     Run 'stable' $true
-    Check 'purge: only what Cinder makes' (Left) 'canary map-signing notes.txt ptb takeover'
-    Check 'and what stayed is named' $script:StayedBehind 'map-signing, notes.txt, takeover'
+    Check 'purge: only what Cinder makes' (Left) '.log-notes.txt canary map-signing notes.txt ptb takeover'
+    Check 'and what stayed is named' $script:StayedBehind '.log-notes.txt, map-signing, notes.txt, takeover'
     Check 'a linked plugin folder is unlinked, not emptied' (Test-Path -LiteralPath "$top\outside\source.js") $true
     Check 'the signing key is whole' (Test-Path -LiteralPath (Join-Path $script:CinderHome 'map-signing\key.dpapi')) $true
     foreach ($f in 'phoenix-2.0.9\Discord.exe', 'phoenix-2.0.10.partial\x', 'install-state\phoenix.toml', '.cinder-phoenix', 'my films\a.mkv') {
@@ -171,7 +172,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $script:CinderHome 'themes'), 'mine'); [IO.File]::WriteAllText((Join-Path $script:CinderHome 'updates'), 'mine')
     foreach ($try in 1, 2) { $null = Remove-Cinder }
     Check 'a folder with the name of a file stays, twice' ((('settings.json\child.txt', 'launcher.log\child.txt', 'launcher.json\child.txt', 'themes', 'updates') | ForEach-Object { [IO.File]::ReadAllText((Join-Path $script:CinderHome $_)) }) -join ' ') 'mine mine mine mine mine'
-    Check 'and is named' $script:StayedBehind 'launcher.json, launcher.log, map-signing, notes.txt, settings.json, takeover, themes, updates'
+    Check 'and is named' $script:StayedBehind '.log-notes.txt, launcher.json, launcher.log, map-signing, notes.txt, settings.json, takeover, themes, updates'
     Run 'ptb' $true
     Check 'purge of PTB' (Left) ''
     Check 'PTB''s entries only' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder, Other | CinderUpdate, Other'
