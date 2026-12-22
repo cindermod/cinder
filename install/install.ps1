@@ -1953,7 +1953,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     # written beside a file and renamed over it: left behind when that was cut short
     'launcher.json.*.tmp', 'launcher-state.*.tmp', 'update.json.*.tmp', 'update-request.json.*.tmp',
     'install.json.*.tmp', 'install.ps1.*.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new',
-    'launcher.json.broken*', 'install.json.broken*'
+    'launcher.json.broken*', 'install.json.broken*', '.log-????????????????????????????????'
 # What the runtime keeps there, removed with -Purge (as patcher/linux.py's DATA_NAMES). Anything else stays,
 # and the message names it: Cinder's folder also has things that are not Cinder's, like the key a developer's
 # PC signs patch maps with (map-signing, tools/mapkey.py).
