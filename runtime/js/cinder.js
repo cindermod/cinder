@@ -15,11 +15,19 @@
     // sentences, so those are logged, in the words of this list and without the name in them: the place in the code
     // leads to that. After the first text of a warning or an error comes what went wrong: a text or an object there may
     // be a thrown text or an answer, so it is only named.
+    // Modules of Vencord's that Cinder doesn't have, for whoever brings a plugin over.
+    const VENCORD_ONLY = new Set(Object.entries({
+        "@api": "HeaderBar MessagePopover NicknameIcons Styles Themes UserSettings index",
+        "@components": "BaseText CheckedTextInput DonateButton ExpandableHeader Icons index",
+        "@utils": "ChangeList Queue css dependencies guards index intlHash lazy lazyReact localStorage margins mergeDefaults native onlyOnce patches settingsSync text updater",
+        "@webpack": "index patcher types",
+        "@vencord": "types",
+    }).flatMap(([folder, names]) => names.split(" ").map(n => n === "index" ? folder : `${folder}/${n}`)));
     const REASONS = [
         [/^cannot read propert.* of (undefined|null)$|^cannot read properties of (undefined|null)/i, m => `cannot read property of ${m[1] ?? m[2]}`],
         [/^cannot set propert.* of (undefined|null)$|^cannot set properties of (undefined|null)/i, m => `cannot set property of ${m[1] ?? m[2]}`],
-        // What core/js.cpp says about an import. A module of Cinder's may be named; any other can be a path.
-        [/^Cinder has no module '((?:js\/)?(?:@(?:api|components|utils|vencord|webpack)|cinder)[\w\/-]{0,60})(?:\.js)?'$/, m => `Cinder has no module ${m[1]}`],
+        // What core/js.cpp says about an import. One of Vencord's modules is named; anything else could be a path.
+        [/^Cinder has no module '(?:js\/)?([^']*?)(?:\.js)?'$/, m => VENCORD_ONLY.has(m[1]) ? `Cinder has no module ${m[1]}` : "it imports a module that Cinder doesn't have"],
         [/^Cinder has no module /, () => "it imports a module that Cinder doesn't have"],
         [/^cannot read module /, () => "a file that it imports can't be read"],
         ...Object.entries({
@@ -35,8 +43,9 @@
         return name === "SyntaxError" ? "invalid JSON" : undefined;
     };
     // Cinder's own words to the author of a plugin, with nothing in them but what that plugin's code says.
-    const ours = new WeakSet();
-    const mistake = text => { const e = new Error(text); ours.add(e); return e; };
+    // The log has these words, not what the error says later.
+    const ours = new WeakMap();
+    const mistake = text => { const e = new Error(text); ours.set(e, text); return e; };
     // What anybody hands over can fail when it is read. Writing a line into the log must never break anything.
     const read = (o, k) => { try { return o[k]; } catch { return undefined; } };
     const isError = v => { try { return v instanceof Error; } catch { return false; } };
@@ -65,7 +74,7 @@
     // loading: a file was being read, so what can't be parsed is code.
     const errorWords = (e, loading) => {
         const name = read(e, "name"), text = read(e, "message"), status = read(e, "status"), code = read(e, "code") ?? read(read(e, "body") ?? {}, "code");
-        const reason = ours.has(e) ? text : loading && name === "SyntaxError" ? "not JavaScript, or an import of something that isn't there" : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined;
+        const reason = ours.get(e) ?? (loading && name === "SyntaxError" ? "not JavaScript, or an import of something that isn't there" : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined);
         const where = placesOf(read(e, "stack")).filter(m => FILES.has(m[1]) || USER_FILE.test(m[1])).map(m => `    at ${FILES.get(m[1]) ?? m[1]}:${m[2]}`);
         return [KINDS.has(name) ? name : "Error", ...reason ? [reason] : [], ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
             + (where.length ? `\n${where.join("\n")}` : "");

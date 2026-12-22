@@ -16,11 +16,11 @@ static void check(const char* what, const std::string& got, const std::string& w
 int main() {
     JSRuntime* rt = JS_NewRuntime();
     JSContext* ctx = JS_NewContext(rt);
-    ErrorLog log;
+    ErrorLog log([](const std::string& file) { return file == "js/cinder.js"; });
     auto run = [&](const std::string& code, const char* name) { return JS_Eval(ctx, code.c_str(), code.size(), name, JS_EVAL_TYPE_GLOBAL); };
     // What the log gets when `code` throws; "" when it doesn't.
-    auto thrown = [&](const std::string& code) {
-        JSValue r = run(code, "user plugin 1 of 2");
+    auto thrown = [&](const std::string& code, const char* file = "user plugin 1 of 2") {
+        JSValue r = run(code, file);
         std::string out;
         if (JS_IsException(r)) {
             JSValue e = JS_GetException(ctx);
@@ -30,7 +30,8 @@ int main() {
         JS_FreeValue(ctx, r);
         return out;
     };
-    check("before cinder.js has run, the whole error", thrown("throw new Error('our own')").substr(0, 16), "Error: our own  ");
+    check("before cinder.js has run, its kind and the place", thrown("throw new RangeError('alice wrote this')"), "RangeError at a plugin's file:1:7");
+    check("... in one of Cinder's files", thrown("throw new RangeError('alice wrote this')", "js/cinder.js"), "RangeError at js/cinder.js:1:7");
 
     JS_FreeValue(ctx, run("globalThis.__native = new Proxy({ now: () => Date.now(), pluginSettings: () => '{}', dataLoad: () => '{}', "
                           "nativeHelpers: () => '[]' }, { get: (t, k) => k in t ? t[k] : () => undefined });", "stub.js"));
@@ -52,10 +53,17 @@ int main() {
     check("an error that throws when it is read",
           std::to_string(thrown("throw new Proxy(new Error('alice'), { get() { throw new Error('alice'); } })").find("alice") == std::string::npos), "1");
 
-    ErrorLog none;   // cinder.js without errorText
+    // Cinder's own words to an author are in the log as they were made, whatever becomes of the error.
+    const std::string own = "try { __cinder.definePlugin({}); } catch (e) { ";
+    check("Cinder's own words", thrown(own + "throw e; }").substr(0, 35), "Error, definePlugin: name required\n");
+    check("... with another message", thrown(own + "e.message = 'alice wrote this'; throw e; }").substr(0, 35), "Error, definePlugin: name required\n");
+    check("a module that Cinder doesn't have, by a name nobody knows", thrown("throw new ReferenceError(\"Cinder has no module 'js/@utils/alice.js'\")"),
+          "ReferenceError, it imports a module that Cinder doesn't have\n    at user plugin 1 of 2:1");
+
+    ErrorLog none([](const std::string&) { return false; });   // cinder.js without errorText
     none.core_ran(ctx);
     JSValue e = JS_NewString(ctx, "alice wrote this");
-    check("nothing to read it with", none.line(ctx, e, false), "an error that can't be read");
+    check("nothing to read it with", none.line(ctx, e, false), "Error");
     JS_FreeValue(ctx, e);
     printf("%d/%d passed\n", all - bad, all);
     return bad ? 1 : 0;   // the runtime isn't freed: the log keeps errorText
