@@ -35,6 +35,10 @@ for (const [name, code] of Object.entries(CHANGES)) {
 check("nothing outside was made", fs.existsSync(outside), false);
 const fine = run("fine", "fs.writeFileSync(inside, 'y'); fs.rmSync(inside); fs.readFileSync(process.execPath)");
 check("the same inside, and reading anywhere: fine", [fine.status, fine.stdout.trim()], [0, "went on"]);
+// What a Node program prints that a test starts: nothing about the lock, but every other warning and every error.
+const says = code => spawnSync(process.execPath, ["-e", code], { encoding: "utf8" });
+check("a program that a test starts prints nothing about the lock", [says("console.log(1)")].map(r => [r.status, r.stdout.trim(), r.stderr]), [[0, "1", ""]]);
+check("its own warnings and errors stay", [says("process.emitWarning('kept')").stderr.includes("Warning: kept"), says("throw new Error('kept')").stderr.includes("Error: kept")], [true, true]);
 // The lock is for tests. A tool that loads it, through whatever it imports, would be locked in as well.
 const tools = path.join(R, "tools"), seen = new Map();
 const follow = (file, from) => {
