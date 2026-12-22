@@ -14,7 +14,7 @@ const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const textOf = t => nodes(t).map(x => x.s ?? "").join("");
 
 const SEND = 1n << 10n | 1n << 11n | 1n << 18n, EMBED = 1n << 14n;
-async function session({ enter = true, modalWorks = true, premium = 0 } = {}) {
+async function session({ enter = true, modalWorks = true, premium = 0, user = "1" } = {}) {
     const stored = new Map([["Cinder.welcomeSeen", "true"]]), slots = new Map(), opened = [], closed = [], toasts = [], off = new Set();
     const C = bootCinder({
         now: () => now, pluginEnabled: n => !off.has(n),
@@ -39,14 +39,18 @@ async function session({ enter = true, modalWorks = true, premium = 0 } = {}) {
         merged_members: [[{ user_id: "1", roles: [] }]],
         private_channels: [{ id: "dm", type: 1, recipient_ids: ["8"] }],
     };
-    const event = JSON.stringify({ op: 0, t: "READY", d });
-    C.flux("READY", C.intercept("READY", event) || event);
+    const login = id => {
+        d.user.id = d.merged_members[0][0].user_id = id;
+        const event = JSON.stringify({ op: 0, t: "READY", d });
+        C.flux("READY", C.intercept("READY", event) || event);
+    };
+    login(user);
     const send = (channel, content) => {
         const r = C.http("req:POST /channels/:id/messages", `/channels/${channel}/messages`, 0, JSON.stringify({ content }));
         return r ? JSON.parse(r).content : content;
     };
     return {
-        C, P, opened, closed, toasts, off, stored, send,
+        C, P, opened, closed, toasts, off, stored, send, login,
         enter: (text, channel = "shut") => C.refuseSend(text, channel),
         tree: () => JSON.parse(slots.get("modal:" + opened.at(-1)) || "null"),
         click(label) {
@@ -96,6 +100,13 @@ s.C.modalClosed(s.opened.at(-1));
 s.enter(FAKE);
 s.off.add("FakeNitro"); s.C.sync();
 check("plugin off: the question closes, nothing is held", [s.opened.length - s.closed.length <= 2, s.closed.at(-1) === s.opened.at(-1), s.enter(FAKE)], [true, true, false]);
+
+s = await session();
+s.enter(FAKE);
+s.click("Let it through");
+await new Promise(r => setImmediate(r));
+s.login("2");
+check("a yes of one account is none of another", [s.enter(FAKE), s.opened.length], [true, 2]);
 
 s = await session({ premium: 2 });
 check("real Nitro: the emoji is real, no question", [s.enter(FAKE), s.opened.length, s.send("shut", FAKE)], [false, 0, FAKE]);

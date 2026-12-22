@@ -29,6 +29,7 @@ import { closeModal, hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, EmojiStore, GuildMemberStore, GuildStore, PermissionsBits, PermissionStore, showToast, UserStore } from "@webpack/common";
 import { hostHas } from "cinder/host";
+import { accountGeneration } from "cinder/stores";
 
 import { openCannotEmbedModal } from "./CannotEmbedModal";
 
@@ -224,8 +225,9 @@ function rewriteOutgoing(body: any, channelId: string, send: boolean) {
 
 // ---- asking before a fake emoji goes where links aren't shown ----
 
-// The message the question is about. ok: it may go. at: when Enter was last pressed for it.
-let asked: { channelId: string; text: string; ok: boolean; at: number; modal?: string; } | null = null;
+// The message the question is about. ok: it may go. at: when Enter was last pressed for it. gen: the
+// account it was asked for. A yes doesn't count for another one.
+let asked: { channelId: string; text: string; gen: number; ok: boolean; at: number; modal?: string; } | null = null;
 // Enter held down repeats faster than this, and must not count as an answer.
 const REPEAT_MS = 1000;
 
@@ -243,7 +245,7 @@ function askFirst(channelId: string, text: string) {
     if (hasPermission(channelId, PermissionsBits.EMBED_LINKS) || bypassSendEmojis(text, channelId) === text) return false;
 
     const now = Date.now();
-    if (asked && asked.channelId === channelId && asked.text === text) {
+    if (asked && asked.gen === accountGeneration() && asked.channelId === channelId && asked.text === text) {
         if (asked.ok) return false;
         // The question is open and Enter is pressed again: that is a yes. So a window that nobody
         // sees never keeps a message from being sent.
@@ -256,7 +258,7 @@ function askFirst(channelId: string, text: string) {
     }
 
     forgetQuestion();
-    const question: NonNullable<typeof asked> = asked = { channelId, text, ok: false, at: now };
+    const question: NonNullable<typeof asked> = asked = { channelId, text, gen: accountGeneration(), ok: false, at: now };
     question.modal = openCannotEmbedModal(settings, () => {
         question.ok = true;
         showToast("Press Enter to send it");
