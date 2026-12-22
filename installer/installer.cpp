@@ -542,7 +542,7 @@ std::wstring do_install(bool desktop) {
 // empty: what is still in it was not given back.
 constexpr const wchar_t* kOurDirs[] = {L"builds", L"updates", L"app.prev", L"app.new", L"app.old", L"app.failed"};
 constexpr const wchar_t* kOurFiles[] = {
-    L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock",
+    L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock", L"open.lock", L"waiting.lock",
     L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
     L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico",
     // written beside a file and renamed over it: left behind when that was cut short

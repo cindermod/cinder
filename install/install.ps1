@@ -1763,7 +1763,7 @@ function Remove-EmptyFolder([string]$Folder) {
 # (launcher/tests/test_uninstall_lists.py compares them). Settings, plugins, themes and the logs of the
 # launcher and the runtime stay. takeover goes only when it is empty: what is still in it was not given back.
 $CinderDirs = 'builds', 'updates', 'app.prev', 'app.new', 'app.old', 'app.failed'
-$CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock',
+$CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock', 'open.lock', 'waiting.lock',
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
     # written beside a file and renamed over it: left behind when that was cut short
