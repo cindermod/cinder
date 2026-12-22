@@ -88,6 +88,32 @@ Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
 6. Plugin off: everything as in step 1.
 The log has `NotificationVolume: hook MH_OK` and `ring and call sound hooks MH_OK` at startup.
 
+## Pictures in an open settings window
+Windows. Needs this as `Cinder/userplugins/pictures.js`, then a restart, and `CINDER_DIAG` off:
+```js
+import definePlugin, { OptionType } from "@utils/types";
+import { definePluginSettings } from "@api/Settings";
+import { React } from "@webpack/common";
+const h = React.createElement, N = 60;   // then 241
+const pic = i => h("img", { width: 32, height: 32,
+    src: `https://cdn.discordapp.com/embed/avatars/${i % 6}.png?n=${i}` });
+export default definePlugin({
+    name: "PicturesTest", description: "test", authors: [{ name: "test", id: 0n }],
+    settings: definePluginSettings({ all: { type: OptionType.COMPONENT, description: "",
+        component: () => h("div", null, Array.from({ length: N }, (_, i) => h("div", null, pic(i), ` ${i}`))) } }),
+});
+```
+1. Open its settings and don't touch the mouse, wheel or keyboard. The pictures appear by
+   themselves, a few at a time, all 60 within about 10 seconds.
+2. Scroll and hover while they load: nothing jumps, and the window stays smooth.
+3. Close the window while pictures still load, open it again: the rest appear by themselves.
+4. With `N = 241`: 240 pictures appear and one row stays blank. Leave it open for ten minutes and count
+   the requests to cdn.discordapp.com for `embed/avatars` (a proxy or the network log): 240 in all, never
+   more than 6 at the same time. The CPU use goes back to what it was.
+5. Close it, wait 5 seconds, open the settings of a plugin with other pictures (ReviewDB's list): they load.
+6. In an open settings window, a component that changes by itself (Updater during a check) shows the
+   change within a second, with no hover.
+
 ## NoPendingCount
 Windows, 2.0.101989. Needs the alt, not friends with the main account. Each count is its own result:
 write down what each one did.
