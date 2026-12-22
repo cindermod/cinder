@@ -61,6 +61,7 @@ import ed25519  # noqa: E402
 from mapapply import made, map_name, not_looked_for  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
+import mapshape  # noqa: E402
 import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
 
@@ -188,11 +189,14 @@ def write_index(out):
         try:
             with open(path, encoding="utf-8") as f:
                 m = json.load(f)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
             continue
-        maps.append(mappublish.index_entry(fn, m, path))
+        try:
+            maps.append(mappublish.index_entry(fn, m, path))
+        except (AttributeError, TypeError):       # a map in a form no map has: never signed, not worth listing
+            continue
     with open(os.path.join(out, INDEX), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"format": 1, "maps": maps}, indent=1) + "\n")
     return maps
@@ -310,22 +314,23 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
 SIGNABLE = ("verified-static", "verified", "supported")   # what sign --all and a stored key sign
 
 
-def sign_file(path, password, pubkey=None):
+def sign_file(path, password, pubkey=None, unchecked=False):
     """Sign the map at path with the key from `password` (the map signing password); writes it
     only when that key is the expected one. The password and the seed are never printed or written."""
     seed = hashlib.sha256(password.encode("utf-8")).digest()
     try:
-        return sign_with_seed(path, seed, pubkey)
+        return sign_with_seed(path, seed, pubkey, unchecked=unchecked)
     finally:
         del seed
 
 
-def sign_with_seed(path, seed, pubkey=None, statuses=None):
+def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False):
     """Sign the map at path with the 32-byte seed; writes it only when the seed gives the expected
     key and the new signature verifies. statuses: only maps with one of these statuses are signed
-    (PermissionError otherwise); None signs any status (Inimi's own `sign MAP`). Either way a
-    verified or supported map is signed only with a passing live launch in checks.live
-    (mapverify.live_ok), else PermissionError."""
+    (PermissionError otherwise). Any map must look like one Cinder's tools make (mapshape.why_not),
+    unless unchecked is set: that is for one map a person has looked at (`sign MAP --unchecked`), and
+    signs any status when statuses is None. Either way a verified or supported map is signed only with
+    a passing live launch in checks.live (mapverify.live_ok), else PermissionError."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
     import base64
@@ -333,6 +338,8 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None):
         raise PermissionError("that password doesn't give the key in patcher/map_pubkey.py: nothing was written")
     with open(path, encoding="utf-8") as f:
         m = json.load(f)
+    if not isinstance(m, dict):
+        raise PermissionError(f"{path}: not a map: nothing was written")
     if statuses is not None and m.get("status") not in statuses:
         raise PermissionError(f"{path}: status {m.get('status')!r} is not signed automatically "
                               f"(only {', '.join(statuses)}): nothing was written")
@@ -341,6 +348,9 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None):
         raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
                               f"attestation first, or keep it verified-static)")
     m = {**m, "signature": None}
+    why = None if unchecked else mapshape.why_not(os.path.basename(path), m, statuses or SIGNABLE)
+    if why:
+        raise PermissionError(f"{path}: {why}: nothing was written")
     sig = ed25519.sign(seed, pm.signing_bytes(m))
     signed = {**m, "signature": pm.SIG_PREFIX + base64.b64encode(sig).decode()}
     if not pm.check_signature(signed, pubkey):
@@ -404,7 +414,7 @@ def folder_maps(folder):
         try:
             with open(path, encoding="utf-8") as f:
                 m = json.load(f)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if mappublish.is_map(fn, m):
             yield path, m
@@ -432,7 +442,8 @@ def skipped(what):
 
 
 def sign_all(folder, seed, pubkey=None):
-    """Sign every unsigned map in folder whose status is in SIGNABLE (never an experimental one).
+    """Sign every unsigned map in folder whose status is in SIGNABLE (never an experimental one) and that
+    looks like a map Cinder's tools make (mapshape).
     Returns [(path, "signed" or why not)]."""
     done = []
     for path, status in unsigned_maps(folder):
@@ -442,8 +453,8 @@ def sign_all(folder, seed, pubkey=None):
         try:
             sign_with_seed(path, seed, pubkey, SIGNABLE)
             done.append((path, "signed"))
-        except (PermissionError, RuntimeError, OSError, ValueError) as e:
-            done.append((path, f"not signed: {e}"))
+        except (PermissionError, RuntimeError, OSError, ValueError, TypeError, AttributeError) as e:
+            done.append((path, f"not signed: {e}"))      # only this one: the others still get signed
     return done
 
 
@@ -475,6 +486,9 @@ def main(argv=None):
     s.add_argument("--key-store", nargs="?", const="", metavar="PATH",
                    help="unattended: the key stored by key-setup (default place, or PATH); only "
                         "verified-static or better maps are signed")
+    s.add_argument("--unchecked", action="store_true",
+                   help="one map, by hand: sign it although it doesn't look like a map Cinder's tools make "
+                        "(mapshape.py). Only after looking at every edit in it yourself")
     k = sub.add_parser("key-setup", help="store the signing key for the scheduled job (asks for the password once)")
     k.add_argument("--key-store", metavar="PATH", help="where (default: mapkey.default_path())")
     i = sub.add_parser("index", help="rewrite DIR/index.json")
@@ -529,7 +543,7 @@ def main(argv=None):
     if a.cmd == "publish":
         done, refused = mappublish.publish(a.dirs, a.out, min_status=a.min_status)
         for path, why in refused:
-            print(f"not published: {path}: {why}")
+            print(mapshape.shown(f"not published: {path}: {why}"))
         print(f"published {len(done)} map(s) into {a.out}")
         if a.to:
             try:
@@ -589,6 +603,8 @@ def main(argv=None):
     if a.cmd == "sign":
         if bool(a.map) == bool(a.all):
             ap.error("sign: give a map or --all DIR")
+        if a.unchecked and (a.all or a.key_store is not None):
+            ap.error("sign: --unchecked is for one map, signed by hand")
         if a.key_store is not None:
             import mapkey
             try:
@@ -604,11 +620,12 @@ def main(argv=None):
             if a.all:
                 results = sign_all(a.all, seed)
                 for path, what in results:
-                    print(f"{path}: {what}")
+                    print(mapshape.shown(f"{path}: {what}"))
                 return 0 if all(w == "signed" or skipped(w) for _, w in results) else 1
-            sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None)
+            sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None,
+                           unchecked=a.unchecked)
         except PermissionError as e:
-            print(e, file=sys.stderr)
+            print(mapshape.shown(e), file=sys.stderr)
             return 1
         finally:
             del seed
