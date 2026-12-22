@@ -4,7 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 exec 2>/dev/null   # the shell says each crash, too
 work=${1:-$PWD/build/crash}; mkdir -p "$work"
-swiftc -DDEBUG -Onone -swift-version 5 -o "$work/cinder-crash-host" CrashHost/main.swift Framework/{Trail,Crashes,Host,EngineThread,Store,Feature}.swift System/{links,fetch}.swift \
+swiftc -DDEBUG -Onone -swift-version 5 -o "$work/cinder-crash-host" CrashHost/main.swift Framework/{Trail,Crashes,Host,EngineThread,Store,Feature,Log,Secrets,Web}.swift System/{links,fetch}.swift \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __cinder -Xlinker Generated/cinder.bin 2>&1 | grep -E "error:" && exit 1
 H() { "$work/cinder-crash-host" "$work/data" "$@"; } 2>/dev/null
 bad=0

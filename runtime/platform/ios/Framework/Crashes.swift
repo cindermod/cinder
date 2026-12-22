@@ -109,6 +109,14 @@ public final class Crashes: @unchecked Sendable {
         }
     }
 
+    /// Nothing is off any more, and nobody is remembered.
+    func forget() {
+        lock.withLock {
+            state = State(build: state.build)
+            save()
+        }
+    }
+
     struct Line: Equatable { let name: String, isPlugin: Bool, text: String }
     /// What is off and why, for the settings.
     var lines: [Line] {

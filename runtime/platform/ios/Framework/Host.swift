@@ -1,7 +1,6 @@
 import Foundation
 import JavaScriptCore
 import MachO
-import os
 
 /// What build.mjs made (runtime/host), linked into this framework by bundle.mjs and project.yml: a
 /// length, JSON with where each module is, and the modules. It is read from the file when needed.
@@ -16,6 +15,8 @@ enum Bundled {
         let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
         let options: [Option]
         let hides: [String]?
+        let secrets: [String]?   // the options that are
+        let keeps: Bool?         // saves lists or data of its own
 
         /// Which of Discord's own rows it can hide in a menu. The menu itself doesn't say so.
         var hidesLine: String? {
@@ -38,6 +39,7 @@ enum Bundled {
     }()
 
     static var info: Info { all.file.info }
+    static let secrets: [String: Set<String>] = Dictionary(uniqueKeysWithValues: info.plugins.map { ($0.name, Set($0.secrets ?? [])) })
     /// As text, for the runtime.
     static var header: String { String(decoding: all.header, as: UTF8.self) }
     static func source(_ name: String) -> String? {
@@ -74,11 +76,19 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     static let patience: TimeInterval = 5
 
     @objc public static let shared = CinderHost(defaults: .standard, trail: Trail(file: trailFile))
-    private static let trailFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cinder/running")
+    static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cinder")
+    private static let trailFile = folder.appendingPathComponent("running")
+    /// Everything stored was deleted (forget). Whoever keeps something of its own starts anew. Any thread.
+    @objc public static let forgot = Notification.Name("CinderForgot")
     public let store: SettingsStore
     /// What is running now, and what the last start's end means.
     let trail: Trail
     public let crashes: Crashes
+    /// What plugins print. The system's log never gets it.
+    let log: CinderLog
+    private let folder: URL
+    /// The plugins' own data (@api/DataStore), a file next to the app's other data.
+    private var dataFile: URL { folder.appendingPathComponent("datastore.json") }
 
     /// Fixed words about what happened, never anything from Discord.
     @objc public var onReport: ((String) -> Void)?
@@ -105,12 +115,17 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     // Only on Cinder's thread:
     private var context: JSContext?, phone: JSValue?, kernel: JSValue?
     private var system: [String: CinderFeature] = [:]
-    private static let log = Logger(subsystem: "dev.inimi.cinder", category: "runtime")
+    private var engine = 0   // grows when the runtime starts again: answers for the one before are dropped
 
     public convenience init(defaults: UserDefaults) { self.init(defaults: defaults, trail: Trail(file: nil)) }
 
-    init(defaults: UserDefaults, trail: Trail) {
-        store = SettingsStore(defaults: defaults)
+    init(defaults: UserDefaults, trail: Trail, secrets: SecretStore = Keychain(), folder: URL = CinderHost.folder,
+         log: CinderLog = CinderLog(names: Set(Bundled.info.plugins.map(\.name) + Bundled.info.features))) {
+        let store = SettingsStore(defaults: defaults, secrets: secrets)
+        store.onSecret = { log.hide($0) }
+        self.store = store
+        self.log = log
+        self.folder = folder
         self.trail = trail
         crashes = Crashes(defaults: defaults, last: trail.last, plugins: Bundled.info.plugins.map(\.name), features: Bundled.info.features, build: Self.build)
         super.init()
@@ -157,15 +172,17 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         self.context = context
         context.exceptionHandler = { [weak self] context, error in
             context?.exception = error
-            Self.log.error("\(error?.toString() ?? "", privacy: .private)")
-            self?.onReport?("exception")
+            guard let self else { return }
+            let plugin = Bundled.info.plugins.first { Trail.id($0.name) == self.trail.plugin }?.name ?? ""
+            self.log.add(.exception, plugin, error?.toString() ?? "")
+            self.onReport?("exception")
         }
         let link = JSValue(newObjectIn: context)!
         link.setValue(["platform": "ios", "arch": "arm64"], forProperty: "info")
         let off = Set(crashes.offFeatures)
         for id in Bundled.info.features where !off.contains(id) {
             guard let type = NSClassFromString("CinderSystem_" + id.replacingOccurrences(of: ".", with: "_")) as? CinderFeature.Type else { continue }
-            system[id] = trail.note(.system, plugin: 0, feature: Trail.id(id), step: .hook) { type.init(host: SystemLink(host: self, feature: id)) }
+            system[id] = trail.note(.system, plugin: 0, feature: Trail.id(id), step: .hook) { type.init(host: SystemLink(host: self, feature: id, engine: engine)) }
         }
         link.setValue(Array(system.keys).sorted(), forProperty: "system")
         link.setValue(native(context), forProperty: "native")
@@ -173,7 +190,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         let send: @convention(block) (Int, String, String, String) -> Any? = { [weak self] session, feature, name, args in
             self?.send(session, feature, name, args)
         }
-        let log: @convention(block) (String, String) -> Void = { level, text in Self.write(level, text) }
+        let log = logBlock
         let report: @convention(block) (String) -> Void = { [weak self] in self?.onReport?($0) }
         let changed: @convention(block) () -> Void = { [weak self] in self?.onChange?() }
         for (name, block) in ["source": source, "send": send, "log": log, "report": report, "changed": changed] as [String: Any] {
@@ -203,7 +220,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         let store = self.store
         func add(_ name: String, _ block: Any) { native.setObject(block, forKeyedSubscript: name as NSString) }
         let now: @convention(block) () -> Double = { Date().timeIntervalSince1970 * 1000 }
-        let log: @convention(block) (String, String) -> Void = { level, text in Self.write(level, text) }
+        let log = logBlock
         let wake: @convention(block) () -> Void = { [weak self] in self?.thread.tick(in: 0) }
         let get: @convention(block) (String, String) -> String? = {
             if $0 == "Cinder", $1 == "changeMessages" { return String(store.changesMessages) }
@@ -228,22 +245,52 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             self?.lock.withLock { self?.options[plugin] = JSON.value(state) as? [String: [String]] }
             self?.onChange?()
         }
-        // The plugins' own data (@api/DataStore), a file next to the app's other data.
-        let load: @convention(block) () -> Any? = { (try? String(contentsOf: Self.dataFile, encoding: .utf8)) ?? NSNull() }
+        let file = dataFile
+        let load: @convention(block) () -> Any? = { (try? String(contentsOf: file, encoding: .utf8)) ?? NSNull() }
         let save: @convention(block) (String) -> Bool = {
-            try? FileManager.default.createDirectory(at: Self.dataFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            return (try? Data($0.utf8).write(to: Self.dataFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            return (try? Data($0.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
         }
         for (name, block) in ["now": now, "log": log, "wake": wake, "settingGet": get, "pluginSettings": all, "settingSet": set,
                               "pluginEnabled": enabled, "settingsGen": generation, "optionState": optionState,
                               "dataLoad": load, "dataSave": save] as [String: Any] { add(name, block) }
         return native
     }
-    private static let dataFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cinder/datastore.json")
+    /// level, text, and the plugin or the feature it is about.
+    private var logBlock: @convention(block) (String, String, String) -> Void {
+        return { [log] level, text, who in log.add(level: level, who, text) }
+    }
 
-    /// What plugins log may hold anything, so the system keeps it out of what others can read.
-    private static func write(_ level: String, _ text: String) {
-        if level == "error" { log.error("\(text, privacy: .private)") } else { log.debug("\(text, privacy: .private)") }
+    // MARK: reset
+
+    /// Deletes everything Cinder has stored: the settings of this and of earlier versions, the secrets, the plugins'
+    /// data, the crash notes and the log. Then the runtime starts as after an installation. Any thread; done gets
+    /// false when something couldn't be deleted.
+    func forget(_ done: @escaping (Bool) -> Void = { _ in }) {
+        thread.async { [weak self] in
+            guard let self else { return }
+            // The plugins undo what they did in Discord. What they still have in memory goes with their engine, so
+            // nobody can save it again.
+            let ran = self.context != nil
+            self.phone?.invokeMethod("stop", withArguments: [])
+            self.engine += 1
+            (self.phone, self.kernel, self.context) = (nil, nil, nil)
+            self.system = [:]
+            self.lock.withLock { self.live = false; self.options = [:] }
+
+            var gone = self.store.forget()
+            self.crashes.forget()
+            self.trail.forget()
+            // "running" is what Cinder is doing now. It holds nothing of an earlier start.
+            for file in (try? FileManager.default.contentsOfDirectory(at: self.folder, includingPropertiesForKeys: nil)) ?? [] where file.lastPathComponent != "running" {
+                do { try FileManager.default.removeItem(at: file) } catch { gone = false }
+            }
+            self.log.clear()
+            NotificationCenter.default.post(name: Self.forgot, object: self)
+            if ran { self.start() }
+            self.onChange?()
+            done(gone)
+        }
     }
 
     private func tick() {
@@ -346,6 +393,17 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         }
     }
 
+    /// For the system features, whose answers can come after the runtime they were for is gone.
+    fileprivate func ask(engine: Int, _ feature: String, _ name: String, _ args: String) -> String? {
+        thread.sync(timeout: Self.patience) { [weak self] in
+            guard let self, engine == self.engine, self.phone != nil else { return nil }
+            return self.from(0, feature, name, args)
+        }
+    }
+    fileprivate func tell(engine: Int, _ feature: String, _ name: String, _ args: String) {
+        thread.async { [weak self] in if let self, engine == self.engine, self.phone != nil { _ = self.from(0, feature, name, args) } }
+    }
+
     /// The same without waiting.
     @objc(tell:feature:name:args:)
     public func tell(_ session: Int, _ feature: String, _ name: String, _ args: String) {
@@ -400,14 +458,14 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 /// What a system feature gets (Feature.swift).
 final class SystemLink: NSObject, CinderFeatureHost {
     private weak var host: CinderHost?
-    private let feature: String
-    init(host: CinderHost, feature: String) { self.host = host; self.feature = feature }
+    private let feature: String, engine: Int
+    init(host: CinderHost, feature: String, engine: Int) { self.host = host; self.feature = feature; self.engine = engine }
     func ready() {}
     func missing() {}
     func call(_ name: String, args: [Any]) -> Any? {
-        JSON.text(args).flatMap { host?.ask(0, feature, name, $0) }.flatMap(JSON.value)
+        JSON.text(args).flatMap { host?.ask(engine: engine, feature, name, $0) }.flatMap(JSON.value)
     }
-    func post(_ name: String, args: [Any]) { if let text = JSON.text(args) { host?.tell(0, feature, name, text) } }
+    func post(_ name: String, args: [Any]) { if let text = JSON.text(args) { host?.tell(engine: engine, feature, name, text) } }
     func later(_ pending: NSNumber, done: @escaping (Any?) -> Void) { done(nil) }
     func report(_ word: String) { host?.onReport?(word) }
     func tree(_ slot: String, _ tree: String) { host?.onTree?(slot, tree) }
