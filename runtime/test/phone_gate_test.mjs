@@ -199,7 +199,6 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     check("what a name in it needs stays", pathOf("/channels/1/messages/2/reactions/%F0%9F%91%8D/@me?type=0&x=%2F"), "/channels/1/messages/2/reactions/%F0%9F%91%8D/@me?type=0&x=%2F");
 }
 {   // ---- "Send anyway" belongs to the file, not to its name ----
-    const HIDDEN = /[\u2061-\u2063]/;
     const b = await begin({ crashed: NAMES }), file = b.up.file(MINE), HTTP = http(b.p);
     await b.file(file, "look");
     const press = b.d.alerts.at(-1).buttons.find(x => x.text === "Send anyway");
@@ -209,19 +208,84 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     other.catch(() => { });
     await spin(b.p, 40);
     check("the message goes with its file, another file of the same name waits", [b.contents(), b.server.sent.filter(s => /attachments$/.test(s.url)).length, b.d.alerts.length], [["look"], 1, 2]);
-    ok("what marks the file never leaves", !HIDDEN.test(JSON.stringify(b.server.sent.map(s => s.body))));
-    check("and its name is its own again", file.filename, MINE);
+    check("the file is an ordinary one again", Object.getOwnPropertyDescriptor(file, "filename"), { value: MINE, writable: true, enumerable: true, configurable: true });
     // Converted while it uploads.
     const c = await begin({ crashed: NAMES });
     await c.file(c.up.file("Anna passport.HEIC", { converted: "Anna passport.jpg" }), "look");
     await c.answer("Send anyway");
     check("a converted picture: one question", [c.contents(), c.names(), c.d.alerts.length], [["look"], ["Anna passport.jpg"], 1]);
-    // Two files, one question; and the plugin is switched off in between.
+    // The plugin is switched off in between.
     const e = await begin({ crashed: NAMES });
     await e.file(e.up.file(MINE), "look");
     e.p.setPlugin("AnonymiseFileNames", false);
     await e.answer("Send anyway");
-    ok("switched off meanwhile: nothing of the mark leaves either", e.contents().length === 1 && !HIDDEN.test(JSON.stringify(e.server.sent.map(s => s.body))));
+    check("switched off meanwhile: it goes, with its own name", [e.contents(), e.names()], [["look"], [MINE]]);
+}
+{   // ---- nothing is put into a name, so nothing can get out: whoever reads it, and however a request is made ----
+    const { endPass, hasPass, pass } = await import("../host/react-native/lib/filenames.js");
+    const PLAIN = /^[ -~]*$/, names = ["holiday-anna.png", "letter.pdf"];
+    const open = () => { const files = names.map((filename, i) => ({ filename, currentSize: i + 1 })); pass(files); return files; };
+    const moment = async n => { for (let i = 0; i < n; i++) await null; };
+    // Every way to look at a file while its pass is open: the uploader, Discord's events, a draft that is saved, a label.
+    const readers = {
+        "a request": f => ({ files: f.map((x, i) => ({ filename: x.filename, id: i })) }),
+        "a request as text": f => JSON.stringify({ files: f.map((x, i) => ({ filename: x.filename, id: i })) }),
+        "two names in one text": f => ({ note: `files: ${f[0].filename}, ${f[1].filename}` }),
+        "nested ten levels deep": f => { let deep = { filename: f[0].filename }; for (let i = 0; i < 10; i++) deep = { x: deep }; return deep; },
+        "a request with a field that can't be read": f => { const bad = { files: [{ filename: f[0].filename }] }; Object.defineProperty(bad, "odd", { get() { throw new Error("x"); } }); return bad; },
+        "the file itself, saved as a draft": f => JSON.parse(JSON.stringify(f)),
+        "a copy of the file": f => f.map(x => ({ ...x })),
+        "a name in an address": f => `https://storage/${encodeURIComponent(f[0].filename)}`,
+        "a name Discord makes of it": f => f.map(x => x.filename.replace(/\.[^.]+$/, ".jpg")),
+    };
+    for (const [what, look] of Object.entries(readers)) {
+        const text = JSON.stringify(look(open()));
+        ok(`${what}: only the file's own name`, PLAIN.test(text) && !/\\u|%E2/i.test(text), text);
+    }
+    const asks = f => ({ files: f.map((x, i) => ({ filename: x.filename, file_size: x.currentSize, id: String(i) })) });
+    let f = open();
+    check("both files in one request", [hasPass(asks(f)), hasPass(asks(f))], [true, false]);
+    f = open();
+    check("the same as text", hasPass(JSON.stringify(asks(f))), true);
+    f = open();
+    check("one after the other", f.map(x => hasPass(asks([x]))), [true, true]);
+    f = open();
+    f[0].filename = "holiday-anna.jpg";
+    check("named anew by Discord", hasPass(asks([f[0]])), true);
+    f = open();
+    const later = asks([f[0]]);
+    await moment(2);
+    check("after a step or two of Discord's own", hasPass(later), true);
+    f = open();
+    const late = asks([f[0]]);
+    await moment(40);
+    check("the name was read long ago: asked again", hasPass(late), false);
+    f = open();
+    check("another file of the same name, while nobody reads this one", hasPass({ files: [{ filename: names[0], id: "0" }] }), false);
+    f = open();
+    check("one of another size, in the same moment", [f[0].filename, hasPass({ files: [{ filename: names[0], file_size: 99, id: "0" }] })], [names[0], false]);
+    f = open();
+    check("with a file that has no pass", hasPass({ files: [...asks(f).files, { filename: "other.png" }] }), false);
+    f = open();
+    const body = asks(f);
+    pass([]);
+    check("over with the next answer", hasPass(body), false);
+    let threw = false;
+    f = open();
+    try { hasPass({ get files() { throw Error("x"); } }); } catch (e) { threw = true; }
+    check("a request that can't be read has none", [threw, hasPass(asks(f))], [true, true]);
+    f = open();
+    endPass();
+    check("afterwards each file is as it was", f.map(x => Object.getOwnPropertyDescriptor(x, "filename").value), names);
+}
+{   // ---- the same with the whole phone: a request that can't be read, while a pass is open ----
+    const b = await begin({ crashed: NAMES }), file = b.up.file(MINE);
+    await b.file(file, "look");
+    b.d.alerts.at(-1).buttons.find(x => x.text === "Send anyway").onPress();
+    const odd = { files: [{ filename: file.filename, id: "0" }], get other() { throw Error("no"); } }, n = b.server.sent.length;
+    const waits = http(b.p).post({ url: "/channels/2/attachments", body: odd });
+    waits.catch(() => { });
+    check("doesn't leave by itself", [b.server.sent.length - n, b.p.discord.r(PATH) !== undefined], [0, true]);
 }
 {   // ---- a spoiler stays one ----
     const b = await begin(), secret = "SPOILER_Anna passport.png";

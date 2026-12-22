@@ -4,7 +4,7 @@
 // a promise for { status, body, text, ... }, which rejects with the same when Discord refuses. The sign-in is
 // added further in, where Cinder never looks. Of a request only its address, query and body are read.
 import { arrives, isOpen, kindOf, mayAsk, mayHaveSecrets, pathOf, routeOf, split, splitList, stopped } from "../../routes.mjs";
-import { clear, endPass, settle, uploaded } from "./filenames.js";
+import { endPass, hasPass, settle, uploaded } from "./filenames.js";
 import { question } from "./note.js";
 
 const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
@@ -176,15 +176,9 @@ function wrap(method) {
         const url = typeof options === "string" ? options : options && options.url, path = typeof url === "string" ? pathOf(url) : undefined;
         if (itself) try { mine = itself(method, Object.assign({}, typeof options === "string" ? undefined : options, { url: path })); } catch (e) { report("http"); }
         if (mine) return answered(mine, callback);
+        // Now, while it is certain whose request this is.
         let passed = false;
-        if (method !== "GET" && options && options.body && path !== undefined) {
-            // A body that can't be read has no pass either.
-            try {
-                const out = clear(options.body, `${method} ${routeOf(path)}` === UPLOAD);
-                passed = out.passed;
-                if (out.body !== options.body) options = Object.assign({}, options, { body: out.body });
-            } catch (e) { report("files"); }
-        }
+        if (path !== undefined && options.body && `${method} ${routeOf(path)}` === UPLOAD) try { passed = hasPass(options.body); } catch (e) { report("files"); }
         try { held = hold(method, options, path); } catch (e) { report("http"); }
         if (held) held.passed = passed;
         if (held && held.waits) return through(held, original, options, callback, rest);

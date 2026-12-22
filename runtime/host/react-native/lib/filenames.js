@@ -33,57 +33,59 @@ export function rename(file, name) {
 }
 
 // "Send anyway": this one message goes although its files keep their names, so their uploads may go too. That belongs to
-// the file, not to its name: another one can have the same, and Discord may convert this one first and name it anew. So
-// the file's own name has a number in it that nobody sees, for as long as the pass is good. clear() takes it out of every
-// request before anything else looks at it. Each counts once, for two minutes at most, and is never saved.
-const NUMBER = /\u2063([\u2061\u2062]+)\u2063/;
-const passes = new Map();   // number -> { until }
-let count = 0;
+// the file object, not to its name: another file can have the same, and Discord may convert this one first and name it
+// anew. An upload request only has a name and a size, so the object notes when its name is read: Discord does that while
+// it makes the request for this file. A request that comes in the same moment, with this name and size, is this file's.
+// Nothing is ever put into the name or the request, so there is nothing that could get out: whoever else reads the name
+// (Discord's uploader, its events, a draft, a label) gets the file's own. If Discord should make its requests in another
+// way, no file is recognised, and the user is asked once more.
+// Each counts once, for two minutes at most, and is never saved.
+const passes = new Map();   // file -> { read, until, end }
+const MOMENT = 5;           // steps of Discord's own code between reading the name and asking: it may await something
 export function pass(files) {
-    passes.clear();   // the one before is over
+    endPass();   // the one before is over
     for (const file of files) {
         if (places.has(file.uploadedFilename)) continue;   // there already
-        const number = ++count, sign = `\u2063${number.toString(2).replace(/0/g, "\u2061").replace(/1/g, "\u2062")}\u2063`;
+        const mine = { read: 0, until: Date.now() + 120000, end() { } };
         let name = file.filename;
         try {
             Object.defineProperty(file, "filename", {
                 configurable: true, enumerable: true,
-                get: () => passes.has(number) ? base(name) + sign + ending(name) : name,
-                set(next) { name = typeof next === "string" ? next.replace(NUMBER, "") : next; },
+                get() {
+                    const turn = ++mine.read;
+                    let left = MOMENT;
+                    const wait = () => { if (left--) Promise.resolve().then(wait); else if (mine.read === turn) mine.read = 0; };
+                    wait();
+                    return name;
+                },
+                set(next) { name = next; },
             });
-            passes.set(number, { until: Date.now() + 120000 });
-        } catch (e) { /* it is asked about once more */ }
+            mine.end = () => { Object.defineProperty(file, "filename", { configurable: true, enumerable: true, writable: true, value: name }); };
+            passes.set(file, mine);
+        } catch (e) { /* asked about once more */ }
     }
 }
-const numberIn = name => { const m = NUMBER.exec(name); return m ? parseInt(m[1].replace(/\u2061/g, "0").replace(/\u2062/g, "1"), 2) : undefined; };
-// A request's body without those numbers: { body, passed }. passed: it asks for places, and all its files have a pass,
-// which is used up with that.
-export function clear(body, upload) {
-    if (!isObject(body) && typeof body !== "string") return { body, passed: false };
-    const numbers = [];
-    let names = 0;
-    const look = (v, depth) => {
-        if (typeof v === "string") {
-            const n = NUMBER.test(v) ? numberIn(v) : undefined;
-            if (n === undefined) return v;
-            numbers.push(n);
-            return v.replace(NUMBER, "");
-        }
-        if (!isObject(v) || depth > 8) return v;
-        if (typeof v.filename === "string") names++;
-        let copy = v;
-        for (const k of Object.keys(v)) {
-            const y = look(v[k], depth + 1);
-            if (y !== v[k]) { if (copy === v) copy = Array.isArray(v) ? v.slice() : Object.assign({}, v); copy[k] = y; }
-        }
-        return copy;
-    };
-    const out = look(body, 0), good = numbers.filter(n => passes.has(n) && passes.get(n).until > Date.now());
-    if (!upload) return { body: out, passed: false };
-    for (const n of numbers) passes.delete(n);
-    return { body: out, passed: names > 0 && good.length === names && new Set(good).size === names };
+export function endPass() {
+    for (const { end } of passes.values()) try { end(); } catch (e) { /* it only reads its own name */ }
+    passes.clear();
 }
-export const endPass = () => { passes.clear(); };
+// Whether a request for places is only for files with a pass. That is used up with it. Throws when it can't be read,
+// which is no pass.
+export function hasPass(body) {
+    if (!passes.size) return false;
+    const files = (typeof body === "string" ? JSON.parse(body) : body).files, found = new Set();
+    if (!Array.isArray(files) || !files.length) return false;
+    // Which were read, before this looks at them itself.
+    const read = [...passes].filter(([, p]) => p.read && p.until > Date.now());
+    for (const f of files) {
+        const size = f.file_size, one = read.find(([file]) => !found.has(file) && file.filename === f.filename
+            && (typeof size !== "number" || typeof file.currentSize !== "number" || file.currentSize === size));
+        if (!one) return false;
+        found.add(one[0]);
+    }
+    for (const file of found) { passes.get(file).end(); passes.delete(file); }
+    return true;
+}
 // Whether all of these are uploaded already, so what happens to their names is settled.
 export const areUploaded = files => files.length > 0 && files.every(f => places.has(f.uploadedFilename));
 
