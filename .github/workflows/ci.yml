@@ -23,15 +23,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive   # sehlint_test parses the runtime, which includes MinHook.h and QuickJS
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26   # url_test compares with node's own URL: older nodes differ (^ in paths)
           cache: npm
           cache-dependency-path: runtime/tools/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install packages
@@ -59,11 +59,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0   # tools/version.py walks main's history: the version in the lib and in VERSION
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
@@ -93,7 +93,7 @@ jobs:
         run: sh scanner/build_release.sh
       - name: Collect the Linux release bundle
         run: python3 install/make_manifest.py --collect "$RUNNER_TEMP/dist"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cinder-linux-x86_64
           path: ${{ runner.temp }}/dist/cinder-linux-x86_64.tar.gz
@@ -108,10 +108,10 @@ jobs:
     env:
       CINDER_SANITIZE: address,undefined
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
