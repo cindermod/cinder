@@ -39,8 +39,8 @@ These are the steps behind those commands and how to try the result in Discord.
    restart `cinder`.
 5. **Turn it on.** Plugins start off (unless `enabledByDefault: true`): the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux some
-   hooks are not in yet (REST, outgoing rewrites, context menus, ...: the README's Linux section and
-   `vpcore.log` list them), so a plugin using those runs but does nothing there for now.
+   hooks are not in yet (context menus, message decorations, the message box, toasts, ...: the README's
+   Linux section and `vpcore.log` list them), so a plugin using those runs but does nothing there for now.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
 
@@ -344,11 +344,10 @@ variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GE
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Blob`, `File`,
 `FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,
 `ArrayBuffer`s, typed arrays, `Blob`s or `FormData`, and responses have `text()`, `json()`,
-`arrayBuffer()`, `bytes()`, `blob()`; `redirect: "manual"` gives a 3xx with its
-`Location` header instead of following it, on Windows and Linux; on macOS it rejects. A followed
-redirect on Windows keeps the headers you set, `Authorization` included, even to another host
-(curl on Linux drops it there), so send a credential with `redirect: "manual"` and fall back to a
-plain request only when that rejects, as ReviewDB's `rdbFetch` does),
+`arrayBuffer()`, `bytes()`, `blob()`; a redirect is only
+followed for a GET or HEAD without headers of your own, a body or an `@` in the URL, so a credential
+never goes on to another address; any other request gets the 3xx itself, with its `Location` header.
+`redirect: "manual"` gives you the 3xx for every request, on Windows and Linux; on macOS it rejects),
 `TextEncoder`/`TextDecoder` (UTF-8), `URL`, `URLSearchParams`, `open(url)` (http(s) links in the
 browser, and the app links OpenInApp uses: `spotify:`, `steam://`, `com.epicgames.launcher://`,
 `tidal://`, `itunes://`), all of ES2023.
