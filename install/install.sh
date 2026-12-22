@@ -1291,10 +1291,8 @@ needs_brotli_venv() {
 # brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
 # brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
 # never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
-# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run: the temp folder.
-brotli_venv() {
-   if [ -n "$dry_run" ]; then printf '%s' "$work/brotli-venv"; else printf '%s' "$state_dir/.brotli-venv"; fi
-}
+# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none.
+brotli_venv() { printf '%s' "$state_dir/.brotli-venv"; }
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
 # brotli pip-installed into it (needs internet).
@@ -1371,9 +1369,13 @@ install_phoenix() {
          un=$(phoenix_stage "$target")
          mkdir -p "$(dirname "$target")" && rm -rf "$un" || return 1   # (a stopped run's leftover)
       fi
-      unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
-      linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
-      printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      if [ -n "$dry_run" ] && needs_brotli_venv; then
+         echo "Discord's package stays packed: a dry run fetches no brotli module"
+      else
+         unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
+         linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
+         printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      fi
       if [ -n "$dry_run" ]; then
          act mkdir -p "$(dirname "$target")"
          act rm -rf "$target.old"
@@ -1775,6 +1777,9 @@ pkg_hint() {
 # offers to install what is missing through the distribution's package manager (sudo asks for the
 # password); without one, or when declined, it stops and prints the command.
 linux_preflight() {
+   if [ -n "$dry_run" ] && needs_brotli_venv; then
+      say "  would fetch the brotli module from PyPI into a temporary folder, to unpack Discord's package"
+   fi
    pf_missing
    [ -z "$miss" ] && return 0
    preflight_cmds

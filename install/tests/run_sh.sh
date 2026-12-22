@@ -270,6 +270,11 @@ with_env CINDER_TEST_NO_DECODER=1 run linux-no-decoder linux x86_64 home-linux-e
 has linux-no-decoder "with Python's brotli module"
 has linux-no-decoder "Set up Discord's new app"
 lacks linux-no-decoder "could not be unpacked"
+# ...and without the module too: a real run fetches it, a dry run only says so and goes on.
+with_env CINDER_TEST_NO_DECODER=1 CINDER_TEST_PY_BROTLI=0 run linux-no-brotli linux x86_64 home-linux-empty 0 --yes --verbose
+has linux-no-brotli "would fetch the brotli module from PyPI into a temporary folder"
+has linux-no-brotli "Set up Discord's new app"
+lacks linux-no-brotli "setting up a Python venv"
 
 # tar failing while it unpacks Discord's package (a full disk): the step fails, even though the
 # decoder finished. A stand-in tar fails only on the package's extract (--strip-components), after
