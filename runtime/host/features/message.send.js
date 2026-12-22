@@ -12,6 +12,11 @@
 // or false) once it is connected and after each change. Before that it has to find out itself: a plugin
 // that is on but hasn't started counts as one that gave no answer (guards in build.mjs). When the runtime
 // fails altogether, only the saved settings are right: a message held for a plugin must go out once it is off.
+//
+// Nothing of a message comes here while nobody wants to see it: the client also hears listening([kinds]), "send"
+// and "edit", and only asks about those. While no plugin that is on reads messages (host.contents), it gives the body
+// without what the user wrote and without the names of files ({ bare: true }), and takes only the other fields back.
+// The names that the files were uploaded under go out all the same (react-native/lib/filenames.js).
 import { guardBodies, problem } from "./lib/checks.js";
 import { failed, read, seen } from "./lib/http.js";
 import { forget, message as names } from "./lib/names.js";
@@ -38,6 +43,12 @@ export default host => {
     // The answer for a message m. What Discord wouldn't take is left out already, plugin by plugin (lib/checks.js).
     function check(m, out, session) {
         if (out.cancel) { host.report("cancelled"); return { ...out, ...failed() }; }
+        if (m.body.bare) {
+            if (out.body) { delete out.body.content; delete out.body.attachments; }
+            if (!out.body || same(out.body, m.body)) { host.report("same"); return {}; }
+            host.report("changed");
+            return out;
+        }
         if (m.body.attachments) out = { body: { ...out.body ?? m.body, attachments: names(m.channelId, m.body.attachments, (out.body ?? m.body).attachments, seen({}).saw) } };
         // The runtime gives a new body also when nothing in it changed.
         if (!out.body || same(out.body, m.body)) { host.report("same"); return seen({}); }
@@ -56,27 +67,31 @@ export default host => {
     // Whether a plugin that is on protects something in messages (definePlugin({ protects })).
     const isGuarded = () => { const C = globalThis.__cinder; return (C?.plugins ?? []).some(p => p.started && C.protects?.(p.name) &&
         (p.onBeforeMessageSend || p.onBeforeMessageEdit || Object.values(ROUTES).some(r => p.httpRequest?.[r.route]))); };
-    let told, watching;
+    let told, heard, watching;
     function tell() {
         const cinder = globalThis.__cinder;
         if (cinder && watching !== cinder) {
             watching = cinder;
             cinder.pluginHooks.add({ start: tell, stop() { forget(); tell(); } });
+            cinder.sendingChanged = tell;
         }
+        if (host.state() !== "yes") return;
         const now = isGuarded();
-        if (now !== told && host.state() === "yes") host.send("guarded", told = now);
+        if (now !== told) host.send("guarded", told = now);
+        const kinds = Object.keys(ROUTES).filter(k => cinder?.sendingWanted?.(k)), text = kinds.join();
+        if (text !== heard) { heard = text; host.send("listening", kinds); }
     }
 
     return {
         connected: tell,
-        disconnected() { told = undefined; },
+        disconnected() { told = heard = undefined; },
         from: {
             message(m) {
                 const session = host.asking;
                 // The user's own switch, for messages as a whole.
                 // Only the names stay those of the uploads.
                 if (globalThis.__native.settingGet("Cinder", "changeMessages") === "false") { host.report("off"); return check(m, {}, session); }
-                const by = made.get(print(m.channelId, m.body.content));
+                const by = m.body.bare ? undefined : made.get(print(m.channelId, m.body.content));
                 // Only the text was made for the other client. Its files are asked about: they may be new, and when
                 // Discord has restarted its engine, the same text can be typed again.
                 const again = by !== undefined && by !== session;

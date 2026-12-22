@@ -26,7 +26,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
 
 {   // ---- a whole plugin, only its file: built, listed, switched on, works, stops and comes back ----
     const file = plugin(`settings, tags: ["Chat"],
-        onBeforeMessageSend(_channel, message) { message.content = settings.store.label + ": " + message.content; },
+        readsMessages: true, onBeforeMessageSend(_channel, message) { message.content = settings.store.label + ": " + message.content; },
         contextMenus: { message(children) { children.push(Menu.MenuItem({ id: "x", label: "Copy", action: () => copyWithToast("x") })); } }`,
     `import { Menu } from "@webpack/common"; import { copyWithToast } from "@utils/clipboard";
      const settings = definePluginSettings({ label: { type: OptionType.SELECT, description: "Which label", options: [{ label: "A note", value: "Note", default: true }, { label: "A question", value: "Question" }] } });`, "Labels");
@@ -76,9 +76,9 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("a method called fetch or open isn't the global one", (await needs(plugin(`contextMenus: { message() { this.fetch(); this.open("x"); } }`)))[1], []);
     check("listeners with their kind", (await needs(plugin(`start() { addHttpInterceptor("block", "POST /science", () => true); addContextMenuPatch("guild-context", () => { }); }`, `import { addHttpInterceptor } from "@api/Http"; import { addContextMenuPatch } from "@api/ContextMenu";`)))[1], ["http.block", "menu.guild"]);
     check("its own part of the settings", (await needs(plugin(`settings: definePluginSettings({ a: { type: OptionType.COMPONENT, component: () => null } }), contextMenus: { message() { } }`)))[1], ["settings.component"]);
-    check("a request for a message is message.send's", (await needs(plugin(`httpRequest: { "POST /channels/:id/messages"() { } }`)))[0], ["message.send"]);
+    check("a request for a message is message.send's", (await needs(plugin(`readsMessages: true, httpRequest: { "POST /channels/:id/messages"() { } }`)))[0], ["message.send"]);
     {   // and it runs with message.send alone
-        const p = await startPhone({ plugins: [write(plugin(`httpRequest: { "POST /channels/:id/messages"(body) { return { ...body, content: body.content + "!" }; } }`, "", "Raw"))], client: ["message.send"] });
+        const p = await startPhone({ plugins: [write(plugin(`readsMessages: true, httpRequest: { "POST /channels/:id/messages"(body) { return { ...body, content: body.content + "!" }; } }`, "", "Raw"))], client: ["message.send"] });
         p.client.state("message.send", "yes");
         const out = p.client.from("message.send", "message", { kind: "send", channelId: "1", body: { content: "hi" } });
         check("its handler runs without http.request", [p.status("Raw").state, p.status("Raw").started, out?.body?.content], ["yes", true, "hi!"]);

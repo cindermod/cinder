@@ -825,6 +825,30 @@
             return Object.freeze([]);
         }
     }
+    // Whether a plugin reads messages: it says so (readsMessages: true), or it protects something in what is sent.
+    // Taken when it is defined, like the list above. On a phone, where hostFull(), nobody gets what is in a message
+    // while no plugin that is on reads messages (docs/host-contract.md, "Message contents").
+    const readers = new Set();
+    const sends = p => !!(p.onBeforeMessageSend || p.onBeforeMessageEdit || Object.keys(p.httpRequest ?? {}).some(r => MESSAGE_KEYS.has(`req:${r}`)));
+    const contentsWanted = () => !hostFull() || plugins.some(p => p.started && readers.has(p.name));
+    // A message without its contents (host/message.mjs): they are empty, and a plugin that reads them without having
+    // said so hears about it, once.
+    const NO_CONTENTS = { content: "", embeds: [], attachments: [], sticker_items: [], stickerItems: [], stickers: [], components: [], mentions: [], mention_roles: [], reactions: [], message_snapshots: [], messageSnapshots: [] };
+    const toldReader = new Set();
+    function askedFor(what) {
+        if (owner === null || readers.has(owner) || toldReader.has(owner)) return;
+        toldReader.add(owner);
+        console.error(`[${owner}] reads message contents (${what}) without saying so, and gets nothing on a phone. Add readsMessages: true to its definePlugin({ ... }).`);
+    }
+    function bareMessage(m) {
+        for (const [k, empty] of Object.entries(NO_CONTENTS)) if (!Object.hasOwn(m, k)) Object.defineProperty(m, k, {
+            configurable: true, enumerable: false,
+            get() { askedFor(k); return Array.isArray(empty) ? [] : empty; },
+            set(value) { Object.defineProperty(m, k, { value, enumerable: true, configurable: true, writable: true }); },
+        });
+        return m;
+    }
+    const messageFrom = json => { const m = JSON.parse(json); return m?.bare ? bareMessage(m) : m; };
     function definePlugin(p) {
         if (!p || typeof p.name !== "string") throw mistake("definePlugin: name required");
         learnFile();
@@ -840,6 +864,7 @@
         } else plugins.push(p);
         byName.set(p.name, p);
         hidden.set(p.name, hides);
+        if (p.readsMessages === true || p.protects?.length > 0 && sends(p)) readers.add(p.name); else readers.delete(p.name);
         reloading?.push(p.name);
         return p;
     }
@@ -1532,8 +1557,8 @@
 
     // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
     function messageMenu(pluginName, messageJson) {
-        let message = JSON.parse(messageJson);
-        if (message.content === undefined) message = globalThis.__cinder.findMessage?.(message.id) ?? message;
+        let message = messageFrom(messageJson);
+        if (!message.bare && message.content === undefined) message = globalThis.__cinder.findMessage?.(message.id) ?? message;
         const p = byName.get(pluginName);
         if (!p?.started) return null;
         const entries = [...(menuPatches.get("message") ?? [])].filter(e => e.plugin === pluginName);
@@ -2087,6 +2112,7 @@
                 })(),
                 // Only for a host that draws the settings itself: which of Discord's rows it can hide.
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
+                ...(hostFull() && readers.has(p.name) ? { reads: true } : {}),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
@@ -2283,13 +2309,14 @@
         },
 
         messageClick(messageJson, clicks, keys) {
-            let raw = JSON.parse(messageJson);
+            let raw = messageFrom(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) return "";   // author unknown: never guess own vs. someone else's
             const msg = Object.assign(Object.create({ hasFlag(f) { return ((this.flags ?? 0) & f) === f; } }), raw, {
                 interactionMetadata: raw.interactionMetadata ?? raw.interaction_metadata,
                 deleted: raw.deleted === true,
             });
+            if (raw.bare) bareMessage(msg);
             const channel = { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
             const k = JSON.parse(keys || "{}");
             let prevented = false;
@@ -2343,7 +2370,7 @@
         // messageAuthorName(message, name) answer. "" keeps Phoenix's name, "\x01" = not known yet.
         messageAuthorName(messageJson, name) {
             if (!plugins.some(p => p.started && typeof p.messageAuthorName === "function")) return "";
-            let raw = JSON.parse(messageJson);
+            let raw = messageFrom(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             raw.guild_id ??= globalThis.__cinder.channelGuild?.(raw.channel_id) ?? undefined;
@@ -2436,10 +2463,11 @@
 
         messageDecoration(messageJson) {
             if (!decorationsFactories.size && !plugins.some(p => p.started && typeof p.renderMessageDecoration === "function")) return "";
-            let raw = JSON.parse(messageJson);
+            let raw = messageFrom(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }   // not known yet: load it, ask again later
             const message = Object.assign(Object.create({ hasFlag(f) { return ((this.flags ?? 0) & f) === f; } }), raw);
+            if (raw.bare) bareMessage(message);
             const channel = { id: raw.channel_id, guild_id: raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id) ?? null };
             const props = { message, channel, compact: false, author: { nick: raw.member?.nick ?? raw.author.global_name ?? raw.author.username }, decorations: { 0: null, 1: [] } };
             const parts = [];
@@ -2459,6 +2487,13 @@
         },
 
         messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
+        readsMessages: name => readers.has(name), readers: () => plugins.filter(p => readers.has(p.name)).map(p => ({ name: p.name, on: p.started || isEnabled(p) })), contentsWanted, bareMessage, askedFor,
+        // Whether a plugin that is on wants to see what is sent ("send") or edited ("edit"). MessageEvents adds its listeners.
+        sendingWanted(kind) {
+            const [field, route] = kind === "send" ? ["onBeforeMessageSend", "POST /channels/:id/messages"] : ["onBeforeMessageEdit", "PATCH /channels/:id/messages/:id"];
+            return plugins.some(p => p.started && (p[field] || p.httpRequest?.[route])) || !!globalThis.__cinder.sendingListeners?.(kind)
+                || [...httpInterceptors.get(`req:${route}`) ?? []].some(fn => !fn.cinderListeners);
+        },
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

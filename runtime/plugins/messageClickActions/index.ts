@@ -55,6 +55,7 @@ export default definePlugin({
     description: "Hold Backspace and click to delete, double click to edit/reply",
     tags: ["Chat", "Shortcuts"],
     authors: [Devs.Ven],
+    readsMessages: true,
 
     settings,
 

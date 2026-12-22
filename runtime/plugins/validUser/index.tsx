@@ -103,6 +103,7 @@ export default definePlugin({
     description: "Fix mentions for unknown users showing up as '@unknown-user' (hover over a mention to fix it)",
     tags: ["Chat", "Utility"],
     authors: [Devs.Ven, Devs.Dolfies],
+    readsMessages: true,
     requires: ["gateway.inject"],
     searchTerms: ["MentionCacheFix"],
 

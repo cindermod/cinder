@@ -79,6 +79,7 @@ export default definePlugin({
     name: "ReplaceGoogleSearch",
     description: "Replaces the Google search with different Engines",
     authors: [Devs.Moxxie, Devs.Ethan],
+    readsMessages: true,
     settings,
 
     contextMenus: {

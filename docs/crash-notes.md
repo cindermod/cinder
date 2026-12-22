@@ -51,4 +51,4 @@ If one of 3 to 5 fits, the older protection doesn't count this crash.
 
 The settings say what is off and why. "Discord closed while this plugin was running" is what rule 3 knows. For rules 4 and 5 it says "may have". One button tries everything again.
 
-A plugin that protects something (AnonymiseFileNames, SilentTyping, NoTrack) is left out like any other, but what it protects isn’t sent meanwhile. See “Answers after a failure or a timeout” in [host-contract.md](host-contract.md).
+A plugin that protects something (AnonymiseFileNames, SilentTyping, NoTrack) is left out like any other, but what it protects isn’t sent meanwhile (not in Phoenix on iOS, where nothing is held back yet). See “Answers after a failure or a timeout” in [host-contract.md](host-contract.md).

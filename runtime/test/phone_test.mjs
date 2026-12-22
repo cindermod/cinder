@@ -70,7 +70,7 @@ const texts = sent => sent.map(([kind, ...a]) => [kind, a[kind === "edit" ? 2 : 
 // The runtime's side of cancel and of async answers comes with the shared runtime (docs/host-contract.md);
 // until then these tests stand in for it. What is tested here is the host: what is sent, and when.
 const answering = async (answer, sent) => {
-    const p = await startPhone({ discord: chat(sent) });
+    const p = await startPhone({ reads: "sending", discord: chat(sent) });
     p.C.http = () => typeof answer === "function" ? answer() : answer;
     return p;
 };
