@@ -17,6 +17,8 @@ import json
 import os
 import re
 import secrets
+import select
+import socket
 import socketserver
 import sys
 import threading
@@ -86,7 +88,7 @@ class Reviewer:
         self.events, self.asked = collections.deque(), collections.deque()
         self.open, self.busy, self.done, self.rust = None, "the script is starting", [], bool(mapfix.cargo())
         self.person = False                             # whether a person is being asked right now
-        self.handed = None                              # the last thing the AI was told
+        self.handed = threading.local()                 # .event: what the call in this thread was the first to get
 
     # --- the script's side
 
@@ -108,12 +110,12 @@ class Reviewer:
         with self.lock:
             self.busy = what
 
-    def not_heard(self):
-        """The connection broke before the AI got the last thing: it is told again."""
+    def not_heard(self, event):
+        """The connection broke before the AI got this event (or None): it is told again."""
         with self.lock:
-            if self.handed is not None:
-                self.events.appendleft(self.handed)
-                self.handed = None
+            if event is not None:
+                self.events.appendleft(event)
+                self.lock.notify_all()
 
     def ask_person(self, ask, question):
         """ask(question, stop)'s answer from the person at the terminal, or None when the AI didn't wait for
@@ -190,7 +192,7 @@ class Reviewer:
             return f.read()
 
     def tool_next_result(self, args, most=MAX_WAIT):
-        self.handed = None
+        self.handed.event = None
         seconds = args.get("wait_seconds", most)
         end = self.clock() + min(max(float(seconds) if isinstance(seconds, (int, float)) else most, 0), most)
         with self.lock:
@@ -198,8 +200,8 @@ class Reviewer:
                 self.lock.wait(min(1.0, max(0.01, end - self.clock())))
                 self.last = self.clock()
             if self.events:
-                self.handed = self.events.popleft()
-                return self.handed
+                self.handed.event = self.events.popleft()
+                return self.handed.event
             return {"event": "nothing yet", "the_script": self.busy or "waits for your answer to the open target",
                     "do": "answer the open target" if self.open and not self.busy else
                     "call next_result again. A person can take hours. If you don't need this any more, answer the open target now: "
@@ -385,7 +387,7 @@ class Reviewer:
                 self.log(f"AI: {name} takes over from {self.name}")
             elif self.session != session:
                 self.log(f"AI: {name} is ready")
-            self.session, self.name, self.last, self.handed = session, name, self.clock(), None
+            self.session, self.name, self.last = session, name, self.clock()
             self.events.clear()
             if self.open and not self.busy:
                 self.events.append({"event": "result", "result": self.open["result"]})
@@ -578,25 +580,34 @@ class Server:
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
                 self.end_headers()
-                out = []
+                out, got = [], []
 
                 def wait():
+                    server.reviewer.handed.event = None
                     try:
                         out.append({"result": server.handle(session, "tools/call", params, streams=True)})
                     except Exception as e:             # noqa: BLE001
                         out.append({"error": {"code": -32603, "message": f"{type(e).__name__}: {str(e)[:500]}"}})
+                    got.append(server.reviewer.handed.event)
                 worker = threading.Thread(target=wait, daemon=True)
                 worker.start()
+
+                def there():
+                    """OSError when the client has hung up: what is written then can seem to arrive."""
+                    if select.select([self.connection], [], [], 0)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+                        raise ConnectionResetError
                 try:
                     while worker.is_alive():
+                        there()
                         self.wfile.write(b": still here\n\n")
                         self.wfile.flush()
                         worker.join(SIGN_OF_LIFE)
+                    there()
                     self.wfile.write(b"event: message\ndata: " + json.dumps(reply | out[0]).encode() + b"\n\n")
                     self.wfile.flush()
                 except OSError:                        # it hung up
                     worker.join()
-                    server.reviewer.not_heard()
+                    server.reviewer.not_heard(got[0])
 
             def do_GET(self):
                 self._send(405 if self._allowed() else 401, Allow="POST")
