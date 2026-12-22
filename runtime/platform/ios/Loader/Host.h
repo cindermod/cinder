@@ -6,17 +6,24 @@ typedef NS_ENUM(NSInteger, CinderOutcome) {
     CinderOutcomeSame,     ///< send it as it is
     CinderOutcomeChanged,  ///< send the text instead
     CinderOutcomeStopped,  ///< it must not be sent. Final
-    CinderOutcomeNone,     ///< no answer, because of a fault of Cinder's. CinderInTime decides what that means
+    CinderOutcomeNone,     ///< no answer, because of a fault of Cinder's. After CinderInTime: held, and the user decides
 };
+/// What the user says to a message that is held.
+typedef NS_ENUM(NSInteger, CinderChoice) {
+    CinderChoiceNot,     ///< don't send it
+    CinderChoiceAgain,   ///< ask the plugins again
+    CinderChoiceAnyway,  ///< send it as Discord wrote it
+};
+/// Asks the user. `answer` is called once, on any thread.
+typedef void (^CinderAsk)(void (^answer)(CinderChoice choice));
 /// Runs the plugins on a message the user sends, or edits when `edited` is that message's id. `done` is
 /// called once, on any thread, at once or later, but never later than about five seconds.
 typedef void (^CinderTransform)(NSString *text, NSString *channel, NSString *_Nullable edited, void (^done)(CinderOutcome outcome, NSString *_Nullable text));
 
 /// `transform` with an end: one answer within `seconds`, whatever happens in it. Without one the message goes
 /// out as Discord wrote it, because a broken Cinder must not keep anyone from using Discord. Only when a
-/// plugin that is on protects something in messages it is stopped: `fault` says so, asked at that moment. So a
-/// stopped message can be sent once that plugin is off. A changed text that is none, or that can't be sent, is
-/// no answer either. Any thread.
+/// plugin that is on protects something in messages, or when nobody can tell, it is CinderOutcomeNone: `fault` says
+/// so, asked at that moment. A changed text that is none, or that can't be sent, is no answer either. Any thread.
 FOUNDATION_EXPORT CinderTransform CinderInTime(CinderTransform transform, NSTimeInterval seconds, BOOL (^fault)(void));
 
 /// What the runtime says to a message (host/features/message.send.js): {}, { cancel: true } or { body: { content } }.

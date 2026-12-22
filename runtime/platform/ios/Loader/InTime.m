@@ -26,7 +26,7 @@ CinderTransform CinderInTime(CinderTransform transform, NSTimeInterval seconds, 
             // Half of a character has no UTF-8, so no request could hold it.
             BOOL good = outcome == CinderOutcomeSame || outcome == CinderOutcomeStopped
                 || (outcome == CinderOutcomeChanged && [changed isKindOfClass:NSString.class] && [changed canBeConvertedToEncoding:NSUTF8StringEncoding]);
-            if (!good) outcome = fault() ? CinderOutcomeStopped : CinderOutcomeSame;
+            if (!good) outcome = fault() ? CinderOutcomeNone : CinderOutcomeSame;
             done(outcome, outcome == CinderOutcomeChanged ? changed : nil);
         };
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), clock, ^{ once(CinderOutcomeNone, nil); });

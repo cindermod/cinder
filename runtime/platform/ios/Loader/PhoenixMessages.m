@@ -5,6 +5,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <dlfcn.h>
 #import <mach-o/dyld.h>
+#import <stdatomic.h>
 #import <objc/runtime.h>
 
 static BOOL isAPI(NSURL *url) {
@@ -13,7 +14,8 @@ static BOOL isAPI(NSURL *url) {
         && [url.path hasPrefix:@"/api/"];
 }
 
-static const NSTimeInterval kSoon = 15, kAgain = 60, kPatience = 8;
+static const NSTimeInterval kSoon = 15, kAgain = 60, kPatience = 8, kBoxHeld = 10;
+static NSString *const kHeld = @"CinderHeld", *const kUnreadable = @"CinderUnreadable";
 
 @interface CinderChange ()
 @property(nonatomic) NSData *typed, *changed, *request;
@@ -164,14 +166,19 @@ static NSTextCheckingResult *messageIn(NSURLRequest *request) {
     return [request.HTTPMethod isEqualToString:edit ? @"PATCH" : @"POST"] ? match : nil;
 }
 
+static _Atomic(NSTimeInterval) holdUntil;
+void CinderHoldNext(void) { atomic_store(&holdUntil, NSDate.date.timeIntervalSince1970 + kBoxHeld); }
+
 NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransform transform, BOOL *cancelled) {
     NSTextCheckingResult *match = messageIn(request);
-    if (!match || !body.length || [request valueForHTTPHeaderField:@"Content-Encoding"]) return nil;
+    if (!match || (!body.length && !request.HTTPBodyStream)) return nil;
     NSString *path = request.URL.path;
     BOOL post = [match rangeAtIndex:3].location != NSNotFound;
     NSString *edited = [match rangeAtIndex:2].location != NSNotFound ? [path substringWithRange:[match rangeAtIndex:2]] : nil;
-    NSMutableDictionary *whole = [NSJSONSerialization JSONObjectWithData:body options:NSJSONReadingMutableContainers error:nil];
-    if (![whole isKindOfClass:NSMutableDictionary.class]) return nil;
+    // Phoenix's are plain JSON. If that changes, for example to compressed ones, the plugins see nothing of it.
+    NSMutableDictionary *whole = body.length && ![request valueForHTTPHeaderField:@"Content-Encoding"]
+        ? [NSJSONSerialization JSONObjectWithData:body options:NSJSONReadingMutableContainers error:nil] : nil;
+    if (![whole isKindOfClass:NSMutableDictionary.class]) [NSException raise:kUnreadable format:@"no JSON"];
     // A thread that starts without a message has none; what is typed there is sent as usual afterwards.
     NSMutableDictionary *message = post ? whole[@"message"] : whole;
     if (![message isKindOfClass:NSMutableDictionary.class]) return nil;
@@ -182,6 +189,7 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
         text = edited ? without(change, text) : nil;
         if (!text) return nil;
     }
+    if (!edited && NSDate.date.timeIntervalSince1970 < atomic_exchange(&holdUntil, 0)) [NSException raise:kHeld format:@"in the box"];
     __block CinderOutcome outcome = CinderOutcomeNone;
     __block NSString *changed;
     dispatch_semaphore_t answered = dispatch_semaphore_create(0);
@@ -190,10 +198,9 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
         changed = with;
         dispatch_semaphore_signal(answered);
     });
-    // CinderInTime has always answered by then. If not even that works, nobody can say whether a plugin
-    // protects something, so the message is held.
-    BOOL late = dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC)) != 0;
-    if (late) outcome = CinderOutcomeStopped;
+    // CinderInTime has always answered by then.
+    if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC))) [NSException raise:@"CinderNoAnswer" format:@"late"];
+    if (outcome == CinderOutcomeNone) [NSException raise:kHeld format:@"no answer"];
     if (outcome == CinderOutcomeStopped) {
         if (cancelled) *cancelled = YES;
         return nil;
@@ -272,50 +279,89 @@ BOOL CinderHookHistory(BOOL (^ours)(const void *), void (^history)(NSData *), di
     return classes.count > 0;
 }
 
-BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, BOOL (^fault)(void), dispatch_block_t seen) {
-    // YES when it must not be sent.
-    BOOL (^rewrite)(const void *, NSURLRequest *, NSData *__strong *) = ^BOOL(const void *caller, NSURLRequest *request, NSData *__strong *body) {
-        NSData *original = *body;
+typedef NS_ENUM(NSInteger, Fate) { FateGo, FateStop, FateHold };
+
+// `body` becomes the changed one, or nil when it goes out as it is.
+static Fate fateOf(NSURLRequest *request, NSData *__strong *body, CinderTransform transform, BOOL (^fault)(void)) {
+    NSData *original = *body;
+    BOOL cancelled = NO;
+    *body = nil;
+    @try {
+        *body = CinderRewriteMessage(request, original, transform, &cancelled);
+        return cancelled ? FateStop : FateGo;
+    } @catch (NSException *problem) {
         *body = nil;
-        if (!ours(caller) || !isAPI(request.URL)) return NO;
-        seen();
-        BOOL cancelled = NO;
-        @try {
-            *body = CinderRewriteMessage(request, original, transform, &cancelled);
-        } @catch (NSException *) {
+        if ([problem.name isEqualToString:kHeld]) return FateHold;   // `fault` was asked already
+        return messageIn(request) && fault() ? FateHold : FateGo;
+    }
+}
+
+typedef void (^Done)(NSData *, NSURLResponse *, NSError *);
+
+// Until the user has decided, Discord's code waits as for a slow connection: `done` hasn't been called. `go` sends
+// it, with a changed body or as it was.
+static void hold(NSURLRequest *request, NSData *body, CinderTransform transform, BOOL (^fault)(void), CinderAsk ask, void (^go)(NSData *changed), Done done) {
+    ask(^(CinderChoice choice) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSData *changed = body;
+            Fate fate = choice == CinderChoiceAnyway ? FateGo : FateStop;
+            if (choice == CinderChoiceAgain) fate = fateOf(request, &changed, transform, fault); else changed = nil;
+            if (fate == FateHold) hold(request, body, transform, fault, ask, go, done);
+            else if (fate == FateGo) go(changed);
+            else done(nil, nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
+        });
+    });
+}
+
+BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, BOOL (^fault)(void), CinderAsk ask, dispatch_block_t seen) {
+    Fate (^rewrite)(const void *, NSURLRequest *, NSData *__strong *) = ^Fate(const void *caller, NSURLRequest *request, NSData *__strong *body) {
+        if (!ours(caller) || !isAPI(request.URL)) {
             *body = nil;
-            cancelled = messageIn(request) != nil && fault();
+            return FateGo;
         }
-        return cancelled;
+        seen();
+        return fateOf(request, body, transform, fault);
     };
     // Before it starts, so nothing goes out. The app hears of it as of any request that fails.
-    id (^stopped)(BOOL, id) = ^id(BOOL cancelled, NSURLSessionTask *task) {
-        if (cancelled) [task cancel];
+    id (^stopped)(Fate, id) = ^id(Fate fate, NSURLSessionTask *task) {
+        if (fate != FateGo) [task cancel];
         return task;
     };
+    Done nobody = ^(NSData *data, NSURLResponse *response, NSError *error) {};
     // The caller is the code that sent the message to the session: blocks behind an IMP are jumped to.
     id (^send)(IMP) = ^id(IMP original) {
         SEL selector = @selector(dataTaskWithRequest:);
         return ^id(id session, NSURLRequest *request) {
             NSData *body = request.HTTPBody;
-            BOOL cancelled = rewrite(__builtin_return_address(0), request, &body);
-            return stopped(cancelled, ((id (*)(id, SEL, id))original)(session, selector, body ? withBody(request, body) : request));
+            // There is nobody to answer later, so one that is held is stopped.
+            Fate fate = rewrite(__builtin_return_address(0), request, &body);
+            return stopped(fate, ((id (*)(id, SEL, id))original)(session, selector, body ? withBody(request, body) : request));
         };
     };
     id (^sendThen)(IMP) = ^id(IMP original) {
         SEL selector = @selector(dataTaskWithRequest:completionHandler:);
-        return ^id(id session, NSURLRequest *request, id done) {
+        return ^id(id session, NSURLRequest *request, Done done) {
             NSData *body = request.HTTPBody;
-            BOOL cancelled = rewrite(__builtin_return_address(0), request, &body);
-            return stopped(cancelled, ((id (*)(id, SEL, id, id))original)(session, selector, body ? withBody(request, body) : request, done));
+            Fate fate = rewrite(__builtin_return_address(0), request, &body);
+            NSURLSessionTask *(^start)(NSData *, Done) = ^NSURLSessionTask *(NSData *changed, Done then) {
+                return ((id (*)(id, SEL, id, id))original)(session, selector, changed ? withBody(request, changed) : request, then);
+            };
+            if (fate != FateHold || !done) return stopped(fate, start(body, done));
+            hold(request, request.HTTPBody, transform, fault, ask, ^(NSData *changed) { [start(changed, done) resume]; }, done);
+            return stopped(fate, start(nil, nobody));
         };
     };
     id (^uploadThen)(IMP) = ^id(IMP original) {
         SEL selector = @selector(uploadTaskWithRequest:fromData:completionHandler:);
-        return ^id(id session, NSURLRequest *request, NSData *data, id done) {
+        return ^id(id session, NSURLRequest *request, NSData *data, Done done) {
             NSData *body = data;
-            BOOL cancelled = rewrite(__builtin_return_address(0), request, &body);
-            return stopped(cancelled, ((id (*)(id, SEL, id, id, id))original)(session, selector, body ? withLength(request, body) : request, body ?: data, done));
+            Fate fate = rewrite(__builtin_return_address(0), request, &body);
+            NSURLSessionTask *(^start)(NSData *, Done) = ^NSURLSessionTask *(NSData *changed, Done then) {
+                return ((id (*)(id, SEL, id, id, id))original)(session, selector, changed ? withLength(request, changed) : request, changed ?: data, then);
+            };
+            if (fate != FateHold || !done) return stopped(fate, start(body, done));
+            hold(request, data, transform, fault, ask, ^(NSData *changed) { [start(changed, done) resume]; }, done);
+            return stopped(fate, start(nil, nobody));
         };
     };
     for (Class cls in sessionsWith(@selector(dataTaskWithRequest:))) CinderReplaceMethod(cls, @selector(dataTaskWithRequest:), send);

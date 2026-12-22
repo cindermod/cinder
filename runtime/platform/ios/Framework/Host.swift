@@ -73,6 +73,9 @@ struct JSON: Decodable {
     static func value(_ text: String) -> Any? { try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]) }
 }
 
+/// Whether a plugin that is on protects something in messages.
+@objc public enum CinderProtection: Int { case no, yes, unknown }
+
 /// The runtime (cinder.js and the plugins that are on) and its link to the rest of the app. It starts
 /// with the first call that needs it. Any thread; runtime/host/kernel.mjs has the other half.
 @objc(CinderHost)
@@ -122,6 +125,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         crashes = Crashes(defaults: defaults, last: trail.last, plugins: Bundled.info.plugins.map(\.name), features: Bundled.info.features, build: Self.build)
         super.init()
         thread.onTick { [weak self] in self?.tick() }
+        store.onSaved = { [weak self] in self?.noteProtection() }
+        noteProtection()
     }
 
     // MARK: the runtime
@@ -155,7 +160,23 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// Whether a plugin that is on protects something in messages there (plugins.json). From the saved
     /// settings, so it is right before the runtime has started, when it fails, and as soon as the user
     /// switches something off.
-    @objc public var guardsMessages: Bool { guardsMessages(CinderHost.existsInPhoenix) }
+    /// Read at once: worked out at the start and with every change, so it never waits for the settings, the runtime
+    /// or the keychain. For a message that Cinder failed with.
+    @objc public var protection: CinderProtection { protectionLock.withLock { protectionNow } }
+    private let protectionLock = NSLock()
+    private var protectionNow = CinderProtection.unknown
+    /// There while a protecting plugin is on, for a start that can't read the settings.
+    static let protects = "Cinder.iOS.protects"
+    private func noteProtection() {
+        let defaults = store.defaults, now: CinderProtection
+        if store.isBroken {
+            now = defaults.bool(forKey: Self.protects) ? .yes : .unknown
+        } else {
+            now = guardsMessages(CinderHost.existsInPhoenix) ? .yes : .no
+            if now == .yes { defaults.set(true, forKey: Self.protects) } else { defaults.removeObject(forKey: Self.protects) }
+        }
+        protectionLock.withLock { protectionNow = now }
+    }
     func guardsMessages(_ exists: (String) -> Bool) -> Bool { store.changesMessages && on(exists).contains { $0.protects?.messages?.isEmpty == false } }
 
     /// Whether a message in Phoenix has to wait for the plugins. Once the runtime is up it answers at once,

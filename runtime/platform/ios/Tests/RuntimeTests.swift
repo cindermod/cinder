@@ -45,6 +45,7 @@ final class RuntimeTests: XCTestCase {
         let host = CinderHost(defaults: try defaults())
         let all: (String) -> Bool = { _ in true }
         XCTAssertFalse(host.guardsMessages(all), "nothing is on")
+        XCTAssertEqual(host.protection, .no)
         XCTAssertFalse(host.asksAboutMessages(all), "so no message waits for the runtime to start")
         XCTAssertFalse(host.asksAboutMessages)
         host.store.set("TextReplace", "enabled", true)
@@ -98,6 +99,19 @@ final class RuntimeTests: XCTestCase {
         XCTAssertGreaterThan(b.generation, before)
         let saved = try JSONSerialization.jsonObject(with: XCTUnwrap(store.data(forKey: SettingsStore.key))) as? NSDictionary
         XCTAssertEqual(saved, ["plugins": ["SendTimestamps": ["enabled": true]]])
+    }
+
+    /// When the settings can't be read: what the marker says, or that nobody can tell.
+    func testProtectionWithoutSettings() throws {
+        let store = try defaults()
+        store.set(Data("not json".utf8), forKey: SettingsStore.key)
+        XCTAssertEqual(CinderHost(defaults: store).protection, .unknown)
+        store.set(true, forKey: CinderHost.protects)
+        XCTAssertEqual(CinderHost(defaults: store).protection, .yes)
+        let host = CinderHost(defaults: store)
+        host.store.set("TextReplace", "enabled", true)
+        XCTAssertEqual(host.protection, .no, "readable again, and nothing in Phoenix protects messages")
+        XCTAssertNil(store.object(forKey: CinderHost.protects))
     }
 
     // MARK: messages, from the plugins' normal files

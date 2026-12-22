@@ -131,11 +131,8 @@ static id value(NSString *text) {
 - (void)messagesHooked:(BOOL)hooked { [self state:kMessages is:hooked ? @"yes" : @"missing"]; }
 
 // The runtime also says guarded(...) (message.send.js). It isn't used here: when the runtime is what fails, only
-// the saved settings are right (CinderHost.guardsMessages), also after the user has switched the plugin off.
+// the saved settings are right (CinderHost.protection), also after the user has switched the plugin off.
 - (void)message:(NSString *)message channel:(NSString *)channel edited:(NSString *)edited done:(void (^)(CinderOutcome, NSString *))done {
-    // At the start of the app the runtime can take a while. Nobody waits for it when no plugin would answer.
-    if (!CinderHost.shared.asksAboutMessages) return done(CinderOutcomeSame, nil);
-    if (!self.session) return done(CinderOutcomeNone, nil);
     NSDictionary *body = @{@"content": message, @"tts": @NO};
     NSDictionary *what = edited ? @{@"kind": @"edit", @"channelId": channel, @"messageId": edited, @"body": body} : @{@"kind": @"send", @"channelId": channel, @"body": body};
     NSString *question = text(@[what]);
@@ -145,11 +142,15 @@ static id value(NSString *text) {
         CinderOutcome outcome = CinderReadAnswer(answer, &changed);
         done(outcome, changed);
     };
-    // One after the other, so messages keep their order. Cinder's own thread can be busy.
+    // One after the other, so messages keep their order. Cinder's own thread can be busy, and so can the settings:
+    // whoever sends waits for neither longer than CinderInTime says.
     static dispatch_queue_t queue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ queue = dispatch_queue_create("dev.inimi.cinder.messages", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
     dispatch_async(queue, ^{
+        // At the start of the app the runtime can take a while. Nobody waits for it when no plugin would answer.
+        if (!CinderHost.shared.asksAboutMessages) return done(CinderOutcomeSame, nil);
+        if (!self.session) return done(CinderOutcomeNone, nil);
         id answer = value([CinderHost.shared ask:self.session feature:kMessages name:@"message" args:question]);
         NSNumber *pending = [answer isKindOfClass:NSDictionary.class] ? answer[@"pending"] : nil;
         if ([pending isKindOfClass:NSNumber.class]) [self later:pending feature:kMessages done:use];

@@ -14,7 +14,8 @@ typedef NS_ENUM(NSInteger, CinderDraft) {
 /// for a quarter of a second at most. After CinderDraftLater, `then` is called when the message is ready
 /// to be sent, unless it must not be, or the user has changed the text meanwhile. `changed`: after a change.
 /// It leaves the text alone, for CinderRewriteMessage to handle, whenever the result could be wrong
-/// here: while a Japanese keyboard still has marked text, inside a mention, and in a command.
+/// here, and when there is no answer (CinderOutcomeNone), because the request can be held until the user has
+/// decided: while a Japanese keyboard still has marked text, inside a mention, and in a command.
 FOUNDATION_EXPORT CinderDraft CinderChangeDraft(UIView *box, CinderTransform transform, dispatch_block_t _Nullable changed, dispatch_block_t then);
 
 /// Calls CinderChangeDraft when the user sends: the button named `send`, or Return where that sends. Not

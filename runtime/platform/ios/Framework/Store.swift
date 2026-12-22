@@ -14,6 +14,9 @@ public final class SettingsStore: @unchecked Sendable {
     private var data: Data?
     private var root: [String: Any] = [:]
     private var changes = 1
+    private var broken = false
+    /// After every change made here, outside of the lock.
+    var onSaved: (() -> Void)?
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -23,8 +26,10 @@ public final class SettingsStore: @unchecked Sendable {
     /// Whether Cinder may change messages at all. On until the user switches it off.
     public var changesMessages: Bool {
         get { defaults.object(forKey: Self.changeMessages) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Self.changeMessages) }
+        set { defaults.set(newValue, forKey: Self.changeMessages); onSaved?() }
     }
+    /// Whether there are settings that can't be read. Then nothing is known about any plugin.
+    var isBroken: Bool { lock.withLock { read(); return broken } }
 
     /// Grows with every change, also one that somebody else saved.
     var generation: Int { lock.withLock { read(); return changes } }
@@ -44,6 +49,7 @@ public final class SettingsStore: @unchecked Sendable {
             root["plugins"] = plugins
             save()
         }
+        onSaved?()
     }
 
     func isOn(_ plugin: String, byDefault: Bool) -> Bool { value(plugin, "enabled") as? Bool ?? byDefault }
@@ -52,13 +58,16 @@ public final class SettingsStore: @unchecked Sendable {
         let now = defaults.data(forKey: Self.key)
         guard now != data else { return }
         data = now
-        root = now.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let saved = now.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        root = saved ?? [:]
+        broken = now != nil && saved == nil
         changes += 1
     }
 
     private func save() {
         guard let new = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]) else { return }
         data = new
+        broken = false
         changes += 1
         defaults.set(new, forKey: Self.key)
     }

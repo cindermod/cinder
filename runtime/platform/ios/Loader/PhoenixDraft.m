@@ -148,6 +148,7 @@ CinderDraft CinderChangeDraft(UIView *box, CinderTransform transform, dispatch_b
     __block BOOL there = NO, late = NO;
     CinderDraft (^use)(void) = ^CinderDraft {
         if (outcome == CinderOutcomeStopped) return CinderDraftStopped;
+        if (outcome == CinderOutcomeNone) CinderHoldNext();
         if (outcome == CinderOutcomeChanged && result && ![result isEqualToString:text] && put(box, input, text, result) && changed) changed();
         return CinderDraftGo;
     };

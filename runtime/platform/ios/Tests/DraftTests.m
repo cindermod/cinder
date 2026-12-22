@@ -351,7 +351,7 @@ static int g_changed;
     };
     for (CinderTransform fault in @[silent, broken, noNote, noText, halfACharacter]) {
         CinderTransform inTime = CinderInTime(fault, 0.5, ^BOOL { @synchronized (heard) { [heard addObject:@(guarded)]; } return guarded; });
-        // What the button does: 1 the message goes out, 0 it doesn't.
+        // What the button does: 1 the message goes on to its request, 0 it doesn't.
         int (^press)(void) = ^int {
             __block int sent = 0;
             if (CinderChangeDraft(self->_box, inTime, nil, ^{ sent++; }) == CinderDraftGo) sent++;
@@ -360,8 +360,11 @@ static int g_changed;
         };
         BOOL (^goesOut)(void) = ^BOOL {
             BOOL cancelled = NO;
-            XCTAssertNil(CinderRewriteMessage(request, body, inTime, &cancelled), @"never changed");
-            return !cancelled;
+            @try {
+                XCTAssertNil(CinderRewriteMessage(request, body, inTime, &cancelled), @"never changed");
+                XCTAssertFalse(cancelled);
+                return YES;
+            } @catch (NSException *) { return NO; }   // CinderHookRequests asks the user then
         };
         [heard removeAllObjects];
         [self type:@"as typed"];
@@ -370,10 +373,12 @@ static int g_changed;
         XCTAssertTrue(goesOut());
         XCTAssertEqualObjects(heard, (@[@NO, @NO]), @"and the log hears of it");
         guarded = YES;
-        XCTAssertEqual(press(), 0, @"a plugin protects something: held");
+        XCTAssertEqual(press(), 1, @"a plugin protects something: the request is held, not the box");
         XCTAssertFalse(goesOut());
+        XCTAssertEqualObjects(heard, (@[@NO, @NO, @YES]), @"without asking the plugins a second time");
+        XCTAssertFalse(goesOut(), @"tried again, they are asked again");
         XCTAssertEqualObjects(heard, (@[@NO, @NO, @YES, @YES]));
-        XCTAssertEqualObjects(_input.text, @"as typed", @"still in the box");
+        XCTAssertEqualObjects(_input.text, @"as typed");
         guarded = NO;
         XCTAssertEqual(press(), 1, @"the plugin is off: the same message goes out");
         XCTAssertTrue(goesOut());
@@ -401,7 +406,7 @@ static int g_changed;
     __block int answers = 0;
     CinderInTime(slow, 0.3, ^{ return YES; })(@"a", @"", nil, ^(CinderOutcome outcome, NSString *text) {
         answers++;
-        XCTAssertEqual(outcome, CinderOutcomeStopped);
+        XCTAssertEqual(outcome, CinderOutcomeNone);
     });
     [self waitSeconds:0.6];
     late(CinderOutcomeChanged, @"b");

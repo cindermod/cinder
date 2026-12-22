@@ -239,7 +239,7 @@ A timeout or a failing plugin only undoes that plugin’s own changes. What plug
 
 What a client has to do:
 - `CANCEL` on a message means: not sent, and the message box stays as it was.
-- If the runtime gives no answer at all in time, or one that makes no sense, the original goes out, unless a plugin that is on protects something there. There the message goes back into the box and the request isn’t sent, and the user gets a short note.
+- If the runtime gives no answer at all in time, or one that makes no sense, the original goes out, unless a plugin that is on protects something there. There the message goes back into the box and the request isn’t sent, and the user gets a short note. A client that can hold the request (Phoenix) asks instead: **Try again**, **Send anyway**, without the plugins, or **Don’t send**. It asks too when nobody can tell whether something is protected, and for a message request that it can’t read. Nothing else is ever held.
 - Where that is, a client can know in two ways:
   - The runtime’s lists: `guarded(true)` for `message.send`, and the third list of `wanted(...)` for `http.block` and `http.request`. They name what the plugins that run right now protect. They say nothing before the runtime has started, and stay as they were when it fails.
   - The user’s saved settings, with `protects` in `plugins.json`. These are right at any time: from the start of the app, when the runtime fails, and as soon as the user changes something. Discord’s React Native client decides by them alone (`cinder.guarded()` in `react-native/kernel.js`), and doesn’t read the lists. A plugin that lacks a feature it needs here protects nothing.

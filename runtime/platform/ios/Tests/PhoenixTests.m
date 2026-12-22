@@ -129,11 +129,22 @@ static NSData *g_answer;
         XCTAssertNil(CinderRewriteMessage(request(route[0], route[1]), json(message), upper, NULL), @"%@", route);
 }
 
+// A message it can't read is a fault, so that the user is asked when a plugin protects something. Only a message.
+- (void)testAMessageItCantRead {
+    NSMutableURLRequest *packed = request(@"POST", kSend), *stream = request(@"POST", kSend), *other = request(@"POST", @"https://discord.com/api/v9/channels/123/typing");
+    for (NSMutableURLRequest *r in @[packed, other]) [r setValue:@"zstd" forHTTPHeaderField:@"Content-Encoding"];
+    stream.HTTPBodyStream = [NSInputStream inputStreamWithData:json(@{@"content": @"hi"})];
+    NSData *body = json(@{@"content": @"hi"});
+    XCTAssertThrows(CinderRewriteMessage(packed, body, upper, NULL));
+    XCTAssertThrows(CinderRewriteMessage(stream, nil, upper, NULL));
+    for (NSData *odd in @[[@"{" dataUsingEncoding:NSUTF8StringEncoding], json(@[@"content"])]) XCTAssertThrows(CinderRewriteMessage(request(@"POST", kSend), odd, upper, NULL));
+    XCTAssertNil(CinderRewriteMessage(other, body, upper, NULL));
+}
+
 - (void)testLeavesOtherBodiesAlone {
     NSMutableURLRequest *send = request(@"POST", kSend);
     XCTAssertNil(CinderRewriteMessage(send, nil, upper, NULL));
-    XCTAssertNil(CinderRewriteMessage(send, [@"{" dataUsingEncoding:NSUTF8StringEncoding], upper, NULL));
-    for (id body in @[@[@"content"], @{}, @{@"content": @""}, @{@"content": NSNull.null}, @{@"content": @7}, @{@"flags": @4}])
+    for (id body in @[@{}, @{@"content": @""}, @{@"content": NSNull.null}, @{@"content": @7}, @{@"flags": @4}])
         XCTAssertNil(CinderRewriteMessage(send, json(body), upper, NULL), @"%@", body);
     NSData *body = json(@{@"content": @"hi"});
     XCTAssertNil(CinderRewriteMessage(send, body, at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return nil; }), NULL));
@@ -258,10 +269,13 @@ static NSData *g_answer;
     XCTAssertTrue(CinderHookHistory(^BOOL(const void *address) { return mine; }, ^(NSData *data) { @synchronized (history) { [history addObject:data]; } }, ^{ left++; }));
     static BOOL held;
     static int faults;
+    static NSMutableArray<void (^)(CinderChoice)> *questions;
+    questions = [NSMutableArray new];
+    static BOOL works;
     CinderTransform answers = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text isEqual:@"stop"] ? kStop : loud(text, channel, edited); });
     XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
-        if ([text isEqual:@"odd"]) done(CinderOutcomeChanged, nil); else answers(text, channel, edited, done);
-    }, ^BOOL { faults++; return held; }, ^{ seen++; }));
+        if ([text isEqual:@"odd"] && !works) done(CinderOutcomeChanged, nil); else answers(text, channel, edited, done);
+    }, ^BOOL { faults++; return held; }, ^(void (^answer)(CinderChoice)) { @synchronized (questions) { [questions addObject:[answer copy]]; } }, ^{ seen++; }));
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.protocolClasses = @[Wire.class];
     Waiter *waiter = [Waiter new];
@@ -308,21 +322,50 @@ static NSData *g_answer;
         XCTAssertNil(g_body, @"way %d", way);
     }
     XCTAssertEqual(faults, 0);
-    // A fault of ours: as Discord wrote it, or not at all when a plugin protects something.
+    // A fault of ours: as Discord wrote it when nothing is protected.
     body = json(@{@"content": @"odd"});
     send.HTTPBody = body;
-    for (int hold = 0; hold < 2; hold++)
-        for (int way = 0; way < 3; way++) {
-            held = hold;
+    for (int way = 0; way < 3; way++) {
+        g_body = nil;
+        XCTestExpectation *done = [self expectationWithDescription:@"over"];
+        waiter.done = way == 0 ? done : nil;
+        [start(way, ^{ [done fulfill]; }) resume];
+        [self waitForExpectations:@[done] timeout:10];
+        XCTAssertEqualObjects(g_body, body, @"way %d", way);
+    }
+    XCTAssertEqual(faults, 3);
+    // Otherwise it is held, and Discord's code hears nothing until the user has decided. Then once.
+    held = YES;
+    void (^wait)(BOOL (^)(void)) = ^(BOOL (^until)(void)) {
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:5];
+        while (end.timeIntervalSinceNow > 0 && !until()) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        XCTAssertTrue(until());
+    };
+    int (^asked)(void) = ^int { @synchronized (questions) { return (int)questions.count; } };
+    for (int way = 1; way < 3; way++)
+        for (NSNumber *choice in @[@(CinderChoiceNot), @(CinderChoiceAnyway), @(CinderChoiceAgain)]) {
+            works = NO;
             g_body = nil;
-            XCTestExpectation *done = [self expectationWithDescription:@"over"];
-            waiter.done = way == 0 ? done : nil;
-            NSURLSessionTask *task = start(way, ^{ [done fulfill]; });
-            [task resume];
-            [self waitForExpectations:@[done] timeout:10];
-            if (hold) XCTAssertNil(g_body, @"way %d", way); else XCTAssertEqualObjects(g_body, body, @"way %d", way);
+            __block int heard = 0;
+            [questions removeAllObjects];
+            [start(way, ^{ heard++; }) resume];
+            wait(^BOOL { return asked() == 1; });
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+            XCTAssertEqual(heard, 0, @"it waits");
+            XCTAssertNil(g_body);
+            if (choice.integerValue == CinderChoiceAgain) {
+                questions[0](CinderChoiceAgain);
+                wait(^BOOL { return asked() == 2; });   // it still doesn't work
+                XCTAssertEqual(heard, 0);
+                works = YES;
+            }
+            questions.lastObject(choice.integerValue);
+            wait(^BOOL { return heard == 1; });
+            NSDictionary *expected = @{@(CinderChoiceAnyway): @{@"content": @"odd"}, @(CinderChoiceAgain): @{@"content": @"ODD in 123"}}[choice];
+            if (expected) XCTAssertEqualObjects(parsed(g_body), expected); else XCTAssertNil(g_body);
         }
-    XCTAssertEqual(faults, 6);
+    works = NO;
+    held = NO;
     // What Discord loads of a chat comes to us as well, after Discord has it.
     void (^ask)(NSString *, NSString *) = ^(NSString *method, NSString *url) {
         XCTestExpectation *done = [self expectationWithDescription:@"answered"];
