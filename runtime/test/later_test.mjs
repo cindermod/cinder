@@ -72,7 +72,7 @@ check("nothing answered before the first one is done", answers, []);
 open();
 await settled();
 check("answered in the order they were sent, once each", answers.map(([n, a]) => [n, said(a)]),
-    [[1, "slow one [slow] [fast]"], [2, "then this [fast]"], [3, "an edit"]]);
+    [[1, "slow one [slow] [fast]"], [2, "then this [fast]"], [3, "(original)"]]);   // the edit: nothing changed it
 check("the queue is empty again: answered at once", said(C.http(SEND, "/channels/1/messages", 0, body("after"))), "after [fast]");
 
 // ---- too slow: Discord's original, and the late answer dropped -----------------------------------
@@ -149,7 +149,7 @@ check("Fast ran under its own plugin", Fast.started, true);
     Gifs.settings.store.provider = "tenor";
     let reply;
     globalThis.fetch = () => new Promise(r => { reply = () => r({ ok: true, status: 200, json: async () => ({ results: [] }) }); });
-    const p = JSON.parse(C.http("res:GET /gifs/search", "/gifs/search?q=dog", 200, "[]"));
+    const p = JSON.parse(C.http("res:GET /gifs/search", "/gifs/search?q=dog", 200, '[{"id":"giphy"}]'));
     check("gifs: pending while Tenor answers", typeof p.pending, "number");
     await settled(); reply(); await settled(); await settled();
     check("gifs: Tenor's answer, once", answers.map(([n, a]) => [n, JSON.parse(a)]), [[p.pending, []]]);
