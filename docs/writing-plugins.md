@@ -329,7 +329,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
-| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), ... |
+| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), `redrawChannelNames` (the same for `channelListName` only), ... |
 
 `RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
@@ -617,8 +617,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   channel. `channel` is Cinder's channel object (server channels only), `name` Phoenix's name.
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
   inline as in decorators), or nothing. Asked when Phoenix draws the row (answers are cached
-  for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
-  list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
+  for a quarter second); call `redrawChannelNames()` from `@utils/misc` when your answer changes so
+  the list is drawn again (it does nothing where Cinder can't change channel rows yet: Linux and
+  macOS). TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
   picker cannot list them, so they run when you send a message typed as `/name ...`: a command

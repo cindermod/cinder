@@ -15,7 +15,7 @@
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
-import { requestRedraw } from "@utils/misc";
+import { redrawChannelNames } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, RelationshipStore, SelectedChannelStore, TypingStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
@@ -67,7 +67,7 @@ function TypingDots() {
     );
 }
 
-function onTypingChange() { requestRedraw(); }
+function onTypingChange() { redrawChannelNames(); }
 
 export default definePlugin({
     name: "TypingIndicator",
@@ -77,7 +77,7 @@ export default definePlugin({
     settings,
 
     start() { TypingStore.addChangeListener(onTypingChange); },
-    stop() { TypingStore.removeChangeListener(onTypingChange); requestRedraw(); },
+    stop() { TypingStore.removeChangeListener(onTypingChange); redrawChannelNames(); },
 
     channelListName(channel: any, name: string) {
         const channelId = channel.id;

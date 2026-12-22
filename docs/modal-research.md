@@ -222,6 +222,7 @@ presence change made one: in one session 1097 of 4742 frames were forced, and mo
 | A plugin or a setting switched on or off | the page or modal in one frame, then the whole window in two |
 | Anything else | the whole window, two frames |
 | Presences, when no row ever asked for a decoration | none |
+| Someone starts or stops typing (TypingIndicator), when Cinder draws no channel names | none |
 
 Frame times with `CINDER_DIAG=1`, build 2.0.101989 on one laptop with the window in view:
 
