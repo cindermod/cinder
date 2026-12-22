@@ -371,6 +371,13 @@ JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     int in = plat::pointer_inside();
     return in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
 }
+#ifndef __APPLE__
+// hoverEnd(): the pointer left the window with no move event: no plugin element is hovered.
+JSValue n_hover_end(JSContext*, JSValueConst, int, JSValueConst*) {
+    ui_inject_hover_end();
+    return JS_UNDEFINED;
+}
+#endif
 JSValue n_wake(JSContext*, JSValueConst, int, JSValueConst*) {
     { std::lock_guard<std::mutex> lk(jsq().mu); jsq().wake = true; }
     jsq().cv.notify_one();
@@ -827,10 +834,13 @@ JSValue n_request_redraw(JSContext*, JSValueConst, int, JSValueConst*) {
 // __native.decorationsChanged(): what decorators show changed (e.g. a presence, for
 // PlatformIndicators). The native caches of decorator answers (message headers, member and DM rows)
 // drop what they hold, and Phoenix's windows draw again, so rows update without a hover or click.
+// Not when no row has ever asked for a decoration: on a build without those hooks (Linux) presences,
+// which come several times a second in a big server, would redraw everything for nothing.
 std::atomic<uint32_t> g_deco_gen{1};
+std::atomic<bool> g_deco_asked{false};
 JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
-    g_deco_gen.fetch_add(1, std::memory_order_relaxed);
-    native_page_request_redraw();
+    g_deco_gen.fetch_add(1);
+    if (g_deco_asked.load()) native_page_request_redraw();
     return JS_UNDEFINED;
 }
 
@@ -962,6 +972,9 @@ void install_native() {
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+#ifndef __APPLE__   // there js/cinder/ui.js renders a hovered button again (platform/mac/ui_inject_mac.cpp)
+        {"hoverEnd", n_hover_end, 0},
+#endif
         {"channelListRows", n_channel_list_rows, 0},
         {"serverMenus", n_server_menus, 0},
         {"assetOverrides", n_asset_overrides, 1},
@@ -1502,7 +1515,10 @@ void cinder_js_menu_action(const std::string& plugin, const std::string& id) {
 }
 
 // The decorator caches' generation: an answer cached under an older one is asked for again.
-uint32_t cinder_deco_gen() { return g_deco_gen.load(std::memory_order_relaxed); }
+uint32_t cinder_deco_gen() {
+    if (!g_deco_asked.load(std::memory_order_relaxed)) g_deco_asked = true;
+    return g_deco_gen.load();
+}
 
 // Text plugins add after the time in a message's header (ui/message_header.cpp). Called while
 // Phoenix draws, so it never waits: false when the JS runtime is busy (keep the last answer).

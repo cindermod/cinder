@@ -19,6 +19,9 @@ void native_page_set_themes_inline(bool inline_);
 void native_page_set_staff_visible(bool visible);
 // Asks every GPUI window to draw again (posted, so safe from any thread and from callbacks).
 void native_page_request_redraw();
+// The same when only one of Cinder's own pages or modals shows the change (safe from the same
+// places). On Linux just that view is drawn again, which is much cheaper (ui/modal.cpp).
+void native_page_request_page_redraw();
 // Windows, from any thread: what the open Cinder modal shows changed with no input (ui/modal.cpp).
 // False: none is open.
 bool modal_refresh_soon();

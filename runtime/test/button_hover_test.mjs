@@ -1,9 +1,10 @@
-// @components/Button under the mouse: the hover background, and that only its own button changes.
+// @components/Button under the mouse where the native side doesn't draw hover colours (macOS; the others:
+// button_hover_native_test): the hover background, and that only its own button changes.
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const slots = new Map();
 let draws = 0, now = 1000;
-const C = bootCinder({ now: () => now, uiSet: (slot, json) => { slots.set(slot, json); draws++; }, modalOpen: () => true });
+const C = bootCinder({ now: () => now, uiSet: (slot, json) => { slots.set(slot, json); draws++; }, modalOpen: () => true }, { without: ["hoverEnd"] });
 const { Button } = await bundle("@components/Button", { imports: BOOT_IMPORTS });
 const { openModal } = await bundle("@utils/modal", { imports: BOOT_IMPORTS });
 

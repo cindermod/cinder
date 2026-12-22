@@ -132,6 +132,7 @@ function watchLeave() {
         if (N.pointerInside?.() !== false) return;
         const keys = [...hovered];
         hovered.clear();
+        N.hoverEnd?.();
         for (const k of keys) {
             const fns = hoverFns.get(k);
             try { if (fns?.leave) C.runAs(fns.owner, fns.leave, undefined, { preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null }); }
@@ -155,7 +156,8 @@ const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", 
 // (3 enter, 4 leave) with. "ptr": a pointer cursor and a click listener; "hv": a hover listener.
 // The handlers run under the owner the element was described under (see owned()).
 // hoverBackground (Cinder's own prop, for @components/Button): the background of a clickable element
-// while it is hovered, as CSS's :hover would give it.
+// while it is hovered, as CSS's :hover would give it. Where the native side can (N.hoverEnd), it gets
+// the colour up front ("hbg") and changes it itself; elsewhere the element is rendered again.
 function handlers(p, clicks) {
     const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner() };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
@@ -166,7 +168,9 @@ function handlers(p, clicks) {
     const click = clickIdFor(inputPrefix + "#" + clickSeq++);
     clickFns.set(click, fns);
     clicks.push(click);
-    return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined, bg: fns.hoverBg && hovered.has(fns.hkey) ? fns.hoverBg : 0 };
+    const own = { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
+    if (N.hoverEnd) return { ...own, hbg: fns.hoverBg || undefined };
+    return { ...own, bg: fns.hoverBg && hovered.has(fns.hkey) ? fns.hoverBg : 0 };
 }
 
 // Plain text runs (a string or number child, or an unstyled inline element holding only those),
@@ -250,7 +254,7 @@ function convert(node, out, clicks) {
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
         : inlineKids && !textBlock ? "row" : "col";
-    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, c: kids, inline: INLINE.has(type) ? 1 : undefined });
 }
 
 // An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)
@@ -433,7 +437,7 @@ C.uiClick = (id, button) => {
     }
     const fn = ({ 0: h?.click, 2: h?.menu, 3: h?.enter, 4: h?.leave })[+button];
     if (!fn) {
-        if (h?.hoverBg && +button >= 3) schedule(true);
+        if (h?.hoverBg && +button >= 3 && !N.hoverEnd) schedule(true);
         return;
     }
     try {
