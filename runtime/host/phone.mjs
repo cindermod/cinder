@@ -81,7 +81,7 @@ export function start({ boot, plugins, choices = {} }) {
             // A plugin that wanted Discord to decide something, while one before it in the list wants it otherwise.
             const { overruled } = choose(C.plugins, choices, (p, f) => C.runAs(p.name, f, p));
             // note: what is different here, from plugins.json.
-            const notes = ({ name, note }) => [...(note ? [note] : []), ...overruled.filter(o => o.plugin === name).map(o => `${o.by} decides here: ${choices[o.choice].name}`)];
+            const notes = ({ name, note }) => [...(note ? [note] : []), ...overruled.filter(o => o.plugin === name).map(o => `${o.by} decides here: ${choices[o.choice].name}`), ...host.notes(name)];
             return JSON.stringify(Object.fromEntries([...byName].map(([name, p]) => [name, { ...status(p, now), started: !!C.plugins.find(x => x.name === name)?.started, notes: notes(p) }])));
         },
     };

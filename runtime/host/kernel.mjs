@@ -198,5 +198,7 @@ export function createHost(link, features, contract) {
         },
         from,
         info,
+        // What the features have to say on the page of a plugin right now.
+        notes: name => [...modules].flatMap(([id, m]) => run(id, "notes", () => m.notes?.(name)) ?? []),
     };
 }

@@ -11,13 +11,14 @@
 //   - What was on show stays until the new answer is there. Anything else waits for its answer.
 //   - Discord connects before Cinder is ready. While a plugin that hides activities is on in the saved settings
 //     (protects in plugins.json), no activity goes out until it has been asked.
-//   - After LATE without a good answer, what has none goes out as Discord has it, until there is one.
+//   - Without a good answer an activity isn't shown, for as long as it takes. After LATE the plugin's page says so.
+//     The user's way out is switching the plugin off, which the saved settings say also when the runtime doesn't.
 //   - A plugin that a crash switched off can't be asked, and the user never wanted it off. So no activity goes out
 //     until the user has decided about it, whatever other plugins say.
 const STORE = "stores/SelfPresenceStore.tsx";
 const CUSTOM_STATUS = 4;   // the user's own words, not something they are doing
 const LIMIT = 500;         // ms for one question, and between two
-const LATE = 5000;         // ms
+const LATE = 5000;         // ms until it is said that no answer came, and between two looks at the saved settings
 
 // Whether every piece of less is the very same as one of all, in the same order.
 export function onlyLess(all, less) {
@@ -35,8 +36,8 @@ export default cinder => {
     let store, version = 0;
     let wanted = false, newest = -1;     // what the runtime said last: does any plugin hide something, and the number of the settings
     let ready = true;                    // false: a plugin is on in the saved settings, and hasn't been asked yet
-    let crashed = false, gaveUp = false;
-    let turn = 0, late;                  // the question that counts, and the timer of LATE
+    let crashed = false, slow = false;   // slow: no good answer for LATE
+    let turn = 0, late, looking;         // the question that counts, and the timers of LATE
     const answers = new Map();           // an activity as text -> { number, hide }. Only of those that are there now
 
     const textOf = ({ type, application_id, name }) => JSON.stringify({ type, application_id, name });
@@ -54,15 +55,18 @@ export default cinder => {
         return [...now].filter(text => !answers.has(text) || answers.get(text).number !== newest);
     }
     function doubt(on) {
-        if (on && late === undefined && !gaveUp) late = setTimeout(giveUp, LATE);
-        else if (!on && late !== undefined) { clearTimeout(late); late = undefined; }
-    }
-    function giveUp() {
+        if (on && late === undefined && !slow) late = setTimeout(() => {
+            late = undefined;
+            slow = true;
+            cinder.report("activity-late");
+            cinder.post("late", true);
+            look();
+        }, LATE);
+        if (on) return;
+        if (late !== undefined) clearTimeout(late);
         late = undefined;
-        gaveUp = true;
-        cinder.report("activity-late");
-        cinder.post("late");
-        changed();
+        if (slow) cinder.post("late", false);
+        slow = false;
     }
     const good = (out, texts) => !!out && Number.isInteger(out.number) && Array.isArray(out.hides) && out.hides.length === texts.length && out.hides.every(x => typeof x === "boolean");
     // Asks until everything has an answer. A new question takes the place of the one before, whose answer is dropped.
@@ -79,12 +83,12 @@ export default cinder => {
                 texts.forEach((text, i) => answers.set(text, { number: newest, hide: out.hides[i] }));
             } else {
                 if (out !== undefined && !good(out, texts)) cinder.report("activity");
-                await new Promise(done => { setTimeout(done, gaveUp ? LATE : LIMIT); });
+                await new Promise(done => { setTimeout(done, slow ? LATE : LIMIT); });
                 if (mine !== turn) return;
             }
         }
         if (wanted) ready = true;
-        if (ready) { doubt(false); gaveUp = false; }
+        if (ready) doubt(false);
         changed();
     }
 
@@ -93,7 +97,7 @@ export default cinder => {
         if (crashed) return false;
         const answer = answers.get(textOf(a));
         if (answer) return !answer.hide;
-        return gaveUp || ready && !wanted;
+        return ready && !wanted;
     }
     // Discord's list without some of its pieces. Discord looks whether it gets another list, so as long as nothing
     // is different it gets the same one.
@@ -110,15 +114,33 @@ export default cinder => {
             return last = out;
         };
     }
+    // One is on in the saved settings, and the runtime hasn't said so: just switched on, or the runtime doesn't answer.
+    function unsaid() {
+        if (!ready || wanted || crashed || !cinder.guarded().length) return;
+        ready = false;
+        doubt(true);
+        version++;
+    }
     const sent = lister(keeps), seen = lister(a => !store.getUnfilteredActivities(false).includes(a) || keeps(a));
     const safe = (own, change) => { if (ready && !wanted && !crashed) return own; try { return change(); } catch (e) { cinder.report("activity"); return own; } };
 
-    // Nobody says when the user switches a plugin off that had crashed.
+    // While activities are held back: whether the user has switched the plugin off. After a crash, or when the runtime
+    // doesn't answer, nobody else says so.
     function look() {
-        const now = !!cinder.crashed("activities"), other = now !== crashed;
-        crashed = now;
-        if (crashed) setTimeout(look, LATE);
-        if (other) changed();
+        if (looking !== undefined) clearTimeout(looking);
+        looking = undefined;
+        const was = crashed, on = cinder.guarded().length > 0;
+        crashed = !!cinder.crashed("activities");
+        const free = !on && (slow || !ready);
+        if (free) {
+            turn++;
+            wanted = false;
+            ready = true;
+            answers.clear();
+            doubt(false);
+        }
+        if (crashed || slow) looking = setTimeout(look, LATE);
+        if (free || was !== crashed) changed();
     }
 
     return {
@@ -129,6 +151,7 @@ export default cinder => {
             const { getLocalPresence, getActivities } = store;
             cinder.replace(store, "getLocalPresence", function () {
                 const own = getLocalPresence.apply(this, arguments);
+                unsaid();
                 return safe(own, () => {
                     const activities = sent(own.activities);
                     return activities === own.activities ? own : Object.assign({}, own, { activities });
@@ -141,8 +164,7 @@ export default cinder => {
             });
             ready = !cinder.guarded().length;
             crashed = !!cinder.crashed("activities");
-            if (crashed) setTimeout(look, LATE);
-            else doubt(!ready);
+            if (crashed) look(); else doubt(!ready);
             cinder.ready();
         },
         on: {
