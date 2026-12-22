@@ -501,8 +501,6 @@ def test_fetch_times_each_phase_and_reuses_kept_downloads():
         for run in (1, 2):
             out = os.path.join(d, f"out{run}")
             t = mp.Timer(lines)
-            stock = os.path.join(work, "stock", "win-x64", "Discord", "phoenix-2.0.101989")
-            write(os.path.join(stock, "modules", "clips", "clips.exe"), b"dll bytes")   # not in the tar
             mp.fetch(out, work, ("stable",), "0.36.0", lambda *a: ([build], []), download, scan,
                      timer=t, keep_downloads=True)
             phases = [p for _, p, _, _ in t.rows]

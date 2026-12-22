@@ -233,3 +233,54 @@ def test_put_replaces_only_with_a_finished_file(tmp_path, monkeypatch):
     with pytest.raises(NotOurs):
         o.put(str(tmp_path / "r" / "maps" / "b.json"), "x", old)
     assert os.listdir(tmp_path / "away") == []
+
+
+def filler(text):
+    def fill(dest):
+        os.makedirs(os.path.join(dest, "sub"))
+        with open(os.path.join(dest, "sub", "a.exe"), "w") as f:
+            f.write(text)
+    return fill
+
+
+def test_noted_folders_are_replaced_only_when_they_are_ours(tmp_path):
+    base = tmp_path / "stock"
+    made = of.NotedFolders(str(base))
+    path = made.fill("win-x64/Discord/phoenix-2.0.9", filler("one"))
+    assert open(os.path.join(path, "sub", "a.exe")).read() == "one" and os.listdir(base / "win-x64" / "Discord") == ["phoenix-2.0.9"]
+    made.fill("win-x64/Discord/phoenix-2.0.9", filler("two"))
+    assert open(os.path.join(path, "sub", "a.exe")).read() == "two"
+
+    def fails(dest):
+        filler("half")(dest)
+        raise OSError("disk full")
+    with pytest.raises(OSError):                                          # the old one is still whole
+        made.fill("win-x64/Discord/phoenix-2.0.9", fails)
+    assert open(os.path.join(path, "sub", "a.exe")).read() == "two" and os.listdir(base / "win-x64" / "Discord") == ["phoenix-2.0.9"]
+    put(base / "win-x64" / "Discord" / "phoenix-2.0.9" / "notes.txt")
+    with pytest.raises(NotOurs, match="notes.txt"):
+        made.fill("win-x64/Discord/phoenix-2.0.9", filler("three"))
+    assert (base / "win-x64" / "Discord" / "phoenix-2.0.9" / "notes.txt").exists()
+    put(base / "win-x64" / "Discord" / "phoenix-2.0.8" / "Discord.exe")
+    with pytest.raises(NotOurs, match="didn't write down"):
+        made.fill("win-x64/Discord/phoenix-2.0.8", filler("x"))
+    assert made.drop("win-x64/Discord/phoenix-2.0.8") == ["."] and (base / "win-x64" / "Discord" / "phoenix-2.0.8" / "Discord.exe").exists()
+
+
+def test_noted_folders_after_a_crash_and_through_links(tmp_path):
+    base = tmp_path / "stock"
+    made = of.NotedFolders(str(base))
+    made.fill("a/phoenix-1", filler("one"))
+    folders, _ = made._list()
+    made._save(folders, ["a/.new-0123", "../outside", "a/../../outside"])   # a run that died, and a list that lies
+    put(base / "a" / ".new-0123" / "phoenix-2" / "half.bin")
+    outside = put(tmp_path / "outside" / "x.txt")
+    made.clean()
+    assert os.listdir(base / "a") == ["phoenix-1"] and outside.exists()
+    os.rename(base / "a" / "phoenix-1", tmp_path / "moved")
+    link(tmp_path / "moved", base / "a" / "phoenix-1")
+    assert made.drop("a/phoenix-1") == ["."] and (tmp_path / "moved" / "sub" / "a.exe").exists()
+    link(tmp_path / "outside", base / "b")
+    with pytest.raises(NotOurs):
+        made.fill("b/phoenix-1", filler("x"))
+    assert os.listdir(tmp_path / "outside") == ["x.txt"]

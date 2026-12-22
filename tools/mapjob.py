@@ -8,7 +8,8 @@ DIR holds everything the job keeps:
     maps/          every map made (signed ones and verified-static ones waiting for a key), .debug.jsonc
     experimental/  maps the static gate failed, moved out of maps/ so the next run tries them again
     tree/          the hostable tree (mappipeline publish): index.json + signed maps only
-    work/          downloads, stock folders and scans (only the newest stock folder per target is kept)
+    work/          downloads, stock folders and scans (of the stock folders the job made, only the
+                   newest per target is kept; one it didn't make stays)
     job.lock       one run at a time
     last-run.json  what the last run did
 
@@ -27,7 +28,6 @@ couldn't be written. Whatever happens, last-run.json is attempted and job.lock i
 import argparse
 import json
 import os
-import shutil
 import sys
 import time
 import traceback
@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mappipeline as mp  # noqa: E402
 import mappublish  # noqa: E402
+from ownfolder import NotedFolders  # noqa: E402
 
 STALE_LOCK = 6 * 3600       # a lock older than this is from a run that died
 
@@ -84,21 +85,24 @@ def set_aside_experimental(maps, experimental):
 
 
 def prune_stock(work):
-    """Keep only the newest phoenix-* folder in each work/stock/<platform-arch>/<channel dir>."""
-    stock, removed = os.path.join(work, "stock"), []
+    """Of the phoenix-* folders in each work/stock/<platform-arch>/<channel dir>, keep the newest.
+    Returns (deleted, stayed): an older one stays when the job didn't write down that it made it, or
+    when it has other files in it (ownfolder.NotedFolders)."""
+    stock, removed, stayed = os.path.join(work, "stock"), [], []
     if not os.path.isdir(stock):
-        return removed
+        return removed, stayed
+    made = NotedFolders(stock)
+    made.clean()
     for pa in os.listdir(stock):
-        for ch in os.listdir(os.path.join(stock, pa)):
+        for ch in os.listdir(os.path.join(stock, pa)) if os.path.isdir(os.path.join(stock, pa)) else ():
             d = os.path.join(stock, pa, ch)
             if not os.path.isdir(d):
                 continue
             builds = sorted((n for n in os.listdir(d) if n.startswith("phoenix-")),
                             key=lambda n: [int(x) if x.isdigit() else 0 for x in n[len("phoenix-"):].split(".")])
             for n in builds[:-1]:
-                shutil.rmtree(os.path.join(d, n), ignore_errors=True)
-                removed.append(f"{pa}/{ch}/{n}")
-    return removed
+                (stayed if made.drop(f"{pa}/{ch}/{n}") else removed).append(f"{pa}/{ch}/{n}")
+    return removed, stayed
 
 
 def _expected_refusal(why, min_status):
@@ -164,7 +168,9 @@ def _steps(root, maps, tree, work, cinder_min, channels, platforms, key_store, t
     except Exception as e:                   # noqa: BLE001  (publish/upload must show in the code)
         summary["problems"].append(f"publish: {type(e).__name__}: {e}")
         code = 2
-    summary["pruned"] = prune_stock(work)
+    summary["pruned"], summary["not_pruned"] = prune_stock(work)
+    for name in summary["not_pruned"]:
+        log(f"kept: work/stock/{name}: the job didn't write down that it made all of it; delete it by hand if it isn't needed")
     return code
 
 

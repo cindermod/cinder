@@ -8,7 +8,7 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173); the map format a
 4. signs every unsigned `verified-static` (or better) map in `maps/` with the stored key (`sign --all --key-store`). An `experimental` map is never signed: it goes back to `experimental/` for a finder fix. A `verified` or `supported` map is signed only with a passing live launch in `checks.live` (`mappipeline.py promote`); one without is left unsigned and reported as a problem;
 5. publishes `maps/` into `<root>/tree` (`mappipeline.py publish`: `index.json` and maps signed with `patcher/map_pubkey.py`'s key only) and, with `--to`, uploads the tree to the map server (maps first, `index.json` last);
 6. lists the maps in the tree that are stale for its checkout's finders, in its output and under `stale` in `last-run.json` (below). This doesn't change the exit code;
-7. deletes all but the newest stock folder of each target from `work/stock`, and writes `<root>/last-run.json` (what each target did, what was signed and published, any problems).
+7. deletes all but the newest stock folder of each target from `work/stock`, but only the files it wrote down when it unpacked them (`work/stock/made.json`). A folder it didn't make, or one with other files in it, stays and is listed under `not_pruned`. Folders from before this was written down stay too: delete those by hand once. Then it writes `<root>/last-run.json` (what each target did, what was signed and published, any problems).
 
 ```
 python tools/mapjob.py --root <root> --cinder-min 0.39.0 [--channels stable,ptb,canary] [--platforms win,linux] \

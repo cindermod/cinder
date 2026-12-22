@@ -62,6 +62,7 @@ import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
+from ownfolder import NotedFolders  # noqa: E402
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
@@ -289,10 +290,10 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
                     distro = download(b, dl)
                 if os.path.isfile(distro):
                     note["note"] = f"{os.path.getsize(distro) / 1e6:.1f} MB" + (", cached" if note.get("note") else "")
-            stock = os.path.join(work, "stock", f"{b['platform']}-{b['arch']}", CHANNEL_DIRS[b["channel"]],
-                                 f"phoenix-{b['build']}")
             with timer.phase(target, "unpack"):
-                plat.unpack(distro, stock)
+                stock = NotedFolders(os.path.join(work, "stock")).fill(
+                    f"{b['platform']}-{b['arch']}/{CHANNEL_DIRS[b['channel']]}/phoenix-{b['build']}",
+                    lambda dest: plat.unpack(distro, dest))
             if not keep_downloads:
                 os.remove(distro)
             scratch = tempfile.mkdtemp(prefix="scan-", dir=work)

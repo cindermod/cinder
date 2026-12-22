@@ -194,9 +194,27 @@ def test_one_run_at_a_time(tmp_path):
     assert code == 0 and not (root / "job.lock").exists()
 
 
-def test_prune_keeps_the_newest_stock_build(tmp_path):
-    for b in ("2.0.99", "2.0.101989", "2.0.102033"):
-        (tmp_path / "stock" / "win-x64" / "DiscordCanary" / f"phoenix-{b}").mkdir(parents=True)
-    removed = mapjob.prune_stock(str(tmp_path))
-    assert sorted(removed) == ["win-x64/DiscordCanary/phoenix-2.0.101989", "win-x64/DiscordCanary/phoenix-2.0.99"]
-    assert os.listdir(tmp_path / "stock" / "win-x64" / "DiscordCanary") == ["phoenix-2.0.102033"]
+def test_prune_deletes_only_the_older_builds_the_job_made(tmp_path):
+    made, where = mapjob.NotedFolders(str(tmp_path / "stock")), tmp_path / "stock" / "win-x64" / "DiscordCanary"
+
+    def unpack(dest):
+        os.makedirs(os.path.join(dest, "modules"))
+        for rel in ("DiscordCanary.exe", "modules/clips.exe"):
+            with open(os.path.join(dest, rel), "w") as f:
+                f.write("stock")
+    for b in ("2.0.99", "2.0.101989", "2.0.102000", "2.0.102033"):
+        made.fill(f"win-x64/DiscordCanary/phoenix-{b}", unpack)
+    (where / "phoenix-2.0.102000" / "modules" / "notes.txt").write_text("somebody's")
+    (where / "phoenix-2.0.5").mkdir()                                   # not the job's
+    (where / "phoenix-2.0.5" / "Discord.exe").write_text("somebody's")
+    (where / "backup").mkdir()
+    (tmp_path / "stock" / "readme.txt").write_text("somebody's")
+    (tmp_path / "stock" / "win-x64" / "readme.txt").write_text("somebody's")
+    removed, stayed = mapjob.prune_stock(str(tmp_path))
+    at = "win-x64/DiscordCanary/phoenix-"
+    assert sorted(removed) == [at + "2.0.101989", at + "2.0.99"] and sorted(stayed) == [at + "2.0.102000", at + "2.0.5"]
+    assert sorted(os.listdir(where)) == ["backup", "phoenix-2.0.102000", "phoenix-2.0.102033", "phoenix-2.0.5"]
+    assert (where / "phoenix-2.0.102000" / "modules" / "notes.txt").exists() and (where / "phoenix-2.0.5" / "Discord.exe").exists()
+    assert sorted(os.listdir(where / "phoenix-2.0.102033")) == ["DiscordCanary.exe", "modules"]
+    assert (tmp_path / "stock" / "readme.txt").exists() and (tmp_path / "stock" / "win-x64" / "readme.txt").exists()
+    assert mapjob.prune_stock(str(tmp_path / "nothing")) == ([], [])

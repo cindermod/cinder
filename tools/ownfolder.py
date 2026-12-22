@@ -135,6 +135,131 @@ def files_in(folder):
     return out
 
 
+def really_in(path, folder):
+    """Whether path is where it seems to be: in folder (a real path), and no link on the way or itself."""
+    here = os.path.normcase(path)
+    return not is_link(path) and os.path.normcase(os.path.realpath(path)) == here and _within(here, os.path.normcase(folder))
+
+
+def _remove(path, folder):
+    """Delete one file in folder, looked at again just now. True when it is gone."""
+    if not really_in(path, folder):
+        return False
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return True
+
+
+def drop_noted(path, noted):
+    """Delete the files of the folder path (a real path) that noted has, {relative path: [size, time]},
+    as long as they are unchanged, and then the empty folders. Returns what is left, [relative path];
+    with anything left its folders stay."""
+    if not really_in(path, path):
+        return ["."]
+    for rel, seen in files_in(path).items():
+        if noted.get(rel) == seen:
+            _remove(os.path.join(path, *rel.split("/")), path)
+    left, folders = list(files_in(path)), [path]
+    for f in folders:                                  # grows while it is read; links aren't entered
+        with os.scandir(f) as entries:
+            for e in entries:
+                if is_link(e.path):
+                    left.append(os.path.relpath(e.path, path).replace("\\", "/"))
+                elif e.is_dir(follow_symlinks=False):
+                    folders.append(e.path)
+    for f in reversed(folders):
+        if really_in(f, path):
+            try:
+                os.rmdir(f)                            # only ever takes an empty one
+            except OSError:
+                pass
+    return sorted(left)
+
+
+class NotedFolders:
+    """Folders a tool fills in a place that has other things in it too, such as the unpacked Discord
+    builds in work/stock. base/made.json has every file they were filled with; only those are deleted."""
+
+    def __init__(self, base):
+        self.base = os.path.realpath(base)
+        self.path = os.path.join(self.base, LIST)
+
+    def _list(self):
+        got = read_json(self.path)
+        return ({k: v for k, v in (got.get("folders") or {}).items() if self._safe(k) and isinstance(v, dict)},
+                [k for k in got.get("begun") or () if self._safe(k)])
+
+    @staticmethod
+    def _safe(rel):
+        return isinstance(rel, str) and all(re.fullmatch(r"\.?\w[\w.-]*", p) for p in rel.split("/"))
+
+    def _save(self, folders, begun):
+        write_text(self.path, json.dumps({"folders": folders, "begun": begun}) + "\n")
+
+    def _full(self, rel):
+        return os.path.join(self.base, *rel.split("/"))
+
+    def fill(self, rel, fill):
+        """Make the folder base/<rel> with fill(path), in place of one this tool made before. NotOurs
+        when there is one with files it didn't make. The new one is whole before the old one goes."""
+        path = self._full(rel)
+        parent, name = os.path.split(path)
+        os.makedirs(parent, exist_ok=True)
+        if not really_in(parent, self.base):
+            raise NotOurs(f"{parent} is a link: nothing is written there.")
+        folders, begun = self._list()
+        if os.path.lexists(path) and rel not in folders:
+            raise NotOurs(f"{path} is there already and this tool didn't write down that it made it: move it away first.")
+        new = f"{rel.rpartition('/')[0]}/.new-{os.urandom(8).hex()}".lstrip("/")
+        self._save(folders, begun + [new])                                # before it exists
+        try:
+            os.mkdir(self._full(new))
+            fresh = os.path.join(self._full(new), name)
+            fill(fresh)
+            files = files_in(fresh)
+            left = self.drop(rel)
+            if left:
+                raise NotOurs(f"{path} has files this tool didn't make ({', '.join(left[:3])}): move them away first.")
+            folders, begun = self._list()
+            self._save(folders | {rel: files}, begun)                     # and before it is moved
+            os.rename(fresh, path)
+        finally:
+            self._drop_begun(new)
+        return path
+
+    def _drop_begun(self, rel):
+        """An unfinished folder: its name is one nobody else would take, so what is in it is ours."""
+        path = self._full(rel)
+        if os.path.lexists(path) and (not really_in(path, self.base) or drop_noted(path, files_in(path))):
+            return
+        folders, begun = self._list()
+        self._save(folders, [b for b in begun if b != rel])
+
+    def drop(self, rel):
+        """Delete base/<rel> as it was filled. Returns what stays, [relative path] (["."]: all of it)."""
+        folders, begun = self._list()
+        path = self._full(rel)
+        if not os.path.lexists(path):
+            left = []
+        elif rel not in folders or not really_in(path, self.base):
+            return ["."]
+        else:
+            left = drop_noted(path, folders[rel])
+        if not left and rel in folders:
+            del folders[rel]
+            self._save(folders, begun)
+        return left
+
+    def clean(self):
+        """Delete what a run that died left unfinished."""
+        for rel in self._list()[1]:
+            self._drop_begun(rel)
+
+
 class OwnFolder:
     """path: where the tool keeps its things. parts: the names of its subfolders ("work" is one)."""
 
@@ -184,8 +309,7 @@ class OwnFolder:
 
     def _real(self, path):
         """Whether path is where it seems to be: in this folder, and no link on the way or itself."""
-        return self._marked() and not is_link(path) and \
-            os.path.normcase(os.path.realpath(path)) == os.path.normcase(path) and _within(os.path.normcase(path), os.path.normcase(self.path))
+        return self._marked() and really_in(path, self.path)
 
     # --- what is written down
 
@@ -200,16 +324,7 @@ class OwnFolder:
             write_text(os.path.join(self.work, LIST), json.dumps(made, indent=1) + "\n")
 
     def _remove(self, path):
-        """Delete one file of ours, looked at again just now. True when it is gone."""
-        if not self._real(path):
-            return False
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            return False
-        return True
+        return self._marked() and _remove(path, self.path)
 
     # --- downloads: files named by the tool, noted before they are begun
 
@@ -257,31 +372,15 @@ class OwnFolder:
             return []
         if not self._real(path):
             return [name]
-        noted, now = read_json(os.path.join(path, LIST)).get("files"), files_in(path)
-        noted = noted if isinstance(noted, dict) else {}
-        for rel, seen in now.items():
-            if rel != LIST and noted.get(rel) == seen:
-                self._remove(os.path.join(path, *rel.split("/")))
-        left = [r for r in files_in(path) if r != LIST]
-        folders = [path]
-        for f in folders:                              # grows while it is read; links aren't entered
-            with os.scandir(f) as entries:
-                for e in entries:
-                    if is_link(e.path):
-                        left.append(os.path.relpath(e.path, path).replace("\\", "/"))
-                    elif e.is_dir(follow_symlinks=False):
-                        folders.append(e.path)
-        if not left:
-            self._remove(os.path.join(path, LIST))
-        for f in reversed(folders):
-            if self._real(f):
-                try:
-                    os.rmdir(f)                        # only ever takes an empty one
-                except OSError:
-                    pass
-        if not os.path.lexists(path):
+        noted = read_json(os.path.join(path, LIST)).get("files")
+        left = [r for r in drop_noted(path, noted if isinstance(noted, dict) else {}) if r != LIST]
+        if not left and self._remove(os.path.join(path, LIST)):
+            try:
+                os.rmdir(path)
+            except FileNotFoundError:
+                pass
             self._note("jobs", name, False)
-        return sorted(left)
+        return left
 
     def clean(self, wanted=(), all_downloads=False):
         """Delete what earlier runs left behind and wrote down: their job folders, and unless
