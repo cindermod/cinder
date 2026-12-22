@@ -169,13 +169,40 @@ def test_new_builds_come_first_and_the_public_maps_count(tmp_path, monkeypatch):
 
 
 def test_feed_down_and_strange_answers(tmp_path, monkeypatch):
-    w = World(tmp_path, monkeypatch, {WIN: "2.0.9", LINUX: "../../x"}, down=[MAC])
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, down=[MAC])
+    real = w.feed
+
+    def feed(channels, platforms, arches):            # a build number that is a path, refused where it is read
+        if (channels[0], platforms[0], arches[0]) != LINUX:
+            return real(channels, platforms, arches)
+        return am.dm.poll(channels, platforms, arches, fetch=lambda url: {"full": {
+            "host_version": "x/../../../escaped", "url": "https://ptb.dl2.discordapp.net/a", "package_sha256": "0" * 64, "package_size": 5}})
+    w.feed = feed
     code, r = w.run("--channels", "stable", "--arches", "x64,arm64")
     got = results(r)
     assert (got[WIN], got[LINUX], got[MAC]) == ("made", "feed", "feed") and code == 1
-    assert am.official("https://ptb.dl2.discordapp.net/a") and am.official("https://discord.com/x")
-    for bad in ("http://discord.com/x", "https://discord.com.evil.net/x", "https://evildiscord.com/", "file:///x", "https://[x"):
-        assert not am.official(bad)
+    assert "a strange build number" in next(t["why"] for t in r["targets"] if t["platform"] == "linux" and t["arch"] == "x64")
+
+
+def test_what_gets_passed_on_has_no_folder_names(tmp_path, monkeypatch):
+    home = tmp_path / "Users" / "Some Body"
+    home.mkdir(parents=True)
+    monkeypatch.setattr(os.path, "expanduser", lambda p: str(home) if p == "~" else p)
+    root = home / "cinder-maps"
+    hide = lambda text: am.hide(text, str(root))      # noqa: E731
+    s = os.sep
+    assert hide(f'open "{root}{s}maps{s}a.json", then {home}{s}x and {home}.') == f'open "<root>{s}maps{s}a.json", then ~{s}x and ~.'
+    assert hide(repr(f"{root}{s}work")) == repr(f"<root>{s}work")                 # with doubled backslashes
+    assert hide(str(home).replace("\\", "/") + "/y") == "~/y"
+    assert hide(f"{home}2{s}x") == f"{home}2{s}x" and hide(7) == 7                 # somebody else's, and no text
+    assert hide(os.path.join(am.HERE, "allmaps.py")) == f"<cinder>{s}tools{s}allmaps.py"
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9", LINUX: "2.0.9"},
+              scan=lambda t: {"found": a_map(t)} if t["platform"] == "win" else {"error": f"OSError: no such file: {root}{s}work{s}q and {home}{s}z"})
+    w.root = str(root)
+    w.run("--channels", "stable", "--arches", "x64")
+    for name in ("report.json", "report.md", "state.json"):
+        text = (root / name).read_text(encoding="utf-8")
+        assert "Some Body" not in text and "<root>" in text, name
 
 
 def test_the_map_before_is_the_newest_older_one(tmp_path):
@@ -195,7 +222,7 @@ def test_the_map_before_is_the_newest_older_one(tmp_path):
 def a_package(name="Discord.exe", data=b"the exe"):
     brotli = pytest.importorskip("brotli")
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as t:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
         info = tarfile.TarInfo("files/" + name)
         info.size = len(data)
         t.addfile(info, io.BytesIO(data))
@@ -460,4 +487,4 @@ def test_a_package_that_ends_in_the_middle(tmp_path):
     packed = brotli.compress(os.urandom(100000))
     (tmp_path / "x.distro").write_bytes(packed[:len(packed) // 2])
     with pytest.raises(ValueError, match="ends in the middle"):
-        am.mapplatforms._Unbrotli(open(tmp_path / "x.distro", "rb")).read(100000)
+        am.mapplatforms._Unbrotli(open(tmp_path / "x.distro", "rb"), am.mapplatforms._Limit(100000)).read(100000)

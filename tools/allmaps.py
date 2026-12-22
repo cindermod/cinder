@@ -32,7 +32,6 @@ import re
 import sys
 import time
 import traceback
-import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -44,7 +43,7 @@ import mappublish  # noqa: E402
 import discord_manifests as dm  # noqa: E402
 import mapapply  # noqa: E402
 from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, new_run, put, runs, size_of, write_own  # noqa: E402
-from ownfolder import age, clean, read_json as _read_json  # noqa: E402
+from ownfolder import age, clean, hide, read_json as _read_json  # noqa: E402
 
 CINDER_MIN = "0.39.0"            # the oldest Cinder these maps work with; raise it when one needs a newer
 SCAN_TIMEOUT = 2 * 3600          # a scan that hangs is stopped (the slowest one takes about 20 minutes)
@@ -132,7 +131,7 @@ class Root(OwnFolder):
         return s if isinstance(s.get("targets"), dict) else {"targets": {}}
 
     def save_state(self, state, run):
-        write_own(self.state_path, json.dumps(state, indent=1, sort_keys=True) + "\n", run, self.replaced)
+        write_own(self.state_path, json.dumps(hide(state, self.path), indent=1, sort_keys=True) + "\n", run, self.replaced)
 
     def write_indexes(self, run):
         """index.json of maps/ and experimental/ as the files there are, whatever a run before left."""
@@ -141,16 +140,6 @@ class Root(OwnFolder):
 
 
 # --- what Discord offers
-
-def official(url):
-    """Whether url is one of Discord's own download addresses, over https."""
-    try:
-        u = urllib.parse.urlsplit(url)
-        host = u.hostname or ""
-    except ValueError:
-        return False
-    return u.scheme == "https" and any(host == d or host.endswith("." + d) for d in ("discordapp.net", "discord.com"))
-
 
 def lookup(channels, platforms, arches, poll=dm.poll):
     """One target per channel, platform and arch: "channel", "platform", "arch", and either "build"
@@ -170,11 +159,7 @@ def lookup(channels, platforms, arches, poll=dm.poll):
                 why = skipped[0].get("error") or f"the feed answers HTTP {skipped[0].get('http')}"
                 t.update(result="feed" if key(t) in ORDER else "not offered", why=why)
                 continue
-            b = builds[0]
-            if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", str(b["build"])) or not official(b["url"]):
-                t.update(result="feed", why="the feed's answer has a strange build number or address: not used")
-                continue
-            t.update(build=b["build"], feed=b)
+            t.update(build=builds[0]["build"], feed=builds[0])
     return out
 
 
@@ -319,7 +304,7 @@ def make(t, root, run, args, download=dm.download, run_worker=hostinfo.run):
             json.dump(spec, f)
         with open(log_path, "xb") as log:
             code, peak = run_worker([sys.executable, os.path.abspath(__file__), "_worker", spec_path], log, args.timeout)
-        write_own(os.path.join(root.logs, name + ".log"), _read_text(log_path) or "", run)
+        write_own(os.path.join(root.logs, name + ".log"), hide(_read_text(log_path) or "", root.path), run)
         answer = _read_json(os.path.join(job, "answer.json")) or {
             "again": True, "error": f"stopped: it took longer than {args.timeout // 60} minutes" if code is None else
             f"the scan ended with exit code {code} and no answer (often: too little memory)"}
@@ -538,8 +523,9 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
                "work": _work(root), "exit": 0 if all(RESULTS[t["result"]][1] for t in targets) else 1}
     log("\n" + report_text(report))
     if args.cmd != "check":
-        write_own(os.path.join(root.path, "report.json"), json.dumps(report, indent=1) + "\n", folder)
-        write_own(os.path.join(root.path, "report.md"), report_md(report), folder)
+        shown = hide(report, root.path)               # these get passed on: no folder names of this machine's
+        write_own(os.path.join(root.path, "report.json"), json.dumps(shown, indent=1) + "\n", folder)
+        write_own(os.path.join(root.path, "report.md"), report_md(shown), folder)
         log(f"\nReport: {os.path.join(root.path, 'report.md')}")
     return report["exit"], report
 
