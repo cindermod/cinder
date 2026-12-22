@@ -5,7 +5,17 @@ live. Each list is what to do in Phoenix with Cinder (Windows) and what should h
 plugin passes, drop it here and change its rows to "checked live". Plugins with an open PR keep
 their live check in the PR.
 
+For a shared Windows test session, start with the [grouped checklist](live-session.md). It covers setup, expected results and cleanup for merged changes and separate PR builds.
+
 Most need a second account: "the alt" below.
+
+## NoOnboardingDelay (stock: nothing to check in Cinder)
+
+Marked stock from the 2.0.101989 code (docs/priority-status.md): Phoenix's onboarding cover waits
+only for the onboarding data. To confirm it, join a server that has onboarding (or rejoin one):
+- the cover ("Welcome to ...", "Let's customize your experience") should move on as soon as the
+  subtitle replaces the spinner, with no fixed 3 s wait as on the web client.
+- If it does wait a fixed time, the row goes back to todo with what was seen.
 
 ## CopyUserURLs
 1. Right-click a member in the member list, an avatar in chat and a DM in the DM list. Each user
@@ -28,6 +38,72 @@ Phoenix's command picker does not list these: type them in full and send.
 2. Turn the plugin on and open it again: no theme colours, and it is not themed from the avatar's
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
+
+## StickerPaste
+Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
+1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
+2. Plugin on, message box empty: pick one. It shows above the message box and nothing is sent. Enter
+   sends it; pick another and its X takes it away again.
+3. Plugin on, with text in the box: the same, and the text stays.
+4. Plugin on: type `:` and a sticker's name and pick it in the list, and pick one from the
+   suggestions while typing: both as with the plugin off.
+5. Plugin on, a sticker you can't use: as with the plugin off.
+The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
+
+## SecretRingToneEnabler
+Windows, 2.0.101989. Needs the alt, to call the main account. Outside Discord's Halloween and winter
+ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.
+1. Plugin off: the alt calls, the normal ring plays.
+2. Plugin on: one of the two secret rings plays (the beat one or Snow Halation). A second call in the
+   same session plays the same one. After a few restarts, both have been heard.
+3. "Only play the Snow Halation Theme" on: Snow Halation, every restart (try three).
+4. Plugin off again: the normal ring.
+The log has `the ring is always a secret one` (or `always Snow Halation`) at startup.
+
+## VoiceChatDoubleClick
+**Not fully tested.** Passed in Windows Sandbox build 3 (`4ae81307`). Nobody tried Narrator (step 6) yet.
+
+Windows, 2.0.101989. In the test server, with a voice, a stage and a text channel; nobody else in them.
+1. Plugin off: one click on the voice channel joins. Leave it again.
+2. Plugin on: one click does nothing, also after waiting a second and clicking once more. Two quick
+   clicks join. The same for the stage channel.
+3. While in that voice channel: one click opens its view, as with the plugin off.
+4. One click on a text channel opens it, two quick ones do nothing special.
+5. One click on voice channel A, then at once one on B: neither joins.
+6. Keyboard: move the focus to the voice channel (Tab, arrows) and press Enter: it joins at once. With
+   Narrator, its own click (Caps Lock + Enter) joins at once too.
+7. The row's buttons (chat, invite, settings) work with one click.
+The log has `channel click: hook MH_OK` at startup and `channel click: prevented by a plugin (click 1)`.
+
+## NotificationVolume
+Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
+1. Plugin on at 100: a message notification, the mute sound, the alt's incoming call ring and the
+   alt joining and leaving the call are as loud as with the plugin off.
+2. At 50, each of them is clearly quieter. Write down each one: they go through four different hooks.
+   With a recording: the peak at 50 is half of the one at 100, at 25 a quarter. The ring's volume is
+   not measured yet; if its peak is a quarter at 50, change `for_ring` in its native.cpp.
+3. At 0, each of them is silent, and the ring still shows and can be answered.
+4. In the call at 0: the alt's voice, a soundboard sound and Go Live audio are as loud as before.
+5. Change the slider during a call: the next join or leave uses the new volume.
+6. Plugin off: everything as in step 1.
+The log has `NotificationVolume: hook MH_OK` and `ring and call sound hooks MH_OK` at startup.
+
+## NoPendingCount
+Windows, 2.0.101989. Needs the alt, not friends with the main account. Each count is its own result:
+write down what each one did.
+1. Plugin off: from the alt, send a friend request and a DM that lands in Message Requests. Note the
+   badge on the DM list's Friends row, the one on the Message Requests row, and any other badge that
+   went up by 2 (the total of both).
+2. Plugin on, all settings on, restart:
+   - Friends row: no badge. The request is still there under Friends > Pending.
+   - The total: gone, or back to what it was before step 1.
+   - Message Requests row: still there, and still with its badge (not covered yet).
+   - Nitro offers count, if the account has one: unchanged (not covered yet).
+3. "Hide incoming friend requests count" off, restart: the Friends row shows 1 again and the total
+   counts only the friend request.
+4. That one on and "Hide message requests count" off, restart: no Friends badge, and the total counts
+   only the message request.
+5. Plugin off, restart: every badge as in step 1.
 
 ## FakeProfileThemes
 1. On the alt, add 3y3 colours to the bio (Vencord's FakeProfileThemes "Copy 3y3" output, or any
@@ -73,3 +149,86 @@ Cloning and deleting a static emoji were checked live; the sticker parts were no
 3. "Copy Sticker Link" copies the sticker's link; "Open Sticker Link" opens it. A Lottie sticker
    (Discord's built-in animated ones) has neither.
 4. Cloning an animated emoji (uploaded as GIF), which is also unchecked.
+
+## ImplicitRelationships
+Needs an account that talks to people it isn't friends with (a throwaway likely has no affinities).
+1. Open the plugin's settings: "Loading..." and then "Implicit — N" with rows of avatar, name and
+   rank, closest first. None is a friend, blocked, a pending request, or you.
+2. Users Cinder hadn't seen show "Loading..." and then their name; none stays "Loading...".
+3. Turn off "sort by affinity": the list is by name, without a restart.
+4. More than 25: "Show more" adds the next 25.
+5. Message on someone you have a DM with opens it; on someone you have none with, a DM opens
+   empty (nothing is sent) and shows in the DM list.
+6. Profile opens discord.com/users/<id> in the browser.
+7. Offline (or the request refused): "Couldn't load your affinities" with Retry.
+8. With the settings open, switch accounts: the list reloads for the new account. Message then never
+   opens the old account's DM.
+
+## NoUnblockToJump
+Windows. Needs a second account you can block and ignore, with a message from it in a channel you
+can see, and a message from someone you haven't blocked as a control. Judge by what the jump does:
+the log line ("jumps answer allowed", once a session) comes from the first jump of any kind, so it
+only says the hook runs.
+1. Plugin off, control: Jump from Pins and from Search to the control message goes there.
+2. Plugin off, blocked: the same jumps to the blocked account's message open "Soo... you blocked
+   this person" (Phoenix's own, unchanged).
+3. Plugin on, blocked: from Pins, from Search and from a reply to the message, each jump goes to the
+   message with no dialog. The message still shows as blocked, and the account is still blocked.
+4. Plugin on, control: the control jumps still go where they should.
+5. Unblock, ignore instead, and repeat 2 and 3: no "you ignored this person" dialog with the plugin on.
+6. Likely spammer (with "Are you sure?" if you moderate there): Discord sets that flag, so it can't be
+   set up on demand. Check it if such a message turns up; otherwise it rests on the static checks
+   (the same answer covers every reason: `test/nounblocktojump_check_test.cpp`).
+
+## PictureInPicture
+Windows. Needs a channel with a video attachment (and a voice message, if there is one). Don't turn
+on the Settings > Chat toggle in a shared test account (an account setting): if the player needs it,
+say so instead.
+1. Plugin off: play a video, then switch channels. It stops as before, and Settings > Chat has no
+   "Keep video and audio playing in a floating player" (unless Discord gave the account the
+   experiment; then say so, as the rest proves less).
+2. Plugin on: the log says "experiments: on". Settings > Chat shows that toggle. Note whether it is
+   on by default.
+3. With the toggle on: play a video and switch channels. It keeps playing in a floating card. The
+   card drags, the arrow keys move it to a corner, Jump to Message goes back to it, and close stops it.
+   Scrolling the video offscreen in its own channel does the same.
+4. A voice message: the same.
+5. Plugin off again: Settings > Chat loses the toggle, and switching channels stops the video again.
+6. Logs: "experiments: 2026-11-media-picture-in-picture answered 1 (was 0; logged once)". Nothing
+   else about experiments changes (other features look as before).
+
+## OverrideForumDefaults
+
+Windows, 2.0.101989 (the only build the getters were compared on). Needs a server with a forum
+channel whose own default layout is List and sort is Recently Active (the channel settings), and
+ideally a media channel.
+- Plugin on, Default Layout "Gallery", Default Sort Order "Date Posted": open the forum. Posts show
+  as a gallery, newest post first, and the "Sort & View" menu shows Gallery and Date Posted.
+- In that menu pick List: the forum switches to a list (per-channel choice still works).
+- Open the forum's channel settings (as an admin): its default layout and sort order still show the
+  server's values (List, Recently Active), and saving another setting does not change them.
+- A media channel with Default Layout "List": it shows as a list (Vencord does the same).
+- Plugin off: the forum and media channel are back to the server's defaults (after reopening them).
+
+## SpotifyCrack (keepSpotifyActivityOnIdle)
+
+Any platform, with Spotify connected to the account (normal use, nothing extra is sent).
+1. Turn on SpotifyCrack's "Keep Spotify activity playing when idling".
+2. Play a track in Spotify; the log shows `presence sent: status online, ... spotify true`.
+3. Leave the computer alone for over 10 minutes while it plays, so Phoenix goes idle by itself.
+4. The log shows once either `Phoenix kept your Spotify activity when it went idle` or
+   `Phoenix dropped your Spotify activity when it went idle`. Post which one.
+
+## VolumeBooster
+
+Windows. Changes a synced setting (a user's volume): only on an account Inimi says may be used,
+and set it back after.
+1. With the plugin on, set a user's volume to 250% (user menu > User Volume) while in a voice
+   call or DM call with them. The log shows `sent u:<id> 250% as 200%, kept here`. If it shows
+   `sent at 200% as Phoenix had them: u:<id>` instead, Phoenix capped it before sending: note it.
+2. Restart Discord. The log shows `READY: put back u:<id> 250%`, and the slider shows 250%.
+   If it was put back but the slider shows 200%, Phoenix clamps when it applies it: note it.
+3. On another device (or the web client), set that user's volume to 80%. Back in Phoenix it
+   stays 80% (log: `changed elsewhere, dropped`), and after a restart too.
+4. Plugin off: a volume over 200 can't be set (the slider stops at 200%), nothing is logged.
+5. Set the volume back to what it was.

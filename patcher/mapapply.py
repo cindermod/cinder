@@ -6,18 +6,45 @@ to its stock_sha256 (patched) or its patched_sha256 (already patched, left alone
 must then hash to patched_sha256; each file is written whole to a temp file and renamed. Nothing is
 written until every file has been checked, so a refused map changes nothing.
 
+Maps are looked for in $CINDER_MAP_URL, the local maps folders, then the hosted map tree
+(DEFAULT_MAP_BASE: <base>/index.json and <base>/<name>.json), within HOSTED_DEADLINE seconds. A
+hosted map is checked like any other and cached in the local maps folder, and takes the place of a
+local one only when it supersedes it. When the server is down or has no map, the local map is used,
+or without one the lookup just finds nothing and the local scan runs.
+
+A map is stale when it was made by finders that never looked for a symbol this Cinder knows
+(not_looked_for). It is used all the same, and refresh_build takes a refreshed one later.
+
 Pure stdlib: the signature is checked with PyNaCl when it is installed, else with ed25519.py.
 tools/patchmap.py (building, signing, checking maps) imports the shared parts from here.
 """
 import base64
+import contextlib
 import hashlib
 import json
 import os
+import re
+import sys
+import tempfile
+import threading
+import time
 import urllib.request
 
 FORMAT = 1
 SIG_PREFIX = "ed25519:"
 MAP_URL_ENV = "CINDER_MAP_URL"
+# The hosted map tree (docs/patch-maps.md, "Hosted maps"): <base>/index.json and <base>/<name>.json.
+# CINDER_MAP_URL overrides it (an http(s) URL not ending in .json is another base; "off" turns
+# remote maps off).
+DEFAULT_MAP_BASE = "https://cinder.inimi.dev/maps"
+HOSTED_DEADLINE = 5.0                   # seconds for the whole hosted lookup (index and maps)
+MAX_INDEX_BYTES = 1 << 20
+MAX_MAP_BYTES = 16 << 20
+MAX_HOSTED_TRIES = 3                    # maps downloaded per lookup when the name isn't known (Linux)
+REFRESH_EVERY = 6 * 3600                # seconds between looks for a refreshed map (stale maps only)
+REFRESH_DEADLINE = 60.0                 # that look runs in the background: it can wait for a slow server
+OFF = ("off", "none", "0")
+_TOKEN = re.compile(r"[a-z0-9][a-z0-9._]{0,63}\Z")    # a channel, platform, arch or build in a map name
 
 
 class MapError(Exception):
@@ -72,7 +99,7 @@ def check_signature(m, pubkey_b64, backend=None):
         pub = base64.b64decode(pubkey_b64, validate=True)
         raw = base64.b64decode(sig[len(SIG_PREFIX):], validate=True)
         msg = signing_bytes(m)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return False
     if backend in (None, "nacl"):
         try:
@@ -141,9 +168,9 @@ def _sha256(path):
 
 def _write_atomic(path, data):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.map-tmp"
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
     try:
-        with open(tmp, "wb") as f:
+        with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.replace(tmp, path)
     except BaseException:
@@ -153,6 +180,50 @@ def _write_atomic(path, data):
 
 
 # --- checking and applying a map
+
+# Revocations ship with the trusted client, never with the unsigned hosted index.
+# Each entry is SHA-256 over signing_bytes, so reformatting or re-signing cannot restore it.
+REVOKED_MAPS = frozenset()
+VERSION_FLOOR = (0, 53, 1)  # source checkout or package without version.txt
+
+
+def _version(v):
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", v):
+        raise MapError("invalid Cinder version")
+    return tuple(map(int, v.split(".")))
+
+
+def _client_version():
+    folder = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+              else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        with open(os.path.join(folder, "version.txt"), encoding="utf-8") as f:
+            return _version(f.read(128).strip().split("+", 1)[0])
+    except FileNotFoundError:
+        return VERSION_FLOOR
+
+
+def _parts(rel):
+    if not isinstance(rel, str) or not rel or any(ord(c) < 32 or c in "\\:" for c in rel):
+        raise MapError("invalid map file path")
+    parts = rel.split("/")
+    for part in parts:
+        if not part or part.endswith((".", " ")) or re.fullmatch(
+                r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])", part.split(".")[0]):
+            raise MapError("invalid map file path")
+    return parts
+
+
+def _inside(root, rel):
+    root = os.path.realpath(root)
+    path = os.path.join(root, *_parts(rel))
+    try:
+        if os.path.commonpath((root, os.path.realpath(path))) == root:
+            return path
+    except ValueError:
+        pass
+    raise MapError("map file resolves outside the selected folder")
+
 
 def check_map(m, expect, pubkey=None):
     """Raise MapError unless the map is format 1, signed with pubkey (default map_pubkey.PUBLIC_KEY)
@@ -165,7 +236,25 @@ def check_map(m, expect, pubkey=None):
         raise MapError("no public key to check the map's signature with")
     if not check_signature(m, pub):
         raise MapError("the signature doesn't verify")
-    have = m.get("discord") or {}
+    if m.get("status") not in ("verified-static", "verified", "supported"):
+        raise MapError("unapproved map status")
+    if _version(m.get("cinder_min")) > _client_version():
+        raise MapError("map requires a newer Cinder")
+    if hashlib.sha256(signing_bytes(m)).hexdigest() in REVOKED_MAPS:
+        raise MapError("this map was revoked")
+    if not isinstance(m.get("files"), dict) or not isinstance(m.get("discord"), dict):
+        raise MapError("invalid map metadata")
+    seen = set()
+    for rel, hashes in m["files"].items():
+        _parts(rel)
+        if rel.casefold() in seen or not isinstance(hashes, dict):
+            raise MapError("duplicate or malformed map file")
+        seen.add(rel.casefold())
+    if not isinstance(m.get("edits", []), list):
+        raise MapError("invalid map edits")
+    for edit in m.get("edits", []):
+        _parts(edit.get("file") if isinstance(edit, dict) else None)
+    have = m["discord"]
     for k in ("build", "platform", "arch", "channel"):
         want = (expect or {}).get(k)
         if want is not None and have.get(k) != want:
@@ -195,7 +284,8 @@ def apply_map(m, install_dir, pubkey=None, expect=None, out_dir=None, version=No
         raise MapError(f"edits for files the map doesn't list: {sorted(unknown)}")
     plan, result = [], {}
     for rel, h in m.get("files", {}).items():
-        src = os.path.join(install_dir, *rel.split("/"))
+        src = _inside(install_dir, rel)
+        _inside(out_dir, rel)
         if not os.path.isfile(src):
             raise MapError(f"{rel}: not in {install_dir}")
         got = _sha256(src)
@@ -221,7 +311,7 @@ def apply_map(m, install_dir, pubkey=None, expect=None, out_dir=None, version=No
         plan.append((rel, new, src))
         result[rel] = "patched"
     for rel, new, src in plan:
-        dst = os.path.join(out_dir, *rel.split("/"))
+        dst = _inside(out_dir, rel)
         if new is None:
             with open(src, "rb") as f:
                 new = f.read()
@@ -230,6 +320,87 @@ def apply_map(m, install_dir, pubkey=None, expect=None, out_dir=None, version=No
         _write_atomic(os.path.join(out_dir, "vp-symbols.json"),
                       json.dumps(symbol_map(m, version), indent=2).encode())
     return result
+
+
+# --- stale maps
+
+# The finders behind each map platform (cinder_symbols' letters).
+FINDERS = {"win": "w", "linux": "l", "osx": "m", "ios": "m", "android": "m"}
+NOT_LOOKED_FOR = "the signed patch map was made before Cinder looked for it"
+
+
+def not_looked_for(m):
+    """The symbols this Cinder's finders look for on the map's platform that the finders behind the
+    map never did, sorted; the map is stale when there are any. A map says what became of every
+    symbol its finders knew: found (symbols) or not in this build (missing). One in neither wasn't
+    known yet. crash_reports_gate_branch_2 and up don't count (a build has as many as it has)."""
+    import cinder_symbols                # plain data
+    known = set(m.get("symbols") or {}) | set(m.get("missing") or ())
+    letter = FINDERS.get((m.get("discord") or {}).get("platform"))
+    return sorted(n for n in (cinder_symbols.declared(letter) if letter else ())
+                  if n not in known and not n.startswith("crash_reports_gate_branch_"))
+
+
+def made(m):
+    """When the map was made (signed; seconds since 1970), or 0 for a map from before "made"."""
+    t = m.get("made")
+    return t if isinstance(t, int) and not isinstance(t, bool) and t > 0 else 0
+
+
+def supersedes(m, than_made, than_lacks):
+    """Whether map m may take the place of one for the same Discord with that made() and
+    not_looked_for(): never older, never lacking a symbol the other's finders looked for, and better
+    in one of the two. Whoever controls the server can offer any map ever signed, so this is what
+    keeps an old one from replacing a newer one."""
+    t, lacks, than_lacks = made(m), set(not_looked_for(m)), set(than_lacks)
+    return t >= than_made and lacks <= than_lacks and (t > than_made or lacks < than_lacks)
+
+
+def build_record(m, where):
+    """What build.json says about a build made from the map: its symbols, what the map lists as
+    missing, and patch_map, from which refresh_build tells a stale build and a newer map."""
+    return {
+        "symbols": {n: {"rva": hex(_int(s["rva"])), "head": s["head"]} for n, s in m.get("symbols", {}).items()},
+        "warnings": [{"patch": f"symbol:{n}", "error": "not in the patch map"} for n in m.get("missing", [])],
+        "patch_map": {"from": where, "status": m.get("status"), "discord": m["discord"],
+                      "signature": (m.get("signature") or "")[:24], "made": made(m),
+                      "not_looked_for": not_looked_for(m)},
+    }
+
+
+def refresh_build(build_dir, cache_dir, lock=contextlib.nullcontext, **kw):
+    """Look for a refreshed map for a Windows build made from a stale one, and put its symbols and
+    fields into the build: vp-symbols.json, which the runtime reads at Discord's next start, and
+    build.json. Discord's files in the build stay as they are, so Discord may be running. Returns
+    (symbols gained, why nothing changed); (None, "") when the build isn't from a stale map.
+    lock: a context manager held while the build is written, not while the server is asked. kw: for
+    find_map. A map whose edits differ from the build's only waits in cache_dir for the next build."""
+    path = os.path.join(build_dir, "build.json")
+
+    def read():
+        with open(path, encoding="utf-8") as f:
+            info = json.load(f)
+        return info, info.get("patch_map") or {}
+    info, used = read()
+    if info.get("status") != "ok" or not used.get("not_looked_for"):
+        return None, ""
+    m, where, why = find_map(used["discord"], [cache_dir], hosted=True, cache_dir=cache_dir,
+                             **{"deadline": REFRESH_DEADLINE, **kw})
+    if m is None or not supersedes(m, made(used), used["not_looked_for"]):
+        return [], "; ".join(why) or "no refreshed map yet"
+    with lock():
+        info, now = read()
+        if now != used:
+            return [], "the build changed meanwhile"
+        stock = {rel.replace("\\", "/"): h for rel, h in info.get("sources", {}).items()}
+        if m.get("edits", []) != info.get("edits") or {f: h["stock_sha256"] for f, h in m["files"].items()} != stock:
+            return [], f"{where} also changes how Discord's files are patched: the next build uses it"
+        new = build_record(m, where)
+        new["patch_map"]["files"] = used.get("files")
+        _write_atomic(os.path.join(build_dir, "vp-symbols.json"),
+                      json.dumps(symbol_map(m, info["version"]), indent=2).encode())
+        _write_atomic(path, json.dumps({**info, **new}, indent=2).encode())
+    return sorted(set(used["not_looked_for"]) & set(m.get("symbols", {}))), ""
 
 
 # --- finding a map
@@ -241,28 +412,61 @@ def map_name(expect):
 
 def _load(where):
     if where.startswith(("https://", "http://")):
-        req = urllib.request.Request(where, headers={"User-Agent": "cinder-patch-map"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read().decode("utf-8"))
+        return json.loads(_get(where, MAX_MAP_BYTES, time.monotonic() + 30).decode("utf-8"))
     with open(where, encoding="utf-8") as f:
         return json.load(f)
 
 
-def candidates(expect, dirs=(), env=None):
-    """Where to look, in order: $CINDER_MAP_URL (a URL, a map file, or a folder of maps), then each
-    folder in dirs. Folders are searched for map_name(expect) when the build, platform, arch and
-    channel are all known, else for every *.json."""
+def _get(url, limit, deadline, opener=None):
+    """The body of url, at most `limit` bytes, read before `deadline` (time.monotonic()); raises
+    OSError otherwise. Each socket wait is bounded by the time left."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise OSError(f"{url}: out of time")
+    req = urllib.request.Request(url, headers={"User-Agent": "cinder-patch-map"})
+    with (opener or urllib.request.urlopen)(req, timeout=left) as r:
+        out = bytearray()
+        while chunk := r.read(1 << 16):
+            out += chunk
+            if len(out) > limit:
+                raise OSError(f"{url}: more than {limit} bytes")
+            if time.monotonic() > deadline:
+                raise OSError(f"{url}: out of time")
+        return bytes(out)
+
+
+def map_source(env=None):
+    """What $CINDER_MAP_URL says: ("base", url) for a hosted map tree (also when it is unset: the
+    DEFAULT_MAP_BASE), ("map", url) for a URL of one map (ending in .json), ("path", p) for a map
+    file or a folder of maps, ("off", None) for "off"/"none"/"0" (no remote maps at all)."""
     env = os.environ if env is None else env
-    out = []
     where = env.get(MAP_URL_ENV, "").strip()
-    folders = []
-    if where:
+    if not where:
+        return ("base", DEFAULT_MAP_BASE) if DEFAULT_MAP_BASE else ("off", None)
+    if where.lower() in OFF:
+        return ("off", None)
+    if where.startswith(("https://", "http://")):
+        path = where.split("?", 1)[0].split("#", 1)[0]
+        return ("map", where) if path.lower().endswith(".json") else ("base", where.rstrip("/"))
+    return ("path", where)
+
+
+def candidates(expect, dirs=(), env=None):
+    """Where to look, in order: $CINDER_MAP_URL when it names one map (a URL or a file) or a folder
+    of maps, then each folder in dirs. Folders are searched for map_name(expect) when the build,
+    platform, arch and channel are all known, else for every *.json. A hosted map tree (a base URL)
+    is not here: find_map asks it last (hosted_maps)."""
+    kind, where = map_source(env)
+    out, folders = [], []
+    if kind == "map":
+        out.append(where)
+    elif kind == "path":
         if os.path.isdir(where):
             folders.append(where)
         else:
             out.append(where)
     folders += [d for d in dirs if d and os.path.isdir(d)]
-    exact = all((expect or {}).get(k) for k in ("build", "platform", "arch", "channel"))
+    exact = _exact(expect)
     for d in folders:
         if exact:
             path = os.path.join(d, map_name(expect))
@@ -273,20 +477,148 @@ def candidates(expect, dirs=(), env=None):
     return out
 
 
-def find_map(expect, dirs=(), pubkey=None, env=None, accept=None):
-    """(map, where, why) for the first map that loads and passes check_map (and `accept(map)`, if
-    given, which raises MapError to refuse it), else (None, None, why); why lists each map refused
-    on the way."""
-    why = []
+def _exact(expect):
+    return all((expect or {}).get(k) for k in ("build", "platform", "arch", "channel"))
+
+
+# --- the hosted map tree
+
+def _hosted_names(index, expect, files_hint=None):
+    """The map names to download from a hosted index.json. The index isn't signed, so it is only a
+    hint: each name is rebuilt from safe tokens (map_name), and every downloaded map is still
+    checked in full. With the build and channel known the name is map_name(expect), if the index
+    lists it as signed; else (Linux) the signed entries for this platform and arch whose "files"
+    give a stock sha256 in files_hint ({file name: sha256}), newest build first."""
+    if not isinstance(index, dict) or index.get("format") != 1 or not isinstance(index.get("maps"), list):
+        raise ValueError("not a format 1 map index")
+    entries = {}
+    for e in index["maps"]:
+        if not isinstance(e, dict) or not e.get("signed") or not isinstance(e.get("discord"), dict):
+            continue
+        d = {k: e["discord"].get(k) for k in ("channel", "platform", "arch", "build")}
+        if not all(isinstance(v, str) and _TOKEN.match(v) for v in d.values()) or e.get("name") != map_name(d):
+            continue
+        entries[map_name(d)] = (d, e)
+    if _exact(expect):
+        name = map_name(expect)
+        return [(name, entries[name][1].get("sha256"))] if name in entries else []
+    hint = {k: str(v).lower() for k, v in (files_hint or {}).items()}
+    out = []
+    for name, (d, e) in entries.items():
+        if any(expect.get(k) and d[k] != expect[k] for k in ("platform", "arch", "channel", "build")):
+            continue
+        files = e.get("files") if isinstance(e.get("files"), dict) else {}
+        if hint and not any(hint.get(str(rel).rsplit("/", 1)[-1]) == str(h).lower() for rel, h in files.items()):
+            continue
+        out.append((d["build"], name, e.get("sha256")))
+    out.sort(key=lambda t: [int(x) if x.isdigit() else 0 for x in t[0].split(".")], reverse=True)
+    return [(n, h) for _, n, h in out[:MAX_HOSTED_TRIES]]
+
+
+def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None, have=None):
+    """[(url, bytes or None, why)] for the maps the hosted tree at base offers for expect (without
+    one whose sha256 in the index is `have`: the caller has that map already), all read in a background thread that is given up after `deadline` seconds (HOSTED_DEADLINE), so a slow
+    DNS lookup or server never holds up the install. Raises OSError when the index can't be had in
+    time; nothing here is trusted until find_map has checked it."""
+    deadline = HOSTED_DEADLINE if deadline is None else deadline
+    stop = time.monotonic() + deadline
+    box = {}
+
+    def run():
+        try:
+            index = json.loads(_get(f"{base}/index.json", MAX_INDEX_BYTES, stop, opener).decode("utf-8"))
+            got = []
+            for name, want in _hosted_names(index, expect, files_hint):
+                if have and want == have:
+                    continue
+                url = f"{base}/{name}"
+                try:
+                    raw = _get(url, MAX_MAP_BYTES, stop, opener)
+                except Exception as e:          # noqa: BLE001  (HTTPException, timeouts, ...)
+                    got.append((url, None, f"unreadable ({type(e).__name__}: {e})"))
+                    continue
+                if isinstance(want, str) and hashlib.sha256(raw).hexdigest() != want.lower():
+                    got.append((url, None, "its sha256 isn't the one in index.json"))
+                    continue
+                got.append((url, raw, ""))
+            box["maps"] = got
+        except Exception as e:                  # noqa: BLE001
+            box["error"] = f"{type(e).__name__}: {e}"
+
+    t = threading.Thread(target=run, name="cinder-hosted-maps", daemon=True)
+    t.start()
+    t.join(max(0.0, stop - time.monotonic()) + 0.2)
+    if t.is_alive() or "maps" not in box and "error" not in box:
+        raise OSError(f"{base}: no answer within {deadline:g} s")
+    if "error" in box:
+        raise OSError(f"{base}/index.json: {box['error']}")
+    return box["maps"]
+
+
+def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, cache_dir=None,
+             files_hint=None, deadline=None, opener=None):
+    """(map, where, why) for a map that loads and passes check_map (and `accept(map)`, if given, which
+    raises MapError to refuse it), else (None, None, why); why lists each map refused on the way.
+    That is the first one when $CINDER_MAP_URL names a map or a folder, else the best local one
+    (supersedes).
+
+    hosted: also ask the hosted map tree (map_source: DEFAULT_MAP_BASE or the base $CINDER_MAP_URL
+    names) within `deadline` seconds. A hosted map that passes, and supersedes the local one if there
+    is one, is written to cache_dir as map_name (so the next lookup finds it locally). A server that
+    is down, slow or has no map leaves the local map in use, or without one only adds a line to why. files_hint: {file name: sha256} picks the map when the build
+    isn't known (Linux)."""
+    why, best = [], None
+    kind, base = map_source(env)
     for where in candidates(expect, dirs, env):
         try:
             m = _load(where)
             check_map(m, expect, pubkey)
             if accept:
                 accept(m)
-            return m, where, why
+            if kind in ("map", "path"):
+                return m, where, why
+            if best is None or supersedes(m, made(best[0]), not_looked_for(best[0])):
+                best = (m, where)
         except MapError as e:
             why.append(f"{where}: {e}")
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             why.append(f"{where}: unreadable ({e})")
-    return None, None, why
+    local = (*(best or (None, None)), why)
+    if not hosted or kind != "base":
+        return local
+    try:
+        offered = hosted_maps(base, expect, files_hint, deadline, opener, _sha256(best[1]) if best else None)
+    except OSError as e:
+        if not best:
+            why.append(f"hosted maps: {e}")
+        return local
+    if not offered and not best:
+        why.append(f"hosted maps: {base} has no signed map for this Discord")
+    for url, raw, problem in offered:
+        if raw is None:
+            why.append(f"{url}: {problem}")
+            continue
+        try:
+            m = json.loads(raw.decode("utf-8"))
+            check_map(m, expect, pubkey)
+            d = m.get("discord") or {}
+            if not all(isinstance(d.get(k), str) and _TOKEN.match(d[k]) for k in ("channel", "platform", "arch", "build")) \
+                    or url.rsplit("/", 1)[-1] != map_name(d):
+                raise MapError("its discord block doesn't match its name")
+            if accept:
+                accept(m)
+            if best and not supersedes(m, made(best[0]), not_looked_for(best[0])):
+                raise MapError(f"no newer than {best[1]}, or made by older finders")
+        except MapError as e:
+            why.append(f"{url}: {e}")
+            continue
+        except (ValueError, RecursionError) as e:
+            why.append(f"{url}: unreadable ({e})")
+            continue
+        if cache_dir:
+            try:
+                _write_atomic(os.path.join(cache_dir, map_name(m["discord"])), raw)
+            except OSError as e:
+                why.append(f"{url}: used, but not cached ({e})")
+        return m, url, why
+    return local

@@ -381,11 +381,13 @@ export default definePlugin({
         render: TranslateChatBarIcon,
     },
 
-    async onBeforeMessageSend(_, message) {
+    // Not async: a promise only when there is something to translate, so a message waits for
+    // Translate only with Auto Translate on (where the host can't wait, a promise makes the send an
+    // answer that comes later).
+    onBeforeMessageSend(_, message) {
         if (!settings.store.autoTranslate) return;
         if (!message.content) return;
-        const trans = await translate("sent", message.content);
-        message.content = trans.text;
+        return translate("sent", message.content).then(trans => { message.content = trans.text; });
     },
 
     stop() {
