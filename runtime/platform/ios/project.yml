@@ -29,17 +29,22 @@ targets:
     platform: iOS
     sources:
       - path: Loader
-      - path: Phoenix
-        optional: true
+      - Phoenix
       - path: vendor/jsi/jsi.cpp
         compilerFlags: -w
+      - path: vendor/zstd/lib/common
+        excludes: ["**/*.S", "**/*.h"]
+        compilerFlags: "-w -fvisibility=hidden -DZSTD_DISABLE_ASM=1 -DZSTDLIB_VISIBLE= -DZSTDERRORLIB_VISIBLE= -DZSTD_LEGACY_SUPPORT=0"
+      - path: vendor/zstd/lib/decompress
+        excludes: ["**/*.S", "**/*.h"]
+        compilerFlags: "-w -fvisibility=hidden -DZSTD_DISABLE_ASM=1 -DZSTDLIB_VISIBLE= -DZSTDERRORLIB_VISIBLE= -DZSTD_LEGACY_SUPPORT=0"
     dependencies:
       - target: CinderRuntime
         embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.inimi.CinderLoader
-        HEADER_SEARCH_PATHS: "$(SRCROOT)/vendor $(SRCROOT)/Generated"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/vendor $(SRCROOT)/Generated $(SRCROOT)/vendor/zstd/lib"
         CLANG_CXX_LANGUAGE_STANDARD: c++20
         CLANG_ENABLE_OBJC_ARC: YES
         DEFINES_MODULE: NO
@@ -114,14 +119,34 @@ targets:
   CinderTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests, Composer/Panel.swift, Loader/Recovery.m, Loader/HookWatch.m, Loader/PhoenixDraft.m, Loader/PhoenixMessages.m, Loader/PhoenixSettings.m]
+    sources:
+      - Tests
+      - Composer/Panel.swift
+      - Loader/Recovery.m
+      - Loader/HookWatch.m
+      - Loader/PhoenixDraft.m
+      - Loader/PhoenixMessages.m
+      - Loader/PhoenixSettings.m
+      - Loader/Gateway.m
+      - Loader/GatewayFilter.c
+      - Loader/GatewayStream.c
+      - Phoenix
+      - path: vendor/zstd/lib/common
+        excludes: ["**/*.S", "**/*.h"]
+        compilerFlags: "-w -fvisibility=hidden -DZSTD_DISABLE_ASM=1 -DZSTDLIB_VISIBLE= -DZSTDERRORLIB_VISIBLE= -DZSTD_LEGACY_SUPPORT=0"
+      - path: vendor/zstd/lib/decompress
+        excludes: ["**/*.S", "**/*.h"]
+        compilerFlags: "-w -fvisibility=hidden -DZSTD_DISABLE_ASM=1 -DZSTDLIB_VISIBLE= -DZSTDERRORLIB_VISIBLE= -DZSTD_LEGACY_SUPPORT=0"
+      - path: vendor/zstd/lib/compress
+        excludes: ["**/*.S", "**/*.h"]
+        compilerFlags: "-w -fvisibility=hidden -DZSTD_DISABLE_ASM=1 -DZSTDLIB_VISIBLE= -DZSTDERRORLIB_VISIBLE= -DZSTD_LEGACY_SUPPORT=0"
     dependencies:
       - target: Cinder
       - target: CinderRuntime
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.inimi.CinderTests
-        HEADER_SEARCH_PATHS: "$(SRCROOT)/Loader"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Loader $(SRCROOT)/Generated $(SRCROOT)/vendor/zstd/lib"
         CLANG_ENABLE_OBJC_ARC: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Cinder.app/Cinder"
         BUNDLE_LOADER: "$(TEST_HOST)"

@@ -4,7 +4,6 @@
 // about crashes (Recovery.h).
 #import "Phoenix.h"
 #import <UIKit/UIKit.h>
-#import <dlfcn.h>
 #import <mach-o/dyld.h>
 #import "PhoenixClient.h"
 #import "PhoenixDraft.h"
@@ -26,23 +25,20 @@ static void after(int64_t seconds, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), block);
 }
 
-static void hookMessages(const void *image, CinderRecovery *notes, CinderTransform transform, CinderPhoenixStatus status, dispatch_block_t draft) {
-    BOOL (^ours)(const void *) = ^BOOL(const void *caller) {
-        Dl_info info;
-        return dladdr(caller, &info) && info.dli_fbase == image;
-    };
+static void hookMessages(CinderRecovery *notes, CinderTransform transform, CinderPhoenixStatus status, dispatch_block_t draft) {
+    BOOL (^ours)(const void *) = ^BOOL(const void *caller) { return CinderIsPhoenix(caller); };
     // The first message starts the plugin engine, so that one is watched for a crash.
     static dispatch_once_t first, reported;
-    CinderTransform watched = ^NSString *(NSString *text, NSString *channel) {
+    CinderTransform watched = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
         __block NSString *out;
         __block BOOL done = NO;
         dispatch_once(&first, ^{
             done = YES;
             if (![notes arm]) return;
-            out = transform(text, channel);
+            out = transform(text, channel, edited);
             [notes worked];
         });
-        return done ? out : transform(text, channel);
+        return done ? out : transform(text, channel, edited);
     };
     BOOL hooked = CinderHookRequests(ours, watched, ^{
         dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
@@ -94,7 +90,7 @@ void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings,
     BOOL first = transform && [messages begin] && [messages arm], second = [settings begin] && [settings arm];
     CinderRecovery *features = [CinderRecovery notesFor:@"phoenix-features"];
     [CinderPhoenixClient.shared startWithFeatures:[features begin] && [features arm]];
-    if (first) hookMessages(image, messages, transform, status, draft);
+    if (first) hookMessages(messages, transform, status, draft);
     else status(transform ? @"messages-skipped" : @"messages-off", messages.skipsLeft);
     if (second) hookSettings(settings, openSettings, status);
     else status(@"settings-skipped", settings.skipsLeft);
