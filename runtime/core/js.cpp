@@ -1818,7 +1818,8 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked}, &threw);
     g_http_fallback = outer;
     if (threw && !fallback.empty()) {
-        vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", key.c_str());
+        const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
+        vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", route.c_str());
         // (a refused message says why, from the JS thread, once this call is through)
         if (fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
         return fallback;

@@ -446,7 +446,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
                 }
                 if (!res.empty() && !set_bytes(body, res)) {
                     static std::atomic<int> failed{0};
-                    if (failed++ < 5) vp_log("http: ERROR %s: the answer Cinder said could not be put in; Phoenix gets it as it came", key.c_str());
+                    if (failed++ < 5) vp_log("http: ERROR %s: the answer Cinder said could not be put in; Phoenix gets it as it came", cinder_log_route(req->route).c_str());
                 }
             }
         }
@@ -490,7 +490,7 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     // the log, never silent. Failing the request instead needs the layout of encode's error.)
     if (!res.empty() && !set_bytes(body, res)) {
         static std::atomic<int> failed{0};
-        if (failed++ < 5) vp_log("http: ERROR %s: the body Cinder said could not be put in; it goes as Phoenix built it", req->route.c_str());
+        if (failed++ < 5) vp_log("http: ERROR %s: the body Cinder said could not be put in; it goes as Phoenix built it", cinder_log_route(req->route).c_str());
     }
     return r;
 }
