@@ -13,12 +13,18 @@
 using json = nlohmann::json;
 
 namespace {
+namespace fs = std::filesystem;
 std::mutex g_mu;   // guards the cache; readers run on Phoenix's threads, so no disk writes under it
 std::filesystem::path g_path;
 json g_settings = json::object();
 int64_t g_mtime = 0;
 uint64_t g_last_check = 0;
 unsigned g_generation = 0;
+std::string g_warning;
+fs::path g_recovery;
+bool g_using_defaults = false;
+bool g_blocked = false;    // could not read or preserve the original
+std::string g_disk;        // compare bytes before a write, even on coarse timestamp filesystems
 
 // Writes happen on Cinder's own writer thread, never on the thread that set the value: a write is
 // temp file + fsync + rename (~50 ms on a busy disk), and settings are set from Phoenix's UI thread
@@ -51,40 +57,114 @@ void merge_under(json& into, const json& from) {
             if (!into[name].contains(key)) into[name][key] = v;
 }
 
-void reload_locked(bool force = false) {
-    // Our own changes are newer than the file until written; while writes fail, the file is read
-    // again when it changes (an edit made outside Discord) and they go back on top.
-    if (g_writing || (g_dirty && !g_write_failed)) return;
+bool valid_settings(const json& settings) {
+    auto plugins = settings.find("plugins");
+    return plugins != settings.end() && plugins->is_object() &&
+           std::all_of(plugins->begin(), plugins->end(), [](const json& p) { return p.is_object(); });
+}
+
+bool valid_backup(const json& backup) {
+    return backup.contains("cinder") && backup["cinder"].is_number_integer() && backup["cinder"] == 1 &&
+           backup.contains("settings") && valid_settings(backup["settings"]);
+}
+
+void overlay_pending() {
+    for (auto& [name, keys] : g_pending.items())
+        for (auto& [key, v] : keys.items()) g_settings["plugins"][name][key] = v;
+}
+
+bool read_complete(const fs::path& path, std::string& bytes) {
+    std::error_code ec;
+    return fs::is_regular_file(fs::symlink_status(path, ec)) && plat::read_file(path, bytes) &&
+           fs::file_size(path, ec) == bytes.size() && !ec;
+}
+
+// copy_file without overwrite_existing creates a new sibling or fails. Keep the
+// source in place until the first normal save and verify the copy again then.
+bool preserve(const std::string& bytes) {
+    std::string saved;
+    if (!g_recovery.empty() && read_complete(g_recovery, saved) && saved == bytes) return true;
+    auto prefix = g_path;
+    prefix += ".damaged-" + std::to_string(plat::now_ms()) + "-";
+    for (unsigned i = 0; i < 100; ++i) {
+        auto copy = prefix;
+        copy += std::to_string(i);
+        std::error_code ec;
+        if (!fs::copy_file(g_path, copy, fs::copy_options::none, ec)) {
+            if (ec == std::errc::file_exists) continue;
+            return false;
+        }
+        if (!read_complete(copy, saved) || saved != bytes) {
+            fs::remove(copy, ec);
+            return false;
+        }
+        g_recovery = copy;
+        return true;
+    }
+    return false;
+}
+
+void recover(bool preserved) {
+    g_blocked = !preserved;
+    if (!g_generation) {
+        g_settings = cinder_default_settings();
+        g_using_defaults = true;
+    }
+    const char* using_now = g_using_defaults ? "Using defaults. " : "Keeping your current settings. ";
+    std::string warning = std::string(using_now) + (preserved
+        ? "Could not load settings.json. Original saved at " + utf8(g_recovery)
+        : "Saving is paused. Check permissions and use a regular file at " + utf8(g_path));
+    if (warning == g_warning) return;
+    g_warning = warning;
+    ++g_generation;
+    vp_log("settings: %s", warning.c_str());
+}
+
+// At a write boundary, include outside edits under pending values even if the
+// timestamp did not change. Only a genuinely absent file counts as first run.
+void reload_locked(bool force = false, bool before_write = false) {
+    if (g_writing || (!before_write && g_dirty && !g_write_failed)) return;
     uint64_t now = plat::now_ms();
-    if (!force && now - g_last_check < 1000) return;   // at most once a second
+    if (!force && now - g_last_check < 1000) return;
     g_last_check = now;
     int64_t mtime = 0;
     if (!plat::file_mtime(g_path, mtime)) {
-        if (g_dirty) return;   // the writer is trying to write it
-        if (g_generation == 0) { g_settings = cinder_default_settings(); g_generation++; }   // first run: defaults
-        write_file(g_path, serialized(), g_mtime);   // (re)create the file from what we have (rare)
+        std::error_code ec;
+        if (fs::symlink_status(g_path, ec).type() != fs::file_type::not_found) return recover(false);
+        if (g_blocked) { g_warning.clear(); ++g_generation; }
+        g_blocked = false;
+        g_disk.clear();
+        if (g_generation == 0) { g_settings = cinder_default_settings(); ++g_generation; }
+        if (!before_write && !g_dirty) {
+            auto text = serialized();
+            if (write_file(g_path, text, g_mtime)) g_disk = std::move(text);
+        }
         return;
     }
-    if (mtime == g_mtime) return;
+    if (!before_write && !g_blocked && g_generation && mtime == g_mtime) return;
+    std::string bytes;
+    if (!read_complete(g_path, bytes)) return recover(false);
     g_mtime = mtime;
-    std::string s;
-    if (!plat::read_file(g_path, s)) return;
-    json j = json::parse(s, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) return;   // keep the old settings on a bad edit
-    g_settings = j;
-    for (auto& [name, keys] : g_pending.items()) {
-        json& p = g_settings["plugins"];
-        if (!p.is_object()) p = json::object();
-        if (!p[name].is_object()) p[name] = json::object();
-        for (auto& [key, v] : keys.items()) p[name][key] = v;
+    if (!g_blocked && !g_disk.empty() && bytes == g_disk) return;
+    json j = json::parse(bytes, nullptr, false);
+    if (!valid_settings(j)) {
+        g_disk.clear();
+        return recover(preserve(bytes));
     }
-    g_generation++;
+    g_disk = std::move(bytes);
+    g_blocked = false;
+    g_warning.clear();
+    g_using_defaults = false;
+    g_settings = std::move(j);
+    overlay_pending();
+    ++g_generation;
 }
 
 // Writes the cache out; lk holds g_mu, g_dirty is set and no write is running. g_mu is let go
 // during the write, so readers are never held up by the disk.
 void write_pending(std::unique_lock<std::mutex>& lk) {
-    if (g_write_failed) reload_locked(true);   // an outside edit since: written with ours on top
+    reload_locked(true, true);
+    bool allowed = !g_blocked;
     g_dirty = false;
     g_writing = true;
     g_inflight = std::move(g_pending);
@@ -93,11 +173,12 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
     std::string text = serialized();
     lk.unlock();
     int64_t mtime = 0;
-    bool ok = write_file(path, text, mtime);
+    bool ok = allowed && write_file(path, text, mtime);
     lk.lock();
     g_writing = false;
     g_write_failed = !ok;
     if (ok) {
+        g_disk = std::move(text);
         g_mtime = mtime;   // our own write is already in the cache; don't re-read it
         if (g_failures) vp_log("settings: %s written again, after %u failed write(s)", utf8(path).c_str(), g_failures);
         g_failures = 0;
@@ -132,13 +213,14 @@ void writer() {
 // Writes what is not on disk yet; lk holds g_mu. Bounded: at exit on Windows the writer thread is
 // already gone (ExitProcess ends the other threads before a DLL's atexit runs), and one ended
 // mid-write never clears g_writing.
-bool flush_locked(std::unique_lock<std::mutex>& lk) {
+bool flush_locked(std::unique_lock<std::mutex>& lk, bool exiting = false) {
     if (!g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) {
+        if (!exiting) return false;   // a live writer or restore still owns the temporary file
         g_writing = false;
         g_dirty = true;   // that write may not have finished: write the cache again
     }
     if (g_dirty) write_pending(lk);
-    return !g_write_failed;
+    return !g_blocked && !g_write_failed;
 }
 
 // atexit: never blocks on g_mu. A thread ended while holding it (ExitProcess on Windows) never
@@ -151,7 +233,7 @@ void flush_at_exit() {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     std::unique_lock<std::mutex> lk(g_mu, std::adopt_lock);
-    flush_locked(lk);
+    flush_locked(lk, true);
 }
 
 const json* plugin(const char* name) {
@@ -212,12 +294,103 @@ bool cinder_setting_set(const char* name, const char* key, const json& value) {
         atexit(flush_at_exit);   // a change made just before Discord quits
     }
     g_cv->notify_all();
-    return !g_write_failed;
+    return !g_blocked && !g_write_failed;
 }
 
 bool cinder_settings_flush() {
     std::unique_lock<std::mutex> lk(g_mu);
     return flush_locked(lk);
+}
+
+std::string cinder_settings_warning() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_path.empty()) reload_locked();
+    return g_warning;
+}
+
+bool cinder_settings_export(json& out) {
+    std::unique_lock<std::mutex> lk(g_mu);
+    if (g_path.empty() || !g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) return false;
+    if (g_dirty) write_pending(lk);
+    if (g_dirty || g_write_failed) return false;
+    std::string bytes;
+    if (!read_complete(g_path, bytes)) return false;
+    json settings = json::parse(bytes, nullptr, false);
+    if (!valid_settings(settings)) return false;
+    out = {{"cinder", 1}, {"settings", std::move(settings)}};
+    return valid_backup(out);
+}
+
+bool cinder_settings_export_to(const fs::path& file) {
+    json backup;
+    if (!cinder_settings_export(backup)) return false;
+    // Do not wrap live settings, the writer's temporary file or the preserved original
+    // in a backup envelope. Check both names the atomic export will touch.
+    fs::path settings;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        settings = g_path;
+    }
+    std::error_code ec;
+    auto dir = fs::canonical(settings.has_parent_path() ? settings.parent_path() : fs::path("."), ec);
+    if (ec) return false;
+    auto tmp = file;
+    tmp += ".tmp";
+    for (const auto& candidate : {file, tmp}) {
+        auto status = fs::symlink_status(candidate, ec);
+        if (status.type() != fs::file_type::not_found &&
+            (!fs::is_regular_file(status) || fs::hard_link_count(candidate, ec) != 1 || ec)) return false;
+        auto parent = candidate.has_parent_path() ? candidate.parent_path() : fs::path(".");
+        bool same_dir = fs::equivalent(parent, dir, ec);
+        if (ec) return false;
+        if (same_dir) {
+            auto name = utf8(candidate.filename());
+            for (char& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            if (name == "settings.json" || name == "settings.json.tmp" || name.starts_with("settings.json.damaged-"))
+                return false;
+        }
+        if (fs::exists(status) && fs::equivalent(candidate, settings, ec)) return false;
+    }
+    auto text = backup.dump(4);
+    if (!valid_backup(json::parse(text, nullptr, false)) || !plat::write_file_atomic(file, text)) return false;
+    std::string saved;
+    return read_complete(file, saved) && saved == text;
+}
+
+bool cinder_settings_import(const json& backup) {
+    if (!valid_backup(backup)) return false;
+    auto text = backup["settings"].dump(4) + "\n";
+    std::unique_lock<std::mutex> lk(g_mu);
+    if (g_path.empty() || !g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) return false;
+    reload_locked(true, true);
+    if (g_blocked) return false;
+    // An explicit restore supersedes earlier edits only if the write succeeds.
+    // Edits arriving during it still belong on top of the restored settings.
+    auto earlier = std::move(g_pending);
+    g_pending = json::object();
+    g_writing = true;
+    auto path = g_path;
+    lk.unlock();
+    int64_t mtime = 0;
+    bool ok = write_file(path, text, mtime);
+    lk.lock();
+    g_writing = false;
+    if (ok) {
+        g_settings = backup["settings"];
+        overlay_pending();
+        g_dirty = !g_pending.empty();
+        g_disk = std::move(text);
+        g_mtime = mtime;
+        g_write_failed = false;
+        g_failures = 0;
+        g_warning.clear();
+        g_using_defaults = false;
+        ++g_generation;
+    } else {
+        merge_under(g_pending, earlier);
+    }
+    g_cv->notify_all();
+    return ok;
 }
 
 unsigned cinder_settings_generation() {

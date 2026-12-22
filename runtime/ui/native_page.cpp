@@ -332,8 +332,8 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 // ------------------------------------------------------------------ backup & restore
 
 // Vencord's Backup & Restore page: settings as one JSON file. The export has Vencord's backup shape
-// ({"settings": {...}}) plus "cinder": 1; an import of a Cinder backup replaces settings.json (which
-// Cinder re-reads on change), a Vencord backup goes through the importer (same-name plugins get its
+// ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups.
+// A Vencord backup goes through the importer (same-name plugins get its
 // enabled state and matching option values). The file dialogs run on their own thread.
 #ifndef __APPLE__
 std::mutex g_backup_mu;
@@ -352,17 +352,6 @@ std::string read_file(const std::wstring& path, bool* ok) {
     std::stringstream ss;
     if (f) ss << f.rdbuf();
     return ss.str();
-}
-
-bool write_file_atomic(const std::wstring& path, const std::string& data) {
-    std::wstring tmp = path + L".tmp";
-    {
-        std::ofstream f(wpath(tmp), std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        f.write(data.data(), (std::streamsize)data.size());
-        if (!f) return false;
-    }
-    return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 
 #ifndef _WIN32
@@ -407,7 +396,6 @@ DWORD WINAPI backup_thread(LPVOID param) {
 #ifdef _WIN32
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog is COM
 #endif
-    std::wstring settings = native_page_cinder_dir() + L"\\settings.json";
     if (do_export) {
         SYSTEMTIME t;
         GetLocalTime(&t);
@@ -415,12 +403,8 @@ DWORD WINAPI backup_thread(LPVOID param) {
         swprintf(name, 64, L"cinder-settings-backup-%04u-%02u-%02u.json", t.wYear, t.wMonth, t.wDay);
         std::wstring file = pick_file(true, L"Export Cinder settings", name);
         if (!file.empty()) {
-            bool ok;
-            nlohmann::json cur = nlohmann::json::parse(read_file(settings, &ok), nullptr, false);
-            if (!cur.is_object()) cur = nlohmann::json::object();
-            nlohmann::json out = {{"cinder", 1}, {"settings", cur}};
-            if (write_file_atomic(file, out.dump(4))) set_backup_status("Settings exported.");
-            else set_backup_status("Could not write the file.");
+            set_backup_status(cinder_settings_export_to(wpath(file)) ? "Settings exported."
+                : "Could not export settings. Check settings.json and choose a separate, writable file.");
         }
     } else {
         std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr);
@@ -429,12 +413,13 @@ DWORD WINAPI backup_thread(LPVOID param) {
             std::string text = read_file(file, &ok);
             nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
             if (!ok || !d.is_object()) set_backup_status("That file is not a settings backup.");
-            else if (d.contains("cinder") && d.contains("settings") && d["settings"].is_object() && d["settings"].contains("plugins")) {
-                if (write_file_atomic(settings, d["settings"].dump(4))) set_backup_status("Settings imported.");
-                else set_backup_status("Could not write settings.json.");
+            else if (d.contains("cinder")) {
+                if (cinder_settings_import(d)) set_backup_status("Settings imported.");
+                else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
             } else {
                 int n = cinder_import_vencord(text);
                 if (n < 0) set_backup_status("That file is not a Cinder or Vencord settings backup.");
+                else if (!cinder_settings_flush()) set_backup_status("Could not save imported settings. Check the Cinder folder.");
                 else set_backup_status("Vencord settings imported into " + std::to_string(n) + " plugin(s).");
             }
         }
@@ -1863,10 +1848,12 @@ std::string backup_status() {
 
 // Vencord's Backup & Restore tab, as a section: Cinder's settings category has no page left for it
 // (it borrows Phoenix's three staff pages, two on macOS).
-void build_backup(DivBuf& root) {
+void build_backup(DivBuf& root, const std::string& warning) {
     DivBuf sec;
     section(sec, "Backup & Restore");
-    info_card(sec, "Warning", {"Importing a settings file will overwrite your current settings."}, true);
+    const char* overwrite = "Importing a settings file will overwrite your current settings.";
+    if (warning.empty()) info_card(sec, "Warning", {overwrite}, true);
+    else info_card(sec, "Settings recovery", {pooled(warning), overwrite}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
     add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.",
@@ -2244,6 +2231,11 @@ void cinder_banner(DivBuf& root) {
 // a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
 // own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
 void build_cinder(DivBuf& root) {
+    const std::string warning = cinder_settings_warning();
+    if (!warning.empty()) {
+        info_card(root, "Settings recovery", {pooled(warning)}, true);
+        space(root, 20);
+    }
     cinder_banner(root);
     space(root, 20);
     {
@@ -2271,7 +2263,7 @@ void build_cinder(DivBuf& root) {
     build_notifications(root);
     if (g_themes_inline) { divider(root); build_themes(root, false); }
     divider(root);
-    build_backup(root);
+    build_backup(root, warning);
 }
 
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
