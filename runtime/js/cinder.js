@@ -343,11 +343,13 @@
         ask = a;
         try { return fn(...args); } finally { ask = prev; }
     }
-    const asked = (o, name, channelId, fn, running = false) => withAsk(o ? { owner: o, name, channelId, account: account(), left: ANSWERS, running, until: N.now() + ANSWER_TIME } : null, fn);
+    // still(): false once what the user started is gone, such as a command that was removed: then nothing answers it any more.
+    const asked = (o, name, channelId, fn, running = false, still = null) => withAsk(o ? { owner: o, name, channelId, account: account(), left: ANSWERS, running, still, until: N.now() + ANSWER_TIME } : null, fn);
     // Takes one of the answers. The ask it belongs to, or null: then nothing may be shown.
     function takeAnswer(channelId) {
         if (!ask || ask.owner !== owner || ask.left <= 0 || !ask.running && N.now() > ask.until) return null;
         if (ask.account !== account() || ask.channelId !== undefined && ask.channelId !== String(channelId)) return null;
+        if (ask.still && !ask.still()) return null;
         ask.left--;
         return ask;
     }

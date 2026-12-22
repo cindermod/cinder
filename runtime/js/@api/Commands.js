@@ -259,6 +259,6 @@ C.runCommand = (text, channelId) => {
         // The reason can have what the user typed in it: the log gets the kind of error and where it was.
         console.error(msg, err instanceof Error ? [err.name, ...(err.stack ?? "").split("\n").filter(l => /^\s+at /.test(l))].join("\n") : typeof err);
         sendBotMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` });
-    }).finally(C.askOver)), true);
+    }).finally(C.askOver)), true, current);
     return true;
 };
