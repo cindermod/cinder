@@ -2,6 +2,8 @@
 
 Code in Cinder that follows third-party projects, with their licenses.
 
+Some facts about how Phoenix works come from [Sunbird](https://github.com/sunbird-tools/sunbird) (EUPL); none of its code is in Cinder. The notes in `docs/` name it where they use one.
+
 ## Vencord (runtime/plugins, runtime/js)
 
 https://github.com/Vendicated/Vencord
