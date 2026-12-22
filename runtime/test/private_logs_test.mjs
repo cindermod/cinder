@@ -51,6 +51,18 @@ const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.m
     ok("an odd one", !line("error", "x", Object.assign(new Error("SECRET"), { name: "SECRET words", status: "SECRET", code: "SECRET", stack: "Error: SECRET\n  SECRET\n    at https://x/SECRET:1" })).includes("SECRET"), log[0]);
     check("one that can't be read", line("warn", "x", Object.defineProperty(new Error("SECRET"), "name", { get() { throw e; } })).split("\n")[0], "warn x Error");
     check("a thrown text, an answer, a list", [line("error", "x", "SECRET"), line("warn", "x", { status: 500, body: "SECRET" }), line("error", "x", ["SECRET"])], ["error x (a text)", "warn x (an answer, status 500)", "error x (an object)"]);
+    // The engine's own sentences: QuickJS's, and those of other engines. In fixed words, without the name.
+    const reason = (E, text) => line("error", "x", new E(text)).split("\n")[0];
+    const says = [[TypeError, "cannot read property 'SECRET' of undefined", "cannot read property of undefined"], [TypeError, "Cannot read properties of null (reading 'SECRET')", "cannot read property of null"],
+        [TypeError, "cannot set property 'SECRET' of null", "cannot set property of null"], [TypeError, "not a function", "not a function"], [TypeError, "SECRET.map is not a function", "not a function"],
+        [ReferenceError, "'SECRET' is not defined", "is not defined"], [ReferenceError, "SECRET is not initialized", "used before it was made"], [TypeError, "'SECRET' is read-only", "is read-only"], [TypeError, "value is not iterable", "is not iterable"],
+        [SyntaxError, "unexpected token: 'SECRET'", "invalid JSON"], [SyntaxError, "Unexpected token S in JSON at position 0", "invalid JSON"], [SyntaxError, "Invalid regular expression: /SECRET(/: Unterminated group", "invalid regular expression"],
+        [RangeError, "Maximum call stack size exceeded", "too much recursion"], [TypeError, "circular reference", "refers to itself"], [RangeError, "Invalid time value", "invalid date"]];
+    check("why, in the engine's words", says.map(([E, text]) => reason(E, text)), says.map(([E, , words]) => `error x ${E.name}, ${words}`));
+    check("what isn't on the list, and what isn't the engine's", [reason(TypeError, "SECRET words"), reason(Error, "SECRET is not a function"), reason(Error, "out of memory")], ["error x TypeError", "error x Error", "error x Error"]);
+    let real;
+    try { JSON.parse("SECRET {"); } catch (x) { real = x; }
+    ok("a real one", line("error", "x", real).startsWith("error x SyntaxError, invalid JSON") && !log[0].includes("SECRET"), log[0]);
     check("numbers stay, and what a plugin's author writes while trying something out", [line("error", "x", 5, true, null, ""), line("info", "x", "word", { a: 1 })], ["error x 5 true null ", 'info x word {"a":1}']);
     const { Logger } = globalThis.shims;
     log.length = 0;

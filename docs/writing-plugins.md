@@ -70,8 +70,9 @@ From nothing to a plugin running in Discord, with a test:
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
-   An error is logged as its kind, a status number and the place in the code, without its text, which can
-   have an address or a piece of an answer in it. The same goes for a thrown text or an object after the first
+   An error is logged as its kind, a status number and the place in the code. Its text can have an address or a
+   piece of an answer in it, so only what the JavaScript engine itself says is there ("cannot read property of
+   undefined"), without the name. The place in the code leads to that. The same goes for a thrown text or an object after the first
    text of `console.warn` and `console.error`. While you try something out, `console.log` shows objects whole.
 
 A plugin only for yourself, without building Cinder: a plain JS file in the user plugins folder
