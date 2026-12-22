@@ -5,6 +5,9 @@ import { makeDiscord } from "./phone_discord.mjs";
 import { api, http, PATH, placed, uploader } from "./phone_http.mjs";
 import { protects } from "../host/build.mjs";
 import { check, done, ok } from "./harness.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const ACTIONS = "actions/MessageActionCreators.tsx", CHAT = "modules/chat_input/native/ChatInput.tsx";
 const PROTECTORS = ["silentTyping", "noTrack", "anonymiseFileNames"], NAMES = ["SilentTyping", "NoTrack", "AnonymiseFileNames"];
@@ -515,5 +518,131 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     broken = true;
     await e.typing();
     check("or as they were the last time", e.leaks(), ["typing", "typing"]);
+}
+{   // ---- one address, however it is written ----
+    const { pathOf, routeOf } = await import("../host/routes.mjs");
+    const same = ["https://discordapp.com/api/v9/channels/1/typing", "https://ptb.discordapp.com/api/channels/1/typing", "https://discord.com:443/api/v9/channels/1/typing", "https://a:b@discord.com/api/v9/channels/1/typing", "//discord.com/api/v9/channels/1/typing", "https://discord.com./channels/1/typing",
+        "/channels/./1/typing", "/x/../channels/1/typing", "/channels/1/x/../typing", "/../../channels/1/typing", "/channels/1/%2e/typing", "/x/%2E%2e/channels/1/typing", " /channels/1/typing ", "\n/channels/1/ty\tping", "/channels/1%20/typing", "\\channels\\1\\typing", "https:\\\\discord.com\\api\\v9\\channels\\1\\typing", "/api/v9/api/v9/channels/1/typing", "channels/1/typing", new String("/channels/1/typing")];
+    for (const url of same) {
+        const b = await begin();
+        check(`${JSON.stringify(url)}: typing, as Discord thinks, has arrived`, [await b.end(http(b.p).post({ url })), b.leaks()], [204, []]);
+    }
+    const t = await begin();
+    for (const url of ["https://discordapp.com/api/v9/science", "//discord.com/api/v9/science", "/./science", " /science", new String("/science")]) await t.end(http(t.p).post({ url, body: { events: [{ type: "x" }] } }));
+    check("tracking", t.leaks(), []);
+    const others = ["https://example.com/channels/1/typing", "https://notdiscord.com/channels/1/typing", "https://discord.com.example.com/channels/1/typing", "https://example.com/?x=https://discord.com/channels/1/typing", "//example.com/channels/1/typing", "https://discord.com@example.com/channels/1/typing", "file:///channels/1/typing"];
+    check("another host's address is none of them", others.filter(u => routeOf(pathOf(u)) === "/channels/:id/typing"), []);
+    check("what is in a path and a query stays", ["/channels/1/messages/2/reactions/%F0%9F%91%8D/@me?type=0&x=%2F..%2F", "/channels/1/messages/search?content=a%20b%20&x=/../", "/channels/1/messages/2/reactions/a%2Fb/@me"].map(pathOf), ["/channels/1/messages/2/reactions/%F0%9F%91%8D/@me?type=0&x=%2F..%2F", "/channels/1/messages/search?content=a%20b%20&x=/../", "/channels/1/messages/2/reactions/a%2Fb/@me"]);
+    const b = await begin(); b.p.setPlugin("SilentTyping", false); await spin(b.p);
+    await b.end(http(b.p).post({ url: "https://discordapp.com/api/v9/channels/1/typing" }));
+    check("and the request itself is Discord's own", b.server.sent.map(s => s.url), ["https://discordapp.com/api/v9/channels/1/typing"]);
+}
+{   // ---- the mark of a spoiler: the user can take it away, and nothing else does ----
+    const { rename } = await import("../host/react-native/lib/filenames.js");
+    const named = (device, more) => { const f = { filename: device, ...more }; rename(f, "abc.HEIC"); return f; }, set = (f, ...names) => names.map(n => { f.filename = n; return f.filename; });
+    check("by the file's own name, and by the made-up one", [set(named("SPOILER_Anna.HEIC"), "Anna.HEIC"), set(named("SPOILER_Anna.HEIC"), "abc.HEIC")], [["abc.HEIC"], ["abc.HEIC"]]);
+    check("set, taken away, set again", set(named("Anna.HEIC"), "SPOILER_Anna.HEIC", "Anna.HEIC", "SPOILER_abc.HEIC", "abc.HEIC"), ["SPOILER_abc.HEIC", "abc.HEIC", "SPOILER_abc.HEIC", "abc.HEIC"]);
+    check("a conversion doesn't", set(named("SPOILER_Anna.HEIC"), "Anna.jpg"), ["SPOILER_abc.jpg"]);
+    check("nor does a name we don't know", set(named("SPOILER_Anna.HEIC"), "image0.HEIC", "Anna"), ["SPOILER_abc.HEIC", "SPOILER_abc.HEIC"]);
+    check("nor Discord while it uploads", ["STARTED", "UPLOADING"].map(status => set(named("SPOILER_Anna.HEIC", { status }), "Anna.HEIC")[0]), ["SPOILER_abc.HEIC", "SPOILER_abc.HEIC"]);
+    check("before that it is the user", set(named("SPOILER_Anna.HEIC", { status: "NOT_STARTED" }), "Anna.HEIC"), ["abc.HEIC"]);
+    // After the upload: what the message says.
+    const b = await begin(); let place;
+    await b.end(http(b.p).post({ url: "/channels/1/attachments", body: { files: [{ id: "0", filename: "SPOILER_Anna passport.png", file_size: 1 }] } }).then(r => { place = r.body.attachments[0].upload_filename; }));
+    const made = b.server.sent[0].body.files[0].filename, sent = async filename => { b.server.sent.length = 0; await b.post("/channels/1/messages", { attachments: [{ id: "0", filename, uploaded_filename: place }] }); return b.server.sent[0].body.attachments[0].filename; };
+    ok("uploaded with the mark", made.startsWith("SPOILER_"));
+    check("the made-up name without it: taken away. Any other: it stays", [await sent(made.slice(8)), await sent("Anna passport.png"), await sent(""), await sent(made)], [made.slice(8), made, made, made]);
+}
+{   // ---- a file object that keeps its name in its own way ----
+    const { endPass, hasPass, pass, rename } = await import("../host/react-native/lib/filenames.js");
+    class Upload { #name; sets = 0; constructor(name) { this.#name = name; } get filename() { return this.#name; } set filename(n) { this.#name = n; this.sets++; } inside() { return this.#name; } convert() { this.#name = this.#name.replace(/\.\w+$/, ".jpg"); } }
+    const f = new Upload("a.HEIC");
+    pass([f]);
+    f.filename = "b.HEIC";
+    const during = [f.filename, f.inside(), f.sets, Object.keys(f)];
+    f.convert();
+    const converted = [f.filename, hasPass({ files: [{ filename: f.filename }] })];
+    f.filename = "c.png";
+    check("while it may go: its own setter hears of it", during, ["b.HEIC", "b.HEIC", 1, ["sets"]]);
+    check("what its class changes inside counts too", converted, ["b.jpg", true]);
+    check("afterwards it is what it was", [f.filename, f.inside(), f.sets, Object.hasOwn(f, "filename")], ["c.png", "c.png", 2, false]);
+    const g = new Upload("Anna.HEIC");
+    rename(g, "abc.HEIC");
+    const first = [g.filename, g.inside()];
+    g.filename = "Anna.jpg";
+    check("a made-up name is in it as well, and follows a conversion", [first, g.filename, g.inside()], [["abc.HEIC", "abc.HEIC"], "abc.jpg", "abc.jpg"]);
+    const both = new Upload("Anna.HEIC");
+    rename(both, "abc.HEIC"); pass([both]); both.filename = "Anna.jpg"; endPass(); both.filename = "SPOILER_abc.jpg";
+    check("named, allowed, over: still named", [both.filename, both.inside()], ["SPOILER_abc.jpg", "SPOILER_abc.jpg"]);
+    const reads = { get filename() { return "fixed.png"; } };
+    pass([reads]); reads.filename = "x"; endPass();
+    check("one that can only be read", reads.filename, "fixed.png");
+    const child = Object.create({ filename: "from above.png" });
+    pass([child]); child.filename = "own.png"; endPass();
+    check("a name from its prototype", [child.filename, Object.getPrototypeOf(child).filename], ["own.png", "from above.png"]);
+}
+{   // ---- its size, whatever the object calls it ----
+    const { endPass, hasPass, pass } = await import("../host/react-native/lib/filenames.js");
+    const goes = (more, size, chat = "1") => { const channel = chat || undefined; endPass(); const f = { filename: "a.png", ...more }; pass([f], channel); return hasPass({ files: [{ filename: f.filename, file_size: size }] }, channel); };
+    check("Discord's own word", [goes({ currentSize: 5 }, 5), goes({ currentSize: 5 }, 6), goes({ currentSize: 5, size: 6 }, 6)], [true, false, false]);
+    check("another word, or in what it is made of", [goes({ size: 5 }, 5), goes({ size: 5 }, 6), goes({ item: { fileSize: 5 } }, 5), goes({ item: { file: { size: 5 } } }, 6)], [true, false, true, false]);
+    check("it says nothing: known by its chat, and without that not at all", [goes({}, 5), goes({}, 5, ""), goes({}, undefined, "")], [true, false, true]);
+    endPass();
+}
+{   // ---- a request that is text ----
+    const b = await begin(); let place;
+    await b.end(http(b.p).post({ url: "/channels/1/attachments", body: { files: [{ id: "0", filename: MINE, file_size: 1 }] } }).then(r => { place = r.body.attachments[0].upload_filename; }));
+    const made = b.server.sent[0].body.files[0].filename, go = async body => { b.server.sent.length = 0; const r = await b.post("/channels/1/messages", body); return b.server.sent[0]?.options.body ?? r; };
+    const file = `{ "id": "0",  "filename" : "${MINE}", "uploaded_filename":"${place}" }`, right = file.replace(MINE, made);
+    const plain = `\ufeff {"nonce":12345678901234567890, "a":1.0,"b":1e2, "c":"\\u00e9\\/", "attachments":[] }\n`;
+    check("nothing to change: the same, letter for letter", await go(plain), plain);
+    const around = x => `\ufeff {"nonce":12345678901234567890, "a":1.0, "list":[ 1, {"x":[true,null]}, "\\"filename\\"" ],"attachments":[ ${x} , ${x}],"filename2":"\\u00e9"}\n`;
+    check("a name to change: only that", await go(around(file)), around(right));
+    const inner = x => `{"big":98765432109876543210,"payload_json":${JSON.stringify(`{"n":12345678901234567890,"attachments":[${x}]}`)}}`;
+    check("JSON in JSON: the same", await go(inner(file)), inner(right));
+    b.d.alerts.length = 0;
+    check("a key twice: nobody knows which one counts, so it waits", [await go(`{"attachments":[{"id":"0","filename":"${MINE}","filename":"${made}","uploaded_filename":"${place}"}]}`), b.d.alerts.length], ["waits", 1]);
+}
+{   // ---- message.send is left out: one question for the files of one message, and only for those ----
+    const crashed = { without: ["message.send"], crashed: NAMES }, three = (b, n = 1) => [0, 1, 2].map(i => b.up.file(`Anna passport ${n}${i}.png`));
+    const send = (b, channel, content, files) => { b.p.discord.r(ACTIONS).default.sendMessage(channel, { content }, true, { attachmentsToUpload: files })?.catch?.(() => { }); return spin(b.p, 40); };
+    let b = await begin(crashed);
+    await send(b, "1", "three", three(b)); await b.answer("Send anyway"); await spin(b.p, 60);
+    check("three files: one question, all go", [b.d.alerts.length, b.contents(), b.names().length], [1, ["three"], 3]);
+    b.server.sent.length = 0;
+    await send(b, "1", "next", three(b, 2));
+    check("the next message is asked about again", [b.d.alerts.length, b.server.sent.length], [2, 0]);
+    await b.answer("Not now");
+    b = await begin(crashed);
+    await send(b, "1", "one", three(b, 1)); await send(b, "1", "two", three(b, 2));
+    check("two messages of one chat: two questions", b.d.alerts.length, 2);
+    await b.answer("Send anyway"); await spin(b.p, 60);
+    check("one answer sends one message", [b.contents(), b.leaks().filter(l => /messages/.test(l)).length], [["two"], 1]);
+    // It works, only message.send isn't there: nobody is asked, and Discord's function gets what it was given.
+    const c = await begin({ without: ["message.send"] }), files = three(c);
+    await send(c, "1", "fine", files);
+    check("the plugin works: no question, other names", [c.d.alerts.length, c.contents(), c.leaks()], [0, ["fine"], []]);
+    // In any other start Discord's function isn't touched by this.
+    const seen = [], actions = () => ({ default: { sendMessage(...a) { seen.push([this === undefined, a]); return "sent"; }, editMessage() { }, _sendMessage() { }, getSendMessageOptions() { } } });
+    const plain = await begin({ without: ["message.send"], plugins: [], files: { [ACTIONS]: actions } }), options = { attachmentsToUpload: [{ filename: "a.png" }, { filename: "b.png" }] };
+    check("nothing to protect: it gets the same objects, and gives what it gave", [plain.p.discord.r(ACTIONS).default.sendMessage("1", options, true, options, 5), seen[0][1][3] === options, seen[0][1].length, Object.getOwnPropertyDescriptor(options.attachmentsToUpload[0], "filename").value], ["sent", true, 5, "a.png"]);
+}
+{   // ---- a plugin that protects names and texts ----
+    const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), tmp = fs.mkdtempSync(path.join(R, "out-gate-"));
+    process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(tmp, "index.ts"), `import definePlugin from "@utils/types";
+        const hide = f => ({ ...f, filename: "x.png" });
+        export default definePlugin({ name: "Both", description: "", authors: [{ name: "Somebody" }], protects: ["file names", "message text"], onBeforeMessageSend(_, m) { m.content = m.content.replace("secret", "***"); }, onBeforeMessageEdit(_, __, m) { m.content = m.content.replace("secret", "***"); },
+            httpRequest: { "POST /channels/:id/attachments": b => ({ ...b, files: b.files.map(hide) }), "POST /channels/:id/messages": b => b.attachments ? { ...b, attachments: b.attachments.map(hide) } : undefined } });`);
+    const both = path.relative(path.join(R, "plugins"), tmp).replaceAll("\\", "/"), unknown = ["/channels/1/threads", { message: { attachments: [{ id: "0", filename: MINE, uploaded_filename: "0c5e/never_seen.png" }] } }];
+    let b = await begin({ known: [], plugins: [both] });
+    check("a file nobody knows waits for it too", [await b.post(...unknown), b.leaks(), b.d.alerts.length], ["waits", [], 1]);
+    await b.file(b.up.file(MINE), "a secret"); await b.text("secret 2");
+    check("it works: names and texts", [b.contents(), b.leaks(), b.names()], [["a ***", "*** 2"], [], ["x.png"]]);
+    b = await begin({ known: [], plugins: [both], crashed: ["Both"] });
+    check("off after a crash: a text waits as well", [await b.text("a secret"), b.contents(), b.d.alerts.length], ["waits", [], 1]);
+    b = await begin({ known: [], plugins: [both], crashed: ["Both"], settings: { Cinder: { changeMessages: false } } });
+    await b.text("a secret"); await b.file(b.up.file(MINE), "look");
+    check("message changes are off: both go as they are", [b.contents(), b.names(), b.d.alerts.length], [["a secret", "look"], [MINE], 0]);
 }
 done();
