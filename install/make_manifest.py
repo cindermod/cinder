@@ -35,7 +35,7 @@ https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--n
 short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
 update notice; older installers ignore them.
 """
-import argparse, datetime, glob, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
+import argparse, datetime, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -204,6 +204,10 @@ def collect(dist):
                 t.add(os.path.join(REPO, doc), doc)
             for name in app_modules(os.path.join(REPO, "patcher")):
                 t.add(os.path.join(REPO, "patcher", name), "patcher/" + name)
+            # The self-update's shared half (patcher/linux_update.py imports it from next to itself)
+            upd = os.path.join(REPO, "launcher", "updater.py")
+            if os.path.isfile(upd):
+                t.add(upd, "patcher/updater.py")
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)

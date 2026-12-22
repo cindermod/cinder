@@ -59,6 +59,8 @@ def test_the_app_modules_import_on_their_own():
     with tempfile.TemporaryDirectory() as t:
         for name in linux.app_modules():
             shutil.copy2(os.path.join(PATCHER, name), t)
+        # linux_update.py's shared half, which copy_app and the bundle put next to it
+        shutil.copy2(os.path.join(os.path.dirname(PATCHER), "launcher", "updater.py"), t)
         code = "import sys; sys.path.insert(0, sys.argv[1]); " + "; ".join(
             f"import {n[:-3]}" for n in linux.app_modules())
         r = subprocess.run([sys.executable, "-I", "-c", code, t], capture_output=True, text=True, timeout=60)
