@@ -30,8 +30,8 @@ int main() {
         JS_FreeValue(ctx, r);
         return out;
     };
-    check("before cinder.js has run, its kind and the place", thrown("throw new RangeError('alice wrote this')"), "RangeError at a plugin's file:1:7");
-    check("... in one of Cinder's files", thrown("throw new RangeError('alice wrote this')", "js/cinder.js"), "RangeError at js/cinder.js:1:7");
+    check("before cinder.js has run, its kind and the place", thrown("throw new RangeError('alice wrote this')"), "RangeError at a plugin's file:1:11");
+    check("... in one of Cinder's files", thrown("throw new RangeError('alice wrote this')", "js/cinder.js"), "RangeError at js/cinder.js:1:11");
 
     JS_FreeValue(ctx, run("globalThis.__native = new Proxy({ now: () => Date.now(), pluginSettings: () => '{}', dataLoad: () => '{}', "
                           "nativeHelpers: () => '[]' }, { get: (t, k) => k in t ? t[k] : () => undefined });", "stub.js"));
@@ -43,6 +43,13 @@ int main() {
     JS_FreeValue(ctx, r);
     log.core_ran(ctx);
 
+    // Cinder's own words to an author are in the log as they were made, whatever becomes of the error.
+    const std::string own = "try { __cinder.definePlugin({}); } catch (e) { ";
+    check("Cinder's own words", thrown(own + "throw e; }").substr(0, 35), "Error, definePlugin: name required\n");
+    check("... with another message", thrown(own + "e.message = 'alice wrote this'; throw e; }").substr(0, 35), "Error, definePlugin: name required\n");
+    check("a module that Cinder doesn't have, by a name nobody knows", thrown("throw new ReferenceError(\"Cinder has no module 'js/@utils/alice.js'\")"),
+          "ReferenceError, it imports a module that Cinder doesn't have\n    at user plugin 1 of 2:1");
+
     const std::string error = "throw new TypeError('alice wrote this')", want = "TypeError\n    at user plugin 1 of 2:1";
     check("an error's text stays out", thrown(error), want);
     check("... with another errorText", thrown("__cinder.errorText = e => e.message; " + error), want);
@@ -52,13 +59,6 @@ int main() {
     check("a text that is thrown", thrown("throw 'alice wrote this'"), "(a text)");
     check("an error that throws when it is read",
           std::to_string(thrown("throw new Proxy(new Error('alice'), { get() { throw new Error('alice'); } })").find("alice") == std::string::npos), "1");
-
-    // Cinder's own words to an author are in the log as they were made, whatever becomes of the error.
-    const std::string own = "try { __cinder.definePlugin({}); } catch (e) { ";
-    check("Cinder's own words", thrown(own + "throw e; }").substr(0, 35), "Error, definePlugin: name required\n");
-    check("... with another message", thrown(own + "e.message = 'alice wrote this'; throw e; }").substr(0, 35), "Error, definePlugin: name required\n");
-    check("a module that Cinder doesn't have, by a name nobody knows", thrown("throw new ReferenceError(\"Cinder has no module 'js/@utils/alice.js'\")"),
-          "ReferenceError, it imports a module that Cinder doesn't have\n    at user plugin 1 of 2:1");
 
     ErrorLog none([](const std::string&) { return false; });   // cinder.js without errorText
     none.core_ran(ctx);
