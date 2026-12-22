@@ -43,6 +43,20 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## RevealAllSpoilers
+Windows, 2.0.101989. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
+several lines, one with a spoiler in an embed, and an image marked as spoiler.
+1. Plugin on, Ctrl+click on the message with 3: all three open at once, no other message changes.
+2. Ctrl+Shift+click: the text spoilers of every loaded message open. The image stays hidden.
+3. Message menu on one that is still closed: "Reveal Spoilers" opens it. The item is missing on open
+   ones and on messages without a spoiler.
+4. A plain click on a closed spoiler opens only that one, as before.
+5. Open another channel and come back: only the ones opened by a plain click may still be open.
+6. Rows keep the right height, scrolling a long channel stays smooth.
+7. With MessageClickActions on: double-click still edits or replies, Ctrl+click does not.
+8. Plugin off: the ones it opened are hidden again, Ctrl+click does nothing.
+The log has `spoilers: hook MH_OK`.
+
 ## StickerPaste
 Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.

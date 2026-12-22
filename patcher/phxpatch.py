@@ -5554,6 +5554,51 @@ _MASKED_LINK_THUNK = [
     ("mov", "rax, rsi"), ("add", "rsp, 0x30"), ("pop", "rsi"), ("ret", "")]
 
 
+# SecretRingToneEnabler: the `jae` past the secret ringtones in the call ring's pick (an instruction)
+SYMBOLS.append(("ringtone_secret_roll", lambda img: _ringtone_secret_roll(img), "discord.exe"))
+
+
+def _ringtone_secret_roll(img):
+    """SecretRingToneEnabler: where Phoenix rolls for a secret ringtone, in the function that picks
+    the incoming call ring (naming "call_ringing_beat" and "call_ringing_snow_halation";
+    0x9b7cd40 on 2.0.101989). Halloween's and winter's rings are chosen before it. The roll is
+    `random % 1000 == k`, as an inverse of 125 multiplied and rotated, compared; a `jae`
+    goes to the plain ring, and otherwise an `and` with 1 << 32 keeps one more random bit: rax >> 32 then gives the name's length and rax == 0
+    its pointer. Returns the RVA of that `jae` (0x9b7d045). The runtime makes its rel8 0 (always
+    secret) and the `and` a `mov` (always the second name), so all of it, down to the two names and
+    their lengths, has to be exactly this."""
+    fn = _one({b for b, _ in funcs_referencing(img, "call_ringing_beat")}
+              & {b for b, _ in funcs_referencing(img, "call_ringing_snow_halation")},
+              "ringtone_secret_roll: the function picking the call ring")
+    b, e = img.func_of(fn)
+    ins = list(img.disasm(b, e))
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    hits = []
+    for k, x in enumerate(ins):
+        if x.mnemonic != "jae" or ops[k + 1:k + 3] != [("movabs", "rcx, 0x100000000"), ("and", "rax, rcx")]:
+            continue
+        before = [("movabs", "rcx, 0x1cac083126e978d5"), ("imul", "rcx, rax"), ("movabs", "rdx, 0x1cac083126e978d1"),
+                  ("add", "rdx, rcx"), ("ror", "rdx, 3"), ("movabs", "rcx, 0x4189374bc6a7f0"), ("cmp", "rdx, rcx")]
+        after = [("mov", "rcx, rax"), ("shr", "rcx, 0x20"), ("test", "rax, rax"), ("lea", "r14, [rcx + rcx*8 + 0x11]")]
+        if k < 7 or ops[k - 7:k] != before or ops[k + 3:k + 7] != after:
+            raise PatchError(f"ringtone_secret_roll: the code around {x.address:#x} is not the known roll")
+        beat, snow, pick, end = ins[k + 7:k + 11]
+        plain = int(x.op_str, 16)
+        if bytes(x.bytes)[0] != 0x73 or (beat.mnemonic, snow.mnemonic) != ("lea", "lea") \
+                or not beat.op_str.startswith("rax, ") or not snow.op_str.startswith("rbx, ") \
+                or (pick.mnemonic, pick.op_str) != ("cmove", "rbx, rax") or (end.mnemonic, end.op_str) != ("jmp", hex(plain)):
+            raise PatchError(f"ringtone_secret_roll: {x.address:#x} does not pick between two names")
+        for lea, name in ((beat, b"call_ringing_beat"), (snow, b"call_ringing_snow_halation")):
+            at = img.rva_to_off(rip_target(lea))
+            if bytes(img.data[at:at + len(name)]) != name:
+                raise PatchError(f"ringtone_secret_roll: {lea.address:#x} is not {name.decode()}")
+        targets = {i.op_str for i in ins if i.mnemonic.startswith("j")}
+        if any(hex(i.address) in targets for i in ins[k - 6:k + 11]):
+            raise PatchError("ringtone_secret_roll: something jumps into the roll")
+        hits.append(x.address)
+    return _one(hits, "ringtone_secret_roll: the roll for a secret ringtone")
+
+
 def _stack_arg_slots(ins):
     """The stack argument slots (5 = the first after rcx, rdx, r8, r9) a function reads through
     rbp, from its prologue: pushes, `sub rsp, N`, `lea rbp, [rsp + K]`; then `[rbp + X]` is
@@ -5745,6 +5790,62 @@ def _spoiler_is_open(img):
         raise PatchError(f"{what}: {ask:#x} does not ask {fn:#x}")
     if not any("discord-desktop-chat-timeline-view/src\\text.rs" in r for f in _callers(img, ask) for r in func_refs(img, f)):
         raise PatchError(f"{what}: the message text does not ask {ask:#x}")
+    return fn
+
+
+# The rule for a picked sticker, rule(u8 source, text, len, bool has_uploads, bool has_stickers): the
+# whole function, its three call targets left out.
+_STICKER_RULE = (rb"\x56\x57\x48\x83\xec\x38\x44\x0a\x4c\x24\x70\x40\xb6\x01\x75\x42\x84\xc9\x74\x28\x0f\xb6\xc1"
+                 rb"\x83\xf8\x01\x75\x34\x48\x8d\x7c\x24\x20\x48\x89\xf9\xe8....\x48\x83\x7f\x10\x02\x40\x0f\x93\xc6"
+                 rb"\x48\x89\xf9\xe8....\xeb\x16\x48\x89\xd1\x4c\x89\xc2\xe8....\x48\x85\xd2\x40\x0f\x95\xc6\xeb\x02"
+                 rb"\x31\xf6\x89\xf0\x48\x83\xc4\x38\x5f\x5e\xc3")
+
+
+def _composer_sticker_draft(img):
+    """StickerPaste (ui/composer_sticker.cpp): Phoenix's check whether a picked sticker goes in the
+    message box or is sent at once (web's "STICKER_PICKER: ..." helper Vencord patches),
+        bool check(core, u64 channel, u8 source, const char* text, size_t len)
+    0x79b2ccc on 2.0.101989. It looks up the channel's uploads and stickers and asks the rule
+    (_STICKER_RULE, 0xe87ed96): the box when there are any; else for source 0 when there is text,
+    for 1 when there are two words, for others never. The rule has a second caller with its
+    arguments in other places (forum posts), so the check is the one taking source in r8.
+    Its only caller (0x6074e6f) takes source in edx. The runtime changes source 0 only, so the
+    picker has to pass 0 (checked at one of its two sites, the function naming
+    expression_picker_refresh/search.rs) and the
+    message box's autocomplete 1 on this build too."""
+    import re
+    what = "composer_sticker_draft"
+    rule = _one([img.text_rva + m.start() for m in re.finditer(_STICKER_RULE, _text_bytes(img), re.S)], f"{what}: the rule")
+    if img.func_of(rule) != (rule, rule + 0x5b):
+        raise PatchError(f"{what}: {rule:#x} is not a function of its own")
+
+    def takes(site, src, dst):
+        """The function around the call at site keeps src in ebx and gives it to the call as dst."""
+        ins = list(img.disasm(*img.func_of(site)))
+        writes = [x for x in ins if x.address < site and re.match(r"(rbx|ebx|bx|bl|bh),", x.op_str + ",")
+                  and x.mnemonic not in ("push", "cmp", "test")]
+        return [(x.mnemonic, x.op_str) for x in writes] == [("mov", f"ebx, {src}")] \
+            and ("mov", f"{dst}, ebx") in [(x.mnemonic, x.op_str) for x in _last_run(img, site)]
+
+    site = _one([s for s in _call_sites(img, rule) if takes(s, "r8d", "ecx")], f"{what}: the check taking source in r8")
+    fn = img.func_of(site)[0]
+    ask = _one(_call_sites(img, fn), f"{what}: the check's caller")
+    if not takes(ask, "edx", "r8d"):
+        raise PatchError(f"{what}: the caller at {ask:#x} does not pass its own source on")
+
+    def passed(ref):
+        got = []
+        for s in _call_sites(img, img.func_of(ask)[0]):
+            if not any(ref in r for r in func_refs(img, img.func_of(s)[0])):
+                continue
+            edx = [(x.mnemonic, x.op_str) for x in _last_run(img, s) if re.match(r"(rdx|edx|dx|dl),", x.op_str)]
+            got.append(edx[-1] if edx else None)
+        return got
+
+    if passed("expression_picker_refresh\\search.rs") != [("xor", "edx, edx")]:
+        raise PatchError(f"{what}: the sticker picker does not pass 0")
+    if passed("S:autocomplete") != [("mov", "dl, 1")]:
+        raise PatchError(f"{what}: the autocomplete does not pass 1")
     return fn
 
 
@@ -5943,6 +6044,64 @@ def _download_call_ret(img, fn, dl):
         elif m == "mov" and ", qword ptr [" in o and o.split(", qword ptr ", 1)[1] in mems:
             loaded.add(o.split(",")[0])
     return None
+
+
+def _jump_rejection_shape(img, fn):
+    """Whether fn is the jump rejection check, for_message(out, store, message) -> out: it keeps rcx in
+    a register R early (`mov R, rcx`), writes each of Blocked, Ignored and the allowed answer to its
+    first qword as `movabs X, <tag>; mov qword ptr [R], X` (0x8000000000000001, ..02 and
+    0x8000000000000000: the reason enum's niche tags; the likely-spammer reason is the dataful
+    variant), tests the author's spammer flag (`and`/`test` with 0x100000, Discord's SPAMMER user
+    flag), and returns `mov rax, R`. No other such tag may be written to [R]: a reason added would
+    move the tags, and the hook writes 0x8000000000000000 as allowed. True of 2.0.101989's (0xcd73120)."""
+    import re
+    try:
+        b, e = img.func_of(fn)
+    except PatchError:
+        return False
+    if e - b > 0x2000:
+        return False
+    ins = list(img.disasm(b, e))
+    keep = [i.op_str.split(",")[0] for i in ins[:24] if i.mnemonic == "mov" and re.fullmatch(r"r\w+, rcx", i.op_str)]
+    if len(keep) != 1:
+        return False
+    r = keep[0]
+    stored = set()
+    for k, i in enumerate(ins):
+        if i.mnemonic == "movabs" and re.fullmatch(r"\w+, 0x80000000000000[0-9a-f]{2}", i.op_str):
+            x, tag = i.op_str.split(", ")
+            if any(j.mnemonic == "mov" and j.op_str == f"qword ptr [{r}], {x}" for j in ins[k + 1:k + 3]):
+                stored.add(int(tag, 16))
+    spam = any(i.mnemonic in ("and", "test") and i.op_str.endswith(", 0x100000") for i in ins)
+    ret = ("mov", f"rax, {r}") in [(i.mnemonic, i.op_str) for i in ins]
+    return stored == {0x8000000000000000, 0x8000000000000001, 0x8000000000000002} and spam and ret
+
+
+def sym_jump_rejection_for_message(img):
+    """NoUnblockToJump: the jump rejection check, for_message(out, store, message) -> out, the one
+    Vencord's NoUnblockToJump skips (the `isBlockedForMessage` test before Discord's "unblock to
+    jump" modal). It answers Blocked (variant 1, with the author's name: "You'll need to unblock
+    {name} before you can jump to their message"), Ignored (2, "unignore"), likely spammer (the
+    dataful variant: the name and whether you moderate there, which turns "You cannot jump" into
+    "Are you sure?"), or allowed (0x8000000000000000 in the first qword). Every caller is a jump:
+    pins' Jump, search results (both), the inbox, the official messages page and the chat history
+    pane (a reply or message link); on a rejection they open the dialog (0xa109e06, whose builder
+    references UNBLOCK_TO_JUMP_TITLE) instead of navigating. 0xcd73120 on 2.0.101989. Found as the
+    one function with that shape (_jump_rejection_shape) called by a function with a panic Location
+    in discord-desktop-chat's nav/pins.rs."""
+    path = _DESKTOP + "discord-desktop-chat/src\\nav\\pins.rs"
+    hits, seen = set(), {}
+    for f in _location_funcs_any(img, path):
+        b, e = img.func_of(f)
+        for i in img.disasm(b, e):
+            if i.mnemonic != "call" or not i.op_str.startswith("0x"):
+                continue
+            t = int(i.op_str, 16)
+            if t not in seen:
+                seen[t] = _jump_rejection_shape(img, t)
+            if seen[t]:
+                hits.add(t)
+    return _one(hits, "the jump rejection check")
 
 
 def _masked_link_download_ret(img):
@@ -7004,6 +7163,7 @@ SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "disc
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # NotificationVolume: the play of a bundled in-app sound on the audio thread (its volume is scaled)
 SYMBOLS.append(("spoiler_is_open", _spoiler_is_open, "discord.exe"))
+SYMBOLS.append(("composer_sticker_draft", _composer_sticker_draft, "discord.exe"))
 
 SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
 SYMBOLS.append(("sound_send", _sound_send, "discord.exe"))
@@ -7020,6 +7180,7 @@ SYMBOLS.append(("masked_link_domain_trusted", lambda img: _masked_link_domain(im
 SYMBOLS.append(("masked_link_domain_trusted_ret", lambda img: _masked_link_domain(img)["rets"][0], "discord.exe"))
 SYMBOLS.append(("masked_link_domain_trusted_ret2", _masked_link_domain_ret2, "discord.exe"))
 SYMBOLS.append(("masked_link_download_warning", sym_masked_link_download_warning, "discord.exe"))
+SYMBOLS.append(("jump_rejection_for_message", sym_jump_rejection_for_message, "discord.exe"))
 SYMBOLS.append(("masked_link_download_ret", _masked_link_download_ret, "discord.exe"))
 SYMBOLS.append(("masked_link_download_attachment_ret", _masked_link_download_attachment_ret, "discord.exe"))
 # NoSystemBadge: the tray icon loader (its state 1 is the unread icon)

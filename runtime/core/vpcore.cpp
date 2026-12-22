@@ -558,6 +558,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
     // channel, text, len) and its send-path caller handles the outcome the same way.
     { extern bool composer_install(); composer_install(); }
+    // A picked sticker, sent or put in the message box: only on the builds it lists itself.
+    { extern bool composer_sticker_install(); composer_sticker_install(); }
     // Notices: shown_notice get/set/clear and String::clone are unchanged on 2.0.101652, and
     // MessageNotice keeps its layout (second button +0x58, handler +0x70/+0x78, colour +0x90).
     // The renderer's get return address is a per-build symbol.
