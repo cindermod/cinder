@@ -44,7 +44,7 @@ import { ConfirmModal } from "@components/ConfirmModal";
 import { hasModalOpen, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal, openModalLazy } from "@utils/modal";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { EmojiStore, GuildStore, Menu, Modal, PermissionsBits, PermissionStore, RestAPI, SelectedGuildStore, showToast, TextInput, Toasts, UserStore, useState } from "@webpack/common";
+import { EmojiStore, GuildStore, Menu, Modal, PermissionsBits, PermissionStore, RestAPI, SelectedGuildStore, showToast, TextInput, Toasts, UserStore, useRef, useState } from "@webpack/common";
 
 const logger = new Logger("ExpressionManager");
 
@@ -142,13 +142,19 @@ let asked: { id: string; } | null = null;
 
 function askDelete(kind: Kind, expression, guild) {
     const key = `vc-em-delete-${expression.id}`;
+    let answered = false;   // the first click counts: the next can come before the window is drawn again
     openModal(props => (
         <ConfirmModal
             {...props}
             title={`Delete ${expression.name}`}
             subtitle={`Are you sure you want to delete this ${kind.toLowerCase()} from ${guild.name}?`}
             confirmText="Delete"
-            onConfirm={() => deleteExpression(kind, expression, guild)}
+            onCancel={() => { answered = true; }}
+            onConfirm={() => {
+                if (answered) return;
+                answered = true;
+                return deleteExpression(kind, expression, guild);
+            }}
         />
     ), { modalKey: key });
     if (hasModalOpen(key)) {
@@ -194,6 +200,7 @@ function EditModal({ kind, expression, guild, ...modalProps }: any) {
     const before = Object.fromEntries(fields.map(f => [f.key, String(expression[f.key] ?? "")]));
     const [values, setValues] = useState<Record<string, string>>(before);
     const [saving, setSaving] = useState(false);
+    const busy = useRef(false);   // from the first click on, `saving` only from the next drawing
     const [error, setError] = useState<string | undefined>();
 
     // Only what you changed is checked and sent: a field left alone keeps its spaces, and an old
@@ -202,9 +209,10 @@ function EditModal({ kind, expression, guild, ...modalProps }: any) {
     const wrong = changed.map(f => f.check(values[f.key].trim())).find(r => r !== true);
 
     async function save() {
-        if (saving || wrong) return;
+        if (busy.current || wrong) return;
         if (!changed.length) return modalProps.onClose();
         if (!mayWrite(kind, expression, guild)) return setError(`Nothing was saved: you can't edit this ${kind.toLowerCase()} now`);
+        busy.current = true;
         setSaving(true);
         setError(undefined);
         try {
@@ -214,6 +222,7 @@ function EditModal({ kind, expression, guild, ...modalProps }: any) {
         } catch (e: any) {
             logger.error(`Failed to edit ${kind}`, e?.status ?? "", e?.body?.code ?? "");
             setError(e?.body?.message ?? "Something went wrong.");
+            busy.current = false;
             setSaving(false);
         }
     }
@@ -227,7 +236,7 @@ function EditModal({ kind, expression, guild, ...modalProps }: any) {
             subtitle={guild.name}
             notice={message ? { message, type: "critical" } : undefined}
             actions={[
-                { text: "Cancel", variant: "secondary", onClick: modalProps.onClose },
+                { text: "Cancel", variant: "secondary", onClick: () => { if (!busy.current) { busy.current = true; modalProps.onClose(); } }, disabled: saving },
                 { text: "Save", variant: "primary", onClick: save, disabled: saving || !!wrong }
             ]}
         >
@@ -380,6 +389,7 @@ const validateName = (v: string) => (v.length >= 2 && v.length <= 30) || "Name m
 // servers are drawn again after each clone (the slot counts come from the stores).
 function CloneModal({ sticker }: { sticker: any; }) {
     const [isCloning, setIsCloning] = useState(false);
+    const cloning = useRef(false);
     const [name, setName] = useState(sticker.name);
     const [error, setError] = useState<string | undefined>();
     const guilds = getGuildCandidates();
@@ -404,9 +414,10 @@ function CloneModal({ sticker }: { sticker: any; }) {
                         key={g.id}
                         style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: 6, borderRadius: 8, ...(isCloning ? { opacity: 0.5 } : {}) }}
                         onClick={() => {
-                            if (isCloning) return;
+                            if (cloning.current) return;
+                            cloning.current = true;
                             setIsCloning(true);
-                            doClone(g.id, sticker).finally(() => setIsCloning(false));
+                            doClone(g.id, sticker).finally(() => { cloning.current = false; setIsCloning(false); });
                         }}
                     >
                         {g.icon
