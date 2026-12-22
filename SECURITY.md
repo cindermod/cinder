@@ -130,8 +130,9 @@ If anything below is not true, that is a vulnerability: please report it.
   `%5c`.
 - **Downloads** use SHA-256 sums from the release manifest. Builds with an empty release key
   warn and accept unsigned manifests. These builds still depend on the distribution server.
-  Once a key is pinned, OpenSSH verifies remote manifests before parsing. A missing or invalid
-  signature or an unavailable verifier stops the update. Explicit local test folders are exempt.
+  Once a key is pinned, remote manifests are verified before parsing, by the launcher itself and by
+  OpenSSH in the installer scripts. A missing or invalid signature or an unavailable verifier stops the
+  update. Explicit local test folders are exempt.
   Start from a trusted copy of the installer. A valid signature alone does not establish freshness.
 - **Updates ask first.** In notify mode, even a signed release needs the user's approval through
   Update now on the Updater page, the launcher's window while Cinder is

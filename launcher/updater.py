@@ -26,8 +26,7 @@ for the exact version and build shown. Start with a trusted installer or launche
 The applier holds update.lock while it swaps app\\ and patches; update.json "applying" records
 what it was doing, so a round after a crash can finish the rollback (finish_interrupted).
 """
-import subprocess
-import contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+import base64, contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 SCHEMA = 1
 DEFAULT_BASE = "https://cinder.inimi.dev/dl"   # the installers' default (install.ps1 $CinderDefaultBase)
@@ -296,25 +295,54 @@ def files_base(final_manifest_url):
 RELEASE_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
 
 
-def verify_manifest(data, signature):
-    """Authenticate the exact bytes before JSON decoding, with no network-provided trust roots."""
+def _ssh_strings(blob, count):
+    """count length-prefixed fields, and nothing after them."""
+    out = []
+    for _ in range(count):
+        n = int.from_bytes(blob[:4], "big")
+        if len(blob) < 4 + n:
+            raise ValueError("cut short")
+        out.append(blob[4:4 + n])
+        blob = blob[4 + n:]
+    if blob:
+        raise ValueError("something after the end")
+    return out
+
+
+def _ssh_string(data):
+    return len(data).to_bytes(4, "big") + data
+
+
+def verify_manifest(data, signature, namespace=b"cinder-release-json"):
+    """Raises ValueError unless signature is `ssh-keygen -Y sign`'s, made with RELEASE_KEY over exactly
+    these bytes. Checked here and not by ssh-keygen, which a machine may not have: without it nobody
+    there could update. The format is OpenSSH's PROTOCOL.sshsig."""
     if not RELEASE_KEY:
         raise ValueError("no release signing key pinned in this build")
-    verifier = (os.path.join(os.environ["SystemRoot"], "System32", "OpenSSH", "ssh-keygen.exe")
-                if os.name == "nt" else "/usr/bin/ssh-keygen")
-    with tempfile.TemporaryDirectory() as work:
-        allowed = os.path.join(work, "allowed")
-        sig = os.path.join(work, "manifest.sig")
-        with open(allowed, "w", encoding="ascii") as f:
-            f.write("cinder " + RELEASE_KEY + "\n")
-        with open(sig, "wb") as f:
-            f.write(signature)
-        try:
-            subprocess.run([verifier, "-Y", "verify", "-I", "cinder", "-f", allowed,
-                            "-n", "cinder-release-json", "-s", sig], input=data, timeout=15,
-                           capture_output=True, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except (OSError, subprocess.SubprocessError) as e:
-            raise ValueError("release signature verification failed (requires OpenSSH ssh-keygen -Y)") from e
+    import ed25519   # patcher/, in Cinder.exe already for the patch maps
+    try:
+        lines = signature.decode("ascii").strip().splitlines()
+        if lines[0] != "-----BEGIN SSH SIGNATURE-----" or lines[-1] != "-----END SSH SIGNATURE-----":
+            raise ValueError("not an SSH signature")
+        blob = base64.b64decode("".join(lines[1:-1]), validate=True)
+        if blob[:10] != b"SSHSIG\0\0\0\1":
+            raise ValueError("not a version 1 SSH signature")
+        key, space, reserved, hashed, sig = _ssh_strings(blob[10:], 5)
+        # The signature names its own key, purpose and hash: none of them is taken on trust.
+        if key != base64.b64decode(RELEASE_KEY.split()[1], validate=True):
+            raise ValueError("made with another key")
+        if space != namespace or hashed not in (b"sha512", b"sha256"):
+            raise ValueError("made for something else")
+        kind, public = _ssh_strings(key, 2)
+        sig_kind, raw = _ssh_strings(sig, 2)
+        if kind != b"ssh-ed25519" or sig_kind != kind:
+            raise ValueError("not an Ed25519 signature")
+        signed = b"SSHSIG" + b"".join(map(_ssh_string, (
+            space, reserved, hashed, hashlib.new(hashed.decode(), data).digest())))
+        if not ed25519.verify(public, signed, raw):
+            raise ValueError("not made for this manifest")
+    except (ValueError, IndexError) as e:
+        raise ValueError(f"release signature verification failed: {e}") from e
 
 
 def read_manifest(base, opener=open_url):

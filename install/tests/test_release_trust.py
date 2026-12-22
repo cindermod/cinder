@@ -1,4 +1,5 @@
 """End-to-end signature checks with a made-up key. No network or personal keys."""
+import base64
 import io
 from pathlib import Path
 import shutil
@@ -7,7 +8,7 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "install"), str(ROOT / "launcher")]
+sys.path[:0] = [str(ROOT / "install"), str(ROOT / "launcher"), str(ROOT / "patcher")]
 import sign_release
 import updater
 
@@ -94,13 +95,36 @@ def test_signature_failure_precedes_json_decoding(signed):
             io.BytesIO((signed / url.split("/")[-1]).read_bytes()), url))
 
 
-def test_no_verifier_on_the_machine_is_a_refusal(signed, monkeypatch):
-    def gone(*args, **kwargs):
-        raise FileNotFoundError("ssh-keygen")
-    monkeypatch.setattr(updater.subprocess, "run", gone)
-    with pytest.raises(ValueError, match="requires OpenSSH"):
-        updater.read_manifest("https://example.test", lambda url: (
-            io.BytesIO((signed / url.split("/")[-1]).read_bytes()), url))
+def test_the_launcher_starts_no_other_program(signed, monkeypatch):
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("started a program"))
+    data = (signed / "manifest.json").read_bytes()
+    updater.verify_manifest(data, (signed / "manifest.json.sig").read_bytes())
+
+
+def armor(blob):
+    return b"-----BEGIN SSH SIGNATURE-----\n" + base64.encodebytes(blob) + b"-----END SSH SIGNATURE-----\n"
+
+
+def test_damaged_signatures_are_refused(signed):
+    data, good = (signed / "manifest.json").read_bytes(), (signed / "manifest.json.sig").read_bytes()
+    blob = base64.b64decode(b"".join(good.split(b"\n")[1:-2]))
+    updater.verify_manifest(data, armor(blob))
+    for i in range(len(blob)):
+        with pytest.raises(ValueError, match="signature"):
+            updater.verify_manifest(data, armor(blob[:i] + bytes([blob[i] ^ 1]) + blob[i + 1:]))
+    for bad in (b"", b"\n", b"\xff", good[:40], armor(b""), armor(blob[:-1]), armor(blob + b"x"), blob):
+        with pytest.raises(ValueError, match="signature"):
+            updater.verify_manifest(data, bad)
+
+
+def test_another_key_is_refused(signed, tmp_path):
+    other = tmp_path / "other"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(other)], check=True)
+    data = (signed / "manifest.json").read_bytes()
+    sig = subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(other), "-n", "cinder-release-json"],
+                         input=data, capture_output=True, check=True).stdout
+    with pytest.raises(ValueError, match="another key"):
+        updater.verify_manifest(data, sig)
 
 
 def test_only_the_verified_offer_can_be_approved(signed):

@@ -110,9 +110,10 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
-4. Builds with a pinned release key authenticate remote manifests before parsing. The launcher and PowerShell check
-   the signature on manifest.json. The shell installer checks manifest.txt. Both require
-   OpenSSH with ssh-keygen -Y support. Existing unsigned stages must be downloaded again.
+4. Builds with a pinned release key authenticate remote manifests before parsing. The launcher and
+   `install.ps1` check the signature of `manifest.json`, `install.sh` that of `manifest.txt`. The
+   launcher does it itself; the two scripts need OpenSSH's `ssh-keygen` with `-Y` on the machine and
+   stop without it. Existing unsigned stages must be downloaded again.
 5. A download never reads more than the manifest's size for the file.
 
 ## States
