@@ -39,7 +39,7 @@ export default cinder => {
         cinder.replace(exports, "getBuiltInCommands", function (types, all, onlyText) {
             const theirs = original.apply(this, arguments);
             if (!all || onlyText || !Array.isArray(theirs) || !Array.isArray(types) || !types.includes(CHAT)) return theirs;
-            if (!refreshing) { refreshing = true; cinder.post("refresh"); setTimeout(() => { refreshing = false; }, 1000); }
+            if (!refreshing) { refreshing = true; load(); setTimeout(() => { refreshing = false; }, 1000); }
             return items.length ? theirs.concat(items) : theirs;
         });
         return true;
@@ -55,8 +55,11 @@ export default cinder => {
         say("That command didn't run. Your text is still there.");
         return true;
     });
-    // Discord loads its list with the first "/", and shows what is there at that moment.
-    Promise.resolve().then(() => cinder.post("refresh"));
+    // Discord loads its list with the first "/" and shows what is there at that moment, but the part that sends
+    // comes only with the first message. Before that this isn't ready and gets nothing by itself, so it asks.
+    function load() { cinder.ask(5000, "now").then(lists => { if (Array.isArray(lists)) set(...lists); }); }
+    function set(commands, all) { names = all; items = commands.map(item); }
+    Promise.resolve().then(load);
     return {
         late: true,   // with the first chat that opens
         module(exports, { path }) {
@@ -65,7 +68,7 @@ export default cinder => {
             if (sending && listed) cinder.ready();
         },
         on: {
-            list(commands, all) { names = all; items = commands.map(item); },
+            list: set,
         },
     };
 };

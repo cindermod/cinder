@@ -11,6 +11,20 @@ import { note, offer } from "./lib/note.js";
 const SEND = "POST /channels/:id/messages";
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
 
+// Discord converts pictures and videos while it uploads them, which can be after this, and then names the file
+// anew by what it was called on the device. What a plugin named it stays; only the ending follows.
+function rename(file, name) {
+    const dot = name.lastIndexOf("."), base = dot > 0 ? name.slice(0, dot) : name, device = file.filename;
+    let now = name;
+    Object.defineProperty(file, "filename", {
+        configurable: true, enumerable: true, get: () => now,
+        set(next) {
+            const ending = typeof next === "string" && next !== device && /\.[A-Za-z0-9]{1,8}$/.exec(next);
+            if (ending) now = base + ending[0];
+        },
+    });
+}
+
 export default cinder => {
     // The first message to someone is sent twice by Discord: it makes the channel, then calls
     // sendMessage again with the same message. Each message object goes through the plugins once.
@@ -90,7 +104,7 @@ export default cinder => {
             const files = filesOf(options), names = Array.isArray(after.attachments) ? after.attachments : [];
             files.forEach((f, i) => {
                 const name = names[i] && names[i].filename;
-                if (typeof name === "string" && name && name !== f.filename) f.filename = name;
+                if (typeof name === "string" && name && name !== f.filename) rename(f, name);
             });
             if (namesOnly) { handled.add(message); return go(message, options); }
             const changed = Object.assign({}, message, { content: before.bare ? message.content : after.content, tts: !!after.tts });

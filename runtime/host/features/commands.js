@@ -6,7 +6,7 @@
 //                    names: every command a typed "/name" can be, also those that aren't in the list.
 // From the client: run(name, args, channelId) -> true: it runs   chosen from the list; args: [{ name, value }]
 //                  typed(text, channelId) -> true: it runs       typed by hand; false: it is no command after all
-//                  refresh()                                     the user looks at the list, or the client starts
+//                  now() -> the same two lists                   for a client that isn't ready yet, or whose user looks at them
 // The client must never send a command as a message. When it can't run one, the text stays in the box.
 const SUB = new Set([1, 2]), STRING = 3, FILE = 11;
 
@@ -48,7 +48,7 @@ export default host => {
         from: {
             run: (name, args, channelId) => run(`/${name} ${typed(name, args)}`.trim(), channelId),
             typed: (text, channelId) => run(text, channelId),
-            refresh: update,
+            now: () => [list(), names()],
         },
         connected() { globalThis.__cinder?.pluginHooks.add(hook); update(); },
         disconnected() { sent = undefined; },
