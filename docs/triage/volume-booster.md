@@ -55,11 +55,11 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
 - A proto that does not parse strictly (varints over 64 bits, field numbers out of range, wrong
   wire types on the fields read, a volume that isn't finite) is left as it is (one warning). The
   plugin is off by default.
-- Logged: what was capped and kept, entries Phoenix itself sent at 200, what was put back.
+- Logged: what was capped and kept, how many entries Phoenix itself sent at 200, what was put back. Never whose volume.
 
 This covers the case where the 200 comes from the synced settings. A live check (docs/live-checks.md)
 tells whether that was all: if the boosted volume is sent as 200 already ("sent at 200% as Phoenix
-had them" for that user), or comes back put back and still shows 200 after a restart, Phoenix
+had them"), or comes back put back and still shows 200 after a restart, Phoenix
 clamps it itself, and the native steps below are next.
 
 ## What a live run should log to decide
