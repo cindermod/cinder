@@ -35,7 +35,7 @@ const C = bootCinder({
         queueMicrotask(() => globalThis.__cinderFetchDone(id, "200", "", "HTTP/1.1 200\r\ncontent-type: image/png", new Uint8Array([1, 2, 3]).buffer));
         return true;
     },
-}, { allowErrors: /Failed to clone wavy to guild full 400|Failed to (edit|delete) (Emoji|Sticker) 403/ });   // the API errors the test answers with
+}, { allowErrors: /Failed to clone a sticker Error, status 400, code 30039|Failed to edit Emoji Error, status 403, code 50013/ });   // the API errors the test answers with
 const [{ getGuildCandidates, getGuildMaxStickerSlots }, { renderAll }] = await bundle(["plugins/expressionManager/index.tsx", "cinder/ui"]);
 C.sync();
 

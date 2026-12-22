@@ -26,7 +26,8 @@ const settings = definePluginSettings({
     },
     contextMenu: {
         type: OptionType.BOOLEAN,
-        description: "Add option to toggle the functionality in the chat input context menu (not available on Phoenix: its message box has no context menu Cinder can extend)",
+        description: "Add option to toggle the functionality in the chat input context menu",
+        unavailable: "Not on Cinder: Discord's message box has no menu that plugins can add to.",
         default: true
     },
     isEnabled: {
@@ -90,6 +91,7 @@ export default definePlugin({
     authors: [Devs.Ven, Devs.Rini, Devs.ImBanana],
     description: "Hide that you are typing",
     tags: ["Chat", "Privacy"],
+    protects: "that you are typing",   // runs first; blocked if it fails (js/cinder.js blocked)
     settings,
 
     commands: [{

@@ -29,7 +29,7 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
 
 ## Done (2026-12-20): Vencord's sync rule
 
-`plugins/volumeBooster/index.ts` and `sync.ts` (agreed with Inimi's AI, hub 795):
+`plugins/volumeBooster/index.ts` and `sync.ts` (agreed, hub 795):
 - Outgoing `PATCH /users/@me/settings-proto/1`: each `audio_context_settings` volume over 200 is
   written as 200, in place (the same 4 bytes; every other byte of the proto is kept). The real
   value is kept in the DataStore (`VolumeBooster_syncedVolumes`, per account id) with the
@@ -55,11 +55,11 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
 - A proto that does not parse strictly (varints over 64 bits, field numbers out of range, wrong
   wire types on the fields read, a volume that isn't finite) is left as it is (one warning). The
   plugin is off by default.
-- Logged: what was capped and kept, entries Phoenix itself sent at 200, what was put back.
+- Logged: what was capped and kept, how many entries Phoenix itself sent at 200, what was put back. Never whose volume.
 
 This covers the case where the 200 comes from the synced settings. A live check (docs/live-checks.md)
 tells whether that was all: if the boosted volume is sent as 200 already ("sent at 200% as Phoenix
-had them" for that user), or comes back put back and still shows 200 after a restart, Phoenix
+had them"), or comes back put back and still shows 200 after a restart, Phoenix
 clamps it itself, and the native steps below are next.
 
 ## What a live run should log to decide
