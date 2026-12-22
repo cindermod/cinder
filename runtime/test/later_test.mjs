@@ -76,7 +76,7 @@ check("answered in the order they were sent, once each", answers.map(([n, a]) =>
 check("the queue is empty again: answered at once", said(C.http(SEND, "/channels/1/messages", 0, body("after"))), "after [fast]");
 
 // ---- too slow: Discord's original, and the late answer dropped -----------------------------------
-answers.length = 0; newGate();
+answers.length = 0; asked.length = 0; newGate();
 const p4 = JSON.parse(C.http(SEND, "/channels/1/messages", 0, body("slow too")));
 now += 4499; C.tick();
 check("not yet at 4.499 s", answers, []);
@@ -84,6 +84,7 @@ now += 1; C.tick();
 check("at 4.5 s: the original", answers, [[p4.pending, ""]]);
 open(); await settled();
 check("a late answer is dropped", answers.length, 1);
+check("... and once the host had its answer, no other listener started", asked, ["Slow"]);
 
 // ---- cancelled while it works ------------------------------------------------------------------
 answers.length = 0; asked.length = 0; newGate();
