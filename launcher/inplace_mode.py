@@ -6,8 +6,10 @@ never closes Discord. Its answers:
 
 - READY: patched with a signed map, with this Cinder's runtime.
 - NO_MAP: no signed map for this build (yet), so it is stock.
-- HELD: something (Discord's own repair, an antivirus) undid Cinder's patch REPAIR_LIMIT times for
-  this build. Cinder leaves it alone from then on.
+- HELD: something (Discord's own repair) undid Cinder's patch REPAIR_LIMIT times for this build, or
+  this PC doesn't want the patched Discord.exe at all: Windows refuses to start it (an antivirus,
+  Smart App Control), or it was taken away. Cinder leaves the build alone from then on ("Cinder
+  (try again)" starts over).
 - BUSY: Discord runs or a file is in use; nothing was changed.
 - BLOCKED: another program's file is under one of Cinder's names (Build.names).
 - BROKEN: a file is neither stock nor Cinder's, or can't be undone; fetch() can get it from Discord.
@@ -21,7 +23,7 @@ What is remembered per build (launcher-state.json "in_place"): "stamp", the size
 every file involved once all is patched, so an unchanged build isn't hashed at each start
 (Discord.exe is over 500 MB); "stock_stamp", the same once it was found to be stock; "patched", so a
 change by someone else is told from a run of ours that was cut short; "undone", how often that
-happened; "added", the sha256s of Cinder's own files there; "map", what refresh() needs to tell a
+happened; "refused", why this PC doesn't take the patched exe; "added", the sha256s of Cinder's own files there; "map", what refresh() needs to tell a
 newer signed map from the one in use. A copy of the unpatch record is kept in Cinder's own folder
 too (copies): it is the way back when the one beside Discord's files is lost, also offline.
 """
@@ -66,14 +68,26 @@ def _stamp(folder, names):
         return None
 
 
+def _is_x64(exe):
+    """Cinder's Windows maps are for x64 (Discord also makes an ARM64 build). True when it can't be
+    told: patch() compares every file with the map anyway."""
+    try:
+        with open(exe, "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return True
+    at = int.from_bytes(head[60:64], "little")
+    return head[:2] != b"MZ" or head[at:at + 4] != b"PE\0\0" or head[at + 4:at + 6] == b"\x64\x86"
+
+
 class Build:
     """One installed phoenix-<ver> folder. memo: what is remembered about it, changed here; save()
     writes it down (before and after the files change, so a cut run is known as ours)."""
 
-    def __init__(self, folder, channel, runtime, map_dirs, memo, save, copies=None, find_map=mapapply.find_map):
+    def __init__(self, folder, channel, runtime, map_dirs, memo, save, copies=None, can_start=None, find_map=mapapply.find_map):
         self.copy = copies and os.path.join(copies, f"{channel}-{os.path.basename(folder)}.json")
         self.folder, self.channel, self.runtime, self.map_dirs = folder, channel, runtime, map_dirs
-        self.memo, self.save, self.find_map = memo, save, find_map
+        self.memo, self.save, self.find_map, self.can_start = memo, save, find_map, can_start
         self.name = os.path.basename(folder)
         self.number = self.name.removeprefix("phoenix-")
         self.names = []                 # BLOCKED: the files in the way
@@ -100,7 +114,13 @@ class Build:
         return isinstance(was, dict) and bool(was) and was == _stamp(self.folder, was)
 
     def held(self):
-        return int(self.memo.get("undone") or 0) >= REPAIR_LIMIT
+        return bool(self.memo.get("refused")) or int(self.memo.get("undone") or 0) >= REPAIR_LIMIT
+
+    def refuse(self, why):
+        """This PC doesn't take the patched exe. Patching again would only break Discord again."""
+        log.warning("in place: %s is left alone from now on: %s", self.name, why)
+        self.memo["refused"] = why
+        self.save()
 
     def worked_on(self):
         """Cinder's own notes say that it worked on this build: what is remembered, the record, or the
@@ -189,10 +209,15 @@ class Build:
             self.memo["undone"] = int(self.memo.get("undone") or 0) + 1
             log.info("in place: %s was changed by something else (now: %s), %d of %d times",
                      self.name, state, self.memo["undone"], REPAIR_LIMIT)
+            if not os.path.lexists(os.path.join(self.folder, buildinfo.app_exe(self.folder))):
+                self.refuse("something on this PC, such as an antivirus, removed the changed Discord.exe")
             self._not_patched()
         if self.held():
             answer, why = self.make_stock()
-            return (HELD, "Discord's own files keep coming back") if answer == STOCK else (answer, why)
+            return (HELD, self.memo.get("refused") or "Discord's own files keep coming back") if answer == STOCK else (answer, why)
+        if not _is_x64(os.path.join(self.folder, buildinfo.app_exe(self.folder))):
+            answer, why = self.make_stock()
+            return (NO_MAP, "Cinder can't patch this kind of Discord (not x64) in place") if answer == STOCK else (answer, why)
         m, where = self.signed_map()
         if m is None:
             answer, why = self.make_stock()
@@ -213,6 +238,11 @@ class Build:
             return BLOCKED, str(e)
         except inplace.InPlaceError as e:
             return _answer(e), _why(e)
+        refused = self.can_start and self.can_start(os.path.join(self.folder, buildinfo.app_exe(self.folder)))
+        if refused:         # found out now, not when the user clicks Discord's own shortcut
+            self.refuse(refused)
+            answer, why = self.make_stock()
+            return (HELD, refused) if answer == STOCK else (answer, why)
         self._keep_copy()
         self.memo.update(patched=True, runtime=runtime_sha, stamp=self._patched_stamp(),
                          added={n: [hashlib.sha256(b).hexdigest()] for n, b in add.items()},

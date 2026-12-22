@@ -314,7 +314,8 @@ it cannot be undone. `--keep-phoenix` always keeps it.
 
 ## Discord's access gate
 
-Phoenix shows "No Access" to accounts Discord has not let in.
+Phoenix shows "No Access" to accounts Discord has not let in. If you need Cinder's access-gate patch, you
+can't use the in-place install (docs/in-place.md): Cinder then works with its own copy of Discord.
 
 - Windows: `patcher/phxpatch.py patch_app_access` patches the experiment evaluators. The scripts
   write `"app_access": true` to `launcher.json` when the gate choice is Open; the launcher then
@@ -363,8 +364,10 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
      Cinder; the launchers start stock Discord for the paused build. The next check after a release
      supports it clears the pause once the required Cinder release is installed.
   2. **Skip this Discord update for now**: a Phoenix the script installed stays where it is. For
-     Discord-managed installs on Windows `launcher.json` `"pin"` keeps the last built folder while
-     Discord keeps it; on Linux/macOS it is only remembered (`skipped`), see below.
+     Discord-managed installs on Windows `launcher.json` `"pin"` keeps Cinder's copy of the last built
+     build, also after Discord removed its own folder. It ends when a signed map for the newer build
+     exists, or after two weeks: then the question comes again. `Cinder.exe --discord-update now`
+     takes it back. On Linux/macOS it is only remembered (`skipped`), see below.
   3. **Update Discord and uninstall Cinder**.
 
 State: `install.conf` and `paused` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
@@ -636,11 +639,10 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    mac runtime).
 3. **Access gate on Windows 2.0.101652**: `patch_app_access` raises "read inline on this build; not
    ported". It needs a locator for the inlined evaluation in `patcher/phxpatch.py`.
-4. **Vetoing a Phoenix self-update** ("skip this update" for Discord-managed installs): Discord's
-   updater writes the new `phoenix-<ver>` folder and `install-state/phoenix.toml` (`next = ...`);
-   the launcher's `pin` only holds while the old folder exists. A real veto needs a hook in the
-   updater path (vpcore on Windows: the function that applies an update / writes `phoenix.toml`,
-   skipped while `launcher.json` has a `hold` build; the macOS equivalent in the mac runtime).
+4. **Holding back a Phoenix self-update** ("skip this update" for Discord-managed installs). On Windows
+   in place, the watcher holds the lock that Discord's updater itself uses (docs/in-place.md, "Discord's
+   updates"); how a real Discord takes that is still to be seen. With Cinder's copy, Discord updates its
+   own folder and Cinder goes on with its copy. macOS and Linux only remember the skip.
 5. **CinderInstaller.exe uninstall** (`installer/installer.cpp do_uninstall`) knows nothing about the
    script's takeover. The script points Apps & Features at `install.ps1 -Uninstall`, but running the
    GUI installer afterwards rewrites that entry; `do_uninstall` should run `install.ps1 -Uninstall`

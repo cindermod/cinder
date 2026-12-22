@@ -101,6 +101,8 @@ def write_json(path, obj):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(obj, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())       # else a power cut can leave zeros under the name
         for i in range(20):
             try:
                 os.replace(tmp, path)
@@ -440,6 +442,7 @@ def held_off(st, version, now):
     return until > now and (who is None or who == version)
 
 
+ABOUT_DISCORD = ("discord-now", "discord-skip", "discord-restart")     # requests for cinder.discord_request
 TAKING = ".taking"     # update-request.json.<time>.<id>.taking: a request a round has taken
 TAKING_STALE = 600    # seconds: one this old was left by a round that died while reading it
 
@@ -470,6 +473,9 @@ def take_request(paths, full=False, now=None):
             os.remove(mine)
     req = req if isinstance(req, dict) else {}
     a = req.get("action")
+    if a in ABOUT_DISCORD and not os.path.exists(paths.request):     # it came after this round had looked for one: the next round's
+        with contextlib.suppress(OSError):
+            write_json(paths.request, req)
     a = a if a in ("check", "install", "restart") else None
     return (a, req) if full else a
 
@@ -523,7 +529,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     except Exception as e:   # network, TLS, JSON: try again at the next interval
         # A release already downloaded stays ready to install.
         st.update(state="staged" if staged_latest(paths, st) else "failed",
-                  error=f"could not read the release manifest: {e}")
+                  error=f"Cinder could not check for updates.\n{e}")
         save_state(paths, st)
         return st, None, None
     latest = m["version"]
@@ -533,15 +539,15 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     last = st.get("last") or {}
     have = parse_version(cur)
     if have is None:
-        st.update(state="idle", error="the installed version is unknown (no app\\version.txt)")
+        st.update(state="idle", error="Cinder could not find its version number in app\\version.txt.")
     elif parse_version(latest) <= have:
         st["state"] = "idle"
     elif given_up(st, latest, discord_build):
-        st.update(state="idle", error=f"Cinder {latest} could not patch Discord {discord_build or ''} here and was rolled back; waiting for a newer release or Discord build")
+        st.update(state="idle", error=f"Cinder {latest} did not work with Discord {discord_build or ''}. Cinder rolled back to the previous version and will wait for an update to either app.")
     elif not supports(m, discord_build):
-        st.update(state="available", error=f"Cinder {latest} does not list Discord {discord_build} yet")
+        st.update(state="available", error=f"Cinder {latest} does not yet list Discord {discord_build} as supported.")
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
-        st.update(state="available", error=f"Cinder {latest} needs the installer: run install.ps1 -Update")
+        st.update(state="available", error=f"To update to Cinder {latest}, download the latest Cinder installer and select Repair / Update.")
     else:
         st["state"] = "staged" if staged_latest(paths, st) else "available"   # another build: staged again
     if st["state"] not in ("available", "staged"):
@@ -844,7 +850,7 @@ def handoff_rollback(paths, start, my_pid, wait=10, now=None):
                 save_state(paths, st)
                 _warn("%s", st["error"])
             return False
-        st.update(state="idle", error="an update was cut short; its files are gone")
+        st.update(state="idle", error="The update was interrupted. Cinder could not find the downloaded update files.")
         st.pop("applying", None)
         save_state(paths, st)
         return False
@@ -1044,7 +1050,7 @@ def _apply(paths, version, run, procs, discord_build, discord_dirs=()):
         return 1, False
     s = staged(paths, version)
     if not s:
-        st.update(state="failed", error=f"Cinder {version} is not staged completely")
+        st.update(state="failed", error=f"The update files for Cinder {version} are incomplete.")
         st.pop("restart", None)
         save_state(paths, st)
         return 1, False
@@ -1066,7 +1072,7 @@ def _apply(paths, version, run, procs, discord_build, discord_dirs=()):
         swap_in(paths, version)
     except OSError as e:
         st.pop("applying", None)
-        st.update(state="staged", error=f"could not swap the app folder ({e}); trying again later")
+        st.update(state="staged", error=f"Cinder could not replace the app folder. It will try again later.\n{e}")
         hold_off(st, version)
         st.pop("restart", None)
         save_state(paths, st)
@@ -1106,7 +1112,7 @@ def _apply(paths, version, run, procs, discord_build, discord_dirs=()):
             _warn("rollback failed: %s", e)
         if not back:
             # app\ still holds the new release: a later round finishes the rollback
-            st.update(state="rollback-pending", error=f"Cinder {version} could not patch Discord and the previous release could not be put back yet")
+            st.update(state="rollback-pending", error=f"Cinder {version} could not prepare Discord. Cinder has not yet restored the previous version.")
             st.pop("restart", None)
             save_state(paths, st)
             _warn("%s", st["error"])
@@ -1114,15 +1120,15 @@ def _apply(paths, version, run, procs, discord_build, discord_dirs=()):
         reported = rc == EXIT_REPORTED
         tries = attempts(st, version)
         if reported or tries >= APPLY_TRIES:
-            why = (f"Cinder {version} cannot patch Discord {discord_build or ''} (the patcher reported it); see launcher.log"
-                   if reported else f"Cinder {version} could not patch Discord after {tries} tries (exit {rc}); see launcher.log")
+            why = (f"Cinder {version} could not prepare Discord {discord_build or ''}. The previous version of Cinder is back. See launcher.log for details."
+                   if reported else f"Cinder {version} could not prepare Discord after {tries} tries. The previous version of Cinder is back. See launcher.log for details (exit {rc}).")
             last.update(result="rolled-back", why=why)
             st.update(state="idle", current=installed_build(paths), error=why, last=last)
             for k in ("attempts", "retry_after", "retry_for"):
                 st.pop(k, None)
         else:
             final = False
-            why = f"Cinder {version} could not patch Discord this time (exit {rc}); trying again later"
+            why = f"Cinder {version} could not prepare Discord this time (exit {rc}). Cinder will try again later."
             last.update(result="retry", why=why)
             st.update(state="staged", current=installed_build(paths), error=why, last=last)
             hold_off(st, version)
@@ -1167,7 +1173,7 @@ def _finish_rollback(paths, version):
 def rolled_back(paths, st, version, a):
     """Record a cut-short install as rolled back: tried again after RETRY_EVERY."""
     repause(paths, a.get("paused"))
-    why = f"installing Cinder {version} was cut short; the previous release is back"
+    why = f"The update to Cinder {version} was interrupted. The previous version is back."
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
               last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why})
     hold_off(st, version)

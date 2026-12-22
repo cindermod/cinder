@@ -11,8 +11,10 @@ import sys
 import tempfile
 
 REAL = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+# also when the variable points somewhere else already (somebody redirected it for the tests)
+ROOTS = {REAL, os.path.join(os.path.expanduser("~"), "AppData", "Local")}
 NAMES = ("cinder", "discord", "discordptb", "discordcanary", "discord-phoenixdata", "libdiscord")
-_GUARDED = tuple(os.path.normcase(os.path.abspath(os.path.join(REAL, n))) for n in NAMES)
+_GUARDED = tuple(os.path.normcase(os.path.abspath(os.path.join(r, n))) for r in ROOTS for n in NAMES)
 _EVENTS = {"open", "os.listdir", "os.scandir", "os.mkdir", "os.remove", "os.rename", "os.rmdir", "os.link", "os.symlink",
            "os.truncate", "os.utime", "os.chmod", "shutil.rmtree", "shutil.copyfile", "shutil.move", "sqlite3.connect"}
 
@@ -37,5 +39,5 @@ def _hook(event, args):
 
 HOME = tempfile.mkdtemp(prefix="cinder-tests-home-")
 os.environ["LOCALAPPDATA"] = HOME
-atexit.register(shutil.rmtree, HOME, ignore_errors=True)
+atexit.register(shutil.rmtree, HOME)       # the folder made in the line above, and an error is shown
 sys.addaudithook(_hook)
