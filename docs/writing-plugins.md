@@ -335,7 +335,8 @@ Imports use Vencord's paths. What exists:
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
 resolves to `{ ok, status, body, text }`, `body` parsed from JSON. A failed request (non-2xx or
 network) rejects; the status of a failed request is not available yet. `url` is relative to the
-API root (`/users/@me`); requests are only sent once Phoenix has made one of its own. A `body` that
+API root (`/users/@me`); requests are only sent once Phoenix has made one of its own. The routes that sign in
+(`/auth/...` and a few more) are refused, and `http*` handlers aren't asked about them. A `body` that
 is a `FormData` (or a `Blob`, sent as its `file` field) goes out as `multipart/form-data`, the way
 Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, filename }]` option,
 with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
