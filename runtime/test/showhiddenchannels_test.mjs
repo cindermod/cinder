@@ -27,7 +27,7 @@ const C = bootCinder({
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true, modalClose: key => { closed.push(key); return true; },
 });
-const [{ default: Plugin, settings, formatDuration, hidden }, { ChannelStore, FluxDispatcher }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
+const [{ default: Plugin, settings, formatDuration, hidden }, { ChannelStore, FluxDispatcher, VoiceStateStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
 C.sync();
 
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); C.tick?.(); };
@@ -424,4 +424,41 @@ check("off: no lock screen", modal(), undefined);
 check("off: sending is not refused", C.refuseSend("x", "200"), false);
 
 check("durations", [formatDuration(4320, "minutes"), formatDuration(90, "seconds"), formatDuration(3600, "seconds")], ["3 days", "1 minute, 30 seconds", "1 hour"]);
+// ---- a big server: 500 voice channels, 2,000 people in voice, 40 roles of yours. Discord waits for
+// these events, so your roles are added up once per server, and who is in voice is only looked at for the
+// filter that needs it, once.
+{
+    enabled = true;
+    C.syncOne("ShowHiddenChannels");
+    settings.store.channelFilter = 0;
+    await drain();
+    const big = "77", roles = Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, permissions: "0" }));
+    const list = Array.from({ length: 500 }, (_, i) => ({ id: `770${i}`, type: 2, name: `v${i}`, permission_overwrites: [{ ...hide, id: big }] }));
+    const server = { id: big, name: "big", owner_id: "9", roles: [{ id: big, permissions: VIEW }, ...roles], channels: list,
+        members: [{ user: { id: ME, username: "u" }, roles: roles.map(r => r.id) }],
+        voice_states: Array.from({ length: 2000 }, (_, i) => ({ user_id: `p${i}`, channel_id: `770${i % 250}`, session_id: "s" })) };
+    const RealBigInt = globalThis.BigInt, some = Array.prototype.some, states = VoiceStateStore.getVoiceStates;
+    let numbers = 0, people = 0, copies = 0;
+    globalThis.BigInt = Object.assign(v => { numbers++; return RealBigInt(v); }, { prototype: RealBigInt.prototype });
+    Array.prototype.some = function (fn, self) { return some.call(this, (v, i, a) => { if (v?.user_id || v?.channelId) people++; return fn.call(self, v, i, a); }); };
+    VoiceStateStore.getVoiceStates = g => { copies++; return states(g); };
+    const intercepted = (t, d) => { numbers = people = copies = 0; const r = C.intercept(t, JSON.stringify({ op: 0, t, d })); return r ? JSON.parse(r).d : d; };
+
+    let out = intercepted("GUILD_CREATE", server);
+    check("a big server: all its hidden channels are shown", out.channels.filter(mine).length, 500);
+    check(`${numbers} permission numbers read for 500 channels`, numbers <= 41 + 500 * 6, true);
+    C.flux("GUILD_CREATE", JSON.stringify({ op: 0, t: "GUILD_CREATE", d: server }));
+    out = intercepted("CHANNEL_UPDATE", { ...list[3], guild_id: big, name: "renamed" });
+    check("a changed channel is shown, without looking at who is in voice", [!!mine(out), copies, people], [true, 0, 0]);
+
+    settings.store.channelFilter = 2;   // voice channels with users
+    await drain();
+    out = intercepted("GUILD_CREATE", server);
+    check("voice channels with users: those", out.channels.filter(mine).length, 250);
+    check(`${people} of 2,000 people looked at once more`, people <= 2000, true);
+    out = intercepted("CHANNEL_UPDATE", { ...list[3], guild_id: big });
+    const empty = intercepted("CHANNEL_UPDATE", { ...list[499], guild_id: big });
+    check("a changed channel with users is shown, one without isn't", [!!mine(out), !!mine(empty)], [true, false]);
+    globalThis.BigInt = RealBigInt; Array.prototype.some = some; VoiceStateStore.getVoiceStates = states;
+}
 done();
