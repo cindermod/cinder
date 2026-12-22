@@ -729,18 +729,51 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
         for u in inner {
             if s.lx_ncallers(u) < 1000 { continue; }
             let head: Vec<Ins> = s.disasm(u, u + 0x40)?.into_iter().take(16).collect();
-            let lo = head.iter().any(|x| x.mnemonic == "mov" && x.op_str == "dword ptr [rsp], esi");
-            let hi = head.iter().any(|x| x.mnemonic == "mov" && rmatch(r"^dword ptr \[rsp \+ 4\], e[a-z]+$", &x.op_str).is_some());
-            if lo && hi && head.iter().any(|x| x.op_str == "ecx, edx") { notify.insert(u); }
+            if stores_id_pair(&head) { notify.insert(u); }
         }
     }
     o.sym("ui_app_notify", one(notify, "ui_app_notify")?);
     Ok(())
 }
 
+/// `_lx_stores_id_pair`: App::notify's head stores the entity id pair it gets in esi, edx to the
+/// stack: `mov dword ptr [rsp], esi; mov dword ptr [rsp + 4], r32`, r32 being edx or a copy of it
+/// (2.0.102033 copies it to ecx first; 2.0.102086 stores edx itself and copies it to ebp).
+fn stores_id_pair(head: &[Ins]) -> bool {
+    let movs = || head.iter().filter(|x| x.mnemonic == "mov");
+    let hi: BTreeSet<&str> = movs().filter_map(|x| x.op_str.strip_prefix("dword ptr [rsp + 4], "))
+        .filter(|r| r.len() > 1 && r.starts_with('e') && r[1..].bytes().all(|c| c.is_ascii_lowercase())).collect();
+    let copied = |r: &str| r == "edx" || movs().any(|x| x.op_str.strip_suffix(", edx") == Some(r));
+    movs().any(|x| x.op_str == "dword ptr [rsp], esi") && !hi.is_empty()
+        && (hi.iter().any(|r| copied(r)) || head.iter().any(|x| x.op_str == "ecx, edx"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first 16 instructions of `hex`.
+    fn head(hex: &str) -> Vec<Ins> {
+        use capstone::prelude::*;
+        let code: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let cs = Capstone::new().x86().mode(arch::x86::ArchMode::Mode64).build().unwrap();
+        let insns = cs.disasm_all(&code, 0x1000).unwrap();
+        insns.iter().take(16)
+            .map(|x| Ins { address: x.address(), size: x.len() as u8, mnemonic: x.mnemonic().unwrap().into(), op_str: x.op_str().unwrap().into() }).collect()
+    }
+
+    /// The heads patcher/tests/test_canary_drift.py checks the Python with.
+    #[test]
+    fn app_notify_stores_its_id_pair() {
+        // 2.0.102086: six pushes, sub rsp, 0xc8; mov ebp, edx; ..; mov [rsp], esi; mov [rsp + 4], edx
+        let yes = ["554157415641554154534881ecc800000089d54189f74989fd89342489542404",
+                   "89d1893424894c2404"];   // 2.0.102033: mov ecx, edx; mov [rsp], esi; mov [rsp + 4], ecx
+        for hex in yes { assert!(stores_id_pair(&head(hex)), "{hex}"); }
+        let no = ["5541565348837f4800757589d589f34989fe48c74748ffffffff",   // the ids kept in ebx, ebp
+                  "4156534883ec284c89cb4d89c14989c889d189f24889fe4c8d7424104c89",   // mov ecx, edx, no stores
+                  "893424895c2404"];   // the high half from a register that is not edx
+        for hex in no { assert!(!stores_id_pair(&head(hex)), "{hex}"); }
+    }
 
     #[test]
     fn max_unique_misses_on_a_tie() {
