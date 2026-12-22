@@ -111,6 +111,14 @@ nodes(tree()).filter(x => x.click)[0] && C.uiClick(nodes(tree()).filter(x => x.c
 click("Import these settings");
 check("Also switch off, once it is chosen", sets, [["Gamma", "enabled", "false"]]);
 
+sets.length = 0;
+const copies = backups.length;
+C.previewVencordImport(file({ Beta: { enabled: true } }), "page");
+stored.set("Beta.enabled", "true");
+click("Import these settings");
+check("settings changed while the page was open: nothing is imported unseen", [sets, backups.length - copies], [[], 0]);
+ok("... the page has the new list and says so", page().includes("have changed since") && page().includes("like that already"), page());
+
 C.previewVencordImport("not json", "page");
 ok("another file: says it isn't a backup", page().includes("not a Cinder or Vencord settings backup"), page());
 C.previewVencordImport(mixed, "file");

@@ -100,7 +100,7 @@ export function applyImport(plan, withOff) {
 }
 
 // ---- the page ------------------------------------------------------------------------------------
-let shown = null;   // { plan, withOff, result }
+let shown = null;   // { text, plan, withOff, result, stale }
 
 const SECRET = /key|token|secret|password|auth/i;
 function words(key, v) {
@@ -139,7 +139,7 @@ function LeftOut({ plan }) {
 }
 
 function ImportPage() {
-    const { plan, withOff, result } = shown;
+    const { plan, withOff, result, stale } = shown;
     const close = h(Button, { size: "small", variant: "secondary", onClick: hide }, result?.ok ? "Close" : "Cancel");
     const box = (...children) => h("div", { style: { display: "flex", flexDirection: "column", gap: 12, padding: 12, borderRadius: 8, background: "var(--background-secondary)" } }, ...children);
     if (!plan) return box(line("That file is not a Cinder or Vencord settings backup. Nothing was changed."), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
@@ -154,6 +154,7 @@ function ImportPage() {
     return box(
         group("What this file would change",
             line(`Nothing is changed yet, and nothing is sent anywhere. Cinder has ${count(plan.matched, "plugin", "plugins")} of this file.`, MUTED)),
+        stale ? line("Your settings have changed since this list was made. This is the new list, nothing was imported yet.", { color: "var(--status-danger)" }) : null,
         plan.on.length ? group(`Switch on (${plan.on.length})`, line(plan.on.join(", "))) : null,
         plan.off.length ? h(FormSwitch, {
             title: `Also switch off (${plan.off.length})`, description: `On in Cinder, off in Vencord: ${plan.off.join(", ")}`,
@@ -169,7 +170,11 @@ function ImportPage() {
 
 function confirm() {
     if (!shown?.plan || shown.result?.ok) return;
-    shown.result = applyImport(shown.plan, shown.withOff);
+    // The page can stay open while settings change elsewhere: only what was shown is imported.
+    const now = planImport(shown.text);
+    shown.stale = !same(now, shown.plan);
+    if (shown.stale) Object.assign(shown, { plan: now, result: null });
+    else shown.result = applyImport(shown.plan, shown.withOff);
     renderAll();
 }
 const page = C.unowned(() => h(ImportPage));
@@ -182,11 +187,11 @@ function hide() {
 // import-vencord.json found at the start ("file": nobody is looking at the page then).
 C.previewVencordImport = (text, from) => {
     hide();
-    shown = { plan: planImport(text), withOff: false, result: null };
+    shown = { text, plan: planImport(text), withOff: false, result: null, stale: false };
     addSlotRenderer(SLOT, page);
     renderAll();
     if (from === "file") showNotice({
-        message: "Cinder found a Vencord settings file. See what it would change in User Settings → Cinder, under Backup & Restore.",
+        message: "Cinder found a Vencord settings file. See what it would change in User Settings → Cinder, under Backup & Restore. Later, choose import-vencord.read.json there with Import Settings.",
         color: NoticeColors.BRAND, buttonText: "OK", callback: ({ dismiss }) => dismiss(),
     });
 };
