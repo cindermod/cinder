@@ -20,10 +20,10 @@ function welcome({ onClose }) {
     return h(ModalRoot, {},
         h(ModalHeader, {}, h("span", { style: { fontSize: 22, fontWeight: 700 } }, title)),
         h(ModalContent, { style: { gap: 12 } },
-            h("span", {}, "Cinder is running. Choose which plugins you want to use in Discord."),
+            h("span", {}, "Cinder plugins add optional features to Discord."),
             h("div", { style: { padding: 12, borderRadius: 8, background: "var(--background-secondary)" } },
                 h("span", { style: { fontWeight: 600 } }, path)),
-            h("span", {}, "You can change your choices there at any time.")),
+            h("span", {}, "Use the switches to turn plugins on or off.")),
         h(ModalFooter, {},
             h("button", { onClick: () => { onClose(); guide(); } }, "Read the guide"),
             h("button", { onClick: onClose, style: { background: "#ffb76b", color: "#16182c" } }, "Got it")));
@@ -38,7 +38,7 @@ function connected() {
 
     // macOS and builds without the modal layer use the native notice bar or a notification.
     showNotice({
-        message: title + "! Choose your plugins in " + path + ".",
+        message: title + "! Customize Discord in " + path + ".",
         color: NoticeColors.BRAND,
         buttonText: "Read the guide",
         callback: ({ dismiss }) => { dismiss(); guide(); },

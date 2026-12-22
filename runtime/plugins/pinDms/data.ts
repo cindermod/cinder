@@ -30,7 +30,7 @@ export async function init() {
 
 export function usePinnedDms() {
     forceUpdateDms = useForceUpdater();
-    settings.use(["pinOrder", "canCollapseDmSection", "dmSectionCollapsed", "userBasedCategoryList"]);
+    settings.use(["pinOrder", "userBasedCategoryList"]);
 }
 
 export function getCategory(id: string) {

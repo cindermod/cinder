@@ -216,7 +216,8 @@ def test_an_install_by_cinder_installer_updates_too():
 def test_min_updater_too_new_only_tells():
     h = Home()
     assert h.tick(Web(min_updater="0.14.5")) is None
-    assert "install.ps1 -Update" in h.state()["error"]
+    assert "Repair / Update" in h.state()["error"]
+    assert "install.ps1" not in h.state()["error"]
 
 
 # ---------------------------------------------------------------- stage and hand over to the applier
