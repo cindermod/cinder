@@ -276,7 +276,7 @@ The runtime sees the same event. The host decides what the user does for it.
 
 - **`message.send`:** a listener gets and may change the text, `tts`, the flags (`SilentMessageToggle`) and the mentions of a reply (`NoReplyMention`). It can read which message is replied to, the stickers, and whether there are attachments. A host passes all of these, under the names of Discord's API.
 - **Icons in menus** are names from Phoenix's icon list, for example `At`. A host without that icon shows the entry without one.
-- **`navigate(path, inClient)`** opens `/channels/<server or @me>/<channel>[/<message>]` or `/users/<id>` in the client that runs, and returns whether it did. With `inClient`, a host that can't do that returns false and doesn't hand the link to the system; the runtime then decides what to do. On phones it never goes to the system, with or without `inClient`.
+- **`navigate(path, inClient)`** opens `/channels/<server or @me>/<channel>[/<message>]` or `/users/<id>` in the client that runs, and returns whether it did. Where the client works on another thread (phones), true only means that it was asked. If it can't, the page opens in Discord's own browser instead, and `navigate` returns false for that kind from then on. With `inClient`, a host that can't do that returns false and doesn't hand the link to the system; the runtime then decides what to do. On phones it never goes to the system, with or without `inClient`.
 - **`openUserProfile`** with a server opens that server's profile. In a menu entry, plugins give it as `phoenixAction`. On phones the host does it through `navigate`.
 - **Timers** stop while the phone keeps Discord in the background, and go on when it is open again.
 
