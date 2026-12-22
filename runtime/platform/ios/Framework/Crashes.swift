@@ -27,7 +27,8 @@ public final class Crashes: @unchecked Sendable {
     private var state: State
 
     /// Once per start, before anything of Cinder runs. build: of the app and Cinder together.
-    init(defaults: UserDefaults, last: Trail.Last?, plugins: [String], features: [String], build: String, clock: @escaping () -> Date = Date.init) {
+    /// locked: what was saved can't be read yet (Store.swift), so nothing is written over it now.
+    init(defaults: UserDefaults, last: Trail.Last?, plugins: [String], features: [String], build: String, locked: Bool = false, clock: @escaping () -> Date = Date.init) {
         self.defaults = defaults
         self.clock = clock
         var state = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
@@ -58,7 +59,7 @@ public final class Crashes: @unchecked Sendable {
             if let feature { blame(&state.features[feature, default: Entry()]) }
         }
         self.state = state
-        save()
+        if !locked { save() }
     }
 
     static func judge(_ last: Trail.Last, switched: [String: UInt32], plugins: [String], features: [String]) -> Verdict {
@@ -105,6 +106,14 @@ public final class Crashes: @unchecked Sendable {
             let now = UInt32(clamping: Int(clock().timeIntervalSince1970))
             for (name, entry) in state.plugins where entry.off { state.plugins[name] = nil; state.switched[name] = now }
             state.features = state.features.filter { !$0.value.off }
+            save()
+        }
+    }
+
+    /// Nothing is off any more, and nobody is remembered.
+    func forget() {
+        lock.withLock {
+            state = State(build: state.build)
             save()
         }
     }

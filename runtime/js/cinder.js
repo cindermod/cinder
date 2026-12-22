@@ -12,11 +12,15 @@
     const fmt = a => typeof a === "string" ? a
         : a instanceof Error ? `${a.name}: ${a.message}\n${a.stack ?? ""}`
         : (() => { try { return JSON.stringify(a); } catch { return String(a); } })();
-    const log = level => (...args) => N.log(level, args.map(fmt).join(" "));
+    // The third value is the plugin whose code runs: a phone writes only that to the system's log, and
+    // keeps the text in memory (docs/host-contract.md, "Privacy").
+    const log = level => (...args) => N.log(level, args.map(fmt).join(" "), globalThis.__cinder?.currentOwner?.() ?? "");
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
+    // Where it was starts with the plugin's name, if it was one's.
     function report(where, e) {
-        console.error(`${where}:`, e);
+        const [name] = where.split(" ", 1);
+        N.log("error", `${where}: ${fmt(e)}`, byName.has(name) ? name : globalThis.__cinder?.currentOwner?.() ?? "");
     }
 
     // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
@@ -34,6 +38,8 @@
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
         ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
+        ["activity.hide", "", "Leave activities out of what your account shows"],
+        ["activity.own", "", "Show one activity on your profile, made of what you typed in CustomRPC’s settings"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
         ["http.request", "", "Change the body of an API request"],
@@ -200,7 +206,7 @@
         // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
         // author colour of ui/message_header.cpp on the desktop core).
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
-        choices: "choices",
+        choices: "choices", hidesActivity: "activity.hide", ownActivity: "activity.own",
     };
     // Sending and editing. A handler for these requests is part of message.send: a phone's http.request
     // leaves them out.
@@ -216,6 +222,8 @@
         if (routes.some(r => MESSAGE_ROUTES.includes(r))) out.add("message.send");
         if (routes.length && routes.every(r => MESSAGE_ROUTES.includes(r))) out.delete("http.request");
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        // The same two ways: a host needs one of them.
+        for (const f of ["activity.hide", "activity.own"]) if (out.has(f) && hostHas("gateway.send") !== hostHas(f)) out.delete(hostHas("gateway.send") ? f : "gateway.send");
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
@@ -1988,6 +1996,9 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         set noteOwner(fn) { noteOwner = fn; },
+        // For a host that starts the runtime again (a reset on phones): the numbers of answers that come later
+        // go on from here, so a client that still waits never takes a new one for its own.
+        set laterFrom(n) { laterSeq = n; },
         set checkBody(fn) { checkBody = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
@@ -2034,6 +2045,8 @@
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
+                // The settings with `secret: true`, also hidden ones. A phone keeps them in its keychain.
+                secrets: Object.entries(p.settings?.def ?? {}).filter(([, d]) => d?.secret === true).map(([key]) => key),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
