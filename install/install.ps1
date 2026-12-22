@@ -1775,6 +1775,7 @@ function Do-Uninstall {
     Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
+    if ($script:StayedInPhoenix) { Say "  Left where Cinder had put Discord's app, as it is not Cinder's: $($script:StayedInPhoenix)" }
 }
 
 # A Phoenix this script downloaded: only what it and Discord's updater put there. Anything else in the
@@ -1786,6 +1787,7 @@ function Remove-OwnedPhoenix([string]$Folder) {
         Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
     }
     Remove-EmptyFolder $Folder
+    if (-not $DryRun -and (Test-Path -LiteralPath $Folder)) { $script:StayedInPhoenix = "${Folder}: " + ((Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object { $_.Name }) -join ', ') }
 }
 
 # Deletes a folder only when nothing is in it.
@@ -1813,6 +1815,7 @@ $CinderData = 'settings.json', 'settings.json.*', 'datastore.json', 'datastore.j
     'import-vencord.imported.json', 'vpcore.log', 'vpcore.log.*', 'launcher.log', 'launcher.log.*', 'core.lock',
     'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
 $script:StayedBehind = ''
+$script:StayedInPhoenix = ''
 
 function Remove-Cinder {
     $n = $script:LnkName
