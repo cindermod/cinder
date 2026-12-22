@@ -4,7 +4,7 @@
 // a promise for { status, body, text, ... }, which rejects with the same when Discord refuses. The sign-in is
 // added further in, where Cinder never looks. Of a request only its address, query and body are read.
 import { arrives, isOpen, kindOf, mayAsk, mayHaveSecrets, pathOf, routeOf, split, splitList, stopped } from "../../routes.mjs";
-import { settle, takePass, uploaded } from "./filenames.js";
+import { hiddenNames, isStorage, settle, takePass, uploaded } from "./filenames.js";
 import { question } from "./note.js";
 
 const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
@@ -49,7 +49,7 @@ export function always(cinder, exports) {
 export function own(method, options) {
     const route = `${method} ${routeOf(pathOf(options.url))}`;
     let files = route === UPLOAD;
-    if (!files) try { const s = settle(options, { edit: route === EDIT }); files = s.unknown || s.files > 0; } catch (e) { files = true; }
+    if (!files && any.protectors(UPLOAD).some(g => g.files)) try { const s = settle(options, { edit: route === EDIT }); files = s.unknown || s.files > 0; } catch (e) { files = true; }
     return (files && watched[method] || plain[method])(options);
 }
 // Requests that Cinder answers itself, whatever plugins are on: fn(method, options) gives { status, body } or
@@ -184,6 +184,7 @@ function wrap(method) {
         if (held && held.waits) return through(held, original, options, callback, rest);
         // Nobody holds it. The files in it have to be right all the same.
         const last = method === "GET" ? undefined : lastLook(method, options, path);
+        if (last && last.stop && !last.ask) return answered(last.stop, callback);
         if (last && last.ask) return last.ask().then(yes => yes ? original.call(this, options, callback, ...rest) : answered(last.stop, callback));
         const result = original.call(this, last ? last.send : options, callback, ...rest);
         if (held && watches("response", held.route)) {
@@ -196,15 +197,19 @@ function wrap(method) {
 // Right before a request leaves: every file in it has the name under which it was uploaded, whatever way it goes
 // (a message, a forum post, a command). undefined: there is nothing to say about it.
 let asks = 0;
-function lastLook(method, options, path) {
+// hidden: for a request for places, the names that the plugins have replaced in it.
+function lastLook(method, options, path, hidden) {
     if (path === undefined || !options || typeof options === "string") return undefined;
-    const route = `${method} ${routeOf(path)}`, { body } = options;
     const guard = any.protectors(UPLOAD).find(g => g.files);
+    if (!guard || isStorage(String(options.url))) return undefined;
+    const route = `${method} ${routeOf(path)}`, { body } = options;
     let out;
-    // What asks for places is held by hold(), and remembered by through(). Here it is only about what is beside it.
-    try { out = settle(options, { edit: route === EDIT, asks: route === UPLOAD }); } catch (e) { report("files"); out = { unknown: true }; }
+    // What asks for places was held by hold(), and through() remembers it. Here nothing else in it may be a name.
+    try { out = settle(options, { edit: route === EDIT, asks: route === UPLOAD, hidden }); } catch (e) { report("files"); out = { unknown: true }; }
     if (out.unknown) {
-        if (!guard) return undefined;
+        // What Discord reports by itself is no message of the user's, so there is nothing to ask. It stays here, and
+        // Discord hears that it arrived.
+        if (arrives(route)) { report(`blocked-${kindOf(route)}`); return { stop: stopped(route) }; }
         report(`held-${kindOf(route)}`);
         if (route === SEND) any.overdue("message.send");
         return { stop: stopped(route), ask: () => question(any, guard, "unknown", `${++asks}`).then(a => { if (a === "anyway") report(`anyway-${kindOf(route)}`); return a === "anyway"; }) };
@@ -311,8 +316,8 @@ async function through(held, original, options, callback, rest) {
             return given(options, back && (r => { keep(r); back(r); }), ...more).then(keep);
         };
     }
-    const last = method === "GET" ? undefined : lastLook(method, send, path.split("?")[0]);
-    if (last && last.ask && !await last.ask()) return answered(last.stop, callback);
+    const last = method === "GET" ? undefined : lastLook(method, send, path.split("?")[0], route === UPLOAD ? hiddenNames(held.given.body, send.body) : undefined);
+    if (last && last.stop && !(last.ask && await last.ask())) return answered(last.stop, callback);
     if (last && last.send) send = last.send;
     const wanted = wants("response", route);
     // Changes an answer before Discord sees it. Discord can take it twice, as a callback and as a promise.
