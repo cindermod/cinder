@@ -90,6 +90,13 @@ globalThis.fetch = async (url, init = {}) => {
         count = 4;
     } else if (id === "1") { reviews = [review(5, sender("7", "alice"), "reviewing you")]; count = 1;
     } else if (id === "43") { reviews = [review(6, sender("1", "me"), "my old review")]; count = 1;
+    } else if (id === "44") {
+        reviews = [
+            review(7, sender("7", "alice"), "**so nice**\nsays <@1>\n> quoted"),
+            review(8, sender("10", "bob"), "the end: ||everyone leaves||"),
+            review(9, sender("11", "carol"), "**long** " + "z".repeat(250) + " ||late||"),
+        ];
+        count = 3;
     } else if (id === "50") { reviews = many.slice(offset, offset + limit); count = many.length; }
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
@@ -142,6 +149,7 @@ offline = false;
 
 // ---- menus
 check("user menu: View Reviews", menu("user-context", "42").map(i => i.label), ["View Reviews"]);
+check("a profile's ... menu: View Reviews", menu("user-profile-actions", "42").map(i => i.label), ["View Reviews"]);
 check("server menu: View Reviews", menu("guild-context", "77").map(i => i.label), ["View Reviews"]);
 
 // ---- the modal
@@ -415,7 +423,7 @@ await checkAccount();
 check("notifyReviews off: no toast", toasts.length, 0);
 Plugin.settings.store.notifyReviews = true;
 
-rdbMe = { ...rdbMe, notification: { id: 99, title: "Banned", content: "You were banned for spam", type: 1 } };
+rdbMe = { ...rdbMe, notification: { id: 99, title: "Banned", content: "You were **banned** for spam", type: 1 } };
 writes.length = 0;
 await checkAccount();
 modal = slotOf("modal:");
@@ -426,7 +434,7 @@ close(modal);
 // page logs in on its own (checked 2026-12-20).
 check("Appeal: ReviewDB's appeal page, no token in the URL", APPEAL_URL, "https://reviewdb.mantikafasi.dev/dashboard/appeal");
 modalsWork = false;
-rdbMe = { ...rdbMe, notification: { id: 100, title: "Warning", content: "Be nice", type: 3 } };
+rdbMe = { ...rdbMe, notification: { id: 100, title: "Warning", content: "Be **nice**", type: 3 } };
 await checkAccount();
 check("no modals on this build: the notice bar instead", notices.at(-1)?.slice(0, 2), ["ReviewDB: Warning: Be nice", "OK"]);
 C.noticeEvent(notices.at(-1)[2], "button");
@@ -449,6 +457,25 @@ C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
 await settle();
 modal = slotOf("modal:");
 check("logged out again: read-only", [nodes(tree(modal)).some(x => x.t === "input"), t().includes("Log in to ReviewDB to write a review")], [false, true]);
+
+// ---- markdown, as Vencord's (Parser), and a badge's name on hover
+const hover = nodes(tree(modal)).find(x => x.hv && text(x).includes("badge.png"));
+check("a badge can be hovered", !!hover, true);
+C.uiClick(hover.click, 3); await settle();
+check("hovering a badge names it", t().includes("Donor"), true);
+close(modal);
+C.menuAction("ReviewDB", `user-profile-actions|${menu("user-profile-actions", "44")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("markdown: markers gone, mentions named, a bold line bold",
+    [t().includes("**"), t().includes("says @u1"), t().includes("> quoted"), nodes(tree(modal)).some(x => x.st?.weight === 700 && text(x) === "so nice")], [false, true, false, true]);
+check("a spoiler stays hidden", [t().includes("[spoiler]"), t().includes("everyone leaves")], [true, false]);
+check("the cut review keeps its dots on the line; no Show spoilers for a spoiler past the cut",
+    [t().includes("z...") , (t().match(/Show spoilers/g) ?? []).length], [true, 1]);
+await click(modal, "Show spoilers");
+check("Show spoilers: that review as written", [t().includes("||everyone leaves||"), t().includes("late")], [true, false]);
+await click(modal, "Read more");
+check("Read more: the rest, its spoiler hidden too", [t().includes("[spoiler]"), t().includes("late")], [true, false]);
 
 // ---- one login per Discord account, read again on an account switch (CONNECTION_OPEN after READY)
 await DataStore.set("rdb-auth", { 1: { token: "tok-one" }, 2: { token: "tok-two" } });

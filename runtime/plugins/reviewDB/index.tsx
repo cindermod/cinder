@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Cinder port of Vencord's ReviewDB (Devs.mantikafasi, Devs.Ven). "View Reviews" in the user and
- * server menus opens the reviews modal: ReviewDB's reviews of that user or server, 50 a page,
- * system messages first, reviews by users you blocked left out (setting), with the author's avatar,
+ * server menus and in a profile's "..." menu opens the reviews modal: ReviewDB's reviews of that
+ * user or server, 50 a page, system messages first, reviews by users you blocked left out (setting), with the author's avatar,
  * name, ReviewDB badges, date and text ("Read more" past 200 characters).
  * Logged in, the modal also writes a review, votes, deletes and reports, as Vencord's.
  * The login is Vencord's: an OAuth grant of the identify scope to ReviewDB's Discord app, its code
@@ -30,17 +30,19 @@
  * asks if it isn't yet), and an answer for an account you've since switched away from is dropped.
  * "New reviews" is tracked per account. Vencord's website and ban-appeal links carry the token in the
  * URL; here the website opens as is and Appeal opens the appeal page, which has its own Discord login.
- * Not ported: the "User Reviews" card in profile popouts (Phoenix's profile is native). Review and
- * notification text is shown as written, without Discord's markdown.
+ * Review and notification text has Discord's markdown, as in Vencord, as far as Cinder's Parser draws
+ * it. Parser hides a spoiler for good, so a review with one gets "Show spoilers": the text as written.
+ * Not ported: the "User Reviews" card in profile popouts (Phoenix's profile is native).
  */
 
+import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import * as DataStore from "@api/DataStore";
 import { showNotice } from "@api/Notices";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { Button, Menu, Modal, openModal, RelationshipStore, RestAPI, showToast, TextArea, Toasts, UserStore, useEffect, useRef, useState } from "@webpack/common";
+import { Button, Menu, Modal, openModal, Parser, RelationshipStore, RestAPI, showToast, TextArea, Toasts, Tooltip, UserStore, useEffect, useRef, useState } from "@webpack/common";
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
 // Vencord's authorize modal's values: ReviewDB's Discord app, the identify scope, ReviewDB's redirect.
@@ -417,7 +419,7 @@ function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>) {
     const ban = n.type === NotificationBan;
     const key = openModal(props => (
         <Modal {...props} size="sm" title={n.title}>
-            <span style={{ fontSize: 14 }}>{n.content}</span>
+            <div style={{ fontSize: 14 }}>{Parser.parse(n.content, false)}</div>
             <div style={{ display: "flex", gap: 8, paddingTop: 12 }}>
                 <Button size="small" onClick={props.onClose}>OK</Button>
                 {ban && <Button size="small" variant="secondary" onClick={() => { open(APPEAL_URL); props.onClose(); }}>Appeal</Button>}
@@ -426,7 +428,7 @@ function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>) {
     ));
     if (hasModalOpen(key)) return true;
     // No modals on this build: Cinder's notice bar. Its button closes it, as the modal's buttons do.
-    showNotice(`ReviewDB: ${n.title}: ${n.content}`, ban ? "Appeal" : "OK", ({ dismiss }: { dismiss: () => void; }) => {
+    showNotice(`ReviewDB: ${n.title}: ${Parser.inlineText(n.content)}`, ban ? "Appeal" : "OK", ({ dismiss }: { dismiss: () => void; }) => {
         if (ban) open(APPEAL_URL);
         dismiss();
     });
@@ -630,9 +632,25 @@ function Votes({ review }: { review: Review; }) {
     );
 }
 
-function ReviewComponent({ review, profileId, refetch }: { review: Review; profileId: string; refetch: () => void; }) {
+const SPOILER = /\|\|[\s\S]+?\|\|/;
+
+// A review's text, cut at 200 characters until "Read more". The dots go in before parsing: after it
+// they would be a line of their own.
+function ReviewText({ comment }: { comment: string; }) {
     const [showAll, setShowAll] = useState(false);
-    const long = review.comment.length > 200 && !showAll;
+    const [showSpoilers, setShowSpoilers] = useState(false);
+    const long = comment.length > 200 && !showAll;
+    const text = long ? comment.substring(0, 200) + "..." : comment;
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 14 }}>
+            {showSpoilers ? <span>{text}</span> : Parser.parseGuildEventDescription(text)}
+            {long && <span style={{ color: "var(--text-link)" }} onClick={() => setShowAll(true)}>Read more</span>}
+            {!showSpoilers && SPOILER.test(text) && <span style={{ color: "var(--text-link)" }} onClick={() => setShowSpoilers(true)}>Show spoilers</span>}
+        </div>
+    );
+}
+
+function ReviewComponent({ review, profileId, refetch }: { review: Review; profileId: string; refetch: () => void; }) {
     const signedIn = loggedIn() && review.type !== ReviewType.System;
     const [, setTick] = useState(0);   // block / unblock change rdbUser's list: draw again
     const blocked = isBlocked(review.sender.discordID);
@@ -646,7 +664,11 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
                     {review.type === ReviewType.System && (
                         <span style={{ background: "var(--brand-500, #5865f2)", color: "#ffffff", fontSize: 10, fontWeight: 600, borderRadius: 3, paddingLeft: 4, paddingRight: 4 }}>SYSTEM</span>
                     )}
-                    {(review.sender.badges ?? []).map((badge, i) => <img key={i} src={badge.icon} width={18} height={18} />)}
+                    {(review.sender.badges ?? []).map((badge, i) => (
+                        <Tooltip key={i} text={badge.name}>
+                            {tooltipProps => <img {...tooltipProps} src={badge.icon} width={18} height={18} />}
+                        </Tooltip>
+                    ))}
                     {signedIn && blocked && (
                         <span style={{ background: "#da373c", color: "#ffffff", fontSize: 10, fontWeight: 600, borderRadius: 3, paddingLeft: 4, paddingRight: 4 }}>BLOCKED</span>
                     )}
@@ -654,8 +676,7 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
                         <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{new Date(review.timestamp * 1000).toLocaleDateString()}</span>
                     )}
                 </div>
-                <span style={{ fontSize: 14 }}>{long ? review.comment.substring(0, 200) + "..." : review.comment}</span>
-                {long && <span style={{ color: "var(--text-link)", fontSize: 14 }} onClick={() => setShowAll(true)}>Read more</span>}
+                <ReviewText comment={review.comment} />
                 {signedIn && (
                     <div style={{ display: "flex", gap: 12 }}>
                         {canDeleteReview(profileId, review) && (
@@ -770,6 +791,18 @@ export function openReviewsModal(discordId: string, name: string, type: ReviewTy
     openModal(props => <ReviewsModal modalProps={props} discordId={discordId} name={name} type={type} />);
 }
 
+const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
+    if (!user?.id) return;
+    children.push(
+        <Menu.MenuItem
+            id="vc-rdb-user-reviews"
+            label="View Reviews"
+            icon="Quote"
+            action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
+        />
+    );
+};
+
 export default definePlugin({
     name: "ReviewDB",
     description: "Review other users (Adds a new settings to profiles)",
@@ -783,17 +816,8 @@ export default definePlugin({
     flux: { CONNECTION_OPEN() { accountReady(); } },
 
     contextMenus: {
-        "user-context"(children, { user }) {
-            if (!user?.id) return;
-            children.push(
-                <Menu.MenuItem
-                    id="vc-rdb-user-reviews"
-                    label="View Reviews"
-                    icon="Quote"
-                    action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
-                />
-            );
-        },
+        "user-context": UserContext,
+        "user-profile-actions": UserContext,
         "guild-context"(children, { guild }) {
             if (!guild?.id) return;
             children.push(
