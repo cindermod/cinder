@@ -7,6 +7,10 @@ import os, stat, sys, tempfile
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
+import pytest  # noqa: E402
+
+# The stand-in ldd is a #! script, which Windows cannot start (a missing ldd reads as "loads fine").
+runs_ldd = pytest.mark.skipif(os.name == "nt", reason="Linux only: the stand-in ldd is a #! script, which Windows cannot run")
 
 
 def _with_ldd(output, fn):
@@ -27,6 +31,7 @@ def _run(d, output, fn):
         os.environ["PATH"] = old
 
 
+@runs_ldd
 def test_a_newer_glibc_is_named():
     so = "/x/app/libcinder.so"
     out = (f"{so}: /usr/lib/x86_64-linux-gnu/libm.so.6: version `GLIBC_2.44' not found (required by {so})\n"
@@ -35,6 +40,7 @@ def test_a_newer_glibc_is_named():
     assert _with_ldd(out, lambda: linux.runtime_load_problem(so)) == "libm.so.6: version `GLIBC_2.44' not found"
 
 
+@runs_ldd
 def test_a_missing_library_is_named():
     out = "\tlibcurl.so.4 => not found\n\tlibc.so.6 => /usr/lib/libc.so.6 (0x0)"
     assert _with_ldd(out, lambda: linux.runtime_load_problem("/x/libcinder.so")) == "libcurl.so.4 => not found"

@@ -15,7 +15,7 @@ import ed25519  # noqa: E402
 import linux  # noqa: E402
 import map_pubkey  # noqa: E402
 import mapapply  # noqa: E402
-from test_linux_scan import runs, setup  # noqa: E402
+from test_linux_scan import runs, runs_scanner, setup  # noqa: E402
 
 SEED = hashlib.sha256(b"made-up test key, not Cinder's").digest()
 PUB = base64.b64encode(ed25519.public_key(SEED)).decode()
@@ -166,6 +166,7 @@ def test_a_map_never_reads_the_scanner():
             linux.sha256_file = real
 
 
+@runs_scanner
 def test_a_cached_map_outlives_a_new_scanner():
     """A new cinder-scan changes the patcher hash (a cached scan rescans); a cached map does not
     depend on the scanner, so it stays, with no scan and no new map lookup."""
@@ -197,6 +198,7 @@ def refused_maps(phoenix):
     }
 
 
+@runs_scanner
 def test_a_refused_map_falls_back_to_the_scan():
     """A map that fails its signature, names another binary or platform, or carries edits is refused
     with the reason logged; cinder-scan runs and the source says so (also from the cache)."""
@@ -218,6 +220,7 @@ def test_a_refused_map_falls_back_to_the_scan():
             assert f"source     {source(root)}" in st and ", scanned " in st, (case, st)
 
 
+@runs_scanner
 def test_a_refused_map_and_a_hung_scan_stop_without_cinder():
     """A refused map, then a scanner that hangs: the timeout stops it, the launcher gets the reason
     (Discord starts without Cinder), and nothing is cached or stamped; no map is claimed."""
@@ -247,6 +250,7 @@ def test_a_refused_map_and_a_hung_scan_stop_without_cinder():
             linux.SCAN_TIMEOUT = timeout
 
 
+@runs_scanner
 def test_a_map_after_an_internal_error_ends_the_retry():
     """A scan that failed in itself leaves stamp.retry and no stamp (the next start scans again).
     If a valid map has turned up by then, that start uses it: no scan, stamped, the retry mark gone,
