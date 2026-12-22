@@ -5745,7 +5745,8 @@ def _composer_sticker_draft(img):
     for 1 when there are two words, for others never. The rule has a second caller with its
     arguments in other places (forum posts), so the check is the one taking source in r8.
     Its only caller (0x6074e6f) takes source in edx. The runtime changes source 0 only, so the
-    pickers have to pass 0 (the function naming expression_picker_refresh/search.rs) and the
+    picker has to pass 0 (checked at one of its two sites, the function naming
+    expression_picker_refresh/search.rs) and the
     message box's autocomplete 1 on this build too."""
     import re
     what = "composer_sticker_draft"
