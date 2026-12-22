@@ -172,10 +172,12 @@ static decode_text_t g_decode_text = nullptr;
 static std::mutex g_inject_mu;
 static std::deque<std::string> g_inject_queue;
 
+#if defined(_M_ARM64)   // gateway_can_inject and gateway_inject: platform/win_arm64/gateway_arm64.cpp
 static void wake_gateway();
-#if !defined(_M_ARM64)   // Windows ARM64: platform/win_arm64/gateway_arm64.cpp
+#else
 bool gateway_can_inject() { return g_on_message_orig && g_decode_text; }
 
+static void wake_gateway();
 void gateway_inject(std::string frame) {
     { std::lock_guard<std::mutex> lk(g_inject_mu); g_inject_queue.push_back(std::move(frame)); }
     wake_gateway();
