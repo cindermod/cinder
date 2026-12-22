@@ -14,8 +14,10 @@ export default cinder => {
     // The first message to someone is sent twice by Discord: it makes the channel, then calls
     // sendMessage again with the same message. Each message object goes through the plugins once.
     const handled = new WeakSet();
-    // Whether a plugin that is on protects something in messages, so that none is sent without its answer.
-    let guarded = false;
+    // Without an answer a message goes out as Discord wrote it: a broken Cinder must not keep anyone from using
+    // Discord. Only when a plugin that is on protects something in messages it is held. The runtime says that too
+    // (guarded), but when it is what fails, only the saved settings are right.
+    const isGuarded = () => cinder.isOn("Cinder") && cinder.guarded().length > 0;
 
     // The files of a message. Discord takes their names from here when it makes the request.
     const filesOf = o => o && Array.isArray(o.attachmentsToUpload) ? o.attachmentsToUpload.filter(f => f && typeof f.filename === "string") : [];
@@ -44,9 +46,11 @@ export default cinder => {
             handled.has(message) || NOT_TYPED.has(location)) return go(message, options);
         const before = bodyOf(message, options);
         const use = out => {
-            if (!out && guarded) note(cinder);
-            if (out ? out.cancel : guarded) {
-                cinder.report(out ? "cancelled" : "held");
+            const held = !out && isGuarded();
+            if (!out) cinder.report(held ? "held" : "unanswered");
+            if (held) note(cinder);
+            if (out ? out.cancel : held) {
+                if (out) cinder.report("cancelled");
                 if (fromBox) putBack(cinder, fromBox, options && options.attachmentsToUpload || []);
                 return new Promise(() => { });
             }
@@ -92,7 +96,6 @@ export default cinder => {
     const check = () => { if (composerDeps && hooked.some(id => Array.prototype.includes.call(composerDeps, id))) cinder.ready(); };
     return {
         late: true,   // the message box's part loads with the first message
-        on: { guarded(now) { guarded = now; } },
         module(exports, { id, deps }) {
             const actions = cinder.value(exports, "default");
             if (actions && NAMES.every(k => typeof cinder.value(actions, k) === "function")) {

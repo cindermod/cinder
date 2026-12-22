@@ -115,6 +115,15 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// The user's switch. A loader reads it at launch and leaves the hook out when it is off.
     @objc public var changesMessages: Bool { store.changesMessages }
 
+    /// Whether the user has this plugin on, in the saved settings; "Cinder": whether plugins may change messages.
+    /// Doesn't start the runtime, so it is right before that runs and when it fails. For Discord's React Native
+    /// client, which decides by it about a message that got no answer (kernel.js, isOn).
+    @objc(isOn:) public func isOn(_ name: String) -> Bool {
+        if name == "Cinder" { return store.changesMessages }
+        guard let plugin = Bundled.info.plugins.first(where: { $0.name == name }) else { return false }
+        return plugin.required || store.isOn(name, byDefault: plugin.enabledByDefault)
+    }
+
     /// Starts the runtime, so the first message doesn't wait for it.
     @objc public func prepare() {
         thread.async { [weak self] in _ = self?.start() }

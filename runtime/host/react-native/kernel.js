@@ -14,14 +14,17 @@
 // that has loaded, cinder.library(test) those of a package, which has no path. cinder.load(path, like)
 // loads one that nothing has used yet; see there.
 //
-// start(bridge, features): bridge is what the native side provides.
+// start(bridge, features, guards): bridge is what the native side provides.
 //   connect(idsJSON) -> session      this engine is there, with these features
 //   state(session, feature, state)
 //   from(session, feature, name, argsJSON) -> JSON text or undefined   (waits for the runtime)
 //   post(session, feature, name, argsJSON)                             (doesn't wait)
 //   receive(fn)                      fn(feature, name, argsJSON) is called on this thread
 //   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
-export function start(bridge, features) {
+//   isOn(name)                       whether the user has this plugin on, in the saved settings. "Cinder": whether
+//                                    plugins may change messages at all. Must not need the runtime
+// guards: what protecting plugins protect (build.mjs)
+export function start(bridge, features, guards = []) {
     const TIMEOUT = 5000;
     const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
     // Discord's translation tables are proxies that have a function for every name you ask for, and
@@ -78,6 +81,9 @@ export function start(bridge, features) {
     let questions = 0;
     const searching = new Set();   // the features that still want to see modules
 
+    // A plugin that lacks something here doesn't run, and its settings say so. The system's features aren't known here.
+    const there = id => !(bridge.without || []).includes(id) && !(running.has(id) && running.get(id).state === "missing");
+
     function setState(id, state) {
         const f = running.get(id);
         if (!f || f.state === state) return;
@@ -122,6 +128,11 @@ export function start(bridge, features) {
                 });
             },
             report: word => tell("report", word),
+            // The routes of this feature on which a plugin protects something that the user has on. It reads the
+            // saved settings each time, so it is right before the runtime has started, when the runtime fails, and
+            // as soon as the user switches that plugin off.
+            guarded: () => [].concat(...guards.filter(g => g[id] && g.needs.every(there) && tell("isOn", g.name) === true).map(g => g[id])),
+            isOn: name => tell("isOn", name) === true,
         };
         try {
             running.set(id, { feature: features[id](cinder), state: "starting", errors: 0 });
