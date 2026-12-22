@@ -33,7 +33,7 @@ fs::path data_dir() {
     if (!safe_base(d)) return {};
     std::error_code ec;
     fs::create_directories(d, ec);
-    return fs::is_directory(d, ec) ? d : fs::path();
+    return fs::is_directory(d, ec) && safe_resolved(d) ? d : fs::path();
 }
 
 bool read_file(const fs::path& path, std::string& out) {

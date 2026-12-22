@@ -31,7 +31,20 @@ static fs::path given(const fs::path& p) {
 #endif
 }
 
-int main() {
+// A link to a folder: a junction on Windows, which needs no rights.
+static bool make_link(const fs::path& to, const fs::path& at) {
+#ifdef _WIN32
+    const std::wstring line = L"mklink /J \"" + at.native() + L"\" \"" + to.native() + L"\" >nul";
+    return _wsystem(line.c_str()) == 0;
+#else
+    std::error_code ec;
+    fs::create_directory_symlink(to, at, ec);
+    return !ec;
+#endif
+}
+
+int main(int argc, char** argv) {
+    (void)argc, (void)argv;
 #ifdef _WIN32
     const fs::path tag = L"cinder-data-dir-test-" + std::to_wstring(GetCurrentProcessId());
     const char* roots[] = {"C:\\", "C:/", "C:\\.", "C:\\a\\..", "\\\\server\\share", "\\\\server\\share\\", "\\\\?\\C:\\", "\\\\?\\C:\\a\\..",
@@ -48,6 +61,20 @@ int main() {
     for (const char* p : roots) check(p, !plat::safe_base(p));
     for (const char* p : {"", ".", "..", "data", "./data", "../data"}) check(*p ? p : "(empty)", !plat::safe_base(p));
     for (const char* p : fine) check(p, plat::safe_base(p));
+
+#ifdef _WIN32
+    for (const wchar_t* p : {L"C:\\", L"\\\\server\\share\\", L"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume5", L"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume5\\"})
+        check("where a link leads: a root", !plat::safe_target(p));
+    for (const wchar_t* p : {L"C:\\data", L"\\\\server\\share\\data", L"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume5\\data"})
+        check("where a link leads: a folder", plat::safe_target(p));
+    for (const std::wstring& v : {std::wstring(L"C:\\one"), std::wstring(259, L'x'), std::wstring(260, L'x'), std::wstring(700, L'x'), std::wstring()}) {
+        SetEnvironmentVariableW(L"CINDER_DATA_DIR", v.empty() ? nullptr : v.c_str());
+        const std::wstring got = plat::data_dir_setting();
+        SetEnvironmentVariableW(L"CINDER_DATA_DIR", L"C:\\another");
+        check("the setting is a copy, however long", got == v);
+    }
+#endif
+    check("a root as it really is", !plat::safe_resolved(fs::temp_directory_path().root_path()));
 
     const fs::path before = fs::current_path(), t = fs::temp_directory_path() / tag;
     if (!fs::create_directory(t)) return printf("cannot make a new temporary folder\n"), 1;
@@ -68,6 +95,29 @@ int main() {
             check("a relative folder is refused wherever Discord runs", given(relative).empty());
         }
     fs::current_path(before);
+
+    // Links. On Windows one to the root of a drive is only made when asked for ("links", in a VM): none may stay
+    // behind on a computer somebody uses.
+    const fs::path link = t / "link";
+    std::error_code le;
+    if (make_link(one, link)) {
+        check("a link to a folder is used", given(link) == link && is_empty_folder(one));
+        check("a folder behind a link is made", given(link / "below") == link / "below" && is_empty_folder(one / "below"));
+        fs::remove(one / "below", le);
+        fs::remove(link, le);
+    } else check("a link can be made", false);
+#ifdef _WIN32
+    const bool roots_too = argc > 1 && std::string(argv[1]) == "links";
+#else
+    const bool roots_too = true;
+#endif
+    if (roots_too) {
+        if (make_link(t.root_path(), link)) {
+            check("a link to a root is refused", given(link).empty() && fs::is_directory(link));
+            fs::remove(link, le);
+        } else check("a link to a root can be made", false);
+    } else printf("left out  a link to a root (argument: links)\n");
+    check("no link is left", !fs::exists(fs::symlink_status(link, le)));
     check("and none was made", is_empty_folder(one) && is_empty_folder(two) && !fs::exists(t / "data"));
 
     for (const fs::path& p : {file, made, t / "new", one, two, t}) {   // (each one by name, and only if empty)
