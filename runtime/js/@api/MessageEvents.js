@@ -16,6 +16,11 @@
 // (__cinder.host.full()) it isn't sent. The desktop core can't stop one yet: there the message goes
 // out exactly as the user typed it, without any listener's changes, and that is logged (never half
 // changed).
+// A listener that fails or runs out of time only loses its own changes: what the listeners before it
+// changed stays (on a phone, the body after each finished listener is handed to js/cinder.js
+// through info.progress, which is what a timeout sends). Listeners of plugins that protect
+// something (definePlugin({ protects })) run first; when one of them fails or runs out of time, the
+// message isn't sent where the host can stop it (C.protectFailed), and goes out as before elsewhere.
 // Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too.
 import { addHttpInterceptor } from "@api/Http";
 import { ChannelStore } from "cinder/stores";
@@ -25,15 +30,16 @@ const C = globalThis.__cinder;
 const sendListeners = new Set();
 const editListeners = new Set();
 
+// { value, ok }: ok false when it failed or did not finish within 5 s (its changes are undone).
 function settle(v) {
-    if (!v || typeof v.then !== "function") return v;
-    let out, done = false;
-    v.then(r => { out = r; done = true; }, e => { done = true; console.error("[MessageEvents] listener failed", e); });
+    if (!v || typeof v.then !== "function") return { value: v, ok: true };
+    let out, done = false, ok = false;
+    v.then(r => { out = r; done = ok = true; }, e => { done = true; console.error("[MessageEvents] listener failed", e); });
     N.runJobs();
     const until = Date.now() + 5000;
     while (!done && Date.now() < until) N.waitIO(50);
     if (!done) console.warn("[MessageEvents] async listener did not finish within 5 s; sent without its changes");
-    return out;
+    return { value: out, ok };
 }
 
 const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id, guildId: r.guild_id, type: r.type, failIfNotExists: r.fail_if_not_exists };
@@ -42,36 +48,57 @@ const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id,
 // aren't asked (what the host does with it: js/cinder.js httpStep). Where the host can't wait inside
 // the request, an async listener makes this a promise of that, and the listeners after it run when
 // it is done; once the host has its answer (over(): the time is up), no other listener starts.
-// save() keeps what listeners may change and returns a function that puts it back.
-function run(listeners, args, what, save, over) {
-    const list = [...listeners];
+// save() keeps what listeners may change and returns a function that puts it back; done() hands the
+// body after each finished listener to the host side (info.progress), running(o) the plugin at work.
+// pick(l): the listeners this run is for (the guard's or the ordinary ones, below).
+function run(listeners, args, what, save, over, done, running, key, pick) {
+    const owner = l => C.ownerOf(l);
+    const list = [...listeners].filter(pick);
     const waits = C.host.has("wait");
     const cancelled = r => !!r?.cancel;
+    // A listener failed or ran out of time: its changes undone; true when the message must stop
+    // (a protecting plugin's, where the host can stop it).
+    const lost = (l, undo, why) => {
+        undo();
+        const o = owner(l);
+        return !!(C.protects(o) && C.protectFailed(o, key, why));
+    };
     const from = i => {
         for (; i < list.length; i++) {
             if (over()) return false;   // answered already: nothing done now has an effect
             const l = list[i];
             if (!listeners.has(l)) continue;   // its plugin stopped meanwhile
+            const undo = save();
             try {
-                const undo = waits ? null : save();
+                running(owner(l));
                 let r = C.callOwned(l, undefined, ...args);   // under the owner that added it
-                if (waits) r = settle(r);
-                else if (r && typeof r.then === "function") {
+                if (waits) {
+                    const got = settle(r);
+                    if (!got.ok) { if (lost(l, undo, "failed or took too long")) return true; done(); continue; }
+                    r = got.value;
+                } else if (r && typeof r.then === "function") {
                     const next = i + 1;
                     const after = v => {
                         if (over()) return false;
                         if (!listeners.has(l)) { undo(); return from(next); }   // switched off while it worked: left out
-                        return cancelled(v) || from(next);
+                        if (cancelled(v)) return true;
+                        done();
+                        return from(next);
                     };
                     return Promise.resolve(r).then(after, e => {
                         console.error("[MessageEvents] listener failed", e);
-                        undo();
+                        if (over()) return false;
+                        if (lost(l, undo, "failed")) return true;
+                        done();
                         return from(next);
                     });
                 }
                 if (cancelled(r)) return true;
+                done();
             } catch (e) {
                 console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
+                if (lost(l, undo, "failed")) return true;
+                done();
             }
         }
         return false;
@@ -80,8 +107,14 @@ function run(listeners, args, what, save, over) {
 }
 const thenDo = (r, f) => r && typeof r.then === "function" ? r.then(f) : f(r);
 
-function onSend(body, { path, isAnswered }) {
-    if (!sendListeners.size || typeof body !== "object" || !body) return;
+// Each route has two interceptors: the guard runs the listeners of plugins that protect something,
+// the other the rest. js/cinder.js runs every protecting handler (plugins' own and the guard) before
+// every ordinary one (cinderProtects), so a slow ordinary handler can never keep a protecting
+// listener from its turn, and one that is still to come when the time runs out counts as failed.
+const guarding = l => !!C.protects(C.ownerOf(l));
+const ordinary = l => !guarding(l);
+const onSend = pick => (body, { path, isAnswered, progress, running }) => {
+    if (![...sendListeners].some(pick) || typeof body !== "object" || !body) return;
     const channelId = path.split("/")[2];
     const messageObj = { content: body.content ?? "", tts: !!body.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
     const options = {
@@ -107,9 +140,11 @@ function onSend(body, { path, isAnswered }) {
             Object.assign(options, { flags, allowedMentions: mentions });
         };
     };
-    return thenDo(run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler", save, isAnswered ?? (() => false)),
-        cancelled => cancelled ? C.CANCEL : sendBody(body, messageObj, options));
-}
+    const done = () => progress?.(sendBody(body, messageObj, options));
+    return thenDo(run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler", save, isAnswered ?? (() => false),
+        done, o => running?.(o), "req:POST /channels/:id/messages", pick),
+    cancelled => cancelled ? C.CANCEL : sendBody(body, messageObj, options));
+};
 
 function sendBody(body, messageObj, options) {
     const out = { ...body, content: messageObj.content, tts: messageObj.tts };
@@ -122,17 +157,24 @@ function sendBody(body, messageObj, options) {
     return out;
 }
 
-function onEdit(body, { path, isAnswered }) {
-    if (!editListeners.size || typeof body !== "object" || !body || typeof body.content !== "string") return;
+const onEdit = pick => (body, { path, isAnswered, progress, running }) => {
+    if (![...editListeners].some(pick) || typeof body !== "object" || !body || typeof body.content !== "string") return;
     const [, , channelId, , messageId] = path.split("/");
     const messageObj = { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
     const save = () => { const content = messageObj.content; return () => { messageObj.content = content; }; };
-    return thenDo(run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler", save, isAnswered ?? (() => false)),
-        cancelled => cancelled ? C.CANCEL : { ...body, content: messageObj.content });
-}
+    const done = () => progress?.({ ...body, content: messageObj.content });
+    return thenDo(run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler", save, isAnswered ?? (() => false),
+        done, o => running?.(o), "req:PATCH /channels/:id/messages/:id", pick),
+    cancelled => cancelled ? C.CANCEL : { ...body, content: messageObj.content });
+};
 
-addHttpInterceptor("request", "POST /channels/:id/messages", onSend);
-addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", onEdit);
+const guardSend = onSend(guarding), guardEdit = onEdit(guarding);
+guardSend.cinderProtects = () => [...sendListeners].some(guarding);
+guardEdit.cinderProtects = () => [...editListeners].some(guarding);
+addHttpInterceptor("request", "POST /channels/:id/messages", guardSend);
+addHttpInterceptor("request", "POST /channels/:id/messages", onSend(ordinary));
+addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", guardEdit);
+addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", onEdit(ordinary));
 
 export function addMessagePreSendListener(listener) { sendListeners.add(C.claim(listener)); return listener; }
 export function addMessagePreEditListener(listener) { editListeners.add(C.claim(listener)); return listener; }
