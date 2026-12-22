@@ -101,6 +101,7 @@ export function start(bridge, features, guards = []) {
     const asked = new Map();       // number of a question -> { resolve, timer }
     let questions = 0;
     const searching = new Set();   // the features that still want to see modules
+    let contents;                  // whether a plugin that is on reads messages (host/kernel.mjs)
 
     // A plugin that lacks something here doesn't run, and its settings say so. The system's features aren't known here.
     const there = id => !(bridge.without || []).includes(id) && !(running.has(id) && running.get(id).state === "missing");
@@ -149,6 +150,8 @@ export function start(bridge, features, guards = []) {
                 });
             },
             report: word => tell("report", word),
+            // Whether what is in messages may go to the runtime. undefined: it hasn't said yet (lib/message.js).
+            contents: () => contents,
             // The routes of this feature on which a plugin protects something that the user has on. It reads the
             // saved settings each time, so it is right before the runtime has started, when the runtime fails, and
             // as soon as the user switches that plugin off.
@@ -188,11 +191,15 @@ export function start(bridge, features, guards = []) {
                 } else if (list[1] && list[1].pending !== undefined) tell("post", session, id, "gaveUp", JSON.stringify([list[1].pending]));
                 return;
             }
+            if (id === ":host") { if (name === "contents") contents = list[0] === true; return; }
             const f = running.get(id);
             const fn = f && f.feature.on && f.feature.on[name];
             if (fn) fn(...list);
         } catch (e) { tell("failed", `${id} ${name}: ${e && e.message}`); }
     });
+
+    const known = tell("from", session, ":host", "contents", "[]");
+    if (contents === undefined && typeof known === "string") contents = known === "true";
 
     // ---- Discord's modules ---------------------------------------------------------------------
     // Each says its source path while it loads: require(tracker).fileFinishedImporting("modules/...tsx").

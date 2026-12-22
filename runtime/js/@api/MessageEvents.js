@@ -117,6 +117,7 @@ const onSend = pick => (body, { path, isAnswered, progress, running }) => {
     if (![...sendListeners].some(pick) || typeof body !== "object" || !body) return;
     const channelId = path.split("/")[2];
     const messageObj = { content: body.content ?? "", tts: !!body.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
+    if (body.bare) { delete messageObj.content; C.bareMessage(messageObj); }   // no plugin that is on reads messages
     const options = {
         messageReference: toCamelRef(body.message_reference),
         // Discord's default when a client sends none: everything pings, replies ping the author.
@@ -128,15 +129,15 @@ const onSend = pick => (body, { path, isAnswered, progress, running }) => {
         flags: body.flags ?? 0,
     };
     const props = {
-        content: messageObj.content, channel: ChannelStore.getChannel(channelId),
+        ...(body.bare ? {} : { content: messageObj.content }), channel: ChannelStore.getChannel(channelId),
         hasStickers: !!body.sticker_ids?.length, hasAttachments: !!body.attachments?.length,
         openWarningPopout() { },
     };
     const save = () => {
-        const { content, tts } = messageObj, { flags, allowedMentions } = options;
+        const { tts } = messageObj, content = body.bare ? undefined : messageObj.content, { flags, allowedMentions } = options;
         const mentions = allowedMentions && { ...allowedMentions, parse: [...allowedMentions.parse ?? []] };
         return () => {
-            Object.assign(messageObj, { content, tts });
+            Object.assign(messageObj, body.bare ? { tts } : { content, tts });
             Object.assign(options, { flags, allowedMentions: mentions });
         };
     };
@@ -147,7 +148,7 @@ const onSend = pick => (body, { path, isAnswered, progress, running }) => {
 };
 
 function sendBody(body, messageObj, options) {
-    const out = { ...body, content: messageObj.content, tts: messageObj.tts };
+    const out = { ...body, ...(body.bare ? {} : { content: messageObj.content }), tts: messageObj.tts };
     if (options.flags) out.flags = options.flags; else delete out.flags;
     const am = options.allowedMentions;
     const before = body.allowed_mentions ?? { parse: ["users", "roles", "everyone"], replied_user: true };
@@ -168,18 +169,21 @@ const onEdit = pick => (body, { path, isAnswered, progress, running }) => {
     cancelled => cancelled ? C.CANCEL : { ...body, content: messageObj.content });
 };
 
-const guardSend = onSend(guarding), guardEdit = onEdit(guarding);
+const guardSend = onSend(guarding), guardEdit = onEdit(guarding), otherSend = onSend(ordinary), otherEdit = onEdit(ordinary);
+for (const fn of [guardSend, guardEdit, otherSend, otherEdit]) fn.cinderListeners = true;   // they count as many as they have
 guardSend.cinderProtects = () => [...sendListeners].some(guarding);
 guardEdit.cinderProtects = () => [...editListeners].some(guarding);
 addHttpInterceptor("request", "POST /channels/:id/messages", guardSend);
-addHttpInterceptor("request", "POST /channels/:id/messages", onSend(ordinary));
+addHttpInterceptor("request", "POST /channels/:id/messages", otherSend);
 addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", guardEdit);
-addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", onEdit(ordinary));
+addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", otherEdit);
 
-export function addMessagePreSendListener(listener) { sendListeners.add(C.claim(listener)); return listener; }
-export function addMessagePreEditListener(listener) { editListeners.add(C.claim(listener)); return listener; }
-export function removeMessagePreSendListener(listener) { return sendListeners.delete(listener); }
-export function removeMessagePreEditListener(listener) { return editListeners.delete(listener); }
+export function addMessagePreSendListener(listener) { sendListeners.add(C.claim(listener)); C.sendingChanged?.(); return listener; }
+export function addMessagePreEditListener(listener) { editListeners.add(C.claim(listener)); C.sendingChanged?.(); return listener; }
+export function removeMessagePreSendListener(listener) { const had = sendListeners.delete(listener); C.sendingChanged?.(); return had; }
+export function removeMessagePreEditListener(listener) { const had = editListeners.delete(listener); C.sendingChanged?.(); return had; }
+
+C.sendingListeners = kind => (kind === "send" ? sendListeners : editListeners).size > 0;
 
 // Message clicks: called with (message, channel, event) after the plugins' onMessageClick, for the
 // clicks those get (core: __cinder.messageClick).

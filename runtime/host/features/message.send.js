@@ -11,6 +11,10 @@
 // or false) once it is connected and after each change. Before that it has to find out itself: a plugin
 // that is on but hasn't started counts as one that gave no answer (guards in build.mjs). When the runtime
 // fails altogether, only the saved settings are right: a message held for a plugin must go out once it is off.
+//
+// Nothing of a message comes here while nobody wants to see it: the client also hears listening([kinds]), "send"
+// and "edit", and only asks about those. While no plugin that is on reads messages (host.contents), it gives the body
+// without what the user wrote and without the names of files ({ bare: true }), and takes only the other fields back.
 import { read } from "./lib/http.js";
 
 const ROUTES = {
@@ -39,8 +43,10 @@ export default host => {
     // The answer for a message m, with what Discord wouldn't take left out.
     function check(m, out, session) {
         if (out.cancel) { host.report("cancelled"); return out; }
+        if (m.body.bare && out.body) { delete out.body.content; delete out.body.attachments; }
         // The runtime gives a new body also when nothing in it changed.
         if (!out.body || same(out.body, m.body)) { host.report("same"); return {}; }
+        if (m.body.bare) { host.report("changed"); return out; }
         const { content } = out.body, before = m.body.content;
         if (typeof content !== "string") { host.report("plugin"); return {}; }
         if (!content.trim() && before.trim()) { host.report("empty"); return {}; }
@@ -54,27 +60,31 @@ export default host => {
     }
 
     // Whether a plugin that is on protects something in messages (definePlugin({ protects })).
-    let told, watching;
+    let told, heard, watching;
     function tell() {
         const cinder = globalThis.__cinder;
         if (cinder && watching !== cinder) {
             watching = cinder;
             cinder.pluginHooks.add({ start: tell, stop: tell });
+            cinder.sendingChanged = tell;
         }
         const now = (cinder?.plugins ?? []).some(p => p.started && cinder.protects?.(p.name) &&
             (p.onBeforeMessageSend || p.onBeforeMessageEdit || Object.values(ROUTES).some(r => p.httpRequest?.[r.route])));
-        if (now !== told && host.state() === "yes") host.send("guarded", told = now);
+        if (host.state() !== "yes") return;
+        if (now !== told) host.send("guarded", told = now);
+        const kinds = Object.keys(ROUTES).filter(k => cinder?.sendingWanted?.(k)), text = kinds.join();
+        if (text !== heard) { heard = text; host.send("listening", kinds); }
     }
 
     return {
         connected: tell,
-        disconnected() { told = undefined; },
+        disconnected() { told = heard = undefined; },
         from: {
             message(m) {
                 const session = host.asking;
                 // The user's own switch, for messages as a whole.
                 if (globalThis.__native.settingGet("Cinder", "changeMessages") === "false") { host.report("off"); return {}; }
-                const by = made.get(print(m.channelId, m.body.content));
+                const by = m.body.bare ? undefined : made.get(print(m.channelId, m.body.content));
                 if (by !== undefined && by !== session) return {};
                 const kind = ROUTES[m.kind];
                 const out = read(host.cinder("http", `req:${kind.route}`, kind.path(m), 0, JSON.stringify(m.body)));

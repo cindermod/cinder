@@ -15,6 +15,7 @@ export default cinder => {
     // The first message to someone is sent twice by Discord: it makes the channel, then calls
     // sendMessage again with the same message. Each message object goes through the plugins once.
     const handled = new WeakSet();
+    let listening;   // the kinds that plugins want to see. undefined: the runtime hasn't said yet
     // Without an answer a message goes out as Discord wrote it: a broken Cinder must not keep anyone from using
     // Discord. Only when a plugin that is on protects something in messages it is held. The runtime says that too
     // (guarded), but when it is what fails, only the saved settings are right.
@@ -24,15 +25,16 @@ export default cinder => {
     const filesOf = o => o && Array.isArray(o.attachmentsToUpload) ? o.attachmentsToUpload.filter(f => f && typeof f.filename === "string") : [];
 
     // What a plugin sees is the body of the request (as on desktop); options is Discord's name for the rest.
+    // While no plugin that is on reads messages, without the text and the names of the files.
     const bodyOf = (message, options) => {
-        const o = options || {};
-        const body = { content: message.content, tts: !!message.tts };
+        const o = options || {}, bare = cinder.contents() === false && !isGuarded();
+        const body = bare ? { bare, tts: !!message.tts } : { content: message.content, tts: !!message.tts };
         if (o.messageReference) body.message_reference = o.messageReference;
         if (o.allowedMentions) body.allowed_mentions = o.allowedMentions;
         if (o.stickerIds) body.sticker_ids = o.stickerIds;
         if (o.flags) body.flags = o.flags;
         const files = filesOf(o);
-        if (files.length) body.attachments = files.map((f, i) => ({ id: String(i), filename: f.filename }));
+        if (files.length && !bare) body.attachments = files.map((f, i) => ({ id: String(i), filename: f.filename }));
         return body;
     };
     const FIELDS = [["allowed_mentions", "allowedMentions"], ["flags", "flags"]];
@@ -53,6 +55,8 @@ export default cinder => {
             offer(cinder, off);
             return new Promise(() => { });
         }
+        // Nobody wants to see it: then it isn't shown to anybody. The runtime said so, and nothing has crashed.
+        if (listening && !listening.includes(kind) && !isGuarded()) return go(message, options);
         const before = bodyOf(message, options);
         const use = out => {
             const held = !out && isGuarded();
@@ -64,8 +68,8 @@ export default cinder => {
                 return new Promise(() => { });
             }
             const after = out && out.body;
-            if (!after || typeof after.content !== "string") { handled.add(message); return go(message, options); }
-            const changed = Object.assign({}, message, { content: after.content, tts: !!after.tts });
+            if (!after || !before.bare && typeof after.content !== "string") { handled.add(message); return go(message, options); }
+            const changed = Object.assign({}, message, { content: before.bare ? message.content : after.content, tts: !!after.tts });
             let rest = options;
             for (const [field, name] of FIELDS)
                 if (JSON.stringify(after[field]) !== JSON.stringify(before[field])) rest = Object.assign({}, rest, { [name]: after[field] });
@@ -105,6 +109,7 @@ export default cinder => {
     const check = () => { if (composerDeps && hooked.some(id => Array.prototype.includes.call(composerDeps, id))) cinder.ready(); };
     return {
         late: true,   // the message box's part loads with the first message
+        on: { listening(kinds) { listening = kinds; } },
         module(exports, { id, deps }) {
             const actions = cinder.value(exports, "default");
             if (actions && NAMES.every(k => typeof cinder.value(actions, k) === "function")) {

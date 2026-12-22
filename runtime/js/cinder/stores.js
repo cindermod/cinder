@@ -213,12 +213,14 @@ function putMessage(m) {
     }
     const list = messages.get(m.channel_id);
     const prev = list.get(m.id);
-    const msg = Object.assign(prev ?? {}, m);
-    raw.set(msg, Object.assign({}, prev ? raw.get(prev) : undefined, m));
+    const msg = Object.assign(prev ?? {}, m), whole = Object.assign({}, prev ? raw.get(prev) : undefined, m);
+    // Without contents (host/message.mjs). One that came whole before stays whole.
+    for (const one of [msg, whole]) if (m.bare && !Object.getOwnPropertyDescriptor(one, "content")?.enumerable) C.bareMessage(one); else delete one.bare;
+    raw.set(msg, whole);
     if (m.author) msg.author = putUser(m.author);
     msg.channelId = msg.channel_id;
     msg.editedTimestamp = msg.edited_timestamp ?? null;
-    msg.mentions = (m.mentions ?? msg.mentions ?? []).map(u => typeof u === "string" ? u : (putUser(u), u.id));
+    if (!msg.bare) msg.mentions = (m.mentions ?? msg.mentions ?? []).map(u => typeof u === "string" ? u : (putUser(u), u.id));
     if (m.member && m.guild_id && m.author) putMember(m.guild_id, { ...m.member, user: m.author });
     list.delete(m.id); list.set(m.id, msg);
     if (list.size > MAX_PER_CHANNEL) {
@@ -1052,6 +1054,7 @@ export const DraftStore = {
     ...listeners(),
     getDraft(channelId, type = DraftType.ChannelMessage) {
         if (type !== DraftType.ChannelMessage || String(channelId) !== String(selectedChannelId)) return "";
+        if (!C.contentsWanted()) { C.askedFor("what is in the message box"); return ""; }
         return globalThis.__native.draftText?.() ?? "";
     },
     getState: () => ({}),
@@ -1188,9 +1191,9 @@ addGatewaySendInterceptor("IDENTIFY", d => {
 
 // Message history Phoenix loads over REST (Vencord's MessageStore has these too).
 import { addHttpInterceptor } from "@api/Http";
-addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
+const HISTORY = "GET /channels/:id/messages", putHistory = (body, { status }) => {
     if (status === 200 && Array.isArray(body)) for (const m of body) putMessage(m);
-});
+};
 // Vencord's UserAffinitiesStore: the people you talk to most, from Discord's
 // GET /users/@me/affinities/v2/users ({ user_affinities: [{ other_user_id, is_friend, dm_rank,
 // communication_rank, ... }] }). Cinder fills it only through UserAffinitiesStore.fetch() (one
@@ -1254,16 +1257,40 @@ export const UserAffinitiesStore = {
 // Search results, kept apart from the channels' history (they are not part of it) for the message
 // menu items plugins add to a result's menu (FullSearchContext): { messages: [[message], ...] }.
 const searchResults = new Map();   // id -> message, the last 500
-for (const route of ["GET /guilds/:id/messages/search", "GET /channels/:id/messages/search"])
-    addHttpInterceptor("response", route, (body, { status }) => {
-        if (status !== 200 || !Array.isArray(body?.messages)) return;
-        for (const group of body.messages) for (const m of Array.isArray(group) ? group : [group]) {
-            if (!m?.id) continue;
-            searchResults.delete(m.id);
-            searchResults.set(m.id, m);
-            if (searchResults.size > 500) searchResults.delete(searchResults.keys().next().value);
-        }
-    });
+const SEARCHES = ["GET /guilds/:id/messages/search", "GET /channels/:id/messages/search"], putResults = (body, { status }) => {
+    if (status !== 200 || !Array.isArray(body?.messages)) return;
+    for (const group of body.messages) for (const m of Array.isArray(group) ? group : [group]) {
+        if (!m?.id) continue;
+        searchResults.delete(m.id);
+        searchResults.set(m.id, m);
+        if (searchResults.size > 500) searchResults.delete(searchResults.keys().next().value);
+    }
+};
+// What is in messages is only looked at while a plugin that is on reads messages (always on desktop). Before the
+// first one, nothing of it comes here; after the last, what was kept goes.
+let reading = false, unhook = [];
+// Nobody's, not the plugin's that has just started: the stores only read, and Discord never waits for them.
+C.contentsChanged = on => C.runAs(null, () => {
+    if (on === reading) return;
+    reading = on;
+    for (const f of unhook.splice(0)) f();
+    if (on) unhook = [[HISTORY, putHistory], ...SEARCHES.map(r => [r, putResults])].map(([route, fn]) => addHttpInterceptor("response", route, fn));
+    if (on) { if (C.host.full()) loadOpenChat(); return; }
+    searchResults.clear();
+    messages.clear();
+});
+C.contentsChanged(C.contentsWanted());
+// The chat that is open was loaded before: once, as opening it does.
+function loadOpenChat() {
+    const channelId = selectedChannelId, gen = accountGen;
+    if (!channelId) return;
+    RestAPI.get({ url: `/channels/${channelId}/messages`, query: { limit: 50 } }).then(r => {
+        if (gen !== accountGen || !reading) return;
+        putHistory(r.body, r);
+        C.uiSchedule?.();
+        N.requestRedraw?.();
+    }, () => { });
+}
 
 // The channel open in Phoenix. Phoenix does not tell Cinder, so it is taken from what Phoenix itself
 // sends: guild subscriptions (op 14 / op 37, sent when a guild channel is viewed) and, for any

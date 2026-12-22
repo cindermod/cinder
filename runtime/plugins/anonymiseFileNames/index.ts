@@ -98,6 +98,7 @@ function anonymise(channelId: string, originalFileName: string) {
 export default definePlugin({
     name: "AnonymiseFileNames",
     authors: [Devs.fawn],
+    readsMessages: true,
     description: "Anonymise uploaded file names",
     tags: ["Privacy", "Utility"],
     settings,

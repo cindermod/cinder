@@ -10,7 +10,7 @@ const ANY = new Proxy({}, { get: () => () => { } });
 const FEATURES = ["http.block", "http.url", "http.request", "http.response"];
 // A plugin starts when the phone has all it needs; system: {...} stands in for what others build.
 const start = async (server, options = {}) => {
-    const p = await startPhone({ ...options, discord: { ...server.modules, ...options.discord } });
+    const p = await startPhone({ reads: true, ...options, discord: { ...server.modules, ...options.discord } });
     p.crossed = watch(p);
     return p;
 };
@@ -428,7 +428,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     check("a lookalike isn't it", p.state("http.block"), "missing");
 }
 {   // ---- the runtime's half alone, as Discord's Phoenix client uses it ----
-    const p = await startPhone({ plugins: ["silentTyping"], settings: { SilentTyping: { isEnabled: true, showTypingIn: "" } }, client: FEATURES });
+    const p = await startPhone({ reads: true, plugins: ["silentTyping"], settings: { SilentTyping: { isEnabled: true, showTypingIn: "" } }, client: FEATURES });
     for (const f of FEATURES) p.client.state(f, "yes");
     await p.settle();
     const wanted = Object.fromEntries(p.sent.map(([f, name, ...lists]) => [f, lists]));

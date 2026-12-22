@@ -8,7 +8,7 @@ const round = async p => { for (let i = 0; i < 4; i++) await p.settle(); };
 const start = async (options = {}) => {
     const box = makeBox(), d = makeDiscord(), system = others(options.system);
     for (const id of ["composer.text", "composer.refuse", "commands", "slot.chatbar", "wait"]) delete system[id];
-    const p = await startPhone({ ...options, system, discord: { ...d.files, ...box.files, ...options.files } });
+    const p = await startPhone({ reads: true, ...options, system, discord: { ...d.files, ...box.files, ...options.files } });
     p.C.setSelected("1");
     p.crossed = [];
     p.host.from = (from => (s, id, name, args) => { p.crossed.push(`${id} ${name} ${args}`); return from(s, id, name, args); })(p.host.from);

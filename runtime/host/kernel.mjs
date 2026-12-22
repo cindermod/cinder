@@ -20,6 +20,7 @@
 //   state(session, feature, state)       "starting", "yes" or "missing"
 //   from(session, feature, name, args)   a client or the system calls the runtime. JSON text both ways.
 //   info()                               for __native.hostInfo
+//   contents(on)                         phone.mjs: whether a plugin that is on reads messages
 export function createHost(link, features, contract) {
     const STATES = new Set(["starting", "yes", "missing"]);
     // What a function answers when it can't work. The others answer false.
@@ -38,6 +39,10 @@ export function createHost(link, features, contract) {
     let asking = 0;               // see host.asking
     let active = 0;               // the client that started last is the one on screen
     const cinder = (entry, ...args) => globalThis.__cinder?.[entry]?.(...args);
+    // Whether a plugin that is on reads messages (definePlugin({ readsMessages })). A client asks for it when it
+    // starts, from(session, ":host", "contents", "[]"), and gets ":host" contents(on) at each change. Until it knows,
+    // and while it is false, nothing of what is in a message may leave Discord: only its head (message.mjs).
+    let contents = false;
 
     // ---- states -------------------------------------------------------------------------------
     function stateOf(id) {
@@ -114,6 +119,7 @@ export function createHost(link, features, contract) {
             // Every feature that shows something of plugins asks them again (features/redraw.js).
             again() { for (const [id, m] of modules) if (m.again && stateOf(id) === "yes") run(id, "again", m.again); },
             cinder,
+            get contents() { return contents; },
             // A fixed word for diagnostics. Never anything from Discord.
             report: word => link.report?.(word),
             state: () => stateOf(id),
@@ -130,6 +136,7 @@ export function createHost(link, features, contract) {
     for (const [id, m] of modules) if (m.from?.gaveUp) throw new Error(`host: ${id} can't have from.gaveUp`);
     function from(session, id, name, args) {
         if (session !== 0 && !sessions.has(session)) return;   // a client that is over
+        if (id === ":host" && name === "contents") return JSON.stringify(contents);
         // The client's time ran out, and it has gone on without the answer.
         if (name === "gaveUp") { waiting.delete(JSON.parse(args)[0]); return; }
         // The same without waiting: the answer goes back as :asked(n, answer), null when it failed.
@@ -194,5 +201,10 @@ export function createHost(link, features, contract) {
         },
         from,
         info,
+        contents(on) {
+            if (on === contents) return;
+            contents = on;
+            for (const s of sessions.keys()) link.send(s, ":host", "contents", `[${on}]`);
+        },
     };
 }

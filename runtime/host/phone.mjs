@@ -39,6 +39,9 @@ export function start({ boot, plugins, choices = {} }) {
 
     run(link.source("cinder"));
     const C = globalThis.__cinder;
+    // Before a plugin that reads messages starts, and after the last one is off (docs/host-contract.md, "Message contents").
+    const contents = () => { const on = C.contentsWanted(); host.contents(on); C.contentsChanged?.(on); };
+    C.pluginHooks.add({ start: contents, stop: contents });
     // Whose code runs now, in memory that survives a crash (docs/crash-notes.md): one number, written directly.
     const trail = link.trail, LANE = 8, STEP = 1;
     const numbers = new Map();

@@ -775,6 +775,7 @@ export default definePlugin({
     description: "Review other users (Adds a new settings to profiles)",
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
+    readsMessages: false,   // .content is a review's
     requires: ["signin"],
     settings,
 

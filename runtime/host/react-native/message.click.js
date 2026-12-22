@@ -20,7 +20,7 @@ export default cinder => {
             const id = event.nativeEvent.messageId, data = getMessageData.call(handlers, id);
             // One that is still being sent, or wasn't, has no id of Discord's yet.
             if (!data || !data.message || !data.message.author || /^SEND/.test(data.message.state) && data.message.state !== "SENT") return false;
-            const answer = cinder.call("click", messageOf(data.message, data.messageChannel));
+            const answer = cinder.call("click", messageOf(cinder, data.message, data.messageChannel));
             if (!answer) return false;
             for (const { cmd, id: which } of answer.cmds) if (cinder.own(DO, cmd) && which === data.message.id)
                 try { DO[cmd](id); } catch (e) { cinder.report("tap"); }

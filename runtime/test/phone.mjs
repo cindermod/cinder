@@ -24,12 +24,14 @@
 // client with these features. phone.sent has what it got, phone.client.from(feature, name, ...args) asks
 // the runtime, phone.client.state(feature, "yes").
 //
+// reads: true           a plugin that reads messages is on (docs/host-contract.md, "Message contents")
+//        "sending"      and it wants to see what is sent and edited
 // crashed: ["NoTrack"]   names of plugins that are on, but off after a crash
 import vm from "node:vm";
 import { start } from "../host/phone.mjs";
 import { reactNative, runtime } from "../host/build.mjs";
 
-export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, bridge, crashed = [] } = {}) {
+export async function startPhone({ plugins = [], settings = {}, system = {}, reads, discord, client, without, bridge, crashed = [] } = {}) {
     const { modules, info } = await runtime(plugins);
     system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
@@ -62,9 +64,13 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             },
     };
     const phone = start(info);
+    // reads: true, a plugin that is on reads messages, so what is in them comes. changed(): a test has put a plugin
+    // into C.plugins by hand, where nobody notices.
+    const changed = () => { phone.host.contents(phone.C.contentsWanted()); phone.C.contentsChanged(phone.C.contentsWanted()); phone.C.sendingChanged?.(); };
+    if (reads) { phone.C.definePlugin({ name: "Reader", description: "", authors: [], required: true, readsMessages: true, ...(reads === "sending" ? { onBeforeMessageSend() { }, onBeforeMessageEdit() { } } : {}) }); phone.C.syncOne("Reader"); }
 
     const out = {
-        C: phone.C, host: phone.host, shim: phone.load, trail, notes, log, outcomes, reports, failed, sent, saved, info,
+        changed, C: phone.C, host: phone.host, shim: phone.load, trail, notes, log, outcomes, reports, failed, sent, saved, info,
         state: id => JSON.parse(phone.host.info()).features[id],
         setPlugin(name, wanted) { on[wanted ? "add" : "delete"](name); gen++; phone.sync(); },
         status: name => JSON.parse(phone.status())[name],
@@ -81,7 +87,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
         startClient: ids => {
             const session = ++sessions;
             phone.host.connect("test", ids, session);
-            receivers.set(session, (feature, name, args) => sent.push([feature, name, ...JSON.parse(args)]));
+            receivers.set(session, (feature, name, args) => feature !== ":host" && sent.push([feature, name, ...JSON.parse(args)]));
             return {
                 session,
                 state: (id, state) => phone.host.state(session, id, state),
