@@ -15,7 +15,7 @@ import support_report  # noqa: E402
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     root = tmp_path / "private-home"
-    root.mkdir()
+    root.mkdir(mode=0o700)
     monkeypatch.setenv("CINDER_DATA_DIR", str(root))
     monkeypatch.setenv("HOME", str(root))
     monkeypatch.setenv("WAYLAND_DISPLAY", "private-display")
