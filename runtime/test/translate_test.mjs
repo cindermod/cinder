@@ -118,8 +118,11 @@ check("forwarded-message previews get no translation", Translate.renderMessageAc
 // ---- Auto Translate ---------------------------------------------------------------------------
 s.sentInput = "auto"; s.sentOutput = "fr";
 const msg = { content: "hello" };
-await Translate.onBeforeMessageSend("1", msg);
-check("Auto Translate off: unchanged", msg.content, "hello");
+const off = Translate.onBeforeMessageSend("1", msg);
+check("Auto Translate off: unchanged, and nothing to wait for", [msg.content, off], ["hello", undefined]);
+s.autoTranslate = true;
+check("Auto Translate on, an empty message: nothing to wait for", Translate.onBeforeMessageSend("1", { content: "" }), undefined);
+s.autoTranslate = false;
 s.autoTranslate = true;
 reset(); answers.push(google("en", "bonjour"));
 await Translate.onBeforeMessageSend("1", msg);

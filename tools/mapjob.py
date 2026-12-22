@@ -20,8 +20,8 @@ work/stock, write last-run.json.
 Without --key-store the maps stay unsigned in maps/ (an outbox for `mappipeline.py sign --all`), and
 nothing new is published. Exit codes: 0 all went well; 1 a target failed or a map is experimental
 (a finder needs fixing); 2 signing, publishing or uploading failed, publish refused a map for
-something other than waiting for a signature, or no key was given; 3 another run holds the lock;
-4 the run itself stopped with an error (fetch raised, the disk filled up, ...) or last-run.json
+something other than waiting for a signature or being replaced already, or no key was given; 3 another
+run holds the lock; 4 the run itself stopped with an error (fetch raised, the disk filled up, ...) or last-run.json
 couldn't be written. Whatever happens, last-run.json is attempted and job.lock is removed.
 """
 import argparse
@@ -102,9 +102,9 @@ def prune_stock(work):
 
 
 def _expected_refusal(why, min_status):
-    """publish() refusing a map that waits for a signature, or is below --min-status, is expected;
-    anything else (a bad signature, a wrong name, a verified map without live evidence) is not."""
-    return why == "unsigned" or (why.startswith("status ") and why.endswith(f" is below {min_status}"))
+    """publish() refusing a map that waits for a signature, is below --min-status or was replaced in the
+    tree by a refreshed one is expected; anything else (a bad signature, a wrong name, a verified map without live evidence) is not."""
+    return why in ("unsigned", mappublish.OLDER) or (why.startswith("status ") and why.endswith(f" is below {min_status}"))
 
 
 def _steps(root, maps, tree, work, cinder_min, channels, platforms, key_store, to, min_status,
@@ -155,6 +155,9 @@ def _steps(root, maps, tree, work, cinder_min, channels, platforms, key_store, t
             if not _expected_refusal(why, min_status):
                 summary["problems"].append(f"not published: {os.path.relpath(p, root)}: {why}")
                 code = 2
+        summary["stale"] = {r["name"]: r["not_looked_for"] for r in mp.stale_maps(tree)}
+        for name, lacks in summary["stale"].items():
+            log(f"stale: {name}: rebuild it, its finders never looked for {', '.join(lacks)}")
         if to:
             (upload or mappublish.upload)(tree, to)
             log(f"uploaded {tree} to {to}")

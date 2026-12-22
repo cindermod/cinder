@@ -50,7 +50,7 @@ def code(at, parts):
 
 
 def get_on_click(trusted=TRUSTED, test="84c0", jcc="74", result="4189c7", second=None, downloads=(DOWNLOAD,),
-                 none=NONE_TEST, domain=(DOMAIN,), dtest="84c0"):
+                 none=NONE_TEST, domain=(DOMAIN,), dtest="84c0", first="4189c4"):
     """call external; nop; mov r12d, eax; test al, al; je SKIP; mov rcx, rdi; call trusted; nop;
     mov r15d, eax; SKIP: [the same again for `second`]; for each of `downloads`: lea rcx, [rbp + 0x58];
     call it; nop; `none`. Then the domain check: one call, `call; nop; dtest; jne +1; nop`, or two
@@ -58,7 +58,7 @@ def get_on_click(trusted=TRUSTED, test="84c0", jcc="74", result="4189c7", second
     def ask(t):
         tail = [("call", t), "90", result]
         skip = len(code(0, tail)) + 3                                  # + mov rcx, rdi
-        return [("call", EXTERNAL), "90", "4189c4", test, jcc + f"{skip:02x}", "4889f9"] + tail
+        return [("call", EXTERNAL), "90", first, test, jcc + f"{skip:02x}", "4889f9"] + tail
     if len(domain) == 2:
         dom = [("call", domain[0]), "90", "eb06", ("call", domain[1]), "90", dtest, "7501", "90"]
     else:
@@ -262,6 +262,33 @@ def test_download_ret_refusals():
     assert "expected shape" in refused(find, {**REAL, GOC: get_on_click(none="48837d60ff")})  # cmp [rbp + 0x60]: not out
     # the domain answer doesn't depend on it
     assert run(P._masked_link_domain, {**REAL, GOC: get_on_click(none="48837d60ff")}) == {"fn": DOMAIN, "rets": [DOMAIN_RET]}
+
+
+# 2.0.102033 (canary) keeps the external check's bool on the stack:
+# `mov byte ptr [rbp + 0x3dc], al; cmp byte ptr [rbp + 0x3dc], 0; je`, and the answer `mov dword ptr [rbp + 0x3b4], eax`
+SPILL, SPILL_TEST, SPILL_RESULT = "8885dc030000", "80bddc03000000", "8985b4030000"
+SPILLED = {**REAL, GOC: get_on_click(first=SPILL, test=SPILL_TEST, result=SPILL_RESULT)}
+
+
+def test_trusted_found_with_the_bool_on_the_stack():
+    img = FakeImage(SPILLED)
+    ops = [(i.mnemonic, i.op_str) for i in img.disasm(*img.func_of(GOC))]
+    assert ops[2:4] == [("mov", "byte ptr [rbp + 0x3dc], al"), ("cmp", "byte ptr [rbp + 0x3dc], 0")]
+    assert ops[7:9] == [("nop", ""), ("mov", "dword ptr [rbp + 0x3b4], eax")]
+    assert run(P._masked_link_trusted, SPILLED) == {"fn": TRUSTED, "ret": GOC + 0x1d}
+    assert run(P._masked_link_domain, SPILLED)["fn"] == DOMAIN
+
+
+def test_trusted_refusals_with_the_bool_on_the_stack():
+    find = P._masked_link_trusted
+    # compares another slot than the one it stored
+    assert "found 0" in refused(find, {**REAL, GOC: get_on_click(first=SPILL, test="80bde003000000")})
+    # compares against 1, not 0
+    assert "found 0" in refused(find, {**REAL, GOC: get_on_click(first=SPILL, test="80bddc03000001")})
+    # stores a byte that is not al
+    assert "found 0" in refused(find, {**REAL, GOC: get_on_click(first="889ddc030000", test=SPILL_TEST)})
+    # the cmp without the store
+    assert "found 0" in refused(find, {**REAL, GOC: get_on_click(test=SPILL_TEST)})
 
 
 def test_trusted_refusals():
