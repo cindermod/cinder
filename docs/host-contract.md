@@ -276,22 +276,24 @@ Run it with `node runtime/test/run_all.mjs phone`.
 
 The names and texts in rows of messages, members, chats and channels, the typing text and the colours of names. Discord draws them while the user scrolls, so **drawing never waits for a plugin**. Don't use `cinder.call` there.
 
-A row takes the last answer it has, at once. New questions go to the plugins together, and a row is drawn again only when its answer has changed. The runtime's halves are done and tested. For React Native, `react-native/lib/drawn.js` does the other side:
+A row takes the last answer it has, at once. New questions go to the plugins together, and a row is drawn again only when its answer has changed. The runtime's halves are done and tested. For React Native, `react-native/lib/drawn.js` does the other side, and `react-native/lib/rows.js` does all of it for what React draws. `react-native/text.memberRow.js` is a short example:
 
 ```js
-import { drawn } from "./lib/drawn.js";
+import { beside, rows } from "./lib/rows.js";
 
 export default cinder => {
-    const names = drawn(cinder, keys => { /* tell Discord to draw the rows of these keys again */ });
+    const row = rows(cinder);
     return {
+        late: true, several: true,
+        on: row.on,
         module(exports, { path }) {
-            if (path !== "modules/chat/useTypingText.tsx") return;
-            // Replace the function that makes the text:
-            //   const answer = names.get("some", "some", text);
-            //   return answer ? ...answer.parts... : text;
-            // then cinder.ready();
+            if (path === LIST) row.list(exports, "default");      // starts anew when a plugin is switched on
+            if (path !== ROW) return;
+            const hooked = row.component(exports, "default", (tree, { user }) =>
+                // Behind the name, an element of our own. Only that is drawn again when the answer comes.
+                beside(cinder, tree, isName, row.h(row.After, { id: user.id, question: [user.id] })));
+            if (hooked) cinder.ready(); else cinder.missing();
         },
-        on: names.on,
     };
 };
 ```
@@ -303,18 +305,23 @@ export default cinder => {
 | `text.memberRow` | `"text", guildId, userId, isOwner` or `"crown", guildId` | text after the name, or the id of the owner |
 | `text.dmRow` | `channelId, userId` | text after the name |
 | `text.channelRow` | `channelId, name` | the new name |
-| `text.typing` | `"several"` or `"some", text` | the new text |
+| `text.typing` | `"several", who` or `"some", name` | the new text, for the whole line or for one of its names |
 | `color.user` | `kind, guildId, userId, name` | `"#rrggbb"` |
 
 - `get` gives `undefined` for "leave it as it is".
+- **Nothing is asked while no plugin wants it.** The runtime's half tells the client `wanted(false)`, `wanted(true)` or `wanted(["text", "crown"])`, the kinds of question that running plugins answer. A client that hasn't heard yet asks. After `false` it forgets all answers and draws Discord's own; when something new is wanted, it draws its lists again. A half says what is wanted with the third argument of `features/lib/drawn.js`.
+- **`who`** is any text that changes when other people type, so that a new answer is asked for. The plugin doesn't get it.
+- **`kind`** of a colour is `voice`, `mention`, `typing` or `roleHeader` (the title of a role in the member list, which has no `userId`). A phone says whose name it is; desktop's `mention` and `typing` only have the name. `name` is without the @.
+- A colour is used as Discord uses the colour of a role: only if the user has role colours in names switched on, and mixed with black or white where it couldn't be read on the theme's background (`react-native/lib/colour.js`).
+- `text.dmRow` isn't asked about groups: with an empty `userId` the runtime would take the first person in it.
 - A text is `{ parts: ["12 ms ", { icon }], tip }`. Pictures only come when `image.inline` is `yes`, which a client says when it can draw them.
 - `message` is written as Discord's API does (`channel_id`, not `channelId`), with only the fields of the shape `message` in `gateway.json`.
 - `redraw` needs nothing from a client. The runtime's half does it alone.
-- **Elements** (`slot.message`, `slot.serverList`, `slot.account`, `slot.settingsFooter`) come by themselves: `on.set(name, tree)` gets the tree of a place, or null when it is empty. A tap goes back with `cinder.post("click", id)`, typing with `cinder.post("input", id, text)`.
+- **Elements** (`slot.message`, `slot.serverList`, `slot.account`, `slot.settingsFooter`) come by themselves: `on.set(name, tree)` gets the tree of a place, or null when it is empty. A tap goes back with `cinder.post("click", id)`, typing with `cinder.post("input", id, text)`. `react-native/lib/slot.js` does this, and draws the tree.
 - **A double tap** (`message.click`) is no drawing: there `cinder.call("click", message)` is right.
 - An empty file in `react-native/` would claim that the feature is being looked for. Add it when it finds something.
 
-`runtime/test/phone_drawn_test.mjs` has an example for every one of these. Start your half's test from it.
+`runtime/test/phone_drawn_test.mjs` has an example for every one of these. For React Native, `phone_lists.mjs` has Discord's lists, and counts how often each of its components is drawn. `node --jitless runtime/test/phone_lists_cost.mjs` measures what a hooked row costs.
 
 ### Before you open a pull request
 
@@ -383,7 +390,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` | plugin ShowHiddenChannels |
 | `text.typing` | The text of the typing indicator. | - | `typingSeveral` `typingDecorate` | - |
 | `color.user` | The colour of a name where Discord doesn’t use the role colour. | - | `userColor` | - |
-| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @utils/misc, cinder/stores, plugin Updater |
+| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @api/MemberListDecorators, @utils/misc, cinder/stores, plugin Updater |
 | `image.inline` | A small icon or picture inside a line of text. | `iconMarker` `imageMarker` | - | cinder, cinder/ui, plugin TypingTweaks |
 | `image.decode` | The pixels of a picture, to draw on a canvas. | `decodeImage` | - | cinder/canvas |
 | `files.pick` | Let the user choose a file. | `openFile` | `fileDone` | @api/Upload |
