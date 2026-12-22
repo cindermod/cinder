@@ -73,6 +73,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     @objc public var onReport: ((String) -> Void)?
     /// Opens a link outside the app. Not there in an app extension.
     @objc public var openLink: ((URL) -> Void)?
+    /// Shows a web page in a browser view inside the app.
+    @objc public var openPage: ((URL) -> Void)?
     /// What the plugins can do here changed. Any thread.
     var onChange: (() -> Void)?
     /// An element tree for the settings, by its place. "" when it is gone. Any thread.
@@ -322,6 +324,7 @@ final class SystemLink: NSObject, CinderFeatureHost {
     func report(_ word: String) { host?.onReport?(word) }
     func tree(_ slot: String, _ tree: String) { host?.onTree?(slot, tree) }
     var openLink: ((URL) -> Void)? { host?.openLink }
+    var openPage: ((URL) -> Void)? { host?.openPage }
 }
 
 /// The settings screen itself (Settings.swift).

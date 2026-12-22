@@ -4,7 +4,7 @@ import Foundation
 @objc public enum CinderMessagesState: Int, CaseIterable {
     /// Cinder is not in Discord. The app around it shows what the plugins do to a draft.
     case drafts
-    /// The hook is in, but the message box has not been seen to use it yet.
+    /// Discord hasn't loaded the part that sends messages yet.
     case looking
     /// Messages go through the plugins.
     case active
@@ -14,6 +14,8 @@ import Foundation
     case skipped
     /// This version of Discord doesn't have what the hook needs.
     case unsupported
+    /// The hook is in. No message has gone through it yet, and only that shows that Discord uses it.
+    case ready
 
     /// What the settings say when messages stay as they are. `on` is the user's switch, `skipsLeft`
     /// how many starts after this one go without the hook too.
@@ -24,7 +26,9 @@ import Foundation
             return ("Your messages stay as you write them", "Switch this on to use the plugins below.")
         case .active: return nil
         case .looking:
-            return ("Not confirmed yet", "Cinder knows whether it can change your messages once you have opened a chat. If this stays, it doesn’t work with this version of Discord.")
+            return ("Waiting for Discord", "Discord hasn’t loaded its messages yet. If this stays after you have opened a chat, Cinder can’t change messages in this version of Discord.")
+        case .ready:
+            return ("Ready for your first message", "Cinder is in place. It knows for sure that it works once you send a message.")
         case .leftOut:
             return ("Close and reopen Discord", "Cinder was switched off when Discord started, so it can’t change your messages until the next start.")
         case .skipped:

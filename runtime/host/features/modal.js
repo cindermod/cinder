@@ -1,13 +1,6 @@
 // modalOpen(key), modalClose(key). What is in the window comes as the slot "modal:<key>": the
 // description that cinder/ui.js makes (describe). Taps and typing go back with the ids in it.
-import { parts } from "./lib/text.js";
-
-// A text with small pictures in it (image.inline) goes in parts, as in rows.
-const readable = node => {
-    if (!node) return node;
-    if (node.t === "text") return /[\uE0C1\uE0C2]/.test(node.s) ? { ...node, s: "", parts: parts(node.s)?.parts ?? [] } : node;
-    return node.c ? { ...node, c: node.c.map(readable) } : node;
-};
+import { readable } from "./lib/text.js";
 
 export default host => {
     const trees = new Map();   // key -> tree, as JSON text
