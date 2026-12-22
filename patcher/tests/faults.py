@@ -110,8 +110,12 @@ class Faults:
 
         def fdopen(fd, mode="r", *a, **k):   # (tempfile.mkstemp's file)
             path = paths.pop(fd, None)
-            half = path is not None and any(c in mode for c in "wax+") and self._step("write", path)
             f = real_fdopen(fd, mode, *a, **k)
+            try:
+                half = path is not None and any(c in mode for c in "wax+") and self._step("write", path)
+            except BaseException:   # (Windows does not delete a file that is still open)
+                f.close()
+                raise
             return _Half(f, self._fail) if half else f
 
         def copy2(src, dst, *a, **k):   # (on Windows it does not go through open)
