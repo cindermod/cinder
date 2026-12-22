@@ -159,10 +159,10 @@ static CinderLoader *loader;
 // What is saved and what the system's log gets: the fixed words of our own code. Anything longer or with other
 // signs in it isn't one, wherever it came from.
 static NSString *word(NSString *text) {
-    static NSCharacterSet *others;
+    static NSRegularExpression *fixed;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ others = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-=: "].invertedSet; });
-    return text.length <= 48 && [text rangeOfCharacterFromSet:others].location == NSNotFound ? text : @"other";
+    dispatch_once(&once, ^{ fixed = [NSRegularExpression regularExpressionWithPattern:@"^(?!.*[0-9]{4})[A-Za-z0-9.=: -]{1,48}$" options:0 error:nil]; });
+    return [fixed firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] ? text : @"other";
 }
 
 - (void)count:(NSString *)what {
