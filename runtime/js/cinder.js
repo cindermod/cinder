@@ -862,6 +862,9 @@
     // for the document keydown listeners Vencord plugins add. Phoenix has no DOM to listen on, so a
     // plugin names its combos up front; core/links.cpp swallows them in Phoenix's window (Vencord's
     // preventDefault) and onKeyDown gets a KeyboardEvent-like object. Windows only for now.
+    // Modifiers: ctrl, shift, alt, meta (Cmd on macOS, the Windows key on Windows), and primary: the
+    // platform's main shortcut key, Cmd on macOS and Ctrl elsewhere (cinder/keys primaryKey(e) for
+    // the event). mods bits: 1 ctrl, 2 shift, 4 alt, 8 meta.
     const VK_NAMES = { 8: "Backspace", 9: "Tab", 13: "Enter", 27: "Escape", 32: " ", 33: "PageUp", 34: "PageDown", 35: "End", 36: "Home",
         37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown", 45: "Insert", 46: "Delete" };
     const NAME_VK = { space: 32, esc: 27 };
@@ -874,12 +877,17 @@
         if (/^[a-z0-9]$/.test(k)) return k.toUpperCase().charCodeAt(0);
         return -1;
     }
+    // The one place that says which key "primary" is: the keybinds below, cinder/keys primaryKey(e)
+    // and its name PRIMARY_KEY all ask this, so what a setting says and what works can't differ.
+    const primaryIsCmd = () => hostPlatform() === "macos";
     function keybindCombos(p) {
         const out = [];
         for (const b of Array.isArray(p.keybinds) ? p.keybinds : []) {
             const vk = keyVk(b?.key);
             if (vk < 0) { report(`${p.name} keybinds`, new Error(`unknown key ${JSON.stringify(b?.key)}`)); continue; }
-            out.push([vk, (b.ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0)]);
+            const mac = primaryIsCmd();
+            const ctrl = b.ctrl || (b.primary && !mac), meta = b.meta || (b.primary && mac);
+            out.push([vk, (ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0) | (meta ? 8 : 0)]);
         }
         return out;
     }
@@ -934,7 +942,7 @@
                 const before = cmds.length;
                 const e = {
                     type: "keydown", key, code, keyCode: vk, which: vk,
-                    ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false,
+                    ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: !!(mods & 8),
                     repeat: repeat === true || repeat === "1", defaultPrevented: true, preventDefault() {}, stopPropagation() {},
                 };
                 try {
@@ -1546,7 +1554,7 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
-        host, openUrl,
+        host, openUrl, primaryIsCmd,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
         // it again, give functions that are gone a stand-in, and start or stop the plugins whose
         // switch that changed.
@@ -1777,7 +1785,7 @@
             const k = JSON.parse(keys || "{}");
             let prevented = false;
             const event = {
-                detail: Number(clicks), button: 0, shiftKey: !!k.shift, ctrlKey: !!k.ctrl, altKey: !!k.alt, metaKey: false,
+                detail: Number(clicks), button: 0, shiftKey: !!k.shift, ctrlKey: !!k.ctrl, altKey: !!k.alt, metaKey: !!k.meta,
                 cinderKeys: { backspace: !!k.backspace },
                 preventDefault() { prevented = true; }, stopPropagation() { },
             };
