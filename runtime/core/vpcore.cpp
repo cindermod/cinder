@@ -387,8 +387,10 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     g_map_loaded = true;
     if (MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return;
     g_mh_ready = true;
+#if !defined(_M_ARM64)   // x64 hooks (see vp_main)
     loading_quotes_install();
     asset_overrides_install();   // before the first frame draws Phoenix's icons
+#endif
 }
 #endif
 
@@ -477,6 +479,18 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
+#if defined(_M_ARM64)
+    // Windows on ARM64: every hook below is written for the x64 Rust ABI (results through a first
+    // pointer argument where AArch64 Rust uses x8, x64 code stubs), so none starts until it is
+    // ported (platform/mac/*_mac.cpp has the arm64 versions to start from). The symbol map is
+    // loaded and the hook library is up; settings, the settings window and the crash log run.
+    // JS plugins run: every native that reaches Phoenix waits for its part's install and answers
+    // "not available" until then. Plugins' native.cpp (patches and helpers) stays off entirely.
+    vp_log("vpcore: Windows ARM64: Phoenix hooks are not ported yet; settings, the settings window and JS plugins start");
+    cinder_log_native_patches_skipped("not ported to Windows ARM64 yet");
+    cinder_js_start();
+    return 0;
+#endif
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
     // build; what comes after the check still uses fixed ones.
     context_menu_install();
