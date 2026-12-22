@@ -393,7 +393,8 @@ void draw(HDC dc, int W, int H) {
                 const OptRow& r = rows[j];
                 text(dc, S.label, kText, title_of(o.key), {tx0, oy, r.lx1, oy + r.lh});
                 text(dc, S.caption, kMuted, widen(o.description), {tx0, oy + r.lh + px(2), r.lx1, oy + r.lh + px(2) + r.dh});
-                if (o.type == OptionType::Boolean) {
+                if (o.unavailable) {   // its description says why: nothing to click
+                } else if (o.type == OptionType::Boolean) {
                     draw_switch(g, cx1 - sw, oy + (r.h - sh) / 2, bool_of(p, o));
                     add_hit({x0, oy - gap / 2, x1, oy + r.h + gap / 2}, kOption, i, j);   // whole row toggles
                 } else {

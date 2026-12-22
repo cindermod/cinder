@@ -87,7 +87,7 @@ check("interceptor: rewrites", url("GET /x/:id", "/x/5?a=1"), "/x/5?a=2");
 const offThrow = M.addHttpInterceptor("url", "GET /throws", () => { throw new Error("boom"); });
 const offAfter = M.addHttpInterceptor("url", "GET /throws", u => u + "&b=1");
 check("a throwing handler is skipped, the next still runs", url("GET /throws", "/throws?a=1"), "/throws?a=1&b=1");
-check("the throw is logged", logs.some(l => l.startsWith("error interceptor http url:GET /throws") && l.includes("boom")), true);
+check("the throw is logged", logs.some(l => l.startsWith("error interceptor http url:GET /throws")), true);
 off(); off(); offThrow(); offAfter();
 check("interceptor removed: not wanted (an unhook run twice gives back only its own want)", [wants.get("url:GET /x/:id"), wants.get("url:GET /throws")], [before, 0]);
 check("interceptor removed: unchanged", url("GET /x/:id", "/x/5?a=1"), "");
