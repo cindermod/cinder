@@ -62,8 +62,11 @@ const settings = definePluginSettings({
 const renamed = new Map<string, string>();
 
 function anonymise(originalFileName: string) {
-    if (!settings.store.anonymiseByDefault || typeof originalFileName !== "string") return originalFileName;
+    if (typeof originalFileName !== "string") return originalFileName;
+    // Named in its upload slot already: the message names it the same way, also when the setting
+    // was switched off in between (the uploaded file already went out under that name).
     if (renamed.has(originalFileName)) return renamed.get(originalFileName)!;
+    if (!settings.store.anonymiseByDefault) return originalFileName;
 
     const tarMatch = tarExtMatcher.exec(originalFileName);
     const extIdx = tarMatch?.index ?? originalFileName.lastIndexOf(".");
@@ -95,6 +98,9 @@ export default definePlugin({
     description: "Anonymise uploaded file names",
     tags: ["Privacy", "Utility"],
     settings,
+    // Runs before slow plugins (Translate), and a message is never sent without it where the host
+    // can stop it (js/cinder.js "answers that come later").
+    protects: "file names",
 
     httpRequest: {
         "POST /channels/:id/attachments"(body) {

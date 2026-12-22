@@ -102,7 +102,7 @@ function Sheet({ cinder, target, sheet, rows: known, close }) {
 }
 export function hiding(cinder, target, sheet, known) {
     const { h, Boundary, close } = ui(cinder);
-    return h(Boundary, { key: sheet.key === null ? undefined : sheet.key, or: sheet }, h(Sheet, { cinder, target, sheet, rows: known, close: () => close() }));
+    return h(Boundary, { key: sheet.key === null ? undefined : sheet.key, instead: sheet }, h(Sheet, { cinder, target, sheet, rows: known, close: () => close() }));
 }
 function without(cinder, sheet, keys) {
     const { React } = ui(cinder), intl = cinder.find("intl/index.native.tsx");
