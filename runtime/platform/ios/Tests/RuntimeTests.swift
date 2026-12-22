@@ -401,6 +401,37 @@ final class RuntimeTests: XCTestCase {
         XCTAssertFalse(start().host.crashExplained)
     }
 
+    /// A protecting plugin that a crash switched off: on for the user, and theirs to decide.
+    func testProtectionAfterACrash() throws {
+        let store = try defaults()
+        SettingsStore(defaults: store).set("AnonymiseFileNames", "enabled", true)
+        func start(crashedIn plugin: String?) -> CinderHost {
+            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+            if let plugin {
+                let before = Trail(file: file)
+                before.phase(.open)
+                before.set(.reactNative, plugin: Trail.id(plugin), feature: 0, step: .effect)
+            }
+            return CinderHost(defaults: store, trail: Trail(file: file))
+        }
+        var host = start(crashedIn: "AnonymiseFileNames")
+        XCTAssertEqual([host.isOn("AnonymiseFileNames"), host.isOff("AnonymiseFileNames")], [true, true])
+        XCTAssertFalse(host.running.contains("AnonymiseFileNames"))
+        host.decide("AnonymiseFileNames", again: true)
+        XCTAssertEqual([host.isOn("AnonymiseFileNames"), host.isOff("AnonymiseFileNames")], [true, false])
+        host = start(crashedIn: "AnonymiseFileNames")
+        host.decide("AnonymiseFileNames", again: false)
+        XCTAssertEqual([host.isOn("AnonymiseFileNames"), host.isOff("AnonymiseFileNames")], [false, false])
+        // Only for a plugin that is off after a crash.
+        host.decide("TextReplace", again: true)
+        XCTAssertFalse(host.isOn("TextReplace"))
+        // One that is always on is left out too.
+        host = start(crashedIn: "NoTrack")
+        _ = host.evaluate("1")
+        XCTAssertEqual([host.isOn("NoTrack"), host.isOff("NoTrack")], [true, true])
+        XCTAssertFalse(host.running.contains("NoTrack"))
+    }
+
     @MainActor func testDrafts() async throws {
         let store = try defaults(), runtime = CinderRuntime(defaults: store)
         XCTAssertFalse(runtime.welcomeSeen)

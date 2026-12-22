@@ -15,6 +15,7 @@ const start = async (options = {}) => {
     return { box, d, p };
 };
 const N = () => globalThis.__native;
+const OMW = { TextReplace: { stringRules: [{ id: "1", name: "", find: "omw", replace: "omw home", onlyIfIncludes: "" }], regexRules: [] } };
 
 {   // ---- the text in the box ----
     const { box, p } = await start();
@@ -191,5 +192,35 @@ const N = () => globalThis.__native;
     p.shim("@utils/discord").insertTextIntoChatInputBox("<@20> and <@!21> ");
     await round(p);
     check("the name, and an unknown user as they were", chat.text(), "@ann and <@!21> ");
+}
+{   // ---- a protecting plugin is off after a crash: files wait for the user's word ----
+    const file = () => ({ filename: "my name.png", resetState() { } });
+    for (const again of [true, false]) {
+        const { box, d, p } = await start({ plugins: ["anonymiseFileNames", "textReplace"], crashed: ["AnonymiseFileNames"], settings: OMW });
+        const chat = box.open(p, "1"), setUploads = () => p.discord.r("actions/UploadAttachmentActionCreators.tsx").default.setUploads({ channelId: "1", uploads: [file()], draftType: 0 });
+        chat.type("omw"); chat.send();
+        await round(p);
+        check("a message without files goes out", [box.sent.length, box.sent[0]?.[1].content, d.alerts.length], [1, "omw home", 0]);
+        setUploads();
+        chat.type("look"); chat.send();
+        await round(p);
+        check("one with files stays in the box", [box.sent.length, chat.text(), box.uploads.get("1")?.map(f => f.filename)], [1, "look", ["my name.png"]]);
+        const [alert] = d.alerts;
+        ok("the user is told why, and has both ways out", /^AnonymiseFileNames protects file names, but it is off since Discord closed/.test(alert.text) && alert.buttons.map(b => b.text).join() === "Try again,Switch it off,Not now", JSON.stringify(alert));
+        chat.send();
+        await round(p);
+        check("asked once while it is open", d.alerts.length, 1);
+        alert.buttons[2].onPress();
+        chat.send();
+        await round(p);
+        check("not now: it still waits", [box.sent.length, d.alerts.length, chat.text()], [1, 2, "look"]);
+        d.alerts[1].buttons[again ? 0 : 1].onPress();
+        await round(p);
+        chat.send();
+        await round(p);
+        const name = box.sent[1]?.[2].attachmentsToUpload[0].filename;
+        ok(again ? "tried again: it runs, and the file has another name" : "switched off: it goes out as it is", box.sent.length === 2 && (name === "my name.png") === !again && p.status("AnonymiseFileNames").started === again, name);
+        check("nothing failed", p.failed, []);
+    }
 }
 done();

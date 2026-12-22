@@ -64,6 +64,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         "npm:react": () => ({ ...React }),
         "npm:jsx": () => ({ ...jsxRuntime }),
         "npm:react-native": () => ({
+            Alert: { alert(title, text, buttons, options) { self.alerts.push({ title, text, buttons, options }); } },
             get View() { return "View"; }, get ScrollView() { return "ScrollView"; }, get Pressable() { return "Pressable"; }, get Image() { return "Image"; },
             get StyleSheet() { return { absoluteFill: { position: "absolute" } }; },
             get AppState() { return { currentState: "active", addEventListener(_, f) { self.appState = f; } }; },
@@ -240,7 +241,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
     for (const p of lazy) { const f = files[p]; files[p] = [Array.isArray(f) ? f[0] : f, Array.isArray(f) ? f[1] : [], "lazy"]; }
 
     const self = {
-        files, log, sheets, channels: {}, selected: undefined, full: false, odd: false, developer: true, theme: "dark", parsed: [], roleSheet: "RoleItem", appState: null,
+        files, log, sheets, alerts: [], channels: {}, selected: undefined, full: false, odd: false, developer: true, theme: "dark", parsed: [], roleSheet: "RoleItem", appState: null,
         async show(phone, path, props, key = path) {
             await actions.openLazy(Promise.resolve(phone.discord.r(path)), key, props);
             await phone.settle();
