@@ -229,7 +229,12 @@ const times = chat => chat.list.filter(r => r.message).map(r => r.message.timest
     globalThis.__native.decorationsChanged();
     await p.next();
     check("lost", times(chat), [TIME, TIME]);
+    // From one page of the settings to another, and back to the chat.
+    chat.route = "settings-2";
+    chat.moved();
+    for (let i = 0; i < 2; i++) { p.discord.fire(500); await p.settle(); }
     chat.covered = false;
+    chat.route = "channel-1";
     chat.moved();
     for (let i = 0; i < 2; i++) { p.discord.fire(500); await p.settle(); }
     check("there when the user is back", times(chat), [`${TIME}  ·  new`, `${TIME}  ·  new`]);
