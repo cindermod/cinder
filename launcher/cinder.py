@@ -1789,7 +1789,11 @@ class DiscordUpdates:
             self.hold.release()
         if had != self.hold.held:
             log.info("discord update: Discord's updater %s: %s", "waits" if self.hold.held else "may go on", why)
-        if ask:
+        if ask == "say" and st.get("said") != st["build"]:
+            update_discord_state(lambda s: {**s, "said": s["build"]})
+            say(f"Discord updates to {st['build']} now, because the question about it was not answered for three days.\n\n"
+                "Cinder doesn't support that version yet. It comes back by itself as soon as it does.")
+        if ask == "ask":
             update_discord_state(lambda st: discord_updates.asked(st, now))
             start_detached(*split_command(self_command("--ask-discord-update", st["build"])))
         return why

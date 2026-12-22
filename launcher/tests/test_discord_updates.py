@@ -114,7 +114,7 @@ ASKING = {"checked": NOW, "build": NEW, "supported": False}
     (ASKING, True, "ask"),
     ({**ASKING, "asked": NOW - 60, "shown": NOW - 60}, True, None),
     ({**ASKING, "asked": NOW - 2 * DAY, "shown": NOW - DAY}, True, "ask"),       # closed without an answer: again a day later
-    ({**ASKING, "asked": NOW - 3 * DAY, "shown": NOW - DAY}, False, None),       # no answer is not a skip
+    ({**ASKING, "asked": NOW - 3 * DAY, "shown": NOW - DAY}, False, "say"),      # no answer is not a skip
     ({**ASKING, "choice": "now", "at": NOW - 90 * DAY}, False, None),
     ({**ASKING, "choice": "uninstall", "at": NOW}, False, None),
     ({**ASKING, "choice": "skip", "at": NOW - 14 * DAY + 1, "asked": NOW - 14 * DAY, "shown": NOW - 14 * DAY}, True, None),
@@ -218,6 +218,18 @@ def test_an_unsupported_update_waits_and_is_asked_about(r):
     assert r.go() == "waits"
     r.maps = {NEW}                              # Cinder supports it now
     assert r.go(3600) == "works" and len(r.asked) == 1
+
+
+def test_no_answer_lets_go_and_says_so_once(r, monkeypatch):
+    said = []
+    monkeypatch.setattr(cinder, "say", said.append)
+    r.feed = NEW
+    days = []
+    for _ in range(5):
+        days.append(r.go(DAY - 900 if days else 900))
+        r.go(900)
+    assert days == ["waits", "waits", "waits", "works", "works"] and len(r.asked) == 3
+    assert len(said) == 1 and NEW in said[0]
 
 
 def test_update_now(r):

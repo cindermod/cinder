@@ -125,7 +125,8 @@ def _since(st, key, now):
 
 
 def decide(st, installed, now):
-    """(whether Discord's updater has to wait, "ask" when the user has to be asked now, why). st: what is
+    """(whether Discord's updater has to wait, "ask" when the user has to be asked now or "say" when it is
+    let go without an answer, why). st: what is
     remembered; installed: the number of the installed build."""
     checked = _since(st, "checked", now)
     if checked is None or checked > BLIND_AFTER:
@@ -144,7 +145,7 @@ def decide(st, installed, now):
     if choice == SKIP:                          # its 14 days are over: a new question, not an old one
         asked = shown = None
     if asked is not None and asked >= NO_ANSWER:
-        return False, None, f"nobody answered about {build}"
+        return False, "say", f"nobody answered about {build}"
     return True, "ask" if shown is None or shown >= SHOW_AGAIN else None, f"waiting for an answer about {build}"
 
 
