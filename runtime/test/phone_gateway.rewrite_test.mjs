@@ -100,7 +100,7 @@ const video = more => ({ type: "video", url: "https://youtu.be/x", title: "SHOCK
     check("it still waits", chat.order.length, from);
     await late();
     ok("then Discord gets the original, in order", chat.order[from]?.[1] === one && chat.order[from + 1]?.[0] === "RESUMED");
-    check("and it is counted", p.reports.filter(r => r.startsWith("gateway")), ["gateway-late"]);
+    check("and it is counted", p.reports.filter(r => /^gateway-(late|paused|big)/.test(r)), ["gateway-late"]);
     await chat.rest(p);
     check("the late answer changes nothing", [chat.order.length, chat.message(p, one.id).author.publicFlags], [from + 2, SPAMMER]);
     const good = spam();

@@ -31,7 +31,7 @@ import vm from "node:vm";
 import { start } from "../host/phone.mjs";
 import { reactNative, runtime } from "../host/build.mjs";
 
-export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, bridge, crashed = [] } = {}) {
+export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, trial, bridge, crashed = [] } = {}) {
     const { modules, info } = await runtime(plugins);
     system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
@@ -42,7 +42,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     const receivers = new Map();   // session -> fn(feature, name, args)
     let queue = [], gen = 1, now = 1000, sessions = 0;
     globalThis.__link = {
-            info: { platform: "test", arch: "none" },
+            info: { platform: "test", arch: "none" }, trial,
             source: name => modules[name],
             system: Object.keys(system),
             send(session, feature, name, args) {
