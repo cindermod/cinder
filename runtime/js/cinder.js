@@ -709,11 +709,20 @@
     // name -> the ids of Discord's rows that it may hide in a menu, as hidesMenuItems named them when it was
     // defined. Its settings show this list, and a host that has them hides nothing else for it.
     const hidden = new Map();
-    const hideable = ids => Object.freeze(Array.isArray(ids) ? [...new Set(ids)].filter(id => typeof id === "string" && STOCK_MESSAGE_GROUPS.flat().includes(id) && mayHideRow(id)) : []);
+    function hideable(p) {
+        try {
+            const ids = p.hidesMenuItems;
+            return Object.freeze(Array.isArray(ids) ? [...new Set(ids)].filter(id => typeof id === "string" && STOCK_MESSAGE_GROUPS.flat().includes(id) && mayHideRow(id)) : []);
+        } catch {
+            console.warn(`[Cinder] plugin ${p.name}: hidesMenuItems can't be read, so it hides nothing`);
+            return Object.freeze([]);
+        }
+    }
     function definePlugin(p) {
         if (!p || typeof p.name !== "string") throw new Error("definePlugin: name required");
         const old = byName.get(p.name);
         if (old && !reloading) throw new Error(`definePlugin: duplicate plugin ${p.name}`);
+        const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
@@ -722,7 +731,7 @@
             plugins[plugins.indexOf(old)] = p;
         } else plugins.push(p);
         byName.set(p.name, p);
-        hidden.set(p.name, hideable(p.hidesMenuItems));
+        hidden.set(p.name, hides);
         reloading?.push(p.name);
         return p;
     }

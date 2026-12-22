@@ -93,7 +93,7 @@ export function group(cinder, target, { icons = true, close = () => ui(cinder).c
 // A sheet of Discord's from which plugins may also hide rows. rows: { id: keys of Discord's translations }, for
 // every row the sheet can have. A row is known by its label, as Discord's own code knows which one was tapped.
 // Only what is certain is hidden: a label that a second row has, here or in Discord's table, says nothing. If
-// nothing would be left, or a translation fails, all of it stays.
+// nothing to tap would be left, or a translation fails, all of it stays.
 function Sheet({ cinder, target, sheet, rows: known, close }) {
     const { React, h, Boundary } = ui(cinder);
     const menu = useMenu(cinder, target, close);
@@ -129,8 +129,11 @@ function without(cinder, sheet, hide, known) {
         const all = [].concat(group.props.children).filter(Boolean), left = all.filter(row => !goes(row));
         return left.length === all.length ? group : left.length ? React.cloneElement(group, { children: left }) : null;
     }).filter(Boolean);
-    return groups.length ? React.cloneElement(sheet, { children: groups }) : sheet;
+    return groups.some(taps) ? React.cloneElement(sheet, { children: groups }) : sheet;
 }
+// Whether there is something to tap in it. A hint of Discord's alone is no menu.
+const taps = node => Array.isArray(node) ? node.some(taps)
+    : !!node && !!node.props && (["onPress", "onValueChange"].some(f => typeof node.props[f] === "function") || taps(node.props.children));
 
 function groupsOf(sheet) {
     let groups = sheet.props.children;

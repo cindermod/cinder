@@ -184,8 +184,7 @@ const start = async (plugins, options = {}) => {
 // drop(name, says, ids): a plugin of that name whose hidesMenuItems is says, and which takes ids out of the menu.
 // The next one of the same name takes its place.
 const hider = p => (name, says, ids) => {
-    const old = p.C.plugins.findIndex(x => x.name.startsWith(`${name} `));
-    if (old >= 0) p.C.plugins[old].started = false;
+    for (const old of p.C.plugins) if (old.name.startsWith(`${name} `)) old.started = false;
     const made = p.C.definePlugin({ name: `${name} ${p.C.plugins.length}`, description: "", authors: [], hidesMenuItems: says, contextMenus: { message: c => { for (const g of c) g.props.children = [].concat(g.props.children).filter(i => !ids.includes(i.props.id)); } } });
     made.started = true;
     return { made, listed: JSON.parse(p.C.describe()).find(x => x.name === made.name).hides };
@@ -217,6 +216,13 @@ const hider = p => (name, says, ids) => {
     const every = ["reply", "copy-text", "copy-link", "delete"];
     drop("A", every, every);
     check("if nothing would be left, all of it stays", d.labels(await show(record("1", "a"))), [["Reply"], ["Copy Text", "Copy Message Link"], ["Delete Message"]]);
+    d.odd = true;
+    const root = await show(record("1", "a"));
+    check("also if only a hint of Discord's would be left", [d.labels(root).flat().filter(Boolean), root.all("Hint").length], [["Reply", "Copy Text", "Copy Message Link", "Delete Message"], 1]);
+    drop("A", every, every.slice(1));
+    const some = await show(record("1", "a"));
+    check("with one row left it is a menu", [d.labels(some).flat().filter(Boolean), some.all("Hint").length], [["Reply"], 1]);
+    d.odd = false;
     p.host.from = (from => (s, id, name, args) => id === "menu.message" ? JSON.stringify({ n: 1, entries: [], hide: 5 }) : from(s, id, name, args))(p.host.from);
     check("nonsense from the runtime: Discord's sheet as it was", [d.labels(await show(record("1", "a"))).flat().length, p.reports.includes("draw")], [4, true]);
 }
@@ -238,6 +244,22 @@ const hider = p => (name, says, ids) => {
     const ids = ["reply"], { made } = drop("A", ids, all);
     ids.push("pin"); made.hidesMenuItems = all;
     check("changed later: the settings and the menu stay the same", [JSON.parse(p.C.describe()).find(x => x.name === made.name).hides, await hides()], [["reply"], ["Reply"]]);
+    const settings = () => JSON.parse(p.C.describe()).map(x => [x.name, x.hides]), broken = name => ({ name, description: "", authors: [], get hidesMenuItems() { throw Error("its own text"); } });
+    let error;
+    try { p.C.definePlugin(broken("Broken")); } catch (e) { error = e; }
+    check("a getter that throws: it is there, hides nothing, and all settings work", [error, settings().find(x => x[0] === "Broken"), settings().length, p.C.hidesRows("Broken")], [undefined, ["Broken", undefined], p.C.plugins.length, []]);
+    check("the log has its name, and not what it threw", p.log.filter(l => l.includes("hidesMenuItems can't")), ["warn [Cinder] plugin Broken: hidesMenuItems can't be read, so it hides nothing"]);
+    p.C.beginReload();
+    let stopped = 0;
+    Object.assign(made, { stop() { stopped++; } });
+    const again = Object.defineProperties(broken(made.name), { contextMenus: { value: made.contextMenus } });
+    p.C.definePlugin(again);
+    p.C.endReload();
+    again.started = true;
+    check("the same in a reload: the old one is stopped, the new one is there and hides nothing", [stopped, p.C.plugins.filter(x => x.name === made.name).map(x => x === again), settings().length, await hides()], [1, [true], p.C.plugins.length, []]);
+    const array = ["reply"]; Object.defineProperty(array, 1, { enumerable: true, get() { throw Error("inside"); } });
+    p.C.definePlugin({ name: "Inside", description: "", authors: [], hidesMenuItems: array });
+    check("the same inside of the array", settings().find(x => x[0] === "Inside"), ["Inside", undefined]);
     check("nothing failed", [p.failed, p.log.filter(l => l.startsWith("error"))], [[], []]);
 }
 {   // ---- labels in other languages, and labels that two rows have ----
