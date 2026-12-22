@@ -9,6 +9,9 @@ const N = globalThis.__native;
 const users = new Map();         // id -> User
 const guilds = new Map();        // id -> Guild
 const channels = new Map();      // id -> Channel
+// The same channels by server (guildId -> Map(id -> Channel)), and the DMs and group DMs: an account
+// in many servers has tens of thousands of channels, too many to go through for one server's.
+const guildChannels = new Map(), privateChannels = new Map();
 const members = new Map();       // guildId -> Map(userId -> Member)
 const relationships = new Map(); // userId -> type (1 friend, 2 blocked, 3 incoming, 4 outgoing, 5 implicit)
 const ignored = new Set();       // userIds with user_ignored
@@ -23,6 +26,8 @@ const sessions = new Map();      // sessionId -> Session (this account's logged-
 const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
 const voiceGuild = new Map();    // userId -> the one list of voiceStates that has them (or had: ask the list)
 const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
+// Custom emoji and stickers by id, each { item, guild }: the servers' lists together have tens of thousands.
+const emojis = new Map(), stickers = new Map();
 let me = undefined;
 let mySessionId = null;   // this client's gateway session (READY), as AuthenticationStore.getSessionId()
 let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
@@ -58,6 +63,7 @@ function putChannel(c, guildId) {
     if (!c?.id) return undefined;
     const old = channels.get(c.id);
     if (old?.name !== undefined && c.name !== undefined && c.name !== old.name) namesVersion++;
+    const oldGuild = old?.guild_id;
     const ch = Object.assign(old ?? {}, c);
     if (guildId && !ch.guild_id) ch.guild_id = guildId;
     ch.guildId = ch.guild_id;
@@ -81,7 +87,25 @@ function putChannel(c, guildId) {
             enumerable: false, configurable: true
         });
     channels.set(c.id, ch);
+    if (oldGuild && oldGuild !== ch.guild_id) dropFromGuild(oldGuild, c.id);
+    if (ch.guild_id) {
+        const own = guildChannels.get(ch.guild_id);
+        if (own) own.set(c.id, ch); else guildChannels.set(ch.guild_id, new Map([[c.id, ch]]));
+    }
+    if (ch.type === 1 || ch.type === 3) privateChannels.set(c.id, ch); else privateChannels.delete(c.id);
     return ch;
+}
+function dropFromGuild(guildId, id) {
+    const own = guildChannels.get(guildId);
+    if (own?.delete(id) && !own.size) guildChannels.delete(guildId);
+}
+function dropChannel({ id }) {
+    const ch = channels.get(id);
+    if (!ch) return;
+    channels.delete(id);
+    privateChannels.delete(id);
+    dropFromGuild(ch.guild_id, id);
+    namesVersion++;
 }
 
 function putMember(guildId, m) {
@@ -171,7 +195,7 @@ const STEP = 256;
 function* putGuildSteps(g) {
     if (!g?.id) return;
     const props = g.properties ?? {};
-    const oldRoles = guilds.get(g.id)?.roles;
+    const before = guilds.get(g.id), oldRoles = before?.roles, oldEmojis = before?.emojis, oldStickers = before?.stickers;
     const guild = Object.assign(guilds.get(g.id) ?? {}, props, g);
     delete guild.channels; delete guild.members; delete guild.threads; delete guild.presences; delete guild.voice_states;
     guild.ownerId = guild.owner_id;
@@ -182,6 +206,9 @@ function* putGuildSteps(g) {
     guild.getRole ??= id => guild.roles[id];
     guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
     guilds.set(g.id, guild);
+    // (what the server has now: the lists can come in its properties too, or not at all)
+    fileItems(emojis, guild, oldEmojis, guild.emojis);
+    fileItems(stickers, guild, oldStickers, guild.stickers);
     let k = 0;
     for (const c of g.channels ?? []) { putChannel(c, g.id); if (++k % STEP === 0) yield; }
     for (const t of g.threads ?? []) { putChannel(t, g.id); if (++k % STEP === 0) yield; }
@@ -191,6 +218,13 @@ function* putGuildSteps(g) {
         voiceStates.delete(g.id);
         for (const v of g.voice_states) { putVoiceState(v, g.id); if (++k % STEP === 0) yield; }
     }
+}
+
+// A server's emoji or stickers in place of the ones it had.
+function fileItems(byId, guild, before, now) {
+    if (now === before) return;
+    for (const { id } of before ?? []) if (byId.get(id)?.guild === guild) byId.delete(id);
+    for (const item of now ?? []) byId.set(item.id, { item, guild });
 }
 
 // A presence changed: tell PresenceStore's listeners and have decorators drawn again (Vencord
@@ -391,11 +425,17 @@ export const EmojiStore = {
     }),
     // A server emoji with its guildId, from the servers' emoji lists (Vencord's CustomEmoji shape).
     getCustomEmojiById: id => {
-        for (const g of guilds.values()) for (const e of g.emojis ?? [])
-            if (e.id === id) return { ...e, guildId: g.id, require_colons: e.require_colons ?? true };
-        return undefined;
+        const { item: e, guild } = emojis.get(id) ?? {};
+        return e && { ...e, guildId: guild.id, require_colons: e.require_colons ?? true };
     },
     getGuildEmoji: guildId => guilds.get(guildId)?.emojis ?? [],
+};
+// Vencord's StickersStore, as far as the servers' stickers go.
+export const StickersStore = {
+    getStickerById: id => {
+        const { item: s, guild } = stickers.get(id) ?? {};
+        return s && { ...s, guild_id: s.guild_id ?? guild.id };
+    },
 };
 
 function typingEarlyOn(on) {
@@ -576,11 +616,27 @@ const handlers = {
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
     GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, INITIAL_GUILD: putGuildSteps,
-    GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
-    GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
-    GUILD_DELETE(d) { if (!d.unavailable) { if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
+    GUILD_EMOJIS_UPDATE(d) {
+        const g = guilds.get(d.guild_id);
+        if (g) fileItems(emojis, g, g.emojis, g.emojis = d.emojis ?? []);
+    },
+    GUILD_STICKERS_UPDATE(d) {
+        const g = guilds.get(d.guild_id);
+        if (g) fileItems(stickers, g, g.stickers, g.stickers = d.stickers ?? []);
+    },
+    GUILD_DELETE(d) {
+        if (d.unavailable) return;
+        const g = guilds.get(d.id);
+        if (g) {
+            guilds.delete(d.id);
+            fileItems(emojis, g, g.emojis);
+            fileItems(stickers, g, g.stickers);
+            namesVersion++;
+        }
+        voiceStates.delete(d.id); onlineCounts.delete(d.id);
+    },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
-    CHANNEL_DELETE(d) { if (channels.delete(d.id)) namesVersion++; }, THREAD_DELETE(d) { if (channels.delete(d.id)) namesVersion++; },
+    CHANNEL_DELETE: dropChannel, THREAD_DELETE: dropChannel,
     GUILD_MEMBER_ADD(d) {
         putMember(d.guild_id, d);
         const g = guilds.get(d.guild_id);
@@ -749,14 +805,18 @@ export const UserStore = {
     findByTag: (username, discrim) => [...users.values()].find(u => u.username === username && (!discrim || u.discriminator === discrim)),
 };
 
+const dmWith = uid => {
+    for (const c of privateChannels.values()) if (c.type === 1 && c.recipients?.includes(uid)) return c;
+    return undefined;
+};
 export const ChannelStore = {
     ...listeners(),
     getChannel: id => channels.get(id),
     hasChannel: id => channels.has(id),
-    getDMFromUserId: uid => [...channels.values()].find(c => c.type === 1 && c.recipients?.includes(uid))?.id,
-    getDMChannelFromUserId: uid => [...channels.values()].find(c => c.type === 1 && c.recipients?.includes(uid)),
-    getSortedPrivateChannels: () => [...channels.values()].filter(c => c.type === 1 || c.type === 3),
-    getMutableGuildChannelsForGuild: gid => Object.fromEntries([...channels.values()].filter(c => c.guild_id === gid).map(c => [c.id, c])),
+    getDMFromUserId: uid => dmWith(uid)?.id,
+    getDMChannelFromUserId: dmWith,
+    getSortedPrivateChannels: () => [...privateChannels.values()],
+    getMutableGuildChannelsForGuild: gid => Object.fromEntries(guildChannels.get(gid) ?? []),
     // Every server channel (Discord's getMutableGuildChannels): one pass, for a scan of all servers.
     getMutableGuildChannels: () => Object.fromEntries([...channels.values()].filter(c => c.guild_id).map(c => [c.id, c])),
 };
@@ -1157,10 +1217,7 @@ C.navMenuProps = (navId, a, b) => {
 };
 
 // A custom emoji of a server the user is in (the guild objects keep their emoji lists).
-C.emojiById = id => {
-    for (const g of guilds.values()) for (const e of g.emojis ?? []) if (e.id === id) return e;
-    return undefined;
-};
+C.emojiById = id => emojis.get(id)?.item;
 
 // Lookup used by the native message menu when MessageLogger has not cached the message.
 C.findMessage = id => {
@@ -1326,7 +1383,7 @@ function switchAccount(id) {
     switchedFrom = accountId;
     accountId = id;
     accountGen++;
-    for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
+    for (const m of [guilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
         sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
     readStatesPartial = true;
     mySessionId = null;
