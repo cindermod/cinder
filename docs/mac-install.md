@@ -4,16 +4,20 @@
 
 1. Install Discord from discord.com and open it once, so it can set up its new desktop app
    ("Phoenix") for your Mac user. Quit it again.
-2. Open `CinderInstaller.dmg` and run **Cinder Installer**. It is not notarized: if macOS says it
-   cannot be opened, open System Settings > Privacy & Security and click "Open Anyway" (or
-   right-click the app > Open).
+2. On Apple silicon, download `CinderInstaller-macos-arm64.zip` from the release. Expand
+   the ZIP and open **Cinder Installer**. Keep the installer for repair and removal.
+   The app is not notarized, so macOS blocks it the first time. Check that the ZIP came from Cinder's
+   release page, then open System Settings > Privacy & Security and click "Open Anyway". On a Mac
+   that your school or company manages, ask them first.
+   To keep the two apps separate, clear **Open Cinder when Discord opens** before installing.
 3. Click **Install**. Cinder goes to `~/Applications/Cinder.app` (your user only, no admin
    password). **Open Cinder when Discord opens** is ticked by default: then Discord's Dock icon,
    Spotlight, Launchpad, discord:// links, notifications and Discord's "open on startup" all
    start Cinder (see [One Discord](#one-discord-open-cinder-when-discord-opens)). Tick "Add to the
    Dock" if you want a Cinder icon and there is no Discord icon to take over. The installer then
    prepares Discord for Cinder once (about half a minute), with progress, and shows Cinder in Finder.
-4. Open Discord the way you always do (or start **Cinder**). It starts Discord with Cinder.
+4. Open **Cinder** in your Applications folder. If you enabled **Open Cinder when Discord opens**,
+   opening Discord also starts Cinder.
    Hold **Option** while starting Cinder to get Discord without Cinder.
 
 If macOS asks for your OK (Discord's folder is protected on macOS 27), click **Open
