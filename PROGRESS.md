@@ -83,7 +83,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | DynamicImageModalAPI | 🚫 | ⭐ | Allows you to omit either width or height when opening an image modal | React modals |
 | EditUsers | ⌛ |  | Customize how users appear in your Discord client. | Parked: needs native hooks (avatars from URLs, role colour) |
 | Experiments | ✅ | ⭐ | Enable Access to Experiments & other dev-only features in Discord! | Unlocks Phoenix's DevTools sidebar (Ctrl+Shift+I) |
-| ExpressionManager | ⚠️ | ⭐ | Clone Emotes & Stickers. Adds context menu options to quickly clone, edit, or delete them. Also adds Copy & Save options for stickers | Was ExpressionCloner. Clone emoji and stickers through Vencord's dialog (#48, checked live); no sticker items in the picker, Remove From Recents or Edit |
+| ExpressionManager | ⚠️ | ⭐ | Clone Emotes & Stickers. Adds context menu options to quickly clone, edit, or delete them. Also adds Copy & Save options for stickers | Was ExpressionCloner. Clone emoji and stickers through Vencord's dialog (#48, checked live); Edit and Delete with dialogs of Cinder's (not checked live yet); no sticker items in the picker or Remove From Recents |
 | F8Break | 🚫 |  | Pause the client when you press F8 with DevTools (+ breakpoints) open. | JS devtools only |
 | FakeNitro | ✅ | ⭐ | Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality | Ported |
 | FakeProfileThemes | ⚠️ |  | Allows profile theming by hiding the colors in your bio thanks to invisible 3y3 encoding | 3y3 themes shown on profiles; no editor section; not checked live |
