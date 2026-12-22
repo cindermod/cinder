@@ -161,6 +161,7 @@ Lacks 'win-gate' @("can't change that", 'get past', "Download Discord's new app"
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
 Lacks 'win-update' @("Download Discord's new app")
+Has 'win-no-phoenix' @('Dry run: this downloads Cinder (', ") and Discord's app (", 'into a temporary folder,')
 Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
 Has 'win-channel' @("Download Discord's new app from Discord")
 foreach ($name in 'win-replace', 'win-no-phoenix', 'win-alongside') {

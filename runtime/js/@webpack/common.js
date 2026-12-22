@@ -67,7 +67,7 @@ export const Toasts = {
         const message = String(data?.message ?? data?.text ?? data ?? "");
         const type = data?.type ?? data?.variant;
         const kind = type === "success" ? 1 : type === "failure" || type === "critical" || type === "error" ? 2 : 0;
-        if (!N.toast?.(message, kind)) console.info(`toast: ${message}`);
+        if (!N.toast?.(message, kind)) console.info("a toast can't be shown here");
     },
     pop() {},
     create: (message, type, options) => ({ message, type, id: Toasts.genId(), options }),
@@ -203,7 +203,7 @@ export const MessageActions = {
         if (!channelId) return;
         const guildId = C.channelGuild?.(channelId);
         // A guild channel the stores can't place goes to the DM route, which may not open it.
-        if (!guildId && !C.channelById?.(channelId) && !jumpUnplaced++) N.log("info", `jumpToMessage: channel ${channelId} isn't known, opening it as a DM`);
+        if (!guildId && !C.channelById?.(channelId) && !jumpUnplaced++) N.log("info", "jumpToMessage: a channel isn't known, opening it as a DM");
         C.noteNavigate?.();
         N.navigate(`/channels/${guildId ?? "@me"}/${channelId}${messageId ? `/${messageId}` : ""}`);
     },

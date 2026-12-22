@@ -307,7 +307,7 @@ bool new_item_a(uint8_t* buf, const char* text, u64 capture, const char* what) {
         u64 rc = *(u64*)(buf + kAData), v = ~capture;
         ok = buf[kALabel] == 24 && *(const char**)(buf + kALabel + 8) == text && rc > 0x10000 &&
              read_bytes((const void*)(rc + 0x10), &v, sizeof v) && v == capture &&
-             context_menu_adopt_layout(kALabel, kAId);
+             context_menu_adopt_layout(kALabel, kAId, buf, g_item_a);
     }
     // Unconverted, the item would keep Phoenix's click (with a real user or channel id).
     ok = ok && context_menu_layout_known();
