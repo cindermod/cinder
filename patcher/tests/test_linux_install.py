@@ -655,6 +655,7 @@ def test_the_installer_leaves_a_refused_data_folder_untouched():
     with temp_home() as h:
         shared, linked = os.path.join(h.home, "shared"), os.path.join(h.home, "linked")
         write(os.path.join(shared, "notes.txt"), "not Cinder's")
+        marker = write(os.path.join(shared, ".brotli-venv", "marker"), "")
         os.chmod(shared, 0o755)
         os.symlink(shared, linked)
         before = os.stat(shared)
@@ -662,7 +663,7 @@ def test_the_installer_leaves_a_refused_data_folder_untouched():
             for args in (("--yes",), ("--update", "--yes"), ("--uninstall", "--purge", "--yes"), ("--check-update",)):
                 rc, said = installer(h, *args, CINDER_DATA_DIR=folder)
                 assert rc == 1 and "CINDER_DATA_DIR" in said and "install.log" not in said, (folder, args, said)
-                assert os.listdir(shared) == ["notes.txt"], (folder, args)
+                assert sorted(os.listdir(shared)) == [".brotli-venv", "notes.txt"] and os.path.isfile(marker), (folder, args)
         after = os.stat(shared)
         assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
         assert not os.path.exists(os.path.join(h.home, "install.log"))
@@ -684,10 +685,50 @@ def test_the_installer_keeps_its_log_private():
         with temp_home() as h:      # the default folder is a link to one others can open
             real = linked_folder(h, 0o755)
             write(os.path.join(real, "notes.txt"), "not Cinder's")
-            rc, said = installer(h, "--yes")
-            assert rc == 1 and "install.log" not in said and os.listdir(real) == ["notes.txt"], said
+            marker = write(os.path.join(real, ".brotli-venv", "marker"), "")
+            for args in (("--yes",), ("--update", "--yes")):
+                rc, said = installer(h, *args)
+                assert rc == 1 and "install.log" not in said, said
+                assert sorted(os.listdir(real)) == [".brotli-venv", "notes.txt"] and os.path.isfile(marker), args
     finally:
         os.umask(saved)
+
+
+BROTLI_RUN = """
+want() { sed -n "/^$1() {/,/^}/p" "$SCRIPT"; }
+for f in brotli_venv remove_brotli_venv brotli_python; do eval "$(want $f)"; done
+py_has_brotli() { return 1; }
+phoenix_home() { printf '%s' "$APPS/cinder-phoenix"; }
+python3() { [ "$STOP" = venv ] && return 1; mkdir -p "$3/bin" && printf '#!/bin/sh\\n[ "$STOP" != pip ]\\n' >"$3/bin/python" && chmod +x "$3/bin/python"; }
+dry_run= state_dir=$APPS/data
+remove_brotli_venv; ls -A "$APPS" >"$work/before"
+py=$(brotli_python) && [ -x "$py" ] && echo made
+cat "$work/brotli-venv" 2>/dev/null || echo none
+remove_brotli_venv
+ls -A "$APPS" >"$work/after"; cmp "$work/before" "$work/after" && echo clean
+echo "$OTHER" >"$work/brotli-venv"; remove_brotli_venv
+"""
+
+
+def test_the_installer_removes_only_the_brotli_folder_it_made():
+    if not sys.platform.startswith("linux"):
+        return
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    seen = set()
+    for stop in ("", "", "venv", "pip"):
+        with temp_home() as h:
+            apps, work = os.path.join(h.home, "app s"), os.path.join(h.home, "work")
+            os.makedirs(work)
+            kept = [write(os.path.join(apps, *p), "") for p in ((".cinder-brotli.abcdef", "marker"), (".brotli-venv", "marker"),
+                                                                ("data", ".brotli-venv", "marker"))]
+            r = subprocess.run(["sh", "-c", BROTLI_RUN], capture_output=True, text=True, timeout=30, env=dict(
+                os.environ, SCRIPT=script, APPS=apps, work=work, STOP=stop, OTHER=os.path.join(apps, "data")))
+            out = r.stdout.splitlines()
+            assert ("made" in out) == (not stop) and out[-1] == "clean", (stop, r)
+            made = os.path.relpath(next(ln for ln in out if ln.startswith("/")), apps)
+            assert made.startswith(".cinder-brotli.") and made not in seen, (stop, made)
+            seen.add(made)
+            assert all(os.path.isfile(k) for k in kept), (stop, kept)
 
 
 def test_purge_does_not_delete_through_a_link():

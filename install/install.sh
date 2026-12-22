@@ -161,7 +161,7 @@ cleanup() {
    fi
    # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
    [ -n "${pick_version:-}" ] && phoenix_leftovers
-   [ -n "${dry_run:-}" ] || [ -z "${state_dir:-}" ] || rm -rf "$state_dir/.brotli-venv"
+   remove_brotli_venv
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -1334,10 +1334,26 @@ needs_brotli_venv() {
 }
 
 # brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
-# brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
-# never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
-# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none.
-brotli_venv() { printf '%s' "$state_dir/.brotli-venv"; }
+# brotli module (a C extension) cannot load from it. A new folder with a random name for every run,
+# beside the folder Discord's app goes into, where programs have to run anyway. Its name is noted in
+# the run's own temp folder (the steps are other processes): unpack_phoenix deletes it once Discord's
+# package is unpacked, cleanup when the run stops, and neither deletes anything that is not noted
+# there. A dry run makes none.
+brotli_venv() {
+   remove_brotli_venv
+   bv_in=$(dirname "$(phoenix_home)")
+   mkdir -p "$bv_in" && bv_in=$(cd "$bv_in" && pwd) && bv_new=$(mktemp -d "$bv_in/.cinder-brotli.XXXXXX") || return 1
+   printf '%s\n' "$bv_new" >"$work/brotli-venv" || { rmdir "$bv_new"; return 1; }
+   printf '%s' "$bv_new"
+}
+
+remove_brotli_venv() {
+   [ -n "${work:-}" ] && [ -f "$work/brotli-venv" ] || return 0
+   rv_made=$(cat "$work/brotli-venv")
+   case $rv_made in /*/.cinder-brotli.??????) ;; *) return 0 ;; esac
+   [ -L "$rv_made" ] || rm -rf "$rv_made"
+   rm -f "$work/brotli-venv"
+}
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
 # brotli pip-installed into it (needs internet).
@@ -1345,16 +1361,12 @@ brotli_python() {
    py_has_brotli && { printf '%s' python3; return 0; }
    # (whatever an earlier look at python3 said: a dry run neither makes, uses nor deletes a venv)
    [ -z "$dry_run" ] || { echo "a dry run sets up no Python venv for brotli" >&2; return 1; }
-   bp_venv=$(brotli_venv)
+   bp_venv=$(brotli_venv) || { echo "could not make a folder for a Python venv" >&2; return 1; }
    bp_py=$bp_venv/bin/python
-   if [ ! -x "$bp_py" ]; then
-      echo "setting up a Python venv in $bp_venv for brotli" >&2
-      python3 -m venv "$bp_venv" >&2 || { echo "could not create a Python venv in $bp_venv" >&2; return 1; }
-   fi
-   if ! "$bp_py" -c 'import brotli' 2>/dev/null; then
-      "$bp_py" -m pip install --quiet --disable-pip-version-check brotli >&2 ||
-         { echo "pip install brotli into $bp_venv failed (needs internet once)" >&2; return 1; }
-   fi
+   echo "setting up a Python venv in $bp_venv for brotli" >&2
+   python3 -m venv "$bp_venv" >&2 || { echo "could not create a Python venv in $bp_venv" >&2; return 1; }
+   "$bp_py" -m pip install --quiet --disable-pip-version-check brotli >&2 ||
+      { echo "pip install brotli into $bp_venv failed (needs internet once)" >&2; return 1; }
    printf '%s' "$bp_py"
 }
 
@@ -1384,7 +1396,7 @@ unpack_phoenix() {
       up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module"; fail_step; return 1; }
       vlog "unpack $1 with Python's brotli module ($up_py)"
       { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | untar_files "$2"
-      [ "$up_py" = python3 ] || rm -rf "$(brotli_venv)"
+      [ "$up_py" = python3 ] || remove_brotli_venv
    else
       echo "unpacking Discord's package needs brotli or node (brew install brotli)"
    fi

@@ -1369,7 +1369,7 @@ def install(a, root):
     save_conf(root, conf)
     launcher = write_launcher(conf, root)
     # The old Python scanner's packages (numpy, capstone, ...): nothing uses <data>/venv any more
-    # (the scanner is cinder-scan; install.sh's brotli venv is <data>/.brotli-venv, deleted after use).
+    # (the scanner is cinder-scan; install.sh makes its brotli venv beside Discord's app and deletes it after use).
     venv = os.path.join(root, "venv")
     if is_old_scanner_venv(venv):
         shutil.rmtree(venv, ignore_errors=True)
