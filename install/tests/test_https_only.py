@@ -64,8 +64,11 @@ def test_install_ps1(servers, shell):
     if not shutil.which(shell):
         pytest.skip(f"no {shell}")
     base, other, asked = servers
-    r = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "test_https_only.ps1"),
-                        "-Base", base, "-Other", other], capture_output=True, text=True, timeout=120)
+    try:
+        r = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "test_https_only.ps1"),
+                            "-Base", base, "-Other", other], capture_output=True, text=True, timeout=120)
+    except PermissionError as e:        # the Store's alias for PowerShell 7 doesn't start everywhere
+        pytest.skip(f"{shell} doesn't start here: {e}")
     assert r.returncode == 0 and "FAIL" not in r.stdout and r.stdout.count("PASS") == 12, r.stdout + r.stderr
     assert asked == []      # refused before anything was asked there
 
