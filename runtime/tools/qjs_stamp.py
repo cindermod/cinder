@@ -6,13 +6,14 @@ Those builds compile QuickJS once and reuse the objects. Reusing them only by "t
 silently kept an old engine after a submodule bump. A stamp file next to the objects now says what
 they were built from: the submodule commit, a hash of its sources (local changes included, also
 without git), the compiler and the flags. When any of it differs, the objects are deleted and built
-again, and so are they when one of them is missing (a compile cut short), whatever the stamp says.
+again. The stamp also covers the four target-specific object names and their contents, so missing,
+empty, changed or leftover objects invalidate the cache. Use --ext .obj on Windows and .o on macOS.
 
-    python tools/qjs_stamp.py check  OBJDIR --compiler CC --flags "FLAGS"   exit 0: up to date,
+    python tools/qjs_stamp.py check  OBJDIR --ext EXT --compiler CC --flags "FLAGS"   exit 0: up to date,
                                     1: OBJDIR emptied, build it (the reason is printed)
-    python tools/qjs_stamp.py write  OBJDIR --compiler CC --flags "FLAGS"   after a good build;
+    python tools/qjs_stamp.py write  OBJDIR --ext EXT --compiler CC --flags "FLAGS"   after a good build;
                                     exit 2 (no stamp) unless every object is there
-    python tools/qjs_stamp.py current OBJDIR      exit 0 when the objects are from today's QuickJS
+    python tools/qjs_stamp.py current OBJDIR --ext EXT    exit 0 when the objects are from today's QuickJS
                                                   (the smoke tests that link them), 2 if not
     python tools/qjs_stamp.py header out/gen/qjs_commit.h                   CINDER_QJS_COMMIT, for
                                                   core/js.cpp's log line and tools/release.py's check
@@ -80,18 +81,19 @@ def compiler_id(cc):
     return f"{path} {version}"
 
 
-def stamp_text(src, compiler, flags):
+def stamp_text(src, compiler, flags, objects):
     return (f"quickjs {commit(src)}\n"
             f"sources {sources_hash(src)}\n"
             f"compiler {compiler}\n"
-            f"flags {' '.join(flags.split())}\n")
+            f"flags {' '.join(flags.split())}\n"
+            f"objects {objects}\n")
 
 
 def read(path):
     try:
         with open(path, encoding="utf-8") as f:
             return f.read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
 
 
@@ -103,66 +105,96 @@ def differs(old, new):
     for key, line in (l.split(" ", 1) for l in new.splitlines()):
         if o.get(key) != line:
             what = {"quickjs": "the QuickJS commit", "sources": "the QuickJS sources (local changes)",
-                    "compiler": "the compiler", "flags": "the flags"}[key]
+                    "compiler": "the compiler", "flags": "the flags", "objects": "object contents"}[key]
             return f"{what} changed: {o.get(key, '(none)')} -> {line}"
     return ""
+
+
+def remove_stamp(objdir):
+    for name in (STAMP, STAMP + ".tmp"):
+        try:
+            os.remove(os.path.join(objdir, name))
+        except FileNotFoundError:
+            pass
 
 
 def empty(objdir):
     if not os.path.isdir(objdir):
         return
+    remove_stamp(objdir)
     for name in os.listdir(objdir):
-        if name.endswith(OBJ_EXT) or name == STAMP:
+        if name.lower().endswith(OBJ_EXT):
             os.remove(os.path.join(objdir, name))
 
 
-def missing(objdir):
-    """The objects of OBJECTS that are not in objdir (as .obj or .o)."""
-    return [n for n in OBJECTS
-            if not any(os.path.isfile(os.path.join(objdir, n + ext)) for ext in OBJ_EXT)]
+def object_hash(objdir, ext):
+    """Digest of exactly the four linker inputs, or a reason to rebuild."""
+    if ext not in OBJ_EXT:
+        raise ValueError(f"unknown object extension: {ext}")
+    try:
+        names = {name for name in os.listdir(objdir) if name.lower().endswith(OBJ_EXT)}
+    except FileNotFoundError:
+        names = set()
+    if not names:
+        return None, "no objects yet"
+    gone = [n for n in OBJECTS if n + ext not in names]
+    if gone:
+        return None, f"objects missing: {', '.join(gone)}"
+    extra = names - {n + ext for n in OBJECTS}
+    if extra:
+        return None, f"unexpected objects: {', '.join(sorted(extra))}"
+    h = hashlib.sha256()
+    for name in sorted(names):
+        path = os.path.join(objdir, name)
+        if not os.path.isfile(path) or os.path.islink(path):
+            return None, f"invalid object: {name}"
+        with open(path, "rb") as f:
+            data = f.read()
+        if not data:
+            return None, f"empty object: {name}"
+        h.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+    return h.hexdigest(), ""
 
 
-def check(objdir, compiler, flags, src=QJ, out=sys.stdout):
-    """True when the objects in objdir can be reused: every one of OBJECTS is there and the stamp
-    matches. Else empties it (the stamp first) and says why."""
-    new = stamp_text(src, compiler, flags)
-    gone = missing(objdir)
-    if len(gone) == len(OBJECTS):
-        why, say = "no objects yet", False
-    elif gone:
-        # a compile cut short (or objects deleted by hand): never reused, whatever the stamp says
-        why, say = f"objects missing: {', '.join(gone)}", True
-    else:
-        why, say = differs(read(os.path.join(objdir, STAMP)), new), True
+def check(objdir, compiler, flags, src=QJ, out=sys.stdout, *, ext=".obj"):
+    """Reuse only an intact, matching build. Otherwise invalidate its stamp before cleanup."""
+    objects, why = object_hash(objdir, ext)
+    if not why:
+        new = stamp_text(src, compiler, flags, objects)
+        why = differs(read(os.path.join(objdir, STAMP)), new)
     if not why:
         return True
-    if say:
+    if why != "no objects yet":
         print(f"QuickJS objects in {objdir} rebuilt: {why}", file=out)
     empty(objdir)
     return False
 
 
-def write(objdir, compiler, flags, src=QJ):
-    """The stamp, after a build: only when every object is there (False if not). Written to a temp
-    file and renamed, so a stamp is either whole or not there."""
-    gone = missing(objdir)
-    if gone:
-        print(f"{objdir}: no stamp written, objects missing: {', '.join(gone)}", file=sys.stderr)
+def write(objdir, compiler, flags, src=QJ, *, ext=".obj"):
+    """Publish a stamp atomically only after the compiler produced all four objects."""
+    objects, why = object_hash(objdir, ext)
+    if why:
+        remove_stamp(objdir)
+        print(f"{objdir}: no stamp written, {why}", file=sys.stderr)
         return False
     path = os.path.join(objdir, STAMP)
     with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-        f.write(stamp_text(src, compiler, flags))
+        f.write(stamp_text(src, compiler, flags, objects))
     os.replace(path + ".tmp", path)
     return True
 
 
-def current(objdir, src=QJ):
-    """True when objdir's objects are from the QuickJS checked out now (compiler and flags aside)."""
+def current(objdir, src=QJ, *, ext=".obj"):
+    """Check the smoke test's inputs without changing the cache or requiring its compiler."""
     old = read(os.path.join(objdir, STAMP))
     if old is None:
         return False
+    objects, why = object_hash(objdir, ext)
+    if why:
+        return False
     o = dict(l.split(" ", 1) for l in old.splitlines() if " " in l)
-    return o.get("quickjs") == commit(src) and o.get("sources") == sources_hash(src)
+    return (o.get("objects") == objects and o.get("quickjs") == commit(src)
+            and o.get("sources") == sources_hash(src))
 
 
 def header_text(src=QJ):
@@ -187,6 +219,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("what", choices=["check", "write", "current", "header"])
     ap.add_argument("path")
+    ap.add_argument("--ext", choices=OBJ_EXT, help="target object extension")
     ap.add_argument("--compiler", default="")
     ap.add_argument("--flags", default="")
     ap.add_argument("--src", default=QJ, help=argparse.SUPPRESS)
@@ -197,17 +230,30 @@ def main(argv=None):
     if a.what == "header":
         write_header(a.path, a.src)
         return 0
+    if not a.ext:
+        ap.error("--ext is needed for object caches")
+    # Exit 1 tells the build scripts the cache is clean and ready to repopulate.
+    # An I/O error (e.g. a locked object during cleanup) must stop the build instead.
+    try:
+        return cache_command(a)
+    except OSError as e:
+        print(f"{a.path}: QuickJS cache error: {e}", file=sys.stderr)
+        return 2
+
+
+def cache_command(a):
     if a.what == "current":
-        if current(a.path, a.src):
+        if current(a.path, a.src, ext=a.ext):
             return 0
-        print(f"{a.path} holds objects of another QuickJS than {commit(a.src)[:12]}: run the runtime build first", file=sys.stderr)
+        print(f"{a.path} has missing, changed or outdated QuickJS objects: run the runtime build first", file=sys.stderr)
         return 2
     if not a.compiler:
-        ap.error("--compiler is needed")
+        print("--compiler is needed", file=sys.stderr)
+        return 2
     compiler = compiler_id(a.compiler)
     if a.what == "write":
-        return 0 if write(a.path, compiler, a.flags, a.src) else 2
-    return 0 if check(a.path, compiler, a.flags, a.src) else 1
+        return 0 if write(a.path, compiler, a.flags, a.src, ext=a.ext) else 2
+    return 0 if check(a.path, compiler, a.flags, a.src, ext=a.ext) else 1
 
 
 if __name__ == "__main__":

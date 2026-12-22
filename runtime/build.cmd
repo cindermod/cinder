@@ -9,12 +9,12 @@ if exist out\obj rmdir /s /q out\obj
 rem QuickJS (C) is compiled into out\qjs and reused while its stamp (tools\qjs_stamp.py: the
 rem submodule commit, its sources, the compiler, the flags) still matches; else built again.
 set QF=/nologo /O2 /MT /c /std:c11 /experimental:c11atomics /W0 /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0601
-python tools\qjs_stamp.py check out\qjs --compiler cl --flags "%QF%"
+python tools\qjs_stamp.py check out\qjs --ext .obj --compiler cl --flags "%QF%"
 if errorlevel 2 exit /b 1
 if errorlevel 1 (
   mkdir out\qjs 2>nul
   cl %QF% %QJ%\quickjs.c %QJ%\libregexp.c %QJ%\libunicode.c %QJ%\dtoa.c /Fo:out\qjs\ >out\qjs.log 2>&1 || (type out\qjs.log & exit /b 1)
-  python tools\qjs_stamp.py write out\qjs --compiler cl --flags "%QF%" || exit /b 1
+  python tools\qjs_stamp.py write out\qjs --ext .obj --compiler cl --flags "%QF%" || exit /b 1
 )
 rem The QuickJS commit, for core\js.cpp's log line and tools\release.py's check.
 python tools\qjs_stamp.py header out\gen\qjs_commit.h || exit /b 1
@@ -29,7 +29,7 @@ mkdir out\obj\minhook
 cl %CF% %MH%\src\buffer.c %MH%\src\hook.c %MH%\src\trampoline.c %MH%\src\hde\hde64.c /Fo:out\obj\minhook\ >out\obj\minhook.log 2>&1 || (type out\obj\minhook.log & exit /b 1)
 set OBJS=
 for /r out\obj %%f in (*.obj) do call set OBJS=%%OBJS%% "%%f"
-for %%f in (out\qjs\*.obj) do call set OBJS=%%OBJS%% "%%f"
+set OBJS=%OBJS% out\qjs\quickjs.obj out\qjs\libregexp.obj out\qjs\libunicode.obj out\qjs\dtoa.obj
 link /nologo /DLL /MAP:out\vpcore.map /OUT:out\vpcore.dll %OBJS% shell32.lib ole32.lib user32.lib winhttp.lib windowscodecs.lib >out\link.log 2>&1 || (type out\link.log & exit /b 1)
 echo built out\vpcore.dll
 exit /b 0

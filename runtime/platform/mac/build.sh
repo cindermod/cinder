@@ -11,13 +11,13 @@ mkdir -p "$OUT/obj" "$OUT/qjs"
 # QuickJS (C), reused while its stamp (tools/qjs_stamp.py: the submodule commit, its sources, the
 # compiler, the flags) still matches; else built again.
 QFLAGS="-std=c11 -O2 -fPIC -fvisibility=hidden -arch arm64 -mmacosx-version-min=13.0 -w"
-rc=0; python3 tools/qjs_stamp.py check "$OUT/qjs" --compiler clang --flags "$QFLAGS" || rc=$?
+rc=0; python3 tools/qjs_stamp.py check "$OUT/qjs" --ext .o --compiler clang --flags "$QFLAGS" || rc=$?
 [ "$rc" -le 1 ] || exit 1
 if [ "$rc" = 1 ]; then
     for f in quickjs libregexp libunicode dtoa; do
         clang $QFLAGS -c "$QJ/$f.c" -o "$OUT/qjs/$f.o"
     done
-    python3 tools/qjs_stamp.py write "$OUT/qjs" --compiler clang --flags "$QFLAGS"
+    python3 tools/qjs_stamp.py write "$OUT/qjs" --ext .o --compiler clang --flags "$QFLAGS"
 fi
 # The QuickJS commit, for core/js.cpp's log line and tools/release.py's check.
 python3 tools/qjs_stamp.py header out/gen/qjs_commit.h
@@ -46,7 +46,7 @@ done
 clang++ "${CXXFLAGS[@]}" -c platform/mac/init_last.cpp -o "$OUT/init_last.o"
 
 clang++ -arch arm64 -mmacosx-version-min=13.0 -dynamiclib -o "$OUT/libcinder.dylib" \
-    "$OUT"/obj/*.o "$OUT"/qjs/*.o "$OUT/init_last.o" \
+    "$OUT"/obj/*.o "$OUT"/qjs/{quickjs,libregexp,libunicode,dtoa}.o "$OUT/init_last.o" \
     -framework Foundation -framework AppKit -framework ImageIO -framework CoreGraphics -framework QuartzCore -framework Metal -framework UserNotifications \
     -install_name @rpath/libcinder.dylib
 echo "built $OUT/libcinder.dylib"

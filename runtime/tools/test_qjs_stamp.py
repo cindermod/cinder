@@ -5,6 +5,8 @@ and the commit header. A small git repository stands in for the submodule; nothi
 """
 import io, os, subprocess, sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import qjs_stamp  # noqa: E402
 
@@ -28,11 +30,11 @@ def fake_quickjs(tmp_path):
     return src
 
 
-def built(objdir):
+def built(objdir, ext=".obj"):
     """Objects as a build leaves them."""
     objdir.mkdir(exist_ok=True)
     for n in ("quickjs", "libregexp", "libunicode", "dtoa"):
-        (objdir / f"{n}.obj").write_bytes(b"obj")
+        (objdir / f"{n}{ext}").write_bytes(b"obj")
 
 
 def head(src):
@@ -130,7 +132,7 @@ def test_header(tmp_path):
 
 def test_cli(tmp_path):
     src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
-    run = lambda *a: qjs_stamp.main([*a, "--src", str(src)])
+    run = lambda *a: qjs_stamp.main([*a, "--ext", ".obj", "--src", str(src)])
     assert run("check", str(objdir), "--compiler", "definitely-not-a-compiler", "--flags", FLAGS) == 1
     built(objdir)
     assert run("write", str(objdir), "--compiler", "definitely-not-a-compiler", "--flags", FLAGS) == 0
@@ -163,5 +165,82 @@ def test_a_compile_cut_short_is_built_again(tmp_path):
     (objdir / "quickjs.obj").write_bytes(b"obj")
     assert not qjs_stamp.write(str(objdir), CL, FLAGS, str(src))
     assert not (objdir / "stamp.txt").exists()
-    assert qjs_stamp.main(["write", str(objdir), "--compiler", "definitely-not-a-compiler", "--flags", FLAGS,
+    assert qjs_stamp.main(["write", str(objdir), "--ext", ".obj", "--compiler", "definitely-not-a-compiler", "--flags", FLAGS,
                            "--src", str(src)]) == 2
+
+
+@pytest.mark.parametrize("ext,other", [(".o", ".obj"), (".obj", ".o")])
+@pytest.mark.parametrize("case", ["missing", "mixed", "empty", "truncated", "replaced", "extra", "legacy"])
+def test_object_cache_integrity(tmp_path, ext, other, case):
+    src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    built(objdir, ext)
+    stamp = objdir / "stamp.txt"
+    (objdir / "keep.log").write_text("unrelated")
+    assert qjs_stamp.write(objdir, CL, FLAGS, src, ext=ext)
+    assert qjs_stamp.current(objdir, src, ext=ext)
+    assert qjs_stamp.check(objdir, CL, FLAGS, src, ext=ext)
+    obj = objdir / ("dtoa" + ext)
+    if case == "missing":
+        obj.unlink()
+    elif case == "mixed":
+        obj.rename(obj.with_suffix(other))
+    elif case == "empty":
+        obj.write_bytes(b"")
+    elif case == "truncated":
+        obj.write_bytes(b"ob")
+    elif case == "replaced":
+        obj.write_bytes(b"xyz")  # same size
+    elif case == "extra":
+        (objdir / ("old" + ext)).write_bytes(b"obj")
+    elif case == "legacy":
+        stamp.write_text(stamp.read_text().split("objects ")[0])
+
+    before = stamp.read_bytes()
+    assert not qjs_stamp.current(objdir, src, ext=ext)
+    assert stamp.read_bytes() == before, "the smoke check must leave the cache alone"
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src, ext=ext)
+    assert list(objdir.iterdir()) == [objdir / "keep.log"]
+
+
+@pytest.mark.parametrize("ext,other", [(".o", ".obj"), (".obj", ".o")])
+def test_stamp_requires_target_objects(tmp_path, ext, other):
+    src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    stamp = objdir / "stamp.txt"
+
+    def run(action, target):
+        return qjs_stamp.main([action, str(objdir), "--ext", target, "--src", str(src),
+                               "--compiler", "definitely-not-a-compiler", "--flags", FLAGS])
+
+    built(objdir, ext)
+    assert run("write", ext) == run("current", ext) == run("check", ext) == 0
+    assert run("current", other) == 2
+    assert run("write", other) == 2
+    assert not stamp.exists()
+    assert run("check", other) == 1
+    built(objdir, ext)
+    obj = objdir / ("dtoa" + ext)
+    obj.write_bytes(b"")
+    assert run("write", ext) == 2
+    obj.rename(obj.with_suffix(other))
+    assert run("write", ext) == 2
+    built(objdir, ext)
+    assert run("write", ext) == 2, "leftover object from another target"
+    assert not stamp.exists()
+
+
+def test_cleanup_failure_stops_the_build(tmp_path, monkeypatch):
+    src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    built(objdir)
+    assert qjs_stamp.write(objdir, CL, FLAGS, src)
+    (objdir / "dtoa.obj").unlink()
+    remove = os.remove
+
+    def locked(path):
+        if path.endswith(".obj"):
+            raise PermissionError("locked object")
+        remove(path)
+
+    monkeypatch.setattr(os, "remove", locked)
+    assert qjs_stamp.main(["check", str(objdir), "--ext", ".obj", "--src", str(src),
+                           "--compiler", "definitely-not-a-compiler"]) == 2
+    assert not (objdir / "stamp.txt").exists()
