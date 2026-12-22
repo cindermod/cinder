@@ -70,6 +70,10 @@ def fake_dist(root, names=NAMES, built=None):
                     info = tarfile.TarInfo(n)
                     info.size = len(data)
                     t.addfile(info, io.BytesIO(data))
+                scanner = tarfile.TarInfo("cinder-scan")
+                scanner.mode = 0o755
+                scanner.size = len(make_fixtures.ELF_X64)
+                t.addfile(scanner, io.BytesIO(make_fixtures.ELF_X64))
         elif name == "CinderInstaller-macos-arm64.zip":
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("Cinder Installer.app/Contents/MacOS/CinderInstaller", b"fake installer")
@@ -93,6 +97,40 @@ def run_release(*args, token=None):
         env["GITHUB_TOKEN"] = token
     return subprocess.run([sys.executable, os.path.join(HERE, "release.py"), *args],
                           capture_output=True, text=True, env=env, timeout=300)
+
+
+def test_incomplete_linux_assets_stop_before_output(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    bundle = dist / "cinder-linux-x86_64.tar.gz"
+    out, dl = tmp_path / "out", tmp_path / "dl"
+    members = {"libcinder.so": make_fixtures.ELF_X64, "patcher/linux.py": b"# fake\n",
+               "cinder-scan": make_fixtures.ELF_X64}
+    for bad, replacement in (("cinder-scan", None), ("cinder-scan", b"text"), ("libcinder.so", b""),
+                             ("patcher/linux.py", None), ("cinder-scan", "link"), ("cinder-scan", "duplicate"),
+                             ("archive", None)):
+        with tarfile.open(bundle, "w:gz") as t:
+            for name, data in members.items():
+                if name == bad:
+                    data = replacement
+                if data is None:
+                    continue
+                info = tarfile.TarInfo("./" + name)
+                if data == "duplicate":
+                    t.addfile(tarfile.TarInfo(name))
+                    data = make_fixtures.ELF_X64
+                if data == "link":
+                    info.type, info.linkname = tarfile.SYMTYPE, "libcinder.so"
+                    data = b""
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        if bad == "archive":
+            bundle.write_bytes(b"broken")
+        source = ("--dist", str(dist)) if replacement is None else ("--asset", str(bundle))
+        r = run_release("--dry-run", *source, "--version", VERSION, "--build", BUILD,
+                        "--out", str(out), "--dl-out", str(dl))
+        assert r.returncode and bad in r.stderr and bundle.name in r.stderr, r.stderr
+        assert "Traceback" not in r.stderr and not out.exists() and not dl.exists()
 
 
 def test_asset_names_from_docs():
