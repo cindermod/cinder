@@ -141,6 +141,8 @@ Before that, [crash notes](../../../docs/crash-notes.md) say what was running wh
 
 The app's `Cinder.iOS.host` preference says what is running: `started`, `running` once Discord's code runs, then each feature with its state, for example `settings.open=yes`. `message.send=yes` means that the message box turned out to use what was hooked. `skipped` means this start goes without the hook.
 
+**What really goes out.** A test build made with `GCC_PREPROCESSOR_DEFINITIONS='$(inherited) CINDER_RECORDER=1'` has `Loader/Recorder.m`. Started with `CINDER_RECORD=<file>` and `CINDER_RECORD_NAME=<a made-up file name>`, it writes one line per request of either client: the kind of route, and whether that name appears in it. Never a body, an address or an id. No other build has it.
+
 `Cinder.iOS.messages` counts what happened to messages, for finding out why one wasn't changed. It holds only counts and fixed words, never text or ids:
 
 - `send`, `edit`: calls of Discord's functions that Cinder wraps. `inner`: calls of the function every send ends in. If `inner` rises without `send`, something sends around the hook. `bridge`: a call to Cinder failed and the message went out unchanged.
