@@ -182,6 +182,9 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - `activity.hide` can only take away. A plugin has `hidesActivity({ type, application_id, name })` and says yes or no for each activity. It never gets the list that Discord sends and never gives one back.
 - The client's half keeps Discord's own objects and compares the shorter list with Discord's, piece by piece, before it is used. If anything isn't as it should be, or no answer comes, Discord's own list goes out unchanged.
 - A custom status is never asked about and never hidden.
+- `activity.own` shows one activity of the user's own, and only CustomRPC can use it. The host reads what is saved in that plugin's settings and compares: a text or number that isn't in there means that nothing is shown. When it began is the only thing that may come from the clock.
+- It is taken away at once when the plugin is off, when the user signs out, and after a crash that turned the plugin off, because it is only kept in memory. Another account that signs in doesn't get it.
+- A change waits until the user has stopped typing for 3 seconds, and 15 seconds after the last one.
 
 **Requests on phones** (`http.*`, `rest`)
 - `runtime/host/routes.mjs` says which addresses of Discord's API are open to plugins. Signing in, tokens, MFA, the account, payments, purchases and experiments are closed, and so is every address that isn't listed. A client's half checks this itself, before anything goes to the runtime.
@@ -476,6 +479,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `gateway.rewrite` | Change or drop a gateway event before Discord handles it. | `gatewayWant` `gatewayUnwant` | `intercept` | @api/Gateway, @api/Http |
 | `gateway.send` | Change what Discord sends to the gateway (presence, voice state). | - | `intercept` | - |
 | `activity.hide` | Leave activities out of what your account shows. It can only take away: a plugin says yes or no for each of Discord’s own. | - | - | - |
+| `activity.own` | Show one activity on your profile, made of what you typed in CustomRPC’s settings. No other plugin can use it. | - | - | - |
 | `gateway.inject` | Hand Discord an event as if the gateway had sent it: update a message, show a local bot message. | `inject` | - | @webpack/common |
 | `rest` | Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers. | `rest` | `restDone` | cinder/rest |
 | `http.request` | Change the body of an API request. | - | `http` | - |

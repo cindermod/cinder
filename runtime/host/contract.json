@@ -161,6 +161,16 @@
    "android": "same"
   },
   {
+   "id": "activity.own",
+   "name": "showing an activity you made up",
+   "what": "Show one activity on your profile, made of what you typed in CustomRPC’s settings. No other plugin can use it.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "The event LOCAL_ACTIVITY_UPDATE, as Discord takes activities from apps.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "gateway.inject",
    "name": "updating messages on screen",
    "what": "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message.",

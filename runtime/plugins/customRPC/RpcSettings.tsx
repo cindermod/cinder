@@ -23,7 +23,7 @@ import { useAwaiter } from "@utils/react";
 import { ActivityType } from "@vencord/discord-types/enums";
 import { Select, TextInput, useState } from "@webpack/common";
 
-import CustomRPCPlugin, { ActivityConfig, activitySharingEnabled, getProfiles, previewActivity, RpcProfile, selectedProfile, selectProfile, setRpc, settings, TimestampMode } from ".";
+import CustomRPCPlugin, { ActivityConfig, activitySharingEnabled, getProfiles, onPhone, previewActivity, RpcProfile, selectedProfile, selectProfile, setRpc, settings, TimestampMode } from ".";
 
 type SettingsKey = keyof ActivityConfig;
 
@@ -268,16 +268,18 @@ export function RPCSettings() {
                     <Paragraph>Turn on "Share your detected activities with others" in Discord's Activity Privacy settings.</Paragraph>
                 </Card>
             )}
-            <Card defaultPadding>
+            {!onPhone && <Card defaultPadding>
                 <Heading>Images</Heading>
                 <Paragraph>To use an image link, you need to upload it to imgur first: go to Imgur (imgur.com/upload) and upload your image, right-click it and click "Copy image address", and use the copied link as your image link.</Paragraph>
                 <Paragraph>To use application assets: create an application in the Discord Developer Portal (discord.com/developers/applications) to get its application ID, then upload your images in its "Rich Presence" tab.</Paragraph>
-            </Card>
+            </Card>}
             <Card variant="warning" defaultPadding>
                 <Heading>Warning</Heading>
                 <Paragraph>You can't see your own buttons on your profile, but everyone else can see them fine.</Paragraph>
                 <Paragraph>Some weird unicode text ("fonts" 𝖑𝖎𝖐𝖊 𝖙𝖍𝖎𝖘) may cause the rich presence to not show up, try using normal letters instead.</Paragraph>
-                <Paragraph>On Cinder, changes show at your next presence update: when Discord connects, when you change your status, or when a game starts or stops.</Paragraph>
+                <Paragraph>{onPhone
+                    ? "Everyone who can see your profile sees this. A change shows a few seconds after you stop typing, and at most four times a minute."
+                    : "On Cinder, changes show at your next presence update: when Discord connects, when you change your status, or when a game starts or stops."}</Paragraph>
             </Card>
 
             <Heading>Profile</Heading>
@@ -387,6 +389,7 @@ function ActivityEditor({ profile: s }: { profile: RpcProfile; }) {
 
             <Divider />
 
+            {!onPhone && <>
             <PairSetting data={[
                 { settingsKey: "imageBig", label: "Large Image URL/Key", isValid: isImageKeyValid },
                 { settingsKey: "imageBigTooltip", label: "Large Image Text", isValid: maxLength128 },
@@ -400,6 +403,7 @@ function ActivityEditor({ profile: s }: { profile: RpcProfile; }) {
             <SingleSetting settingsKey="imageSmallURL" label="Small Image clickable URL" isValid={isUrlValid} />
 
             <Divider />
+            </>}
 
             <PairSetting data={[
                 { settingsKey: "buttonOneText", label: "Button1 Text", isValid: makeValidator(31) },

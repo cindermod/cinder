@@ -6,9 +6,9 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 
 | | Plugins |
 | --- | --- |
-| Work from their normal file once the host functions exist | 75 |
+| Work from their normal file once the host functions exist | 76 |
 | Also need a hook of their own in the phone client | 19 |
-| Need something phones don’t have for now | 5 |
+| Need something phones don’t have for now | 4 |
 | Left out of the port | 5 |
 | Make no sense on a phone | 15 |
 | **All** | **119** |
@@ -19,9 +19,9 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 
 | | Plugins |
 | --- | --- |
-| Works from the same file as on desktop | 60 |
+| Works from the same file as on desktop | 61 |
 | Works, with a part of its own for phones | 17 |
-| Waits for something | 22 |
+| Waits for something | 21 |
 | Left out on purpose | 5 |
 | Makes no sense on a phone, or can’t be there | 15 |
 
@@ -30,7 +30,6 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | BetterSessions | `signin` |
 | BlurNSFW | `gateway.rewrite` `gateway.inject` |
 | CustomCommands | `gateway.inject` |
-| CustomRPC | `gateway.send` |
 | Dearrow | `gateway.rewrite` `gateway.inject` |
 | FriendInvites | `gateway.inject` |
 | GifProviderSwitcher | `gateway.rewrite` |
@@ -63,8 +62,8 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | 4. Message rows | `text.messageHeader` `text.authorName` `text.replyName` `slot.message` `image.inline` `redraw` `message.click` | 6 | 45 | MessageLatency, MessageLinkEmbeds, ReplyTimestamp, ShowHiddenThings, ShowMeYourName, Translate |
 | 5. Lists and other places | `text.memberRow` `text.dmRow` `text.channelRow` `text.typing` `color.user` `slot.serverList` `slot.account` `slot.settingsFooter` | 6 | 51 | ForceOwnerCrown, RoleColorEverywhere, ServerListIndicators, Settings, TypingIndicator, TypingTweaks |
 | 6. System | `files.pick` `image.decode` `speech` `links.hook` | 3 | 54 | AddAttachments, OpenInApp, VcNarrator |
-| 7. Changing what Discord receives and shows of you | `activity.hide` `gateway.rewrite` `gateway.inject` `http.response` | 21 | 75 | BlurNSFW, CustomCommands, Dearrow, FriendInvites, GameActivityToggle, GifProviderSwitcher, HideMedia, IgnoreActivities, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, UserMessagesPronouns, ValidReply, ValidUser |
-| 8. One hook per plugin | `choices` `voice.elapsed` `native.lists` `theme` | 19 | 94 | AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DisableCallIdle, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoPendingCount, NoServerEmojis, NoSystemBadge, NotificationVolume, NoTypingAnimation, OverrideForumDefaults, PinDMs, VolumeBooster |
+| 7. Changing what Discord receives and shows of you | `activity.hide` `activity.own` `gateway.rewrite` `gateway.inject` `http.response` | 22 | 76 | BlurNSFW, CustomCommands, CustomRPC, Dearrow, FriendInvites, GameActivityToggle, GifProviderSwitcher, HideMedia, IgnoreActivities, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, UserMessagesPronouns, ValidReply, ValidUser |
+| 8. One hook per plugin | `choices` `voice.elapsed` `native.lists` `theme` | 19 | 95 | AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DisableCallIdle, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoPendingCount, NoServerEmojis, NoSystemBadge, NotificationVolume, NoTypingAnimation, OverrideForumDefaults, PinDMs, VolumeBooster |
 
 ## Host functions by number of plugins
 
@@ -78,7 +77,7 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | `toast` | 19 | 0 | S | design/components/Toast/toastUtils.shared.tsx: showToast({ text, variant }). |
 | `choices` | 16 | 0 | S | No hook of its own: lib/choices.js keeps the values, and each hook.* that has a choice reads them. |
 | `http.response` | 12 | 0 | M | Discord’s HTTP module. |
-| `modal` | 10 | 2 | M | No hook. A sheet of our own, drawn as settings.component is. |
+| `modal` | 10 | 3 | M | No hook. A sheet of our own, drawn as settings.component is. |
 | `gateway.inject` | 10 | 1 | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. |
 | `clipboard` | 9 | 1 | S | No hook. The system clipboard, or utils/ClipboardUtils. |
 | `fetch` | 9 | 0 | S | No hook. The system’s HTTP client. |
@@ -86,7 +85,7 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | `menu.user` | 7 | 1 | M | UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat. |
 | `message.send` | 7 | 1 | S | In place: MessageActionCreators.sendMessage and editMessage. |
 | `navigate` | 7 | 0 | S | modules/routing/router_utils.transitionTo, showUserProfileActionSheet, and SelectedChannelStore for the open channel. |
-| `settings.component` | 5 | 1 | M | No hook. The element tree drawn in Cinder’s own screen. |
+| `settings.component` | 6 | 1 | M | No hook. The element tree drawn in Cinder’s own screen. |
 | `http.request` | 5 | 0 | M | Discord’s HTTP module. |
 | `slot.chatbar` | 4 | 3 | M | ChatInputActions, right of Discord’s own buttons, with Discord’s ChatInputActionButton. |
 | `commands` | 4 | 1 | M | ApplicationCommandBuiltIns.getBuiltInCommands: among Discord’s own commands. Typed ones: ChatInputSendUtils. |
@@ -107,6 +106,7 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | `color.user` | 1 | 1 | M | Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in the rows of messages. |
 | `http.url` | 1 | 1 | S | Discord’s HTTP module. |
 | `menu.role` | 1 | 1 | S | UserProfileRolesCard: the long press of a RoleItem, or one we add. |
+| `activity.own` | 1 | 0 | S | The event LOCAL_ACTIVITY_UPDATE, as Discord takes activities from apps. |
 | `image.decode` | 1 | 0 | S | Nothing. The system’s decoder, which answers at once; see features/image.decode.js. |
 | `links.hook` | 1 | 0 | S | lib/openURL.tsx. |
 | `message.click` | 1 | 0 | M | modules/messages/native/MessagesHandlers.tsx, handleDoubleTapMessage: a double tap. double_tap_to_react only adds the reaction, and is called from there. |
@@ -141,6 +141,7 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | CopyFileContents | `menu.message` `fetch` `clipboard` `toast` | `notify` | Same as on desktop. | same |
 | CopyUserURLs | `menu.user` `clipboard` | - | Same as on desktop. | same |
 | CustomCommands | `commands` `rest` `gateway.inject` `settings.component` `modal` `gateway.events` | - | Same as on desktop. | same |
+| CustomRPC | `activity.own` `settings.component` | `modal` | Texts, links, buttons, party and time. No pictures: they would need requests to Discord that are closed on phones. | same |
 | Dearrow | `fetch` `menu.message` `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
 | ExpressionManager | `menu.message` `menu.expression` `rest` `fetch` `modal` `toast` `clipboard` `gateway.events` | - | Same as on desktop. | same |
 | ForceOwnerCrown | `text.memberRow` `gateway.events` | - | Same as on desktop. | same |
@@ -237,7 +238,6 @@ Changing what this device tells Discord about itself (`gateway.send`) isn’t av
 | Plugin | Waits for | On a phone |
 | --- | --- | --- |
 | BetterSessions | `signin` | Not available: it reads the list of the account’s logins. |
-| CustomRPC | `gateway.send` | Same as on desktop. |
 | ReviewDB | `signin` | Not available for now: it signs in to ReviewDB with the Discord account. |
 | SpotifyControls | `signin` | Not available for now: it needs a sign-in token for Spotify. |
 | SpotifyShareCommands | `signin` | Not available for now: it needs a sign-in token for Spotify. |

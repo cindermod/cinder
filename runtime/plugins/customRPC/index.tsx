@@ -29,19 +29,27 @@
  * the application's CDN, so the preview sends nothing). Not ported: the Vencord toolbox menu and
  * Vencord's patch that shows your own buttons.
  * Profiles are kept in Cinder's settings; a Vencord settings import does not carry them over.
+ *
+ * On phones the host shows it (host "activity.own"): it takes ownActivity below, lets nothing through that isn't in
+ * the saved profiles, and hands it to Discord's client as LOCAL_ACTIVITY_UPDATE. Discord itself leaves it out while
+ * activity sharing is off. No pictures there: finding them takes requests that are closed on phones.
  */
 
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
+import { requestRedraw } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
 import { RestAPI } from "@webpack/common";
+import { hostHas } from "cinder/host";
 
 import { RPCSettings } from "./RpcSettings";
 
 const logger = new Logger("CustomRPC");
+// A phone: the host shows the activity, and there are no pictures.
+export const onPhone = !hostHas("gateway.send");
 
 export const enum TimestampMode {
     NONE,
@@ -406,14 +414,16 @@ export async function setRpc(disable = !settings.store.enablePresence) {
     let activity: any;
     if (!disable && profile) {
         try {
-            activity = await createActivity(profile);
+            activity = await createActivity(onPhone ? { ...profile, imageBig: undefined, imageSmall: undefined } : profile);
         } catch (error) {
-            logger.error(`Failed to publish profile "${profile.label}"`, error);
+            // Nothing of what the user typed.
+            logger.error("Failed to publish the profile", onPhone ? "" : error);
         }
     }
 
     if (currentRevision === revision) {
         current = activity ?? null;
+        if (onPhone) requestRedraw();   // the host asks for ownActivity again
     }
 }
 
@@ -437,7 +447,10 @@ export default definePlugin({
     },
     stop: () => setRpc(true),
 
-    flux: {
+    // For phones (runtime/host/features/activity.own.js).
+    ownActivity: () => current,
+
+    flux: onPhone ? undefined : {
         // Vencord: START_SESSION. A new session starts its "since Discord open" time again.
         READY(e: any) {
             // Not in READY's settings: Discord's default (on). No settings in READY: fetched.
