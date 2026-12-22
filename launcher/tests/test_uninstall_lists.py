@@ -85,7 +85,7 @@ def test_only_a_build_has_the_name_of_a_build():
 def test_a_discord_without_its_marker_is_known_by_its_build():
     """The same names in Is-Phoenix and is_phoenix, but not for Cinder's own folder of builds."""
     named = re.findall(r"-(?:not)?match '(\\Aphoenix-[^']+)'", PS)
-    assert len(named) == 2 and len(set(named)) == 1
+    assert len(named) == 3 and len(set(named)) == 1
     ps, cpp = PS[PS.index("function Is-Phoenix("):], CPP[CPP.rindex("bool is_phoenix("):]
     assert "-ne (Join-Path $script:CinderHome 'builds')" in ps[:ps.index("\n}\n")]
     assert "builds_dir()" in cpp[:cpp.index("\n}\n")] and "is_build_name(" in cpp[:cpp.index("\n}\n")]
@@ -130,13 +130,37 @@ def test_no_folder_goes_as_a_whole_unseen():
     """A Discord that stays can be anywhere in Cinder's folder (install.ps1 -Dir)."""
     ps = PS[PS.index("function Remove-Cinder {"):]
     ps = ps[:ps.index("\n}\n")]
-    assert "-Recurse" not in ps and ps.count("Remove-Tree $") == 2
+    assert "-Recurse" not in ps and ps.count("Remove-Tree $") == 1 and "foreach ($d in @('app') + $CinderDirs) { Remove-Named $d }" in ps
     tree = PS[PS.index("function Remove-Tree("):]
     assert tree.index("if (-not (Has-Phoenix $Folder))") < tree.index("-Recurse")
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
     assert "remove_tree(" not in cpp and "!remove_ours(path, &discords)" in cpp
     ours = CPP[CPP.index("bool remove_ours("):]
     assert "if (!has_phoenix(dir)) return remove_tree(dir);" in ours[:ours.index("\n}\n")]
+
+
+def test_only_cinders_names_go_in_its_own_folders():
+    """The same names in both, and the ones that the launcher and the patcher give (updater._stage_entry, update.py)."""
+    ps = PS[PS.index("function Is-OursIn("):]
+    ps = ps[:ps.index("\n}\n")]
+    cpp = CPP[CPP.index("bool is_ours_in("):]
+    cpp = cpp[:cpp.index("\n}\n")]
+    release = [re.search(r"-cmatch '([^']+)'", ps)[1].replace(r"\z", r"\Z"), re.search(r'LR"\((.+)\)"\)', cpp)[1]]
+    for rule in release:
+        ours = re.compile(rule, re.A).fullmatch
+        assert [n for n in ("0.15.0", "0.15.0+abc.1", "1.2.3-rc.1", ".new-0.15.0", ".old-0.15.0", "0.15.0.new", "0.15.0.old") if not ours(n)] == [], rule
+        assert [n for n in ("only in the record", "my notes", "0.15", "0.15.0 copy", "0.15.0.bak", "v0.15.0", ".new-mine", "") if ours(n)] == [], rule
+    names = [set(re.findall(r"'([^']+)'", ps[ps.index("if ($Folder)"):])), set(re.findall(r'L"([^"]+)"', cpp[cpp.index("folders = "):]))]
+    assert names[0] == names[1] == {"_internal", "licenses", "Cinder.exe", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", "LICENSE",
+                                    "THIRD_PARTY_NOTICES.md", "cinder-files.txt"}
+
+
+def test_a_recorded_download_is_marked_before_anything_goes():
+    ps = PS[PS.index("function Remove-Cinder {"):]
+    assert ps.index("{ Mark-Recorded $script:CinderHome }") < ps.index("Act ")
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    assert cpp.index("mark_recorded(home)") < cpp.index("MoveFileExW(") < cpp.index("undo_script_install(")
+    assert PS.count("'.cinder-keep'") == 2 and CPP.count('.cinder-keep"') == 2
 
 
 def test_the_uninstall_entry_goes_last():
