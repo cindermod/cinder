@@ -99,6 +99,7 @@ struct PluginPage: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if let line = runtime.crashLine(plugin.name) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("crashLine") }
                     ForEach(runtime.notes(plugin), id: \.self) { Text($0).foregroundStyle(.orange) }
+                    if let line = plugin.hidesLine { Text(line).accessibilityIdentifier("hides") }
                     if !plugin.authors.isEmpty { Text("By " + plugin.authors.joined(separator: ", ")) }
                 }
             }
