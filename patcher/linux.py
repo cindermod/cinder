@@ -58,6 +58,7 @@ DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
 MARK = "X-Cinder=true"
 PHOENIX_LOG = os.path.expanduser("~/.local/state/discord-phoenix/logs/discord-desktop.log")
 EXIT_RELOCATED = 3   # --scan-only: the launcher was rewritten for a moved Phoenix; run it again
+START_WAIT = 30   # seconds a start waits for another one that is getting Cinder ready
 
 
 def data_dir():
@@ -781,16 +782,50 @@ case "${{1:-}}" in
 esac
 # Fast path: Phoenix and the runtime are unchanged since the last scan, so exec straight away.
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
+# One start at a time gets Cinder ready (the check and the scan below). The lock is this script's fd 9;
+# it stays held over its own exec (CINDERLAUNCH_LOCK is then this process), until unlock or its end.
+unlock() {{   # unlock stock: this start goes on without Cinder; those that waited for it don't try again
+   [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
+   exec 9>&-
+   unset CINDERLAUNCH_LOCK
+}}
+if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
+   command -v flock >/dev/null 2>&1 && mkdir -p "$rt" 2>/dev/null && (: >>"$rt/start.lock") 2>/dev/null; then
+   exec 9>>"$rt/start.lock"
+   n=0
+   while flock -n 9 2>/dev/null; rc=$?; [ $rc = 1 ] && [ $n -lt {start_wait} ]; do n=$((n + 1)); sleep 1; done
+   if [ $rc = 1 ]; then   # (another code: no locks on this file system; it goes on without)
+      echo "cinder: another start is still getting Cinder ready after {start_wait} s: Discord starts without it" >>"$data/launcher.log"
+      exec 9>&-
+      notify-send -a Cinder "Cinder is still getting ready" "Discord opens without it this time." 2>/dev/null
+      [ -x "$bin" ] && exec "$bin" "$@"
+      exit 1
+   fi
+   export CINDERLAUNCH_LOCK=$$
+   if [ $n != 0 ]; then   # the other start is done: look again at what it left
+      if [ "$(cat "$rt/start.stock" 2>/dev/null)" = "$want" ]; then
+         unlock
+         [ $# = 0 ] && exit 0   # it opened Discord without Cinder; only a link still has to go there
+         exec "$bin" "$@"
+      fi
+      [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
+      unlock
+      exec "$bin" "$@"
+   fi
+   rm -f "$rt/start.stock"
+fi
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
-   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >>"$data/launcher.log" 2>&1
+   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >>"$data/launcher.log" 2>&1 9>&-
    [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
+   unlock
    exec "$bin" "$@"   # Cinder was uninstalled from the question
 fi
 # Paused (install.sh --check-update): no Cinder release supports this Discord build yet, so it starts
 # without Cinder. The file names the build and the binary it was paused for.
 if [ -f "$data/paused" ] && [ "$(sed -n 2p "$data/paused")" = "$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)" ]; then
+   unlock stock
    exec "$bin" "$@"
 fi
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; then
@@ -798,11 +833,13 @@ if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" 
    case $? in
       0) ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
-      *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: cinder --status" 2>/dev/null
+      *) unlock stock
+         notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: cinder --status" 2>/dev/null
          [ -x "$bin" ] && exec "$bin" "$@"
          exit 1 ;;
    esac
 fi
+unlock
 # The symbols come from a signed map older than this Cinder: look for a refreshed one now and then, in the
 # background, for the next start (refresh_map).
 if [ -n "$(find "$rt/map-refresh" -mmin +360 2>/dev/null)" ]; then
@@ -908,7 +945,8 @@ def write_launcher(conf, root):
     q = shlex.quote
     body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
-                           runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)))
+                           runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, start_wait=START_WAIT,
+                           desktop_id=q(desktop_id(conf)))
     with open(launcher + ".new", "w") as f:
         f.write(body)
     os.chmod(launcher + ".new", 0o755)

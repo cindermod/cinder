@@ -1,0 +1,230 @@
+"""Two starts of the Linux launcher at once (#335): the real shell script with a stand-in Python (the
+scan), installer, Discord and notify-send, in a temp folder. Linux only: the script's stamp is
+`stat -L`'s.
+
+Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_start_lock.py`.
+"""
+import contextlib, os, signal, subprocess, sys, tempfile, time, unittest
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PATCHER)
+import linux  # noqa: E402
+
+LINKS = ["discord://-/channels/1/2", "discord://-/channels/3/4"]
+# The scan: notes itself, waits for "go", then does what the file "result" says.
+SCAN = """#!/bin/sh
+echo scan >>"$T/log"
+[ -e "$T/slow" ] && while [ ! -e "$T/go" ]; do sleep 0.05; done
+[ "$(cat "$T/result")" = ok ] || exit 1
+rt="$CINDER_DATA_DIR/runtime"
+mkdir -p "$rt"; : >"$rt/libcinder.so"
+printf '%s|%s' "$(stat -Lc '%s %Y %i' "$T/discord")" "$(stat -Lc '%s %Y %i' "$T/libcinder.so")" >"$rt/stamp"
+"""
+DISCORD = """#!/bin/sh
+how=stock; case "${LD_PRELOAD:-}" in *libcinder.so*) how=cinder ;; esac
+unset LD_PRELOAD
+( : <&9 ) 2>/dev/null && how="$how+lock"
+echo "discord $how $*" >>"$T/log"
+"""
+
+
+class World:
+    def __init__(self, tmp, wait):
+        self.tmp = tmp
+        os.makedirs(self.path("bin")), os.makedirs(self.path("data"))
+        for name, text in {"discord": DISCORD, "python": SCAN, "libcinder.so": "",
+                           "bin/notify-send": '#!/bin/sh\necho "notify $3" >>"$T/log"\n'}.items():
+            self.write(name, text)
+        self.write("result", "ok")
+        saved, linux.START_WAIT = linux.START_WAIT, wait
+        try:
+            self.launcher = self.write_launcher("data")
+        finally:
+            linux.START_WAIT = saved
+        self.kids = []
+
+    def path(self, *p):
+        return os.path.join(self.tmp, *p)
+
+    def write(self, name, text=""):
+        with open(self.path(name), "w") as f:
+            f.write(text)
+        os.chmod(self.path(name), 0o755)
+        return self.path(name)
+
+    def write_launcher(self, data):
+        return linux.write_launcher({"python": self.path("python"), "cli": "linux.py", "phoenix": self.path("discord"),
+                                     "runtime": self.path("libcinder.so"), "launcher": self.path(data, "cinder")}, self.path(data))
+
+    def start(self, *args, launcher=None, **env):
+        env = {**os.environ, "T": self.tmp, "PATH": self.path("bin") + ":" + os.environ["PATH"], **env}
+        p = subprocess.Popen(["sh", launcher or self.launcher, *args], env=env, start_new_session=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.kids.append(p)
+        return p
+
+    def log(self, word=""):
+        try:
+            with open(self.path("log")) as f:
+                return [x.strip() for x in f if x.startswith(word)]
+        except OSError:
+            return []
+
+    def until(self, what, secs=10):
+        end = time.monotonic() + secs
+        while not what():
+            assert time.monotonic() < end, self.log()
+            time.sleep(0.02)
+
+    def done(self, *ps, secs=15):
+        for p in ps:
+            out = p.communicate(timeout=secs)[0]
+            # (ld.so: the stand-in runtime is an empty file)
+            assert not [x for x in out.splitlines() if "ld.so: object" not in x], out
+
+
+@contextlib.contextmanager
+def world(wait=10):
+    if not sys.platform.startswith("linux"):
+        raise unittest.SkipTest("Linux: the shell launcher")
+    with tempfile.TemporaryDirectory(prefix="cinder-it's-") as t:
+        w = World(t, wait)
+        try:
+            yield w
+        finally:
+            for p in w.kids:
+                with contextlib.suppress(OSError):
+                    os.killpg(p.pid, signal.SIGKILL)
+                p.communicate()
+
+
+def two(w, *second):
+    """A start in the middle of its scan, and one that waits for it."""
+    w.write("slow")
+    a = w.start(LINKS[0])
+    w.until(lambda: w.log("scan"))
+    b = w.start(*second)
+    time.sleep(0.5)
+    assert w.log() == ["scan"]
+    return a, b
+
+
+def test_the_second_start_uses_what_the_first_made_ready():
+    with world() as w:
+        a, b = two(w, LINKS[1])
+        w.write("go")
+        w.done(a, b)
+        # each with its link and with Cinder, one scan, and Discord doesn't hold the lock
+        assert sorted(w.log()) == sorted(["scan", *(f"discord cinder {x}" for x in LINKS)])
+
+
+def test_a_failure_is_not_repeated_by_the_starts_that_waited():
+    with world() as w:
+        w.write("result", "no")
+        a, b = two(w, LINKS[1])
+        c = w.start()
+        time.sleep(0.5)
+        w.write("go")
+        w.done(a, b, c)
+        log = w.log()
+        assert log.count("scan") == 1 and len([x for x in log if x.startswith("notify")]) == 1
+        assert sorted(w.log("discord")) == sorted(f"discord stock {x}" for x in LINKS)     # c had nothing to open
+        w.done(w.start())       # a later start tries again, as before
+        assert w.log("scan") == ["scan"] * 2 and w.log("discord")[-1] == "discord stock"
+
+
+def test_a_start_that_never_gets_done_holds_nobody_up_for_long():
+    with world(wait=2) as w:
+        a, b = two(w, LINKS[1])
+        os.killpg(a.pid, signal.SIGSTOP)
+        t0 = time.monotonic()
+        w.done(b)
+        assert time.monotonic() - t0 < 8
+        assert w.log() == ["scan", "notify Cinder is still getting ready", f"discord stock {LINKS[1]}"]
+        assert "another start is still getting Cinder ready" in open(w.path("data", "launcher.log")).read()
+
+
+def test_the_next_one_takes_over_when_the_first_was_killed():
+    with world() as w:
+        a, b = two(w, LINKS[1])
+        os.killpg(a.pid, signal.SIGKILL)
+        w.until(lambda: len(w.log("scan")) == 2)
+        w.write("go")
+        w.done(b)
+        assert w.log("discord") == [f"discord cinder {LINKS[1]}"]
+
+
+def test_another_installation_does_not_wait():
+    with world() as w:
+        two(w)
+        os.makedirs(w.path("other"))
+        os.remove(w.path("slow"))
+        w.done(w.start(launcher=w.write_launcher("other")), secs=5)
+        assert w.log("discord") == ["discord cinder"]
+
+
+def test_the_check_runs_once_and_a_pause_counts_for_both():
+    with world() as w:
+        w.write("data/install.sh", """( : <&9 ) 2>/dev/null && echo "the check has the lock" >>"$T/log"
+echo "check $*" >>"$T/log"
+while [ ! -e "$T/go" ]; do sleep 0.05; done
+printf '2.0.1\\n%s\\n' "$(stat -Lc '%s %Y %i' "$T/discord")" >"$T/data/paused"
+""")
+        a = w.start(LINKS[0])
+        w.until(lambda: w.log("check"))
+        b, c = w.start(LINKS[1]), w.start()
+        time.sleep(1.2)
+        w.write("go")
+        w.done(a, b, c)
+        assert w.log("check") == ["check --check-update --gui"] and w.log("scan") == w.log("the check") == []
+        assert sorted(w.log("discord")) == sorted(f"discord stock {x}" for x in LINKS)
+
+
+def test_uninstalled_while_the_second_waited():
+    with world() as w:
+        a, b = two(w, LINKS[1])
+        os.remove(w.launcher)
+        w.write("result", "no")
+        os.killpg(a.pid, signal.SIGKILL)
+        w.done(b)
+        assert w.log("discord") == [f"discord stock {LINKS[1]}"]
+
+
+def test_no_lock_is_no_reason_not_to_start():
+    for why in ("no flock", "no locks here", "read-only"):
+        with world() as w:
+            if why == "no locks here":
+                w.write("bin/flock", "#!/bin/sh\nexit 71\n")
+            elif why == "read-only":
+                os.makedirs(w.path("data", "runtime", "start.lock"))     # can't be opened for writing
+            else:
+                for d in ("/usr/bin", "/bin"):
+                    for n in ("sh", "stat", "cat", "sed", "mkdir", "rm", "find", "sleep"):
+                        if os.path.exists(f"{d}/{n}") and not os.path.lexists(w.path("bin", n)):
+                            os.symlink(f"{d}/{n}", w.path("bin", n))
+            w.done(w.start(LINKS[0], **({"PATH": w.path("bin")} if why == "no flock" else {})))
+            assert w.log() == ["scan", f"discord cinder {LINKS[0]}"], why
+
+
+def test_nothing_to_get_ready_takes_no_lock():
+    with world() as w:
+        w.done(w.start())
+        os.remove(w.path("data", "runtime", "start.lock"))
+        w.done(w.start(LINKS[0]))
+        assert w.log() == ["scan", "discord cinder", f"discord cinder {LINKS[0]}"]
+        assert not os.path.exists(w.path("data", "runtime", "start.lock"))
+
+
+if __name__ == "__main__":
+    bad = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print("ok  ", name)
+            except unittest.SkipTest as e:
+                print("skip", name, e)
+            except Exception as e:
+                bad += 1
+                print("FAIL", name, type(e).__name__, e)
+    sys.exit(1 if bad else 0)
