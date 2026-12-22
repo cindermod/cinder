@@ -22,7 +22,7 @@
 bool cinder_js_run_command(const std::string& text, uint64_t channel_id);   // core/js.cpp
 bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
 bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id);  // core/js.cpp
-bool cinder_js_pre_send(const std::string& text, uint64_t channel_id);     // core/js.cpp
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id);      // core/js.cpp: 0 send, 1 cancelled, 2 held
 void cinder_set_composer_at_enter(bool on);                                // core/js.cpp
 std::string ui_inject_draft();                                             // ui/ui_inject.cpp
 
@@ -62,9 +62,12 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
     size_t i = 0;
     while (text && i < len && i < 16 && (text[i] == ' ' || text[i] == '\n' || text[i] == '\t')) i++;
     bool slash = have && i < len && text[i] == '/';
-    if (have && !slash && cinder_js_pre_send(all, channel)) {
-        static std::atomic<int> cancelled{0};
-        if (cancelled.fetch_add(1) < 10) vp_log("composer: cancelled by a plugin at Enter (%zu bytes), kept in the box", len);
+    int kept = have && !slash ? cinder_js_pre_send(all, channel) : 0;
+    if (kept) {
+        static std::atomic<int> logged_kept{0};
+        if (logged_kept.fetch_add(1) < 10)
+            vp_log(kept == 2 ? "composer: held for a slow check at Enter (%zu bytes), kept in the box"
+                             : "composer: cancelled by a plugin at Enter (%zu bytes), kept in the box", len);
         return keep(out);
     }
     if (!slash) return g_orig(out, client, channel, text, len);

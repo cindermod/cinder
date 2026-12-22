@@ -37,23 +37,31 @@ const C = bootCinder({
 }, { allowErrors: /Listener encountered|listener failed|boom/ });
 
 // G.phase: "enter" (preSend) or "request"; at Enter a call may answer later, on the request at once.
-const G = { starts: {}, legit: {}, cancelled: false, phase: "enter", pending: [] };
+const G = { starts: {}, legit: {}, cancelled: false, cancelledBy: new Set(), phase: "enter", pending: [] };
 globalThis.eo = G;
 const ends = (name, st, cancel) => {
     const live = G.starts[name] === st && on(name);
     if (live && !cancel) (G.legit[name] ??= new Set()).add(st);
-    if (live && cancel) G.cancelled = true;
+    if (live && cancel) { G.cancelled = true; G.cancelledBy.add(name); }
 };
 G.call = (name, st, apply) => {
     const r = rnd(), cancel = rnd() < 0.06;
     if (r < 0.08) throw new Error("boom");
     if (G.phase === "request" || r < 0.4) { ends(name, st, cancel); return apply(cancel); }
-    if (r < 0.55) return { then(ok) { ends(name, st, cancel); ok(apply(cancel)); } };   // within the wait at Enter
-    const p = new Promise((ok, no) => G.pending.push({ name, st, cancel, done: false,
-        ok() { ends(name, st, this.cancel); ok(apply(this.cancel)); }, no }));
-    p.catch(() => { });   // (a call whose answer is dropped: no unhandled rejection in Node)
-    return p;
+    // Answers as thenables that call back at once once settled (Node can't run promise jobs inside the
+    // core's synchronous waits; the core's runJobs does): within the wait at Enter, or later (pending)
+    const t = thenable();
+    if (r < 0.55) { t.then = (a, b) => { if (!t.state) { ends(name, st, cancel); t.settle(1, apply(cancel)); } return t.call(a, b); }; return t; }
+    G.pending.push({ name, st, cancel, done: false, ok() { ends(name, st, this.cancel); t.settle(1, apply(this.cancel)); }, no: e => t.settle(2, e) });
+    return t;
 };
+function thenable() {
+    const t = { state: 0, value: undefined, cbs: [] };
+    t.settle = (k, v) => { if (t.state) return; t.state = k; t.value = v; for (const [a, b] of t.cbs.splice(0)) (k === 1 ? a : b)?.(v); };
+    t.call = (a, b) => { if (t.state === 1) a?.(t.value); else if (t.state === 2) b?.(t.value); else t.cbs.push([a, b]); };
+    t.then = t.call;
+    return t;
+}
 await bundle({ ts: `
     import definePlugin from "@utils/types";
     const G = globalThis.eo;
@@ -79,11 +87,11 @@ for (let run = 0; run < RUNS; run++) {
     const text = "m";
     const log = [`on: ${atStart.join("+") || "none"}`];
     const enter = () => {
-        G.phase = "enter"; G.cancelled = false;
+        G.phase = "enter"; G.cancelled = false; G.cancelledBy.clear();
         const before = toasts.length;
         const out = C.preSend(text, ch);
         log.push(`Enter: ${out || "sent"}`);
-        if (out === "CANCEL") {
+        if (out === "CANCEL" || out === "HOLD") {
             kept++;
             const named = toasts.slice(before).some(t => /Not sent/.test(t));
             const working = G.pending.some(p => !p.done && GUARDS.has(p.name) && on(p.name) && G.starts[p.name] === p.st);
@@ -91,7 +99,10 @@ for (let run = 0; run < RUNS; run++) {
             return false;
         }
         // let go: its request follows
-        G.phase = "request"; G.cancelled = false; warns.length = 0;
+        // (the answers still to come of ordinary listeners asked at Enter: here by now, as the request
+        // waits for them; one that never comes would hold it up to 5 s)
+        G.phase = "request"; G.cancelled = false; G.cancelledBy.clear(); warns.length = 0;
+        for (const p of G.pending) if (!p.done && !GUARDS.has(p.name)) { p.done = true; p.ok(); }
         const a = C.http(SEND, `/channels/${ch}/messages`, 0, JSON.stringify({ content: text, nonce: "1" }));
         if (a === "CANCEL") { fail("the request was cancelled on a core that can't cancel", log); return true; }
         sent++;
@@ -103,7 +114,8 @@ for (let run = 0; run < RUNS; run++) {
             for (const st of ms) if (!G.legit[n]?.has(st)) fail(`${n}'s change from start ${st} went out, which wasn't current when it finished (${content})`, log);
         }
         for (const n of atStart.filter(n => GUARDS.has(n) && on(n)))
-            if (!marks(content, n).length && !warns.some(w => w.startsWith(`[${n}]`)) && !G.cancelled)
+            // (an ordinary listener's cancel the request can't carry out never costs a protecting change)
+            if (!marks(content, n).length && !warns.some(w => w.startsWith(`[${n}]`)) && ![...G.cancelledBy].some(c => GUARDS.has(c)))
                 fail(`sent without ${n}, which is on, and nothing logged (${content})`, log);
         return true;
     };
