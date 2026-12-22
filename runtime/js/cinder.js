@@ -1773,6 +1773,20 @@
             return false;
         },
 
+        // A click on a channel in a server's channel list (ui/channel_click.cpp): plugins'
+        // onChannelClick(channel, event). True when one called event.preventDefault().
+        channelClick(channelId, clicks) {
+            if (!plugins.some(p => p.started && typeof p.onChannelClick === "function")) return false;
+            const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };   // not known yet: no type
+            let prevented = false;
+            const event = { detail: Number(clicks), button: 0, preventDefault() { prevented = true; }, stopPropagation() { } };
+            for (const p of plugins) {
+                if (!p.started || typeof p.onChannelClick !== "function") continue;
+                try { runAs(p.name, p.onChannelClick, p, channel, event); } catch (e) { report(`${p.name} onChannelClick`, e); }
+            }
+            return prevented;
+        },
+
         // A sticker picked in the sticker picker that Phoenix would send at once (ui/composer_sticker.cpp):
         // a plugin's stickerToDraft(channelId) returning true puts it in the message box instead.
         stickerToDraft(channelId) {

@@ -1472,6 +1472,14 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     return true;
 }
 
+// A click on a channel in the channel list, from the UI thread (ui/channel_click.cpp); clicks: 0 for the
+// keyboard or a screen reader. True when a plugin's onChannelClick prevented it.
+bool cinder_js_channel_click(uint64_t channel_id, int clicks) {
+    if (!g_ctx) return false;
+    JsScope js(100);
+    return call_cinder("channelClick", {std::to_string(channel_id), std::to_string(clicks)}) == "true";
+}
+
 // Text sent from Phoenix's message box that starts with "/", from the UI thread (ui/composer.cpp).
 // True when a Cinder command took it (the text must then not be sent).
 bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
