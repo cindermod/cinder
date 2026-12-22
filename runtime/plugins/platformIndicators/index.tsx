@@ -60,7 +60,7 @@ const platformMap = {
     vr: "VR"
 };
 
-// The badge images: custom emoji ids on the test server, `${platform}_${status}` (Vencord's icons as
+// The badge images: custom emoji ids on a Discord server of Cinder's, `${platform}_${status}` (Vencord's icons as
 // PNGs in the status colours). A platform or status without one gets no badge.
 export const BADGE_EMOJI: Record<string, string> = {
     desktop_online: "1583686558735933480", desktop_idle: "1583686587999322342",
