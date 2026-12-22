@@ -75,8 +75,7 @@ def fake_tools(t, python=True, py_brotli=False, py_venv=False, decoder=None):
     command or node. `python3 -m venv DIR` makes DIR/bin/python, which can import brotli."""
     d = os.path.join(t, "bin")
     os.makedirs(d)
-    for tool in ("mkdir", "cat", "rm", "printf", "tar", "chmod", "grep", "cut", "head", "sed", "tr",
-                 "dirname", "mktemp", "rmdir"):
+    for tool in ("mkdir", "cat", "rm", "printf", "tar", "chmod", "grep", "cut", "head", "sed", "tr"):
         real = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
         if real.startswith("/"):
             try:
@@ -144,19 +143,22 @@ def test_a_late_discord_download_checks_for_venv_first():
 
 
 def test_the_brotli_venv_is_not_in_the_temp_folder():
-    """brotli_python's venv goes into Cinder's data folder or beside Discord's app, not into $work: on a
-    /tmp mounted noexec its brotli module (a C extension) cannot load. Never <data>/venv either: that
-    path is only ever the old scanner's, which linux.py --install removes. A dry run makes none."""
+    """brotli_python's venv is <data>/.brotli-venv, not in $work: on a /tmp mounted noexec its brotli
+    module (a C extension) cannot load. Never <data>/venv either: that path is only ever the old
+    scanner's, which linux.py --install removes. A dry run would have it in $work, and makes none."""
     with tempfile.TemporaryDirectory() as t:
         path = fake_tools(t, py_brotli=False, py_venv=True)
-        work, state, apps = (os.path.join(t, n) for n in ("work", "state", "apps"))
+        work, state = os.path.join(t, "work"), os.path.join(t, "state")
         os.makedirs(work)
-        folders = f"work={work}; state_dir={state}; owned_default={apps}/cinder-phoenix"
-        assert install_sh(path, f"{folders}; dry_run=1; brotli_python || echo refused") == "refused\n"
-        assert not os.listdir(work) and not os.path.exists(state) and not os.path.exists(apps)
-        got = install_sh(path, f"{folders}; dry_run=; brotli_python")
-        assert got.startswith((state + os.sep, apps + os.sep)) and got.endswith("/bin/python") and os.path.isfile(got), got
-        assert not os.path.exists(os.path.join(state, "venv")) and not os.path.isdir(os.path.join(work, "brotli-venv"))
+        got = install_sh(path, f"work={work}; state_dir={state}; dry_run=; brotli_python")
+        assert got == os.path.join(state, ".brotli-venv", "bin", "python"), got
+        assert not os.path.exists(os.path.join(state, "venv")) and not os.path.exists(os.path.join(work, "brotli-venv"))
+        got = install_sh(path, f"work={work}; state_dir={state}; dry_run=1; brotli_venv")
+        assert got == os.path.join(work, "brotli-venv"), got
+        marker = os.path.join(state, ".brotli-venv", "marker")      # (a real install's, from above)
+        open(marker, "w").close()
+        got = install_sh(path, f"work={work}; state_dir={state}; dry_run=1; brotli_python || echo refused; cleanup")
+        assert got == "refused\n" and os.path.isfile(marker) and not os.path.exists(os.path.join(work, "brotli-venv")), got
     with tempfile.TemporaryDirectory() as t:
         assert install_sh(fake_tools(t, py_brotli=True), "brotli_python") == "python3"
 
