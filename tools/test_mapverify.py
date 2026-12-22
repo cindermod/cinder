@@ -122,7 +122,7 @@ def test_cli_and_signed_maps_are_never_rewritten(tmp_path, capsys):
 
 
 def test_an_attestation_next_to_its_map_is_not_a_map(tmp_path):
-    # The reviewer, #201: write_index took <name>.live.json (format 1 too) for a map with discord/status null
+    # write_index took <name>.live.json (format 1 too) for a map with discord/status null
     maps = tmp_path / "maps"
     maps.mkdir()
     m = a_map()

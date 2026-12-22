@@ -3,7 +3,7 @@
   python installer/build.py            (runtime\\build.cmd must have built runtime\\out\\vpcore.dll)
 
 Steps: draw the icon, freeze launcher/cinder.py with the patcher into Cinder.exe (PyInstaller,
-one folder, no console), add vpcore.dll next to it, pack that folder into payload.bin (format in
+one folder, no console), add vpcore.dll and the licenses (licenses.py) next to it, pack that folder into payload.bin (format in
 installer.cpp), then compile installer.cpp with the payload, version and icon as resources.
 Needs: pip install -r installer/requirements-build.txt (checked first); MSVC (vcvars64).
 brotli: Cinder.exe --expand-brotli unpacks Discord's package for install.ps1 on a Windows
@@ -176,6 +176,9 @@ def main():
     app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon)
     check_brotli(app)
     shutil.copy2(dll, os.path.join(app, "vpcore.dll"))
+    sys.path.insert(0, HERE)
+    import licenses
+    licenses.write(app)     # in the zip (make_manifest.py --collect) and in CinderInstaller.exe
     n = pack(app, os.path.join(OUT, "payload.bin"))
     raw = open(os.path.join(OUT, "payload.bin"), "rb").read()
     sys.path.insert(0, os.path.join(REPO, "tools"))
