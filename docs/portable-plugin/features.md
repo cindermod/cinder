@@ -77,6 +77,7 @@ design. Verify behavior on each client and Discord build you support.
 | `color.user` | the colour of names | Assumed | Check host |
 | `message.authorColor` | the colour of message authors | Assumed | Excluded |
 | `redraw` | updating what is on screen | Functions | Check host |
+| `spoilers.reveal` | showing the spoilers in a message’s text as opened | Functions | Excluded |
 | `image.inline` | small pictures in text | Functions | Check host |
 | `image.decode` | working with pictures | Functions | Check host |
 | `files.pick` | choosing files | Functions | Check host |

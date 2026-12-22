@@ -60,6 +60,7 @@ export default definePlugin({
     name: "RevealAllSpoilers",
     description: "Reveal all spoilers in a message by Ctrl-clicking it, or in the chat with Ctrl+Shift-click. On Cinder: spoilers in text, not images and files, on Windows with Discord 2.0.101989.",
     authors: [Devs.whqwert],
+    requires: ["spoilers.reveal"],
     tags: ["Accessibility", "Chat", "Shortcuts", "Utility"],
 
     onMessageClick(message: any, { id }: { id: string; }, event: any) {

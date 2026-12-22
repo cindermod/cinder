@@ -23,6 +23,7 @@ const forward = msg("104", "", { message_snapshots: [{ message: { content: "||y|
 for (const m of [two, plain, embed, forward, other]) post(m);
 
 check("named as Vencord's", Plugin.name, "RevealAllSpoilers");
+check("needs a host that opens spoilers", Plugin.requires, ["spoilers.reveal"]);
 fresh();
 click("101", {});
 click("101", { shift: true });

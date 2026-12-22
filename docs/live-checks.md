@@ -44,6 +44,9 @@ Phoenix's command picker does not list these: type them in full and send.
 3. Your own profile, if you have a theme: unchanged.
 
 ## RevealAllSpoilers
+Passed in a Windows Sandbox test build (0.67.13, `5f30fca5`): steps 1, 2 and 4, 5 with nothing left open, and
+the double click in 7. Not tried: 3, 6 and 8. Needs a patch map with `spoiler_is_open`, else it stays off.
+
 Windows, 2.0.101989. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
 several lines, one with a spoiler in an embed, and an image marked as spoiler.
 1. Plugin on, Ctrl+click on the message with 3: all three open at once, no other message changes.
