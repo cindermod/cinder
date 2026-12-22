@@ -9,9 +9,17 @@ import unittest
 import build
 import build_coverage as coverage
 import handbook
+from check_export import PreviewCheck
 
 
 class SiteTests(unittest.TestCase):
+    def test_visible_checkbox_prop(self):
+        page = PreviewCheck()
+        page.feed('<input checked aria-checked="true"><script>{"defaultChecked": true}</script>')
+        page.feed('<style>.defaultChecked { color: green }</style><!-- defaultChecked -->')
+        with self.assertRaisesRegex(ValueError, 'Visible defaultChecked'):
+            page.feed('<p>Leave <strong>this option</strong> defaultChecked.</p>')
+
     def test_public_ratings(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -28,6 +36,14 @@ class SiteTests(unittest.TestCase):
         self.assertEqual(len(plugins), len(set(name for name, *_ in plugins)))
         self.assertIn('Zerebos', build.plugin_authors(plugins)['authors'])
         self.assertIn('mailto:contact@inimi.dev', build.team())
+
+    def test_plugin_name_differs_from_folder(self):
+        # secretRingTone ships under its longer display name in the progress table.
+        plugins = build.catalog()
+        names = [name for name, *_ in plugins]
+        self.assertEqual(names.count('SecretRingToneEnabler'), 1)
+        self.assertNotIn('secretRingTone', names)
+        self.assertIn('href="/library#SecretRingToneEnabler"', build.plugin_authors(plugins)['authors'])
 
     def test_guide_examples(self):
         # Listings must show exactly what check_examples.py compiles, even after highlighting.

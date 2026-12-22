@@ -87,8 +87,9 @@ It compares the result with the separate site-dist branch, publishes only
 changed files and removes obsolete files in the same commit. A manual run on
 main can retry a failed deployment. Do not merge site-dist into main.
 
-The server checks for a new build every two minutes. The workflow checks
-the public content digest at /static/build.txt. The origin verifies the home
+The server checks for a new build ten minutes after the last check finishes.
+The workflow waits up to 15 minutes for the public content digest at
+/static/build.txt to match. The origin verifies the home
 page, install guide, styles, script and map index before accepting a release.
 
 ## Version history and announcements
