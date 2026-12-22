@@ -345,3 +345,12 @@ fn rest_request(s: &Scan) -> R<u64> {
     }
     one(hits, "rest_request")
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn capstone_numbers_read_as_they_print() {
+        let n = super::int0;
+        assert_eq!((n("7"), n("9"), n("0xa"), n("0x18"), n("rax"), n("")), (Some(7), Some(9), Some(10), Some(0x18), None, None));
+    }
+}
