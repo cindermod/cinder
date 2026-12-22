@@ -5,34 +5,23 @@
 // is sent again (it went through the plugins the first time), links, and things without text.
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
-import { putBack, takeSent, written } from "./lib/composer.js";
-import { note, offer } from "./lib/note.js";
+import { putBack, takeBack, takeSent, written } from "./lib/composer.js";
+import { areUploaded, pass, rename } from "./lib/filenames.js";
+import { filesRun } from "./lib/http.js";
+import { isAsked, question } from "./lib/note.js";
 
-const SEND = "POST /channels/:id/messages";
+const SEND = "POST /channels/:id/messages", EDIT = "PATCH /channels/:id/messages/:id";
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
-
-// Discord converts pictures and videos while it uploads them, which can be after this, and then names the file
-// anew by what it was called on the device. What a plugin named it stays; only the ending follows.
-function rename(file, name) {
-    const dot = name.lastIndexOf("."), base = dot > 0 ? name.slice(0, dot) : name, device = file.filename;
-    let now = name;
-    Object.defineProperty(file, "filename", {
-        configurable: true, enumerable: true, get: () => now,
-        set(next) {
-            const ending = typeof next === "string" && next !== device && /\.[A-Za-z0-9]{1,8}$/.exec(next);
-            if (ending) now = base + ending[0];
-        },
-    });
-}
 
 export default cinder => {
     // The first message to someone is sent twice by Discord: it makes the channel, then calls
     // sendMessage again with the same message. Each message object goes through the plugins once.
     const handled = new WeakSet();
     // Without an answer a message goes out as Discord wrote it: a broken Cinder must not keep anyone from using
-    // Discord. Only when a plugin that is on protects something in messages it is held. The runtime says that too
-    // (guarded), but when it is what fails, only the saved settings are right.
-    const isGuarded = () => cinder.isOn("Cinder") && cinder.guarded().length > 0;
+    // Discord. Only when a plugin that is on protects something in it, it is held: for a plugin that protects files, only
+    // a message with files. The runtime says that too (guarded), but when it is what fails, only the saved settings are
+    // right. An edit has no new files, so it isn't held for those. The names that go out are checked in lib/http.js.
+    const guardOf = (kind, options) => cinder.protectors(kind === "edit" ? EDIT : SEND).find(g => !g.files || kind === "send" && filesOf(options).length > 0);
 
     // The files of a message. Discord takes their names from here when it makes the request.
     const filesOf = o => o && Array.isArray(o.attachmentsToUpload) ? o.attachmentsToUpload.filter(f => f && typeof f.filename === "string") : [];
@@ -62,38 +51,59 @@ export default cinder => {
         // Of these the plugins only name the files, the same as in the upload.
         const namesOnly = NOT_TYPED.has(location);
         if (namesOnly && !filesOf(options).length) return go(message, options);
-        // Files would go out without what a plugin protects in them, when a crash has switched that plugin off.
         // A message that doesn't go out is in the box again. One that Discord sent by itself, for example once more after
         // an error, goes there too: it is nowhere else.
         const from = fromBox || namesOnly && written({ text: message.content, params: { channel: { id: channelId } } });
-        const back = () => { if (from) putBack(cinder, from, options && options.attachmentsToUpload || []); };
-        const off = filesOf(options).length && cinder.isOn("Cinder") && cinder.crashed(SEND);
-        if (off) {
-            cinder.report("held");
-            back();
-            offer(cinder, off);
-            return new Promise(() => { });
-        }
+        const files = options && options.attachmentsToUpload || [];
+        const back = () => { if (from) putBack(cinder, from, files); return new Promise(() => { }); };
         const before = bodyOf(message, options);
         if (namesOnly) Object.assign(before, { content: "", tts: false });
-        const use = answer => {
+        // What a plugin protects in it would go out without that. The message is in the box again while the user is asked, so
+        // nothing is lost whatever happens meanwhile, and goes on from there.
+        const hold = (guard, why) => {
+            cinder.report("held-message");
+            back();
+            // One question at a time in a chat. What comes meanwhile stays in the box.
+            const place = `message ${channelId}`;
+            if (isAsked(guard, place)) return new Promise(() => { });
+            return question(cinder, guard, why, place, !!from).then(answer => {
+                if (answer === "no" || from && !takeBack(cinder, from, files)) return new Promise(() => { });
+                if (answer === "again") return attempt();
+                // This one, as it was typed, and its files with their names.
+                cinder.report("anyway-message");
+                pass(channelId, filesOf(options).map(f => f.filename));
+                handled.add(message);
+                return go(message, options);
+            });
+        };
+        function use(answer) {
             const after = answer && answer.body;
             // An answer that makes no sense is none: nobody knows what a plugin protected in it.
             const out = answer && typeof answer === "object" && (after === undefined || after && typeof after.content === "string") ? answer : undefined;
-            const held = !out && isGuarded();
-            if (!out) cinder.report(held ? "held" : "unanswered");
-            if (held) note(cinder);
-            if (out ? out.cancel : held) {
-                if (out) cinder.report("cancelled");
-                back();
-                return new Promise(() => { });
+            if (!out) {
+                const guard = guardOf(kind, options);
+                if (guard) return hold(guard, "silent");
+                cinder.report("unanswered");
+            } else if (out.cancel) {
+                const guard = out.failed && guardOf(kind, options);
+                if (guard) return hold(guard, "failed");
+                cinder.report("cancelled");
+                return back();
             }
-            if (!out || !after) { handled.add(message); return go(message, options); }
-            const files = filesOf(options), names = Array.isArray(after.attachments) ? after.attachments : [];
-            files.forEach((f, i) => {
+            // An answer, but not from the plugin that protects the files.
+            const guard = out && fresh() && guardOf(kind, options);
+            if (guard && guard.files && !(out.saw || []).includes(guard.name)) {
+                // It may be starting: switched on just now, or with the app. Once.
+                const run = !waited && filesRun();
+                waited = true;
+                return typeof run === "boolean" ? hold(guard, "idle") : run.then(yes => yes || !guardOf(kind, options) ? ask() : hold(guard, "idle"));
+            }
+            const names = after && Array.isArray(after.attachments) ? after.attachments : [];
+            filesOf(options).forEach((f, i) => {
                 const name = names[i] && names[i].filename;
-                if (typeof name === "string" && name && name !== f.filename) rename(f, name);
+                if (typeof name === "string" && name && name !== f.filename) try { rename(f, name); } catch (e) { cinder.report("name"); }
             });
+            if (!out || !after) { handled.add(message); return go(message, options); }
             if (namesOnly) { handled.add(message); return go(message, options); }
             const changed = Object.assign({}, message, { content: after.content, tts: !!after.tts });
             let rest = options;
@@ -101,9 +111,20 @@ export default cinder => {
                 if (JSON.stringify(after[field]) !== JSON.stringify(before[field])) rest = Object.assign({}, rest, { [name]: after[field] });
             handled.add(changed);
             return go(changed, rest);
-        };
-        const out = cinder.call("message", { kind, channelId, messageId, body: before });
-        return out && out.pending !== undefined ? cinder.later(out.pending).then(use) : use(out);
+        }
+        let waited;
+        // Files that are uploaded have been asked about already.
+        const fresh = () => !areUploaded(filesOf(options));
+        function attempt() {
+            const guard = guardOf(kind, options), why = guard && cinder.whyNot(guard);
+            waited = false;
+            return why && !(guard.files && !fresh()) ? hold(guard, why) : ask();
+        }
+        function ask() {
+            const out = cinder.call("message", { kind, channelId, messageId, body: before, asks: true });
+            return out && out.pending !== undefined ? cinder.later(out.pending).then(use) : use(out);
+        }
+        return attempt();
     }
 
     // The counts tell a send that never came here from one the plugins left alone.
@@ -141,6 +162,8 @@ export default cinder => {
             if (cinder.own(exports, "chatInputHandleSendText")) {
                 composerDeps = deps;
                 check();
+                // The message box is there, and what it sends with isn't what we know: then it won't come any more.
+                setTimeout(() => cinder.overdue("message.send"), 10000);
             }
         },
     };

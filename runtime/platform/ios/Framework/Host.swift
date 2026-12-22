@@ -15,17 +15,18 @@ enum Bundled {
         let folder: String, name: String, description: String, authors: [String]
         let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
         let needs: [String], also: [String]
-        /// Where it protects something (definePlugin({ protects })). Without an answer nothing goes out there.
-        struct Protects: Decodable {
-            let what: String?, messages: [String]?, requests: [String]?
-            enum CodingKeys: String, CodingKey { case what, messages = "message.send", requests = "http.request" }
-            /// Names of files: then there is nothing to protect in a message without one.
-            var isAboutFiles: Bool { requests?.contains("POST /channels/:id/attachments") == true }
-        }
-        let protects: Protects?
         let options: [Option]
         let hides: [String]?
+        /// Words of contract.json. "file names" is about a message with files, "message text" about any.
+        let protects: [String]?
+        var protectsText: Bool { protects?.contains("message text") == true }
+        var protectsMessages: Bool { protectsText || protects?.contains("file names") == true }
 
+        /// What waits, or isn't sent, when the plugin is on and can't do its work.
+        var protectsLine: String? {
+            guard let protects, !protects.isEmpty else { return nil }
+            return "Protects: " + protects.joined(separator: ", ")
+        }
         /// Which of Discord's own rows it can hide in a menu. The menu itself doesn't say so.
         var hidesLine: String? {
             guard let hides, !hides.isEmpty else { return nil }
@@ -188,14 +189,13 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     private var lostNow: [Lost] = []
     func notRunning(_ exists: (String) -> Bool) -> [Lost] {
         guard store.changesMessages else { return [] }
-        if store.isBroken { return [Lost(why: "Cinder can’t read its settings, so it can’t tell whether one of your plugins protects something in this message.", onlyFiles: false)] }
         return Bundled.info.plugins.compactMap { plugin -> Lost? in
-            guard let protects = plugin.protects, protects.isAboutFiles || protects.messages?.isEmpty == false, isOn(plugin),
+            guard let protects = plugin.protects, plugin.protectsMessages, isOn(plugin),
                   plugin.verdict != "no", plugin.verdict != "ask" else { return nil }
             if !messagesLeftOut, plugin.needs.allSatisfy(exists), !isOff(plugin.name) { return nil }
             let crashed = isOff(plugin.name)
-            return Lost(why: "\(plugin.name) is on and protects \(protects.what ?? "something"), but \(crashed ? "it is off since Discord closed unexpectedly" : "it isn’t running"), so this message would go out without it.",
-                        onlyFiles: protects.isAboutFiles, crashed: crashed ? plugin.name : nil)
+            return Lost(why: "\(plugin.name) is on and protects \(protects.joined(separator: ", ")), but \(crashed ? "it is off since Discord closed unexpectedly" : "it isn’t running"), so this message would go out without it.",
+                        onlyFiles: !plugin.protectsText, crashed: crashed ? plugin.name : nil)
         }
     }
     /// Why a message can't go out just like that, for the user. nil: nothing is wrong. Read at once, like `protection`.
@@ -206,13 +206,13 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     @objc(crashedProtector:) public func crashedProtector(_ files: Bool) -> String? {
         protectionLock.withLock { lostNow.first { files || !$0.onlyFiles }?.crashed }
     }
-    func guardsMessages(_ exists: (String) -> Bool) -> Bool { store.changesMessages && on(exists).contains { $0.protects?.messages?.isEmpty == false } }
+    func guardsMessages(_ exists: (String) -> Bool) -> Bool { store.changesMessages && on(exists).contains(where: \.protectsMessages) }
 
     /// Whether a message in Phoenix has to wait for the plugins. Once the runtime is up it answers at once,
     /// so yes. Before that only if a plugin that is on would do something with it.
     @objc public var asksAboutMessages: Bool { isLive || asksAboutMessages(CinderHost.existsInPhoenix) }
     func asksAboutMessages(_ exists: (String) -> Bool) -> Bool {
-        store.changesMessages && on(exists).contains { ($0.needs + $0.also).contains("message.send") || $0.protects?.messages?.isEmpty == false }
+        store.changesMessages && on(exists).contains { ($0.needs + $0.also).contains("message.send") || $0.protectsMessages }
     }
 
     /// Whether the user has this plugin on, in the saved settings; "Cinder": whether plugins may change messages.
@@ -222,7 +222,12 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         if name == "Cinder" { return store.changesMessages }
         return Bundled.info.plugins.first { $0.name == name }.map(isOn) ?? false
     }
-    func isOn(_ plugin: Bundled.Plugin) -> Bool { plugin.required || store.isOn(plugin.name, byDefault: plugin.enabledByDefault) }
+    func isOn(_ plugin: Bundled.Plugin) -> Bool {
+        plugin.required || store.isOn(plugin.name, byDefault: plugin.enabledByDefault) || store.isBroken && plugin.protects != nil
+    }
+
+    /// The plugins that the user has on and that protect something, for a start in which nothing of Cinder runs.
+    @objc public var protectors: [String] { Bundled.info.plugins.filter { $0.protects != nil && isOn($0.name) }.map(\.name) }
 
     /// Whether a crash has switched this plugin off, although the user has it on (isOn). While that is so,
     /// what it protects isn't sent (docs/host-contract.md).
@@ -230,7 +235,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     /// What the user says to that: run the plugin again, or switch it off.
     @objc(decide:again:) public func decide(_ name: String, again: Bool) {
-        guard isOff(name), Bundled.info.plugins.contains(where: { $0.name == name }) else { return }
+        // Running it again is an answer to a crash. Switching it off is always possible.
+        guard isOff(name) || !again, Bundled.info.plugins.contains(where: { $0.name == name }) else { return }
         crashes.switched(name, on: again)
         store.set(name, "enabled", again)
         changed(name, "enabled")

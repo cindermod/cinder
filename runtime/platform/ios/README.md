@@ -147,6 +147,8 @@ The app's `Cinder.iOS.host` preference says what is running: `started`, `running
 
 - `send`, `edit`: calls of Discord's functions that Cinder wraps. `inner`: calls of the function every send ends in. If `inner` rises without `send`, something sends around the hook. `bridge`: a call to Cinder failed and the message went out unchanged.
 - `changed`, `same`, `off`, `cancelled`: what the plugins did. `draft`: changed in Phoenix's message box, before the send. `empty`, `too-long`: Discord would refuse the result. `plugin`: the result wasn't a text.
+- `blocked-<kind>`: a request that a plugin stopped, or that Discord makes by itself and nobody misses. `held-<kind>`: something the user did that wasn't sent, because a plugin protects something in it. The kinds are `tracking`, `metrics`, `typing`, `read`, `upload`, `message` and `other`; the address is never named.
+- `unread-<kind>`, `unanswered-<kind>`: why it was stopped: plugins can't read what is in it, or Cinder gave no answer. `names-differ`: a file would have gone out under another name than the plugins gave it, so its message was held.
 - `exception`: something in Cinder's engine failed. `engine`: it didn't start.
 - `gateway-waiting`: ready to read events, but Discord hasn't connected since. `gateway-reading`: it reads. `gateway-stopped-...`: it met something it couldn't read. `gateway-skipped`: left out after a crash. `gateway-missing`: this build has nothing to hook. `gateway-not-needed`: no plugin that is on needs events.
 - `setting`, `section`, `messages`: parts of Discord that were found.
