@@ -165,7 +165,7 @@ check("dialog cancelled: the command does not run", [ran, files()], [1, []]);
         check(`${what}, later, from another account: doesn't, and the user is told`, await late2(send, other), ["AccountSwitched", 0, 1]);
     }
     check("the words of that", toasts, ["/own wasn't sent, because you switched the account"]);
-    check("one that tries again and again: told once", await late2(async () => { for (let i = 0; i < 5; i++) await sendMessage("10", { content: "hi" }).catch(() => { }); return sendMessage("10", { content: "hi" }); }, other), ["AccountSwitched", 0, 1]);
+    check("one that tries again and again: told once", await late2(function retry(n = 5) { return sendMessage("10", { content: "hi" }).then(x => x, e => { if (!n) throw e; return retry(n - 1); }); }, other), ["AccountSwitched", 0, 1]);
     check("a file: not even uploaded", await late2(() => sendFiles("10", [{ name: "petpet.gif", data: "GIF" }]), other), ["AccountSwitched", 0, 1]);
     check("reading does no harm", (await late2(() => RestAPI.get({ url: "/channels/10" }), other))[0], "sent");
     // The account is switched while the file is on its way.
