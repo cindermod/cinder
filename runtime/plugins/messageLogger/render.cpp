@@ -1,7 +1,7 @@
 // MessageLogger look, Vencord-style: recolor deleted message lines red and fade old
 // edit versions, at paint time.
 //
-// The gateway rewrite uses an invisible per-process tag on each marked word.
+// The gateway rewrite puts an invisible mark after each marked word (core/word_mark.h).
 // Phoenix lays message text out with gpui's TextLayout; its paint function
 // (symbol "text_paint") walks the hard lines of a text block. Each line carries
 // its own text and its own decoration runs (the colors actually drawn), so on
@@ -18,7 +18,7 @@
 // Linux has no such hook (gpui inlines the paints into their callers). There core/inline_icons.cpp's
 // paint_line hook sees every line with its text and the same runs, and asks render_line_runs for the
 // runs to draw it with: a recoloured copy, so the cached ones stay as Phoenix made them.
-#include "core/session_marker.h"
+#include "core/word_mark.h"
 #include <windows.h>
 #include "core/seh.h"
 #include <cstdint>
@@ -198,14 +198,14 @@ bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
             }
         }
     }
-    if (n <= session_marker::tag(session_marker::Edited).size()) return changed;
+    if (n <= word_mark::size) return changed;
     bool del = false, old = false;
     for (size_t i = 1; i < n && !del; ++i) {
-        const void* at = memchr(t + i, static_cast<uint8_t>(session_marker::separator[0]), n - i);
+        const void* at = memchr(t + i, static_cast<uint8_t>(word_mark::mark(word_mark::Deleted)[0]), n - i);
         if (!at) break;
         i = (size_t)((const uint8_t*)at - t);
-        del = session_marker::matches(t, n, i, session_marker::Deleted);
-        old |= session_marker::matches(t, n, i, session_marker::Edited);
+        del = word_mark::at(t, n, i, word_mark::Deleted);
+        old |= word_mark::at(t, n, i, word_mark::Edited);
     }
     if (del) old = false;
     if ((!del && !old) || !cinder_plugin_enabled("MessageLogger", true)) return changed;

@@ -57,11 +57,11 @@ static const float* color(const uint8_t* runs, size_t i, size_t at = kRunColor) 
 static bool red(const float* c) { return c[0] == kRedH && c[1] == kRedS && c[2] == kRedL && c[3] == 1.0f; }
 
 int main() {
-    using namespace session_marker;
+    using namespace word_mark;
     const Runs plain = Runs().add(5, 0.1f, 0.1f, 0.9f).add(5, 0.6f, 0.9f, 0.7f, 0.5f);
 
     {   // a deleted message's words
-        std::string t = "hello" + tag(Deleted);
+        std::string t = marked("hello", Deleted);
         Runs own = plain;
         const uint8_t* r = draw(t, own);
         check(r && red(color(r, 0)) && red(color(r, 1)), "a deleted word is red in every run");
@@ -72,15 +72,37 @@ int main() {
         g_logger_on = true;
     }
     {   // an old version in the text: dimmed once, however often it is painted
-        std::string t = "hello" + tag(Edited);
+        std::string t = marked("hello", Edited);
         const uint8_t* r = draw(t, plain);
         float once = r ? color(r, 0)[2] : 0;
         r = draw(t, plain);
         check(r && once > 0.71f && once < 0.73f && color(r, 0)[2] == once, "an old version is dimmed to 80%, once");
-        check((r = draw(t + " x" + tag(Deleted), plain)) && red(color(r, 0)), "deleted wins over edited");
+        check((r = draw(t + " " + marked("x", Deleted), plain)) && red(color(r, 0)), "deleted wins over edited");
     }
     check(!draw("hello world", plain), "plain text keeps its colours");
-    check(!draw("hello\xe2\x80\x8c\xf3\xa0\x84\x80", plain), "a tag this process did not make means nothing");
+    {   // the mark alone means nothing: someone else can put the same character in a message
+        check(!draw("other" + mark(Deleted), plain), "a word Cinder never marked stays as it is");
+        check(!draw(mark(Deleted), plain) && !draw(mark(Deleted) + "x", plain), "nor a mark with no word");
+        check(mark(Deleted) != mark(Edited) && mark(Deleted).size() == word_mark::size, "one character each, never the same");
+        check(!!draw("say hello" + mark(Deleted) + " now", plain), "a marked word is known anywhere in a line");
+        // Phoenix takes markdown out of the text: "**bold<mark>**" is painted as "bold<mark>".
+        std::string bold = marked("**bold", Deleted);
+        check(!!draw(bold.substr(2), plain), "a bold word is known without its asterisks");
+        std::string code = marked("  x = a[1] *", Deleted);
+        check(!!draw(code, plain), "a code line that ends in a markdown character");
+        std::string longer = marked("internationalisation", Deleted);
+        check(!!draw(longer, plain), "a long word");
+        std::string cut = marked("h\xc3\xa9h\xc3\xa9h\xc3\xa9h\xc3\xa9", Deleted);
+        check(!!draw(cut, plain), "a word whose 8th byte from the end is inside a character");
+    }
+    {   // two generations: what is still drawn is kept
+        marked("keepme", Deleted);
+        for (int g = 0; g < 3; g++) {
+            for (size_t i = 0; i < Words::kMax; i++) words().add(0x1234567890ull + (uint64_t)g * Words::kMax + i);
+            check(!!draw("keepme" + mark(Deleted), plain), "a word still drawn outlives newer ones");
+        }
+        check(!draw("hello" + mark(Deleted), plain), "one not drawn for long is let go");
+    }
     check(!draw("", plain) && !render_line_runs((const uint8_t*)"a", 1, nullptr, 0), "no text, no runs");
 
     {   // names: only asked for while a plugin colours names
