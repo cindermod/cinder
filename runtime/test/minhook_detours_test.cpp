@@ -8,6 +8,7 @@
 #include <atomic>
 #include <string_view>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 
 extern "C" LPVOID AllocateBuffer(LPVOID pOrigin);   // platform/win_arm64/minhook_detours.cpp
@@ -42,6 +43,34 @@ static int twice_detour(int x) { return g_twice_orig(x) + 1000; }
 
 static Fn volatile g_call_add1 = add1;   // called through a pointer: no inlining or folding
 static Fn volatile g_call_twice = twice;
+
+// n small functions `int f() { return base + i; }` in executable memory, 32 bytes apart, each long
+// enough for Detours to patch: targets for many hooks at once.
+static uint8_t* make_targets(int n, int base) {
+    uint8_t* mem = (uint8_t*)VirtualAlloc(nullptr, (size_t)n * 32, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!mem) return nullptr;
+    for (int i = 0; i < n; i++) {
+        uint8_t* f = mem + i * 32;
+#if defined(_M_ARM64)
+        uint32_t code[8] = {0x52800000u | ((uint32_t)(base + i) << 5),   // movz w0, #(base + i)
+                            0xD503201Fu, 0xD503201Fu, 0xD503201Fu, 0xD503201Fu, 0xD503201Fu,   // nop
+                            0xD65F03C0u, 0xD503201Fu};                    // ret
+        memcpy(f, code, sizeof code);
+#else
+        f[0] = 0xB8;                                // mov eax, base + i
+        int32_t v = base + i;
+        memcpy(f + 1, &v, 4);
+        memset(f + 5, 0x90, 10);                    // nop
+        f[15] = 0xC3;                               // ret
+        memset(f + 16, 0xCC, 16);
+#endif
+    }
+    DWORD old = 0;
+    VirtualProtect(mem, (size_t)n * 32, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), mem, (size_t)n * 32);
+    return mem;
+}
+static int gen_detour() { return -1; }
 
 int main() {
     CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, (void**)&g_add1_orig) == MH_ERROR_NOT_INITIALIZED);
@@ -94,6 +123,37 @@ int main() {
     stop = true;
     t.join();
     CHECK(bad == 0 && calls > 0);
+
+    // hooks made while another thread runs through an older gate of the same page: the gate page
+    // must stay executable the whole time (a fault here ends the test with an access violation)
+    {
+        constexpr int kNew = 200;
+        uint8_t* targets = make_targets(kNew, 7000);
+        CHECK(targets != nullptr);
+        std::atomic<bool> stop2{false};
+        std::atomic<int> bad2{0}, calls2{0};
+        std::thread caller([&] {
+            while (!stop2) {
+                int r = g_call_add1(1);
+                if (r != 2 && r != 102) bad2++;
+                calls2++;
+            }
+        });
+        while (calls2 == 0) std::this_thread::yield();
+        int made = 0;
+        for (int i = 0; targets && i < kNew; i++)
+            if (MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr) == MH_OK) made++;
+        stop2 = true;
+        caller.join();
+        CHECK(made == kNew);
+        CHECK(bad2 == 0 && calls2 > 0);
+        if (targets) {
+            using G = int (*)();
+            CHECK(((G)(targets + 5 * 32))() == 7005);            // disabled: the original
+            CHECK(MH_EnableHook(targets + 5 * 32) == MH_OK);
+            CHECK(((G)(targets + 5 * 32))() == -1);
+        }
+    }
 
     // remove: the target is restored; a second create on it works again
     CHECK(MH_RemoveHook((void*)add1) == MH_OK);
