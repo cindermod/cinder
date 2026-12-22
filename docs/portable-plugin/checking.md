@@ -24,7 +24,9 @@ Replace the last argument with a path to a single `.js`, `.jsx`, `.ts` or `.tsx`
 
 **Stays off** means a required feature or every usable entry point is absent. If the feature is optional, check `hostHas` before using it and offer a fallback. **Error** means a check failed. Start with the suggested fix under the table.
 
-The desktop profiles use the runtime's function-based fallback with simulated functions on Windows x64, Linux x64 and macOS ARM64. Both iOS ARM64 profiles assume core and message sending. The React Native profile adds message menus, HTTP requests and toasts. These small profiles exercise fallback behavior. An omitted feature says nothing definite about a particular phone or build.
+The desktop profiles use the runtime's function-based fallback with simulated functions on Windows x64, Linux x64 and macOS ARM64. On builds with `hasServerMenus()` from `@api/ContextMenu`, the checker returns true on Windows and false on Linux and macOS. Check that result when choosing where to put a menu item. The desktop feature `menu.guild` only checks whether the function exists.
+
+Both iOS ARM64 profiles assume core and message sending. The React Native profile adds message menus, HTTP requests and toasts. These small profiles exercise fallback behavior. An omitted feature says nothing definite about a particular phone or build.
 
 ## Read the checks
 

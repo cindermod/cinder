@@ -12,8 +12,11 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
     const native = globalThis.__native = Object.create(null);
     // Desktop derives capabilities from function presence. On the small iOS profiles
     // leave absent functions to Cinder's stand-ins so calls generate real host notes.
-    if (!info.features) for (const key of nativeNames) native[key] = noop;
-    else if (info.features.toast === "yes") native.toast = noop;
+    if (!info.features) {
+        for (const key of nativeNames) native[key] = noop;
+        // The desktop API exists on all three platforms but reports true only on Windows.
+        if (native.serverMenus) native.serverMenus = () => info.platform === "windows";
+    } else if (info.features.toast === "yes") native.toast = noop;
     Object.assign(native, {
         hostInfo: () => JSON.stringify(info),
         log(level, text) {
