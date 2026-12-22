@@ -304,6 +304,7 @@ On a phone, what is in messages reaches Cinder only while a plugin that is on re
 - **When the last one goes off,** the runtime forgets the messages it kept. When the first goes on, it loads those of the open chat once.
 - The build (`build.mjs`) refuses a plugin that reads contents without saying so, or that changes whole messages without having them.
 - On desktop nothing is held back. The settings of the Settings plugin list the same plugins there.
+- The settings count a plugin that the user has on, also when it hasn't started: it will read messages as soon as it does.
 
 `runtime/test/phone_contents_test.mjs` uses all of these ways with every plugin that doesn't say it reads messages.
 
