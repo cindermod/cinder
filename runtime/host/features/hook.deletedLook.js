@@ -31,7 +31,7 @@ export default host => {
             open(message, entry) {
                 const p = plugin();
                 // The text of an error could hold the message, so only its kind is logged.
-                try { if (p?.openHistory) globalThis.__cinder.runAs(p.name, p.openHistory, p, message, entry); } catch (e) { host.log("error", `history: ${e?.name ?? "failed"}`); }
+                try { if (p?.openHistory) globalThis.__cinder.runAs(p.name, p.openHistory, p, message, entry); } catch (e) { host.log("error", `history: ${host.why(e)}`); }
             },
         },
         helpers: {

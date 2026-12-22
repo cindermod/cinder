@@ -22,6 +22,8 @@
 //   state(session, feature, state)       "starting", "yes" or "missing"
 //   from(session, feature, name, args)   a client or the system calls the runtime. JSON text both ways.
 //   info()                               for __native.hostInfo
+import { quietly, said } from "./said.mjs";
+
 export function createHost(link, features, contract) {
     const STATES = new Set(["starting", "yes", "missing"]);
     // What a function answers when it can't work. The others answer false.
@@ -65,7 +67,7 @@ export function createHost(link, features, contract) {
         if (now !== announced) { announced = now; run("host", "hostChanged", () => cinder("hostChanged")); }
     }
     function run(id, what, fn) {
-        try { return fn?.(); } catch (e) { link.log("error", `[host] ${id} ${what}: ${globalThis.__cinder?.errorWords?.(e) ?? "failed"}`, id); }
+        try { return fn?.(); } catch (e) { link.log("error", `[host] ${id} ${what}: ${said(e)}`, id); }
     }
     function info() {
         const states = {};
@@ -122,6 +124,8 @@ export function createHost(link, features, contract) {
             // In a test build that tries this feature: whether the plugin whose code runs is the one it is for.
             mayUse: () => !link.trial?.[id] || link.trial[id].includes(globalThis.__cinder?.currentOwner?.()),
             log: (level, text) => link.log(level, `[host] ${id}: ${text}`, id),
+            // What a line may say about an error: its kind, never its text. That can be somebody's message.
+            why: e => said(e).split("\n")[0],
         }));
     }
     const waiting = new Map();   // see later()
@@ -177,7 +181,7 @@ export function createHost(link, features, contract) {
     native.httpDone = answer;
     globalThis.__native = native;
 
-    return globalThis.__host = {
+    return globalThis.__host = quietly({
         connect(client, ids, session) {
             for (const [s, c] of sessions) if (c.client === client) over(s);
             active = session;
@@ -203,5 +207,5 @@ export function createHost(link, features, contract) {
         notes: name => [...modules].flatMap(([id, m]) => run(id, "notes", () => m.notes?.(name)) ?? []),
         // The features that do here what this plugin's C++ does on desktop. For the build (needs.mjs).
         insteadOfCpp: plugin => [...modules].filter(([, m]) => m.helpers?.[plugin]).map(([id]) => id),
-    };
+    });
 }

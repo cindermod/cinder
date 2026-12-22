@@ -67,4 +67,29 @@ check("and stay it", phone.status("TextReplace").started, false);
     ok("nothing else", !p.log.some(l => l.includes("SECRET")));
 }
 
+{   // What Swift calls: an error that gets there is written into the phone's log with its text.
+    const p = await startPhone({ plugins: ["ignoreActivities"], client: ["activity.hide", "rest"] });
+    const why = fn => { try { fn(); return "nothing"; } catch (e) { return `${e}`; } };
+    const { C, host } = globalThis.__phone, odd = () => { throw Object.assign(new TypeError("SECRET"), { name: "SECRET" }); };
+    check("a call that can't be read", why(() => host.from(p.client.session, "activity.hide", "hides", '{"SECRET')), "Error: SyntaxError, invalid JSON");
+    const { hidesActivity, pluginEnabled } = { hidesActivity: C.plugins[0].hidesActivity, pluginEnabled: globalThis.__native.pluginEnabled };
+    C.plugins[0].hidesActivity = odd;
+    check("a plugin's own mistake", p.client.from("activity.hide", "hides", [{ type: 0, name: "SECRET" }]).hides, [true]);
+    C.plugins[0].hidesActivity = hidesActivity;
+    const { sync } = C;
+    C.sync = odd;
+    check("sync, stop", [why(() => globalThis.__phone.sync()), why(() => globalThis.__phone.stop())], ["Error: Error", "Error: Error"]);
+    C.sync = sync;
+    const { runAs, plugins } = C;
+    C.plugins = { find: odd, [Symbol.iterator]: odd };
+    check("the list for the settings", why(() => globalThis.__phone.status()), "Error: Error");
+    C.plugins = plugins;
+    ok("nothing of it in the log", !p.log.some(l => l.includes("SECRET")) && p.log.some(l => /IgnoreActivities: Error, so an activity isn't shown/.test(l)), p.log.join(" | "));
+    // The start itself.
+    const { source } = globalThis.__link, { start } = await import("../host/phone.mjs");
+    globalThis.__link.source = () => 'throw new Error("SECRET")';
+    check("a start that fails", why(() => start(p.info)), "Error: Error");
+    globalThis.__link.source = source;
+}
+
 done();

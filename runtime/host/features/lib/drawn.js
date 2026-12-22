@@ -35,7 +35,7 @@ export function drawn(host, answer, wanted = () => true) {
             const a = asked.get(key);
             if (!a) continue;
             let now;
-            try { now = a.onlyWords ? inWords(() => answer(...a.question)) : answer(...a.question); } catch (e) { host.log("error", globalThis.__cinder.errorWords(e)); now = null; }
+            try { now = a.onlyWords ? inWords(() => answer(...a.question)) : answer(...a.question); } catch (e) { host.log("error", host.why(e)); now = null; }
             if (now === undefined) continue;
             const text = JSON.stringify(now);
             if (text === a.sent) continue;
