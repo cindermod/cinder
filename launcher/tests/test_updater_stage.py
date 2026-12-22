@@ -2,8 +2,9 @@
 stage (launcher/updater.py new_stage, clean_stages). Temp folders and a fake web only.
 Run with `python -m pytest launcher/tests`.
 """
-import contextlib, os, shutil, sys, tempfile
+import contextlib, os, shutil, sys, tempfile, time
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -498,6 +499,165 @@ def test_a_record_that_fails_leaves_one_download_that_is_ready(what, how):
     for now in (1001, 1e9):
         h.tick(w, now=now)
     assert h.started and updater._verified_stage(h.paths, h.state())["build"] == "0.15.0+other"
+
+
+@contextlib.contextmanager
+def unreadable(h, nth):
+    """Only the nth open of update.json fails, as while a scanner holds it. Yields the count of opens."""
+    seen = [0]
+
+    def locked(path, *args, **kwargs):
+        if path == h.paths.state:
+            seen[0] += 1
+            if seen[0] == nth:
+                raise PermissionError(13, "Permission denied", path)
+        return open(path, *args, **kwargs)
+    with mock.patch.object(updater, "open", locked, create=True), \
+            contextlib.suppress(getattr(updater, "StateUnreadable", ())):   # (the watcher tries again next round)
+        yield seen
+
+
+def _round(h, w, after=60, **kw):
+    procs = {42: os.path.join(h.paths.builds, "x", "Discord.exe")}
+    return h.tick(w, procs=procs, now=h.state().get("checked_at", 0) + after, **kw)
+
+
+def _swap(h, rc=0, **kw):
+    return updater.apply_update(h.paths, "0.15.0", run=lambda cmd: rc, start=h.start, procs={}, discord_build="2.0.7", **kw)
+
+
+def _cut_short(h, w):
+    """An install of 0.15.0 that was killed after the swap."""
+    with pytest.raises(KeyboardInterrupt):
+        updater.apply_update(h.paths, "0.15.0", run=mock.Mock(side_effect=KeyboardInterrupt), start=h.start, procs={})
+    assert h.state()["state"] == "applying"
+
+
+def _yes(h, w):
+    h.cfg["updates"] = "notify"
+    h.request("install", version="0.15.0", build="0.15.0+def")
+
+
+NEWER = dict(version="0.16.0")
+READERS = {   # name: (what comes before, the run whose opens fail one after the other)
+    "start": (None, lambda h, w: updater.clean_stages(h.paths)),
+    "round": (None, _round),
+    "check": (None, lambda h, w: _round(h, w, updater.CHECK_EVERY)),
+    "asked check": (lambda h, w: h.request("check"), _round),
+    "yes": (_yes, _round),
+    "hand-off": (None, lambda h, w: h.tick(w, now=h.state()["checked_at"] + 60)),
+    "other build": (None, lambda h, w: _round(h, Web(build="0.15.0+new"), updater.CHECK_EVERY)),
+    "newer": (None, lambda h, w: _round(h, Web(**NEWER), updater.CHECK_EVERY)),
+    "install": (None, lambda h, w: _swap(h)),
+    "failed install": (None, lambda h, w: _swap(h, rc=1)),
+    "roll back": (_cut_short, lambda h, w: _swap(h, roll_back_only=True)),
+    "after a cut": (_cut_short, _round),
+}
+
+
+def _ready(h):
+    """The versions of the complete downloads, and what is installed."""
+    return [n for n in listing(h) if updater._intact(os.path.join(h.paths.updates, n), n)], updater.installed_build(h.paths)
+
+
+@pytest.mark.parametrize("name", READERS)
+def test_an_update_record_that_cannot_be_read_never_costs_the_download(name):
+    before, run = READERS[name]
+    for nth in range(1, 60):
+        h, w = _staged_home()
+        if before:
+            before(h, w)
+        with unreadable(h, nth) as seen:
+            run(h, w)
+        if seen[0] < nth:   # it needs no more opens than that
+            break
+        where = (name, nth, h.state(), listing(h))
+        whole, have = _ready(h)
+        assert whole or have == "0.15.0+def", where
+        assert h.state().get("latest") and h.state().get("checked_at"), where   # not written over with an empty one
+        updater.clean_stages(h.paths)   # the next start
+        whole, have = _ready(h)
+        assert whole or have == "0.15.0+def", where
+        if name in ("start", "round", "check", "asked check", "yes", "hand-off"):
+            assert h.state()["state"] in ("staged", "checking") and whole == ["0.15.0"], where
+            assert updater._verified_stage(h.paths, h.state(), "2.0.7"), where
+        if name == "yes":   # the user's yes counts in this round or in the next one
+            assert h.state().get("wanted") or os.path.exists(h.paths.request), where
+        # and it still goes in, or is loaded again after a failure
+        for i in range(1, 5):
+            if updater.installed_build(h.paths) != "0.14.0+abc":
+                break
+            target = Web(**NEWER) if name == "newer" else Web(build="0.15.0+new") if name == "other build" else w
+            if h.tick(target, now=time.time() + i * updater.CHECK_EVERY) == "exit" and "--roll-back" not in h.started[-1][1]:
+                break
+            if h.state()["state"] in updater.UNFINISHED:
+                _swap(h, roll_back_only=True)
+        else:
+            raise AssertionError((where, h.state(), h.started))
+    else:
+        raise AssertionError("it opens update.json again and again")
+    assert nth > 1
+
+
+def test_a_record_that_stays_unreadable_changes_nothing():
+    for name, (before, run) in READERS.items():
+        h, w = _staged_home()
+        if before:
+            before(h, w)
+        with open(h.paths.state, "rb") as f:
+            record = f.read()
+        stage = _ready(h)
+        real, started = updater.json.load, len(h.started)
+
+        def broken_disk(f, *a, **kw):
+            if f.name == h.paths.state:
+                raise OSError(5, "Input/output error")
+            return real(f, *a, **kw)
+        now = h.state()["checked_at"]
+        with mock.patch.object(updater.json, "load", broken_disk), mock.patch.object(Home, "state", lambda h: {"checked_at": now}), \
+                contextlib.suppress(updater.StateUnreadable):
+            run(h, w)
+        with open(h.paths.state, "rb") as f:
+            assert f.read() == record, name
+        assert _ready(h) == stage and "--apply-update" not in str(h.started[started:]), name
+        if name in ("yes", "asked check"):
+            assert os.path.exists(h.paths.request), name
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", "{}"])
+def test_a_broken_record_keeps_the_download_until_a_check_writes_it_again(text):
+    h, w = _staged_home()
+    with open(h.paths.state, "w", encoding="utf-8") as f:
+        f.write(text)
+    updater.clean_stages(h.paths)
+    assert _ready(h)[0] == ["0.15.0"]
+    assert not updater.confirmed(h.paths)   # (writes the record)
+    updater.clean_stages(h.paths)
+    assert _ready(h)[0] == ["0.15.0"] and h.state()["state"] == "failed"
+    assert h.tick(w) == "exit" and h.state()["state"] == "staged"
+
+
+def test_discord_starts_again_after_a_failed_hand_off_with_an_unreadable_record():
+    class Dead:
+        def poll(self):
+            return 1
+    for nth in range(1, 60):
+        h, w = _staged_home()
+        h.request("restart", version="0.15.0", build="0.15.0+def")
+
+        def start(exe, args=()):
+            h.started.append((exe, list(args)))
+            return Dead()
+        with unreadable(h, nth) as seen:
+            updater.tick(h.paths, h.cfg, h.record, "2.0.7", start=start, my_pid=1, opener=w.open, procs={},
+                         now=h.state()["checked_at"] + 60, handoff_wait=0)
+        if seen[0] < nth:
+            break
+        if any("--apply-update" in args for _, args in h.started):
+            assert h.started[-1] == (os.path.join(h.paths.app, "Cinder.exe"), []), nth
+        else:   # nothing was done yet: the wish waits for the next round
+            assert os.path.exists(h.paths.request) or h.state().get("restart"), nth
+    assert 1 < nth < 59
 
 
 def test_a_changed_receipt_outside_a_download_is_not_made_valid():
