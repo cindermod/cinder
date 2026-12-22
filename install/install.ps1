@@ -127,6 +127,7 @@ $script:PlanExtra = 0   # lines under the status line (the scan's list)
 $script:Scan = $null
 $script:Work = $null
 $script:AppZip = $null; $script:AppStage = $null   # the release's Cinder zip, and where it is unpacked
+$script:Decoder = $null   # what unpacks Discord's package (Brotli-Decoder)
 $script:LogPath = $null
 $script:RunArgs = (@($Bound.Keys | Sort-Object | ForEach-Object { if ($Bound[$_] -is [switch] -or $Bound[$_] -is [bool]) { "-$_" } else { "-$_ $($Bound[$_])" } }) -join ' ')
 
@@ -1129,14 +1130,35 @@ function Choose-Phoenix {
 # Brotli: .NET's BrotliStream (PowerShell 7), else pwsh, brotli.exe or node, else Cinder.exe from
 # the release's zip (Cinder.exe --expand-brotli), which a stock Windows with only Windows PowerShell
 # 5.1 needs. Tests: CINDER_TEST_NO_DECODER=1 in a dry run hides all but Cinder.exe.
+# Decided once: the plan downloads Cinder.exe early when it is the one that unpacks.
 function Brotli-Decoder {
+    if (-not $script:Decoder) { $script:Decoder = Find-Decoder }
+    return $script:Decoder
+}
+
+function Find-Decoder {
     if ($DryRun -and $env:CINDER_TEST_NO_DECODER -eq '1') { return @{ how = 'cinder' } }
     if ('System.IO.Compression.BrotliStream' -as [type]) { return @{ how = 'dotnet' } }
     foreach ($n in 'pwsh', 'brotli', 'node') {
         $c = Get-Command $n -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($c) { return @{ how = $n; exe = $c.Source } }
+        if ($c -and ($n -ne 'pwsh' -or (Pwsh-Starts $c.Source))) { return @{ how = $n; exe = $c.Source } }
     }
     return @{ how = 'cinder' }
+}
+
+# A pwsh from the Store can be there and still be refused ("Access is denied"), or never get ready.
+function Pwsh-Starts([string]$Exe, [int]$Wait = 30000) {
+    try {
+        $p = Start-Process $Exe -ArgumentList '-NoProfile', '-NonInteractive', '-Command', '"exit 7"' -NoNewWindow -PassThru -ErrorAction Stop
+        $null = $p.Handle   # (see Wait-Process-Ticking)
+        if (-not $p.WaitForExit($Wait)) {
+            try { $p.Kill() } catch { }
+            $why = "no answer in $($Wait / 1000) seconds"
+        } elseif ($p.ExitCode -eq 7) { return $true }
+        else { $why = "exit $($p.ExitCode)" }
+    } catch { $why = $_.Exception.Message }
+    Log "pwsh does not start, so it is not used: $why"
+    return $false
 }
 
 function Expand-Brotli([string]$In, [string]$Out) {

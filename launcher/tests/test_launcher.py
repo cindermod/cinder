@@ -1138,6 +1138,76 @@ def test_expand_brotli_bad_args_never_launch(tmp_path):
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+def _decoder(tmp_path, programs, then, extra_path=""):
+    """Runs install.ps1's choice of a brotli decoder in Windows PowerShell 5.1 with only these programs on the PATH.
+    Gives what `then` prints, and what went into the log."""
+    import re
+    import subprocess as sp
+    folder = tmp_path / "programs"
+    folder.mkdir()
+    for name, text in programs.items():
+        (folder / name).write_text(text)
+    source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
+    parts = [re.search(rf"^function {n}\b.*?^\}}\n", source, re.S | re.M)[0]
+             for n in ("Brotli-Decoder", "Find-Decoder", "Pwsh-Starts", "Expand-Brotli", "Wait-Process-Ticking")]
+    script = tmp_path / "decoder.ps1"
+    script.write_text("Set-StrictMode -Version 2; $ErrorActionPreference = 'Stop'\n$script:Decoder = $null; $DryRun = $false\nfunction Log($t) { [Console]::Out.WriteLine(\"log: $t\") }\nfunction Tick($t) { }\n"
+                      "function Human($n) { \"$n\" }\n" + "".join(parts) + then, encoding="utf-8-sig")
+    system = os.path.join(os.environ["SystemRoot"], "System32")
+    path = os.pathsep.join(p for p in (str(folder), extra_path, system) if p)
+    r = sp.run([os.path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+               env={**os.environ, "PATH": path}, stdin=sp.DEVNULL, capture_output=True, timeout=120)
+    out = r.stdout.decode(errors="replace").splitlines()
+    assert r.returncode == 0 and not r.stderr.strip(), (out, r.stderr)
+    return [x for x in out if not x.startswith("log: ")], [x[5:] for x in out if x.startswith("log: ")]
+
+
+def _windows_only():
+    if os.name != "nt":
+        raise unittest.SkipTest("install.ps1 is for Windows")
+
+
+def test_the_installer_unpacks_only_with_a_pwsh_that_starts(tmp_path):
+    _windows_only()
+    node = {"node.cmd": "@exit /b 0\n"}
+    for i, (programs, how, said) in enumerate((
+            ({"pwsh.cmd": "@exit 7\n", **node}, "pwsh", 0),              # the control: this one starts
+            ({"pwsh.exe": "not a program", **node}, "node", 1),          # can't be started at all, as when it is refused
+            ({"pwsh.cmd": "@exit 5\n", **node}, "node", 1),              # starts and fails
+            ({"pwsh.exe": "not a program"}, "cinder", 1),                # nothing else there: the release's Cinder.exe
+            (node, "node", 0))):
+        home = tmp_path / str(i)
+        home.mkdir()
+        # asked twice, as an install does: tried once
+        out, log = _decoder(home, programs, "(Brotli-Decoder).how; (Brotli-Decoder).how\n")
+        assert out == [how, how] and len(log) == said, (i, out, log)
+
+
+def test_the_installer_does_not_wait_for_a_pwsh_that_hangs(tmp_path):
+    _windows_only()
+    busy = "@for /l %%i in (1,1,30000000) do @rem\n@exit 7\n"          # (minutes; stopped after one second)
+    out, log = _decoder(tmp_path, {"pwsh.cmd": busy}, "Pwsh-Starts (Get-Command pwsh).Source 1000\n")
+    assert out == ["False"] and len(log) == 1 and "no answer in 1 seconds" in log[0], (out, log)
+
+
+def test_the_installer_unpacks_although_pwsh_does_not_start(tmp_path):
+    """The whole way with a real decoder: node, which packs the file here too."""
+    import shutil
+    import subprocess as sp
+    _windows_only()
+    node = shutil.which("node")
+    if not node:
+        raise unittest.SkipTest("no node here")
+    raw = os.urandom(100000) + b"files/Discord.exe" * 5000
+    packed = sp.run([node, "-e", "process.stdout.write(require('zlib').brotliCompressSync(require('fs').readFileSync(0)))"],
+                    input=raw, capture_output=True, check=True, timeout=120).stdout
+    (tmp_path / "p.distro").write_bytes(packed)
+    out, log = _decoder(tmp_path, {"pwsh.exe": "not a program"},
+                        f"Expand-Brotli '{tmp_path / 'p.distro'}' '{tmp_path / 'p.tar'}'\n", os.path.dirname(node))
+    assert (tmp_path / "p.tar").read_bytes() == raw and len(log) == 2, (out, log)
+    assert "does not start" in log[0] and "with pwsh" not in log[1], log
+
+
 def log_cases():
     with open(os.path.join(REPO, "runtime", "test", "log_cases.json"), encoding="utf-8") as f:
         return json.load(f)
