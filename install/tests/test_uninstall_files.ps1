@@ -33,7 +33,8 @@ $ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\Cinder.exe', 'builds
 $users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'themes\a.css')
 $never = @('notes.txt', 'takeover\not given back.lnk', 'canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')
 
-function Left { return ((Get-ChildItem -LiteralPath $script:CinderHome -Force | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') }
+# (nothing, when the folder is gone)
+function Left { return ((Get-ChildItem -LiteralPath $script:CinderHome -Force -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') }
 function Run([string]$Side, [bool]$All) {
     $script:Side = $Side; $script:Purge = $All; $script:Record = @{ phoenix_owned = $null }
     $script:LnkName = $(if ($Side -eq 'stable') { 'Cinder' } else { 'Cinder PTB' })
@@ -69,7 +70,8 @@ try {
     Remove-Cinder; Remove-UninstallEntry
     Check 'the second try finishes' "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'builds'))" 'False False'
     # every step fails once, alone and with all later ones: the entry in Windows' settings is still there, and
-    # the second try finishes
+    # the second try finishes. Act reads names of its own ($script:FailAt): it is called from the code under test,
+    # whose variables ($n in Remove-Cinder) PowerShell would find before the ones here.
     ${function:Act-Real} = ${function:Act}
     foreach ($rest in $false, $true) {
         $bad = @(); $n = 0
@@ -78,10 +80,10 @@ try {
             foreach ($f in 'app\Cinder.exe', 'builds\phoenix-2.0.9\x.dll', 'install.json', 'install.ps1', 'launcher.json') {
                 $p = Join-Path $script:CinderHome $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
             New-Item -Path $script:UninstallKey -Force | Out-Null
-            $script:Now1 = 0; $script:Names1 = @()
+            $script:Now1 = 0; $script:Names1 = @(); $script:FailAt = $n; $script:FailLater = $rest
             function Act([string]$What, [scriptblock]$Do, [string]$Real) {
                 $script:Now1++; $script:Names1 += $What
-                if ($script:Now1 -eq $n -or ($rest -and $script:Now1 -gt $n)) { throw "made up: $What" }
+                if ($script:Now1 -eq $script:FailAt -or ($script:FailLater -and $script:Now1 -gt $script:FailAt)) { throw "made up: $What" }
                 & $Do
             }
             $said = 'done'; try { $null = Remove-Cinder; $null = Remove-UninstallEntry } catch { $said = 'stopped' }
@@ -91,7 +93,8 @@ try {
             $null = Remove-Cinder; $null = Remove-UninstallEntry
             if ((Test-Path -LiteralPath $script:UninstallKey) -or (Test-Path -LiteralPath (Join-Path $script:CinderHome 'app')) -or (Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.json'))) { $bad += "$n afterwards" }
         }
-        Check "each of the $($n - 1) steps fails$(if ($rest) { ', with all later ones' })" ($bad -join '; ') ''
+        # (app, builds, launcher.json, takeover, install.json, install.ps1 and the entry)
+        Check "each of the 7 steps fails$(if ($rest) { ', with all later ones' })" "$($n - 1) $($bad -join '; ')" '7 '
     }
     # a file of the user's in Cinder's own folder stays, and is named
     $p = Join-Path $script:CinderHome 'app\mine.txt'; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
