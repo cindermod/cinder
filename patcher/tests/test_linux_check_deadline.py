@@ -44,6 +44,7 @@ class World:
         data = os.path.join(tmp, "home/.local/share/cinder")      # where the installer looks
         for d in ("bin", os.path.join(data, "runtime"), "phoenix", "tmp"):
             os.makedirs(os.path.join(tmp, d))
+        os.chmod(data, 0o700)      # (HOME is another one here, so it counts as a custom folder)
         os.symlink(data, os.path.join(tmp, "data"))
         for name, text in {"phoenix/discord": DISCORD, "python": SCAN, "libcinder.so": "", "result": "ok",
                            "phoenix/discord-packaging.json": "{}", "bin/curl": NET, "bin/wget": NET,
