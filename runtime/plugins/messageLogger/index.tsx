@@ -340,6 +340,7 @@ export default definePlugin({
     authors: [Devs.Cinder],
     enabledByDefault: true,
     settings,
+    hidesMenuItems: buttonsToRemove,
 
     // Vencord keeps your own deleted messages too (unless ignoreSelf). Phoenix removes its copy as
     // soon as the delete request succeeds, so tell the native side to add it back.
