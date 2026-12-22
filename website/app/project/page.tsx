@@ -1,6 +1,9 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
+import AuthorList from '../../components/AuthorList';
+import links from '../../components/links.json';
 import content from '../../generated/content.json';
+import plugins from '../../generated/plugins.json';
 
 export const metadata = { title: 'About Cinder' };
 
@@ -54,19 +57,10 @@ export default function About() {
         <section id="authors">
           <h2>Plugin authors</h2>
           <p>
-            Thank you to the Vencord community and everyone whose work made these ports possible. The{' '}
-            {content.count} bundled plugins credit {content.author_count} names. Open a name to find
-            their plugins.
+            Thank you to the Vencord community and everyone whose work made the {content.count} bundled
+            plugins possible.
           </p>
-          <details className="author-list">
-            <summary>Browse {content.author_count} plugin authors</summary>
-            <label id="find-author" hidden>
-              Find an author or plugin
-              <input type="search" autoComplete="off" placeholder="Name or plugin" />
-              <span role="status"></span>
-            </label>
-            <div className="authors" dangerouslySetInnerHTML={{ __html: content.authors }} />
-          </details>
+          <AuthorList plugins={plugins.map(([name, , , authors]) => [name, authors])} />
         </section>
         <section id="foundations">
           <h2>Projects behind Cinder</h2>
@@ -81,13 +75,21 @@ export default function About() {
             <div>
               <dt>Equicord</dt>
               <dd>
-                Provided the versions of AlwaysExpandRoles, CharacterCounter and ReplyTimestamp used for
-                the ports.
+                Provided the versions of AlwaysExpandRoles, CharacterCounter, CopyUserMention and
+                ReplyTimestamp used for the ports.
               </dd>
             </div>
             <div>
               <dt>BetterFormattingRedux</dt>
               <dd>Zerebos’s work is the basis for BetterFormatting.</dd>
+            </div>
+            <div>
+              <dt>UpsideDownText</dt>
+              <dd>smokeygigabit’s Vencord plugin, adapted for Cinder.</dd>
+            </div>
+            <div>
+              <dt>DiscordPhoenixPatcher</dt>
+              <dd>Showed how to patch Phoenix. The app-access patch follows its approach.</dd>
             </div>
             <div>
               <dt>@vencord/discord-types</dt>
@@ -112,6 +114,10 @@ export default function About() {
               <dd>Decodes images for the runtime.</dd>
             </div>
             <div>
+              <dt>libopus</dt>
+              <dd>VoiceMessages ports the part of its decoder that reads how loud a recording is.</dd>
+            </div>
+            <div>
               <dt>Capstone</dt>
               <dd>Helps the Linux scanner interpret machine instructions in each Discord build.</dd>
             </div>
@@ -129,13 +135,13 @@ export default function About() {
             dependencies retain their own licenses.
           </p>
           <p>
-            The repository is currently private. With access, you can{' '}
+            You can{' '}
             <a href="https://github.com/cindermod/cinder">browse the source</a> or{' '}
             <a href="https://github.com/cindermod/cinder/issues/new">report a non-security bug</a> on
-            GitHub.
+            GitHub. For questions and ideas, <a href={links.discord}>join our Discord server</a>.
           </p>
           <p id="safety">
-            Keep security issues private. <a href="/security#report">Contact the security team</a> to
+            Keep security issues private and out of the Discord server. <a href="/security#report">Contact the security team</a> to
             report a vulnerability.
           </p>
         </section>

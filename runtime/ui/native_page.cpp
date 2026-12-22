@@ -74,6 +74,7 @@ bool modal_request_open(const std::string& key);      // ui/modal.cpp
 bool modal_request_close(const std::string& key);     // ui/modal.cpp
 void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
+extern bool cinder_log_refused();                // something else is where vpcore.log should be (core/vpcore.cpp)
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 extern int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
 #ifdef _WIN32
@@ -310,7 +311,7 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         size_t i = plugin_of(a);
         if (i < list.size()) {
             themes_set_enabled(list[i].file, checked != 0);
-            vp_log("native page: theme %s -> %d", list[i].file.c_str(), (int)checked);
+            vp_log("native page: theme %zu of %zu -> %d", i + 1, list.size(), (int)checked);
             themes_apply(app);
         }
         native_page_request_redraw();
@@ -404,6 +405,11 @@ std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_n
 
 DWORD WINAPI backup_thread(LPVOID param) {
     bool do_export = param != nullptr;
+    if (native_page_cinder_dir().empty()) {
+        set_backup_status("Cinder has no data folder.");
+        g_backup_busy = false;
+        return 0;
+    }
 #ifdef _WIN32
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog is COM
 #endif
@@ -632,6 +638,10 @@ std::string redact(const std::string& in) {
 void logv_load() {
     std::vector<std::string> lines;
     std::filesystem::path p = log_path();
+#ifndef __APPLE__
+    // Something else is there, so nothing of it is shown (core/log_file.h).
+    if (cinder_log_refused()) { p.clear(); lines.push_back("vpcore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
+#endif
     std::ifstream f(p, std::ios::binary);
     if (!p.empty() && f) {
         f.seekg(0, std::ios::end);
@@ -760,7 +770,7 @@ void relaunch_now() {
     if (!ok) { vp_log("settings: relaunch failed (CreateProcess %lu)", GetLastError()); return; }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    vp_log("settings: relaunch via the patched Discord.exe (%ls), pid %lu waits for %lu", exe, pi.dwProcessId, GetCurrentProcessId());
+    vp_log("settings: relaunch via the patched Discord.exe, pid %lu waits for %lu", pi.dwProcessId, GetCurrentProcessId());
     cinder_settings_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #elif defined(__APPLE__)
@@ -773,7 +783,7 @@ void relaunch_now() {
         vp_log("settings: relaunch failed (%s)", app.empty() ? "not Cinder's copy" : "spawn");
         return;
     }
-    vp_log("settings: relaunch via open -n %s", app.c_str());
+    vp_log("settings: relaunch via open -n");
     cinder_settings_flush();
     _exit(0);
 #else
@@ -782,7 +792,7 @@ void relaunch_now() {
         vp_log("settings: relaunch failed (%s)", relaunch_possible() ? "spawn" : "no CINDER_LAUNCHER");
         return;
     }
-    vp_log("settings: relaunch via the launcher %s", launcher);
+    vp_log("settings: relaunch via the launcher");
     cinder_settings_flush();
     _exit(0);
 #endif
@@ -885,6 +895,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
 #ifndef __APPLE__
     if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: vpcore.log
         std::wstring dir = native_page_cinder_dir();
+        if (dir.empty()) return;
         if (opt_of(a) == 1) dir += L"\\userplugins";
         if (opt_of(a) == 2) dir = themes_dir();
         if (opt_of(a) == 3) dir = log_path().wstring();
@@ -1805,7 +1816,7 @@ void add_search(DivBuf& root) {
         std::lock_guard<std::mutex> lk(g_debug_mu);
         if (g_debug_search_set) {
             g_debug_search_set = false;
-            vp_log("native page: debug: search \"%s\" %s", g_debug_search.c_str(),
+            vp_log("native page: debug: search of %zu bytes %s", g_debug_search.size(),
                    entity_field_set(g_app, g_search, g_debug_search) ? "set" : "NOT set");
         }
     }

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // FavoriteEmojiFirst: your favourite emoji first in the ":" emoji autocomplete, as Vencord's.
 //
 // Phoenix (2.0.101321): the autocomplete asks emoji_query (0xe4b590e, expressions/autocomplete.rs)
