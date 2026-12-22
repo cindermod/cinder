@@ -244,7 +244,7 @@
     "copy"
    ],
    "calls": [],
-   "reactNative": "No hook. The system clipboard.",
+   "reactNative": "No hook. The system clipboard, or utils/ClipboardUtils.",
    "size": "S",
    "android": "same"
   },
@@ -256,7 +256,7 @@
     "openUrl"
    ],
    "calls": [],
-   "reactNative": "No hook. The system opens it.",
+   "reactNative": "Discord’s own links: its router and its in-app browser, never the system. Others: the system, or modules/links/handleURL.",
    "size": "S",
    "android": "same"
   },
@@ -270,7 +270,7 @@
    "calls": [
     "paneChannel"
    ],
-   "reactNative": "Discord’s own router, and the sheet of a user’s profile.",
+   "reactNative": "modules/routing/router_utils.transitionTo, showUserProfileActionSheet, and SelectedChannelStore for the open channel.",
    "size": "S",
    "android": "same"
   },
@@ -295,7 +295,7 @@
     "toast"
    ],
    "calls": [],
-   "reactNative": "design/mana/components/Toast.",
+   "reactNative": "design/components/Toast/toastUtils.shared.tsx: showToast({ text, variant }).",
    "size": "S",
    "android": "same"
   },
@@ -310,7 +310,7 @@
    "calls": [
     "noticeEvent"
    ],
-   "reactNative": "NoticeActionCreators, or a sheet of our own.",
+   "reactNative": "Phones have no such bar. Our own, next to modules/toast/AppToastContainer.",
    "size": "M",
    "android": "same"
   },
@@ -327,7 +327,7 @@
    "calls": [
     "notificationClick"
    ],
-   "reactNative": "No hook. The system’s local notifications; asks the user for permission.",
+   "reactNative": "No hook. The system’s local notifications; asks the user for permission. Without them, our own bar at the top while the app is open.",
    "size": "S",
    "android": "different",
    "note": "Android needs a notification channel."
@@ -354,7 +354,7 @@
     "navMenu",
     "menuAction"
    ],
-   "reactNative": "The profile sheet and its overflow menu.",
+   "reactNative": "UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat.",
    "size": "M",
    "android": "same"
   },
@@ -367,7 +367,7 @@
     "navMenu",
     "menuAction"
    ],
-   "reactNative": "ChannelLongPressActionSheet.",
+   "reactNative": "ChannelLongPressActionSheet, ThreadLongPressActionSheet, LongPressForumPostActionSheet.",
    "size": "S",
    "android": "same"
   },
@@ -380,7 +380,7 @@
     "navMenu",
     "menuAction"
    ],
-   "reactNative": "GuildActionSheet.",
+   "reactNative": "GuildActionSheetActions, the groups of GuildActionSheet.",
    "size": "S",
    "android": "same"
   },
@@ -393,7 +393,7 @@
     "navMenu",
     "menuAction"
    ],
-   "reactNative": "UserProfileRolesCard: a long press we add.",
+   "reactNative": "UserProfileRolesCard: the long press of a RoleItem, or one we add.",
    "size": "S",
    "android": "same"
   },
@@ -406,7 +406,7 @@
     "navMenu",
     "menuAction"
    ],
-   "reactNative": "The emoji and sticker sheets.",
+   "reactNative": "MessageEmojiActionSheet. The runtime describes no stickers yet.",
    "size": "S",
    "android": "same"
   },
@@ -433,7 +433,9 @@
     "modalClose"
    ],
    "calls": [
-    "modalClosed"
+    "modalClosed",
+    "uiClick",
+    "uiInput"
    ],
    "reactNative": "No hook. A sheet of our own, drawn as settings.component is.",
    "size": "M",

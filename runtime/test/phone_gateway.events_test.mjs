@@ -68,9 +68,10 @@ const started = async (got, extra = {}) => {
     ok("and none in the log", !SECRET.test(p.log.join()) && !p.log.some(l => l.includes("general")));
 }
 {   // ---- a real plugin: RelationshipNotifier, from its normal file ----
-    const p = await started([], { plugins: ["relationshipNotifier"], system: { toast: { show() { } }, navigate: {} } });
-    const shown = [];
-    globalThis.__native.notify = (title, body) => { if (title === "Relationship Notifier") shown.push(body); };   // the feature notify isn't built yet
+    const shown = [], say = text => { const m = /^Relationship Notifier: (.*)$/.exec(text); if (m) shown.push(m[1]); };
+    // While the app is open: a toast, or the bar for one that can be tapped.
+    const p = await started([], { plugins: ["relationshipNotifier"], system: { toast: { show: say }, navigate: { watch() { } } } });
+    globalThis.__native.notify = (title, body) => say(`${title}: ${body}`);
     await p.receive("READY", READY());
     await p.receive("GUILD_DELETE", { id: "30", unavailable: true });
     check("an outage is no removal", shown, []);

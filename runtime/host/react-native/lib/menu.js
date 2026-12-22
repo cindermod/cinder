@@ -1,0 +1,107 @@
+// The entries of plugins in Discord's own menus, drawn with Discord's own rows. The runtime's half is
+// features/lib/menu.js. Entries are asked for once, when the menu opens, and again after a switch in it.
+import { ui } from "./ui.js";
+
+const ask = (cinder, target) => {
+    const menu = cinder.call("entries", target);
+    return menu && Array.isArray(menu.entries) ? menu : { n: 0, entries: [] };
+};
+
+// The flat list as a tree: a submenu is { id, text, items }.
+function nest(entries) {
+    const top = [];
+    for (const entry of entries) {
+        let list = top;
+        for (const step of entry.path || []) {
+            let sub = list.find(e => e.items && e.id === step.id && e.plugin === entry.plugin);
+            if (!sub) list.push(sub = { plugin: entry.plugin, id: step.id, text: step.label, icon: step.icon, disabled: step.disabled, items: [] });
+            list = sub.items;
+        }
+        list.push(entry);
+    }
+    return top;
+}
+const under = (list, path) => path.reduce((items, { plugin, id }) => (items.find(e => e.items && e.id === id && e.plugin === plugin) || { items: [] }).items, list);
+
+// The state of an open menu: what is in it, and what a tap does. close() closes the menus around it.
+function useMenu(cinder, target, close, path = [], first) {
+    const { part, React, open, close: closeSheet, openProfile } = ui(cinder);
+    const [menu, setMenu] = React.useState(first || (() => ask(cinder, target)));
+    const args = e => ["act", menu.n, target, e.plugin, e.id];
+    return {
+        menu, items: under(nest(menu.entries), path),
+        tap(e) {
+            if (e.items) {
+                const key = `CINDER-MENU-${path.length}`, inside = path.concat(e);
+                return open(key, SubMenu, { cinder, target, path: inside, first: menu, close: () => { closeSheet(key); close(); } });
+            }
+            // A switch or a choice stays open and shows what became of it, so it waits for the plugin.
+            if (e.type) { cinder.call(...args(e)); setMenu(ask(cinder, target)); return; }
+            close();
+            const action = e.phoenixAction;
+            if (action && action.type === "openUserProfile" && part("showUserProfile")) openProfile(action);
+            else cinder.post(...args(e));
+        },
+    };
+}
+
+function rows(cinder, { items, tap }, icons) {
+    const { h, part, icon, Boundary } = ui(cinder);
+    const Row = part("Row"), SwitchRow = part("SwitchRow");
+    const picture = name => { const IconComponent = icon(name); return IconComponent && h(Row.Icon, { IconComponent }); };
+    return h(Row.Group, { hasIcons: icons }, items.map((e, i) => {
+        const props = { label: String(e.text || e.label), icon: icons ? picture(e.icon) : undefined, disabled: !!e.disabled, variant: e.danger ? "danger" : "default" };
+        const row = e.type === "check" && SwitchRow ? h(SwitchRow, Object.assign(props, { value: !!e.checked, onValueChange: () => tap(e) }))
+            : h(Row, Object.assign(props, {
+                arrow: e.items ? true : undefined,
+                trailing: e.checked ? picture("CheckmarkLarge") : undefined,
+                onPress: e.plain && !e.items ? undefined : () => tap(e),
+            }));
+        return h(Boundary, { key: `${e.plugin}/${e.id}/${i}` }, row);
+    }));
+}
+
+function SubMenu({ cinder, target, path, first, close }) {
+    const { h, part, Boundary } = ui(cinder);
+    const menu = useMenu(cinder, target, close, path, first);
+    return h(part("ActionSheet"), null,
+        h(Boundary, { key: "title" }, h(part("Title"), { title: path[path.length - 1].text })),
+        h(Boundary, { key: "rows" }, rows(cinder, menu, true)));
+}
+
+// A group of rows for a sheet of Discord's.
+function Rows({ cinder, target, close, icons }) {
+    const menu = useMenu(cinder, target, close);
+    return menu.items.length ? rows(cinder, menu, icons) : null;
+}
+export function group(cinder, target, { icons = true, close = () => ui(cinder).close() } = {}) {
+    const { h, Boundary } = ui(cinder);
+    return h(Boundary, { key: "CINDER" }, h(Rows, { cinder, target, close, icons }));
+}
+
+// The rows between a sheet's groups: above the last one, where Discord keeps what deletes or reports.
+export function between(cinder, sheet, element) {
+    let groups = sheet.props.children;
+    while (Array.isArray(groups) && groups.length === 1 && Array.isArray(groups[0])) groups = groups[0];
+    groups = [].concat(groups).filter(g => g !== undefined && g !== null && g !== false);
+    const at = groups.length > 1 ? groups.length - 1 : groups.length;
+    return ui(cinder).React.cloneElement(sheet, { children: groups.slice(0, at).concat([element], groups.slice(at)) });
+}
+
+// The same in a popup menu (Discord's ContextMenu): a section above the last. Those have no icons here,
+// and close by themselves.
+function Popup({ cinder, target, menu }) {
+    const { h, icon } = ui(cinder);
+    const { items, tap } = useMenu(cinder, target, () => { });
+    const own = items.map(e => ({
+        label: String(e.text || e.label), disabled: !!(e.disabled || e.plain), variant: e.danger ? "destructive" : undefined,
+        IconComponent: e.checked ? icon("CheckmarkLarge") : undefined, action: () => tap(e),
+    }));
+    const sections = menu.props.items;
+    return h(menu.type, Object.assign({}, menu.props, own.length ? { items: sections.slice(0, -1).concat([own], sections.slice(-1)) } : null));
+}
+export function popup(cinder, target, menu) {
+    // Without it, Discord's menu as it was.
+    if (!Array.isArray(menu.props.items) || !menu.props.items.every(Array.isArray)) return undefined;
+    return ui(cinder).h(Popup, { cinder, target, menu, key: menu.key === null ? undefined : menu.key });
+}

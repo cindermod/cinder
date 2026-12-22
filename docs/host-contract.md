@@ -150,7 +150,9 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 Desktop differs here today: it passes whole gateway events, with only the token replaced, and it has `gateway.send`.
 
 **Links**
-- Links to Discord itself (`https://discord.com/users/<id>`, `/channels/...`) are opened inside the client that is running. On a phone the system could otherwise open another Discord app.
+- Links to Discord itself (`https://discord.com/users/<id>`, `/channels/...`, invites) are opened inside the client that is running. On a phone the system could otherwise open another Discord app.
+- `features/links.js` sends such a link to the client, even when the system side has `links`. If the client can't, the system side gets `openInside` instead of `open`: it must then stay in this app, for example in a browser view, and never become a "universal link".
+- Of those, only channels, messages, profiles, invites, server templates and events do something in the client. A link that signs in, connects a device or changes the build is only ever a web page.
 - Other links only with the schemes in `core/link_schemes.h`.
 
 **Limits**
@@ -184,6 +186,8 @@ The runtime sees the same event. The host decides what the user does for it.
 1. `speech` as a host function, taken out of VcNarrator's C++.
 2. Cancelling a message on desktop.
 
+The menus already tell a host with `hostInfo` more than Phoenix's flat ones need: `messageMenu` and `navMenu` also say which submenus an item is in (`path`), its own label (`text`), and whether it is a switch, a choice or only text (`type`, `checked`, `plain`). An item that can't be read is left out alone. A picture in an element tree has its address (`img`) where the host has no `imageMarker`.
+
 ## How to add a host function
 
 On phones, a feature has two halves, because plugins and Discord run in two JavaScript engines (or in one engine and Phoenix's native code). Only text goes between them.
@@ -213,8 +217,9 @@ export default host => ({
 
 - `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
-- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `ask` and `gaveUp` are taken.
+- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `gaveUp` is taken.
 - `connected()` and `disconnected()` are explained above.
+- `host.sendClient(...)` is `host.send` to the client even if the system side has the feature.
 - `host.later(n, convert)` passes on an answer that comes later (see `message.send.js`). `host.asking` is the client that asks, while a `from` function runs.
 - A client only copies what something listens to: `features/lib/wanted.js` sends it that list (see `gateway.events.js`). Code that several files share goes into a `lib` folder.
 
@@ -222,18 +227,15 @@ export default host => ({
 
 ```js
 export default cinder => {
-    let toasts, last = 0;
+    let showToast;
     return {
         module(exports, { path }) {
-            if (path !== "modules/toast/native/ToastActionCreators.tsx") return;
-            toasts = cinder.value(exports, "default");
-            if (typeof cinder.value(toasts, "open") === "function") cinder.ready();
+            if (path !== "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx") return;
+            showToast = cinder.value(exports, "showToast");
+            if (typeof showToast === "function") cinder.ready();
         },
         on: {
-            show(text) {
-                const key = `CINDER-${++last}`;
-                toasts.open(key, { key, content: text });
-            },
+            show(text, kind) { showToast({ text, variant: VARIANTS[kind] || VARIANTS[0] }); },
         },
     };
 };
@@ -243,6 +245,9 @@ export default cinder => {
 - Read with `cinder.value(object, name)`. It never runs a getter, which could load a module too early.
 - `cinder.missing()` says that this Discord doesn't have it. Without `ready()` that happens by itself after a minute, unless the module has `late: true` because Discord loads its part only when it is used.
 - `cinder.ask(ms, name, ...args)` asks the runtime's half without holding up Discord: a promise for the answer, `null` when it failed, `undefined` when none came in time.
+- With `several: true`, `module` goes on after `ready()`, for a feature with more than one place.
+- **Discord loads most modules only when they are first used**, a sheet when it first opens. So choose a module that loads with the screen, or use `late: true`. `cinder.find(path)` gives the exports of a module that has loaded. `cinder.load(path, like)` loads one that hasn't, found by what it depends on; read its comment in `react-native/kernel.js` first.
+- What several features share is in `react-native/lib` and `features/lib` (files there are no features): `ui.js` has Discord's rows, sheets, text and icons, `menu.js` the entries of plugins in a menu, `tree.js` draws an element tree.
 - `cinder.call(name, ...args)` asks the runtime's half and waits. `cinder.post(name, ...args)` doesn't wait: use it for everything that needs no answer.
 - An error here never reaches Discord. The feature goes on looking, and gives up after ten.
 
@@ -256,14 +261,14 @@ const shown = [];
 const phone = await startPhone({
     plugins: ["copyFileContents"],
     discord: {
-        "modules/toast/native/ToastActionCreators.tsx": () => ({
-            default: { open(key, toast) { shown.push(toast.content); } },
+        "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx": () => ({
+            showToast(toast) { shown.push(toast.text); },
         }),
     },
 });
 ```
 
-Put it in a file of its own, `runtime/test/phone_<id>_test.mjs`. For the runtime's half alone, or a Phoenix half, use `client: ["toast"]` instead of `discord`: `phone.sent` then holds what the client would get.
+Put it in a file of its own, `runtime/test/phone_<id>_test.mjs`. For what draws, `phone_react.mjs` is a small React, and `phone_discord.mjs` has Discord's sheets, rows, menus and links. For the runtime's half alone, or a Phoenix half, use `client: ["toast"]` instead of `discord`: `phone.sent` then holds what the client would get.
 
 Run it with `node runtime/test/run_all.mjs phone`.
 
@@ -361,7 +366,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `menu.role` | Entries in the menu of a role (Vencord’s dev-context). | - | `navMenu` `menuAction` | - |
 | `menu.expression` | Entries in the menu of an emoji or sticker. | - | `navMenu` `menuAction` | - |
 | `menu.element` | A menu that a plugin’s own element opens. | `contextMenuOpen` | `menuAction` | cinder |
-| `modal` | A plugin’s own window: an element tree, text fields, pictures. | `modalOpen` `modalClose` | `modalClosed` | @utils/modal |
+| `modal` | A plugin’s own window: an element tree, text fields, pictures. | `modalOpen` `modalClose` | `modalClosed` `uiClick` `uiInput` | @utils/modal |
 | `commands` | Slash commands: run them when sent, and list them while typing. | - | `hasCommand` `runCommand` | - |
 | `composer.text` | Read, add to and replace the text in the message box. | `draftText` `appendDraftText` `replaceDraftText` | `draftChanged` | @utils/discord, cinder/stores, plugin BetterFormatting |
 | `composer.refuse` | Keep a typed message from being sent. | - | `refuseSend` | - |
