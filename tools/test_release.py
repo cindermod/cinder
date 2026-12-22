@@ -189,7 +189,7 @@ def test_dry_run_and_dl_out(tmp_path):
     ref = os.path.join(root, "ref")
     # release.py adds the changelog the updater shows (from the commits since the last tag)
     got = json.load(open(os.path.join(dl_out, "manifest.json"), encoding="utf-8"))
-    assert got["notes_url"] == f"https://github.com/InimicalPart/cinder/releases/tag/v{VERSION}"
+    assert got["notes_url"] == f"https://github.com/cindermod/cinder/releases/tag/v{VERSION}"
     make_manifest.make(dist, ref, compat, version=VERSION, build=BUILD, now=RELEASED, notes=got.get("notes"),
                        notes_url=got["notes_url"])
     for rel in want:
@@ -559,16 +559,16 @@ def test_collect_stamps_the_windows_zip(tmp_path):
 
 
 def test_origin_must_be_the_repo():
-    for url in ("git@github.com:InimicalPart/cinder.git", "git@github.com:InimicalPart/cinder",
-                "https://github.com/InimicalPart/cinder.git", "https://github.com/inimicalpart/Cinder",
-                "ssh://git@github.com/InimicalPart/cinder.git", "ssh://git@github.com:22/InimicalPart/cinder.git\n"):
-        assert release.origin_is(url, "InimicalPart/cinder"), url
-    for url in ("git@github.com:InimicalPart/cinder-old.git", "git@github.com:Someone/InimicalPart/cinder.git",
-                "https://github.com/Someone/cinder.git", "https://github.com.evil/InimicalPart/cinder.git",
-                "https://evil.example/github.com/InimicalPart/cinder.git", "git@gitlab.com:InimicalPart/cinder.git",
-                "http://github.com/InimicalPart/cinder.git", "file:///github.com/InimicalPart/cinder.git",
-                "C:/src/InimicalPart/cinder.git", "/github.com/InimicalPart/cinder", ""):
-        assert not release.origin_is(url, "InimicalPart/cinder"), url
+    for url in ("git@github.com:cindermod/cinder.git", "git@github.com:cindermod/cinder",
+                "https://github.com/cindermod/cinder.git", "https://github.com/cindermod/Cinder",
+                "ssh://git@github.com/cindermod/cinder.git", "ssh://git@github.com:22/cindermod/cinder.git\n"):
+        assert release.origin_is(url, "cindermod/cinder"), url
+    for url in ("git@github.com:cindermod/cinder-old.git", "git@github.com:Someone/cindermod/cinder.git",
+                "https://github.com/Someone/cinder.git", "https://github.com.evil/cindermod/cinder.git",
+                "https://evil.example/github.com/cindermod/cinder.git", "git@gitlab.com:cindermod/cinder.git",
+                "http://github.com/cindermod/cinder.git", "file:///github.com/cindermod/cinder.git",
+                "C:/src/cindermod/cinder.git", "/github.com/cindermod/cinder", ""):
+        assert not release.origin_is(url, "cindermod/cinder"), url
 
 
 def test_token_never_in_errors(tmp_path):

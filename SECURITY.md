@@ -53,7 +53,9 @@ Out of scope:
 - **Bugs in Discord itself.** Report those to Discord.
 - **Plugins you add yourself** (the `userplugins` folder). They run with the same power as
   Cinder: they can make requests as your account through Discord's client and fetch from the
-  internet. Only install user plugins you trust.
+  internet. Only install user plugins you trust. Cinder's fetch API automatically follows
+  redirects only for GET and HEAD requests without custom headers, a body or an @ in the URL.
+  Other requests return the redirect response to the plugin.
 - **That Discord's executable is no longer signed after patching.** The patched copy has its
   certificate removed by design.
 - **That using a client mod is against Discord's Terms of Service.** That is a risk every user
@@ -64,21 +66,37 @@ Out of scope:
 
 If anything below is not true, that is a vulnerability: please report it.
 
+- **Windows installer** — CinderInstaller.exe restricts DLL lookup to System32 at load time and
+  before using the delayed graphics and compression imports. It exits if it cannot set that policy.
 - **Patch maps** (prebuilt patch data the installer can download) are signed with Ed25519. Where
   the installer uses maps, it applies a map only when its signature verifies against the public key shipped in
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
   the installed Discord, and every file hashes to the map's stock hash before patching and to its
   patched hash after. Otherwise it falls back to scanning Discord locally.
+- **Map acceptance:** the client accepts only verified-static, verified or supported maps that
+  meet the minimum Cinder version. It rejects unsafe paths, files outside the selected folders
+  and revoked payloads. Ship revocations in patcher/mapapply.py as SHA-256 hashes of the canonical
+  signed payload without the signature. Clients need the updated policy to learn of a revocation.
 - **Hosted patch maps:** when no local map fits a new Discord build, the installer and the
   launcher ask `https://cinder.inimi.dev/maps` (or the base URL in `CINDER_MAP_URL`; `off` turns
-  this off) for `index.json` and the build's map. The index is not signed and is only used to find
+  this off) for `index.json` and the build's map. They also ask when they build with a local map
+  after a Cinder update, and every few hours while the map in use was made before Cinder looked for
+  some symbol (docs/patch-maps.md, "Stale maps"). The index is not signed and is only used to find
   the map: map names are rebuilt from plain tokens and never used as paths, and a downloaded map is
   checked exactly like a local one (signature, build, platform, architecture, channel, file hashes)
-  before it is used or cached. A server that is down, slow (5 seconds in all) or has no map only
-  means the local scan runs. Only maps signed with Cinder's key are published there
+  before it is used or cached. A server that is down, slow (5 seconds in all, 60 for the look in the
+  background) or has no map only means the local map stays in use, or without one that the local scan
+  runs. Only maps signed with Cinder's key are published there
   (`mappipeline.py publish`). Someone who controls the server or the network can withhold maps
-  (Cinder then scans locally) or serve an older validly signed map for the same build, but cannot
-  get an unsigned or altered map applied.
+  (Cinder then uses the map it has, or scans locally), but cannot get an unsigned or altered map
+  applied.
+- **Old signed maps:** a signature doesn't expire, so whoever controls the server or the network can
+  offer any map ever signed for the installed build. A client that has a map takes another only if
+  its signed `made` time isn't earlier and its finders looked for no fewer of the symbols this Cinder
+  knows, so it can't be moved back to an older map. A client that has none (a new install, a new
+  Discord build, a deleted cache) can be given an old one: it still fits that exact Discord build,
+  but may lack symbols, which turns those features off, and a mistake a later map fixed is back.
+  Cinder's log names the symbols a map was never searched for.
 - **On Linux** the Discord binary is never patched, so a map only supplies symbols. When Discord
   changes, `patcher/linux.py` reuses the symbols it cached for that binary (from a map or a scan)
   if there are any. Otherwise it looks for a map and takes one only if its signature verifies,
@@ -90,10 +108,43 @@ If anything below is not true, that is a vulnerability: please report it.
   names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
   `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
   map or a scan.
+- **Experiment overrides:** Cinder can answer some of Phoenix's experiments (Discord's feature
+  flags) differently from what Discord assigned your account, on Windows. Only the experiments in a
+  fixed list compiled into Cinder (`runtime/core/experiment_override.h`), each only while the plugin
+  listed with it is on; there is no plugin, JS or settings API to force another. A name about who
+  may use Phoenix (access), rollouts or eligibility is refused even if it is on the list, so this
+  never reaches Discord's Phoenix access gate. Phoenix's own evaluation still runs first (its
+  exposure logging unchanged), and nothing is saved or sent: turning the plugin off gives Discord's
+  answer again. Changing the list is a change to what plugins can do (see below).
+- **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
+  or style MessageLogger history. Treat copied decorated text as local UI data. These markers
+  prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
-  anywhere. Plugins make Discord API requests through Discord's own client.
+  anywhere. Plugins make Discord API requests through Discord's own client. Plugins that watch or
+  change outgoing gateway commands (`gatewaySend`, `addGatewayInterceptor("send:...")`) get
+  IDENTIFY and RESUME with the token replaced by a placeholder; what goes out to Discord carries
+  the real token, which a plugin can neither read nor replace through those commands.
+- **Plugin requests:** a plugin's `fetch` is refused when a header name is not a plain token or a
+  header value holds CR, LF or NUL, so a plugin cannot add headers or a body that way. Discord API
+  paths (`RestAPI`, rewritten request URLs) refuse `..` and, before the query, `%2e`, `%2f` and
+  `%5c`.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
+- **Updates ask first:** the release manifest is not signed yet, so its sums are only as
+  trustworthy as the download server. Until it is, no Cinder update is downloaded or installed
+  without the user's yes: Update now on the Updater page, the launcher's window while Cinder is
+  paused for a Discord build, or `install.sh --check-update`'s question. A yes is for the release
+  and exact build it was given for: one the download server changes meanwhile (a newer release,
+  the same version published again) is not installed until the user says yes to it. The exceptions are
+  "Automatically update" (launcher.json `"updates": "auto"`, off by default), which the user turns
+  on, and running the installer's update by hand (`--update`, `-Update`, `install.sh
+  --check-update --yes`, or `install.ps1 -CheckUpdate` in a terminal).
+
+### Message history
+
+MessageLogger keeps its history in memory by default. Saving messages to `msglog.jsonl`, including
+direct messages, requires enabling file logging. Existing preferences and logs are preserved.
+Disable file logging to stop future writes.
 
 ## Where the signing key lives
 

@@ -69,9 +69,16 @@ To rebuild the latest build of a target, move its `<name>.json` out of `<root>/m
 
 ## Rotating the key
 
-When the key may be known to someone else (see SECURITY.md), or just to rotate it:
-1. Generate 32 bytes from an operating system random source on an offline machine. Save the base64 encoding directly in the vault. Never use a password as a seed. Ship the corresponding public key (`mapkey.public_key(seed)` on the raw bytes) in `patcher/map_pubkey.py` and announce the change.
-2. On the build machine, delete the old key file, run `key-setup` with the new seed, and run the job: maps signed with the old key aren't published any more (`publish` checks every signature against `map_pubkey.py`), so re-sign the maps in `<root>/maps` (`sign --all` signs only unsigned maps: clear the old `signature`s first, or rebuild them).
-3. Clients with the old release refuse maps signed with the new key and scan locally until they update; clients with the new release refuse maps signed with the old key.
+For a planned rotation, use a separate store and a separate publication tree. Each client trusts one map key.
+
+1. Generate 32 random bytes offline and save their base64 encoding in the vault. Pin the corresponding public key in [`patcher/map_pubkey.py`](../patcher/map_pubkey.py). Rebuild the clients and installer from that revision.
+2. Run `python tools/mappipeline.py key-setup --key-store NEW_PATH` as the job user. Use a new protected path so the current job can keep its own store. Enter the seed only at the hidden prompt.
+3. Build fresh maps in a clean staging folder. To carry over an existing map, first validate it with the trusted old client and review its contents. Sign the staged copy with `python tools/mappipeline.py sign MAP --key-store NEW_PATH`. The batch command `sign --all` skips files that already have a signature.
+4. Publish into an empty staging tree. Compare its index with the expected builds, verify each signature with the new client and test the staged release before switching. Pause the scheduled publisher and check for intervening changes.
+5. Switch the complete tree and index together with the release. Point the job at the matching code, maps and key store before resuming it. Check the hosted files. Keep the previous tree separate for rollback until the switch is verified, then retire the previous store.
+
+Announce the change in the release notes. Older clients need an update before they can use the new maps. Until then they may use a valid cached map or scan locally.
+
+If compromise is suspected, stop publishing immediately and follow [SECURITY.md](../SECURITY.md). Rebuild from trusted inputs. Do not rely on the previous key to establish the origin of a map or roll back to that key.
 
 Tests: `tools/test_mapjob.py` (a fake fetch, key and upload), `tools/test_mapkey.py` (a made-up key; DPAPI on Windows).

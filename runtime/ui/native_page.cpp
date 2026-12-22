@@ -89,7 +89,7 @@ void ui_inject_add_hover(uint8_t* div, uint64_t id);                            
 // without plugins in between.
 void cinder_open_url_direct(const std::string& url);
 // Vencord's "View Source Code" quick action opens its repository; this is Cinder's.
-static const char kSourceUrl[] = "https://github.com/InimicalPart/cinder";
+static const char kSourceUrl[] = "https://github.com/cindermod/cinder";
 // ui/nav_menus.cpp (macOS: platform/mac/unported_mac.cpp): Phoenix's own profile of a user, opened
 // from a click (the click handler's event, window and app).
 bool nav_user_profile_ready();
