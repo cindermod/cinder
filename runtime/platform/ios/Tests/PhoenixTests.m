@@ -291,8 +291,9 @@ static NSData *g_answer;
     NSMutableURLRequest *send = request(@"POST", kSend), *plain = request(@"POST", kSend);
     send.HTTPBody = body;
     for (NSMutableURLRequest *r in @[send, plain]) [r setValue:@(body.length).stringValue forHTTPHeaderField:@"Content-Length"];
+    static NSInteger status;   // what the app's code heard
     NSURLSessionTask *(^start)(int, dispatch_block_t) = ^NSURLSessionTask *(int way, dispatch_block_t done) {
-        void (^finish)(NSData *, NSURLResponse *, NSError *) = ^(NSData *d, NSURLResponse *r, NSError *e) { done(); };
+        void (^finish)(NSData *, NSURLResponse *, NSError *) = ^(NSData *d, NSURLResponse *r, NSError *e) { status = [r isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)r).statusCode : 0; done(); };
         if (way == 0) return [session dataTaskWithRequest:send];
         if (way == 1) return [session dataTaskWithRequest:send completionHandler:finish];
         return [session uploadTaskWithRequest:plain fromData:body completionHandler:finish];
@@ -326,6 +327,7 @@ static NSData *g_answer;
         [task resume];
         [self waitForExpectations:@[done] timeout:10];
         XCTAssertEqual(task.error.code, NSURLErrorCancelled, @"way %d", way);
+        if (way) XCTAssertEqual(status, 403, @"refused, so nobody tries it again by itself");
         XCTAssertNil(g_body, @"way %d", way);
     }
     XCTAssertEqual(faults, 0);
@@ -370,6 +372,7 @@ static NSData *g_answer;
             wait(^BOOL { return heard == 1; });
             NSDictionary *expected = @{@(CinderChoiceAnyway): @{@"content": @"odd"}, @(CinderChoiceAgain): @{@"content": @"ODD in 123"}}[choice];
             if (expected) XCTAssertEqualObjects(parsed(g_body), expected); else XCTAssertNil(g_body);
+            XCTAssertEqual(status == 403, expected == nil);
         }
     works = NO;
     held = NO;

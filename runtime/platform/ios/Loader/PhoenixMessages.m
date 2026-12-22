@@ -375,6 +375,14 @@ static Fate fateOf(NSURLRequest *request, NSData *__strong *body, CinderTransfor
 
 typedef void (^Done)(NSData *, NSURLResponse *, NSError *);
 
+// What Discord's code hears of a message that isn't sent. A connection that fails would be tried again by itself, and
+// the user asked again; a refusal is final, and the message stays there with Discord's own way to send it later. The
+// same as stopped() in runtime/host/routes.mjs.
+static void refuse(NSURLRequest *request, Done done) {
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:403 HTTPVersion:@"HTTP/1.1" headerFields:@{@"Content-Type": @"application/json"}];
+    done([@"{\"code\": 0, \"message\": \"Stopped by a plugin\"}" dataUsingEncoding:NSUTF8StringEncoding], response, nil);
+}
+
 // Until the user has decided, Discord's code waits as for a slow connection: `done` hasn't been called. `go` sends
 // it, with a changed body or as it was.
 static void hold(NSURLRequest *request, NSData *body, NSString *why, CinderTransform transform, CinderHold *rules, void (^go)(NSData *changed), Done done) {
@@ -393,7 +401,7 @@ static void hold(NSURLRequest *request, NSData *body, NSString *why, CinderTrans
             }
             if (fate == FateHold) hold(request, body, next, transform, rules, go, done);
             else if (fate == FateGo) go(changed);
-            else done(nil, nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
+            else refuse(request, done);
         });
     });
 }
@@ -407,7 +415,7 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
         seen();
         return fateOf(request, body, transform, rules, why);
     };
-    // Before it starts, so nothing goes out. The app hears of it as of any request that fails.
+    // Before it starts, so nothing goes out. Whoever waits for an answer gets one (refuse).
     id (^stopped)(Fate, id) = ^id(Fate fate, NSURLSessionTask *task) {
         if (fate != FateGo) [task cancel];
         return task;
@@ -433,7 +441,11 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
             NSURLSessionTask *(^start)(NSData *, Done) = ^NSURLSessionTask *(NSData *changed, Done then) {
                 return ((id (*)(id, SEL, id, id))original)(session, selector, changed ? withBody(request, changed) : request, then);
             };
-            if (fate != FateHold || !done) return stopped(fate, start(body, done));
+            if (fate == FateGo || !done) return stopped(fate, start(body, done));
+            if (fate == FateStop) {
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ refuse(request, done); });
+                return stopped(fate, start(nil, nobody));
+            }
             hold(request, request.HTTPBody, why, transform, rules, ^(NSData *changed) { [start(changed, done) resume]; }, done);
             return stopped(fate, start(nil, nobody));
         };
@@ -447,7 +459,11 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
             NSURLSessionTask *(^start)(NSData *, Done) = ^NSURLSessionTask *(NSData *changed, Done then) {
                 return ((id (*)(id, SEL, id, id, id))original)(session, selector, changed ? withLength(request, changed) : request, changed ?: data, then);
             };
-            if (fate != FateHold || !done) return stopped(fate, start(body, done));
+            if (fate == FateGo || !done) return stopped(fate, start(body, done));
+            if (fate == FateStop) {
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ refuse(request, done); });
+                return stopped(fate, start(nil, nobody));
+            }
             hold(request, data, why, transform, rules, ^(NSData *changed) { [start(changed, done) resume]; }, done);
             return stopped(fate, start(nil, nobody));
         };
