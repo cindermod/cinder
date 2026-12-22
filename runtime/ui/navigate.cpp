@@ -28,6 +28,12 @@ using open_fn = void (*)(const char* url, size_t len, void* app);
 }  // namespace
 
 bool ui_open_deep_link(const std::string& url) {
+#if defined(_M_ARM64)
+    // Windows ARM64: Phoenix's deep link handler would be called with the x64 ABI; links go to
+    // the OS until it is ported (modal_run_ui would refuse too, this does not rely on it).
+    (void)url;
+    return false;
+#endif
     auto fn = (open_fn)cinder_symbol_opt("deep_link_open");
     if (!fn) {
         static bool told = false;
