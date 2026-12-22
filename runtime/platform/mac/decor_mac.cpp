@@ -20,6 +20,7 @@
 //     NULL, x4 = len, x5 = &[f32; 6] transform, x6 = &Hsla, x7 = App*) -> anyhow::Error* or NULL.
 // Phoenix's memory is read with mac_safe_read where the layout is not one the hooked code itself
 // was seen to use (these hooks run on Phoenix's threads, where the fault guard cannot be armed).
+#include "core/session_marker.h"
 #include "core/inline_icons.h"
 #include "core/settings.h"
 #include "core/smolstr.h"
@@ -506,7 +507,7 @@ void dm_pre(uint64_t* regs, uint64_t*) {
 }
 
 // ================================================================================ inline icons
-// As core/inline_icons.cpp: a decorator's icon is the marker U+2003 EM SPACE, U+E0100+slot, U+2009
+// As core/inline_icons.cpp: a decorator's icon is the marker U+2003 EM SPACE, U+E0100+slot, session tag, U+2009
 // THIN SPACE in its text; when a TextLayout paints a line holding one, the slot's SVG is painted
 // over the marker's room with Window::paint_svg, tinted like the text around it. Images
 // (inline_image_marker) are not ported.
@@ -546,7 +547,10 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len) {
     if (v[0] != 0xF3 || v[1] != 0xA0 || v[2] < 0x84 || v[2] > 0x87) return -1;
     uint32_t cp = ((v[0] & 0x07u) << 18) | ((v[1] & 0x3Fu) << 12) | ((v[2] & 0x3Fu) << 6) | (v[3] & 0x3Fu);
     if (cp < 0xE0100 || cp >= 0xE0100 + kSlots) return -1;
-    *len = (i + 10 <= n && t[i + 7] == 0xE2 && t[i + 8] == 0x80 && t[i + 9] == 0x89) ? 10 : 7;
+    if (!session_marker::matches(t, n, i + 7, session_marker::Icon)) return -1;
+    *len = 7 + session_marker::tag(session_marker::Icon).size();
+    size_t e = i + *len;
+    if (e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x89) *len += 3;
     return (int)(cp - 0xE0100);
 }
 
@@ -757,7 +761,7 @@ std::string inline_icon_marker(const std::string& path, const std::string& svg, 
     char m[10] = {'\xE2', '\x80', '\x83',
                   (char)0xF3, (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F)),
                   '\xE2', '\x80', '\x89'};
-    return std::string(m, sizeof m);
+    return std::string(m, 7) + session_marker::tag(session_marker::Icon) + std::string(m + 7, 3);
 }
 
 void decor_mac_install() {

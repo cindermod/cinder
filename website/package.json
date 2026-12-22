@@ -1,0 +1,21 @@
+{
+  "name": "cinder-website",
+  "private": true,
+  "scripts": {
+    "prepare-data": "python3 build.py",
+    "dev": "npm run prepare-data && next dev",
+    "build": "npm run prepare-data && next build --webpack",
+    "test": "python3 -m unittest discover && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "~5.9.3"
+  }
+}

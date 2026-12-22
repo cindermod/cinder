@@ -40,6 +40,7 @@ CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # 1: offer to download Phoenix from Discord's servers when none is installed (or with --channel).
 DOWNLOAD_PHOENIX_ALLOWED=1
 DISCORD_API=https://discord.com/api/updates/distributions/phoenix/manifests/latest
+CHECK_NET_SECS=10   # what a launcher's --check-update may spend on the network before Discord starts
 
 main() {
    set -u
@@ -149,6 +150,7 @@ cleanup() {
    # --window: a window still up (an error or a signal ended the run)
    [ -n "${win_pid:-}" ] && kill "$win_pid" 2>/dev/null
    [ -n "${win_wait_pid:-}" ] && kill "$win_wait_pid" 2>/dev/null
+   [ -n "${cu_say:-}" ] && kill "$cu_say" 2>/dev/null
    # A step still running (Ctrl-C, or a kill): it runs in the background, where a script's jobs
    # ignore SIGINT, so it would go on installing (and its download, unpack or linux.py with it).
    if [ -n "${step_pid:-}" ]; then
@@ -886,8 +888,34 @@ fetch() {
       return
    fi
    vlog "GET $f_url"
+   if [ -n "${net_by:-}" ]; then   # a launcher waits (do_check_update): retries and all, done by then
+      f_left=$((net_by - $(date +%s)))
+      [ "$f_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
+      if need curl; then
+         by_deadline curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time "$f_left" --retry 2 --retry-max-time "$f_left" -o "$f_dest" "$f_url"
+      else by_deadline wget -q --https-only --timeout="$f_left" --tries=1 -O "$f_dest" "$f_url"; fi
+      return
+   fi
    if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget -q --https-only -O "$f_dest" "$f_url"; fi
+}
+
+# by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
+# counts silence. (Not timeout(1): macOS and small systems have none.)
+by_deadline() {
+   "$@" &
+   step_pid=$!   # cleanup ends it too
+   while kill -0 "$step_pid" 2>/dev/null; do
+      if [ "$(date +%s)" -ge "$net_by" ]; then
+         vlog "no answer in time"
+         kill -9 "$step_pid" 2>/dev/null
+         break
+      fi
+      sleep 0.1 2>/dev/null || sleep 1
+   done
+   wait "$step_pid" 2>/dev/null
+   bd_rc=$? step_pid=
+   return "$bd_rc"
 }
 
 # A URL's stand-in under CINDER_FIXTURES (dry run): the URL minus https://; Discord's API by its query.
@@ -969,7 +997,7 @@ load_manifest() {
    check_base
    man=$work/manifest.txt
    fetch "${CINDER_BASE_URL%/}/manifest.txt" "$man" 2>>"$log" ||
-      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt"
+      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
@@ -1620,9 +1648,9 @@ choose_phoenix() {
    case $line in Latest\ *) pick_channel=$(printf '%s' "$line" | sed 's/^Latest \([a-z]*\):.*/\1/') ;; esac
    discord_url_ok "$pick_url" || die "refusing $pick_url (not Discord's package host)"
    [ -n "$pick_size" ] || pick_size=$(head_size "$pick_url")
-   if ! unbrotli_cmd >/dev/null; then
-      if [ "$os" = macos ]; then cp_h="brew install brotli"; else cp_h=$(pkg_hint brotli); fi
-      die "unpacking Discord's package needs brotli (or node, or on Linux python3): $cp_h"
+   # Linux: python3 can do it, and linux_preflight names that with everything else that is missing.
+   if [ "$os" = macos ] && ! unbrotli_cmd >/dev/null; then
+      die "unpacking Discord's package needs brotli (or node): brew install brotli"
    fi
    if [ "$os" = macos ] && [ -e "$owned_default/Discord.app" ] && [ -z "$phx_owned" ]; then
       die "$owned_default/Discord.app is there and Cinder did not put it there; it stays. Use it with --phoenix, or move it."
@@ -1804,7 +1832,7 @@ source_fallback() {
       say "  This is a Cinder checkout: build from source with"
       say "    sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $phoenix_arg}"
    else
-      say "  To build it from source: git clone --recursive https://github.com/InimicalPart/cinder"
+      say "  To build it from source: git clone --recursive https://github.com/cindermod/cinder"
       say "  then run ./install-linux.sh in it (needs g++, node 18+, Python 3.9+, git)."
    fi
 }
@@ -1831,11 +1859,11 @@ linux_install() {
 }
 
 # How linux.py got this Discord build's symbols (docs/patch-maps.md): a signed patch map
-# ($CINDER_MAP_URL, or the bundle's maps folder) when one matches the binary, else the local scan
+# ($CINDER_MAP_URL, the bundle's maps folder, or cinder.inimi.dev/maps) when one matches the binary, else the local scan
 # (experimental). linux.py writes the line to runtime/patch-source.txt.
 patch_source() {
    if [ -n "$dry_run" ]; then
-      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle} if it is signed and matches this Discord build, else the local scan (experimental)"
+      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle or cinder.inimi.dev/maps} if it is signed and matches this Discord build, else the local scan (experimental)"
       return 0
    fi
    [ -f "$state_dir/runtime/patch-source.txt" ] && say "  $(cat "$state_dir/runtime/patch-source.txt")"
@@ -2143,7 +2171,19 @@ do_check_update() {
    [ -f "$conf" ] || { say "Cinder is not installed by this script (no $conf); nothing to check."; return 0; }
    [ -z "$other_install" ] || { say "Cinder $installed_version is not installed by this script; nothing to check."; return 0; }
    [ -n "$gui" ] || banner "update check · $os"
+   # A launcher waits for this check before it starts Discord, so the network gets a deadline (the
+   # questions don't). Without an answer the launcher goes on; `cinder --status` shows the note.
+   cu_note=$state_dir/runtime/check-failed
+   if [ -n "${CINDERLAUNCH_CHECKED:-}" ]; then
+      net_by=$(($(date +%s) + CHECK_NET_SECS))
+      [ -d "$state_dir/runtime" ] && [ -z "$dry_run" ] &&
+         printf '%s: could not ask whether a Cinder release supports this Discord (no connection, or no answer within %s s)\n' "$(date '+%Y-%m-%d %H:%M')" "$CHECK_NET_SECS" >"$cu_note"
+      # An answer usually takes no second. When it does, say that something is going on.
+      (sleep 2; gui_note "Getting Discord ready. It opens in a moment.") &
+      cu_say=$!
+   fi
    load_manifest
+   [ -n "$dry_run" ] || rm -f "$cu_note"
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -2157,6 +2197,8 @@ do_check_update() {
       phoenix_offers
       offered=$(grep '^Latest' "$offers" | head -n 1 | cut -d'|' -f2)
    fi
+   net_by=
+   [ -z "${cu_say:-}" ] || { kill "$cu_say" 2>/dev/null; cu_say=; }
    target=${offered:-$current}
    [ -n "$target" ] || { say "Could not tell which Discord build is installed."; return 1; }
    if [ "$target" = "$skipped_build" ]; then say "Discord $target: skipped earlier; nothing to do."; return 0; fi
@@ -2166,7 +2208,6 @@ do_check_update() {
       need_cinder=
       [ "$installed_version" != "$release_build" ] && need_cinder=1
       if [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
-         say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
          # A pause is lifted by save_record, once the release that supports $target is in: a failed
          # update must not leave the installed Cinder running unpaused on a build it does not support.
          check_run_update
@@ -2245,7 +2286,27 @@ install_offered() {
    fi
 }
 
+# The release manifest is not signed yet, so --check-update (which the launchers run with --gui)
+# installs an update only after the user says yes; otherwise nothing changes and the way to update
+# later is shown. TODO: may go ahead unasked again once the manifest's signature is verified (the
+# manifest-signing PR).
 check_run_update() {
+   if [ "$os" = linux ]; then cru_how="cinder --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
+   # the version comes from the unsigned manifest and goes into a window: version characters only
+   case $release in '' | *[!0-9A-Za-z.+-]*) say "The manifest's version is not a version; not updated."; return 0 ;; esac
+   ask_update "Update Cinder to $release${offered:+ (Phoenix $offered)} for Discord $target?"
+   cru_rc=$?
+   if [ "$cru_rc" != 0 ]; then
+      # Only the new release supports $target: keep Cinder off it (paused) until it is installed.
+      if [ -n "${cp_cinder:-}" ] && ! version_ge "$installed_version" "$cp_cinder" && [ "$target" != "$paused_build" ]; then
+         pause_for "$target"
+      fi
+      say "Not updated. To update: $cru_how"
+      # no window to ask with: say so (no manifest values in this text, gui_note puts it in a script)
+      [ "$cru_rc" = 2 ] && [ -n "$gui" ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run the Cinder installer with --update to install it."
+      return 0
+   fi
+   say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
    action=update yes=1
    [ -n "$offered" ] && [ "$offered" != "$current" ] && channel=${phx_channel:-stable}
    do_install
@@ -2256,6 +2317,32 @@ repatch() {
    [ -n "${CINDERLAUNCH_CHECKED:-}" ] && return 0
    if [ "$os" = linux ]; then act "$bindir/cinder" --rescan </dev/null
    else act open -W -n "$home/Applications/Cinder.app" --args --build-only; fi
+}
+
+# ask_update "question": 0 only for an explicit yes, 1 for a no, 2 when there is no way to ask. In a
+# terminal [y/N]; with --yes (no --gui) the user said yes already; from a launcher (--gui) a window
+# with Update / Not now (Not now the default where the tool lets us choose). A dry run says what it would ask and takes yes (it changes nothing). The
+# text may hold manifest values: it goes to osascript as an argument, never into the script.
+ask_update() {
+   if [ -n "$dry_run" ]; then say "would ask: $1 (dry run: taking yes)"; return 0; fi
+   if [ -n "$tty_in" ]; then
+      printf '\n%s%s%s %s[y/N]%s ' "$c_bold" "$1" "$c_reset" "$c_dim" "$c_reset"
+      read -r answer </dev/tty || answer=
+      case $answer in y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
+   fi
+   [ -n "$gui" ] || { [ -n "$yes" ] && return 0; return 2; }
+   if [ "$os" = macos ] && need osascript; then
+      au_r=$(osascript -e 'on run argv' \
+         -e 'button returned of (display dialog (item 1 of argv) with title "Cinder" buttons {"Not now", "Update"} default button "Not now")' \
+         -e 'end run' "$1" 2>/dev/null) || return 1
+      [ "$au_r" = Update ] || return 1
+   elif need zenity && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+      win_zenity --question --title=Cinder --width=420 --text="$(printf '%s' "$1" | win_esc)" --ok-label=Update --cancel-label="Not now" --default-cancel </dev/null >/dev/null 2>&1 || return 1
+   elif need kdialog && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+      kdialog --title Cinder --yes-label Update --no-label "Not now" --yesno "$1" </dev/null >/dev/null 2>&1 || return 1
+   else
+      return 2
+   fi
 }
 
 # A three-button question without a terminal (the launchers run --check-update --gui).

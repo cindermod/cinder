@@ -19,6 +19,221 @@
         console.error(`${where}:`, e);
     }
 
+    // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
+    // Each feature with its __native functions and what it does (runtime/host/contract.json: its
+    // "functions", and its "what" up to the first full stop), for the lines on a plugin's settings
+    // page ("Not available on this platform: keyboard shortcuts"). test/host_test.mjs checks this
+    // list against core/js.cpp, and against contract.json where that file is.
+    const FEATURES = Object.fromEntries([
+        ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
+        ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
+        ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
+        ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
+        ["settings.component", "uiSet pointerInside", "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>"],
+        ["fetch", "fetch", "The plugin’s own web requests"],
+        ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
+        ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
+        ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
+        ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
+        ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
+        ["http.request", "", "Change the body of an API request"],
+        ["http.response", "", "Change the answer to an API request before Discord sees it"],
+        ["http.block", "", "Don’t send an API request"],
+        ["http.url", "", "Change the address and query of an API GET request"],
+        ["message.send", "", "Run the send and edit listeners on a message the user typed, once"],
+        ["clipboard", "copy", "Copy text"],
+        ["links", "openUrl", "Open a web link"],
+        ["navigate", "navigate", "Go to a channel, a message or a profile"],
+        ["links.hook", "", "See, change or stop a link Discord is about to open"],
+        ["toast", "toast", "A short message on screen"],
+        ["notice", "noticeShow noticeClear", "The bar across the top, with a button"],
+        ["notify", "notify appFocused notifLogAdd notifLogGet", "A system notification while the app is open, and the notification log"],
+        ["menu.message", "", "Entries in the menu of a message"],
+        ["menu.user", "", "Entries in the menu of a user"],
+        ["menu.channel", "", "Entries in the menu of a channel, thread or group"],
+        ["menu.guild", "serverMenus", "Entries in the menu of a server"],
+        ["menu.role", "", "Entries in the menu of a role (Vencord’s dev-context)"],
+        ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
+        ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
+        ["modal", "modalOpen modalClose", "A plugin’s own window: an element tree, text fields, pictures"],
+        ["commands", "", "Slash commands: run them when sent, and list them while typing"],
+        ["composer.text", "draftText appendDraftText replaceDraftText", "Read, add to and replace the text in the message box"],
+        ["composer.refuse", "", "Keep a typed message from being sent"],
+        ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
+        ["slot.chatbar", "", "Buttons next to the message box"],
+        ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
+        ["slot.serverList", "", "Elements in the server list"],
+        ["slot.account", "", "Elements above the account panel"],
+        ["slot.settingsFooter", "", "Text under Discord’s settings list"],
+        ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
+        ["channel.click", "", "A click on a channel in a server’s channel list, which a plugin can take over"],
+        ["text.messageHeader", "", "Text and icons after the time of a message"],
+        ["text.authorName", "", "The author’s name on a message"],
+        ["text.memberRow", "", "Text after a name in the member list, and the owner’s crown"],
+        ["text.dmRow", "", "Text after a name in the list of private chats"],
+        ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
+        ["text.typing", "", "The text of the typing indicator"],
+        ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
+        ["message.authorColor", "", "The colour of the author’s name on a message"],
+        ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
+        ["image.inline", "iconMarker imageMarker", "A small icon or picture inside a line of text"],
+        ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
+        ["files.pick", "openFile", "Let the user choose a file"],
+        ["speech", "", "Speak a text aloud"],
+        ["theme", "themeTokens themePluginColors", "Read and change the client’s colours"],
+        ["assets", "assetOverrides assetOverridesPlatform", "Replace pictures of Discord’s own"],
+        ["loading.quotes", "loadingQuotes loadingQuotesPlatform", "The sentences on the loading screen"],
+        ["keys", "keyPressedWithin keyWant dropKeyCommands", "Keyboard shortcuts"],
+        ["voice.elapsed", "", "How long this account has been in its call, for the native timer"],
+        ["native.lists", "", "Lists that C++ plugins ask the runtime for while Discord draws"],
+        ["updater", "updateInfo updateRequest updateSetMode updateQuit", "Cinder’s own updates through its launcher"],
+    ].map(([id, fns, what]) => [id, { functions: fns ? fns.split(" ") : [], what }]));
+    const STATES = new Set(["yes", "starting", "no", "missing"]);
+    const PLATFORMS = new Set(["windows", "macos", "linux", "ios", "android"]);
+    // The words before the feature on a settings page and in the log, per state.
+    const STATE_WORDS = { no: "Not available on this platform", missing: "Doesn't work with this version of Discord" };
+    // A hook of a plugin's own ("hook.linkTrust": AlwaysTrust's) is a feature without functions.
+    const featureWords = f => {
+        if (f.startsWith("hook.")) return `its own change inside Discord (${f.slice(5)})`;
+        const w = FEATURES[f]?.what ?? f;
+        return w[0].toLowerCase() + w.slice(1);
+    };
+
+    // The functions the host really has. Missing ones get a stand-in below, so this is read once,
+    // before them (and again on hostChanged, ignoring the stand-ins).
+    const standIns = new WeakSet();
+    const realFn = name => typeof N[name] === "function" && !standIns.has(N[name]);
+    // __native.hostInfo(), parsed: null for a host without it (an old desktop core) or with an answer
+    // that is not a JSON object. host.state(feature): "yes", "starting", "no" or "missing".
+    // - with hostInfo().features (a phone host): what it says; a feature not in it is "no";
+    // - without hostInfo, or a hostInfo without "features" (the desktop core, core/js.cpp): "yes"
+    //   when all of the feature's functions are there, else "no". A feature without functions of its
+    //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
+    //   and has every plugin's C++.
+    let hostInfo = null, listedStates = null, featureState = {};
+    function deepFreeze(v) {
+        if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
+        return v;
+    }
+    function readHost() {
+        let text, info = null;
+        try { text = realFn("hostInfo") ? N.hostInfo() : undefined; } catch (e) { report("hostInfo", e); }
+        if (typeof text === "string" && text) {
+            try { info = JSON.parse(text); } catch (e) { report("hostInfo: not JSON", e); }
+            if (!info || typeof info !== "object" || Array.isArray(info)) info = null;
+        }
+        // Frozen all the way down, and the states are a copy of their own: what cinder/host
+        // hostInfo() hands a plugin can't change what Cinder believes the host can do.
+        hostInfo = info && deepFreeze(info);
+        listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? Object.freeze({ ...info.features }) : null;
+        featureState = {};
+        for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
+    }
+    readHost();
+    const hostState = f => listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
+    // "starting" counts: Discord hasn't loaded that part yet, and nothing is said about it.
+    const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
+    // A host that lists its features has all of docs/host-contract.md, the answers to __cinder.http
+    // included: CANCEL, and {"pending": n} with __native.httpDone. The desktop core waits for async
+    // answers inside a request instead (runJobs, waitIO) and can't stop a request (core/http.cpp).
+    const hostFull = () => !!listedStates;
+    // windows, macos, linux, ios or android. A host without hostInfo is a desktop core from before
+    // it, which ran on Windows only.
+    const hostPlatform = () => PLATFORMS.has(hostInfo?.platform) ? hostInfo.platform : hostInfo ? "unknown" : "windows";
+
+    // A __native function the host doesn't have: calling it does nothing and returns what that
+    // function answers when it doesn't work (false, or NOTHING's: the same as runtime/host/kernel.mjs
+    // on the runtime/ios-plugins branch), logs once per plugin which feature is missing, and adds that
+    // feature to the plugin's lines on its settings page. Never throws. ABSENT stay missing: the shims
+    // look whether they are there and have their own way without them.
+    const NOTHING = { draftText: "", themeTokens: "", iconMarker: "", imageMarker: "", nativeHelpers: "[]", channelListRows: 0,
+        themePluginColors: -1, updateInfo: undefined, decodeImage: null, settingGet: undefined };
+    const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad"]);
+    const missingTold = new Set();
+    function standIn(feature, name) {
+        const fn = function () {
+            const who = owner ?? null;
+            const p = who ? byName.get(who) : null;
+            if (p) (p.cinderMissing ??= new Set()).add(feature);
+            const key = `${who}|${feature}`;
+            if (!missingTold.has(key)) {
+                missingTold.add(key);
+                console.warn(`[${who ?? "Cinder"}] ${STATE_WORDS[hostState(feature) === "missing" ? "missing" : "no"]}: ${featureWords(feature)} (__native.${name})`);
+            }
+            return name in NOTHING ? NOTHING[name] : false;
+        };
+        standIns.add(fn);
+        return fn;
+    }
+    function addStandIns() {
+        for (const [f, { functions }] of Object.entries(FEATURES)) {
+            for (const name of functions) {
+                if (typeof N[name] === "function" || ABSENT.has(name)) continue;
+                try { N[name] = standIn(f, name); } catch (e) { report(`__native.${name}: no stand-in`, e); }
+            }
+        }
+    }
+    addStandIns();
+
+    // What a plugin's fields need (docs/host-contract.md "What a plugin needs"): each field is
+    // something that starts it. Its own start() needs only core, which every host has. What it
+    // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
+    // plugin can name more in requires: ["speech", "hook.linkTrust"].
+    const MENU_FEATURES = {
+        "message": "menu.message", "message-actions": "menu.message",
+        "user-context": "menu.user", "user-profile-actions": "menu.user", "stream-context": "menu.user",
+        "channel-context": "menu.channel", "gdm-context": "menu.channel", "thread-context": "menu.channel",
+        "guild-context": "menu.guild", "dev-context": "menu.role", "expression-picker": "menu.expression",
+    };
+    const FIELD_FEATURES = {
+        flux: "gateway.events", gateway: "gateway.rewrite", gatewaySend: "gateway.send",
+        httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
+        onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
+        chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
+        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", channelListName: "text.channelRow",
+        userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
+        onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
+        // Hooks that only some hosts have: a plugin whose only way in is one of them is "not
+        // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
+        // author colour of ui/message_header.cpp on the desktop core).
+        stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
+    };
+    function entryFeatures(p) {
+        const out = new Set();
+        for (const [field, f] of Object.entries(FIELD_FEATURES)) {
+            const v = p[field];
+            // a field with several features (userColor: lists, and message authors) needs one of them
+            if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
+        }
+        for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        return out;
+    }
+    const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
+    // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
+    // requires is there (its own hook too), and something can start it. The saved setting is left as
+    // it is, so it is on again on a host that has it.
+    function hostUsable(p) {
+        if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        if (typeof p.start === "function") return true;
+        const entries = [...entryFeatures(p)];
+        return !entries.length || entries.some(hostHas);
+    }
+    // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
+    // nothing is missing (always on a desktop core).
+    function hostNotes(p) {
+        const all = new Set([...requiredFeatures(p), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
+        const lines = [];
+        for (const state of ["no", "missing"]) {
+            for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
+        }
+        return lines;
+    }
+    const host = {
+        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
+        features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
+        usable: hostUsable, notes: hostNotes,
+    };
+
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
     // A plugin's native side: the helpers its native.cpp registers (NativeHelper in
     // core/plugins.h), as Vencord exposes a plugin's native.ts exports. Calls are synchronous and
@@ -296,6 +511,9 @@
         const url = String(input?.url ?? input);
         const headers = {};
         new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
+        // As a browser's fetch: no CR, LF or NUL in a header (core/js.cpp checks again, header_ok).
+        for (const [k, v] of Object.entries(headers))
+            if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k) || /[\r\n\0]/.test(v)) return reject(new TypeError(`fetch ${url}: bad header ${JSON.stringify(k)}`));
         let body = init.body ?? "";
         if (typeof body !== "string" && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {
             if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) { body = body.toString(); headers["content-type"] ??= "application/x-www-form-urlencoded"; }
@@ -327,9 +545,24 @@
         f.resolve(new Response(body, { status: Number(status), headers, url: f.url }));
     };
 
-    // window.open: links open in the default browser; app links (spotify:, steam://, ... as in
-    // core/link_schemes.h) in their app. Anything else is refused.
-    globalThis.open = (url) => { N.openUrl(String(url)); return null; };
+    // Opening a link, for window.open, @utils/misc openUrl, Link, Button and @utils/discord.
+    // A link to Discord itself (https://discord.com/channels/..., /users/<id>; ptb. and canary. too)
+    // stays in the client that runs, where the host can open it there: __native.navigate(path, true)
+    // (docs/host-contract.md "Links"; on a phone the system could open another Discord app). Where it
+    // can't (true not returned; macOS has no in-client navigation yet), and for every other link,
+    // __native.openUrl: the default browser, or the app of an app link (spotify:, steam://, ... as in
+    // core/link_schemes.h). Anything else is refused. True when opened.
+    // A desktop core (!hostFull()) opens channels and messages only (core/js.cpp
+    // navigate_path_ok), so a profile isn't asked of it: it opens in the browser, as before.
+    const DISCORD_LINK = /^https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com(\/(?:channels|users)\/[^?#]*)(?:[?#].*)?$/i;
+    function openUrl(url) {
+        const text = String(url);
+        const path = DISCORD_LINK.exec(text)?.[1].replace(/\/+$/, "");
+        const inClient = path && (path.startsWith("/channels/") || hostFull());
+        if (inClient && hostHas("navigate") && N.navigate(path, true) === true) return true;
+        return N.openUrl(text) === true;
+    }
+    globalThis.open = (url) => { openUrl(url); return null; };
     // Vencord plugins call window.open, window.setTimeout and the like.
     globalThis.window ??= globalThis;
     // The global timers belong to the plugin running (see owners above); shared modules use the
@@ -509,7 +742,7 @@
     function urlOk(u) {
         if (typeof u !== "string" || u.length > 4096) return false;
         const q = u.indexOf("?"), path = q === -1 ? u : u.slice(0, q);
-        if (!(path.length >= 2 && path.length <= 2048 && URL_PATH.test(path) && !path.includes("..") && !/%2e/i.test(path))) return false;
+        if (!(path.length >= 2 && path.length <= 2048 && URL_PATH.test(path) && !path.includes("..") && !/%(2e|2f|5c)/i.test(path))) return false;
         if (q === -1) return true;
         const query = u.slice(q + 1);
         if (!URL_QUERY.test(query)) return false;
@@ -543,6 +776,11 @@
 
     // skip(owner): leaves out the handlers and subscribers of that plugin (or shared module).
     function runFlux(type, makeAction, skip) {
+        for (const _ of runFluxSteps(type, makeAction, skip)) { }
+    }
+    // The same, one handler or listener per step: a big event (READY) is handed over in slices
+    // (core/flux_slices.h), and other threads may run JS between two steps.
+    function* runFluxSteps(type, makeAction, skip) {
         const handlers = [];
         for (const p of plugins) if (p.started && p.flux?.[type] && !skip?.(p.name)) handlers.push([p, p.flux[type]]);
         let subs = fluxListeners.get(type);
@@ -554,16 +792,19 @@
                 const r = runAs(p.name, fn, p, action);
                 if (r && typeof r.catch === "function") r.catch(e => report(`${p.name} flux ${type}`, e));
             } catch (e) { report(`${p.name} flux ${type}`, e); }
+            yield;
         }
         for (const fn of subs ?? []) {
             try { callOwned(fn, undefined, action); } catch (e) { report(`flux listener ${type}`, e); }
+            yield;
         }
     }
 
     // APIs that act on plugin fields when a plugin starts/stops (like Vencord's PluginManager does
     // for onBeforeMessageSend etc.): { start(p), stop(p) }.
     const pluginHooks = new Set();
-    const isEnabled = p => p.required || N.pluginEnabled(p.name, !!p.enabledByDefault);
+    // Off where the host can't run it (host.usable), whatever its saved setting says.
+    const isEnabled = p => p.required || (N.pluginEnabled(p.name, !!p.enabledByDefault) && hostUsable(p));
 
     // A promise a plugin hook returned: its rejection is reported under the plugin's name.
     const reportAsync = (r, where) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e)); };
@@ -621,6 +862,9 @@
     // for the document keydown listeners Vencord plugins add. Phoenix has no DOM to listen on, so a
     // plugin names its combos up front; core/links.cpp swallows them in Phoenix's window (Vencord's
     // preventDefault) and onKeyDown gets a KeyboardEvent-like object. Windows only for now.
+    // Modifiers: ctrl, shift, alt, meta (Cmd on macOS, the Windows key on Windows), and primary: the
+    // platform's main shortcut key, Cmd on macOS and Ctrl elsewhere (cinder/keys primaryKey(e) for
+    // the event). mods bits: 1 ctrl, 2 shift, 4 alt, 8 meta.
     const VK_NAMES = { 8: "Backspace", 9: "Tab", 13: "Enter", 27: "Escape", 32: " ", 33: "PageUp", 34: "PageDown", 35: "End", 36: "Home",
         37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown", 45: "Insert", 46: "Delete" };
     const NAME_VK = { space: 32, esc: 27 };
@@ -633,18 +877,46 @@
         if (/^[a-z0-9]$/.test(k)) return k.toUpperCase().charCodeAt(0);
         return -1;
     }
+    // The one place that says which key "primary" is: the keybinds below, cinder/keys primaryKey(e)
+    // and its name PRIMARY_KEY all ask this, so what a setting says and what works can't differ.
+    const primaryIsCmd = () => hostPlatform() === "macos";
     function keybindCombos(p) {
         const out = [];
         for (const b of Array.isArray(p.keybinds) ? p.keybinds : []) {
             const vk = keyVk(b?.key);
             if (vk < 0) { report(`${p.name} keybinds`, new Error(`unknown key ${JSON.stringify(b?.key)}`)); continue; }
-            out.push([vk, (b.ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0)]);
+            const mac = primaryIsCmd();
+            const ctrl = b.ctrl || (b.primary && !mac), meta = b.meta || (b.primary && mac);
+            out.push([vk, (ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0) | (meta ? 8 : 0)]);
         }
         return out;
     }
+    // A plugin whose keys only start a reply or edit (keybindsNeedMessageClicks: true) leaves them to
+    // Phoenix on builds where those can't run (__native.messageClicksOn() false), logged once. That
+    // can also happen later (message clicks turn off after a fault): its keys are given back then.
+    const releaseKeys = p => { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; };
+    const clicksOff = p => p.keybindsNeedMessageClicks && N.messageClicksOn?.() === false;
+    // The keypress whose reply/edit may still be waiting to run (natively, after a jump settles):
+    // dropped if the channel changes or a plugin that queued it stops first.
+    let pendingKeyCmds = null;   // { channelId, owners: Set of plugin names }
+    const dropKeyCmds = why => {
+        if (!pendingKeyCmds) return;
+        pendingKeyCmds = null;
+        if (N.dropKeyCommands?.()) N.log("info", `keybind: queued reply/edit dropped (${why})`);
+    };
     pluginHooks.add({
-        start(p) { if (p.keybinds) for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true); },
-        stop(p) { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; },
+        start(p) {
+            if (!p.keybinds) return;
+            if (clicksOff(p)) {
+                console.info(`[${p.name}] keybinds left to Phoenix: message clicks are off on this build, so replies and edits can't start`);
+                return;
+            }
+            for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true);
+        },
+        stop(p) {
+            releaseKeys(p);
+            if (pendingKeyCmds?.owners.has(p.name)) dropKeyCmds(`${p.name} stopped`);
+        },
     });
     // core/links.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
     function keyDown(vk, mods, repeat) {
@@ -655,24 +927,37 @@
         // Commands for Phoenix (reply/edit, see queueUiCommand) queued while the handlers run are
         // returned as messageClick's are; "" = none.
         const cmds = [];
+        const owners = new Set();
         uiQueue = cmds;
+        uiNavigated = false;
         try {
             for (const p of plugins) {
                 if (!p.started || !p.keybindCombos?.some(([v, m]) => v === vk && m === mods)) continue;
+                if (clicksOff(p)) {
+                    // This press is lost (already taken from Phoenix); the next ones go to Phoenix.
+                    releaseKeys(p);
+                    console.info(`[${p.name}] keybinds given back to Phoenix: message clicks turned off, so replies and edits can't start`);
+                    continue;
+                }
+                const before = cmds.length;
                 const e = {
                     type: "keydown", key, code, keyCode: vk, which: vk,
-                    ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false,
+                    ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: !!(mods & 8),
                     repeat: repeat === true || repeat === "1", defaultPrevented: true, preventDefault() {}, stopPropagation() {},
                 };
                 try {
                     const r = p.onKeyDown ? runAs(p.name, p.onKeyDown, p, e) : undefined;
                     if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err));
                 } catch (err) { report(`${p.name} onKeyDown`, err); }
+                if (cmds.length > before) owners.add(p.name);
             }
         } finally {
             uiQueue = null;
         }
-        return cmds.length ? JSON.stringify({ cmds }) : "";
+        // These replace any still waiting (ui/click_actions.cpp keeps one keypress's).
+        if (cmds.length) pendingKeyCmds = { channelId: globalThis.__cinder.selectedChannel?.() ?? null, owners };
+        // A jump opened in the same keypress: the commands wait for it to settle (ui/click_actions.cpp).
+        return cmds.length ? JSON.stringify(uiNavigated ? { cmds, settle: UI_SETTLE_MS } : { cmds }) : "";
     }
 
     // ---- flux (gateway dispatches, shaped like Discord's Flux actions) --------------------------
@@ -732,6 +1017,8 @@
         QOS_HEARTBEAT: 40, UPDATE_TIME_SPENT_SESSION_ID: 41,
     };
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
+    // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
+    const TOKEN_HIDDEN = "[token hidden by Cinder]";
     const sendHandler = (p, type) => {
         if (!p.gatewaySend) return undefined;
         for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
@@ -870,6 +1157,8 @@
     ];
     const actions = new Map();   // "<plugin>\0<id>" -> { fn, owner }: action of the last built menu
     let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
+    let uiNavigated = false;     // a keybind handler opened a jump (MessageActions.jumpToMessage)
+    const UI_SETTLE_MS = 400;
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
@@ -1155,7 +1444,6 @@
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
-    // A gateway dispatch (or one a plugin made) for the stores and the plugins' flux handlers.
     // Whether a plugin (or shared module) has its own INITIAL_GUILD handler or subscriber.
     function ownsInitialGuild(name) {
         const p = byName.get(name);
@@ -1164,39 +1452,117 @@
         return false;
     }
 
+    // A gateway dispatch (or one a plugin made) for the stores and the plugins' flux handlers.
     function fluxIn(type, frameText) {
         let d;
         try { d = JSON.parse(frameText).d; } catch (e) { return report(`flux ${type}: bad frame`, e); }
+        for (const _ of fluxSteps(type, d)) { }
+    }
+    // Its steps: the stores (READY in many steps: cinder/stores.js storeSteps), then each handler.
+    // fed: the stores have had it already (feedEarly), with what they knew before.
+    function* fluxSteps(type, d, fed) {
         // Discord's Flux sends voice changes as VOICE_STATE_UPDATES, each with the channel the
         // user was in before (oldChannelId), which the stores no longer know once they are fed.
         const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
-        const oldVoiceChannel = voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
-        globalThis.__cinder.storeFeed?.(type, d);
-        runFlux(type, () => fluxAction(type, d));
+        const oldVoiceChannel = fed ? fed.oldVoiceChannel : voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
+        if (!fed) {
+            const feed = globalThis.__cinder.storeSteps?.(type, d);
+            if (feed) yield* feed;
+        }
+        yield;
+        yield* runFluxSteps(type, () => fluxAction(type, d));
         // Since 2.0.101989 the guild being viewed comes as INITIAL_GUILD (before READY, which then
         // leaves its channels out), where it was a GUILD_CREATE: GUILD_CREATE handlers and
         // subscribers get it as one, unless their plugin handles INITIAL_GUILD itself.
-        if (type === "INITIAL_GUILD") runFlux("GUILD_CREATE", () => fluxAction("GUILD_CREATE", d), ownsInitialGuild);
+        if (type === "INITIAL_GUILD") yield* runFluxSteps("GUILD_CREATE", () => fluxAction("GUILD_CREATE", d), ownsInitialGuild);
         if (voiceUid) runFlux("VOICE_STATE_UPDATES", () => ({
             type: "VOICE_STATE_UPDATES",
             voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
         }));
         globalThis.__cinder.uiSchedule?.();
         // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
-        if (type === "READY") runFlux("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
+        if (type === "READY") yield* runFluxSteps("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
+    }
+
+    // Gateway events whose store update a gateway rewrite ran ahead of their flux job (core/js_lock.h
+    // js_feed_ahead), by the id core/js.cpp gave the job: { d, oldVoiceChannel }, or { bad } when
+    // the frame did not parse (reported then).
+    const fedEarly = new Map();
+    function feedEarly(id, type, frameText) {
+        let d;
+        try { d = JSON.parse(frameText).d; } catch (e) { fedEarly.set(id, { bad: true }); return report(`flux ${type}: bad frame`, e); }
+        const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
+        const fed = { d, oldVoiceChannel: voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined };
+        fedEarly.set(id, fed);
+        globalThis.__cinder.storeFeed?.(type, d);
+    }
+
+    // A big gateway event handed over in slices by core/js.cpp (core/flux_slices.h): the frame comes
+    // in pieces, put back together here, then fluxStep runs fluxSteps a few ms at a time. Between two
+    // calls other threads may run JS (a gateway rewrite, a click): they find the stores partly fed.
+    let sliced = null;   // { type, stack, root, bad, task }
+    const FLUX_STEP_MS = 4;
+    const defineOwn = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
+    function fluxPiece(op, key, text) {
+        const s = sliced;
+        if (!s || s.bad) return;
+        const top = s.stack[s.stack.length - 1];
+        const name = key ? (key.includes("\\") ? JSON.parse(key) : key.slice(1, -1)) : undefined;
+        const add = (k, v) => Array.isArray(top) ? top.push(v) : defineOwn(top, k, v);
+        try {
+            switch (+op) {
+                case 0: { const o = JSON.parse(text); for (const k of Object.keys(o)) add(k, o[k]); break; }   // members (as JSON.parse: a key again keeps its place, takes the later value)
+                case 1: { for (const v of JSON.parse(text)) top.push(v); break; }   // elements
+                case 2: case 3: {   // an object / array opens
+                    const c = +op === 2 ? {} : [];
+                    if (top === undefined) s.root = c; else add(name, c);
+                    s.stack.push(c);
+                    break;
+                }
+                case 4:   // it closes: the frame is complete with the outermost
+                    s.stack.pop();
+                    if (!s.stack.length) s.task = fluxSteps(s.type, s.root?.d);
+                    break;
+            }
+        } catch (e) { s.bad = true; report(`flux ${s.type}: bad frame`, e); }
+    }
+    function fluxStep() {
+        const s = sliced;
+        if (!s?.task) { sliced = null; return ""; }
+        const end = N.now() + FLUX_STEP_MS;
+        for (;;) {
+            let r;
+            try { r = runAs(null, () => s.task.next()); } catch (e) { report(`flux ${s.type}`, e); r = { done: true }; }
+            if (r.done) { sliced = null; return ""; }
+            if (N.now() >= end) return "more";
+        }
     }
 
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
         // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
         // handlers and FluxDispatcher subscribers.
-        dispatchFlux: (type, action) => runFlux(type, () => ({ type, ...action })),
+        dispatchFlux: (type, action) => {
+            if (type === "CHANNEL_SELECT" && pendingKeyCmds && pendingKeyCmds.channelId !== (action?.channelId ?? null))
+                dropKeyCmds("the channel changed");
+            return runFlux(type, () => ({ type, ...action }));
+        },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
+        // What the host is and can do (see "the host" above; cinder/host for plugins).
+        host, openUrl, primaryIsCmd,
+        // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
+        // it again, give functions that are gone a stand-in, and start or stop the plugins whose
+        // switch that changed.
+        hostChanged() {
+            readHost();
+            addStandIns();
+            globalThis.__cinder.sync();
+        },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
@@ -1208,10 +1574,17 @@
             refreshHidden(s);
         },
 
-        // Metadata for the native plugin registry and settings page.
+        // Metadata for the native plugin registry and settings page. Where the host lacks something
+        // a plugin uses, also notes (its settings page shows them, one line each) and, when it can't
+        // run here at all, unusable: true (its switch is off and can't be used). Neither is there
+        // when nothing is missing.
         describe() {
             for (const p of plugins) refreshHidden(p.settings);
             return JSON.stringify(plugins.map(p => ({
+                ...(() => {
+                    const notes = hostNotes(p);
+                    return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
+                })(),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
@@ -1262,14 +1635,31 @@
 
         // Also called from plugin code (FluxDispatcher.dispatch): the stores' part runs unowned,
         // each handler and listener under its own owner.
-        flux(type, frameText) { runAs(null, fluxIn, undefined, type, frameText); },
+        // id (core/js.cpp's gateway events): the stores may have had it already (feedEarly).
+        flux(type, frameText, id) {
+            const fed = id ? fedEarly.get(id) : undefined;
+            if (!fed) return runAs(null, fluxIn, undefined, type, frameText);
+            fedEarly.delete(id);
+            if (!fed.bad) runAs(null, () => { for (const _ of fluxSteps(type, fed.d, fed)) { } });
+        },
+        // From a gateway rewrite: the store update of a gateway event queued ahead of it.
+        feedEarly(id, type, frameText) { runAs(null, feedEarly, undefined, id, type, frameText); },
+        // A big gateway event in slices (core/js.cpp, core/flux_slices.h): fluxBegin, the pieces of
+        // its frame, then fluxStep until it returns "" (each a call of its own). fluxAbort: the frame
+        // did not cut; native hands it over whole (flux).
+        fluxBegin(type) { sliced = { type, stack: [], root: undefined, bad: false, task: null }; },
+        fluxPiece,
+        fluxAbort() { sliced = null; },
+        fluxStep,
 
         // Incoming gateway dispatches, before Phoenix sees them. Plugin `gateway: { TYPE(d) {} }`
         // handlers and addGatewayInterceptor() functions get the raw payload `d`; returning an
         // object replaces it, returning null (or false) drops the event, returning undefined keeps it.
         // Returns the new frame text, "DROP", or "" when nothing changed.
         // Outgoing commands arrive as type "send:<op>" (plugin `gatewaySend: { PRESENCE_UPDATE(d) {} }`);
-        // those can be changed but not dropped.
+        // those can be changed but not dropped. Plugins never see the account token: in an outgoing
+        // payload that has one (IDENTIFY, RESUME) d.token is TOKEN_HIDDEN, and a changed frame goes
+        // out with the real token in its place, whatever token the handlers returned.
         intercept(type, frameText) {
             const fns = [];
             const outgoing = type.startsWith("send:");
@@ -1282,6 +1672,11 @@
             if (!fns.length) return "";
             let frame;
             try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
+            let token;   // only here: no object a handler gets ever holds it
+            if (outgoing && frame.d && typeof frame.d === "object" && typeof frame.d.token === "string") {
+                token = frame.d.token;
+                frame.d.token = TOKEN_HIDDEN;
+            }
             let changed = false;
             for (const [who, fn, self, o] of fns) {
                 let r;
@@ -1289,15 +1684,19 @@
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
                 if (r !== undefined) { frame.d = r; changed = true; }
             }
-            return changed ? JSON.stringify(frame) : "";
+            if (!changed) return "";   // native sends the frame it had, byte for byte
+            if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
+            return JSON.stringify(frame);
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
         // key is "req:METHOD /route" or "res:METHOD /route" (snowflakes as :id). Plugin
         // `httpRequest: { "POST /channels/:id/messages"(body, req) {} }` / `httpResponse: {...}` handlers
         // and addHttpInterceptor() functions get the body (parsed JSON, or the raw string) and
-        // { method, path, route, status }; returning a value replaces the body, undefined keeps it.
-        http(key, path, status, text) {
+        // { method, path, route, status, askedPath }; returning a value replaces the body, undefined
+        // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
+        // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
+        http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
             const res = key.startsWith("res:");
@@ -1311,7 +1710,7 @@
             if (!fns.length) return "";
             let body = text, json = false;
             try { body = JSON.parse(text); json = true; } catch { }
-            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status };
+            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
             let changed = false;
             for (const [who, fn, self, o] of fns) {
                 let r;
@@ -1374,6 +1773,32 @@
             return false;
         },
 
+        // A click on a channel in a server's channel list (ui/channel_click.cpp): plugins'
+        // onChannelClick(channel, event). True when one called event.preventDefault().
+        channelClick(channelId, clicks) {
+            if (!plugins.some(p => p.started && typeof p.onChannelClick === "function")) return false;
+            const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };   // not known yet: no type
+            let prevented = false;
+            const event = { detail: Number(clicks), button: 0, preventDefault() { prevented = true; }, stopPropagation() { } };
+            for (const p of plugins) {
+                if (!p.started || typeof p.onChannelClick !== "function") continue;
+                try { runAs(p.name, p.onChannelClick, p, channel, event); } catch (e) { report(`${p.name} onChannelClick`, e); }
+            }
+            return prevented;
+        },
+
+        // A sticker picked in the sticker picker that Phoenix would send at once (ui/composer_sticker.cpp):
+        // a plugin's stickerToDraft(channelId) returning true puts it in the message box instead.
+        stickerToDraft(channelId) {
+            for (const p of plugins) {
+                if (!p.started || typeof p.stickerToDraft !== "function") continue;
+                try {
+                    if (runAs(p.name, p.stickerToDraft, p, channelId) === true) return true;
+                } catch (e) { report(`${p.name} stickerToDraft`, e); }
+            }
+            return false;
+        },
+
         messageClick(messageJson, clicks, keys) {
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
@@ -1386,7 +1811,7 @@
             const k = JSON.parse(keys || "{}");
             let prevented = false;
             const event = {
-                detail: Number(clicks), button: 0, shiftKey: !!k.shift, ctrlKey: !!k.ctrl, altKey: !!k.alt, metaKey: false,
+                detail: Number(clicks), button: 0, shiftKey: !!k.shift, ctrlKey: !!k.ctrl, altKey: !!k.alt, metaKey: !!k.meta,
                 cinderKeys: { backspace: !!k.backspace },
                 preventDefault() { prevented = true; }, stopPropagation() { },
             };
@@ -1405,6 +1830,8 @@
             }
             return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
         },
+        // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
+        noteNavigate() { if (uiQueue) uiNavigated = true; },
         queueUiCommand(c) {
             if (!uiQueue || !c?.id) return false;
             uiQueue.push(c);
