@@ -6,6 +6,7 @@
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
 import { putBack, takeSent } from "./lib/composer.js";
+import { note } from "./lib/note.js";
 
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
 
@@ -13,6 +14,8 @@ export default cinder => {
     // The first message to someone is sent twice by Discord: it makes the channel, then calls
     // sendMessage again with the same message. Each message object goes through the plugins once.
     const handled = new WeakSet();
+    // Whether a plugin that is on protects something in messages, so that none is sent without its answer.
+    let guarded = false;
 
     // The files of a message. Discord takes their names from here when it makes the request.
     const filesOf = o => o && Array.isArray(o.attachmentsToUpload) ? o.attachmentsToUpload.filter(f => f && typeof f.filename === "string") : [];
@@ -41,8 +44,9 @@ export default cinder => {
             handled.has(message) || NOT_TYPED.has(location)) return go(message, options);
         const before = bodyOf(message, options);
         const use = out => {
-            if (out && out.cancel) {
-                cinder.report("cancelled");
+            if (!out && guarded) note(cinder);
+            if (out ? out.cancel : guarded) {
+                cinder.report(out ? "cancelled" : "held");
                 if (fromBox) putBack(cinder, fromBox, options && options.attachmentsToUpload || []);
                 return new Promise(() => { });
             }
@@ -87,6 +91,8 @@ export default cinder => {
     let composerDeps;
     const check = () => { if (composerDeps && hooked.some(id => Array.prototype.includes.call(composerDeps, id))) cinder.ready(); };
     return {
+        late: true,   // the message box's part loads with the first message
+        on: { guarded(now) { guarded = now; } },
         module(exports, { id, deps }) {
             const actions = cinder.value(exports, "default");
             if (actions && NAMES.every(k => typeof cinder.value(actions, k) === "function")) {

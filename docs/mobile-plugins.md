@@ -10,8 +10,8 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | Also need a hook of their own in the phone client | 22 |
 | Need something phones don’t have for now | 7 |
 | Left out of the port | 5 |
-| Make no sense on a phone | 11 |
-| **All** | **118** |
+| Make no sense on a phone | 12 |
+| **All** | **119** |
 
 ## Order of the work
 
@@ -56,34 +56,34 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `composer.text` | 4 | 1 | S | useChatInputRefs: the object with which Discord itself reads and changes the box. |
 | `menu.guild` | 4 | 1 | S | GuildActionSheetActions, the groups of GuildActionSheet. |
 | `links` | 4 | 0 | S | Discord’s own links: its router and its in-app browser, never the system. Others: the system, or modules/links/handleURL. |
-| `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/RowGenerator.tsx |
-| `image.inline` | 3 | 2 | M | Rows take icons as data. Says ready when it can draw them; it gets them inside texts. |
+| `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/MessageWithContent.tsx, generateMessageRowData: a row is a native view that gets data. The time is a text there, so only text can follow it. Drawn again the way modules/messages/native/hooks/useRelativeTimestampUpdates.tsx does. |
 | `redraw` | 3 | 1 | S | Nothing. The runtime’s half does it alone. |
-| `slot.message` | 2 | 2 | L | RowGenerator. Rows are native views fed with data, so only what a row can show: text, links and embeds work, buttons may need a view of our own. |
+| `slot.message` | 2 | 2 | L | modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't. |
 | `http.block` | 2 | 1 | S | Discord’s HTTP module. |
 | `files.pick` | 2 | 0 | S | Nothing. The system’s file and photo picker; the messages are in features/files.pick.js. |
 | `menu.expression` | 2 | 0 | S | MessageEmojiActionSheet. The runtime describes no stickers yet. |
-| `text.channelRow` | 2 | 0 | S | modules/guild_sidebar/native/ChannelItem.tsx |
-| `text.memberRow` | 2 | 0 | M | The member list’s row. Its file isn’t known yet. |
+| `text.channelRow` | 2 | 0 | S | modules/channel_list_v2/native/items/TextChannel.tsx, and modules/guild_sidebar/native/ChannelItem.tsx for voice channels, stages and threads. |
+| `text.memberRow` | 2 | 0 | M | modules/main_tabs_v2/native/shared_components/user_list/UserRow.tsx: the row of UsersFastList, only where it has a server. |
+| `image.inline` | 1 | 4 | M | Rows take icons as data. Says ready when it can draw them; it gets them inside texts. |
 | `menu.element` | 1 | 2 | S | No hook. A sheet of our own with Discord’s rows, on long press. |
-| `color.user` | 1 | 1 | M | Each place on its own: voice users, mentions, typing. |
+| `color.user` | 1 | 1 | M | Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in the rows of messages. |
 | `http.url` | 1 | 1 | S | Discord’s HTTP module. |
 | `menu.role` | 1 | 1 | S | UserProfileRolesCard: the long press of a RoleItem, or one we add. |
 | `image.decode` | 1 | 0 | S | Nothing. The system’s decoder, which answers at once; see features/image.decode.js. |
 | `links.hook` | 1 | 0 | S | lib/openURL.tsx. |
-| `message.click` | 1 | 0 | M | modules/double_tap_to_react/native: a double tap. |
+| `message.click` | 1 | 0 | M | modules/messages/native/MessagesHandlers.tsx, handleDoubleTapMessage: a double tap. double_tap_to_react only adds the reaction, and is called from there. |
 | `native.lists` | 1 | 0 | S | Part of the hooks that need them. |
-| `slot.serverList` | 1 | 0 | M | The top of the server list. |
-| `slot.settingsFooter` | 1 | 0 | S | createList, already hooked: a section of ours. |
+| `slot.serverList` | 1 | 0 | M | modules/guilds_bar/native/hooks/useGuildsBarProps.tsx: the list’s header, and below the line in front of the servers. |
+| `slot.settingsFooter` | 1 | 0 | S | createList: the text below the section with Log Out. |
 | `speech` | 1 | 0 | S | No hook. The system’s speech. |
-| `text.authorName` | 1 | 0 | S | modules/messages/native/renderer/RowGenerator.tsx |
-| `text.typing` | 1 | 0 | S | modules/chat/useTypingText.tsx |
+| `text.authorName` | 1 | 0 | S | The same as text.messageHeader. |
+| `text.typing` | 1 | 0 | S | modules/chat/useTypingText.tsx, for the open chat. |
 | `voice.elapsed` | 1 | 0 | S | Part of the CallTimer hook. |
 | `notify` | 0 | 10 | S | No hook. The system’s local notifications; asks the user for permission. Without them, our own bar at the top while the app is open. |
 | `gateway.send` | 0 | 2 | S | Not on phones for now. |
 | `composer.refuse` | 0 | 1 | S | ChatInputSendUtils.chatInputHandleSendText, before the box is emptied. |
 | `notice` | 0 | 1 | M | Phones have no such bar. Our own, next to modules/toast/AppToastContainer. |
-| `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/MessagesItemChannel.tsx |
+| `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/channel/MessagesItemChannelContent.tsx, and MessagesItemChannelBase.tsx for VoiceOver. |
 | `theme` | 0 | 1 | L | The theme context provider. |
 
 ## Plugins that work from their normal file
@@ -118,7 +118,7 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | KeepCurrentChannel | `navigate` `gateway.events` | - | Same as on desktop. | same |
 | MemberCount | `menu.message` `rest` `gateway.events` | - | Same as on desktop. | same |
 | MessageClickActions | `message.click` `rest` `gateway.inject` `gateway.events` | - | Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace. | same |
-| MessageLatency | `text.messageHeader` `image.inline` `gateway.events` | - | No hover: the exact time goes into the text. | same |
+| MessageLatency | `text.messageHeader` `gateway.events` | `image.inline` | Rows can't show icons: the delay is written after the time (“delay of 3 seconds”). | same |
 | MessageLinkEmbeds | `slot.message` `rest` `navigate` `gateway.events` | `settings.component` | Same as on desktop. | same |
 | MutualGroupDMs | `menu.message` `gateway.events` | - | Same as on desktop. | same |
 | NewGuildSettings | `http.response` `rest` `menu.guild` `gateway.events` | - | Same as on desktop. | same |
@@ -131,7 +131,7 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | PauseInvitesForever | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
 | PermissionsViewer | `menu.user` `menu.channel` `menu.guild` `modal` `rest` `toast` `clipboard` `gateway.events` | `menu.element` `notify` | Same as on desktop. | same |
 | petpet | `commands` `files.pick` `image.decode` `fetch` `rest` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
-| PlatformIndicators | `text.memberRow` `text.messageHeader` `http.response` `image.inline` `redraw` `gateway.events` | `text.dmRow` | Same as on desktop. | same |
+| PlatformIndicators | `text.memberRow` `text.messageHeader` `http.response` `redraw` `gateway.events` | `text.dmRow` `image.inline` | On messages the platform is written after the time (“Mobile”). | same |
 | PreviewMessage | `slot.chatbar` `composer.text` `commands` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
 | QuickMention | `menu.message` `composer.text` `gateway.events` | - | Same as on desktop. | same |
 | ReadAllNotificationsButton | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
@@ -231,6 +231,7 @@ Nothing on phones works around paid features, DRM or Discord’s rollout. These 
 | FullSearchContext | A long press in search results should already open the full message sheet. Check it once on a phone. |
 | LoadingQuotes | Phones have no loading screen with quotes. |
 | NoF1 | There is no F1 key. |
+| PictureInPicture | It turns on Phoenix's floating player on Windows. Phones have the system's picture in picture. |
 | QuickReply | Made of keyboard shortcuts. Phones already reply and edit with a swipe. |
 | ShowAllMessageButtons | Phones have no hover bar. The message sheet always shows everything. |
 | Updater | An app on a phone can’t replace itself. Cinder’s screen shows the version. |
@@ -262,6 +263,7 @@ Nothing on phones works around paid features, DRM or Discord’s rollout. These 
 | NotificationVolume | Multiplies the volume of each sound Discord plays. | No. Each system plays sounds in its own way. |
 | NoTypingAnimation | Makes the dots’ animation answer “not running”. | No. Inside Discord’s drawing. |
 | OverrideForumDefaults | Answers Discord’s two questions for a forum’s defaults with the settings. | Yes. A call forum.defaults(channel) makes it one file. |
+| PictureInPicture | Asks core for the experiment that shows the floating player. | Not needed on phones. |
 | PinDMs | Changes the sort key of pinned chats and makes the list sort again. | Partly. A call dms.order(ids) leaves a few lines per client. |
 | ReplyTimestamp | Adds the time to the name in a reply’s preview. | Yes. A call text.replyName(message, name) makes it one file. |
 | ShikiCodeblocks | Recolours the text of code blocks while it is drawn. | No. Only the theme download is JavaScript already. |

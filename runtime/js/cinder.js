@@ -59,12 +59,14 @@
         ["commands", "", "Slash commands: run them when sent, and list them while typing"],
         ["composer.text", "draftText appendDraftText replaceDraftText", "Read, add to and replace the text in the message box"],
         ["composer.refuse", "", "Keep a typed message from being sent"],
+        ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
         ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
         ["slot.serverList", "", "Elements in the server list"],
         ["slot.account", "", "Elements above the account panel"],
         ["slot.settingsFooter", "", "Text under Discord’s settings list"],
         ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
+        ["channel.click", "", "A click on a channel in a server’s channel list, which a plugin can take over"],
         ["text.messageHeader", "", "Text and icons after the time of a message"],
         ["text.authorName", "", "The author’s name on a message"],
         ["text.memberRow", "", "Text after a name in the member list, and the owner’s crown"],
@@ -72,6 +74,7 @@
         ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
         ["text.typing", "", "The text of the typing indicator"],
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
+        ["message.authorColor", "", "The colour of the author’s name on a message"],
         ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
         ["image.inline", "iconMarker imageMarker", "A small icon or picture inside a line of text"],
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
@@ -188,14 +191,19 @@
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
         chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
         renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", channelListName: "text.channelRow",
-        userColor: "color.user", typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
+        userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
+        // Hooks that only some hosts have: a plugin whose only way in is one of them is "not
+        // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
+        // author colour of ui/message_header.cpp on the desktop core).
+        stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
     };
     function entryFeatures(p) {
         const out = new Set();
         for (const [field, f] of Object.entries(FIELD_FEATURES)) {
             const v = p[field];
-            if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) out.add(f);
+            // a field with several features (userColor: lists, and message authors) needs one of them
+            if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
         return out;
@@ -719,11 +727,16 @@
     function blocked(key, path) {
         const route = key.slice(6);
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
-        const fns = [];
+        let fns = [];
         for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-        for (const [who, fn, self, o] of fns) {
-            try { if (runAs(o, fn, self, info) === true) return true; } catch (e) { report(`${who} http ${key}`, e); }
+        for (const [who, fn, self, o] of protectFirst(fns)) {
+            try { if (runAs(o, fn, self, info) === true) return true; } catch (e) {
+                report(`${who} http ${key}`, e);
+                // A protecting plugin that fails (SilentTyping): blocked, never sent without it. This
+                // host can stop the request: that is what it asked for.
+                if (protects(o)) { console.warn(`[${o}] http ${key}: failed; blocked, as ${o} protects ${protects(o)}`); return true; }
+            }
         }
         return false;
     }
@@ -1251,14 +1264,29 @@
         if (marker) return marker;
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
-        return !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
+        return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
+    }
+    let spoken = "";   // the label that iconOf last gave instead of an icon
+
+    // Labels stand apart from what is next to them, as icons do: "Desktop, Mobile", "12 ms late".
+    function joinText(nodes) {
+        let out = "", wasLabel = false;
+        for (const n of nodes) {
+            spoken = "";
+            const t = textOf(n), isLabel = t !== "" && t === spoken;
+            if (!t) continue;
+            if (out && (isLabel || wasLabel) && !/\s$/.test(out) && !/^\s/.test(t)) out += isLabel && wasLabel ? ", " : " ";
+            out += t;
+            wasLabel = isLabel;
+        }
+        return out;
     }
 
     // The text of a rendered element tree (strings, numbers, children of elements; icons as markers).
     function textOf(node) {
         if (node == null || node === false || node === true) return "";
         if (typeof node === "string" || typeof node === "number") return String(node);
-        if (Array.isArray(node)) return node.map(textOf).join("");
+        if (Array.isArray(node)) return joinText(node);
         if (typeof node === "object") {
             const p = node.props ?? {};
             if (node.type === "svg" || node.type === "phoenix-icon") return iconOf(node);
@@ -1578,9 +1606,19 @@
     // - on a host that answers later (host.full() and __native.httpDone), the answer is
     //   {"pending": n}, and __native.httpDone(n, answer) follows once with "", a new body or
     //   CANCEL. The handlers after it run when it is done. If that takes longer than LATER_MS, the
-    //   answer is "" (the host sends Discord's original after 5 s anyway) and what comes later is
+    //   answer is what the handlers that finished made of it (below), and what comes later is
     //   dropped. A handler whose plugin is switched off meanwhile is left out; the others go on.
     // - anywhere else the promise is left out (logged once).
+    // A timeout or a failing handler only undoes that handler's own changes: every handler works on
+    // its own copy of the body, which counts only once it finished (and its plugin is still on), and
+    // the answer is the body after the last one that finished (MessageEvents also after each of its
+    // listeners: info.progress). Only a failure in Cinder itself before any handler finished
+    // answers Discord's original. A cancel that finished stands. Plugins that protect something
+    // (definePlugin({ protects: "file names" }): AnonymiseFileNames, SilentTyping, NoTrack) run
+    // first, before slow ones such as Translate; when one of them fails or runs out of time, the
+    // request is never sent without it where the host can stop it (CANCEL, with a toast: the
+    // message stays in the box), and on a host that can't (the desktop core) it is sent as today,
+    // and logged.
     // Answers of one queue go to the host in the order the requests came, so a message sent after a
     // slow one is never sent before it: one that is ready waits for those before it. Sends and edits
     // are one queue; every other route is its own.
@@ -1592,41 +1630,99 @@
     const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
     const LATER = Symbol("later");
     const laterTold = new Set();
+    // What a plugin protects (definePlugin({ protects })), or "" for one that protects nothing.
+    const protects = o => { const v = o && byName.get(o)?.protects; return typeof v === "string" && v ? v : ""; };
+    // Protecting plugins first (stable): [who, fn, self, owner] lists of handlers.
+    const protectFirst = fns => [...fns.filter(f => protects(f[3])), ...fns.filter(f => !protects(f[3]))];
+    // A protecting plugin failed or ran out of time on a request. True when the request must not be
+    // sent (a host that can stop it: the message stays where the user typed it); else it is logged
+    // and the request goes on without that plugin's changes, as before.
+    function protectFailed(o, key, why) {
+        const what = protects(o) || "something";
+        if (hostFull() && !key.startsWith("res:")) {
+            console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
+            // A toast for a message only (it stays in the box, to send again); a typing or tracking
+            // request that is dropped says nothing on screen.
+            if (MESSAGE_KEYS.has(key)) try { if (realFn("toast")) N.toast(`Not sent: ${o} (protects ${what}) ${why}. Try again.`, "failure"); } catch { }
+            return true;
+        }
+        console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
+        return false;
+    }
 
     function httpBody(key, path, status, text, asked) {
         const res = key.startsWith("res:");
         const route = key.slice(4);
-        const fns = [];
+        let fns = [];
         for (const p of plugins) {
             const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
             if (fn) fns.push([p.name, fn, p, p.name]);
         }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+        fns = protectFirst(fns);
         const queued = laterQueues.get(queueOf(key))?.length > 0;
         if (!fns.length && !queued) return "";
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
-        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null, over: false };
+        // snap: the body after the last handler that finished, as sent; first: the same before any.
+        const first = json ? JSON.stringify(body) : text;
+        const job = { key, fns, info, body, json, snap: first, first, changed: false, partial: null, running: null,
+            i: 0, resumed: false, wait: null, over: false };
         // For a handler that works on after it returned (MessageEvents): true once the host has its
         // answer (the time ran out), so it starts nothing more.
         info.isAnswered = () => job.over;
+        // MessageEvents: the body after each of its listeners that finished (what a timeout sends),
+        // and the plugin whose listener runs now (who failed, when the time runs out).
+        info.progress = v => { if (!job.over) job.partial = serial(job, v); };
+        info.running = o => { if (!job.over) job.running = o ?? null; };
         const out = runHttp(job);
-        return out === LATER || queued ? later(job, out) : out;
+        if (out === LATER || queued) return later(job, out);
+        job.over = true;   // answered: a promise left out starts nothing more
+        return out;
     }
+    const serial = (job, v) => typeof v === "string" && !job.json ? v : JSON.stringify(v);
+    // The answer from what finished: the last snapshot ("" when nothing changed).
+    const sofar = job => {
+        const t = job.partial ?? job.snap;
+        return t === job.first ? "" : t;
+    };
+    // Handler job.i finished with r on its copy work: it counts (its plugin is still on).
+    function commit(job, r, work) {
+        const v = r !== undefined ? r : work;
+        const t = serial(job, v);
+        job.partial = job.running = null;
+        if (t === job.snap) return;
+        job.body = v; job.snap = t; job.changed = t !== job.first;
+    }
+    // Its own copy of the body for the next handler: what it changes counts only once it finished.
+    const copyFor = job => job.json ? JSON.parse(job.snap) : job.body;
 
     // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
     function runHttp(job) {
         for (; job.i < job.fns.length; job.i++) {
-            if (job.over) return "";
+            if (job.over) return sofar(job);
             const [who, fn, self, o] = job.fns[job.i];
             if (job.resumed && o && !byName.get(o)?.started) continue;
+            job.partial = job.running = null;
+            const work = copyFor(job);
+            job.work = work;
             let r;
-            try { r = runAs(o, fn, self, job.body, job.info); } catch (e) { report(`${who} http ${job.key}`, e); continue; }
+            try { r = runAs(o, fn, self, work, job.info); } catch (e) {
+                report(`${who} http ${job.key}`, e);
+                if (protects(o) && protectFailed(o, job.key, "failed")) return "CANCEL";
+                continue;
+            }
             if (isThenable(r)) {
                 if (hostHas("wait")) {
                     const got = settleHere(r, `${who} http ${job.key}`);
-                    if (!got.done) continue;
+                    if (!got.done || got.failed) {
+                        if (protects(o) && protectFailed(o, job.key, got.failed ? "failed" : "took too long")) return "CANCEL";
+                        // MessageEvents: its listeners that finished still count (info.progress)
+                        if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
+                        job.partial = job.running = null;
+                        continue;
+                    }
                     r = got.value;
                 } else if (hostFull() && realFn("httpDone")) {
                     job.wait = r;
@@ -1636,19 +1732,20 @@
                         laterTold.add(who);
                         console.warn(`[${who}] http ${job.key}: an answer that comes later needs a host that waits or answers later; left out`);
                     }
+                    job.partial = job.running = null;
                     continue;
                 }
             }
-            const step = httpStep(job, who, r);
+            const step = httpStep(job, who, r, work);
             if (step !== undefined) return step;
         }
-        if (!job.changed) return "";
-        return typeof job.body === "string" && !job.json ? job.body : JSON.stringify(job.body);
+        return sofar(job);
     }
     // One handler's answer r: "CANCEL" when it stops the request (the end), else undefined.
-    function httpStep(job, who, r) {
+    function httpStep(job, who, r, work) {
         if (r === CANCEL && job.key.startsWith("res:")) {
             console.warn(`[${who}] http ${job.key}: a response can't be cancelled; left as it is`);
+            job.partial = job.running = null;
             return undefined;
         }
         if (r === CANCEL) {
@@ -1656,20 +1753,20 @@
             console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes`);
             return "";
         }
-        if (r !== undefined) { job.body = r; job.changed = true; }
+        commit(job, r, work);
         return undefined;
     }
 
     // A promise waited for inside the request (the desktop core): its jobs and network callbacks run
     // here (runJobs, waitIO). { done, value }; not done after 5 s.
     function settleHere(v, where) {
-        let value, done = false;
-        v.then(r => { value = r; done = true; }, e => { done = true; report(where, e); });
+        let value, done = false, failed = false;
+        v.then(r => { value = r; done = true; }, e => { done = failed = true; report(where, e); });
         N.runJobs();
         const until = Date.now() + 5000;
         while (!done && Date.now() < until) N.waitIO(50);
         if (!done) console.warn(`${where}: no answer within 5 s; left out`);
-        return { done, value };
+        return { done, value, failed };
     }
 
     // {"pending": n} for the host; httpDone(n, ...) follows once, in the order of its queue.
@@ -1688,8 +1785,11 @@
         };
         entry.timer = timerApi.setTimeout(() => {
             if (entry.done) return;
-            console.warn(`http ${job.key}: no answer within ${LATER_MS / 1000} s; Discord's original is sent`);
-            finish("");
+            // The one at work now loses its changes; what finished before it stays.
+            const o = job.running ?? job.fns[job.i]?.[3];
+            if (protects(o) && protectFailed(o, job.key, "took too long")) return finish("CANCEL");
+            console.warn(`http ${job.key}: no answer within ${LATER_MS / 1000} s; sent with the changes that were done`);
+            finish(sofar(job));
         }, LATER_MS);
         if (out === LATER) waitLater(job, entry, finish); else finish(out);
         return JSON.stringify({ pending: n });
@@ -1698,15 +1798,24 @@
         const p = job.wait;
         job.wait = null;
         const [who, , , o] = job.fns[job.i];
+        const work = job.work;
         const go = (r, failed) => {
-            if (entry.done) return;   // too late: the original was answered
+            if (entry.done) return;   // too late: the host has its answer
             job.resumed = true;
             let out;
-            if (failed) report(`${who} http ${job.key}`, r);
-            else if (!o || byName.get(o)?.started) out = httpStep(job, who, r);
+            if (failed) {
+                report(`${who} http ${job.key}`, r);
+                const by = job.running ?? o;
+                if (protects(by) && protectFailed(by, job.key, "failed")) out = "CANCEL";
+                else if (job.partial !== null) {   // MessageEvents: the listeners that finished count
+                    job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first;
+                }
+                if (out === undefined) job.partial = job.running = null;
+            } else if (!o || byName.get(o)?.started) out = httpStep(job, who, r, work);
+            else job.partial = job.running = null;   // switched off meanwhile: its copy is dropped
             if (out === undefined) {
                 job.i++;
-                try { out = runHttp(job); } catch (e) { report(`http ${job.key}`, e); out = ""; }
+                try { out = runHttp(job); } catch (e) { report(`http ${job.key}`, e); out = sofar(job); }
             }
             if (out === LATER) waitLater(job, entry, finish); else finish(out);
         };
@@ -1741,6 +1850,9 @@
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, CANCEL,
+        // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
+        // protects, and what to do when it failed or ran out of time (true: don't send).
+        protects, protectFailed,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
         // it again, give functions that are gone a stand-in, and start or stop the plugins whose
         // switch that changed.

@@ -483,6 +483,19 @@
    "android": "same"
   },
   {
+   "id": "composer.stickerToDraft",
+   "name": "stickers in the message box",
+   "what": "Put a sticker picked in the sticker picker into the message box instead of sending it.",
+   "functions": [],
+   "calls": [
+    "stickerToDraft"
+   ],
+   "phones": "no",
+   "reactNative": "Not looked at yet: it needs the same choice in Discord’s picker on phones.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "slot.chatbar",
    "name": "buttons next to the message box",
    "what": "Buttons next to the message box.",
@@ -500,7 +513,7 @@
     "messageTopSlot"
    ],
    "calls": [],
-   "reactNative": "RowGenerator. Rows are native views fed with data, so only what a row can show: text, links and embeds work, buttons may need a view of our own.",
+   "reactNative": "modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't.",
    "size": "L",
    "android": "same"
   },
@@ -510,7 +523,7 @@
    "what": "Elements in the server list.",
    "functions": [],
    "calls": [],
-   "reactNative": "The top of the server list.",
+   "reactNative": "modules/guilds_bar/native/hooks/useGuildsBarProps.tsx: the list’s header, and below the line in front of the servers.",
    "size": "M",
    "android": "same"
   },
@@ -520,7 +533,7 @@
    "what": "Elements above the account panel.",
    "functions": [],
    "calls": [],
-   "reactNative": "Phones have no such panel. The You tab, or above the tab bar.",
+   "reactNative": "Phones have no such panel. The own profile that the bar at the bottom opens: YouScreenUserProfileContent.",
    "size": "M",
    "android": "same"
   },
@@ -530,7 +543,7 @@
    "what": "Text under Discord’s settings list.",
    "functions": [],
    "calls": [],
-   "reactNative": "createList, already hooked: a section of ours.",
+   "reactNative": "createList: the text below the section with Log Out.",
    "size": "S",
    "android": "same"
   },
@@ -544,8 +557,21 @@
    "calls": [
     "messageClick"
    ],
-   "reactNative": "modules/double_tap_to_react/native: a double tap.",
+   "reactNative": "modules/messages/native/MessagesHandlers.tsx, handleDoubleTapMessage: a double tap. double_tap_to_react only adds the reaction, and is called from there.",
    "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "channel.click",
+   "name": "tapping channels",
+   "what": "A click on a channel in a server’s channel list, which a plugin can take over.",
+   "functions": [],
+   "calls": [
+    "channelClick"
+   ],
+   "phones": "no",
+   "reactNative": "None. A tap on a voice channel already shows a preview before joining.",
+   "size": "S",
    "android": "same"
   },
   {
@@ -556,7 +582,7 @@
    "calls": [
     "messageDecoration"
    ],
-   "reactNative": "modules/messages/native/renderer/RowGenerator.tsx",
+   "reactNative": "modules/messages/native/renderer/MessageWithContent.tsx, generateMessageRowData: a row is a native view that gets data. The time is a text there, so only text can follow it. Drawn again the way modules/messages/native/hooks/useRelativeTimestampUpdates.tsx does.",
    "size": "M",
    "android": "same"
   },
@@ -568,7 +594,7 @@
    "calls": [
     "messageAuthorName"
    ],
-   "reactNative": "modules/messages/native/renderer/RowGenerator.tsx",
+   "reactNative": "The same as text.messageHeader.",
    "size": "S",
    "android": "same"
   },
@@ -581,7 +607,7 @@
     "memberDecoration",
     "guildOwner"
    ],
-   "reactNative": "The member list’s row. Its file isn’t known yet.",
+   "reactNative": "modules/main_tabs_v2/native/shared_components/user_list/UserRow.tsx: the row of UsersFastList, only where it has a server.",
    "size": "M",
    "android": "same"
   },
@@ -593,7 +619,7 @@
    "calls": [
     "dmDecoration"
    ],
-   "reactNative": "modules/main_tabs_v2/native/tabs/messages/items/MessagesItemChannel.tsx",
+   "reactNative": "modules/main_tabs_v2/native/tabs/messages/items/channel/MessagesItemChannelContent.tsx, and MessagesItemChannelBase.tsx for VoiceOver.",
    "size": "S",
    "android": "same"
   },
@@ -607,7 +633,7 @@
    "calls": [
     "channelListName"
    ],
-   "reactNative": "modules/guild_sidebar/native/ChannelItem.tsx",
+   "reactNative": "modules/channel_list_v2/native/items/TextChannel.tsx, and modules/guild_sidebar/native/ChannelItem.tsx for voice channels, stages and threads.",
    "size": "S",
    "android": "same"
   },
@@ -620,7 +646,7 @@
     "typingSeveral",
     "typingDecorate"
    ],
-   "reactNative": "modules/chat/useTypingText.tsx",
+   "reactNative": "modules/chat/useTypingText.tsx, for the open chat.",
    "size": "S",
    "android": "same"
   },
@@ -632,8 +658,21 @@
    "calls": [
     "userColor"
    ],
-   "reactNative": "Each place on its own: voice users, mentions, typing.",
+   "reactNative": "Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in the rows of messages.",
    "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "message.authorColor",
+   "name": "the colour of message authors",
+   "what": "The colour of the author’s name on a message.",
+   "functions": [],
+   "calls": [
+    "userColor"
+   ],
+   "phones": "no",
+   "reactNative": "Not built yet: the name’s colour is in the data of the row (lib/rows.js).",
+   "size": "S",
    "android": "same"
   },
   {

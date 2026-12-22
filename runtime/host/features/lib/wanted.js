@@ -2,6 +2,8 @@
 // The client gets it with wanted(names, watched) when it is ready, and again when it changes.
 //   names              what the client has to ask about, or copy
 //   watched            what Cinder's own stores only read, where that makes a difference: nobody waits for it
+//   guarded            the names on which a plugin that protects something is on (definePlugin({ protects })): when
+//                      no answer comes in time, the client mustn't go on without it
 //   declared(plugin)   the names in the fields of a plugin that is on
 //   add, remove        what is added while the plugin runs; one remove for each add
 export function wanted(host, declared) {
@@ -18,7 +20,8 @@ export function wanted(host, declared) {
         const names = new Set(on.flatMap(declared)), watched = [];
         for (const [name, c] of counts) if (c.all > c.reads) names.add(name);
         for (const name of counts.keys()) if (!names.has(name)) watched.push(name);
-        const lists = [[...names].sort(), ...(watched.length ? [watched.sort()] : [])];
+        const guarded = [...new Set(on.filter(p => cinder.protects?.(p.name)).flatMap(declared))].sort();
+        const lists = [[...names].sort(), ...(watched.length || guarded.length ? [watched.sort()] : []), ...(guarded.length ? [guarded] : [])];
         const text = JSON.stringify(lists);
         if (text !== sent && host.send("wanted", ...lists)) sent = text;
     }

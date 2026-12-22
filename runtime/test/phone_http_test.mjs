@@ -56,6 +56,31 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     check("with badges on: a batch without those events, and Discord's own token back in", [server2.sent[0].body.token, server2.sent[0].body.events], ["SECRET", []]);
     ok("which plugins didn't see", !SECRET.test(q.crossed.join()));
 }
+{   // ---- Cinder gives no answer: what a plugin protects isn't sent without it ----
+    const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
+    const upload = { url: "/channels/1/attachments", body: { files: [{ filename: "my name.png", id: "0" }] } };
+    for (const [what, how] of [["no answer", p => { p.host.from = () => undefined; }], ["Cinder fails", p => { p.C.http = () => { throw Error("broken"); }; }]]) {
+        const server = api(), toasts = [];
+        const p = await start(server, { plugins: ["anonymiseFileNames", "silentTyping"], discord: { [TOAST]: () => ({ showToast(t) { toasts.push(t.variant); } }) } });
+        const from = p.host.from, broken = p.C.http;
+        how(p);
+        const end = http(p).post(upload).then(() => "sent", e => e.status), typing = http(p).post({ url: "/channels/1/typing" });
+        await round(p); p.discord.fire(1000); await round(p);
+        check(`${what}: the file isn't sent under its name, and the user is told`, [await end, server.sent.map(s => s.url).filter(u => /attachments/.test(u)), toasts], [403, [], ["critical"]]);
+        if (what === "no answer") check("nobody sees typing either, and that needs no note", [(await typing).status, server.sent.length], [204, 0]);
+        Object.assign(p.host, { from });
+        p.C.http = broken;
+        await http(p).post(upload);
+        const name = server.sent.at(-1).body.files[0].filename;
+        ok("it answers again: sent with another name", /^[a-z0-9]+\.png$/.test(name) && name !== "my name.png", name);
+        p.setPlugin("AnonymiseFileNames", false);
+        await round(p);
+        how(p);
+        const plain = http(p).post(upload);
+        await round(p); p.discord.fire(1000); await round(p);
+        check("without the plugin it is sent as it is", [(await plain).status, server.sent.at(-1).body.files[0].filename], [200, "my name.png"]);
+    }
+}
 {   // ---- http.request: RelationshipNotifier only watches ----
     const server = api();
     const p = await start(server, { plugins: ["relationshipNotifier"], system: { toast: ANY, navigate: ANY } });
@@ -212,8 +237,8 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
 }
 {   // ---- the runtime is busy: Discord goes on ----
     const server = api(() => ({ status: 200, body: [message(1, 66)] }));
-    const p = await start(server, { plugins: ["silentTyping"], settings: { SilentTyping: { isEnabled: true, showTypingIn: "" } } });
-    const another = adder(p)("request", "POST /channels/:id/typing", () => { });
+    const p = await start(server);
+    const one = adder(p)("block", "POST /channels/:id/typing", () => { }), another = adder(p)("request", "POST /channels/:id/typing", () => { });
     await p.settle();
     const from = p.host.from, stuck = [];
     p.host.from = (...a) => { stuck.push(a); };   // it gets the questions and doesn't come to them
@@ -260,7 +285,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     p.host.from = from;
     for (const a of stuck) from(...a);
     check("the stores know the message then", p.shim("@webpack/common").MessageStore.getMessage("1", "1")?.content, "m1");
-    p.setPlugin("SilentTyping", false);
+    one();
     another();
     await p.settle();
     p.host.from = (...a) => { stuck.push(a); };
@@ -349,7 +374,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     for (const f of FEATURES) p.client.state(f, "yes");
     await p.settle();
     const wanted = Object.fromEntries(p.sent.map(([f, name, ...lists]) => [f, lists]));
-    check("each is told what to ask about, and what is only watched", [wanted["http.block"], wanted["http.url"], wanted["http.response"][0], wanted["http.response"][1].includes("GET /channels/:id/messages")], [[["POST /channels/:id/typing"]], [[]], [], true]);
+    check("each is told what to ask about, what is only watched, and where a plugin protects something", [wanted["http.block"], wanted["http.url"], wanted["http.response"][0], wanted["http.response"][1].includes("GET /channels/:id/messages")], [[["POST /channels/:id/typing"], [], ["POST /channels/:id/typing"]], [[]], [], true]);
     ok("messages belong to message.send", !wanted["http.request"].flat().some(r => r.endsWith("/messages") && r.startsWith("POST")));
     check("block: the answer Discord gets", p.client.from("http.block", "block", "POST /channels/:id/typing", "/channels/1/typing"), { status: 204, body: {} });
     check("not blocked", p.client.from("http.block", "block", "POST /science", "/science"), null);

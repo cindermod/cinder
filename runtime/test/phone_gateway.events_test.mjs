@@ -130,6 +130,68 @@ const started = async (got, extra = {}) => {
     await p.settle();
     check("isn't lost", p.shim("@webpack/common").UserStore.getCurrentUser()?.username, "me");
 }
+{   // ---- servers that Discord has in its cache: READY has only what changed (Discord 359.0) ----
+    const VIEW = 1024n, SEND = 2048n, MANAGE = 16n;
+    const role = (id, permissions, more) => ({ id, name: `role ${id}`, color: 0, colorString: undefined, position: 0, permissions, unicodeEmoji: null, ...more });
+    const channel = (id, guild_id, more) => ({ id, type: 0, guild_id, name: `channel ${id}`, topic_: "a topic", position_: 1, nsfw_: false, rateLimitPerUser_: 5, lastMessageId: "900", parent_id: null, permissionOverwrites_: {}, themeColor: "SECRET", isDM() { }, ...more });
+    const cache = {
+        guilds: { 30: { id: "30", name: "Club", icon: null, ownerId: "99", features: new Set(["COMMUNITY"]), vanityURLCode: "club", joinedAt: new Date(0), secretToken: "SECRET" }, 50: { id: "50", name: "Other", ownerId: "10", features: new Set() } },
+        roles: { 30: { 30: role("30", VIEW | SEND), 7: role("7", MANAGE, { color: 255, position: 1 }) }, 50: { 50: role("50", VIEW) } },
+        channels: { 30: { 31: channel("31", "30", { permissionOverwrites_: { 30: { id: "30", type: 0, allow: 0n, deny: SEND } } }), 33: channel("33", "30") }, 50: { 51: channel("51", "50") } },
+        me: { 30: { userId: "10", guildId: "30", nick: "boss", roles: ["7"], joinedAt: null }, 50: { userId: "10", guildId: "50", roles: [] } },
+    };
+    const stores = {
+        "stores/GuildStore.tsx": () => ({ default: { getGuild: id => cache.guilds[id] } }),
+        "stores/GuildRoleStore.tsx": () => ({ default: { getUnsafeMutableRoles: id => cache.roles[id] } }),
+        "stores/ChannelStore.tsx": () => ({ default: { getMutableGuildChannelsForGuild: id => cache.channels[id] ?? {} } }),
+        "stores/GuildMemberStore.tsx": () => ({ default: { getSelfMember: id => cache.me[id] } }),
+        "stores/GuildMemberCountStore.tsx": () => ({ default: { getMemberCount: () => 12 } }),
+    };
+    let opened;
+    const dispatcher = { "Dispatcher.tsx": () => ({ default: { subscribe(type, fn) { if (type === "CONNECTION_OPEN") opened = fn; } } }) };
+    const p = await started([], { discord: { ...stores, ...dispatcher } });
+    const { GuildStore, ChannelStore, PermissionStore, GuildMemberStore, FluxDispatcher } = p.shim("@webpack/common");
+    const joined = [];
+    FluxDispatcher.subscribe("GUILD_CREATE", a => joined.push(a.guild?.id));
+    const part = id => ({ id, data_mode: "partial", partial_updates: { channels: [], roles: [] }, version: 1 });
+    const wait = async ms => { for (let t = 0; t < ms; t += 100) { p.tick(100); await p.settle(); p.discord.fire(0); await p.settle(); } };
+    const can = (bit, id) => PermissionStore.can(bit, ChannelStore.getChannel(id));
+    await p.receive("READY", { ...READY(), guilds: [part("50"), part("30")], merged_members: [[], []] });
+    await wait(1200);
+    check("not before Discord has worked through READY", [ChannelStore.getChannel("31"), GuildStore.getGuild("30")?.name, can(VIEW, "31")], [undefined, undefined, false]);
+    opened();
+    await wait(1500);
+    const c = ChannelStore.getChannel("31"), g = GuildStore.getGuild("30");
+    check("then they are complete", [g.name, g.ownerId, g.features, g.vanity_url_code, g.member_count, c.name, c.position, c.rate_limit_per_user, c.last_message_id], ["Club", "99", ["COMMUNITY"], "club", 12, "channel 31", 1, 5, "900"]);
+    check("roles and permissions", [Object.keys(g.roles), can(VIEW, "31"), can(SEND, "31"), can(SEND, "33"), can(MANAGE, "33"), can(SEND, "51")], [["7", "30"], true, false, true, true, true]);
+    check("what the user is there", GuildMemberStore.getMember("30", "10")?.nick, "boss");
+    check("no plugin takes them for a server just joined", joined, []);
+    ok("only what the list names", !JSON.stringify(p.crossed).includes("SECRET"));
+
+    // Later changes, as Discord sends them.
+    await p.receive("CHANNEL_CREATE", { id: "34", type: 0, guild_id: "30", name: "new", permission_overwrites: [] });
+    await p.receive("GUILD_ROLE_UPDATE", { guild_id: "30", role: { id: "7", name: "less", permissions: "0", position: 1, color: 0 } });
+    check("kept up to date", [ChannelStore.getChannel("34")?.name, can(MANAGE, "33")], ["new", false]);
+
+    // Connected again: a channel is gone, one server isn't there yet and one lacks its roles.
+    cache.channels[30] = { 33: cache.channels[30][33] };
+    const roles = cache.roles[50];
+    delete cache.roles[50];
+    await p.receive("INITIAL_GUILD", part("30"));
+    await p.receive("READY", { ...READY(), guilds: [part("50"), part("30")], merged_members: [[], []] });
+    await p.receive("CHANNEL_UPDATE", { id: "33", type: 0, guild_id: "30", name: "renamed just now", permission_overwrites: [] });
+    opened();
+    await wait(600);
+    check("a change that Discord may not have worked through isn't undone", ChannelStore.getChannel("33").name, "renamed just now");
+    cache.channels[30][33].name = "renamed just now";
+    await wait(2500);
+    check("what was deleted meanwhile is gone", [ChannelStore.getChannel("31"), ChannelStore.getChannel("33").name], [undefined, "renamed just now"]);
+    cache.roles[50] = roles;
+    cache.guilds[50].name = "Other now";
+    await wait(1500);
+    check("it asks again for one that wasn't complete", GuildStore.getGuild("50").name, "Other now");
+    check("nothing went wrong", [p.log.filter(l => l.startsWith("error")), p.failed, p.reports.filter(r => r === "server" || r === "event")], [[], [], []]);
+}
 {   // ---- Cinder fails, Discord doesn't ----
     const got = [];
     const p = await started(got);

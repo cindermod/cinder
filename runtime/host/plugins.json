@@ -491,10 +491,12 @@
   "verdict": "as-is",
   "needs": [
    "text.messageHeader",
-   "image.inline",
    "gateway.events"
   ],
-  "phone": "No hover: the exact time goes into the text.",
+  "also": [
+   "image.inline"
+  ],
+  "phone": "Rows can't show icons: the delay is written after the time (“delay of 3 seconds”).",
   "android": "same"
  },
  "messageLinkEmbeds": {
@@ -724,6 +726,15 @@
   ],
   "android": "same"
  },
+ "pictureInPicture": {
+  "verdict": "no",
+  "why": "It turns on Phoenix's floating player on Windows. Phones have the system's picture in picture.",
+  "android": "can't",
+  "cpp": {
+   "does": "Asks core for the experiment that shows the floating player.",
+   "shared": "Not needed on phones."
+  }
+ },
  "pinDms": {
   "verdict": "hook",
   "needs": [
@@ -749,14 +760,15 @@
    "text.memberRow",
    "text.messageHeader",
    "http.response",
-   "image.inline",
    "redraw",
    "gateway.events"
   ],
   "also": [
-   "text.dmRow"
+   "text.dmRow",
+   "image.inline"
   ],
-  "android": "same"
+  "android": "same",
+  "phone": "On messages the platform is written after the time (“Mobile”)."
  },
  "previewMessage": {
   "verdict": "as-is",

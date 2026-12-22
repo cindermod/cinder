@@ -98,6 +98,26 @@ const plain = sent => () => ({ default: {
     p.discord.r(ACTIONS).default.sendMessage("1", { content: "omw" });
     check("and that one is changed", sent.pop()[2].content, "omw home");
 }
+{   // ---- Cinder gives no answer: held back only while a plugin protects something in messages ----
+    const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
+    const sent = [], toasts = [];
+    const p = await startPhone({ plugins: ["anonymiseFileNames", ...OMW.plugins], settings: OMW.settings, discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput, [TOAST]: () => ({ showToast(t) { toasts.push(t.text); } }) } });
+    const actions = p.discord.r(ACTIONS).default, from = p.host.from;
+    const file = () => ({ attachmentsToUpload: [{ filename: "my name.png" }] });
+    p.host.from = () => undefined;
+    actions.sendMessage("1", { content: "omw" }, undefined, file());
+    await p.settle();
+    check("held back, and the user is told", [sent.length, toasts.length, p.reports.includes("held")], [0, 1, true]);
+    p.host.from = from;
+    const options = file();
+    await actions.sendMessage("1", { content: "omw" }, undefined, options);
+    ok("it answers again", sent.length === 1 && sent[0][2].content === "omw home" && options.attachmentsToUpload[0].filename !== "my name.png");
+    p.setPlugin("AnonymiseFileNames", false);
+    await p.settle();
+    p.host.from = () => undefined;
+    await actions.sendMessage("1", { content: "omw" }, undefined, file());
+    check("nothing to protect: sent as typed", [sent.length, sent[1][2].content, toasts.length], [2, "omw", 1]);
+}
 {   // ---- a plugin cancels, or works on its answer (the runtime's own code, no stand-in) ----
     const sent = [];
     const p = await startPhone({ ...OMW, discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput } });
