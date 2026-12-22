@@ -16,9 +16,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// reader's. What came before this call is kept and comes first, up to a limit.
 /// `state` is called with the state now and each time it changes:
 /// - "waiting": in place, but Discord hasn't opened a connection since.
+/// - "resumed": it continued an earlier connection. Events come, but not the READY with the servers and
+///   chats they belong to. The next connection from scratch has one.
 /// - "reading": a connection began with a READY that could be read.
 /// - "stopped-format", "stopped-broken", "stopped-behind", "stopped-no-notes": see above. That is final.
 - (void)start:(void (^)(NSString *type, NSString *frame))event state:(void (^)(NSString *state))state;
+/// Sizes, once each, as fixed words: "window-<n>" (the stream asks for 2^n bytes) and "ready-<n>mb".
+@property(atomic, copy, nullable) void (^onSize)(NSString *word);
 /// Which types to pass on. Until the first call, every one in gateway.json is.
 - (void)want:(NSArray<NSString *> *)types;
 

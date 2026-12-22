@@ -80,8 +80,8 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `text.typing` | 1 | 0 | S | modules/chat/useTypingText.tsx |
 | `voice.elapsed` | 1 | 0 | S | Part of the CallTimer hook. |
 | `notify` | 0 | 10 | S | No hook. The system’s local notifications; asks the user for permission. Without them, our own bar at the top while the app is open. |
-| `gateway.send` | 0 | 2 | S | Not on phones for now. |
 | `composer.refuse` | 0 | 1 | S | ChatInputSendUtils.chatInputHandleSendText, before the box is emptied. |
+| `gateway.send` | 0 | 1 | S | Not on phones for now. |
 | `notice` | 0 | 1 | M | Phones have no such bar. Our own, next to modules/toast/AppToastContainer. |
 | `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/MessagesItemChannel.tsx |
 | `theme` | 0 | 1 | L | The theme context provider. |
@@ -160,7 +160,7 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | UserVoiceShow | `menu.message` `gateway.events` | - | Same as on desktop. | same |
 | ValidReply | `menu.message` `rest` `gateway.inject` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
 | ValidUser | `menu.message` `rest` `gateway.inject` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
-| VcNarrator | `speech` `settings.component` `gateway.events` | `gateway.send` | Same as on desktop. | different |
+| VcNarrator | `speech` `settings.component` `gateway.events` | - | Same as on desktop. | different |
 | ViewIcons | `menu.user` `menu.guild` `menu.channel` `modal` `gateway.events` | - | Same as on desktop. | same |
 | ViewRaw | `menu.message` `modal` `clipboard` `toast` `gateway.events` | `menu.user` `menu.channel` `menu.guild` `menu.role` | Same as on desktop. | same |
 | VoiceDownload | `menu.message` `links` | - | Same as on desktop. | same |

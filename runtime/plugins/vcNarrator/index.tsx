@@ -12,7 +12,8 @@
  * speech-dispatcher's spd-say on Linux. Voice changes come from Cinder's VOICE_STATE_UPDATES,
  * built like Discord's (with oldChannelId). Vencord hears your own mute and deafen from Discord's
  * AUDIO_TOGGLE_SELF_MUTE/DEAF; Phoenix sends those toggles to the gateway as a voice state update,
- * which this reads instead (gatewaySend). Vencord's settings text and example buttons are a
+ * which this reads instead (gatewaySend). On phones Cinder doesn't see what Discord sends; there the
+ * same toggle comes back from the gateway a moment later. Vencord's settings text and example buttons are a
  * setting component here (Cinder has no settingsAboutComponent).
  */
 
@@ -25,6 +26,7 @@ import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
+import { hostHas } from "cinder/host";
 import { AuthenticationStore, ChannelStore, GuildMemberStore, SearchableSelect, SelectedChannelStore, SelectedGuildStore, useMemo, UsernameUtils, UserStore, VoiceStateStore } from "@webpack/common";
 
 const logger = new Logger("VcNarrator");
@@ -295,8 +297,24 @@ function playSample(type: string) {
     ));
 }
 
-// The mute and deafen this client last sent with a voice state update (gatewaySend).
+// The mute and deafen this client last sent with a voice state update (gatewaySend), or where Cinder
+// doesn't see that, the ones the gateway last had for it.
 let lastSent: { channelId: string | null; selfMute: boolean; selfDeaf: boolean; } | null = null;
+
+function toggled(now: NonNullable<typeof lastSent>) {
+    const before = lastSent;
+    lastSent = now;
+    if (!before || !now.channelId || before.channelId !== now.channelId) return;
+
+    let event = "";
+    if (before.selfDeaf !== now.selfDeaf) event = now.selfDeaf ? "deafen" : "undeafen";
+    else if (before.selfMute !== now.selfMute) event = now.selfMute ? "mute" : "unmute";
+    if (!event) return;
+
+    // Inside the send: Phoenix waits for this, so the speech is queued for later.
+    const channel = ChannelStore.getChannel(now.channelId)?.name ?? "";
+    setTimeout(() => speak(formatText(settings.store[event + "Message"], "", channel, "", "")), 0);
+}
 
 export default definePlugin({
     name: "VcNarrator",
@@ -321,7 +339,8 @@ export default definePlugin({
                 if (isMe && state.sessionId !== AuthenticationStore.getSessionId()) continue;
                 // Moved by someone else: the next mute toggle is sent with the new channel, so
                 // lastSent follows (its mute and deafen stay what this client last sent).
-                if (isMe) lastSent = channelId ? { selfMute: !!state.selfMute, selfDeaf: !!state.selfDeaf, ...lastSent, channelId } : null;
+                if (isMe && !hostHas("gateway.send")) toggled({ channelId: channelId ?? null, selfMute: !!state.selfMute, selfDeaf: !!state.selfDeaf });
+                else if (isMe) lastSent = channelId ? { selfMute: !!state.selfMute, selfDeaf: !!state.selfDeaf, ...lastSent, channelId } : null;
                 if (!isMe) {
                     if (!myChanId) continue;
                     if (channelId !== myChanId && oldChannelId !== myChanId) continue;
@@ -346,19 +365,7 @@ export default definePlugin({
     // toggle in a voice channel as a voice state update with the same channel.
     gatewaySend: {
         VOICE_STATE_UPDATE(d: any) {
-            const now = { channelId: d?.channel_id ?? null, selfMute: !!d?.self_mute, selfDeaf: !!d?.self_deaf };
-            const before = lastSent;
-            lastSent = now;
-            if (!before || !now.channelId || before.channelId !== now.channelId) return;
-
-            let event = "";
-            if (before.selfDeaf !== now.selfDeaf) event = now.selfDeaf ? "deafen" : "undeafen";
-            else if (before.selfMute !== now.selfMute) event = now.selfMute ? "mute" : "unmute";
-            if (!event) return;
-
-            // Inside the send: Phoenix waits for this, so the speech is queued for later.
-            const channel = ChannelStore.getChannel(now.channelId)?.name ?? "";
-            setTimeout(() => speak(formatText(settings.store[event + "Message"], "", channel, "", "")), 0);
+            toggled({ channelId: d?.channel_id ?? null, selfMute: !!d?.self_mute, selfDeaf: !!d?.self_deaf });
         },
     },
 

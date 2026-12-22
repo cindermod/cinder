@@ -179,6 +179,31 @@ static NSURLSessionWebSocketMessage *binary(NSData *data) { return [[NSURLSessio
     XCTAssertEqualObjects(_states, (@[@"waiting", @"reading"]));
 }
 
+- (void)testAConnectionThatResumesHasNoReady {
+    CinderGatewayReader *reader = [[CinderGatewayReader alloc] initWithNotes:nil];
+    NSMutableArray *sizes = [NSMutableArray new];
+    reader.onSize = ^(NSString *word) { @synchronized (sizes) { [sizes addObject:word]; } };
+    [self listen:reader];
+    Packer *packer = [Packer new];
+    id connection = [reader connect:gateway(@"encoding=json&compress=zstd-stream")];
+    [reader message:binary([packer pack:event(@"RESUMED", @{@"_trace": @[@"SECRET"]})]) on:connection];
+    [reader message:binary([packer pack:event(@"TYPING_START", @{@"user_id": @"2"})]) on:connection];
+    [self until:^{ return (BOOL)(self.types.count == 1); }];
+    XCTAssertEqualObjects(self.state, @"resumed");
+    connection = [reader connect:gateway(@"encoding=json&compress=zstd-stream")];
+    [reader message:binary([[Packer new] pack:event(@"READY", ready(@"mine"))]) on:connection];
+    [self until:^{ return [self.state isEqual:@"reading"]; }];
+    [reader message:binary([[Packer new] pack:event(@"RESUMED", @{})]) on:[reader connect:gateway(@"encoding=json&compress=zstd-stream")]];
+    [reader message:binary(event(@"TYPING_START", @{@"user_id": @"2"})) on:[reader connect:gateway(@"encoding=json")]];
+    [self until:^{ return (BOOL)(self.types.count == 3); }];
+    XCTAssertEqualObjects(self.state, @"reading", @"what READY said is still there");
+    @synchronized (sizes) {
+        XCTAssertEqual(sizes.count, 4u);
+        XCTAssertTrue([sizes[0] hasPrefix:@"window-2"], @"%@", sizes);
+        XCTAssertTrue([sizes containsObject:@"ready-1mb"], @"%@", sizes);
+    }
+}
+
 - (void)testFormatsItCantRead {
     for (NSString *query in @[@"encoding=json&compress=zlib-stream", @"encoding=etf&compress=zstd-stream"]) {
         CinderGatewayReader *reader = [[CinderGatewayReader alloc] initWithNotes:nil];

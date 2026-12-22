@@ -71,9 +71,10 @@ import Combine
     func notes(_ plugin: Bundled.Plugin) -> [String] {
         guard let status = status[plugin.name] else { return [] }
         if status.state == "never" { return ["Not available on this platform"] }
-        return (status.missing + status.without).map { id in
-            "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
-        }
+        let gone = status.missing + status.without
+        return gone.map { id in
+            host.reason(id) ?? "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
+        } + (plugin.needs + plugin.also).filter { !gone.contains($0) }.compactMap(host.reason)
     }
     func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? ["as-is", "hook"].contains(plugin.verdict) }
 

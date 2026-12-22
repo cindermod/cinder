@@ -31,7 +31,9 @@ typedef enum {
 } CinderGatewayResult;
 
 /// The same as makeFilter in runtime/host/gateway.mjs, for one gateway message as text. It makes no
-/// objects of the message, which can be more than 10 MB. `out` is emptied first.
+/// objects of the message, which can be more than 10 MB. `out` is emptied first. `event` is its place in
+/// the list, or CinderGatewayResumed when Discord continued an earlier connection, or -1.
+enum { CinderGatewayResumed = -2 };
 CinderGatewayResult CinderFilterGateway(const char *json, size_t length, const CinderGatewayAsk *ask, CinderBuffer *out, int *event);
 #ifdef __cplusplus
 }

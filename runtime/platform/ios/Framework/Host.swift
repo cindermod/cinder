@@ -14,7 +14,7 @@ enum Bundled {
         }
         let folder: String, name: String, description: String, authors: [String]
         let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
-        let needs: [String]
+        let needs: [String], also: [String]
         let options: [Option]
     }
     struct Info: Decodable { let plugins: [Plugin]; let names: [String: String]; let features: [String] }
@@ -108,6 +108,14 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     /// The user's switch. A loader reads it at launch and leaves the hook out when it is off.
     @objc public var changesMessages: Bool { store.changesMessages }
+
+    /// Why a feature that this client has doesn't work yet, in a sentence for the settings. nil: nothing to say.
+    @objc(explain:why:) public func explain(_ feature: String, _ why: String?) {
+        lock.withLock { reasons[feature] = why }
+        onChange?()
+    }
+    private var reasons: [String: String] = [:]
+    func reason(_ feature: String) -> String? { lock.withLock { reasons[feature] } }
 
     /// Whether a plugin that is on can't work without this feature. Doesn't start the runtime.
     @objc public func needs(_ feature: String) -> Bool {

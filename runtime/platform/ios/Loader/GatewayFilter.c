@@ -229,6 +229,7 @@ CinderGatewayResult CinderFilterGateway(const char *json, size_t length, const C
     }
     if (peek(&s) || s.at != s.end) return CinderGatewayBroken;
     if (!type || !d || !op || opLength != 1 || *op != '0') return CinderGatewaySkipped;
+    if (typeLength == 7 && !memcmp(type, "RESUMED", 7)) *event = CinderGatewayResumed;
 
     int found = -1;
     for (int i = 0; i < kEventCount && found < 0; i++)

@@ -3,6 +3,22 @@
 #import <CinderRuntime/CinderRuntime-Swift.h>
 #import "../Loader/Gateway.h"
 
+static NSString *const kFeature = @"gateway.events";
+
+// For the settings of a plugin that needs events. nil: everything is as it should be.
+static NSString *reason(NSString *state) {
+    return @{
+        @"not-needed": @"Close Discord and open it again to finish switching this on.",
+        @"skipped": @"Left out this time, because Discord closed unexpectedly while Cinder was reading its events.",
+        @"waiting": @"Waiting for Discord to connect.",
+        @"resumed": @"Waiting for Discord. It continued an earlier connection, so Cinder doesn't know your servers and chats yet. That usually changes when you close Discord and open it again.",
+        @"stopped-format": @"This version of Discord sends its events in a way Cinder can't read.",
+        @"stopped-broken": @"Cinder couldn't read something Discord sent, so it stopped until Discord starts again.",
+        @"stopped-behind": @"Discord sent more than Cinder could read, so it stopped until Discord starts again.",
+        @"stopped-no-notes": @"Cinder couldn't save its safety note, so it doesn't read Discord's events this time.",
+    }[state];
+}
+
 @interface CinderPhoenix_gateway_events : NSObject <CinderFeature>
 @end
 @implementation CinderPhoenix_gateway_events {
@@ -11,20 +27,21 @@
 
 - (instancetype)initWithHost:(id<CinderFeatureHost>)host {
     if (!(self = [super init])) return nil;
-    BOOL needed = [CinderHost.shared needs:@"gateway.events"], skipped = NO;
+    BOOL needed = [CinderHost.shared needs:kFeature], skipped = NO;
     _reader = needed ? CinderReadGateway(&skipped) : nil;
+    void (^tell)(NSString *) = ^(NSString *state) {
+        [host report:[@"gateway-" stringByAppendingString:state]];
+        [CinderHost.shared explain:kFeature why:reason(state)];
+        if ([state isEqual:@"reading"]) [host ready];
+        else if ([state hasPrefix:@"stopped"] || [@[@"skipped", @"missing"] containsObject:state]) [host missing];
+    };
+    // A plugin that is switched on later gets its events after the next start: until then "starting".
     if (!_reader) {
-        [host report:!needed ? @"gateway-not-needed" : skipped ? @"gateway-skipped" : @"gateway-missing"];
-        // A plugin that is switched on later gets its events after the next start: until then "starting".
-        if (needed) [host missing];
+        tell(!needed ? @"not-needed" : skipped ? @"skipped" : @"missing");
         return self;
     }
-    [_reader start:^(NSString *type, NSString *frame) { [host post:@"event" args:@[type, frame]]; }
-             state:^(NSString *state) {
-        [host report:[@"gateway-" stringByAppendingString:state]];
-        if ([state isEqual:@"reading"]) [host ready];
-        else if ([state hasPrefix:@"stopped"]) [host missing];
-    }];
+    _reader.onSize = ^(NSString *word) { [host report:[@"gateway-" stringByAppendingString:word]]; };
+    [_reader start:^(NSString *type, NSString *frame) { [host post:@"event" args:@[type, frame]]; } state:tell];
     return self;
 }
 

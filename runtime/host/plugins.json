@@ -1172,9 +1172,6 @@
    "settings.component",
    "gateway.events"
   ],
-  "also": [
-   "gateway.send"
-  ],
   "android": "different",
   "cpp": {
    "does": "Speaks through the system’s voices.",
