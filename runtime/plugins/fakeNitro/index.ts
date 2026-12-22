@@ -192,7 +192,7 @@ function rewriteOutgoing(body: any, channelId: string, send: boolean) {
     const s = settings.store;
     if (!body || typeof body !== "object" || typeof body.content !== "string" && !body.sticker_ids?.length) return;
     // The yes was for one message, and this is it.
-    if (send && asked?.ok && asked.channelId === channelId) forgetQuestion();
+    if (send && asked?.yes && asked.channelId === channelId) forgetQuestion();
     const before = body.content ?? "";
     let content = before, changed = false;
 
@@ -220,9 +220,12 @@ function rewriteOutgoing(body: any, channelId: string, send: boolean) {
 
 // ---- asking before a fake emoji goes where links aren't shown ----
 
-// The message the question is about. ok: it may go. at: when Enter was last pressed for it. gen: the
-// account it was asked for. A yes doesn't count for another one.
-let asked: { channelId: string; text: string; gen: number; ok: boolean; at: number; modal?: string; } | null = null;
+// The message the question is about. yes: when it was let through (0: not yet). at: when Enter was last
+// pressed for it. gen: the account it was asked for. A yes is for this message, now: not for another
+// account, not after another channel was opened, and not for long. It isn't used up by Enter alone, as
+// another plugin may stop the message then.
+let asked: { channelId: string; text: string; gen: number; yes: number; at: number; modal?: string; } | null = null;
+const YES_MS = 30_000;
 // Enter held down repeats faster than this, and must not count as an answer.
 const REPEAT_MS = 1000;
 
@@ -232,34 +235,41 @@ function forgetQuestion() {
     if (modal !== undefined) closeModal(modal);
 }
 
-// Whether to keep the typed message in the box for now.
-function askFirst(channelId: string, text: string) {
+function needsQuestion(channelId: string, text: string) {
     const s = settings.store;
     // Without a way to keep the message in the box, holding it back would lose it.
     if (!s.enableEmojiBypass || s.disableEmbedPermissionCheck || !hostHas("message.cancel")) return false;
-    if (hasPermission(channelId, PermissionsBits.EMBED_LINKS) || bypassSendEmojis(text, channelId) === text) return false;
+    return !hasPermission(channelId, PermissionsBits.EMBED_LINKS) && bypassSendEmojis(text, channelId) !== text;
+}
+
+// Whether to keep the typed message in the box for now.
+function askFirst(channelId: string, text: string) {
+    if (!needsQuestion(channelId, text)) {
+        forgetQuestion();   // its window would say that the message is still in the box
+        return false;
+    }
 
     const now = Date.now();
-    if (asked && asked.gen === accountGeneration() && asked.channelId === channelId && asked.text === text) {
-        if (asked.ok) return false;
+    if (asked && asked.gen === accountGeneration() && asked.channelId === channelId && asked.text === text && !(asked.yes && now - asked.yes > YES_MS)) {
+        if (asked.yes) return false;
         // The question is open and Enter is pressed again: that is a yes. So a window that nobody
         // sees never keeps a message from being sent.
         const held = now - asked.at < REPEAT_MS;
         asked.at = now;
         if (held) return true;
-        asked.ok = true;
+        asked.yes = now;
         if (asked.modal !== undefined) closeModal(asked.modal);
         return false;
     }
 
     forgetQuestion();
-    const question: NonNullable<typeof asked> = asked = { channelId, text, gen: accountGeneration(), ok: false, at: now };
+    const question: NonNullable<typeof asked> = asked = { channelId, text, gen: accountGeneration(), yes: 0, at: now };
     question.modal = openCannotEmbedModal(settings, () => {
-        question.ok = true;
+        question.yes = Date.now();
         showToast("Press Enter to send it");
     }, () => {
         question.modal = undefined;
-        if (asked === question && !question.ok) asked = null;
+        if (asked === question && !question.yes) asked = null;
     });
     if (hasModalOpen(question.modal)) return true;
     asked = null;

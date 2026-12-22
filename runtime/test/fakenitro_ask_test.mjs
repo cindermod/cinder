@@ -107,6 +107,35 @@ s.click("Let it through");
 await new Promise(r => setImmediate(r));
 s.login("2");
 check("a yes of one account is none of another", [s.enter(FAKE), s.opened.length], [true, 2]);
+s.login("1");
+check("another account while the question is open: it closes", s.closed.length, 2);
+
+const letThrough = async () => { s.enter(FAKE); s.click("Let it through"); await new Promise(r => setImmediate(r)); };
+s = await session();
+await letThrough();
+now += 29_000;
+check("a yes counts for 30 seconds", s.enter(FAKE), false);
+check("... also when another plugin stopped the message at that Enter", s.enter(FAKE), false);
+now += 2_000;
+check("... and no longer", [s.enter(FAKE), s.opened.length], [true, 2]);
+now += 1500;
+check("Enter as a yes runs out too", [s.enter(FAKE), now += 31_000, s.enter(FAKE), s.opened.length].filter(x => typeof x === "boolean" || x < 9), [false, true, 3]);
+
+s = await session();
+s.C.paneChannel("shut");
+await letThrough();
+s.C.paneChannel("shut");
+check("the same channel: the yes stays", s.enter(FAKE), false);
+s.C.paneChannel("open");
+s.C.paneChannel("shut");
+check("another channel opened: the yes is gone", [s.enter(FAKE), s.opened.length], [true, 2]);
+s.C.paneChannel("open");
+check("... and an open question closes", s.closed.length, 2);
+
+s = await session();
+s.enter(FAKE);
+s.click("Don't show again");
+check("Don't show again, then Enter: sent, and the window is gone", [s.enter(FAKE), s.closed], [false, s.opened]);
 
 s = await session({ premium: 2 });
 check("real Nitro: the emoji is real, no question", [s.enter(FAKE), s.opened.length, s.send("shut", FAKE)], [false, 0, FAKE]);
