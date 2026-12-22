@@ -247,6 +247,18 @@ banner() {
    printf '\n'
 }
 
+# cinder_cmd: what starts Cinder in this user's terminal (Linux): `cinder`, or its full path when the folder
+# is not on PATH (often so until the next login) or another program of that name comes first.
+cinder_cmd() {
+   [ "$os" = linux ] || { printf cinder; return 0; }
+   case ":$PATH:" in
+      *":$bindir:"*)
+         cc_is=$(command -v cinder 2>/dev/null)
+         case $cc_is in '' | "$bindir/cinder") printf cinder; return 0 ;; esac ;;
+   esac
+   printf '%s/cinder' "$(tilde "$bindir")"
+}
+
 # A path for a command line a person can paste: ~/"rest" (the ~ outside the quotes expands).
 # shellcheck disable=SC2088  # printed for a person to paste, not expanded here
 tilde_cmd() { case $1 in "$home"/*) printf '~/"%s"' "${1#"$home"/}" ;; *) printf '"%s"' "$1" ;; esac; }
@@ -638,7 +650,7 @@ scan_end() {
       )
    elif [ -n "$scan_req" ]; then
       se_1="$c_warn! Some of Cinder's features are off on this version of Discord$c_reset $c_dim(found $scan_found of $scan_total functions)$c_reset"
-      se_rest="      ${c_dim}details: cinder --status$c_reset"
+      se_rest="      ${c_dim}details: $(cinder_cmd) --status$c_reset"
    else
       se_1="$c_ok$g_ok$c_reset Cinder works with this version of Discord $c_dim(found $scan_found of $scan_total functions)$c_reset" se_rest=
    fi
@@ -2084,8 +2096,8 @@ summary_install() {
    [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app to start using Cinder." || login_line=
    if [ -n "$verbose" ]; then
       if [ "$os" = linux ]; then
-         start="cinder (or Discord in your app menu)"
-         [ "$mode" = alongside ] && start="cinder (or Cinder in your app menu)"
+         start="$(cinder_cmd) (or Discord in your app menu)"
+         [ "$mode" = alongside ] && start="$(cinder_cmd) (or Cinder in your app menu)"
          where="$(tilde "$state_dir") (launcher: $(tilde "$bindir/cinder"))"
       else
          start="Discord (or Cinder in ~/Applications)"
@@ -2102,7 +2114,7 @@ summary_install() {
       [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then later="Run cinder --update to update Cinder or cinder --uninstall to remove it."
+   if [ "$os" = linux ]; then later="Run $(cinder_cmd) --update to update Cinder or $(cinder_cmd) --uninstall to remove it."
    else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
@@ -2122,7 +2134,7 @@ $win_result
 $open_line${login_line:+
 $login_line}
 
-To remove Cinder later, run cinder --uninstall in a terminal.${CINDER_SETUP_VERSION:+
+To remove Cinder later, run $(cinder_cmd) --uninstall in a terminal.${CINDER_SETUP_VERSION:+
 (Cinder Setup $CINDER_SETUP_VERSION)}" --ok-label="$wd_open" --cancel-label=Close || return 0
    [ -n "$dry_run" ] && { vlog "would open $bindir/cinder"; return 0; }
    # (fd 9: cinder-setup's lock, which Discord must not keep)
