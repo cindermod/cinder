@@ -5,8 +5,9 @@
 // typing bar:
 // - alternativeFormatting: with more than three people typing, Phoenix's bar says "**Several
 //   people** are typing...". Vencord shows "A, B, and N others are typing..." instead; the plugin's
-//   typingSeveralText() gives the replacement (JS: the selected channel's typing users). The names
-//   and "and N others" stay in Phoenix's bold run, without role colours; the avatars are in the text already.
+//   typingSeveralText() gives the replacement (JS: the selected channel's typing users). Phoenix
+//   draws the names and "and N others" as one bold run; it is cut into names when it is painted, for
+//   their role colours (core/typing_runs.h). The avatars are in the text already.
 // - showAvatars: while Phoenix builds the typing bar (ui_inject's "typing" site is running on this
 //   thread), each name's own string gets an avatar marker before it (typingDecorate in JS;
 //   core/inline_icons.cpp draws it, fitted into the line). Phoenix builds the bar's whole text from

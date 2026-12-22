@@ -11,7 +11,7 @@
  * userColor hook gives those runs the member's role colour (kind "typing", matched by the name
  * Phoenix shows among the users typing in the open channel). With more than three people typing,
  * Phoenix's "Several people are typing…" becomes Vencord's "A, B, and N others are typing..."
- * (native.cpp swaps the text; the names in it have no role colours). showAvatars puts each typing
+ * (native.cpp swaps the text; on Windows its names take their role colours too). showAvatars puts each typing
  * user's avatar before their name, inside Phoenix's own text (typingDecorate, and the text for more
  * than three people; drawn by Cinder's inline images).
  */
