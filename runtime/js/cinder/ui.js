@@ -199,6 +199,7 @@ function convert(node, out, clicks) {
     const p = node.props ?? {};
     if (typeof node.type === "function") { convert(node.type(p), out, clicks); return; }
     if (node.type === "svg" || node.type === "phoenix-icon") {
+        if (C.host?.full()) { const icon = iconNode(node); if (icon) out.push(icon); return; }
         const s = C.iconOf?.(node);
         if (s) out.push({ t: "text", s });
         return;
@@ -222,7 +223,7 @@ function convert(node, out, clicks) {
     const hd = handlers(p, clicks);
     const click = hd?.click ?? 0;
     const inlineKids = kids.every(k => k.t === "text" || k.inline);
-    if (INLINE.has(type) && !click && kids.every(k => k.t === "text")) {
+    if (INLINE.has(type) && !click && kids.every(k => k.t === "text" && !k.icon)) {
         // One run of text, styled; nested runs keep their own style.
         const text = kids.map(k => k.s).join("");
         const nested = kids.some(k => k.st);
@@ -248,6 +249,21 @@ function convert(node, out, clicks) {
     out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
 }
 
+// An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)
+// with { name } of Discord's icon, or { svg }, its source. color 0xRRGGBBAA, none: that of the text around
+// it. Phoenix gets a marker inside a text instead (C.iconOf).
+function iconNode(node) {
+    const p = node.props ?? {};
+    const own = node.type === "svg";
+    const icon = {
+        name: !own && /^[A-Za-z0-9]+$/.test(p.name ?? "") ? p.name : undefined, svg: own ? C.iconSvg(node) : undefined,
+        color: C.parseColor(own ? p.fill ?? p.color : p.color) || undefined,
+        size: Math.max(px(p.width) ?? 0, px(p.height) ?? 0, px(p.size) ?? 0) || undefined,
+    };
+    const label = p["aria-hidden"] !== true && p["aria-hidden"] !== "true" && typeof p["aria-label"] === "string" ? p["aria-label"] : "";
+    return icon.name || icon.svg ? { t: "text", s: label, icon } : null;
+}
+
 // <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
 // Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32.
 function convertImg(p, out, clicks) {
@@ -258,12 +274,14 @@ function convertImg(p, out, clicks) {
     const br = s.borderRadius;
     const radius = typeof br === "string" && br.trim().endsWith("%") ? Math.min(w, h) * Math.min(parseFloat(br), 50) / 100 : num(br) ?? 0;
     const src = typeof p.src === "string" ? p.src : "";
-    const m = src ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
+    const draws = C.host?.full();   // then the host gets the address instead of a marker
+    const m = src && !draws ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
     const st = { ...styleOf("img", p), w, h };
     delete st.fullWidth;
     const hd = handlers(p, clicks);
     if (p.onClick) st.pointer = 1;
-    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [] });
+    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
+        img: draws && /^(https:|data:image\/)/.test(src) ? src : undefined });
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.

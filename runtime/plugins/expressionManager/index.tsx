@@ -103,7 +103,7 @@ async function cloneEmoji(id: string, name: string, animated: boolean, guild) {
         const res = await RestAPI.post({ url: `/guilds/${guild.id}/emojis`, body: { name: emojiName(name), image, roles: [] } });
         showToast(`Cloned :${res.body?.name ?? emojiName(name)}: to ${guild.name}`, Toasts.Type.SUCCESS);
     } catch (e: any) {
-        logger.error("Failed to clone emoji", e?.status ?? "", e?.body?.code ?? "", e?.message ?? e);
+        logger.error("Failed to clone emoji", e);
         showToast(`Could not clone the emoji: ${e?.body?.message ?? e?.message ?? e}`, Toasts.Type.FAILURE);
     }
 }
@@ -131,7 +131,7 @@ async function deleteExpression(kind: Kind, expression, guild) {
         await RestAPI.del({ url: urlOf(kind, expression, guild) });
         showToast(`${kind} deleted successfully.`, Toasts.Type.SUCCESS);
     } catch (e: any) {
-        logger.error(`Failed to delete ${kind}`, e?.status ?? "", e?.body?.code ?? "");
+        logger.error(`Failed to delete ${kind}`, e);
         showToast(`Failed to delete ${kind}`, Toasts.Type.FAILURE);
     }
 }
@@ -220,7 +220,7 @@ function EditModal({ kind, expression, guild, ...modalProps }: any) {
             showToast(`${kind} saved.`, Toasts.Type.SUCCESS);
             modalProps.onClose();
         } catch (e: any) {
-            logger.error(`Failed to edit ${kind}`, e?.status ?? "", e?.body?.code ?? "");
+            logger.error(`Failed to edit ${kind}`, e);
             setError(e?.body?.message ?? "Something went wrong.");
             busy.current = false;
             setSaving(false);
@@ -334,7 +334,7 @@ async function fetchStickerBlob(sticker: any) {
     for (let size = 4096; size >= 16; size /= 2) {
         const url = formatStickerURL(sticker, size);
         const res = await fetch(url);
-        if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
+        if (!res.ok) throw new Error(`Failed to fetch the sticker: ${res.status}`);
         if (Number(res.headers.get("Content-Length")) > MAX_STICKER_BYTES) continue;
         const blob = await res.blob();
         if (blob.size <= MAX_STICKER_BYTES) return blob;
@@ -356,7 +356,7 @@ export async function doClone(guildId: string, sticker: any) {
         try {
             message = JSON.parse(e.text).message;
         } catch { }
-        logger.error(`Failed to clone ${sticker.name} to guild ${guildId}`, e?.status ?? "", e?.message ?? e);
+        logger.error("Failed to clone a sticker", e);
         showToast(`Failed to clone: ${message}`, Toasts.Type.FAILURE);
     }
 }
@@ -473,7 +473,7 @@ async function uploadAsEmoji(attachment: any, guild) {
         const res = await RestAPI.post({ url: `/guilds/${guild.id}/emojis`, body: { name, image, roles: [] } });
         showToast(`Uploaded :${res.body?.name ?? name}: to ${guild.name}`, Toasts.Type.SUCCESS);
     } catch (e: any) {
-        logger.error("Failed to upload emoji", e?.status ?? "", e?.body?.code ?? "", e?.message ?? e);
+        logger.error("Failed to upload emoji", e);
         showToast(`Could not upload the emoji: ${e?.body?.message ?? e?.message ?? e}`, Toasts.Type.FAILURE);
     }
 }
