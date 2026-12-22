@@ -2,7 +2,7 @@
 
 Where Cinder (a Vencord-style mod for Discord's native "Phoenix" client) stands, plugin by plugin and part by part.
 
-Last updated: 2026-12-19
+Last updated: 2026-12-22
 
 ## Legend
 
@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 78 · 🧩 9 · ⚠️ 47 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 2
+✅ 83 · 🧩 9 · ⚠️ 42 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 2
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -37,9 +37,9 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | AddAttachments | ✅ | ⭐ | Allows you to add new attachments while editing messages | Message menu item with a file picker (no hover bar or paste) |
 | AlwaysAnimate | ❌ |  | Animates anything that can be animated | Triage: needs a render hook for animation gating |
 | AlwaysExpandRoles | ✅ | ⭐ | Always expands the role list in profile popouts | Profile role lists start expanded, collapse button works |
-| AlwaysTrust | ⚠️ |  | Removes the annoying untrusted domain and suspicious file popup | Links open without the "Leaving Discord" dialog (domain) and without the "Potential Dangerous Download" warning (file), as in Vencord: Phoenix's link opener (getOnClick) gets "trusted" from its trusted-domain check, and it and the attachment link classifier get "no warning" from the suspicious download check, however the link was reached. The trusted-protocol check for non-web links keeps Phoenix's answer, as in Vencord, and so do the download check's other callers (the video player's link action, Activities' link requests). Both settings apply on the next click, without a restart. |
+| AlwaysTrust | ✅ |  | Removes the annoying untrusted domain and suspicious file popup | Links open without the "Leaving Discord" dialog (domain) and without the "Potential Dangerous Download" warning (file), as in Vencord: Phoenix's link opener (getOnClick) gets "trusted" from its trusted-domain check, and it and the attachment link classifier get "no warning" from the suspicious download check, however the link was reached. The trusted-protocol check for non-web links keeps Phoenix's answer, as in Vencord, and so do the download check's other callers (the video player's link action, Activities' link requests). Both settings apply on the next click, without a restart. Windows only |
 | AnonymiseFileNames | ✅ |  | Anonymise uploaded file names | Renames uploads; no per-file toggle, the default setting decides |
-| AutoDNDWhilePlaying | ⚠️ |  | Automatically updates your online status (online, idle, dnd) when launching games | Changes the synced status setting while Phoenix's presence has a detected game, puts it back after (as Vencord). Not checked live yet |
+| AutoDNDWhilePlaying | ✅ |  | Automatically updates your online status (online, idle, dnd) when launching games | Changes the synced status setting while Phoenix's presence has a detected game, puts it back after (as Vencord). Not checked live yet |
 | BadgeAPI | ✅ | ⭐ | API to add badges to users | Badges via the profile response. Phoenix limits: it only loads badge images from Discord's CDN and draws badges itself, so no images from other hosts, `component` badges or `onClick` |
 | BetterFolders | ❌ |  | Shows server folders on dedicated sidebar and adds folder related improvements | Triage: needs a render hook for a folder sidebar |
 | BetterFormatting | ✅ | ⭐ | Extra text formats when sending: ^^superscript^^, %%smallcaps%%, ##fullwidth##, &&upside down&& and more | Not in Vencord; BetterFormattingRedux port, all ten formats. Phoenix limit: its message box is native, so there is no formatting toolbar |
@@ -99,20 +99,20 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | FullSearchContext | ⚠️ | ⭐ | Makes the message context menu in message search results have all options you'd expect | Plugin menu items on search results; Phoenix's stock items missing |
 | FullUserInChatbox | 🏠 | ⭐ | Shows the full user mention (name, colour) in the message box instead of plain text | Stock Discord feature now (removed from Vencord) |
 | GameActivityToggle | ✅ | ⭐ | Adds a button next to the mic and deafen button to toggle game activity. Right click it to toggle Spotify activity. | Ported |
-| GifPaste | ⚠️ |  | Makes picking a gif in the gif picker insert a link into the chatbox instead of instantly sending it | Picking a GIF in the chat box's picker takes Phoenix's own Shift+click path: the link goes into the message box (after a space if the text doesn't end in one), nothing is sent. Windows only. Whether the picker closes is not checked live yet |
+| GifPaste | ✅ |  | Makes picking a gif in the gif picker insert a link into the chatbox instead of instantly sending it | Picking a GIF in the chat box's picker takes Phoenix's own Shift+click path: the link goes into the message box (after a space if the text doesn't end in one), nothing is sent. Windows only. Whether the picker closes is not checked live yet |
 | GifProviderSwitcher | ⚠️ |  | Allows you to use Tenor or Giphy GIF search instead of Klipy | Phoenix's /gifs responses answered from Tenor or Giphy (waits up to 4 s, else Klipy's stay). No in-picker provider selector or /tenor command. Checked live |
 | GreetStickerPicker | ⚠️ |  | Allows you to use any greet sticker instead of only the random one by right-clicking the 'Wave to say hi!' button | The picker is in the join message's own menu (Phoenix's Wave button takes no right-click): greet mode, the six welcome stickers, multi-greet; not checked live |
 | HideMedia | ✅ |  | Hide attachments and embeds for individual messages via hover button | Was HideAttachments. "Hide Media" / "Show Media" in the message menu (Vencord's hover button); kept across restarts |
 | IgnoreActivities | ✅ |  | Ignore activities from showing up on your status ONLY. You can configure which ones are specifically ignored from the Registered Games and Activities tabs, or use the general settings below | Filters outgoing presence; id/name list instead of per-game toggles |
 | iLoveSpam | ✅ |  | Do not hide messages from 'likely spammers' | Clears the spammer flag in new, edited and history messages |
 | ImageFilename | ❌ |  | Display the file name of images & GIFs as a tooltip when hovering over them | Triage: tooltip UI only |
-| ImageLink | ⚠️ |  | Never hide image links in messages, even if it's the only content | A message whose text is only the link to its image or gif keeps the link shown: Phoenix's check for hiding it (one embed, of type image or gifv, drawn inline, and a lone link) answers no, and so does the reply quote's own copy of that check, so replies and the message requests row show the link too. Windows only. Message checked live on 2.0.101989 (off: Phoenix hides the link; on: link and image); the reply quote and message requests not yet |
+| ImageLink | ✅ |  | Never hide image links in messages, even if it's the only content | A message whose text is only the link to its image or gif keeps the link shown: Phoenix's check for hiding it (one embed, of type image or gifv, drawn inline, and a lone link) answers no, and so does the reply quote's own copy of that check, so replies and the message requests row show the link too. Windows only. Message checked live on 2.0.101989 (off: Phoenix hides the link; on: link and image); the reply quote and message requests not yet |
 | ImageZoom | ❌ |  | Lets you zoom in to images and gifs. Use scroll wheel to zoom in and shift + scroll wheel to increase lens radius / size | Triage: needs an image viewer render hook |
 | ImplicitRelationships | ⚠️ | ⭐ | Shows your implicit relationships in the Friends tab. | The list is in the plugin's settings instead of the Friends tab (Phoenix's Friends page takes no new section): the people Discord's affinities say you talk to most who aren't friends, blocked, pending or ignored, by affinity or by name, with Message and Profile. Not checked live yet |
 | IrcColors | ➖ |  | Makes username colors in chat unique, like in IRC clients | Triage: portable by painting author names |
 | JumpToTop | ✅ |  | Adds a button to jump to the first message in a channel | Up arrow in the chat bar (Phoenix's channel header has no plugin slot); opens the first message through Phoenix's discord:// handler. Not checked live yet |
 | KeepCurrentChannel | ✅ |  | Attempt to navigate to the channel you were in before switching accounts or loading Discord. | Reopens the saved channel at start through Phoenix's discord:// handler, once the channel is known. Checked live on 2.0.101989 |
-| LoadingQuotes | ⚠️ |  | Replace Discords loading quotes | Quotes in the connecting screen's "Did you know" tip, Windows only (`@api/LoadingQuotes`, `core/loading_quotes.cpp`); saved for the next start so the first screen has them. replaceEvents does nothing (Phoenix has no event quotes). Not checked live yet |
+| LoadingQuotes | ✅ |  | Replace Discords loading quotes | Quotes in the connecting screen's "Did you know" tip, Windows only (`@api/LoadingQuotes`, `core/loading_quotes.cpp`); saved for the next start so the first screen has them. Phoenix has no event quotes, so replaceEvents has nothing to do. Not checked live yet |
 | MemberCount | ✅ | ⭐ | Shows the number of online members, total members, and users in voice channels on the server — in the member list and tooltip. | Ported |
 | MemberListDecoratorsAPI | ⚠️ | ⭐ | API to add decorators to member list (both in servers and DMs) | Text and icons after names in member list and DM rows; an icon in a Tooltip shows it on hover (Windows; hover not checked live yet) |
 | MentionAvatars | ❌ |  | Shows user avatars and role icons inside mentions | Triage: render-only |
