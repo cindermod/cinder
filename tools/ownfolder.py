@@ -65,7 +65,7 @@ def hide(value, root):
     tool's folder, "<cinder>" for this repo and "~" for the home folder, which has the user's name in
     it. Also where the text has other slashes, or doubled ones."""
     if isinstance(value, dict):
-        return {k: hide(v, root) for k, v in value.items()}
+        return {hide(k, root): hide(v, root) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [hide(v, root) for v in value]
     if not isinstance(value, str):
