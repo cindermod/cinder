@@ -199,7 +199,7 @@ export function makeLists(given = {}) {
         [PATHS.profile]: () => ({ default: function YouScreenUserProfileContent({ user }) {
             React.useState(0);
             const parts = [jsx("Avatar", {}), jsx("Status", {}), jsx("NameAndButtons", { user }), jsx("View", { style: { flex: 1 }, onLayout() { }, children: [jsx("Tabs", {}), jsx("Pages", {})] })];
-            return jsx("AnimatedView", { children: jsx(LayerScope, { zIndex: 1, children: jsxs("View", { children: state.otherProfile ? parts.slice(1) : parts }) }) });
+            return jsx("AnimatedView", { children: jsx(LayerScope, { zIndex: 1, children: jsxs("View", { children: state.otherProfile ? [...parts, jsx("More", {})] : parts }) }) });
         } }),
         [PATHS.settings]: () => ({ createList: p => ({ type: "list", ...p }), createPressable: p => ({ type: "pressable", ...p }) }),
         "modules/user_settings/overview/native/SettingsOverviewScreen.tsx": r => ({ default: function SettingsOverviewScreen() {
