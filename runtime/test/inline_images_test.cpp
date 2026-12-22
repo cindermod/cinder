@@ -1,0 +1,240 @@
+// Pictures' places (core/inline_icons.cpp) without Phoenix: every way a download can end, at every step,
+// and whether its place among the 240 and among the six downloads at once comes back, once. The runtime's
+// own file is linked in; the network, the clock, the window and Phoenix's paint are made up here.
+//   test\inline_images_test.cmd   (from runtime/)
+#include <windows.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdarg>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+#include "core/fetch.h"
+#include "core/image_policy.h"
+#include "core/inline_icons.h"
+#include "core/symbols.h"
+#include "ui/native_page.h"
+#include "ui/tooltip.h"
+
+using namespace std::chrono_literals;
+static int g_fail = 0, g_checks = 0;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("line %d: %s failed\n", __LINE__, #c); } } while (0)
+
+// ---- time
+static std::mutex g_time_mu;
+static std::condition_variable g_time_cv;
+static TestClock::time_point g_now{} ;
+static int g_waiting_threads = 0;
+TestClock::time_point TestClock::now() noexcept { std::lock_guard<std::mutex> l(g_time_mu); return g_now; }
+void TestClock::wait(duration d) {
+    std::unique_lock<std::mutex> l(g_time_mu);
+    const auto end = g_now + d;
+    g_waiting_threads++;
+    g_time_cv.wait(l, [&] { return g_now >= end; });
+    g_waiting_threads--;
+}
+
+// ---- the network: downloads wait here until the test ends them
+struct Load { std::string url; std::function<void(FetchResult)> done; };
+static std::mutex g_net_mu;
+static std::vector<Load> g_loads;
+static size_t g_started = 0, g_most = 0;
+static bool g_no_thread = false;      // cinder_fetch's own answer when Windows gives it no thread
+void cinder_fetch_no_redirect(std::string, std::string url, std::vector<std::pair<std::string, std::string>>, std::string,
+                              std::function<void(FetchResult)> done) {
+    if (g_no_thread) { g_started++; FetchResult r; r.error = "no thread"; done(r); return; }
+    std::lock_guard<std::mutex> l(g_net_mu);
+    g_loads.push_back({std::move(url), std::move(done)});
+    g_started++;
+    g_most = (std::max)(g_most, g_loads.size());
+}
+static size_t running() { std::lock_guard<std::mutex> l(g_net_mu); return g_loads.size(); }
+
+// A 1 x 1 PNG.
+static const unsigned char kPng[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x9d, 0x74, 0x66, 0x1a, 0x00, 0x00, 0x00, 0x19, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0xd0,
+    0xc0, 0xc0, 0xf0, 0xff, 0xff, 0x7f, 0x06, 0x86, 0x06, 0x46, 0x08, 0x07, 0x02, 0x00, 0x71, 0x4c, 0x06, 0x7d, 0xb1, 0x9f, 0x99, 0x7d, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+
+enum End { Good, NotFound, TooMany, ServerError, NoNetwork, Garbage, Empty, Redirect, kEnds };
+static const char* const kEndNames[kEnds] = {"loaded", "404", "429", "503", "no network", "no picture", "empty", "redirect"};
+static FetchResult result(End end) {
+    FetchResult r;
+    r.status = end == NotFound ? 404 : end == TooMany ? 429 : end == ServerError ? 503 : end == NoNetwork ? 0 : end == Redirect ? 302 : 200;
+    if (end == Good) r.body.assign((const char*)kPng, sizeof kPng);
+    if (end == Garbage) r.body = "<html>";
+    return r;
+}
+// Ends one running download, on a thread of its own as cinder_fetch does. False: none is running.
+static bool end_one(End end, size_t which = 0) {
+    Load l;
+    {
+        std::lock_guard<std::mutex> lk(g_net_mu);
+        if (g_loads.empty()) return false;
+        which %= g_loads.size();
+        l = std::move(g_loads[which]);
+        g_loads.erase(g_loads.begin() + (long long)which);
+    }
+    std::thread([&] { l.done(result(end)); }).join();
+    return true;
+}
+
+// ---- the rest of the runtime
+void vp_log(const char*, ...) {}
+static uint8_t g_exe[64];
+static void* paint_svg(void*, const float*, void*, const uint8_t*, size_t, const float*, const float*, void*) { return nullptr; }
+static int g_painted = 0;
+static void* paint_image(void*, const float*, const float*, const float*, void* arc, size_t, uint8_t) {
+    g_painted++;
+    InterlockedDecrement64((volatile LONG64*)arc);   // Phoenix consumes the reference
+    return nullptr;
+}
+uint8_t* cinder_symbol_opt(const char* name) {
+    return !strcmp(name, "paint_svg") ? (uint8_t*)&paint_svg : !strcmp(name, "paint_image") ? (uint8_t*)&paint_image : nullptr;
+}
+int64_t cinder_field(const char*, int64_t baseline) { return baseline; }
+int64_t cinder_field_opt(const char* name, int64_t absent) { return !strcmp(name, "render_image_shift") ? 8 : absent; }
+void* modal_app() { return g_exe; }
+void cinder_tooltip_region(const float[4], const std::string&, const void*, void*) {}
+static bool g_open = false;
+bool modal_refresh_soon() { return g_open; }
+void native_page_request_redraw() {}
+
+// ---- what a window does
+static std::string address(const std::string& set, int i) { return "https://cdn.discordapp.com/embed/avatars/" + set + ".png?n=" + std::to_string(i); }
+struct Shown { int marked = 0, loaded = 0; };
+static Shown render(const std::string& set, int n, int first = 0) {
+    Shown s;
+    CHECK(image_policy::allowed(address(set, 0)));   // (else this would test nothing)
+    for (int i = first; i < first + n; i++) {
+        s.marked += !inline_image_marker(address(set, i), 32, 32, 0).empty();
+        s.loaded += inline_image_ready(address(set, i), 32, 32, 0);
+    }
+    return s;
+}
+// Moves the clock on, and lets a thread that waited for it finish.
+static void pass(TestClock::duration d) {
+    { std::lock_guard<std::mutex> l(g_time_mu); g_now += d; }
+    g_time_cv.notify_all();
+    Sleep(5);
+}
+// Every place and every download is free again: 240 new pictures get a place and load, six at a time.
+static void all_free(const char* after) {
+    static int round = 0;
+    const std::string set = "free" + std::to_string(round++);
+    pass(6min);                       // nothing is kept, nobody waits for a retry, a new minute
+    const size_t before = g_started;
+    const Shown first = render(set, 241);
+    const size_t at_once = running();
+    while (end_one(Good)) {}
+    const Shown then = render(set, 240);
+    if (first.marked != 240 || at_once != 6 || then.loaded != 240 || g_started - before != 240)
+        printf("after %s: %d of 240 places, %zu of 6 at once, %d loaded, %zu downloads\n", after, first.marked, at_once, then.loaded, g_started - before);
+    CHECK(first.marked == 240 && at_once == 6 && then.loaded == 240 && g_started - before == 240);
+    CHECK(running() == 0);
+}
+
+int main() {
+    CHECK(inline_icons_init(g_exe));
+    all_free("the start");
+
+    // Every way to end, the first six at each step: 0 to 6 ended before the window closes, the rest after.
+    for (int end = 0; end < kEnds; end++)
+        for (int before = 0; before <= 6; before++) {
+            const std::string name = std::string(kEndNames[end]) + ", " + std::to_string(before) + " before the window closed";
+            pass(6min);
+            g_open = true;
+            const Shown s = render("end" + std::to_string(end) + "-" + std::to_string(before), 241);
+            CHECK(s.marked == 240 && running() == 6);
+            for (int i = 0; i < before; i++) end_one((End)end, (size_t)i);
+            g_open = false;                           // closed: nobody asks again
+            pass(1200ms);
+            while (end_one((End)end, 3)) {}
+            all_free(name.c_str());
+        }
+
+    // The live case (#480): closed after 1.2 s, opened again, left open. 240 of 241.
+    pass(6min);
+    render("live", 241);
+    for (int i = 0; i < 20; i++) end_one(Good);
+    pass(1200ms);
+    for (int i = 0; i < 40; i++) { end_one(Good); }
+    pass(5s);
+    Shown s;
+    for (int second = 0; second < 200; second++) {
+        s = render("live", 241);
+        for (int i = 0; i < 6; i++) end_one(Good);
+        pass(1s);
+    }
+    CHECK(s.marked == 240 && s.loaded == 240);
+
+    // The same with two other pictures downloaded in the same minute: the last two have to wait for the next.
+    pass(6min);
+    render("two", 2);
+    while (end_one(Good)) {}
+    pass(4s);
+    for (int second = 0; second < 200; second++) {
+        if (second < 2 || second > 5) s = render("late", 241);
+        for (int i = 0; i < 60; i++) end_one(Good);
+        pass(1s);
+    }
+    CHECK(s.marked == 240 && s.loaded == 240);
+
+    // Two other pictures that stay on the screen.
+    pass(6min);
+    for (int second = 0; second < 200; second++) {
+        render("badge", 2);
+        s = render("beside", 241);
+        for (int i = 0; i < 60; i++) end_one(Good);
+        pass(1s);
+    }
+    printf("beside two pictures that stay: %d of 241\n", s.loaded);
+    CHECK(s.loaded == 238);
+    while (end_one(Good)) {}
+
+    // Asked for again while it loads: one download, one place.
+    pass(6min);
+    size_t was = g_started;
+    for (int i = 0; i < 50; i++) render("again", 1);
+    CHECK(g_started - was == 1);
+    while (end_one(Good)) {}
+    all_free("a second request");
+
+    // Windows gives no thread: the answer comes before the request returns.
+    pass(6min);
+    g_no_thread = true;
+    render("none", 241);
+    g_no_thread = false;
+    CHECK(running() == 0);
+    all_free("no thread");
+
+    // Painted, inside a line of text: the reference Phoenix got is given back, so the place is too.
+    pass(6min);
+    std::vector<std::string> lines;
+    for (int i = 0; i < 240; i++) lines.push_back(inline_image_marker(address("painted", i), 32, 32, 0, true));
+    while (end_one(Good)) {}
+    for (const std::string& line : lines) {
+        const InlineGlyph glyph{0, 10, 20, 30};
+        float first[5];
+        inline_icons_paint_glyphs((const uint8_t*)line.data(), line.size(), &glyph, 1, 16, g_exe, g_exe, first);
+    }
+    CHECK(g_painted == 240);
+    all_free("240 painted pictures");
+    // The old lines now name places with other pictures in them: nothing is painted for them.
+    for (const std::string& line : lines) {
+        const InlineGlyph glyph{0, 10, 20, 30};
+        float first[5];
+        inline_icons_paint_glyphs((const uint8_t*)line.data(), line.size(), &glyph, 1, 16, g_exe, g_exe, first);
+    }
+    CHECK(g_painted == 240);
+    printf("inline_images_test: %d checks, %d failed, at most %zu at once\n", g_checks, g_fail, g_most);
+    CHECK(g_most == 6);
+    return g_fail ? 1 : 0;
+}

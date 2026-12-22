@@ -118,7 +118,9 @@ export default definePlugin({
    themselves, a few at a time, all 60 within about 10 seconds.
 2. Scroll and hover while they load: nothing jumps, and the window stays smooth.
 3. Close the window while pictures still load, open it again: the rest appear by themselves.
-4. With `N = 241`: 240 pictures appear and one row stays blank. Leave it open for ten minutes and count
+4. In a channel without pictures of Cinder's (MessageLinkEmbeds' embeds, for example), with `N = 241`:
+   240 pictures appear and one row stays blank. Every other picture Cinder keeps ready takes one of the
+   240 too, also below a message that is scrolled away. Leave it open for ten minutes and count
    the requests to cdn.discordapp.com for `embed/avatars` (a proxy or the network log): 240 in all, never
    more than 6 at the same time. The CPU use goes back to what it was.
 5. Close it, wait 5 seconds, open the settings of a plugin with other pictures (ReviewDB's list): they load.
