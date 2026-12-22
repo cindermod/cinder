@@ -12,15 +12,19 @@
  * accept (POST /invites/:code) or join (PUT /guilds/:id/members/@me) succeeds, or when a join
  * request is approved. The settings are saved with Discord's API through Phoenix's client
  * (PATCH /users/@me/guilds/:id/settings, what Discord's updateGuildNotificationSettings sends).
- * The server menu has "Apply NewGuildSettings", as on Vencord. "Show all channels" is not
- * available on Phoenix yet.
+ * The server menu has "Apply NewGuildSettings", as on Vencord.
+ * "Show all channels" is the request Discord's web client makes for "Show All Channels" in the server
+ * menu (read in its code, 2026-12-22): PATCH /users/@me/guilds/settings with the server's flags,
+ * OPT_IN_CHANNELS_ON taken out.
  */
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
+import { hasGuildFeature } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
-import { Menu, RestAPI, UserStore } from "@webpack/common";
+import { GuildSettingsFlags } from "@vencord/discord-types/enums";
+import { GuildStore, Menu, RestAPI, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
 const logger = new Logger("NewGuildSettings");
 
@@ -61,7 +65,7 @@ const settings = definePluginSettings({
         default: true
     },
     showAllChannels: {
-        description: "Show all channels automatically (not available on Phoenix yet)",
+        description: "Show all channels automatically",
         type: OptionType.BOOLEAN,
         default: true
     }
@@ -70,6 +74,27 @@ const settings = definePluginSettings({
 function updateGuildNotificationSettings(guildId: string, body: Record<string, unknown>) {
     return RestAPI.patch({ url: `/users/@me/guilds/${guildId}/settings`, body })
         .catch(e => logger.error(`could not update settings of ${guildId}:`, e.message));
+}
+
+// Servers whose flags may still be on their way: Discord sends them after the join, and again after
+// the settings below are saved. id -> until when that counts as part of the join.
+const awaited = new Map<string, number>();
+const AWAIT_MS = 10_000;
+
+// A server that isn't a community shows all its channels anyway.
+function showAllChannels(guildId: string) {
+    if (!hasGuildFeature(GuildStore.getGuild(guildId), "COMMUNITY") || !UserGuildSettingsStore.isOptInEnabled(guildId)) return false;
+    // The other flags are the user's own and go back as they are.
+    const flags = UserGuildSettingsStore.getGuildFlags(guildId) & ~GuildSettingsFlags.OPT_IN_CHANNELS_ON;
+    RestAPI.patch({ url: "/users/@me/guilds/settings", body: { guilds: { [guildId]: { flags } } } })
+        .catch(e => logger.error(`could not show all channels of ${guildId}:`, e.message));
+    return true;
+}
+
+function onNews(guildId: string | undefined) {
+    const until = guildId && awaited.get(guildId);
+    if (!until) return;
+    if (Date.now() > until || !settings.store.showAllChannels || showAllChannels(guildId)) awaited.delete(guildId);
 }
 
 function applyDefaultSettings(guildId: string | null | undefined) {
@@ -86,6 +111,7 @@ function applyDefaultSettings(guildId: string | null | undefined) {
             message_notifications: settings.store.messages,
         });
     }
+    if (settings.store.showAllChannels && !showAllChannels(guildId)) awaited.set(guildId, Date.now() + AWAIT_MS);
 }
 
 export default definePlugin({
@@ -118,7 +144,11 @@ export default definePlugin({
         },
     },
 
+    stop: () => awaited.clear(),
+
     flux: {
+        USER_GUILD_SETTINGS_UPDATE({ guildId }) { onNews(guildId); },
+        GUILD_CREATE({ id }) { onNews(id); },
         GUILD_JOIN_REQUEST_UPDATE({ guildId, guild_id, request, status }) {
             if (status === "APPROVED" && request?.user_id === UserStore.getCurrentUser()?.id)
                 applyDefaultSettings(guildId ?? guild_id);

@@ -414,7 +414,7 @@ export const TypingStore = {
 // Notification settings per server (Vencord's UserGuildSettingsStore: mutes and notification levels).
 // Levels as Discord's: 0 all messages, 1 only mentions, 2 nothing, 3 not set (the server's default /
 // the server's setting for a channel).
-const guildSettings = new Map();   // guildId ("" for DMs) -> { muted, until, level, suppressEveryone, suppressRoles, channels: Map(channelId -> { muted, until, level }) }
+const guildSettings = new Map();   // guildId ("" for DMs) -> { muted, until, level, suppressEveryone, suppressRoles, flags, channels: Map(channelId -> { muted, until, level }) }
 const activeMute = o => !!o?.muted && (!o.until || Date.parse(o.until) > Date.now());
 function putGuildSettings(e) {
     if (!e) return;
@@ -423,7 +423,7 @@ function putGuildSettings(e) {
         channels.set(c.channel_id, { muted: !!c.muted, until: c.mute_config?.end_time ?? null, level: c.message_notifications ?? 3 });
     guildSettings.set(e.guild_id ?? "", {
         muted: !!e.muted, until: e.mute_config?.end_time ?? null, level: e.message_notifications ?? 3,
-        suppressEveryone: !!e.suppress_everyone, suppressRoles: !!e.suppress_roles, channels,
+        suppressEveryone: !!e.suppress_everyone, suppressRoles: !!e.suppress_roles, flags: e.flags ?? 0, channels,
     });
 }
 const channelOverride = (g, channelId) => g?.channels.get(channelId) ?? g?.channels.get(channels.get(channelId)?.parent_id);
@@ -440,6 +440,10 @@ export const UserGuildSettingsStore = {
     getChannelMessageNotifications: (guildId, channelId) => channelOverride(guildSettings.get(guildId ?? ""), channelId)?.level ?? 3,
     isSuppressEveryoneEnabled: guildId => !!guildSettings.get(guildId ?? "")?.suppressEveryone,
     isSuppressRolesEnabled: guildId => !!guildSettings.get(guildId ?? "")?.suppressRoles,
+    // GuildSettingsFlags.
+    getGuildFlags: guildId => guildSettings.get(guildId ?? "")?.flags ?? 0,
+    // Whether the server shows only the channels you follow ("Show All Channels" is off).
+    isOptInEnabled: guildId => !!(UserGuildSettingsStore.getGuildFlags(guildId) & 16384),
     getName: () => "UserGuildSettingsStore",
 };
 
