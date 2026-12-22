@@ -2,6 +2,11 @@
 # Dry runs of install.sh for Linux and macOS (also on Windows under Git Bash), each transcript saved.
 #   python install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT
 set -u
+# The runs unpack made-up packages for real. Without these tools dozens of them fail, and none of
+# the failures says why.
+command -v brotli >/dev/null 2>&1 || command -v node >/dev/null 2>&1 || need="brotli or node"
+command -v unzip >/dev/null 2>&1 || need="${need:+$need, and }unzip"
+[ -z "${need:-}" ] || { echo "run_sh.sh needs $need" >&2; exit 2; }
 out=${1:?usage: run_sh.sh FIXTURES_OUT}
 here=$(cd "$(dirname "$0")" && pwd)
 script=$here/../install.sh
