@@ -193,6 +193,69 @@ def version_warnings(found, version, head):
     return out
 
 
+# ---- the QuickJS each runtime was built with ---------------------------------------------------
+# core/js.cpp carries "CINDER-QUICKJS-COMMIT:<commit>" (runtime/tools/qjs_stamp.py header). A build
+# that reused QuickJS objects of an older submodule commit would ship the old engine silently.
+
+QJS_SUBMODULE = "runtime/third_party/quickjs"
+QJS_MARK = re.compile(rb"CINDER-QUICKJS-COMMIT:([0-9a-f]{40}(?:-dirty)?|unknown)")
+
+
+def runtime_binaries(path, name):
+    """The Cinder runtime binaries in an asset, as (where, bytes): vpcore-*.dll itself, the
+    libcinder.so in the Linux bundle, the libcinder.dylib in the macOS installer. [] for the rest."""
+    if name.startswith("vpcore-"):
+        with open(path, "rb") as f:
+            return [(name, f.read())]
+    if name.startswith("cinder-linux-"):
+        with tarfile.open(path, "r:gz") as t:
+            return [(f"{name} {m.name}", t.extractfile(m).read()) for m in t.getmembers()
+                    if m.isfile() and os.path.basename(m.name) == "libcinder.so"]
+    if name.startswith("CinderInstaller-macos-"):
+        with zipfile.ZipFile(path) as z:
+            return [(f"{name} {n}", z.read(n)) for n in z.namelist() if n.endswith("/libcinder.dylib")]
+    return []
+
+
+def quickjs_commit(data):
+    """The QuickJS commit a runtime binary says it was built with, None when it says none."""
+    m = QJS_MARK.search(data)
+    return m.group(1).decode() if m else None
+
+
+def submodule_quickjs(head="HEAD"):
+    """The QuickJS commit the release commit pins (the submodule's gitlink), None when unknown."""
+    try:
+        c = _git("rev-parse", f"{head}:{QJS_SUBMODULE}").strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return c if re.fullmatch(r"[0-9a-f]{40}", c) else None
+
+
+def quickjs_warnings(found, expected):
+    """What is wrong with the QuickJS the runtimes were built with: each must say the submodule's
+    commit, without local changes."""
+    out = []
+    for name, path in sorted(found.items()):
+        try:
+            binaries = runtime_binaries(path, name)
+        except (OSError, tarfile.TarError, zipfile.BadZipFile) as e:
+            out.append(f"{name}: could not read its runtime to check QuickJS ({e.__class__.__name__})")
+            continue
+        for where, data in binaries:
+            c = quickjs_commit(data)
+            if c is None or c == "unknown":
+                out.append(f"{where} does not say which QuickJS it was built with (build it again)")
+            elif c.endswith("-dirty"):
+                out.append(f"{where} was built with local changes in QuickJS ({c[:12]}-dirty)")
+            elif not expected:
+                out.append(f"{where} was built with QuickJS {c[:12]}, and the submodule's commit could not be read")
+            elif c != expected:
+                out.append(f"{where} was built with QuickJS {c[:12]}, the submodule is {expected[:12]} "
+                           "(stale objects: build it again)")
+    return out
+
+
 # ---- release notes --------------------------------------------------------------------------
 
 TITLE_RE = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^()]*)\))?(?P<bang>!)?: (?P<subject>.+)$")
@@ -347,7 +410,8 @@ def build(args):
     return {
         "version": version, "build": build_id, "tag": tag, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
-        "warnings": version_warnings(found, version, head), "out": out, "dl": dl, "notes": notes,
+        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs()),
+        "out": out, "dl": dl, "notes": notes,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
     }
 

@@ -50,9 +50,17 @@ def fake_pe(rcdata2):
     return bytes(head + rsrc)
 
 
-def fake_dist(root, names=NAMES, built=None):
+QJS = release.submodule_quickjs() or "6ec23107805f2bec02cd06d70eceee037c6095b9"
+
+
+def qjs_mark(commit):
+    return b"" if commit is None else b"\0CINDER-QUICKJS-COMMIT:" + commit.encode() + b"\0"
+
+
+def fake_dist(root, names=NAMES, built=None, qjs=QJS):
     """Release assets like make_fixtures.py writes them (smaller, no Phoenix packages), each saying
-    it is `built` (default: this release from this commit)."""
+    it is `built` (default: this release from this commit), the runtimes built with QuickJS `qjs`
+    (default: the submodule's commit; None: no QuickJS commit at all)."""
     built = BUILT if built is None else built
     dist = os.path.join(root, "dist")
     os.makedirs(dist, exist_ok=True)
@@ -65,7 +73,7 @@ def fake_dist(root, names=NAMES, built=None):
                 z.writestr("VERSION", built + "\n")
         elif name == "cinder-linux-x86_64.tar.gz":
             with tarfile.open(fileobj=buf, mode="w:gz") as t:
-                for n, data in (("libcinder.so", make_fixtures.ELF_X64), ("patcher/linux.py", b"# fake\n"),
+                for n, data in (("libcinder.so", make_fixtures.ELF_X64 + qjs_mark(qjs)), ("patcher/linux.py", b"# fake\n"),
                                 ("VERSION", f"{built}\n".encode())):
                     info = tarfile.TarInfo(n)
                     info.size = len(data)
@@ -74,10 +82,12 @@ def fake_dist(root, names=NAMES, built=None):
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("Cinder Installer.app/Contents/MacOS/CinderInstaller", b"fake installer")
                 z.writestr("Cinder Installer.app/Contents/Info.plist", make_fixtures.PLIST.format(v=built))
+                z.writestr("Cinder Installer.app/Contents/Resources/Cinder.app/Contents/Resources/libcinder.dylib",
+                           b"\xcf\xfa\xed\xfe fake dylib" + qjs_mark(qjs))
         elif name == "CinderInstaller-windows-x86_64.exe":
             buf.write(fake_pe(built.encode()))
         else:
-            buf.write(b"MZ fake " + name.encode())
+            buf.write(b"MZ fake " + name.encode() + (qjs_mark(qjs) if name.startswith("vpcore-") else b""))
         with open(os.path.join(dist, name), "wb") as f:
             f.write(buf.getvalue())
     compat = os.path.join(root, "compat.json")
@@ -259,6 +269,32 @@ def test_embedded_versions(tmp_path):
         z.writestr("Cinder.exe", b"MZ")
     w = release.version_warnings({NAMES[0]: os.path.join(d, NAMES[0])}, VERSION, HEAD)
     assert len(w) == 1 and "does not say which Cinder build" in w[0], w
+
+
+def test_quickjs_commits(tmp_path):
+    root = str(tmp_path)
+
+    def warns(qjs, expected=QJS):
+        d, _ = fake_dist(os.path.join(root, re.sub(r"\W", "_", str(qjs))), qjs=qjs)
+        return release.quickjs_warnings({n: os.path.join(d, n) for n in NAMES}, expected)
+
+    assert release.quickjs_commit(qjs_mark(QJS)) == QJS
+    assert warns(QJS) == []
+    # the three runtimes: the Windows dll, the Linux bundle's libcinder.so, the macOS app's dylib
+    w = warns("deadbeef" * 5)
+    assert len(w) == 3 and all("was built with QuickJS deadbeefdead, the submodule is " + QJS[:12] in x for x in w), w
+    assert any(x.startswith("vpcore-windows-x86_64.dll ") for x in w)
+    assert any("libcinder.so" in x for x in w) and any("libcinder.dylib" in x for x in w)
+    w = warns(QJS + "-dirty")
+    assert len(w) == 3 and all("local changes in QuickJS" in x for x in w), w
+    w = warns(None)
+    assert len(w) == 3 and all("does not say which QuickJS" in x for x in w), w
+    w = warns("unknown")
+    assert len(w) == 3 and all("does not say which QuickJS" in x for x in w), w
+    w = warns(QJS, expected=None)
+    assert len(w) == 3 and all("submodule's commit could not be read" in x for x in w), w
+    # the submodule's gitlink of this checkout
+    assert re.fullmatch(r"[0-9a-f]{40}", release.submodule_quickjs() or ""), "no QuickJS gitlink at HEAD"
 
 
 def test_draft_needs_token(tmp_path):

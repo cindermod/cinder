@@ -36,6 +36,13 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/http_url.h"
 #include "core/link_schemes.h"
 #include "quickjs.h"
+// The QuickJS commit this build compiled (tools/qjs_stamp.py header, from the build scripts).
+#if __has_include("out/gen/qjs_commit.h")
+#include "out/gen/qjs_commit.h"
+#endif
+#ifndef CINDER_QJS_COMMIT
+#define CINDER_QJS_COMMIT "unknown"
+#endif
 #include "core/platform.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
@@ -70,7 +77,19 @@ void native_page_set_option_state(const std::string& plugin, const std::vector<s
 
 bool ui_open_deep_link(const std::string& url);   // ui/navigate.cpp; platform/mac/unported_mac.cpp (__native.navigate)
 
+// In the binary as text, "CINDER-QUICKJS-COMMIT:<40 hex>[-dirty]": tools/release.py refuses a build
+// whose QuickJS isn't the submodule's commit. External, so the whole string is kept.
+extern "C" const char cinder_qjs_commit_mark[] = "CINDER-QUICKJS-COMMIT:" CINDER_QJS_COMMIT;
+
 namespace {
+
+// For the log line: "97251ae", "97251ae-dirty" or "unknown".
+std::string qjs_commit_short() {
+    std::string c = cinder_qjs_commit_mark + (sizeof("CINDER-QUICKJS-COMMIT:") - 1);
+    if (c.size() < 40) return c;
+    bool dirty = c.size() > 40 && c.compare(40, std::string::npos, "-dirty") == 0;
+    return c.substr(0, 7) + (dirty ? "-dirty" : "");
+}
 
 JSRuntime* g_rt = nullptr;
 JSContext* g_ctx = nullptr;
@@ -1332,7 +1351,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
             if (!p.gateway.empty()) g_icpt_any = true;
         }
     }
-    vp_log("js: %d plugin(s) loaded, %d failed (QuickJS %s)", loaded, failed, JS_GetVersion());
+    vp_log("js: %d plugin(s) loaded, %d failed (QuickJS %s (%s))", loaded, failed, JS_GetVersion(), qjs_commit_short().c_str());
     return true;
 }
 
