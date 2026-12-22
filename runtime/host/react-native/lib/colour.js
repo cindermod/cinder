@@ -4,17 +4,18 @@
 const BACKGROUND = { light: 1, dark: 0.012 };   // relative luminance: white, and the dark themes' about #1c1d22
 const ENOUGH = 3;                               // the contrast WCAG asks for in large or bold text
 
+const parts = color => [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
 const channel = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
-const luminance = rgb => 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
-const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+const luminance = ([r, g, b]) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+const between = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+export const contrast = (a, b) => between(luminance(parts(a)), luminance(parts(b)));
 
 // The same colour, mixed with black (light themes) or white (dark ones) as little as it takes.
 export function readable(color, light) {
-    const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
-    const behind = light ? BACKGROUND.light : BACKGROUND.dark;
-    for (let mix = 0; mix <= 1; mix += 0.1) {
+    const rgb = parts(color), behind = light ? BACKGROUND.light : BACKGROUND.dark;
+    for (let mix = 0; mix < 1; mix += 0.1) {
         const now = rgb.map(c => Math.round(c + ((light ? 0 : 255) - c) * mix));
-        if (contrast(luminance(now), behind) >= ENOUGH) return `#${now.map(c => c.toString(16).padStart(2, "0")).join("")}`;
+        if (between(luminance(now), behind) >= ENOUGH) return `#${now.map(c => c.toString(16).padStart(2, "0")).join("")}`;
     }
     return light ? "#000000" : "#ffffff";
 }
