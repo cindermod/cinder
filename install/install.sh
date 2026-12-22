@@ -1061,22 +1061,44 @@ discord_url_ok() {
    case ${1#https://"$h"} in /distro/phoenix/*) return 0 ;; *) return 1 ;; esac
 }
 
+# url_channel URL: the channel a Discord package belongs to, from its address.
+url_channel() {
+   case $1 in
+      */distro/phoenix/ptb/*) printf ptb ;;
+      */distro/phoenix/canary/*) printf canary ;;
+      *) printf stable ;;
+   esac
+}
+
+# own_channel: the channel an update may take Discord builds from: the one asked for with --channel, else
+# the one the downloaded app is from. "pinned" is a tested build of stable.
+own_channel() {
+   case ${channel:-${phx_channel:-${prev_channel:-}}} in
+      ptb) printf ptb ;;
+      canary) printf canary ;;
+      *) printf stable ;;
+   esac
+}
+
 # A JSON string or number field from a flat object (Discord's manifest is small and regular).
 json_field() { sed -n "s/.*\"$1\": *\"\{0,1\}\([^\",}]*\).*/\1/p" | head -n 1; }
 
-# phoenix_offers: lines "label|version|url|sha256|size|tested" in $work/offers, the tested pin first.
+# phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first. For
+# --update only the latest build of the user's own channel, else every channel's.
 phoenix_offers() {
    offers=$work/offers
    : >"$offers"
+   po_channels=${channel:-stable ptb canary}
+   [ "$action" = update ] && po_channels=$(own_channel)
    case $os in linux) plat=linux ;; macos) plat=osx ;; esac
    case $arch in x86_64) cdn_arch=x64 ;; *) cdn_arch=arm64 ;; esac
    awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k { print ($7 == 1 ? 0 : 1) "\t" $0 }' "$man" | sort -n | cut -f2- |
       while IFS='	' read -r _ _ v size sha url _; do
          discord_url_ok "$url" || continue
          supported "$v" && ok=1 || ok=0
-         printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" >>"$offers"
+         printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" "$(url_channel "$url")" >>"$offers"
       done
-   for ch in ${channel:-stable ptb canary}; do
+   for ch in $po_channels; do
       j=$work/latest-$ch.json
       fetch "$DISCORD_API?channel=$ch&platform=$plat&arch=$cdn_arch" "$j" 2>>"$log" || continue
       full=$(tr -d '\n' <"$j" | sed -n 's/.*"full": *{\([^}]*\)}.*/\1/p')
@@ -1086,7 +1108,7 @@ phoenix_offers() {
       discord_url_ok "$url" || { vlog "skipping $ch: $url is not on Discord's package host"; continue; }
       grep -q "|$v|$url|" "$offers" && continue
       if supported "$v"; then t="supported by Cinder $release" ok=1; else t="not tested with Cinder yet" ok=0; fi
-      printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" >>"$offers"
+      printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s|%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" "$ch" >>"$offers"
    done
 }
 
@@ -1497,7 +1519,8 @@ do_install() {
    fi
 
    # (an install made some other way is taken over: no install.conf or saved install.sh yet)
-   if [ "$action" = update ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
+   # (with --channel the user asks for a Discord build too)
+   if [ "$action" = update ] && [ -z "$channel" ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
       [ "$installed_version" = "$release_build" ] &&
       { [ -z "$phx_owned" ] || ! pinned_newer; }; then
       section "Up to date"
@@ -1615,8 +1638,11 @@ Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.
 
 main_role() { [ "$os" = linux ] && echo bundle || echo installer; }
 
+# (the tested build of the user's own channel only: a PTB or Canary app doesn't move to stable's)
 pinned_newer() {
    p=$(awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k && $7 == 1 { print $3 }' "$man")
+   pn_url=$(awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k && $7 == 1 { print $6 }' "$man")
+   [ "$(url_channel "$pn_url")" = "$(own_channel)" ] || return 1
    [ -n "$p" ] && [ -n "$phx_version" ] && [ "$p" != "$phx_version" ] && version_ge "$p" "$phx_version"
 }
 
@@ -1635,12 +1661,13 @@ choose_phoenix() {
    if [ -n "$phx" ]; then set -- "$@" "Keep Phoenix $phx_version"; else set -- "$@" "Cancel (install Phoenix yourself, then run this again)"; fi
    keep=$#
    if [ "$action" = update ]; then
-      # --update: the newest build this release supports, and never older than what is installed.
-      pick=$(awk -F'|' -v cur="${phx_version:-0}" -v keep="$keep" '
+      # --update: the newest build of the user's own channel that this release supports, and never older
+      # than what is installed.
+      pick=$(awk -F'|' -v own="$(own_channel)" -v cur="${phx_version:-0}" -v keep="$keep" '
          function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
             for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
             return 1 }
-         $6 == 1 && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
+         $6 == 1 && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
          END { print (line ? line : keep) }' "$offers")
    elif [ -n "$channel" ] || [ -n "$verbose" ]; then
       menu pick 1 "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
@@ -1657,8 +1684,8 @@ choose_phoenix() {
    pick_url=$(printf '%s' "$line" | cut -d'|' -f3)
    pick_sha=$(printf '%s' "$line" | cut -d'|' -f4)
    pick_size=$(printf '%s' "$line" | cut -d'|' -f5)
-   pick_channel=
-   case $line in Latest\ *) pick_channel=$(printf '%s' "$line" | sed 's/^Latest \([a-z]*\):.*/\1/') ;; esac
+   pick_channel=$(printf '%s' "$line" | cut -d'|' -f7)
+   case $line in Latest\ *) ;; *) [ "$pick_channel" = stable ] && pick_channel= ;; esac   # (saved as "pinned")
    discord_url_ok "$pick_url" || die "refusing $pick_url (not Discord's package host)"
    [ -n "$pick_size" ] || pick_size=$(head_size "$pick_url")
    # Linux: python3 can do it, and linux_preflight names that with everything else that is missing.
@@ -2222,9 +2249,8 @@ do_check_update() {
    offered=
    if [ -n "$phx_owned" ]; then
       # Cinder's own Phoenix only changes when this script installs a build: ask Discord what is new.
-      ch=${phx_channel:-${prev_channel:-stable}}
-      [ "$ch" = pinned ] && ch=stable
-      channel=$ch
+      channel=
+      channel=$(own_channel)
       phoenix_offers
       offered=$(grep '^Latest' "$offers" | head -n 1 | cut -d'|' -f2)
    fi
@@ -2383,7 +2409,6 @@ check_run_update() {
    fi
    say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
    action=update yes=1
-   [ -n "$offered" ] && [ "$offered" != "$current" ] && channel=${phx_channel:-stable}
    do_install
 }
 
