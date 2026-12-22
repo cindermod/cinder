@@ -451,6 +451,13 @@ def test_run_measures_and_stops_a_child(tmp_path):
     assert total > free > 0 and hostinfo.disk_free(str(tmp_path / "not" / "there")) > 0
 
 
+def test_build_jobs(monkeypatch):
+    monkeypatch.setattr(hostinfo.os, "cpu_count", lambda: 8)
+    for free, jobs in ((0, 1), (699, 1), (1500, 2), (90000, 8), (None, 5)):       # nothing free isn't "not known"
+        monkeypatch.setattr(hostinfo, "memory", lambda: (None if free is None else 16000, free))
+        assert hostinfo.build_jobs() == jobs
+
+
 def test_vm_stat():
     text = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:      1000.\nPages active:    5.\n"
             "Pages inactive:  2000.\nPages speculative: 100.\nPages purgeable:  20.\n\"Translation faults\": 1.\n")

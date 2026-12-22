@@ -478,6 +478,18 @@ def judge(t, answer, old=None, old_name="", plugin_index=None):
 
 
 def put_away(t, answer, root, run):
+    """_put_away(), and then what waited for an AI's answer about this target isn't open any more. It stays when
+    nothing took its place: no map came of this, or it could not be written."""
+    _put_away(t, answer, root, run)
+    if t["result"] != "waiting" and (answer.get("found") or t.get("ai")):
+        try:
+            for fn in (_review_name(t["name"]), t["name"], t["name"][:-len(".json")] + ".debug.jsonc"):       # the record first
+                root.move_aside(os.path.join(root.waiting, fn))
+        except OSError as e:
+            t["notes"].append(f"What waited for an AI before is still in waiting/, so the next run asks about it again: {e}")
+
+
+def _put_away(t, answer, root, run):
     """The target's map into its place: a good one into maps/ (what it takes the place of moves to
     replaced/; one that says the same leaves the old one as it is, signature included), one that
     failed the static check into experimental/. The map and its readable copy get there together or
@@ -559,7 +571,11 @@ class AiLook:
                 return self.answer
             return self._talk(t, old, old_name)
         except mapai.Gone:
-            self._save_waiting(t)
+            try:
+                self._save_waiting(t)
+            except (OSError, NotOurs) as e:           # what was saved before is still there
+                self.answer = {}
+                t.update(result="failed", why=f"no AI answered, and it could not be saved for the next run: {type(e).__name__}: {e}", again=True)
             raise
         finally:
             unpacked.empty()
@@ -618,8 +634,6 @@ class AiLook:
                     t["ai"] = mapai.word(word, want["by"], want["reason"])
                 if do == "reject" and self.answer.get("found"):
                     t.update(result="rejected", why="")
-                for fn in (t["name"], _review_name(t["name"]), t["name"][:-len(".json")] + ".debug.jsonc"):
-                    self.root.move_aside(os.path.join(self.root.waiting, fn))
                 self.reviewer.close(word)
                 return self.answer
             self.log(f"      the AI: {want['do']} {', '.join(want['names'])}" + (f" ({want['reason']})" if want.get("reason") else ""))
