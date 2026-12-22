@@ -1,10 +1,10 @@
 //! Ports the finders for lists and rows (phxpatch.py): the DM list, the member list, the voice users'
 //! names, a profile's roles, the unread badges, a forum's defaults and the message header.
 use super::field_state::stack_args;
-use super::{by_pattern, callee, callees, caller_funcs, calls_in, has, naming, small};
+use super::{by_pattern, callee, callees, caller_funcs, callers, calls_in, has, int0, naming, small};
 use crate::dis::Ins;
-use crate::finders::util::{hex, one, rip_target, rmatch, rsearch, Miss, Scan, DESKTOP, R};
-use crate::miss;
+use crate::finders::util::{hex, one, parse_int, rip_target, rmatch, rsearch, Miss, Scan, DESKTOP, R};
+use crate::{miss, refuse};
 use crate::patterns::{self, refers_to};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -26,7 +26,8 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "message_requests_count" => Ok(pending(s)?.requests),
         "forum_default_layout" => forum_defaults(s).map(|x| x.0),
         "forum_default_sort" => forum_defaults(s).map(|x| x.1),
-        "display_name_paint" => Ok(display_name(s)?.painter),
+        "display_name_paint" => painter_of(s, 0x38),
+        "display_name_paint_40" => painter_of(s, 0x40),
         "display_name_glyphs" => Ok(display_name(s)?.glyphs),
         "paint_glyph" => Ok(display_name(s)?.colour),
         "paint_glyph_plain" => Ok(display_name(s)?.plain),
@@ -254,35 +255,189 @@ fn forum_defaults(s: &Scan) -> R<(u64, u64)> {
 
 // ---------------------------------------------------------------- styled names
 
-struct DisplayName { painter: u64, glyphs: u64, plain: u64, colour: u64 }
+/// One of styled names' functions, and how big their glyphs are (the runtime reads two layouts).
+pub struct DisplayName { pub painter: u64, glyphs: u64, plain: u64, colour: u64, size: u64 }
 
-/// `_display_name_paint`: display_name.rs's canvas paint reads the text at its state + 0x70 and calls one
-/// large function, the painter, three times. The painter's glyph loop reads the run's origin and walks
-/// its 0x38-byte glyphs; every effect ends in one of gpui's two glyph paints, with or without a colour.
-fn display_name(s: &Scan) -> R<Arc<DisplayName>> {
+/// `_display_name_part`: the painter has a name for each glyph size, so the map says which layout it is.
+fn painter_of(s: &Scan, size: u64) -> R<u64> {
+    let d = display_name(s)?;
+    if d.size != size { refuse!("this build's styled names have {:#x}-byte glyphs, not {size:#x}", d.size); }
+    Ok(d.painter)
+}
+
+/// `_display_name_paint`: display_name.rs's canvas paint (or, where none of that file fits, a caller of one)
+/// reads the text at its state + 0x70 and calls one large function, the painter, three times. Once that is
+/// found, everything else has to be as the runtime knows it, or the build is refused.
+pub fn display_name(s: &Scan) -> R<Arc<DisplayName>> {
     s.memo("_display_name", || {
-        let mut painters = BTreeSet::new();
-        for f in s.location_funcs_any(&format!("{DESKTOP}discord-desktop-base/src\\features_ui\\display_name.rs")) {
-            let ins = s.lx_body(f, None)?;
-            if !ins.iter().take(60).any(|x| x.op_str.ends_with("[rcx + 0x70]")) { continue; }
-            let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
-            for t in calls_in(&ins) { *counts.entry(t).or_default() += 1; }
-            painters.extend(counts.into_iter().filter(|c| c.1 == 3 && s.lx_fn(c.0).is_some_and(|r| r.0 == c.0 && r.1 - r.0 >= 0x1000)).map(|c| (f, c.0)));
+        let named = s.location_funcs_any(&format!("{DESKTOP}discord-desktop-base/src\\features_ui\\display_name.rs"));
+        let mut hits = canvases(s, &named)?;
+        if hits.is_empty() {
+            let up: BTreeSet<u64> = named.iter().flat_map(|&f| callers(s, f)).collect();
+            hits = canvases(s, &(&up - &named))?;
         }
-        let (_, painter) = one(painters, "display name canvas paint and effect painter")?;
-        let (mut loops, mut colour) = (BTreeSet::new(), BTreeSet::new());
-        for t in callees(s, painter)? {
-            let Some((b, e)) = small(s, t, 0x200) else { continue };
-            let ins = s.disasm(b, e)?;
-            let reads = |at: &str| ins.iter().any(|x| x.op_str.ends_with(&format!("dword ptr [rcx + {at}]")));
-            if ins.iter().any(|x| x.mnemonic.starts_with("imul") && x.op_str.ends_with("qword ptr [rcx + 8], 0x38")) && reads("0x14") && reads("0x18") && reads("0x10") { loops.insert(t); }
-            // the painter's single-glyph helper (it reads glyph + 0x2c) calls the one with a colour
-            if e - b <= 0x80 && ins.iter().any(|x| x.op_str.ends_with("[r8 + 0x2c]")) {
-                colour.extend(ins.windows(2).filter(|w| w[0].op_str == "rcx, rdx").filter_map(|w| callee(&w[1])));
+        let (canvas, painter) = one(hits, "display name canvas paint and effect painter")?;
+        glyph_paints(s, canvas, painter).map_err(|m| Miss::Refused(m.msg().to_string()))
+    })
+}
+
+/// (canvas paint, painter) for each of `funcs` that fits.
+fn canvases(s: &Scan, funcs: &BTreeSet<u64>) -> R<BTreeSet<(u64, u64)>> {
+    let mut hits = BTreeSet::new();
+    for &f in funcs {
+        let ins = s.lx_body(f, None)?;
+        if !ins.iter().take(60).any(|x| x.op_str.ends_with("[rcx + 0x70]")) { continue; }
+        let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
+        for t in calls_in(&ins) { *counts.entry(t).or_default() += 1; }
+        hits.extend(counts.into_iter().filter(|c| c.1 == 3 && s.lx_fn(c.0).is_some_and(|r| r.0 == c.0 && r.1 - r.0 >= 0x1000)).map(|c| (f, c.0)));
+    }
+    Ok(hits)
+}
+
+/// `_display_name_glyphs`: the painter's glyph loop reads the run's origin and walks its glyphs, 0x38 or 0x40
+/// bytes each; every effect ends in one of gpui's two glyph paints, with or without a colour.
+fn glyph_paints(s: &Scan, canvas: u64, painter: u64) -> R<DisplayName> {
+    let called = callees(s, painter)?;
+    let mut loops = BTreeSet::new();
+    for &t in &called {
+        let Some((b, e)) = small(s, t, 0x200) else { continue };
+        let ins = s.disasm(b, e)?;
+        let reads = |at: &str| ins.iter().any(|x| x.op_str.ends_with(&format!("dword ptr [{at}]")));
+        if !["rcx + 0x14", "rcx + 0x18", "rcx + 0x10"].iter().all(|at| reads(at)) { continue; }
+        if ins.iter().any(|x| x.mnemonic.starts_with("imul") && x.op_str.ends_with("qword ptr [rcx + 8], 0x38")) {
+            loops.insert((t, 0x38));
+        } else if ins.iter().any(|x| x.op_str.ends_with("qword ptr [rcx + 8]")) && has(&ins, "shl", |o| o.ends_with(", 6"))
+            && ["0x10", "0x14", "0x28", "0x2c", "0x34"].iter().all(|w| reads(&format!("rbx + r15 + {w}"))) {
+            loops.insert((t, 0x40));
+        }
+    }
+    let (glyphs, size) = one(loops, "display name glyph loop")?;
+    check_glyphs(s, canvas, painter, if size == 0x38 { &GLYPH_38 } else { &GLYPH_40 })?;
+    let plain: BTreeSet<u64> = s.lx_body(glyphs, None)?.windows(2).filter(|w| w[0].mnemonic == "mov" && w[0].op_str == "rcx, rsi").filter_map(|w| callee(&w[1])).collect();
+    // the painter's single-glyph helper (it reads the glyph's id) calls the one with a colour
+    let id = if size == 0x38 { "[r8 + 0x2c]" } else { "[r8 + 0x34]" };
+    let mut colour = BTreeSet::new();
+    for &t in &called {
+        let Some((b, e)) = small(s, t, 0x80) else { continue };
+        let ins = s.disasm(b, e)?;
+        if ins.iter().any(|x| x.op_str.ends_with(id)) { colour.extend(ins.windows(2).filter(|w| w[0].op_str == "rcx, rdx").filter_map(|w| callee(&w[1]))); }
+    }
+    Ok(DisplayName { painter, glyphs, size, plain: one(plain, "glyph paint without colour")?, colour: one(colour, "glyph paint with colour")? })
+}
+
+/// Where the runtime reads a glyph (`_GLYPH_FIELDS`, `_GLYPH_ROOM`): font id, byte index, x, glyph id and pass,
+/// each with the size of its store, and where its room ends (the next glyph's x).
+struct Glyph { size: u64, fields: [(&'static str, u64); 5], x: u64, room: u64 }
+const GLYPH_38: Glyph = Glyph { size: 0x38, fields: [("qword", 0x10), ("qword", 0x18), ("dword", 0x20), ("dword", 0x2c), ("byte", 0x34)], x: 0x20, room: 0x28 };
+const GLYPH_40: Glyph = Glyph { size: 0x40, fields: [("qword", 0x18), ("qword", 0x20), ("dword", 0x28), ("dword", 0x34), ("byte", 0x3c)], x: 0x28, room: 0x30 };
+
+/// Whether `ins` stores all of a glyph's fields through one register.
+fn makes_glyph(ins: &[Ins], g: &Glyph) -> bool {
+    let mut stores: BTreeMap<String, BTreeSet<(String, u64)>> = BTreeMap::new();
+    for y in ins.iter().filter(|y| y.mnemonic == "mov" || y.mnemonic == "movss") {
+        let Some(m) = rmatch(r"(\w+) ptr \[(\w+) \+ (0x[0-9a-f]+)\], ", &y.op_str) else { continue };
+        if &m[2] == "rbp" || &m[2] == "rsp" { continue; }
+        let Some(at) = parse_int(&m[3]) else { continue };
+        stores.entry(m[2].to_string()).or_default().insert((m[1].to_string(), at as u64));
+    }
+    stores.values().any(|at| g.fields.iter().all(|f| at.contains(&(f.0.to_string(), f.1))))
+}
+
+/// Where `ins` puts the next glyph's x in each glyph: `lea R, [glyphs + L]`, then for each one
+/// `movss V, [R + a]; movss [R + b], V` and `add R, size`, where L + a is the next one's x. L + b is the answer.
+fn room_ends(ins: &[Ins], g: &Glyph) -> BTreeSet<u64> {
+    let mut out = BTreeSet::new();
+    let off = |m: &regex::Captures, k: usize| -> Option<i64> {
+        let Some(n) = m.get(k + 1) else { return Some(0) };
+        int0(n.as_str()).map(|v| if &m[k] == "-" { -(v as i64) } else { v as i64 })
+    };
+    for (k, y) in ins.iter().enumerate().filter(|(_, y)| y.mnemonic == "lea") {
+        let Some(m) = rmatch(r"(\w+), \[\w+ \+ (0x[0-9a-f]+)\]$", &y.op_str) else { continue };
+        let Some(start) = int0(&m[2]).map(|v| v as i64) else { continue };
+        let near = &ins[k + 1..ins.len().min(k + 16)];
+        if !has(near, "add", |o| o == format!("{}, {:#x}", &m[1], g.size)) { continue; }
+        let at = format!(r"\[{}(?: ([+-]) (\w+))?\]", &m[1]);
+        for w in near.windows(2).filter(|w| w[0].mnemonic == "movss" && w[1].mnemonic == "movss") {
+            let Some(a) = rmatch(&format!(r"(xmm\d+), dword ptr {at}$"), &w[0].op_str) else { continue };
+            let Some(b) = rmatch(&format!(r"dword ptr {at}, {}$", &a[1]), &w[1].op_str) else { continue };
+            let (Some(from), Some(to)) = (off(&a, 2), off(&b, 1)) else { continue };
+            if start + from == (g.size + g.x) as i64 { out.insert((start + to) as u64); }
+        }
+    }
+    out
+}
+
+/// `_check_glyphs`: a miss unless the code shows what the runtime reads: at most four calls below the canvas
+/// one function makes the glyphs, and one gives each the next one's x as its room's end; the painter reads the
+/// font size at state + 0xa4; and the canvas hands it the bounds, the window and the app on the stack.
+fn check_glyphs(s: &Scan, canvas: u64, painter: u64, g: &Glyph) -> R<()> {
+    let (mut seen, mut level) = (BTreeSet::from([canvas, painter]), BTreeSet::from([canvas]));
+    let (mut makers, mut rooms) = (BTreeSet::new(), BTreeSet::new());
+    for _ in 0..4 {
+        let mut below = BTreeSet::new();
+        for &f in &level {
+            for t in calls_in(&s.lx_body(f, None)?) {
+                let Some((b, e)) = small(s, t, 0x1000) else { continue };
+                if !seen.insert(t) { continue; }
+                below.insert(t);
+                let ins = s.disasm(b, e)?;
+                if e - b <= 0x300 && makes_glyph(&ins, g) { makers.insert(t); }
+                rooms.extend(room_ends(&ins, g));
             }
         }
-        let glyphs = one(loops, "display name glyph loop")?;
-        let plain: BTreeSet<u64> = s.lx_body(glyphs, None)?.windows(2).filter(|w| w[0].mnemonic == "mov" && w[0].op_str == "rcx, rsi").filter_map(|w| callee(&w[1])).collect();
-        Ok(DisplayName { painter, glyphs, plain: one(plain, "glyph paint without colour")?, colour: one(colour, "glyph paint with colour")? })
-    })
+        level = below;
+    }
+    one(makers, "display name glyph maker")?;
+    if rooms != BTreeSet::from([g.room]) {
+        let at: Vec<String> = rooms.iter().map(|r| format!("'{r:#x}'")).collect();
+        miss!("display name glyphs: their room ends at [{}], not at {:#x}", at.join(", "), g.room);
+    }
+    let ins = s.lx_body(painter, None)?;
+    if !has(&ins[..ins.len().min(60)], "movss", |o| o.ends_with(" + 0xa4]")) { miss!("display name painter: no font size at +0xa4"); }
+    let body = s.lx_body(canvas, None)?;
+    for (k, _) in body.iter().enumerate().filter(|(_, y)| callee(y) == Some(painter)) {
+        let before = &body[k.saturating_sub(16)..k];
+        if !["0x28", "0x40", "0x48"].iter().all(|at| has(before, "mov", |o| o.starts_with(&format!("qword ptr [rsp + {at}], ")))) {
+            miss!("display name painter: its bounds, window and app are not where they were");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(text: &str) -> Vec<Ins> {
+        text.split("; ").map(|l| { let (m, o) = l.split_once(' ').unwrap_or((l, "")); Ins { address: 0, size: 1, mnemonic: m.into(), op_str: o.into() } }).collect()
+    }
+
+    const MAKER: &str = "mov qword ptr [rcx + 0x18], rax; mov qword ptr [rcx + 0x20], rdx; movss dword ptr [rcx + 0x28], xmm0; mov dword ptr [rcx + 0x34], r8d; mov byte ptr [rcx + 0x3c], 0";
+    const ROOM: &str = "lea rax, [rdx + 0x68]; movss xmm0, dword ptr [rax]; movss dword ptr [rax - 0x38], xmm0; add rax, 0x40; dec rcx";
+
+    #[test]
+    fn a_glyph_is_made_through_one_register() {
+        assert!(makes_glyph(&code(MAKER), &GLYPH_40));
+        assert!(!makes_glyph(&code(MAKER), &GLYPH_38));
+        assert!(!makes_glyph(&code(&MAKER.replace("[rcx + 0x20]", "[rsi + 0x20]")), &GLYPH_40));       // the byte index goes elsewhere
+        assert!(!makes_glyph(&code(&MAKER.replace("dword ptr [rcx + 0x34]", "qword ptr [rcx + 0x34]")), &GLYPH_40));
+        assert!(!makes_glyph(&code(&MAKER.replace("rcx", "rsp")), &GLYPH_40));                         // a frame, not a glyph
+        let old = MAKER.replace("0x18", "0x10").replace("0x20", "0x18").replace("0x28", "0x20").replace("0x34", "0x2c").replace("0x3c", "0x34");
+        assert!(makes_glyph(&code(&old), &GLYPH_38));
+    }
+
+    #[test]
+    fn a_glyphs_room_ends_at_the_next_ones_x() {
+        let ends = |text: &str, g: &Glyph| room_ends(&code(text), g).into_iter().collect::<Vec<_>>();
+        assert_eq!(ends(ROOM, &GLYPH_40), [0x30]);
+        assert_eq!(ends(&ROOM.replace("0x38", "0x3c"), &GLYPH_40), [0x2c]);
+        assert!(ends(ROOM, &GLYPH_38).is_empty());
+        assert!(ends(&ROOM.replace("add rax, 0x40", "add rax, 0x48"), &GLYPH_40).is_empty());
+        assert!(ends(&ROOM.replace("0x38], xmm0", "0x38], xmm1"), &GLYPH_40).is_empty());
+        assert_eq!(ends(&ROOM.replace("0x68", "0x58").replace("0x38", "0x30").replace("0x40", "0x38"), &GLYPH_38), [0x28]);
+        // 2.0.101321 counts from this glyph's room instead of the next one's x
+        const OLD: &str = "lea rax, [rdx + 0x28]; movss xmm0, dword ptr [rax + 0x30]; movss dword ptr [rax], xmm0; add rax, 0x38; dec rcx";
+        assert_eq!(ends(OLD, &GLYPH_38), [0x28]);
+        assert!(ends(&OLD.replace("rax + 0x30", "rax + 0x34"), &GLYPH_38).is_empty());
+    }
 }

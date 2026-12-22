@@ -2,7 +2,7 @@
 //! instruction that uses it, and the ones phxpatch.py works out from code (DERIVED_FIELDS), in the
 //! order Python writes them.
 use super::ui::{button, select, style_mut, switch, wndproc};
-use super::{calls_in, clicks, gateway_ws, has, idle, net_symbol, paint_line, picture, plugins, ranked, settings, text_paint, themes, user_menu};
+use super::{calls_in, clicks, gateway_ws, has, idle, lists, net_symbol, paint_line, picture, plugins, ranked, settings, text_paint, themes, user_menu};
 use crate::dis::Ins;
 use crate::finders::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::finders::{resolve, FieldFinder};
@@ -34,6 +34,7 @@ pub const FIELDS: &[FieldFinder] = &[
     (redraw, None),
     (listeners, None),
     (|s| named(s, "window_modifiers", window_modifiers(s)), None),
+    (|s| named(s, "window_content_masks", content_masks(s)), Some("lists")),
     (|s| named(s, "spotify_poll_state", plugins::spotify_poll(s).map(|x| x.1)), None),
     (|s| named(s, "idle_timer_ms", idle::timer(s).map(|t| t.off)), Some("system")),
     (|s| named(s, "text_run_size", text_run_size(s)), Some("text")),
@@ -332,6 +333,23 @@ fn window_modifiers(s: &Scan) -> R<u64> {
     clear_winner(&n, 5).ok_or_else(|| Miss::Error(format!("window modifiers: {n:x?}")))
 }
 
+/// `_window_content_masks`: where Window keeps its content mask stack's pointer (its length is 8 after it).
+fn content_masks(s: &Scan) -> R<u64> { one(mask_stacks(&s.lx_body(lists::display_name(s)?.painter, None)?), "content mask stack") }
+
+/// Where `ins` pushes onto a stack of 16-byte entries far into an object: `mov I, [W + len]; cmp I, [W + cap]`,
+/// then the pointer between those two loaded and the index scaled by 16.
+fn mask_stacks(ins: &[Ins]) -> BTreeSet<u64> {
+    let mut found = BTreeSet::new();
+    for (k, w) in ins.windows(2).enumerate().filter(|(_, w)| w[0].mnemonic == "mov" && w[1].mnemonic == "cmp") {
+        let Some(a) = rmatch(r"(\w+), qword ptr \[(\w+) \+ (0x[0-9a-f]+)\]$", &w[0].op_str) else { continue };
+        let Some(len) = parse_int(&a[3]).map(|v| v as u64).filter(|v| *v >= 0x1000) else { continue };
+        if w[1].op_str != format!("{}, qword ptr [{} + {:#x}]", &a[1], &a[2], len - 0x10) { continue; }
+        let after = &ins[k + 2..ins.len().min(k + 14)];
+        if has(after, "mov", |o| o.ends_with(&format!(" + {:#x}]", len - 8))) && has(after, "shl", |o| o.ends_with(", 4")) { found.insert(len - 8); }
+    }
+    found
+}
+
 /// `_text_run_size`: sizeof(ShapedRun), from paint_line's `mov r, [L + 8]; mov n, [L + 0x10]; shl n, K`.
 fn text_run_size(s: &Scan) -> R<u64> {
     for w in s.lx_body(paint_line(s)?, None)?.windows(3) {
@@ -353,6 +371,21 @@ fn text_paint_app(s: &Scan) -> R<u64> {
 
 #[cfg(test)]
 mod tests {
+    use crate::dis::Ins;
+
+    #[test]
+    fn the_mask_stack_is_where_the_painter_pushes() {
+        let stacks = |text: &str| super::mask_stacks(&text.split("; ").map(|l| {
+            let (m, o) = l.split_once(' ').unwrap();
+            Ins { address: 0, size: 1, mnemonic: m.into(), op_str: o.into() }
+        }).collect::<Vec<_>>()).into_iter().collect::<Vec<_>>();
+        const PUSH: &str = "mov rdi, qword ptr [rsi + 0x2e70]; cmp rdi, qword ptr [rsi + 0x2e60]; jne 0x1000; mov rax, qword ptr [rsi + 0x2e68]; shl rdi, 4";
+        assert_eq!(stacks(PUSH), [0x2e68]);
+        assert!(stacks(&PUSH.replace("shl rdi, 4", "shl rdi, 5")).is_empty());
+        assert!(stacks(&PUSH.replace("0x2e60", "0x2e58")).is_empty());
+        assert!(stacks(&PUSH.replace("0x2e", "0x")).is_empty());   // too close to the front to be the window's
+    }
+
     #[test]
     fn instructions_normalize_as_fields_py_does() {
         let n = super::normalized;

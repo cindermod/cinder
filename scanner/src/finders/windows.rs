@@ -32,6 +32,7 @@ pub mod modal;
 pub mod notices;
 pub mod picture;
 pub mod plugins;
+pub mod profile;
 pub mod runtime;
 pub mod settings;
 pub mod sounds;
@@ -132,6 +133,7 @@ const LAST: &[Symbol] = &[
     ("gif_tab_load_favorites", "gif", gif::symbol),
     ("voice_call_idle_check", "sounds", sounds::symbol),
     ("display_name_paint", "lists", lists::symbol),
+    ("display_name_paint_40", "lists", lists::symbol),
     ("display_name_glyphs", "lists", lists::symbol),
     ("paint_glyph", "lists", lists::symbol),
     ("paint_glyph_plain", "lists", lists::symbol),
@@ -263,7 +265,13 @@ pub fn check(s: &Scan, name: &str, rva: u64) -> R<()> {
 
 /// `_native_symbols`: a symbol by its pattern, else by its fallback.
 fn by_pattern(s: &Scan, name: &str) -> R<u64> {
-    let why = match patterns::symbol(s, name) { Ok(f) => return Ok(f), Err(e) => e };
+    let why = match patterns::symbol(s, name) {
+        Ok(f) => {
+            if name == "user_profile_open" { profile::check(s, f)?; }   // NATIVE_CHECKS
+            return Ok(f);
+        }
+        Err(e) => e,
+    };
     let why = why.msg();
     let Some((_, find)) = FALLBACKS.iter().find(|f| f.0 == name) else { miss!("{why}") };
     find(s, name).map_err(|e| match e {

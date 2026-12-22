@@ -2,10 +2,10 @@
 //! group DM and server menus, whose builders push records onto a list, the emoji picker's menu, built
 //! as a chain, and the role menu. All work from the builders and what those do with their items.
 use super::user_menu::{builder, frame_slot, grow, small_callees, pushes};
-use super::{callee, calls_in, has, is, naming, ranked, small};
+use super::{callee, calls_in, has, int0, is, naming, ranked, small};
 use crate::dis::Ins;
-use crate::finders::util::{one, parse_int, Miss, Scan, DESKTOP, R};
-use crate::miss;
+use crate::finders::util::{one, parse_int, rmatch, rsearch, Miss, Scan, DESKTOP, R};
+use crate::{miss, refuse};
 use crate::patterns::same_instructions;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -221,8 +221,44 @@ fn chain(s: &Scan) -> R<Arc<Chain>> {
         let mut clicks = BTreeSet::new();
         for x in &items { clicks.extend(set_click_in(s, x[2], true)?); }
         if clicks.len() != 1 { miss!("menu_chain_set_click: expected 1, found {clicks:x?}"); }
-        Ok(Chain { item_new, icon, push, set_click: clicks.pop_first().unwrap() })
+        let set_click = clicks.pop_first().unwrap();
+        let (b, e) = s.func_of(set_click)?;
+        if b != set_click { refuse!("menu_chain_set_click: {set_click:#x} does not keep its result's address"); }
+        check_set_click(set_click, &s.disasm(b, e)?)?;
+        Ok(Chain { item_new, icon, push, set_click })
     })
+}
+
+/// `_check_set_click`: refused unless set_click writes exactly the 0x38 bytes of an item's slot to its result,
+/// which is the room the runtime gives it. It writes only there (one register, kept from rcx), to its own frame
+/// and to the element's click (+0x100, +0x108), and hands its result's address to nobody else.
+fn check_set_click(f: u64, ins: &[Ins]) -> R<()> {
+    let kept: Vec<&str> = ins.iter().take(12).filter(|x| x.mnemonic == "mov" && !x.op_str.contains('[')).filter_map(|x| x.op_str.strip_suffix(", rcx")).collect();
+    let [out] = kept[..] else { refuse!("menu_chain_set_click: {f:#x} does not keep its result's address") };
+    let mut wrote = BTreeSet::new();
+    for (k, x) in ins.iter().enumerate() {
+        let (m, o) = (x.mnemonic.as_str(), x.op_str.as_str());
+        if m == "call" && !ins[k.saturating_sub(3)..k].iter().any(|y| (y.mnemonic == "lea" || y.mnemonic == "mov") && y.op_str.starts_with("rcx, ")) {
+            refuse!("menu_chain_set_click: its result's address may still be in rcx at a call");
+        }
+        let to = if m.starts_with("mov") { rmatch(r"(\w+) ptr \[(\w+)(?: \+ (0x[0-9a-f]+|\d+))?\], ", o) } else { None };
+        if let Some(to) = to {
+            let at = to.get(3).map_or(Some(0), |v| int0(v.as_str())).unwrap_or(u32::MAX as u64);
+            if &to[2] == out {
+                let n = match &to[1] { "xmmword" => 16, "qword" => 8, "dword" => 4, "word" => 2, "byte" => 1, _ => 0x1000 };
+                wrote.extend(at..at + n);
+                continue;
+            }
+            if at != 0x100 && at != 0x108 {
+                if &to[2] != "rbp" && &to[2] != "rsp" { refuse!("menu_chain_set_click: an unknown write, {m} {o}"); }
+                continue;
+            }
+        }
+        let known = (m == "mov" && (o == format!("{out}, rcx") || o == format!("rax, {out}"))) || ((m == "push" || m == "pop") && o == out);
+        if !known && rsearch(&format!(r"\b{out}\b"), o).is_some() { refuse!("menu_chain_set_click: its result's address goes elsewhere, {m} {o}"); }
+    }
+    if !wrote.iter().copied().eq(0..0x38) { refuse!("menu_chain_set_click: writes {:#x} bytes to its result, not 0x38", wrote.len()); }
+    Ok(())
 }
 
 /// set_click(out, slot, rc, vtable): what an item's click wrapper calls, itself or one call `deeper`,
@@ -268,4 +304,37 @@ fn role(s: &Scan) -> R<Arc<(u64, u64)>> {
         }
         one(found.iter().copied(), "role").map_err(|_| Miss::Error(format!("menu_role_item: expected 1 role item opened as a menu, found {found:x?}")))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // as test_set_click.py: the known code, shortened
+    const CODE: &str = "push rbp; push rsi; mov rsi, rcx; mov qword ptr [rbp - 0x30], r8; cmp byte ptr [rdx], 0x1a; dec qword ptr [rax]; lea rcx, [rax + 0x100]; call 0xa7226e0; \
+mov qword ptr [rcx + 0x100], rax; mov qword ptr [rcx + 0x108], rax; mov rax, qword ptr [rcx + 0x30]; mov qword ptr [rsi + 0x30], rax; movups xmm2, xmmword ptr [rcx + 0x20]; \
+movups xmmword ptr [rsi + 0x20], xmm2; movups xmmword ptr [rsi + 0x10], xmm1; movups xmmword ptr [rsi], xmm0; mov rax, rsi; pop rsi; ret";
+
+    fn check(code: &str) -> R<()> {
+        let ins: Vec<Ins> = code.split("; ").map(|l| { let (m, o) = l.split_once(' ').unwrap_or((l, "")); Ins { address: 0, size: 1, mnemonic: m.into(), op_str: o.into() } }).collect();
+        check_set_click(0x1000, &ins)
+    }
+
+    #[test]
+    fn set_click_writes_an_items_slot_and_nothing_else() {
+        assert!(check(CODE).is_ok());
+        for (old, new) in [
+            ("mov rax, rsi", "mov qword ptr [rsi + 0x38], rax; mov rax, rsi"),   // a larger slot
+            ("[rsi + 0x10], xmm1", "[rsi + 0x40], xmm1"),
+            ("mov qword ptr [rsi + 0x30], rax; ", ""),                          // a smaller one
+            ("mov rax, rsi", "mov rcx, rsi; call 0x5000; mov rax, rsi"),         // another function writes
+            ("lea rcx, [rax + 0x100]; ", ""),
+            ("mov rax, rsi", "lea rdx, [rsi + 0x38]; mov rax, rsi"),
+            ("movups xmmword ptr [rsi], xmm0", "movups xmmword ptr [rdi], xmm0"), // not to its result
+            ("mov rsi, rcx; ", ""),
+        ] {
+            assert!(CODE.contains(old), "{old}");
+            assert!(matches!(check(&CODE.replace(old, new)), Err(Miss::Refused(_))), "{old} -> {new}");
+        }
+    }
 }
