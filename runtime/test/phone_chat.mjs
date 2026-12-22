@@ -94,6 +94,8 @@ export function makeChat({ without = [], files = {}, guildId = "2" } = {}) {
             if (typeof isActive !== "boolean" || !chatManager || !onRefresh) throw Error("useRelativeTimestampUpdates");
             return () => { };
         } }),
+        // React Navigation: says when another screen comes on top. What a chat below one is sent gets lost.
+        "modules/main_tabs_v2/RootNavigationRef.native.tsx": () => ({ getRootNavigationRef: () => ({ addListener: (what, fn) => { if (what === "state") chat.moved = fn; } }) }),
         [`${N}MessagesHandlers.tsx`]: () => ({ MessagesHandlers: class MessagesHandlers {
             constructor(getParams) {
                 this.getParams = getParams;
@@ -115,7 +117,7 @@ export function makeChat({ without = [], files = {}, guildId = "2" } = {}) {
             mount(messages) {
                 const manager = new (r(`${R}ChatManager.tsx`).default)(), generator = new (r(`${R}RowGenerator.tsx`).default)();
                 const self = { messages, manager, waiting: [] };
-                const send = rows => { if (rows.length) native(JSON.stringify(rows)); };
+                const send = rows => { if (rows.length && !chat.covered) native(JSON.stringify(rows)); };
                 self.handlers = new (r(`${N}MessagesHandlers.tsx`).MessagesHandlers)(() => ({ getMessage: id => self.messages.find(m => m.id === id) }));
                 self.render = () => {   // React draws the chat, then the rows
                     r(`${N}hooks/useRelativeTimestampUpdates.tsx`).default({ isActive: false, chatManager: manager, onRefresh: rows => { if (chat.blocked) return false; send(rows); return true; } });

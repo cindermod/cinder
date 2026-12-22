@@ -10,6 +10,10 @@ static NSString *const kCrashes = @"crashes", *const kSkip = @"skip";
     NSInteger _crashes, _skip;
 }
 
+static BOOL explained;
++ (BOOL)explained { return explained; }
++ (void)setExplained:(BOOL)value { explained = value; }
+
 + (instancetype)notesFor:(NSString *)part {
     // The installed app and Cinder, so a new package starts without old crashes.
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
@@ -45,7 +49,7 @@ static NSString *const kCrashes = @"crashes", *const kSkip = @"skip";
         if ([last[kBuild] isEqual:_build]) {
             _crashes = MAX(0, [last[kCrashes] integerValue]);
             _skip = MAX(0, [last[kSkip] integerValue]);
-            if ([last[kArmed] boolValue]) {
+            if ([last[kArmed] boolValue] && !explained) {
                 _crashes++;
                 _skip = 1 << MIN(_crashes - 1, 3);
             } else if ([last[kSettled] boolValue]) {

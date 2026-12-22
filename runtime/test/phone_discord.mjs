@@ -20,6 +20,9 @@ const TOKENS = "../discord_common/js/packages/tokens/native.tsx", STYLES = "desi
 const TRACKER = "utils/ImportTracker.tsx";
 export const ICON_NAMES = ["Copy", "Link", "Trash", "Flag", "Reaction", "Pencil", "Language", "Eye", "EyeSlash", "Image", "Embed", "User", "Group", "Download", "MagnifyingGlass",
     "PlusLarge", "At", "Quote", "Pause", "CheckmarkLarge", "CheckmarkSmall", "XSmall", "Shield", "CircleInformation", "ScreenStream", "LinkExternalSmall", "SuperReaction", "DoubleCheckmark", "Upload"];
+// The rows of a message's sheet, by the keys of Discord's translations.
+export const TEXTS = { "5IEsGx": "Reply", fsBWmS: "Edit Message", I3ltXO: "Forward", rBIGBL: "Create Thread", JrGD7E: "Copy Text", Xrt5Po: "Copy Message Link", RpE9k7: "Mark Unread", PHjkRE: "Apps",
+    CvQ18w: "Pin Message", "Bse+F/": "Unpin Message", tpxJto: "Bookmark", SvXS1Z: "Remove Bookmark", mJ3P0N: "Remind Me", zBoHlf: "Copy Message ID", "+78Pfm": "Report Message", xwMqD7: "Delete Message" };
 const LOADED_ICONS = new Set(["Copy", "Link", "Trash", "Flag", "Reaction"]);   // what the message sheet uses itself
 
 const MINE = /^(core|menu\.|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline|text\.|color\.user|slot\.(?!chatbar)|message\.click|choices|hook\.(emojiAutocomplete|linkTrust|relativeTime|imageLink|typingDots|forumDefaults|charCounter|gifPicker|dmOrder|appBadge|callIdle|callTimer|friendBadge|soundVolume|volume)$)/;
@@ -67,7 +70,8 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
             get Linking() { return { openURL(url) { log.push(["system", url]); return Promise.resolve(); } }; },
         }),
         // Discord's translations: a proxy with an answer to every name, from before the rest.
-        "intl/index.native.tsx": () => ({ default: new Proxy({}, { get: () => () => "", has: () => true, getOwnPropertyDescriptor: () => ({ value: () => "", writable: true, enumerable: true, configurable: true }) }) }),
+        // The table t answers to every key; a key that Discord doesn't have any more has no text.
+        "intl/index.native.tsx": () => ({ intl: { string: m => TEXTS[m.key] ?? "" }, t: new Proxy({}, { get: (_, key) => ({ key }) }), default: new Proxy({}, { get: () => () => "", has: () => true, getOwnPropertyDescriptor: () => ({ value: () => "", writable: true, enumerable: true, configurable: true }) }) }),
         "Constants.tsx": () => ({
             LinkingTypes: { CHANNEL: "channel", MESSAGE: "message", USER_PROFILE: "user", INVITE: "invite", ONE_TIME_LOGIN: "one-time-login", REMOTE_AUTH: "remote-auth", GUILD_TEMPLATE: "template", GUILD_EVENT_DETAILS: "event" },
             WebBrowserType: { EXTERNAL: "external", IN_APP: "in-app" },
@@ -90,7 +94,9 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         ...Object.fromEntries(ICON_NAMES.flatMap(name => [
             [`npm:asset-${name}`, () => ({ asset: name }), []],
             [`${ICONS}${name}Icon.tsx`, () => ({ [`${name}Icon`]: props => jsx("Icon", { ...props, name }) }),
-                ["npm:react", "npm:jsx", TOKENS, "design/components/Icon/native/BaseIconImage.tsx", `npm:asset-${name}`, TRACKER]],
+                // Nearly all have these six; this one doesn't.
+                name === "Embed" ? ["npm:react", "npm:react-native", "npm:jsx", TOKENS, "k", "design/components/Icon/native/BaseIconImage.tsx", `npm:asset-${name}`, TRACKER]
+                    : ["npm:react", "npm:jsx", TOKENS, "design/components/Icon/native/BaseIconImage.tsx", `npm:asset-${name}`, TRACKER]],
         ].map(([path, make, deps]) => [path, [make, deps, LOADED_ICONS.has(name) ? undefined : "lazy"]]))),
 
         "design/components/Text/native/Text.tsx": () => ({ Text }),
@@ -140,9 +146,13 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
                 const { ActionSheet } = r(`${SHEET}ActionSheet.native.tsx`), { ActionSheetRow: Row } = r(`${SHEET}ActionSheetRow.native.tsx`);
                 const Icon = name => r(`${ICONS}${name}Icon.tsx`)[`${name}Icon`];
                 const row = (label, icon, variant) => ({ label, icon: jsx(Row.Icon, { IconComponent: Icon(icon) }), variant, onPress() { actions.hideActionSheet(); log.push([label, message.id]); } });
-                const groups = message.state === "SEND_FAILED" ? [[row("Retry", "Copy")]] : [[row("Reply", "Reaction")], [row("Copy Text", "Copy"), row("Copy Message Link", "Link")], [row("Delete Message", "Trash", "danger")]];
+                const groups = message.state === "SEND_FAILED" ? [[row("Retry", "Copy")]] : 
+                    self.full ? [["5IEsGx", "I3ltXO", "rBIGBL", "fsBWmS"], ["JrGD7E", "Xrt5Po", "RpE9k7", "PHjkRE", message.pinned ? "Bse+F/" : "CvQ18w", "SvXS1Z", "mJ3P0N", "zBoHlf"], ["xwMqD7", "+78Pfm"]].map((g, i) => g.map(key => row(TEXTS[key], "Copy", i === 2 ? "danger" : undefined)))
+                    : [[row("Reply", "Reaction")], [row("Copy Text", "Copy"), row("Copy Message Link", "Link")], [row("Delete Message", "Trash", "danger")]];
                 return jsx(r("modules/app_analytics/useAnalyticsLocations.tsx").AnalyticsLocationProvider, { value: [], children:
-                    jsxs(ActionSheet, { showGradient: true, header: undefined, children: groups.map((g, i) => jsx(Row.Group, { hasIcons: true, children: g.map((p, j) => jsx(Row, p, j)) }, i)) }) });
+                    jsxs(ActionSheet, { showGradient: true, header: undefined, children: groups.map((g, i) => jsx(Row.Group, { hasIcons: true, children: [...g.map((p, j) => jsx(Row, p, j)), i === 0 && self.odd && jsx("Hint", {}, "hint"),
+                        // More rows in the last group: a label, or [label] for one inside of something else.
+                        ...i === groups.length - 1 ? (self.more ?? []).map((l, k) => Array.isArray(l) ? jsx("View", { children: jsx(Row, { label: l[0] }) }, `more${k}`) : jsx(Row, { label: l }, `more${k}`)) : []] }, i)) }) });
             },
         }),
         "modules/channel/native/ChannelLongPressActionSheet.tsx": r => {
@@ -230,7 +240,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
     for (const p of lazy) { const f = files[p]; files[p] = [Array.isArray(f) ? f[0] : f, Array.isArray(f) ? f[1] : [], "lazy"]; }
 
     const self = {
-        files, log, sheets, channels: {}, selected: undefined, developer: true, theme: "dark", parsed: [], roleSheet: "RoleItem", appState: null,
+        files, log, sheets, channels: {}, selected: undefined, full: false, odd: false, developer: true, theme: "dark", parsed: [], roleSheet: "RoleItem", appState: null,
         async show(phone, path, props, key = path) {
             await actions.openLazy(Promise.resolve(phone.discord.r(path)), key, props);
             await phone.settle();

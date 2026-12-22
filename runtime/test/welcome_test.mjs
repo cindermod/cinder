@@ -2,7 +2,7 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const settings = new Map();
-async function session({ modal = true, bar = true } = {}) {
+async function session({ modal = true, bar = true, ...more } = {}) {
     const slots = new Map(), dialogs = [], closed = [], notices = [], notifications = [], links = [];
     const C = bootCinder({
         now: () => 1000,
@@ -14,6 +14,7 @@ async function session({ modal = true, bar = true } = {}) {
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
         notify: (title, body, id) => notifications.push({ title, body, id }),
         openUrl: url => links.push(url),
+        ...more,
     });
     const api = await bundle("@api/Notices", { imports: BOOT_IMPORTS });
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
@@ -72,4 +73,10 @@ s = await session({ modal: false, bar: false });
 s.ready();
 check("system notification when both surfaces are missing", [s.notifications.length, settings.get(key)], [1, "true"]);
 ok("notification includes welcome", s.notifications[0]?.body.includes("Welcome to Cinder"));
+for (const [platform, where] of [["ios", "User Settings \u2192 Cinder"], ["windows", "User Settings \u2192 Cinder Settings \u2192 Plugins"]]) {
+    settings.clear();
+    const t = await session({ hostInfo: () => JSON.stringify({ contract: 1, platform, client: "x", arch: "arm64" }) });
+    t.ready();
+    ok(`${platform}: says where the settings are`, nodes(t.tree()).some(n => n.s === where), text(t.tree()));
+}
 done();

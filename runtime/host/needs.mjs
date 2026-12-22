@@ -8,13 +8,14 @@
 //   needs   what it doesn't work without. A list inside it: one of those is enough
 //   also    what else it uses. It works without, and its settings say what is missing
 
-// What an import stands for. "*Store" is every name that ends like that. A new function in js/ that needs something
+// What an import stands for. "*Store" is every name that ends like that, "A.b" only the b of A. A new function in js/ that needs something
 // of the host gets its place here; test/needs_test.mjs says when one is missing.
 export const IMPORTS = {
     "@webpack/common": {
         "Toasts showToast": "toast", "Clipboard ClipboardUtils": "clipboard", "NavigationRouter": "navigate",
-        "MessageActions": "navigate rest", "RestAPI UserUtils": "rest", "openModal openModalLazy Modal": "modal", "ContextMenuApi": "menu.element",
-        "FluxDispatcher": "gateway.events gateway.inject", "DraftStore": "composer.text", "*Store": "gateway.events",
+        "MessageActions.jumpToMessage": "navigate",
+        "MessageActions.deleteMessage MessageActions.sendGreetMessage MessageActions._sendMessage": "rest", "RestAPI UserUtils": "rest", "openModal openModalLazy Modal": "modal", "ContextMenuApi": "menu.element",
+        "FluxDispatcher.subscribe": "gateway.events", "FluxDispatcher.dispatch": "gateway.inject", "DraftStore": "composer.text", "*Store": "gateway.events",
     },
     "cinder/stores": { "*Store accountGeneration": "gateway.events" },
     "cinder/rest": { "RestAPI": "rest" },
@@ -59,7 +60,7 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
     const uses = new Set();
     // esbuild: var import_common = require("@webpack/common"); ... (0, import_common.showToast)("...")
     for (const [, variable, module] of code.matchAll(/\bvar (\w+) = (?:__toESM\()?require\("([^"]+)"\)/g)) {
-        for (const [, name] of code.matchAll(new RegExp(`\\b${variable}\\.(\\w+)`, "g"))) for (const f of imported(module, name)) uses.add(f);
+        for (const [, name, part] of code.matchAll(new RegExp(`\\b${variable}\\.(\\w+)(?:\\.(\\w+))?`, "g"))) for (const f of [...imported(module, name), ...part ? imported(module, `${name}.${part}`) : []]) uses.add(f);
         const text = [...code.matchAll(new RegExp(`\\b${variable}\\.\\w+\\)?\\(\\s*"([^"]+)"`, "g"))].map(m => m[1]);
         if (module === "@api/Http") for (const kind of text) uses.add(`http.${kind}`);
         if (module === "@api/ContextMenu") for (const id of text) if (menus[id]) uses.add(menus[id]);
@@ -67,6 +68,8 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
     if (/(?<![.\w])fetch\(/.test(code)) uses.add("fetch");
     if (/(?<![.\w])(?:window\.|globalThis\.)?open\(/.test(code)) uses.add("links");
     for (const f of features) if (f.id !== "core" && f.functions.some(n => new RegExp(`(?:\\bN|__native)\\)?\\??\\.${n}\\b`).test(code))) uses.add(f.id);
+    // What it asks about itself, it has another way for.
+    const asks = new Set([...code.matchAll(/\bhost(?:Has|State)\)?\("([^"]+)"\)/g)].map(m => m[1]));
     if (Object.values(plugin.settings?.def ?? {}).some(d => d?.type === COMPONENT)) uses.add("settings.component");
 
     // What can start it, besides its own start(). A choice works where the place in Discord is that reads it, and
@@ -82,11 +85,12 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
     const one = list => { if (list.length && !list.some(f => needs.includes(f))) needs.push(list.length > 1 ? list : list[0]); };
     // One that protects something needs all of what it does that with.
     if (plugin.protects) needs.push(...["message.send", "http.request", "http.block"].filter(f => ways.has(f) && !needs.includes(f)));
-    // C++ runs on desktop only. A choice takes its place; without one it depends on what else the plugin has. Its
+    // C++ runs on desktop only, and a plugin that calls its own can't do without it. A choice takes its place; without one it depends on what else the plugin has. Its
     // start() is for the C++, so here that starts nothing.
-    if (cpp && !ways.size && !needs.length) needs.push("cpp");
+    const own = /\b(\w+) = VencordNative\.pluginHelpers/.exec(code)?.[1];   // Native?.x() and Native.x?.() ask first
+    if (cpp && !ways.size && !needs.length || own && new RegExp(`\\b${own}\\.\\w+\\(`).test(code)) needs.push("cpp");
     if (cpp) one(hooks);
     if (cpp || !startsItself(plugin)) one([...ways]);
     const known = new Set(needs.flat());
-    return { needs, also: [...new Set([...ways, ...uses])].filter(f => !known.has(f)) };
+    return { needs, also: [...new Set([...ways, ...uses])].filter(f => !known.has(f) && !asks.has(f)) };
 }

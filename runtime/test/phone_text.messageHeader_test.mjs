@@ -219,4 +219,23 @@ const times = chat => chat.list.filter(r => r.message).map(r => r.message.timest
     for (let i = 0; i < 3; i++) { p.tick(60); await p.settle(); p.discord.fire(30); }
     check("and the real one is still found", chat.row("10").username, "new");
 }
+{   // ---- switched on while the chat is below another screen, where what is sent to it gets lost ----
+    const { p, chat } = await start({ plugins: ["platformIndicators"] });
+    p.setPlugin("PlatformIndicators", false);
+    chat.open(p, "1", [message("10"), message("11", { author: { ...message("1").author, id: "6" } })]);
+    await p.next();
+    chat.covered = true;
+    add(p, { renderMessageDecoration: () => "new" });
+    globalThis.__native.decorationsChanged();
+    await p.next();
+    check("lost", times(chat), [TIME, TIME]);
+    chat.covered = false;
+    chat.moved();
+    for (let i = 0; i < 2; i++) { p.discord.fire(500); await p.settle(); }
+    check("there when the user is back", times(chat), [`${TIME}  ·  new`, `${TIME}  ·  new`]);
+    const sent = chat.sent.length;
+    chat.moved();
+    for (let i = 0; i < 2; i++) { p.discord.fire(500); await p.settle(); }
+    check("and not again and again", chat.sent.length, sent);
+}
 done();

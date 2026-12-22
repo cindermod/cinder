@@ -41,6 +41,7 @@
         ["http.block", "", "Don’t send an API request"],
         ["http.url", "", "Change the address and query of an API GET request"],
         ["message.send", "", "Run the send and edit listeners on a message the user typed, once"],
+        ["message.cancel", "composerAtEnter", "Stop a message the user sent before it goes out, the message box kept as it was"],
         ["clipboard", "copy", "Copy text"],
         ["links", "openUrl", "Open a web link"],
         ["navigate", "navigate", "Go to a channel, a message or a profile"],
@@ -273,6 +274,9 @@
     // code whose owner is not known runs as null, and shared modules (cinder/*, @api/*) never use
     // the global timers: their timers are unowned (__cinder.timers, cinder/timers).
     let owner = null;
+    // A host may set __cinder.noteOwner: told whose code runs, around every call, for its crash notes
+    // (docs/crash-notes.md). Desktop doesn't.
+    let noteOwner = null;
     const fnOwners = new WeakMap();   // a callback kept by a registry -> the owner it was added under
     // Runs fn(...args) with `this` = self under owner o (null: none), then restores the previous one.
     // Settings code (onChange, hidden(), disabled()) also runs while its plugin is off; it is the
@@ -281,7 +285,8 @@
     function runAs(o, fn, self, ...args) {
         const prev = owner;
         owner = o ?? null;
-        try { return fn.apply(self, args); } finally { owner = prev; }
+        noteOwner?.(owner);
+        try { return fn.apply(self, args); } finally { owner = prev; noteOwner?.(prev); }
     }
     // A registry keeps fn: it belongs to the owner running now (or the one given). The first claim
     // stands, so a shared module's own function marked unowned() stays unowned whoever adds it.
@@ -713,10 +718,23 @@
     // Plugins defined while a reload runs (CINDER_JS_DIR, core/js.cpp): a definition under a name
     // already taken replaces that plugin, stopped first, in its place in the load order.
     let reloading = null;
+    // name -> the ids of Discord's rows that it may hide in a menu, as hidesMenuItems named them when it was
+    // defined. Its settings show this list, and a host that has them hides nothing else for it.
+    const hidden = new Map();
+    function hideable(p) {
+        try {
+            const ids = p.hidesMenuItems;
+            return Object.freeze(Array.isArray(ids) ? [...new Set(ids)].filter(id => typeof id === "string" && STOCK_MESSAGE_GROUPS.flat().includes(id) && mayHideRow(id)) : []);
+        } catch {
+            console.warn(`[Cinder] plugin ${p.name}: hidesMenuItems can't be read, so it hides nothing`);
+            return Object.freeze([]);
+        }
+    }
     function definePlugin(p) {
         if (!p || typeof p.name !== "string") throw new Error("definePlugin: name required");
         const old = byName.get(p.name);
         if (old && !reloading) throw new Error(`definePlugin: duplicate plugin ${p.name}`);
+        const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
@@ -725,6 +743,7 @@
             plugins[plugins.indexOf(old)] = p;
         } else plugins.push(p);
         byName.set(p.name, p);
+        hidden.set(p.name, hides);
         reloading?.push(p.name);
         return p;
     }
@@ -1168,6 +1187,10 @@
         ["end-poll-early", "view-interaction-info", "remove-emoji-reactions", "remove-reactions", "delete", "report"],
         ["copy-id"],
     ];
+    // A plugin hides one of Discord's rows by taking it out of its group. These stay whatever it does:
+    // reporting, copying an id, and all that is about safety or blocked users. The words cover rows that
+    // Discord may add later.
+    const mayHideRow = id => !/(^|-)(report|copy-id|block|blocked|unblock|ignore|ignored|unignore|safety)(-|$)/.test(id);
     const actions = new Map();   // "<plugin>\0<id>" -> { fn, owner }: action of the last built menu
     let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
     let uiNavigated = false;     // a keybind handler opened a jump (MessageActions.jumpToMessage)
@@ -1421,7 +1444,7 @@
             }
             collect(children, stock, added);   // a slider's control() is the plugin's too
         });
-        const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id));
+        const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id) && mayHideRow(id));
         const add = added.map(it => {
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
             const id = cutId(String(it.id));
@@ -1867,6 +1890,7 @@
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
+        set noteOwner(fn) { noteOwner = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, CANCEL,
@@ -1903,6 +1927,8 @@
                     const notes = hostNotes(p);
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
+                // Only for a host that draws the settings itself: which of Discord's rows it can hide.
+                ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
@@ -2254,7 +2280,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu, iconSvg,
+        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

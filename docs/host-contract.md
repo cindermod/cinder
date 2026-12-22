@@ -202,6 +202,23 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 **Changing what Discord receives** (`gateway.rewrite`, `gateway.inject`, `http.response`)
 - On phones this comes last.
 - It never touches sign-in, experiments, Discord's rollout, what an account has bought, Nitro, or whether a client is modified.
+- `runtime/host/changes.json` says which events and fields plugins can change (`gateway.rewrite`) or make up (`gateway.inject`), and which plugin needs each. `runtime/host/changes.mjs` says how far each field can go: a file can be marked as a spoiler, a link preview gets another title and picture, files, previews, stickers and buttons can be hidden and shown again. The host starts from Discord's own object and takes only that from the plugin. Anything else a plugin changes stays as Discord has it, so also permissions, relationships, channels and voice.
+
+- For now `gateway.rewrite` and `gateway.inject` are off in Discord's React Native client on iOS (`without` in `Loader/Loader.m`), until reading events has proven stable. Plugins that need one say “Not available on this platform”.
+
+**Events on their way to Discord** (`gateway.rewrite` on phones)
+- Only while a plugin that is on asks for the event. Every other event goes straight through.
+- Discord gets all events in the order they came. One that waits for a plugin holds up those after it, for half a second at most. Then Discord gets the original (`gateway-late`). After three in a row, plugins aren't asked for a minute (`gateway-paused`).
+- If a plugin or Cinder fails, Discord gets the original, in its place.
+- Only a new message of somebody else can be left out. READY, RESUMED and everything else always arrive as they are. What Discord tells the gateway about the events it got doesn't change: it has counted them before.
+- What the host hands to `gateway.events` is what Discord got, so Cinder's stores and Discord agree.
+
+**Showing something only here** (`gateway.inject` on phones)
+- Nothing is sent. It goes into Discord's list of messages on this device and nowhere else, so it is gone when Discord loads the messages again, and Discord doesn't save it on the phone.
+- A made-up message has only text. It comes from you or from a bot called Cinder, never from somebody else, and never takes the place of a real one.
+- It carries Discord's own mark for "only you can see this" (flag 64). It can't be answered, forwarded, edited or reported, and a request that would change something with it is stopped before it is sent. Deleting it takes it off this screen.
+- A change can only be made to a message that is on screen.
+- `ValidUser` and `ValidReply` add a name or a message that Discord doesn't have. As soon as Discord has its own, that one counts.
 
 Discord’s apps keep servers in a cache, so in `READY` most servers come with only what has changed (`data_mode: "partial"`), without channels, roles or a name. The runtime then asks the client for each, one at a time: `complete(id)`, answered with `server(id, frame)`. The frame has the fields of a `GUILD_CREATE` from `gateway.json`, taken from Discord’s own stores after it has worked through `READY`, and reading them must not make a request. If roles, channels or the user’s own membership are missing, the answer is `null` and the runtime asks again. Until a server is complete, the stores don’t know its channels and no permission counts as given.
 
@@ -251,6 +268,18 @@ The runtime sees the same event. The host decides what the user does for it.
 - **`navigate(path, inClient)`** opens `/channels/<server or @me>/<channel>[/<message>]` or `/users/<id>` in the client that runs, and returns whether it did. With `inClient`, a host that can't do that returns false and doesn't hand the link to the system; the runtime then decides what to do. On phones it never goes to the system, with or without `inClient`.
 - **`openUserProfile`** with a server opens that server's profile. In a menu entry, plugins give it as `phoenixAction`. On phones the host does it through `navigate`.
 - **Timers** stop while the phone keeps Discord in the background, and go on when it is open again.
+
+## Hiding Discord's own rows
+
+A plugin hides one of Discord's rows in the menu of a message by taking it out of its group, as in Vencord. The runtime passes on the ids as `hide`.
+
+- The ids are the same on every host: `STOCK_MESSAGE_GROUPS` in `cinder.js`, listed in [writing-plugins.md](writing-plugins.md). A host leaves out an id it doesn't know, and only hides what it recognises for sure.
+- `report`, `copy-id`, and everything about blocking, ignoring or safety can't be hidden, on any platform (`mayHideRow`).
+- Rows are only hidden, never replaced or disabled. What any plugin hides is gone.
+- If nothing would be left, Discord's menu stays as it was.
+- The menu doesn't say that a row is hidden. The plugin's settings do: `hidesMenuItems` in `definePlugin` names the ids, and on a phone a plugin can hide no others.
+- `hidesMenuItems` is an array of ids. It counts as it is when the plugin is defined, and anything else in it is ignored (`hidesRows`): the settings and the menu use the same list.
+- When it isn't certain which row is meant, nothing is hidden. In React Native a row is recognised by its label in Discord's own translation, which is also how Discord knows which one was tapped. A label that two rows have in this language hides neither.
 
 ## Still to do in the shared runtime
 
@@ -447,6 +476,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `http.block` | Don’t send an API request. | - | `http` | - |
 | `http.url` | Change the address and query of an API GET request. | - | `http` | - |
 | `message.send` | Run the send and edit listeners on a message the user typed, once. The runtime builds it on http.request; a host may call it earlier. | - | `http` | - |
+| `message.cancel` | Stop a message the user sent before it goes out, the message box kept as it was. A host has this only if it can really keep a message from going out. Phones can. The desktop core can where its hook at Enter is in, which composerAtEnter says. | `composerAtEnter` | - | - |
 | `clipboard` | Copy text. | `copy` | - | @webpack/common |
 | `links` | Open a web link. | `openUrl` | - | cinder |
 | `navigate` | Go to a channel, a message or a profile. | `navigate` | `paneChannel` | @webpack/common, cinder |

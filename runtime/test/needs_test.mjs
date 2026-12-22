@@ -60,6 +60,8 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("an import that isn't used doesn't count", await needs(plugin(`contextMenus: { "user-context"() { } }`, `import { openModal } from "@utils/modal"; import { showToast } from "@webpack/common";`)), [["menu.user"], []]);
     check("under another name, from a file next to it, and through a whole module", await needs(plugin(`contextMenus: { "user-context"() { go(); all.RestAPI.get({ url: "/x" }); } }`, `import { go } from "./more"; import * as all from "@webpack/common";`), { "more.ts": `import { showNotification as tell } from "@api/Notifications"; import { UserStore } from "@webpack/common"; export const go = () => { tell({}); UserStore.getUser("1"); fetch("https://example.com"); __native.copy("x"); };` }),
         [["menu.user"], ["clipboard", "fetch", "gateway.events", "notify", "rest"]]);
+    check("a part of something imported", (await needs(plugin(`contextMenus: { message() { FluxDispatcher.dispatch({ type: "X" }); MessageActions.jumpToMessage({}); } }`, `import { FluxDispatcher, MessageActions } from "@webpack/common";`)))[1], ["gateway.inject", "navigate"]);
+    check("what it asks the host about itself isn't missing", (await needs(plugin(`contextMenus: { message() { if (hostHas("toast")) showToast("x"); } }`, `import { hostHas } from "cinder/host"; import { showToast } from "@webpack/common";`)))[1], []);
     check("a method called fetch or open isn't the global one", (await needs(plugin(`contextMenus: { message() { this.fetch(); this.open("x"); } }`)))[1], []);
     check("listeners with their kind", (await needs(plugin(`start() { addHttpInterceptor("block", "POST /science", () => true); addContextMenuPatch("guild-context", () => { }); }`, `import { addHttpInterceptor } from "@api/Http"; import { addContextMenuPatch } from "@api/ContextMenu";`)))[1], ["http.block", "menu.guild"]);
     check("its own part of the settings", (await needs(plugin(`settings: definePluginSettings({ a: { type: OptionType.COMPONENT, component: () => null } }), contextMenus: { message() { } }`)))[1], ["settings.component"]);
@@ -71,6 +73,9 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     const cpp = { "native.cpp": "" };
     check("nothing but C++: not here", (await needs(plugin(""), cpp))[0], ["cpp"]);
     check("a choice takes its place, and its start() is for the C++", (await needs(plugin(`start() { VencordNative.pluginHelpers.X.go(); }, flux: { MESSAGE_CREATE() { } }, choices: { "gifs.tap": "insert" }`), cpp))[0], ["hook.gifPicker"]);
+    const own = call => plugin(`contextMenus: { message() { ${call} } }`, `const Native = VencordNative.pluginHelpers.X as any;`);
+    check("it calls its C++", (await needs(own("Native.go();"), cpp))[0], ["cpp", "menu.message"]);
+    check("it asks first whether that is there", [(await needs(own("Native?.go();"), cpp))[0], (await needs(own("Native.go?.();"), cpp))[0]], [["menu.message"], ["menu.message"]]);
     const p = await startPhone({ plugins: [write(plugin("", "", "OnlyCpp"), cpp)], client: [] });
     check("its page says so", [p.status("OnlyCpp").state, p.info.names[p.status("OnlyCpp").missing[0]]], ["no", "the part of it that is written in C++"]);
 }
@@ -86,7 +91,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("a choice that doesn't exist", await fails(plugin(`choices: { "gifs.size": 3 }`)), 'there is no choice "gifs.size" (docs/host-contract.md, "Choices")');
 }
 {   // ---- the plugins there are ----
-    const { info, modules } = await runtime();
+    const { info, modules } = await runtime(folders);
     check("every plugin is in the list", info.plugins.map(p => p.folder).sort(), folders.slice().sort());
     const out = info.plugins.filter(p => p.leftOut);
     check("only those we decided to are left out, with the reason", out.map(p => [p.folder, p.leftOut]).sort(), Object.entries({ ...decided.leftOut, ...decided.offLimits }).sort());
@@ -106,7 +111,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     const wrong = [];
     for (const [module, names] of Object.entries(IMPORTS)) {
         const has = exported(module);
-        for (const n of Object.keys(names).join(" ").split(" ")) if (n[0] === "*" ? ![...has].some(x => x.endsWith(n.slice(1))) : !has.has(n)) wrong.push(`${module} has no ${n}`);
+        for (const n of Object.keys(names).join(" ").split(" ").map(n => n.split(".")[0])) if (n[0] === "*" ? ![...has].some(x => x.endsWith(n.slice(1))) : !has.has(n)) wrong.push(`${module} has no ${n}`);
         for (const f of Object.values(names).join(" ").split(" ")) if (!contract.features.some(x => x.id === f)) wrong.push(`${module}: no feature ${f}`);
     }
     check("only names there are", wrong, []);

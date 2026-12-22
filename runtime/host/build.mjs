@@ -75,14 +75,15 @@ function version() {
 
 // only: plugin folders, for tests (also ones that lie somewhere else, relative to plugins/). Everything else is the same.
 export async function runtime(only) {
-    const modules = {};
+    // First: it can take half a minute, and esbuild ends when nothing answers it for that long.
+    const modules = {}, number = only ? "0.0.0" : version();
     modules.host = await bundleFolder("features", `import { createHost } from "./kernel.mjs";`,
         `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions }) => ({ id, functions })), hooks: contract.hooks })});`,
         { target: "safari16" });
     modules.cinder = readFileSync(join(root, "js/cinder.js"), "utf8");
     await Promise.all(readdirSync(join(root, "js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".js") && f !== "cinder.js")
         .map(async f => { modules[f.slice(0, -3)] = await commonjs(readFileSync(join(root, "js", f), "utf8"), f); }));
-    modules["cinder/version"] = await commonjs(`export const version = ${JSON.stringify(only ? "0.0.0" : version())}; export const gitHash = "";`, "cinder/version.js");
+    modules["cinder/version"] = await commonjs(`export const version = ${JSON.stringify(number)}; export const gitHash = "";`, "cinder/version.js");
 
     const wanted = only ?? folders;
     await Promise.all(wanted.map(async folder => {
