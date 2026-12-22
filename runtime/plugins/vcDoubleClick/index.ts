@@ -31,8 +31,8 @@ import { SelectedChannelStore } from "@webpack/common";
 
 const GUILD_VOICE = 2, GUILD_STAGE_VOICE = 13;
 
-// The last click on each channel that is still waiting for its second one.
-const waiting = new Map<string, number>();
+// The click that is still waiting for its second one. Any other click in the list ends the wait.
+let waiting: { id: string; at: number; } | null = null;
 
 export default definePlugin({
     name: "VoiceChatDoubleClick",
@@ -41,19 +41,17 @@ export default definePlugin({
     authors: [Devs.Ven, Devs.D3SOX],
 
     onChannelClick(channel: { id: string; type: number; }, event: { detail: number; preventDefault(): void; }) {
+        const first = waiting, now = Date.now();
+        waiting = null;
         if (channel.type !== GUILD_VOICE && channel.type !== GUILD_STAGE_VOICE) return;
         if (event.detail === 0 || SelectedChannelStore.getVoiceChannelId() === channel.id) return;
+        if (first?.id === channel.id && now >= first.at && now - first.at < 500) return;
 
-        const now = Date.now(), last = waiting.get(channel.id);
-        if (last !== undefined && now >= last && now - last < 500) {
-            waiting.delete(channel.id);
-            return;
-        }
-        waiting.set(channel.id, now);
+        waiting = { id: channel.id, at: now };
         event.preventDefault();
     },
 
     stop() {
-        waiting.clear();
+        waiting = null;
     },
 });
