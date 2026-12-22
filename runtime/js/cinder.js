@@ -718,11 +718,16 @@
     function blocked(key, path) {
         const route = key.slice(6);
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
-        const fns = [];
+        let fns = [];
         for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-        for (const [who, fn, self, o] of fns) {
-            try { if (runAs(o, fn, self, info) === true) return true; } catch (e) { report(`${who} http ${key}`, e); }
+        for (const [who, fn, self, o] of protectFirst(fns)) {   // (MessageEvents adds no block)
+            try { if (runAs(o, fn, self, info) === true) return true; } catch (e) {
+                report(`${who} http ${key}`, e);
+                // A protecting plugin that fails (SilentTyping): blocked, never sent without it. This
+                // host can stop the request: that is what it asked for.
+                if (protects(o)) { console.warn(`[${o}] http ${key}: failed; blocked, as ${o} protects ${protects(o)}`); return true; }
+            }
         }
         return false;
     }
@@ -811,6 +816,11 @@
 
     // Starting and stopping run under the plugin as owner, its start/stop hooks (the APIs that
     // register its fields) included, so what they add is the plugin's.
+    // Each start of a plugin gets a number of its own (startOf): work a plugin began before it was
+    // switched off counts for nothing once it is off, also when it was switched on again meanwhile.
+    let startSeq = 0;
+    // The number of name's current start: 0 while it is off; -1 for what no plugin owns (the core).
+    const startOf = name => { if (!name) return -1; const p = byName.get(name); return !p ? -1 : p.started ? p.cinderRun : 0; };
     function startPlugin(p) {
         if (p.started) return;
         globalThis.__cinder.currentPlugin = p.name;
@@ -831,6 +841,7 @@
             return;
         }
         p.started = true;
+        p.cinderRun = ++startSeq;
         for (const h of pluginHooks) try { if (h.start) runAs(p.name, h.start, h, p); } catch (e) { report(`${p.name} start hook`, e); }
         busy.delete(p.name);
         console.info(`plugin ${p.name} started`);
@@ -1538,6 +1549,339 @@
         }
     }
 
+    // What an http handler returns to stop a request (see __cinder.http).
+    const CANCEL = Object.freeze({ cinderCancel: true });
+
+    // ---- REST bodies, and answers that come later (docs/host-contract.md) ------------------------
+    // A handler that returns a promise is waited for:
+    // - where the host can wait inside a request (feature "wait": the desktop core's runJobs and
+    //   waitIO), right there, for up to 5 s, as MessageEvents and GifProviderSwitcher always did;
+    // - on a host that answers later (host.full() and __native.httpDone), the answer is
+    //   {"pending": n}, and __native.httpDone(n, answer) follows once with "", a new body or
+    //   CANCEL. The handlers after it run when it is done. If that takes longer than LATER_MS, the
+    //   answer is what the handlers that finished made of it (below), and what comes later is
+    //   dropped. A handler whose plugin is switched off meanwhile is left out; the others go on.
+    // - anywhere else the promise is left out (logged once).
+    // A timeout or a failing handler only undoes that handler's own changes: every handler works on
+    // its own copy of the body, which counts only once it finished (and its plugin is still on), and
+    // the answer is the body after the last one that finished (MessageEvents also after each of its
+    // listeners: info.progress). Only a failure in Cinder itself before any handler finished
+    // answers Discord's original. A cancel that finished stands. Plugins that protect something
+    // (definePlugin({ protects: "file names" }): AnonymiseFileNames, SilentTyping, NoTrack) run
+    // first, before slow ones such as Translate; when one of them fails or runs out of time, the
+    // request is never sent without it where the host can stop it (CANCEL, with a toast: the
+    // message stays in the box), and on a host that can't (the desktop core) it is sent as today,
+    // and logged.
+    // Answers of one queue go to the host in the order the requests came, so a message sent after a
+    // slow one is never sent before it: one that is ready waits for those before it. Sends and edits
+    // are one queue; every other route is its own.
+    const LATER_MS = 4500;
+    const laterQueues = new Map();   // queue -> [{ n, done, answer, timer }], oldest first
+    let laterSeq = 0;
+    const MESSAGE_KEYS = new Set(["req:POST /channels/:id/messages", "req:PATCH /channels/:id/messages/:id"]);
+    const queueOf = key => MESSAGE_KEYS.has(key) ? "messages" : key;
+    const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
+    const LATER = Symbol("later");
+    const laterTold = new Set();
+    // What a plugin protects (definePlugin({ protects })), or "" for one that protects nothing.
+    const protects = o => { const v = o && byName.get(o)?.protects; return typeof v === "string" && v ? v : ""; };
+    // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
+    // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
+    const guards = f => !!(protects(f[3]) || (typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects()));
+    // Every protecting handler before every ordinary one, of both kinds (stable).
+    const protectFirst = fns => [...fns.filter(guards), ...fns.filter(f => !guards(f))];
+    // At the time limit: the protecting plugin, still on, that hasn't finished on this request (at
+    // work, or not even started), or null. It counts as failed. One switched off meanwhile doesn't
+    // count, neither to hold the request nor to be named. For the handler at work: MessageEvents'
+    // guard says which of its listeners are left (info.guardsLeft); one switched off and on again
+    // while it worked is still to finish (its work from before counts for nothing).
+    function unguarded(job) {
+        for (let i = job.i; i < job.fns.length; i++) {
+            const f = job.fns[i];
+            if (f[3] && !startOf(f[3])) continue;   // off: doesn't count
+            if (i === job.i && job.guardsLeft) { const o = job.guardsLeft(); if (o) return o; continue; }
+            if (protects(f[3])) return f[3];
+            const g = typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects();
+            if (g) return typeof g === "string" ? g : f[0];
+        }
+        return owed(job);
+    }
+    // A protecting plugin that was on for this request, is on now and hasn't finished on it in its
+    // current start: switched off and on again after its turn had passed. The request isn't sent
+    // without it (where the host can stop it), so it is named here at the end, as at the time limit.
+    function owed(job) {
+        for (const o of job.guarded) if (startOf(o) > 0 && job.doneBy.get(o) !== startOf(o)) return o;
+        return null;
+    }
+    // o failed on a host that can't stop the request (protectFailed said so, logged): its turn is
+    // over, it isn't owed.
+    const settled = (job, o) => { if (o) job.doneBy.set(o, startOf(o)); };
+    // A protecting plugin failed or ran out of time on a request. True when the request must not be
+    // sent (a host that can stop it: the message stays where the user typed it); else it is logged
+    // and the request goes on without that plugin's changes, as before.
+    function protectFailed(o, key, why) {
+        const what = protects(o) || "something";
+        if (hostFull() && !key.startsWith("res:")) {
+            console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
+            // A toast for a message only (it stays in the box, to send again); a typing or tracking
+            // request that is dropped says nothing on screen.
+            if (MESSAGE_KEYS.has(key)) try { if (realFn("toast")) N.toast(`Not sent: ${o} (protects ${what}) ${why}. Try again.`, "failure"); } catch { }
+            return true;
+        }
+        console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
+        return false;
+    }
+
+    function httpBody(key, path, status, text, asked) {
+        const res = key.startsWith("res:");
+        const route = key.slice(4);
+        let fns = [];
+        for (const p of plugins) {
+            const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
+            if (fn) fns.push([p.name, fn, p, p.name, 0]);   // (its start: when it is called)
+        }
+        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn), 0]);
+        fns = protectFirst(fns);
+        const queued = laterQueues.get(queueOf(key))?.length > 0;
+        if (!fns.length && !queued) return "";
+        let body = text, json = false;
+        try { body = JSON.parse(text); json = true; } catch { }
+        const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
+        // snap: the body after the last handler that finished, as sent; first: the same before any.
+        const first = json ? JSON.stringify(body) : text;
+        // guarded: the protecting plugins on for it (MessageEvents' guard: its listeners' plugins);
+        // doneBy: who finished on it, in which start.
+        const guarded = new Set();
+        for (const f of fns) {
+            if (protects(f[3])) guarded.add(f[3]);
+            // (the guard says whose listeners are due for this body: none when it leaves it alone)
+            for (const o of (typeof f[1]?.cinderGuards === "function" && f[1].cinderGuards(json ? body : null)) || []) guarded.add(o);
+        }
+        const job = { key, fns, info, body, json, snap: first, first, changed: false, partial: null, running: null,
+            guardsLeft: null, guarded, doneBy: new Map(), i: 0, resumed: false, wait: null, over: false };
+        // For a handler that works on after it returned (MessageEvents): true once the host has its
+        // answer (the time ran out), so it starts nothing more.
+        info.isAnswered = () => job.over;
+        // MessageEvents: the body after each of its listeners that finished (what a timeout sends),
+        // and the plugin whose listener runs now (who failed, when the time runs out).
+        info.progress = v => { if (!job.over) job.partial = serial(job, v); };
+        // (with its start: one switched off meanwhile is never named, see gone())
+        info.running = o => { if (!job.over) job.running = o ? [o, startOf(o)] : null; };
+        // MessageEvents' guard: which of its protecting listeners is still to finish (unguarded).
+        info.guardsLeft = fn => { if (!job.over) job.guardsLeft = typeof fn === "function" ? fn : null; };
+        // ... and each of its listeners that finished (its plugin's start: owed()).
+        info.finished = o => { if (!job.over && o) job.doneBy.set(o, startOf(o)); };
+        // Every handler gets this one info: what it says can't be changed by one for the next (a path
+        // MessageEvents and AnonymiseFileNames read the channel from, the callbacks above).
+        for (const k of Object.keys(info)) Object.defineProperty(info, k, { value: info[k], writable: false, enumerable: true, configurable: false });
+        const out = runHttp(job);
+        if (out === LATER || queued) return later(job, out);
+        job.over = true;   // answered: a promise left out starts nothing more
+        return out;
+    }
+    const serial = (job, v) => typeof v === "string" && !job.json ? v : JSON.stringify(v);
+    // The answer from what finished: the last snapshot ("" when nothing changed).
+    const sofar = job => {
+        const t = job.partial ?? job.snap;
+        return t === job.first ? "" : t;
+    };
+    // Handler job.i finished with r on its copy work: it counts (its plugin is still on).
+    function commit(job, r, work) {
+        const v = r !== undefined ? r : work;
+        const t = serial(job, v);
+        const f = job.fns[job.i];
+        if (f?.[3]) job.doneBy.set(f[3], f[4]);
+        idle(job);
+        if (t === job.snap) return;
+        job.body = v; job.snap = t; job.changed = t !== job.first;
+    }
+    // Its own copy of the body for the next handler: what it changes counts only once it finished.
+    const copyFor = job => job.json ? JSON.parse(job.snap) : job.body;
+    // A plugin switched off while its handler (or, inside MessageEvents, its listener: job.running)
+    // was at work. One rule however that handler ends, finished or failed: it is left out (the
+    // user's choice), its changes are dropped, it neither cancels nor counts as a protection that
+    // failed; what finished before it stays (job.snap, and MessageEvents' finished listeners).
+    // Switched on again before it ended: it runs once more, under its new start (again()), so a
+    // protecting plugin that is on never lets the request out without its work.
+    // Handler f (a job.fns entry, f[4] the start it was called under) is no longer the one that
+    // was called: its plugin is off, or was switched off and on again.
+    const switchedOff = f => !!f[3] && startOf(f[3]) !== f[4];
+    // The same for job.running ([name, start]), MessageEvents' listener at work.
+    const gone = r => !!r && startOf(r[0]) !== r[1];
+    // MessageEvents' listeners that finished before the one that failed or was left out.
+    function keepFinished(job) {
+        if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
+        idle(job);
+    }
+    const idle = job => { job.partial = job.running = job.guardsLeft = null; };
+    // Handler job.i was left out: its plugin was switched off while it worked. Switched on again:
+    // true, it runs again under its new start (for an interceptor: the one the plugin added anew);
+    // still off: false, the next one runs.
+    // Once per handler: switched off and on again a second time, it is owed (owed(): a protecting
+    // one stops the request at the end).
+    function again(job) {
+        const f = job.fns[job.i];
+        if (!startOf(f[3]) || f[5]) return false;
+        if (f[0] !== "interceptor") { f[5] = 1; return true; }
+        const fn = (httpInterceptors.get(job.key) ?? []).find(x => ownerOf(x) === f[3] && !job.fns.some(g => g[1] === x));
+        if (!fn) return false;
+        job.fns[job.i] = ["interceptor", fn, undefined, f[3], 0, 1];
+        return true;
+    }
+
+    // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
+    function runHttp(job) {
+        for (; job.i < job.fns.length; job.i++) {
+            if (job.over) return sofar(job);
+            const f = job.fns[job.i];
+            const [who, fn, self, o] = f;
+            if (o && !startOf(o)) continue;   // switched off meanwhile
+            f[4] = startOf(o);                // the start it runs under
+            idle(job);
+            const work = copyFor(job);
+            job.work = work;
+            let r;
+            try { r = runAs(o, fn, self, work, job.info); } catch (e) {
+                report(`${who} http ${job.key}`, e);
+                if (protects(o) && protectFailed(o, job.key, "failed")) return "CANCEL";
+                settled(job, o);
+                continue;
+            }
+            if (isThenable(r)) {
+                if (hostHas("wait")) {
+                    const got = settleHere(r, `${who} http ${job.key}`);
+                    // switched off while it worked: left out however it ended; on again: once more
+                    if (switchedOff(f)) { idle(job); if (again(job)) job.i--; continue; }
+                    if (!got.done || got.failed) {
+                        const by = job.running && !gone(job.running) ? job.running[0] : o;
+                        if (protects(by) && protectFailed(by, job.key, got.failed ? "failed" : "took too long")) return "CANCEL";
+                        settled(job, by);
+                        keepFinished(job);   // MessageEvents: its listeners that finished still count (info.progress)
+                        continue;
+                    }
+                    r = got.value;
+                } else if (hostFull() && realFn("httpDone")) {
+                    job.wait = r;
+                    return LATER;
+                } else {
+                    if (!laterTold.has(who)) {
+                        laterTold.add(who);
+                        console.warn(`[${who}] http ${job.key}: an answer that comes later needs a host that waits or answers later; left out`);
+                    }
+                    idle(job);
+                    continue;
+                }
+            }
+            const step = httpStep(job, who, r, work);
+            if (step !== undefined) return step;
+        }
+        if (job.over) return sofar(job);
+        // each one owed: stops it (a host that can stop it), else logged, once
+        for (let o; (o = owed(job));) {
+            if (protectFailed(o, job.key, "was switched off and on while it was sent")) return "CANCEL";
+            settled(job, o);
+        }
+        return sofar(job);
+    }
+    // One handler's answer r: "CANCEL" when it stops the request (the end), else undefined.
+    function httpStep(job, who, r, work) {
+        if (r === CANCEL && job.key.startsWith("res:")) {
+            console.warn(`[${who}] http ${job.key}: a response can't be cancelled; left as it is`);
+            idle(job);
+            return undefined;
+        }
+        if (r === CANCEL) {
+            if (hostFull()) return "CANCEL";
+            // What the handlers before it did stays: the protecting ones ran first, and a cancel the
+            // host can't carry out must not send what they kept out (only the canceller's own
+            // unfinished changes are dropped).
+            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent with the changes made before the cancel`);
+            // the protecting plugins it still owes (switched off and on while it was sent): logged, as
+            // at the end of runHttp
+            for (let o; (o = owed(job));) { protectFailed(o, job.key, "was switched off and on while it was sent"); settled(job, o); }
+            return sofar(job);
+        }
+        commit(job, r, work);
+        return undefined;
+    }
+
+    // A promise waited for inside the request (the desktop core): its jobs and network callbacks run
+    // here (runJobs, waitIO). { done, value }; not done after 5 s.
+    function settleHere(v, where) {
+        let value, done = false, failed = false;
+        v.then(r => { value = r; done = true; }, e => { done = failed = true; report(where, e); });
+        N.runJobs();
+        const until = Date.now() + 5000;
+        while (!done && Date.now() < until) N.waitIO(50);
+        if (!done) console.warn(`${where}: no answer within 5 s; left out`);
+        return { done, value, failed };
+    }
+
+    // {"pending": n} for the host; httpDone(n, ...) follows once, in the order of its queue.
+    function later(job, out) {
+        const n = ++laterSeq;
+        const q = queueOf(job.key);
+        if (!laterQueues.has(q)) laterQueues.set(q, []);
+        const entry = { n, done: false, answer: "", timer: 0 };
+        laterQueues.get(q).push(entry);
+        const finish = answer => {
+            if (entry.done) return;
+            entry.done = job.over = true;
+            entry.answer = answer;
+            timerApi.clear(entry.timer);
+            flushLater(q);
+        };
+        entry.timer = timerApi.setTimeout(() => {
+            if (entry.done) return;
+            // The one at work now loses its changes; what finished before it stays. A protecting one
+            // that hasn't finished (at work, or not even started) counts as failed.
+            const o = unguarded(job);
+            if (o && protectFailed(o, job.key, "took too long")) return finish("CANCEL");
+            console.warn(`http ${job.key}: no answer within ${LATER_MS / 1000} s; sent with the changes that were done`);
+            finish(sofar(job));
+        }, LATER_MS);
+        if (out === LATER) waitLater(job, entry, finish); else finish(out);
+        return JSON.stringify({ pending: n });
+    }
+    function waitLater(job, entry, finish) {
+        const p = job.wait;
+        job.wait = null;
+        const f = job.fns[job.i];
+        const who = f[0];
+        const work = job.work;
+        const go = (r, failed) => {
+            if (entry.done) return;   // too late: the host has its answer
+            job.resumed = true;
+            let out;
+            if (failed) report(`${who} http ${job.key}`, r);
+            // Switched off while it worked: left out, finished or failed (switched on again: it runs
+            // once more, under its new start). What finished before it stays.
+            if (switchedOff(f)) { idle(job); if (again(job)) job.i--; }
+            else if (failed) {
+                const by = job.running && !gone(job.running) ? job.running[0] : f[3];
+                if (protects(by) && protectFailed(by, job.key, "failed")) out = "CANCEL";
+                else { settled(job, by); keepFinished(job); }   // MessageEvents: the listeners that finished count
+            } else out = httpStep(job, who, r, work);
+            if (out === undefined) {
+                job.i++;
+                try { out = runHttp(job); } catch (e) { report(`http ${job.key}`, e); out = sofar(job); }
+            }
+            if (out === LATER) waitLater(job, entry, finish); else finish(out);
+        };
+        // Promise.resolve: never before http() has returned {"pending": n} to the host (it learns n
+        // from that), not even for a thenable that calls back at once.
+        Promise.resolve(p).then(r => go(r, false), e => go(e, true));
+    }
+    function flushLater(q) {
+        const list = laterQueues.get(q);
+        if (!list) return;
+        while (list.length && list[0].done) {
+            const e = list.shift();
+            try { N.httpDone(e.n, e.answer); } catch (err) { report("httpDone", err); }
+        }
+        if (!list.length) laterQueues.delete(q);
+    }
+
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
         // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
@@ -1554,7 +1898,10 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
-        host, openUrl, primaryIsCmd,
+        host, openUrl, primaryIsCmd, CANCEL,
+        // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
+        // protects, and what to do when it failed or ran out of time (true: don't send).
+        protects, protectFailed, startOf,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
         // it again, give functions that are gone a stand-in, and start or stop the plugins whose
         // switch that changed.
@@ -1696,29 +2043,16 @@
         // { method, path, route, status, askedPath }; returning a value replaces the body, undefined
         // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
         // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
+        // A handler that returns CANCEL (__cinder.CANCEL; MessageEvents' { cancel: true }) stops a
+        // request: the handlers after it aren't asked (docs/host-contract.md "Cancelling"), and to a
+        // host that can stop a request (host.full()) the answer is "CANCEL". The desktop core can't
+        // (core/http.cpp only replaces the body): there the answer is "", the request exactly as it
+        // came, without any handler's changes (never half changed), and that is logged.
+        // A handler may also return a promise (an answer from the network): see httpBody.
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            const res = key.startsWith("res:");
-            const route = key.slice(4);
-            const fns = [];
-            for (const p of plugins) {
-                const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
-                if (fn) fns.push([p.name, fn, p, p.name]);
-            }
-            for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-            if (!fns.length) return "";
-            let body = text, json = false;
-            try { body = JSON.parse(text); json = true; } catch { }
-            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
-            let changed = false;
-            for (const [who, fn, self, o] of fns) {
-                let r;
-                try { r = runAs(o, fn, self, body, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
-                if (r !== undefined) { body = r; changed = true; }
-            }
-            if (!changed) return "";
-            return typeof body === "string" && !json ? body : JSON.stringify(body);
+            return httpBody(key, path, status, text, asked);
         },
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open
