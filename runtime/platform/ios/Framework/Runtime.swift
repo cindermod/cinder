@@ -111,6 +111,15 @@ import Combine
             "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
         } + (status.notes ?? [])
     }
+    /// What the page of a plugin that protects something says when it can't do that. nil: it can, or it is off.
+    func protectionLine(_ plugin: Bundled.Plugin) -> String? {
+        if host.protectsNothing(plugin) { return "Doesn’t protect anything in this version of Discord yet." }
+        return holds(plugin) ? "It is on, but it can’t work right now. What it protects isn’t sent without asking you." : nil
+    }
+    /// On, but it can't work here. What it protects is held back all the same.
+    private func holds(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && !isAvailable(plugin) && host.isOn(plugin.name) }
+    /// Such a switch shows what is saved, and works: the user decides about it although the plugin does nothing here.
+    func isTheUsers(_ plugin: Bundled.Plugin) -> Bool { host.protectsNothing(plugin) || holds(plugin) }
     func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? (plugin.leftOut == nil) }
 
     /// How many plugins run.
