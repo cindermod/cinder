@@ -131,7 +131,7 @@ fn no_fallback_without_need() {
     let mut b = Build::new(b"invalid Content-Type\0");
     let at = b.next() as u64;
     b.func(&[lea(at, RDATA), vec![0xc3]].concat());
-    let found = scan(&b, &["rest_encode_body", "theme_current"]);
+    let found = scan(&b, &["rest_encode_body", "ui_style_mut"]);
     assert_eq!((found.symbols.len(), found.fallbacks.len(), found.errors.len()), (1, 0, 1));
-    assert_eq!(found.errors[0], ("theme_current".into(), "pattern matched 0 functions".into()));
+    assert_eq!(found.errors[0], ("ui_style_mut".into(), "pattern matched 0 functions".into()));
 }
