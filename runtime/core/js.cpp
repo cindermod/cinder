@@ -1601,12 +1601,12 @@ bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rg
     return true;
 }
 
-// Whether any started plugin has a userColor (ui/role_colors.cpp). Never waits for JS.
-bool cinder_js_has_user_color(bool* any) {
+// Which painted texts plugins may colour (ui/role_colors.cpp; js/cinder.js userColorTexts). Never waits for JS.
+bool cinder_js_user_color_texts(std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(10);
-    *any = call_cinder("hasUserColor", {}) == "true";
+    out = call_cinder("userColorTexts", {});
     return true;
 }
 
