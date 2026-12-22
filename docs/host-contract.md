@@ -202,6 +202,8 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - It never touches sign-in, experiments, Discord's rollout, what an account has bought, Nitro, or whether a client is modified.
 - `runtime/host/changes.json` says which events and fields plugins can change (`gateway.rewrite`) or make up (`gateway.inject`), and which plugin needs each. `runtime/host/changes.mjs` says how far each field can go: a file can be marked as a spoiler, a link preview gets another title and picture, files, previews, stickers and buttons can be hidden and shown again. The host starts from Discord's own object and takes only that from the plugin. Anything else a plugin changes stays as Discord has it, so also permissions, relationships, channels and voice.
 
+- For now `gateway.rewrite` and `gateway.inject` are off in Discord's React Native client on iOS (`without` in `Loader/Loader.m`), until reading events has proven stable. Plugins that need one say “Not available on this platform”.
+
 **Events on their way to Discord** (`gateway.rewrite` on phones)
 - Only while a plugin that is on asks for the event. Every other event goes straight through.
 - Discord gets all events in the order they came. One that waits for a plugin holds up those after it, for half a second at most. Then Discord gets the original (`gateway-late`). After three in a row, plugins aren't asked for a minute (`gateway-paused`).
@@ -459,6 +461,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `http.block` | Don’t send an API request. | - | `http` | - |
 | `http.url` | Change the address and query of an API GET request. | - | `http` | - |
 | `message.send` | Run the send and edit listeners on a message the user typed, once. The runtime builds it on http.request; a host may call it earlier. | - | `http` | - |
+| `message.cancel` | Stop a message the user sent before it goes out, the message box kept as it was. A host has this only if it can really keep a message from going out. Phones can. The desktop core can where its hook at Enter is in, which composerAtEnter says. | `composerAtEnter` | - | - |
 | `clipboard` | Copy text. | `copy` | - | @webpack/common |
 | `links` | Open a web link. | `openUrl` | - | cinder |
 | `navigate` | Go to a channel, a message or a profile. | `navigate` | `paneChannel` | @webpack/common, cinder, plugin JumpToTop, plugin KeepCurrentChannel |
