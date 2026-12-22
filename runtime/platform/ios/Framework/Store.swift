@@ -13,6 +13,9 @@ public final class SettingsStore: @unchecked Sendable {
     private static let old = "Cinder.iOS.plugins.v1"
     /// Set with the first secret of this installation. The keychain can still have those of one that was deleted.
     private static let hasSecrets = "Cinder.iOS.secrets"
+    /// The names of secrets that were changed or cleared when the keychain didn't take it. It may still have the
+    /// value before that one, which is never used again and is deleted as soon as that works.
+    private static let outdatedSecrets = "Cinder.iOS.secretsOutdated"
 
     let defaults: UserDefaults
     private let lock = NSLock()
@@ -33,6 +36,13 @@ public final class SettingsStore: @unchecked Sendable {
         if defaults.data(forKey: Self.key) == nil { moveOldSettings() }
         // Moved, now or earlier: then they must not be moved again.
         if lock.withLock({ read(); return !root.isEmpty }) { defaults.removeObject(forKey: Self.old) }
+        lock.withLock { for account in outdated where secrets.set(account, nil) { outdated.remove(account) } }
+    }
+    private var outdated: Set<String> {
+        get { Set(defaults.stringArray(forKey: Self.outdatedSecrets) ?? []) }
+        set {
+            if newValue.isEmpty { defaults.removeObject(forKey: Self.outdatedSecrets) } else { defaults.set(newValue.sorted(), forKey: Self.outdatedSecrets) }
+        }
     }
 
     /// Whether Cinder may change messages at all. On until the user switches it off.
@@ -54,7 +64,7 @@ public final class SettingsStore: @unchecked Sendable {
             read()
             let account = Self.account(plugin, key)
             if let text = unsaved[account] { return text }
-            return defaults.bool(forKey: Self.hasSecrets) ? secrets.value(account) : nil
+            return defaults.bool(forKey: Self.hasSecrets) && !outdated.contains(account) ? secrets.value(account) : nil
         }
         if let text { onSecret?(text) }
         return text
@@ -62,8 +72,17 @@ public final class SettingsStore: @unchecked Sendable {
 
     func isSecret(_ plugin: String, _ key: String) -> Bool { secretKeys[plugin]?.contains(key) == true }
     private static func account(_ plugin: String, _ key: String) -> String { plugin + "." + key }
-    /// Whether the keychain has everything it was given.
-    var keepsSecrets: Bool { lock.withLock { unsaved.isEmpty } }
+    enum SecretState {
+        case kept         // the keychain has it, or there is none
+        case notSaved     // it is only in memory
+        case notDeleted   // it was cleared, but the keychain may still have it
+    }
+    func secretState(_ plugin: String, _ key: String) -> SecretState {
+        lock.withLock {
+            let account = Self.account(plugin, key)
+            return unsaved[account]?.isEmpty == false ? .notSaved : outdated.contains(account) ? .notDeleted : .kept
+        }
+    }
 
     /// Inside the lock. Only a text can be one; anything else deletes it.
     private func keep(_ plugin: String, _ key: String, _ value: Any) -> Bool {
@@ -73,8 +92,12 @@ public final class SettingsStore: @unchecked Sendable {
             guard secrets.removeAll() else { return false }
             defaults.set(true, forKey: Self.hasSecrets)
         }
-        guard secrets.set(account, text), secrets.value(account) == text else { return false }
+        guard secrets.set(account, text), secrets.value(account) == text else {
+            outdated.insert(account)
+            return false
+        }
         unsaved[account] = nil
+        outdated.remove(account)
         return true
     }
 
@@ -97,15 +120,21 @@ public final class SettingsStore: @unchecked Sendable {
         if moved { root["plugins"] = plugins; save() }
     }
 
-    /// Everything Cinder has in the defaults and in the keychain. False when the keychain kept something.
-    func forget() -> Bool {
+    /// The names of everything Cinder has in the defaults and in the keychain. What can't be looked at counts as there.
+    var stored: [String] {
+        // "Cinder.test." is given at launch, not stored.
+        defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("Cinder.") && !$0.hasPrefix("Cinder.test.") }.sorted()
+            + (secrets.accounts?.map { "keychain: " + $0 }.sorted() ?? ["keychain"])
+    }
+    /// Deletes all of that. `stored` says whether it worked.
+    func forget() {
         lock.withLock {
             for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("Cinder.") { defaults.removeObject(forKey: key) }
             root = [:]
             data = nil
             unsaved = [:]
             changes += 1
-            return secrets.removeAll()
+            _ = secrets.removeAll()
         }
     }
 

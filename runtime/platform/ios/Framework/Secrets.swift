@@ -7,6 +7,8 @@ protocol SecretStore: AnyObject, Sendable {
     /// nil deletes it. False when that didn't work.
     func set(_ account: String, _ value: String?) -> Bool
     func removeAll() -> Bool
+    /// What is there. nil when that can't be told.
+    var accounts: [String]? { get }
 }
 
 /// The app's keychain: on this device only, so never in iCloud or in a backup for another device, and
@@ -40,5 +42,15 @@ final class Keychain: SecretStore {
 
     func removeAll() -> Bool { Self.gone(SecItemDelete(query() as CFDictionary)) }
 
-    private static func gone(_ status: OSStatus) -> Bool { status == errSecSuccess || status == errSecItemNotFound }
+    var accounts: [String]? {
+        var found: CFTypeRef?, wanted = query()
+        wanted[kSecReturnAttributes] = true
+        wanted[kSecMatchLimit] = kSecMatchLimitAll
+        let status = SecItemCopyMatching(wanted as CFDictionary, &found)
+        if status == errSecSuccess { return (found as? [[CFString: Any]])?.map { $0[kSecAttrAccount] as? String ?? "" } }
+        return Self.gone(status) ? [] : nil
+    }
+
+    /// An app without the right to a keychain can't have anything in it.
+    private static func gone(_ status: OSStatus) -> Bool { [errSecSuccess, errSecItemNotFound, errSecMissingEntitlement].contains(status) }
 }

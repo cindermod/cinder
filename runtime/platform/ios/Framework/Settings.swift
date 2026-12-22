@@ -153,11 +153,19 @@ private struct OptionView: View {
         return words.prefix(1).uppercased() + words.dropFirst().lowercased()
     }
 
+    private var secretLine: String {
+        switch runtime.secretState(plugin, option.key) {
+        case .kept: return "Kept in the keychain of this device."
+        case .notSaved: return "The keychain doesn’t take it now, so this is only used until Discord closes. If there was one before, it may still be in the keychain, but Cinder doesn’t use it any more."
+        case .notDeleted: return "It couldn’t be deleted from the keychain. Cinder doesn’t use it any more, and tries to delete it again at the next start."
+        }
+    }
+
     var body: some View {
         switch option.type {
         case 0 where runtime.isSecret(plugin, option.key):
             Section { SecretOption(title: title, text: value as? String ?? "") { save($0) } } footer: {
-                Text(option.description + (runtime.keepsSecrets ? "\nKept in the keychain of this device." : "\nThe keychain can’t be used here, so this is forgotten when Discord closes."))
+                Text(option.description + "\n" + secretLine)
             }
         case 0:
             section { TextOption(title: title, text: value as? String ?? "", multiline: option.multiline ?? false, number: false) { save($0) } }

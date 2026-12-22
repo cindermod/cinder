@@ -81,6 +81,7 @@ final class Trail: @unchecked Sendable {
     }
     func memoryIsShort() { words[5] = now }
     /// Which plugin did something last. What runs now stays: the next start needs that.
+    var remembers: Bool { words[Self.recent] != 0 || words[Self.recent + 1] != 0 }
     func forget() { (words[Self.recent], words[Self.recent + 1], words[Self.recent + 2]) = (0, 0, 0) }
 
     /// The plugin whose code runs now, on the runtime's thread.
