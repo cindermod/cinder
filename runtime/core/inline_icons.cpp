@@ -43,8 +43,10 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
+#include <thread>
 
 #include "core/log.h"
 #include "ui/tooltip.h"
@@ -166,6 +168,7 @@ struct ImgSlot {
     std::string key;
     float w, h, radius;
     uint64_t used = 0;
+    image_policy::FetchState::Clock::time_point keep_until = (image_policy::FetchState::Clock::time_point::min)();
     uint32_t generation = 0;
     image_policy::FetchState fetch;
     uint8_t* arc = nullptr;
@@ -176,8 +179,15 @@ std::atomic<bool> g_have_images{false};
 uint64_t g_access = 0;
 uint32_t g_generation = 0;
 
+// Downloads that wait for their turn (image_policy::Downloads), first come first served. At most one
+// for each slot: a slot that waits counts as loading. Under g_mu.
+struct Waiting { int slot; uint32_t generation; std::string url; int max_w, max_h; };
+std::deque<Waiting> g_waiting;
+image_policy::Downloads g_downloads;
+bool g_wake_set = false;   // a thread waits until the minute allows more
+
+// Nothing of Phoenix's holds the slot's image (image_policy::slot_for checks the rest).
 bool reusable(const ImgSlot& m) {
-    if (m.fetch.loading) return false;
     if (!m.arc) return true;
 #ifdef _WIN32
     // A paint borrows a strong reference under the same lock. Skip images
@@ -196,7 +206,7 @@ bool dimensions(int slot, uint32_t generation, Dimensions& size) {
     auto& m = g_imgs[slot];
     if (m.generation != generation || !m.arc) return false;
     size = {m.w, m.h};
-    m.used = ++g_access;
+    image_policy::touch(m, g_access);
     return true;
 }
 
@@ -853,6 +863,54 @@ std::string fetchable(std::string url) {
     return path + query;
 }
 
+// Starts the waiting downloads that may start now. The rest go on when one ends, or when the minute
+// allows more.
+void start_downloads() {
+    for (;;) {
+        Waiting next;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (g_waiting.empty()) return;
+            if (!g_downloads.start()) {
+                if (g_downloads.active() > 0 || g_wake_set) return;
+                g_wake_set = true;
+                const auto wait = g_downloads.minute_full_for() + std::chrono::milliseconds(50);
+                std::thread([wait] {
+                    std::this_thread::sleep_for(wait);
+                    { std::lock_guard<std::mutex> again(g_mu); g_wake_set = false; }
+                    start_downloads();
+                }).detach();
+                return;
+            }
+            next = std::move(g_waiting.front());
+            g_waiting.pop_front();
+        }
+        const int slot = next.slot, mw = next.max_w, mh = next.max_h;
+        const uint32_t generation = next.generation;
+        cinder_fetch_no_redirect("GET", next.url, {}, "", [slot, generation, mw, mh](FetchResult r) {
+            uint8_t* pixels = nullptr;
+            uint64_t id = (1ull << 40) + generation;
+            auto* arc = r.status >= 200 && r.status < 300 && !r.body.empty()
+                ? decode_image(r.body, mw, mh, id, pixels) : nullptr;
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                auto& m = g_imgs[slot];   // loading slots cannot be evicted
+                m.pixels = pixels;
+                m.arc = arc;
+                m.fetch.finish(arc != nullptr, r.status);
+                g_downloads.done();
+            }
+            if (!arc) vp_log("inline icons: image failed (HTTP %d)", r.status);
+#ifdef _WIN32
+            // An open modal needs more than a frame, and gets it at most twice a second.
+            else if (modal_refresh_soon()) {}
+#endif
+            else native_page_request_redraw();
+            start_downloads();
+        });
+    }
+}
+
 }  // namespace
 
 // Whether there can be such an image, before its numbers become ints: NaN and 1e30 don't fit in one. A radius that is
@@ -878,18 +936,17 @@ bool inline_image_ready(const std::string& url, float w, float h, float radius) 
 std::string inline_image_marker(const std::string& url, float w, float h, float radius, bool in_text) {
     if (!g_paint_image || !image_ok(url, w, h, radius) || !image_policy::allowed(url)) return "";
     std::string key = image_key(url, w, h, radius);
-    int slot = -1;
+    int slot;
     uint32_t generation;
     bool should_fetch;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        for (int i = 0; i < kSlots; ++i) {
-            if (g_imgs[i].key == key) { slot = i; break; }
-        }
-        if (slot < 0) {
+        bool found;
+        slot = image_policy::slot_for(g_imgs, key, found, reusable);
+        // None free: blank for now. Asked again at the next render (cinder/ui.js: within a second).
+        if (slot < 0) return "";
+        if (!found) {
             if (g_generation >= image_policy::limit - 1) return "";
-            slot = image_policy::oldest(g_imgs, reusable);
-            if (slot < 0) return "";
             auto& m = g_imgs[slot];
 #ifdef _WIN32
             if (m.arc) {
@@ -906,29 +963,13 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
             g_have_images.store(true, std::memory_order_relaxed);
         }
         auto& m = g_imgs[slot];
-        m.used = ++g_access;
+        image_policy::touch(m, g_access);
         generation = m.generation;
         // A retry is still the same image. Keep previously issued markers valid.
         should_fetch = m.fetch.begin(m.arc != nullptr);
+        if (should_fetch) g_waiting.push_back({slot, generation, fetchable(url), (int)(w * 2), (int)(h * 2)});
     }
-    if (should_fetch) {
-        int mw = (int)(w * 2), mh = (int)(h * 2);
-        cinder_fetch_no_redirect("GET", fetchable(url), {}, "", [slot, generation, mw, mh](FetchResult r) {
-            uint8_t* pixels = nullptr;
-            uint64_t id = (1ull << 40) + generation;
-            auto* arc = r.status >= 200 && r.status < 300 && !r.body.empty()
-                ? decode_image(r.body, mw, mh, id, pixels) : nullptr;
-            {
-                std::lock_guard<std::mutex> lk(g_mu);
-                auto& m = g_imgs[slot];   // loading slots cannot be evicted
-                m.pixels = pixels;
-                m.arc = arc;
-                m.fetch.finish(arc != nullptr, r.status);
-            }
-            if (arc) native_page_request_redraw();
-            else vp_log("inline icons: image failed (HTTP %d)", r.status);
-        });
-    }
+    if (should_fetch) start_downloads();
     uint32_t cp = 0xE0100 + slot;
     char m[7] = {'\xE2', '\x80', '\x87',
                  (char)0xF3, (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F))};
