@@ -92,7 +92,6 @@ CHECK_EVERY = 6 * 3600   # the launcher's background release check (linux_update
 # What a self-update keeps besides app/ (linux_update.py): a fresh install or an uninstall removes it.
 SELF_UPDATE_FILES = ("update.json", "update.json.lock", "update-request.json", "update.lock", "update-check.lock",
                      "linux.json.prev")
-SELF_UPDATE_DIRS = ("updates", "app.prev", "app.failed")
 
 
 def data_dir():
@@ -1276,22 +1275,23 @@ def git_version(src):
 
 
 def copy_app(root, runtime, scanner):
-    """libcinder.so, cinder-scan and every patcher module into <root>/app, replaced as a whole."""
+    """libcinder.so, cinder-scan and every patcher module into <root>/app, replaced as a whole. A file in the
+    old one that isn't Cinder's is kept (take_apart)."""
     app = app_dir(root)
     new = app + ".new"
-    shutil.rmtree(new, ignore_errors=True)
+    take_apart(root, "app.new")   # (left by an install that was cut short)
     os.makedirs(os.path.join(new, "patcher"))
     modules = sorted(glob.glob(os.path.join(HERE, "*.py")))
-    for path in modules:
-        shutil.copy2(path, os.path.join(new, "patcher"))
     # linux_update.py's shared half: next to it in a bundle, in launcher/ of a checkout (where
     # linux_update.py finds it)
     shared = os.path.join(os.path.dirname(HERE), "launcher", "updater.py")
     if not os.path.isfile(os.path.join(HERE, "updater.py")) and os.path.isfile(shared):
-        shutil.copy2(shared, os.path.join(new, "patcher"))
         modules.append(shared)
-    with open(os.path.join(new, MODULE_LIST), "w") as f:   # what an uninstall may delete there (our_modules)
+    # What may be deleted there later (our_modules). Before the modules, so a copy cut short has it too.
+    with open(os.path.join(new, MODULE_LIST), "w") as f:
         f.write("".join(os.path.basename(p) + "\n" for p in modules))
+    for path in modules:
+        shutil.copy2(path, os.path.join(new, "patcher"))
     shutil.copy2(runtime, os.path.join(new, "libcinder.so"))
     # The source may have no x bit (a bundle unpacked on a noexec /tmp, or by a tar that drops it):
     # the copy gets one, and must run where it is, or the app is not swapped in.
@@ -1302,12 +1302,11 @@ def copy_app(root, runtime, scanner):
         sys.exit(cannot_run(os.path.join(app, SCANNER)) + f" ({root} has to allow running programs)")
     with open(os.path.join(new, "VERSION"), "w") as f:
         f.write(git_version(REPO) + "\n")
-    old = app + ".old"
-    shutil.rmtree(old, ignore_errors=True)
-    if os.path.isdir(app):
-        os.replace(app, old)
+    take_apart(root, "app.old")
+    if os.path.lexists(app):
+        os.replace(app, app + ".old")
     os.replace(new, app)
-    shutil.rmtree(old, ignore_errors=True)
+    take_apart(root, "app.old")
     return app
 
 
@@ -1530,8 +1529,9 @@ def install(a, root):
     if not os.environ.get("CINDER_SELF_UPDATE"):
         # A fresh install (or install.sh --update): no earlier self-update to finish or roll back
         # to. The self-update's own install of a new release (linux_update.py) keeps them.
-        for d in SELF_UPDATE_DIRS:
-            shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+        remove_folder(root, "updates", [])
+        for d in ("app.prev", "app.failed"):
+            take_apart(root, d)
         for f in SELF_UPDATE_FILES:
             with contextlib.suppress(OSError):
                 os.remove(os.path.join(root, f))
@@ -1540,7 +1540,8 @@ def install(a, root):
     # (the scanner is cinder-scan; install.sh makes its brotli venv beside Discord's app and deletes it after use).
     venv = os.path.join(root, "venv")
     if is_old_scanner_venv(venv):
-        shutil.rmtree(venv, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            delete_tree(venv)
         if os.path.exists(venv):
             log(f"could not remove {venv} (the old scanner's Python packages, unused now)")
         else:
@@ -1738,6 +1739,25 @@ def still_in_backup(root):
                   for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))])
 
 
+def mounted_in(path):
+    """Is another disk or folder mounted at path or anywhere below it? (Linux; elsewhere only at path itself)"""
+    real = os.path.realpath(path)
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f:
+            # (the kernel writes a space, a tab, a newline and a backslash in a path as \\040, \\011, \\012 and \\134)
+            points = [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split(" ")[4]) for line in f]
+    except (OSError, IndexError):
+        points = []
+    return os.path.ismount(real) or any((p + os.sep).startswith(real.rstrip(os.sep) + os.sep) for p in points)
+
+
+def delete_tree(path):
+    """A folder of Cinder's with everything in it, but never another disk's files."""
+    if mounted_in(path):
+        raise OSError(errno.EBUSY, "another disk or folder is mounted in it", path)
+    shutil.rmtree(path)
+
+
 def remove_ours(root, names, left, folders=False):
     """Deletes these files of root, or with folders these folders. What is the other kind is not Cinder's and stays.
     A link goes itself, never what it points at. left gets what stayed of Cinder's."""
@@ -1747,7 +1767,7 @@ def remove_ours(root, names, left, folders=False):
             if os.path.islink(path) or (not folders and os.path.isfile(path)):
                 os.remove(path)
             elif folders and os.path.isdir(path):
-                shutil.rmtree(path)
+                delete_tree(path)
         except OSError as e:
             log(f"could not remove {path}: {e}")
             left.append(name)
@@ -1858,7 +1878,7 @@ def remove_folder(root, name, left):
         f = path
         try:
             for f in stages(root) if name == "updates" else our_files(path):
-                shutil.rmtree(f) if name == "updates" else os.remove(f)
+                delete_tree(f) if name == "updates" else os.remove(f)
         except OSError as e:
             log(f"could not remove {f}: {e}")
             left.append(os.path.relpath(f, root))
@@ -1868,7 +1888,7 @@ def remove_folder(root, name, left):
     if name == "venv" and not os.path.islink(path):
         try:
             if os.path.lexists(path + REMOVING):
-                shutil.rmtree(path + REMOVING)
+                delete_tree(path + REMOVING)
             os.rename(path, path + REMOVING)
         except OSError as e:
             log(f"could not remove {path}: {e}")
@@ -1876,6 +1896,27 @@ def remove_folder(root, name, left):
             return
         name += REMOVING
     remove_ours(root, {name}, left, folders=True)
+
+
+KEPT = "app.kept"   # take_apart: a user's files from a replaced app. Nothing of Cinder's ever deletes it.
+
+
+def take_apart(root, name):
+    """Makes the name free that a copy of app (one of APP_FOLDERS) has: Cinder's files in it are deleted, and
+    when something else is in there, that stays, in a folder called app.kept. Raises OSError when it cannot."""
+    path = os.path.join(root, name)
+    if not os.path.lexists(path):
+        return
+    if os.path.isdir(path) and not os.path.islink(path):   # (a link is set aside as it is, never followed)
+        remove_folder(root, name, [])
+        if not os.path.lexists(path):
+            return
+    n, kept = 1, os.path.join(root, KEPT)
+    while os.path.lexists(kept):
+        n += 1
+        kept = os.path.join(root, f"{KEPT}-{n}")
+    os.rename(path, kept)
+    log(f"kept what was in {os.path.join(root, 'app')} and isn't Cinder's: it is in {kept} now")
 
 
 # The folders Cinder itself makes in its data folder, inner ones first. Only these are ever removed for being empty.

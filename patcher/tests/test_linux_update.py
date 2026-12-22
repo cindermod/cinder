@@ -688,6 +688,28 @@ def test_update_now_is_for_the_newest_release():
     assert h.apply(now=time.time()) == LU.EXIT_RELAUNCH
 
 
+def test_a_file_of_the_users_in_app_survives_updates():
+    h = staged_home()
+    write(os.path.join(h.app, "notes.txt"), "mine")                      # goes aside with the old app
+    write(os.path.join(h.root, "app.prev", "older.txt"), "mine too")     # kept back by the update before
+    write(os.path.join(h.root, "app.prev", "VERSION"), "0.13.0\n")
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert h.apply(now=3000) == LU.EXIT_RELAUNCH
+    assert h.read("app.prev", "notes.txt") == "mine" and h.read("app.kept", "older.txt") == "mine too"
+    assert os.listdir(os.path.join(h.root, "app.kept")) == ["older.txt"]
+
+
+def test_a_file_of_the_users_in_app_survives_a_failed_update():
+    h = staged_home()
+    h.install_rc = 1
+    write(os.path.join(h.app, "notes.txt"), "mine")
+    write(os.path.join(h.root, "app.failed", "older.txt"), "mine too")
+    with contextlib.redirect_stderr(io.StringIO()):
+        h.apply(now=3000)
+    assert h.read("app", "VERSION").strip() == OLD and h.read("app", "notes.txt") == "mine"
+    assert h.read("app.kept", "older.txt") == "mine too" and not os.path.exists(os.path.join(h.root, "app.failed"))
+
+
 def test_an_install_cut_short_is_put_back():
     h = staged_home()
     # killed after app went aside and before the new one was in

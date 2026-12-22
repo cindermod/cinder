@@ -735,11 +735,12 @@ def test_a_data_folder_that_cannot_be_cinders_is_refused():
     with temp_home() as h:
         mine = write(os.path.join(h.home, "app", "patcher", "linux.py"), "mine")
         for root in (h.home, os.path.dirname(h.home), os.path.abspath(os.sep), "", "relative"):
-            try:
-                linux.uninstall(root, purge=True, force=True)
-                raise AssertionError(root)
-            except SystemExit as e:
-                assert "nothing was deleted" in str(e.code), (root, e.code)
+            with harmless.nothing_may_change():
+                try:
+                    linux.uninstall(root, purge=True, force=True)
+                    raise AssertionError(root)
+                except SystemExit as e:
+                    assert "nothing was deleted" in str(e.code), (root, e.code)
         assert os.path.isfile(mine)
 
 

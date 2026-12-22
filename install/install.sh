@@ -833,6 +833,49 @@ check_state_dir() {
    fi
 }
 
+# mounted_in DIR (a real path): is another disk or folder mounted there, or anywhere below it?
+mounted_in() {
+   if [ -r /proc/self/mountinfo ]; then
+      # (the kernel writes a space, a tab and a backslash in a path as \040, \011 and \134)
+      mi_dir=$(printf '%s' "$1" | sed 's/\\/\\134/g; s/ /\\040/g; s/	/\\011/g')
+      MI_DIR=$mi_dir awk 'BEGIN { d = ENVIRON["MI_DIR"] } $5 == d || index($5, d "/") == 1 { f = 1 } END { exit !f }' /proc/self/mountinfo
+   else
+      mount | sed -n 's/^.* on \(\/.*\) (.*$/\1/p' | MI_DIR=$1 awk 'BEGIN { d = ENVIRON["MI_DIR"] } $0 == d || index($0, d "/") == 1 { f = 1 } END { exit !f }'
+   fi
+}
+
+# deletable DIR: may this folder go with everything in it, as far as its place is concerned? Never a
+# link, the root, the home folder, one with another disk mounted in it, or a folder above one of these.
+# Whether it is Cinder's is for the caller to know.
+deletable() {
+   [ -d "$1" ] && [ ! -L "$1" ] || return 1
+   dl_real=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+   dl_home=${home:-${HOME:?}}
+   dl_home=$(cd "$dl_home" 2>/dev/null && pwd -P) || dl_home=${home:-$HOME}
+   case $dl_real in / | // | '') return 1 ;; esac
+   case "${dl_home%/}/" in "$dl_real"/*) return 1 ;; esac
+   ! mounted_in "$dl_real"
+}
+
+# remove_tree DIR: deletes a folder of Cinder's, and says so when it is not gone afterwards. Dry run: only says it.
+remove_tree() {
+   [ -z "$dry_run" ] || { act rm -rf "$1"; return 0; }
+   there "$1" || return 0
+   deletable "$1" || { echo "left $1 alone: it is a link, your home folder, or another disk is mounted in it"; return 1; }
+   rm -rf "$1"
+   ! there "$1" || { echo "could not delete all of $1"; return 1; }
+}
+
+# cinders_phoenix DIR: a Phoenix this script put there (its marker file), and not a link to one.
+cinders_phoenix() { [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/.cinder-phoenix" ] && [ ! -L "$1/.cinder-phoenix" ]; }
+
+# clear_old DIR: the Phoenix folder moved aside goes if it is Cinder's, or empty. 1: something is still there.
+clear_old() {
+   there "$1" || return 0
+   if cinders_phoenix "$1"; then remove_tree "$1"; else rmdir "$1" 2>/dev/null; fi
+   ! there "$1"
+}
+
 detect_system() {
    os=${CINDER_TEST_OS:-}
    if [ -z "$os" ]; then
@@ -1425,9 +1468,6 @@ phoenix_stage() { printf '%s/.%s.cinder-new' "$(dirname "$1")" "$(basename "$1")
 # filesystem that must hold the app anyway, not the temp folder (often RAM, tmpfs, and small).
 phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basename "$1")"; }
 
-# cinders_phoenix DIR: a Phoenix this script put there (its marker file), and not a link to one.
-cinders_phoenix() { [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/.cinder-phoenix" ] && [ ! -L "$1/.cinder-phoenix" ]; }
-
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
 # Stopped between the swap's two renames, the old app is aside (.old) and the new one still in the
 # unpack folder: the old one goes back first, so there is always a Phoenix. Only a .old of Cinder's
@@ -1437,7 +1477,7 @@ phoenix_leftovers() {
    [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] || return 0
    pl_t=$(phoenix_home)
    if ! there "$pl_t" && cinders_phoenix "$pl_t.old"; then mv "$pl_t.old" "$pl_t"; fi
-   rm -rf "$(phoenix_stage "$pl_t")"
+   remove_tree "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
 }
 
@@ -1598,9 +1638,15 @@ install_phoenix() {
          fail_step
          return 1
       fi
+      # The old app is moved to this name below. Something else of the user's may have it.
+      if there "$target.old" && ! cinders_phoenix "$target.old" && ! { [ -d "$target.old" ] && [ -z "$(ls -A "$target.old")" ]; }; then
+         echo "$target.old is in the way, and Cinder did not put it there; not touching it (move it away, or use --dir)"
+         fail_step
+         return 1
+      fi
       if [ -z "$dry_run" ]; then
          un=$(phoenix_stage "$target")
-         mkdir -p "$(dirname "$target")" && rm -rf "$un" || return 1   # (a stopped run's leftover)
+         mkdir -p "$(dirname "$target")" && remove_tree "$un" || { fail_step; return 1; }   # (a stopped run's leftover)
       fi
       if [ -n "$dry_run" ] && needs_brotli_venv; then
          echo "Discord's package stays packed: a dry run fetches no brotli module"
@@ -1617,9 +1663,8 @@ install_phoenix() {
          act rm -rf "$target.old"
          return 0
       fi
-      rm -rf "$target.old"
       # (one that could not be deleted would take the folder inside it at the rename below)
-      if there "$target.old"; then
+      if ! clear_old "$target.old"; then
          echo "could not delete $target.old, which is in the way of the swap"
          rm -rf "$un"; fail_step; return 1
       fi
@@ -1634,7 +1679,8 @@ install_phoenix() {
          [ -e "$target.old" ] && [ ! -e "$target" ] && mv "$target.old" "$target"
          rm -rf "$un"; fail_step; return 1
       fi
-      rm -rf "$target.old"
+      [ -L "$target.old" ] && rm -f "$target.old"   # (the target was a link: only the link goes)
+      clear_old "$target.old" || echo "the old app is still in $target.old: it could not be deleted"
    else
       unpack_phoenix "$1" "$un" || return 1
       [ -d "$un/Discord.app" ] || { echo "no Discord.app in the package"; fail_step; return 1; }
@@ -1645,10 +1691,17 @@ install_phoenix() {
          return 1
       fi
       act mkdir -p "$owned_default"
-      act rm -rf "$target.old"
-      [ -e "$target" ] && act mv "$target" "$target.old"
-      act mv "$un/Discord.app" "$target"
-      act rm -rf "$target.old"
+      # (a name only this script uses: Discord.app.old may be the user's own copy)
+      old=$owned_default/.Discord.app.cinder-old
+      if ! there "$target" && [ -d "$old" ]; then act mv "$old" "$target"; fi   # stopped between the two renames
+      remove_tree "$old" || { fail_step; return 1; }
+      if [ -e "$target" ]; then act mv "$target" "$old" || { echo "could not move $target aside"; fail_step; return 1; }; fi
+      if ! act mv "$un/Discord.app" "$target"; then
+         echo "could not move the new app to $target"
+         if [ -d "$old" ] && ! there "$target"; then mv "$old" "$target"; fi
+         fail_step; return 1
+      fi
+      remove_tree "$old"
       if [ -n "$dry_run" ]; then vlog "would write $owned_default/.cinder-phoenix"
       else printf '%s\n%s\nDiscord.app\n' "$pick_version" "${pick_channel:-pinned}" >"$owned_default/.cinder-phoenix"; fi
    fi
