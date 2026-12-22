@@ -266,6 +266,20 @@ struct NameColor { uint8_t set, pad[3]; float h, s, l, a; };
 static_assert(sizeof(NameColor) == 20);
 constexpr const char* kColorBuilds[] = {"phoenix-2.0.101989"};   // where argument 4 was compared
 bool g_color_on = false;
+
+// Whether the producer still reads argument 4 as above: kept in r14 (mov r14, r9 at +0x34), then
+// lea rax, [r14 + 4]; cmp byte [r14], 0; cmovne r13, rax; movups xmm0, [r13].
+bool reads_name_color(const uint8_t* fn) {
+    static const uint8_t keep[] = {0x4d, 0x89, 0xce};
+    static const uint8_t use[] = {0x49, 0x8d, 0x46, 0x04, 0x41, 0x80, 0x3e, 0x00, 0x4c, 0x0f, 0x45, 0xe8, 0x41, 0x0f, 0x10, 0x45, 0x00};
+    constexpr size_t kLook = 0xc00;
+    SEH_TRY {
+        if (memcmp(fn + 0x34, keep, sizeof keep) != 0) return false;
+        for (size_t i = 0x34 + sizeof keep; i + sizeof use <= kLook; i++)
+            if (memcmp(fn + i, use, sizeof use) == 0) return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
+    return false;
+}
 std::atomic<bool> g_color_failed{false};
 struct ColorEntry { int32_t rgb = -1; ULONGLONG at = 0; uint32_t gen = 0; };
 std::unordered_map<std::string, ColorEntry> g_colors;   // "id:colored:name" -> answer (under g_mu)
@@ -292,6 +306,18 @@ int32_t author_color_for(u64 id, const std::string& name, bool colored) {
     return rgb;
 }
 
+// name_readable's answer per colour and background: it searches, and names are drawn every frame.
+std::unordered_map<u64, NameHsl> g_readable;   // (under g_mu)
+
+NameHsl readable_for(uint32_t rgb, uint32_t background) {
+    u64 key = (u64)rgb << 32 | background;
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_readable.find(key);
+    if (it != g_readable.end()) return it->second;
+    if (g_readable.size() >= kMaxCache) g_readable.clear();
+    return g_readable[key] = name_readable(rgb, background);
+}
+
 bool read_color(u64 p, NameColor* c) {
     SEH_TRY { memcpy(c, (const void*)p, sizeof *c); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
     if (c->set > 1) return false;
@@ -311,7 +337,7 @@ bool author_color(u64 id, const std::string& name, u64 arg, NameColor* ours) {
     }
     int32_t rgb = author_color_for(id, name, theirs.set == 1);
     if (rgb <= 0) return false;
-    NameHsl c = name_readable((uint32_t)rgb, themes_token(modal_app(), "chat-background-default", 0x323339ff) >> 8);
+    NameHsl c = readable_for((uint32_t)rgb, themes_token(modal_app(), "chat-background-default", 0x323339ff) >> 8);
     *ours = {1, {}, c.h, c.s, c.l, theirs.set ? theirs.a : 1.0f};
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 3) vp_log("header: author name of %llu coloured (%06x)", (unsigned long long)id, (unsigned)rgb);
@@ -355,8 +381,13 @@ bool message_author_name_install() {
     if (!exe || !g_dealloc) return false;
     uint8_t* target = cinder_symbol_opt("header_author_name");
     if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
-    MH_STATUS st = MH_CreateHook(target, (void*)&name_hook, (void**)&g_name_orig);
+    g_color_on = false;
     for (const char* b : kColorBuilds) g_color_on |= strcmp(cinder_build(), b) == 0;
+    if (g_color_on && !reads_name_color(target)) {   // looked at before the hook changes its first bytes
+        g_color_on = false;
+        vp_log("header: the author name producer reads its colour in another way, plugin author colours off");
+    }
+    MH_STATUS st = MH_CreateHook(target, (void*)&name_hook, (void**)&g_name_orig);
     if (st == MH_OK) st = MH_EnableHook(target);
     vp_log("header: author name hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;

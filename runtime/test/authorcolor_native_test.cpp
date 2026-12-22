@@ -19,7 +19,7 @@ static int g_fail = 0, g_checks = 0;
 
 using u64 = uint64_t;
 static std::string g_build, g_rename;
-static uint8_t g_time_fn[16], g_name_fn[16], g_dealloc_fn[16];
+static uint8_t g_time_fn[16], g_name_fn[0xc00], g_dealloc_fn[16];
 static uint32_t g_background = 0x323339ff, g_gen = 1;
 static bool g_js_free = true, g_js_colored = false;
 static int32_t g_js_rgb = -1;
@@ -97,6 +97,15 @@ int main() {
     CHECK(message_header_install());
     CHECK(draw(none) && g_js_calls == 0);
     g_build = "phoenix-2.0.101989";
+    // Only where the producer still reads its argument 4 as a colour.
+    const uint8_t keep[] = {0x4d, 0x89, 0xce}, use[] = {0x49, 0x8d, 0x46, 0x04, 0x41, 0x80, 0x3e, 0x00, 0x4c, 0x0f, 0x45, 0xe8, 0x41, 0x0f, 0x10, 0x45, 0x00};
+    CHECK(message_header_install() && draw(none) && g_js_calls == 0);
+    memcpy(g_name_fn + 0x34, keep, sizeof keep);
+    CHECK(message_header_install() && draw(none) && g_js_calls == 0);
+    memcpy(g_name_fn + 0xc00 - sizeof use, use, sizeof use);         // the last place looked at
+    g_name_fn[0x34] = 0x4c;
+    CHECK(message_header_install() && draw(none) && g_js_calls == 0);
+    g_name_fn[0x34] = 0x4d;
     CHECK(message_header_install());
 
     CHECK(!draw(none) && g_js_calls == 1 && !g_js_colored);
@@ -137,6 +146,12 @@ int main() {
     CHECK(std::fabs(name_contrast(name_luminance(name_hsl(0x777777)), 1.0) - 4.48) < 0.01);   // WCAG's known example
     g_js_rgb = 0x330000;
     CHECK(!draw(none) && g_color.l > 0.2f);
+
+    g_background = 0xfbfbfbff;                          // the theme changed: made readable again
+    g_js_rgb = 0xffeeee;
+    CHECK(!draw(none) && g_color.l < 0.8f);
+    g_background = 0x323339ff;
+    CHECK(!draw(none, false) && g_color.l > 0.9f);
 
     // Not a colour: Phoenix's argument goes through, and it stays off.
     CHECK(draw(Color{7, {}, 0, 0, 0, 0}) && draw(none));
