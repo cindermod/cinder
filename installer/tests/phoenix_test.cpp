@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shlobj.h>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -20,6 +21,18 @@ HANDLE WINAPI open_file(LPCWSTR p, DWORD access, DWORD share, LPSECURITY_ATTRIBU
     }
     return CreateFileW(p, access, share, sa, how, flags, t);
 }
+// Desktop, Start Menu and the like: folders of this run (nothing at all before there is one)
+std::wstring g_known;
+HRESULT test_folder(REFKNOWNFOLDERID id, DWORD, HANDLE, PWSTR* out) {
+    if (g_known.empty()) ExitProcess(9);
+    wchar_t name[16];
+    swprintf_s(name, L"\\%08lx", id.Data1);
+    std::wstring path = g_known + name;
+    *out = (PWSTR)CoTaskMemAlloc((path.size() + 1) * sizeof(wchar_t));
+    wcscpy_s(*out, path.size() + 1, path.c_str());
+    return S_OK;
+}
+#define SHGetKnownFolderPath test_folder
 #define CreateFileW open_file
 #define wWinMain installer_main
 #include "../installer.cpp"
@@ -79,6 +92,7 @@ int wmain() {
     g_base = std::wstring(full) + id;
     if (!CreateDirectoryW(g_base.c_str(), nullptr)) return 2;
     g_top = g_base + L"\\pc";
+    g_known = g_base + L"\\known";
     HKEY real, k = nullptr;
     DWORD made = 0;
     if (!SetEnvironmentVariableW(L"LOCALAPPDATA", g_top.c_str()) || local_app() != g_top || RegOpenCurrentUser(KEY_ALL_ACCESS, &real) ||

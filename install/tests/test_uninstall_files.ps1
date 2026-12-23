@@ -1,11 +1,14 @@
 # Unit test of install.ps1's Remove-Cinder: what an uninstall takes along and what stays. Loads the
 # function and its lists from the script's syntax tree and runs them for real on a temp folder and a
 # registry key of its own, so nothing of the installer runs and the real Cinder is not touched.
-# Even so: it only runs on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_uninstall_files.ps1
+# It really deletes, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual machine
+# made for this whose user is called "cinder".
+if ($env:GITHUB_ACTIONS -ne 'true' -and ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
+    'refused: only on GitHub Actions, or in a virtual machine for tests with the user "cinder"'; exit 2
+}
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
-if (-not ($env:CI -or $env:CINDER_TEST_VM)) { 'It really deletes: only on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.'; exit 2 }
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)

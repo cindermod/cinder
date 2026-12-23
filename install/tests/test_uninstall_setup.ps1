@@ -1,10 +1,13 @@
 # Unit test of install.ps1's Remove-Cinder: what a setup that was cut off leaves behind (app.setup, app.old)
 # goes with an uninstall, and what isn't Cinder's program stays. Loads the functions and lists from the script's
 # syntax tree and runs them on a temp folder with made-up registry keys, so nothing of an installed Cinder is touched.
-# Even so: it only runs on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_uninstall_setup.ps1
+# It really deletes, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual machine
+# made for this whose user is called "cinder".
+if ($env:GITHUB_ACTIONS -ne 'true' -and ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
+    'refused: only on GitHub Actions, or in a virtual machine for tests with the user "cinder"'; exit 2
+}
 $ErrorActionPreference = 'Stop'
-if (-not ($env:CI -or $env:CINDER_TEST_VM)) { 'It really deletes: only on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.'; exit 2 }
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 $is = [System.Management.Automation.Language.FunctionDefinitionAst]
 foreach ($f in $ast.FindAll({ param($n) $n -is $is }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }

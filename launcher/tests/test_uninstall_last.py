@@ -2,7 +2,7 @@
 and finishes it, in a new process. And that it only removes what is Cinder's under discord:// and in the folder of a
 downloaded Discord. Runs the real do_uninstall, with the registry, the known folders and LOCALAPPDATA of its own.
 
-It really deletes, so it runs on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox, and not on a PC with
+It really deletes, so it runs only where only_vm.py allows it, and not on a PC with
 files that matter.
 """
 import contextlib, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "installer"))
+sys.path[:0] = [str(ROOT / "installer"), str(ROOT / "launcher" / "tests")]
 import build  # noqa: E402
+import only_vm  # noqa: E402
 
-pytestmark = [pytest.mark.skipif(os.name != "nt", reason="Windows only"),
-              pytest.mark.skipif(not (os.environ.get("CI") or os.environ.get("CINDER_TEST_VM")), reason="only on CI or in a VM")]
+pytestmark = only_vm.mark
 # The installer, with HKEY_CURRENT_USER and the known folders moved: "--uninstall" as the entry starts it, or "links".
 CPP = r"""
 #define WIN32_LEAN_AND_MEAN

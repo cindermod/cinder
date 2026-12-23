@@ -1,6 +1,6 @@
 """What an uninstall removes from Cinder's app folder on Windows: only the files Cinder put there. Runs the real
 Remove-App of install.ps1, and remove_app of installer.cpp where the C++ compiler is, on folders made here. It really
-deletes, so it runs on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.
+deletes, so it runs only where only_vm.py allows it.
 """
 import os, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "install"), str(ROOT / "installer")]
+sys.path[:0] = [str(ROOT / "install"), str(ROOT / "installer"), str(ROOT / "launcher" / "tests")]
 import build  # noqa: E402
+import only_vm  # noqa: E402
 import make_manifest  # noqa: E402
 
-pytestmark = [pytest.mark.skipif(os.name != "nt", reason="Windows only"),
-              pytest.mark.skipif(not (os.environ.get("CI") or os.environ.get("CINDER_TEST_VM")), reason="only on CI or in a VM")]
+pytestmark = only_vm.mark
 OURS = ["Cinder.exe", "vpcore.dll", "version.txt", "CinderInstaller.exe", "_internal/base_library.zip", "_internal/a/b/c.pyd", "_internal/a/d.dll"]
 PS = """
 Set-StrictMode -Version 2; $ErrorActionPreference = 'Stop'
