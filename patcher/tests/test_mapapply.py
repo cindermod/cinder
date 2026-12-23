@@ -318,8 +318,10 @@ def access_build(tmp_path, monkeypatch):
         raise Scanned
     monkeypatch.setattr(update.phxpatch, "Image", scan)
 
-    def go(app_access, ported=True, old=STOCK[0x20:0x23]):
+    def go(app_access, ported=True, old=STOCK[0x20:0x23], error=None):
         def patch(img):
+            if error:
+                raise error
             if not ported:
                 raise update.phxpatch.PatchError("read inline on this build; not ported")
             return [(0x1020, old, b"\xb0\x01\xc3", "made up")]
@@ -380,6 +382,39 @@ def test_the_access_switch_scans_when_no_map_fits(access_build, capsys):
     assert "refused" in capsys.readouterr().out
 
 
+def test_any_other_error_while_looking_leaves_the_access_page_alone(access_build, capsys):
+    go, dst, patched = access_build
+    assert go("auto", error=IndexError("made up")) == 0
+    assert "IndexError: made up" in capsys.readouterr().out
+    info = json.loads((dst / "build.json").read_text())
+    assert read(dst / "Discord.exe") == patched and info["gate_open"] is False and info["edits"] == edits()
+    assert go(True, error=IndexError("made up")) == 1      # asked for by name it has to work
+    assert "IndexError: made up" in json.loads((dst / "build.failed.json").read_text())["errors"][0]["error"]
+
+
+@pytest.mark.parametrize("name", ["app-access", "app-access-off", "App-Access", "APP-ACCESS-OFF", "app-access ", "gate",
+                                  "Entry-Loader", "", None, 5, ["entry-loader"]])
+def test_a_map_brings_only_the_patches_cinder_knows(name):
+    m, _ = make_map(edits=edits() + [{"file": "Discord.exe", "patch": name, "rva": "0x1020", "offset": "0x20", "old": "00", "new": "01"}])
+    with pytest.raises(mapapply.MapError, match="can't bring the patch"):
+        mapapply.check_map(m, EXPECT, PUB)
+    m, _ = make_map(edits=edits() + [{"file": "Discord.exe", "rva": "0x1020", "offset": "0x20", "old": "00", "new": "01"}])
+    with pytest.raises(mapapply.MapError, match="can't bring the patch"):
+        mapapply.check_map(m, EXPECT, PUB)
+
+
+def test_a_map_cannot_open_the_access_page_under_another_name():
+    pytest.importorskip("pefile")
+    import phxpatch
+    assert mapapply.ACCESS_BYTES == (phxpatch.ACCESS_STOCK, phxpatch.ACCESS_OPEN)
+    mapapply.check_map(make_map()[0], EXPECT, PUB)
+    for old, new in (("0f94c0", "b00190"), ("0F 94 C0", "B0 01 90"), ("3c010f94c048", "3c01b0019048")):
+        for name in mapapply.MAP_PATCHES:
+            m, _ = make_map(edits=edits() + [{"file": "Discord.exe", "patch": name, "rva": "0x1020", "offset": "0x20", "old": old, "new": new}])
+            with pytest.raises(mapapply.MapError, match="can't change who Discord lets in"):
+                mapapply.check_map(m, EXPECT, PUB)
+
+
 def test_a_map_cannot_bring_the_access_change(access_build, capsys):
     go, dst, _ = access_build
     more = edits() + [{"file": "Discord.exe", "patch": "app-access", "rva": "0x1020", "offset": "0x20",
@@ -389,7 +424,7 @@ def test_a_map_cannot_bring_the_access_change(access_build, capsys):
     for setting in (False, "auto"):
         with pytest.raises(go.Scanned):
             go(setting)
-        assert "can't change who Discord lets in" in capsys.readouterr().out and not dst.exists()
+        assert "can't bring the patch 'app-access'" in capsys.readouterr().out and not dst.exists()
 
 
 def test_a_map_build_that_cannot_swap_in_stops_without_a_scan(tmp_path, monkeypatch, capsys):

@@ -316,7 +316,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
             access = []
             if app_access:
                 step(10, "Checking whether Cinder can let you in where Discord shows \"No Access\"")
-                access, why = access_edits(src)
+                try:
+                    access, why = access_edits(src)
+                except Exception as e:   # "auto" can do without it; asked for by name it fails below
+                    access, why = [], f"{type(e).__name__}: {e}"
                 if why and app_access != "auto":   # asked for by name: no build without it
                     print(f"[app-access] FAILED: {why}")
                     exe = buildinfo.app_exe(src)

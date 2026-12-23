@@ -626,21 +626,35 @@ std::wstring do_install(bool desktop) {
     return L"+Cinder is ready. Open \"" + lnk_name() + L"\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan);
 }
 
-std::wstring do_uninstall(bool purge) {
+#include "kept.h"
+
+// purge: also delete the local data. discord_goes: the question named the Discord that Cinder downloaded, so it goes
+// with them; otherwise no folder that contains it, or might, is deleted.
+std::wstring do_uninstall(bool purge, bool discord_goes) {
+    const kept::Discord discord = kept::downloaded(cinder_home());   // before install.json is deleted
+    std::wstring left;
+    auto spared = [&](const std::wstring& dir, bool own) {   // own: Cinder's folders, kept only when it is certainly in there
+        if (discord_goes) return false;
+        if (own ? discord.folder.empty() || kept::in(discord.folder, dir) != kept::kYes : !kept::holds(dir, discord)) return false;
+        if (left.find(dir) == std::wstring::npos) left += L"\n" + dir;
+        return true;
+    };
+    auto drop = [&](const std::wstring& dir) { if (!spared(dir, true)) remove_tree(dir); };
     post_status(L"Removing Cinder...");
     RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
     stop_cinder_watcher();
     DeleteFileW(start_menu_lnk().c_str());
     DeleteFileW(desktop_lnk().c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
-    remove_tree(builds_dir());
+    drop(builds_dir());
     // The launcher's self-update (launcher/updater.py): stages, the previous app, its state files.
-    for (const wchar_t* d : {L"updates", L"app.prev", L"app.new", L"app.setup", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
+    for (const wchar_t* d : {L"updates", L"app.prev", L"app.new", L"app.setup", L"app.failed"}) drop(cinder_home() + L"\\" + d);
     for (const wchar_t* f : {L"update.json", L"update.json.lock", L"update-request.json", L"update.lock"})
         DeleteFileW((cinder_home() + L"\\" + f).c_str());
     std::wstring app = app_dir();
     bool running_from_app = _wcsnicmp(self_path().c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
-    if (!running_from_app) remove_tree(app);
+    const bool app_stays = spared(app, true);
+    if (!running_from_app && !app_stays) remove_tree(app);
     DeleteFileW((app + L"\\version.txt").c_str());   // what is left of the folder is no Cinder any more
     if (purge) {
         // Settings, DataStore, plugin and theme folders: everything else under Cinder.
@@ -653,13 +667,14 @@ std::wstring do_uninstall(bool purge) {
                 // Cinder\ptb and Cinder\canary are their own Cinder installs, not stable's settings.
                 if (S.channel == 0 && (_wcsicmp(name.c_str(), L"ptb") == 0 || _wcsicmp(name.c_str(), L"canary") == 0)) continue;
                 std::wstring p = cinder_home() + L"\\" + name;
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && spared(p, false)) continue;
                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(p);
                 else DeleteFileW(p.c_str());
             } while (FindNextFileW(h, &fd));
             FindClose(h);
         }
     }
-    if (running_from_app) {
+    if (running_from_app && !app_stays) {
         // This installer lives in Cinder\app: remove that folder once this process has exited. The
         // helper waits on its pid (a fixed delay lost the race whenever the window stayed open), then
         // removes app; with purge also the then empty Cinder folder (not recursive).
@@ -687,15 +702,16 @@ std::wstring do_uninstall(bool purge) {
     } else if (purge) {
         RemoveDirectoryW(cinder_home().c_str());
     }
-    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed.";
+    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed." +
+           (left.empty() ? L"" : L"\nNot deleted, because the Discord that Cinder downloaded is, or may be, in there:" + left);
 }
 
-struct Job { bool install; bool flag; };
+struct Job { bool install; bool flag; bool discord_goes; };
 
 DWORD WINAPI worker(LPVOID p) {
     Job j = *(Job*)p;
     delete (Job*)p;
-    std::wstring r = j.install ? do_install(j.flag) : do_uninstall(j.flag);
+    std::wstring r = j.install ? do_install(j.flag) : do_uninstall(j.flag, j.discord_goes);
     PostMessageW(S.wnd, kMsgDone, 0, (LPARAM) new std::wstring(r));
     return 0;
 }
@@ -742,6 +758,13 @@ void start(bool install) {
                                                  : L"Uninstall Cinder? Your settings, plugins, plugin data and themes will stay on this PC.")
                                       : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its remaining local files" : L"") +
                                             L"? Shared settings and plugins will stay on this PC.";
+    bool discord_goes = false;
+    if (!install && S.purge) {   // the Discord that Cinder downloaded is named, whether it goes too or stays
+        kept::Discord d = kept::downloaded(cinder_home());
+        discord_goes = kept::goes(d, cinder_home());
+        if (discord_goes) ask += L"\n\nThis also deletes the Discord app that Cinder downloaded:\n" + d.folder + L"\nYour Discord login and data stay.";
+        else if (!d.folder.empty()) ask += L"\n\nThe Discord app that Cinder downloaded stays:\n" + d.folder;
+    }
     if (!install && MessageBoxW(S.wnd, ask.c_str(), L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
     if (!close_cinder_discord()) return;
@@ -749,7 +772,7 @@ void start(bool install) {
     S.pct = -1;
     S.status_error = S.status_ok = false;
     SetTimer(S.wnd, kAnimTimer, 30, nullptr);
-    HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? S.desktop : S.purge}, 0, nullptr);
+    HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? S.desktop : S.purge, discord_goes}, 0, nullptr);
     if (t) CloseHandle(t);
     else S.busy = false;
     InvalidateRect(S.wnd, nullptr, FALSE);

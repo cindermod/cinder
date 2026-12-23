@@ -1888,31 +1888,78 @@ function Do-Uninstall {
     End-Plan
     Section 'Done'
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
-    Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
+    $lines = @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
+    foreach ($l in $script:Left) { if (-not $removeOwned -or (In-Folder $l $owned) -ne $true) { $lines += "Not deleted: $(Short $l)" } }
+    Box $lines
+}
+
+# A folder's full path with no backslash at the end and its short names (LONGNA~1) written out. $null: can't tell.
+function Full-Folder([string]$Path) {
+    $Path = $Path -replace '^\\\\\?\\(?=[A-Za-z]:)', ''
+    if ($Path -notmatch '^([A-Za-z]:|[\\/]{2}[^\\/?.][^\\/]*[\\/]+[^\\/]+)([\\/]|$)' -or $Path -match '^[A-Za-z]:$') { return $null }
+    try {
+        $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+        if ($full -notmatch '~') { return $full }
+        $root = [IO.Path]::GetPathRoot($full + '\').TrimEnd('\')
+        $out = $root
+        foreach ($part in $full.Substring($root.Length).Split([char[]]'\', [StringSplitOptions]::RemoveEmptyEntries)) {
+            if ($part -notmatch '~') { $out = "$out\$part"; continue }
+            $found = @([IO.Directory]::GetFileSystemEntries("$out\", $part))
+            if ($found.Count -ne 1) { return $null }
+            $out = "$out\" + [IO.Path]::GetFileName($found[0])
+        }
+        return $out
+    } catch { return $null }
+}
+
+# Is $Inner the folder $Outer, or somewhere in it? $null: can't tell.
+function In-Folder([string]$Inner, [string]$Outer) {
+    $i = Full-Folder $Inner; $o = Full-Folder $Outer
+    if (-not $i -or -not $o) { return $null }
+    return "$i\".StartsWith("$o\", [StringComparison]::OrdinalIgnoreCase)
+}
+
+# Whether deleting $Folder would delete a Discord that Cinder downloaded: the recorded one ($Kept), or any with its
+# marker in there (the same folder can have other names: a link, another drive letter). Can't tell: yes.
+function Holds-Discord([string]$Folder, [string]$Kept) {
+    if ($Kept -and (In-Folder $Kept $Folder) -ne $false) { return $true }
+    if ($Kept -and (In-Folder $Folder $Kept) -ne $false) { return $true }
+    try {
+        $i = Get-Item -LiteralPath $Folder -Force -ErrorAction Stop
+        if (-not $i.PSIsContainer) { return $false }
+        if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
+        return @(Get-ChildItem -LiteralPath $Folder -Recurse -Force -Filter '.cinder-phoenix' -ErrorAction Stop).Count -gt 0
+    } catch { return $true }
 }
 
 # As CinderInstaller.exe's do_uninstall, plus what this script adds.
 function Remove-Cinder {
     $n = $script:LnkName
+    $script:Left = @()   # what a purge left because a downloaded Discord is, or may be, in there
+    $kept = [string]$script:Record['phoenix_owned']
     Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n -ErrorAction SilentlyContinue }
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
     Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'), (Join-Path $script:CinderHome 'updates'), "$($script:AppDir).prev", "$($script:AppDir).new", "$($script:AppDir).failed")) {
-        if (Test-Path -LiteralPath $d) { Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force } }
+        if (-not (Test-Path -LiteralPath $d)) { continue }
+        $in = if ($kept) { In-Folder $kept $d } else { $false }
+        if ($in -or ($null -eq $in -and (Holds-Discord $d ''))) { Log "left alone: $d (the Discord that Cinder downloaded is in there)"; continue }
+        Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force }
     }
     foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
         $p = Join-Path $script:CinderHome $f
         if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
     }
     if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
-        # everything else under Cinder (settings, plugin data, themes) except a Phoenix it installed
+        # everything else under Cinder (settings, plugin data, themes) except a Phoenix it installed: whether that one
+        # goes was a question of its own, and its own step removes it
         foreach ($e in Get-ChildItem -LiteralPath $script:CinderHome -Force) {
-            if ($e.FullName -ieq $script:Record['phoenix_owned']) { continue }
             if ($script:Side -eq 'stable' -and ($e.Name -ieq 'ptb' -or $e.Name -ieq 'canary')) { continue }   # their own Cinder
             if ($e.Name -ieq 'install.ps1') { continue }
+            if (Holds-Discord $e.FullName $kept) { Log "left alone: $($e.FullName) (a Discord that Cinder downloaded is, or may be, in there)"; $script:Left += $e.FullName; continue }
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
     }

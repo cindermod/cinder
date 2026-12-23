@@ -1,0 +1,117 @@
+// The Discord that Cinder downloaded (install.ps1's phoenix_owned), and what deleting Cinder's local data
+// does to it. Included by installer.cpp, inside its namespace (it uses that file's helpers).
+//
+// The question before an uninstall names that folder when it goes too. Anything the question didn't name
+// stays: every folder that contains it, and every one where that can't be told.
+namespace kept {
+
+enum Is { kNo, kYes, kUnsure };
+
+// A folder as Windows itself names it: full, links and short names resolved, no backslash at the end.
+// Empty: can't tell.
+std::wstring real_path(const std::wstring& p) {
+    HANDLE h = CreateFileW(p.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::wstring r(GetFinalPathNameByHandleW(h, nullptr, 0, 0), L'\0');
+    DWORD n = r.empty() ? 0 : GetFinalPathNameByHandleW(h, r.data(), (DWORD)r.size(), 0);
+    CloseHandle(h);
+    if (n == 0 || n >= r.size()) return {};
+    r.resize(n);
+    while (!r.empty() && r.back() == L'\\') r.pop_back();
+    return r;
+}
+
+bool gone(const std::wstring& p) {
+    if (exists(p)) return false;
+    DWORD e = GetLastError();
+    return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+}
+
+bool full(const std::wstring& p) { return p.size() > 2 && ((p[1] == L':' && (p[2] == L'\\' || p[2] == L'/')) || (p[0] == L'\\' && p[1] == L'\\')); }
+
+// Is `inner` the folder `outer`, or somewhere in it?
+Is in(const std::wstring& inner, const std::wstring& outer) {
+    if (!full(inner) || !full(outer)) return kUnsure;
+    std::wstring i = real_path(inner), o = real_path(outer);
+    if (i.empty() || o.empty()) return kUnsure;
+    return _wcsnicmp(i.c_str(), o.c_str(), o.size()) == 0 && (i.size() == o.size() || i[o.size()] == L'\\') ? kYes : kNo;
+}
+
+struct Discord {
+    std::wstring folder;   // empty: none, or none that is still there
+    bool known = true;     // false: install.json is there and can't be read
+};
+
+// phoenix_owned in install.json's text.
+Discord recorded(const std::string& json) {
+    const Discord unreadable{L"", false};
+    size_t first = json.find_first_not_of("\xEF\xBB\xBF \t\r\n");
+    if (first == std::string::npos || json[first] != '{' || json.find('}') == std::string::npos) return unreadable;
+    const std::string key = "\"phoenix_owned\"";
+    size_t at = json.find(key);
+    if (at == std::string::npos) return {};
+    at = json.find_first_not_of(" \t\r\n", at + key.size());
+    if (at == std::string::npos || json[at] != ':') return unreadable;
+    at = json.find_first_not_of(" \t\r\n", at + 1);
+    if (at == std::string::npos) return unreadable;
+    if (json.compare(at, 4, "null") == 0) return {};
+    if (json[at] != '"') return unreadable;
+    std::wstring out;
+    std::string raw;
+    auto flush = [&] {
+        if (raw.empty()) return true;
+        int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), (int)raw.size(), nullptr, 0);
+        if (n <= 0) return false;
+        std::wstring w(n, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, raw.data(), (int)raw.size(), w.data(), n);
+        out += w;
+        raw.clear();
+        return true;
+    };
+    for (at++; at < json.size(); at++) {
+        char c = json[at];
+        if (c == '"') return flush() ? Discord{out, true} : unreadable;
+        if (c != '\\') { raw += c; continue; }
+        if (++at >= json.size()) break;
+        c = json[at];
+        if (c == '\\' || c == '"' || c == '/') { raw += c; continue; }
+        if (c != 'u' || at + 4 >= json.size()) break;   // no other escape belongs in a path
+        std::string hex = json.substr(at + 1, 4);
+        if (hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos || !flush()) break;
+        out += (wchar_t)std::stoul(hex, nullptr, 16);
+        at += 4;
+    }
+    return unreadable;
+}
+
+// The one in the folder `home` (Cinder's own).
+Discord downloaded(const std::wstring& home) {
+    Discord d;
+    std::wstring file = home + L"\\install.json";
+    if (!gone(file)) {
+        HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        std::string text(1 << 20, '\0');
+        DWORD n = 0;
+        bool ok = h != INVALID_HANDLE_VALUE && ReadFile(h, text.data(), (DWORD)text.size(), &n, nullptr) && n < text.size();
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        text.resize(ok ? n : 0);
+        d = recorded(text);
+    }
+    if (d.known && d.folder.empty() && exists(home + L"\\phoenix\\.cinder-phoenix")) d.folder = home + L"\\phoenix";
+    if (!d.folder.empty() && full(d.folder) && gone(d.folder)) d.folder.clear();
+    return d;
+}
+
+// Whether it goes when everything in `home` is deleted: only where that is certain and Cinder's marker is in it.
+bool goes(const Discord& d, const std::wstring& home) {
+    return d.known && !d.folder.empty() && in(d.folder, home) == kYes && exists(d.folder + L"\\.cinder-phoenix");
+}
+
+// Whether deleting `folder` would, or might, delete it. For an uninstall whose question didn't name it.
+bool holds(const std::wstring& folder, const Discord& d) {
+    if (gone(folder)) return false;
+    if (!d.known || exists(folder + L"\\.cinder-phoenix")) return true;
+    return !d.folder.empty() && (in(d.folder, folder) != kNo || in(folder, d.folder) != kNo);
+}
+
+}  // namespace kept

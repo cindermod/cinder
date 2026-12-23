@@ -188,6 +188,10 @@ def _write_atomic(path, data):
 # Revocations ship with the trusted client, never with the unsigned hosted index.
 # Each entry is SHA-256 over signing_bytes, so reformatting or re-signing cannot restore it.
 REVOKED_MAPS = frozenset()
+# What a map's edits may be for, spelled exactly like this. "app-access" and "app-access-off" are missing on
+# purpose: only the user's own setting changes who Discord lets in.
+MAP_PATCHES = ("crash-reports-off", "krisp-host-check", "entry-loader")
+ACCESS_BYTES = bytes.fromhex("0f94c0"), bytes.fromhex("b00190")   # phxpatch.ACCESS_STOCK, ACCESS_OPEN
 VERSION_FLOOR = (0, 53, 1)  # source checkout or package without version.txt
 
 
@@ -258,13 +262,28 @@ def check_map(m, expect, pubkey=None):
         raise MapError("invalid map edits")
     for edit in m.get("edits", []):
         _parts(edit.get("file") if isinstance(edit, dict) else None)
-        if edit.get("patch") == "app-access":   # only the user's own setting turns that on (update.py)
+        # Only the user's own setting changes who Discord lets in (update.py), so a map can bring neither
+        # that patch nor its bytes under a name it may use.
+        name = edit.get("patch")
+        if name not in MAP_PATCHES:
+            raise MapError(f"a map can't bring the patch {name!r}: only {', '.join(MAP_PATCHES)}")
+        if _opens_gate(edit):
             raise MapError("a map can't change who Discord lets in")
     have = m["discord"]
     for k in ("build", "platform", "arch", "channel"):
         want = (expect or {}).get(k)
         if want is not None and have.get(k) != want:
             raise MapError(f"the map is for {k} {have.get(k)!r}, this Discord is {want!r}")
+
+
+def _opens_gate(edit):
+    """Whether a byte edit does what the app-access patch does, whatever it is called. Values that can't be
+    read are apply_file's to refuse."""
+    try:
+        old, new = bytes.fromhex(edit.get("old", "")), bytes.fromhex(edit.get("new", ""))
+    except (TypeError, ValueError):
+        return False
+    return any((old[i:i + 3], new[i:i + 3]) == ACCESS_BYTES for i in range(len(old)))
 
 
 def symbol_map(m, version):

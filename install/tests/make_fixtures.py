@@ -132,6 +132,7 @@ def main(out=None):
             PINNED: {"status": "partial" if osarch.startswith("windows") else "ok", "cinder": "0.8.0",
                      "gate": False, "url": url, "sha256": sha, "size": size}}}
         if osarch.startswith("windows"):
+            del compat[osarch]["builds"][PINNED]["gate"]   # not known, as in install/compat.json
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
             files = phoenix_files(osarch, SUPPORTED)
             pkg = brotli(tar_bytes(files))
