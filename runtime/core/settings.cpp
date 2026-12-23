@@ -33,6 +33,7 @@ bool g_using_defaults = false;
 bool g_blocked = false;    // saving is paused: g_warning says why
 bool g_unkept = false;     // settings.json is gone, and the last good backup could not be copied yet (keep_last_good)
 bool g_held = false;       // (because it can't be read)
+bool g_write_now = false;  // that is over: the writer doesn't wait for its next try (up to 60 s)
 bool g_linked = false;     // a link, or a file with a second name: read, never written
 uint64_t g_unreadable = 0; // since when a write waits for somebody else's edit to be complete
 constexpr uint64_t OUTSIDE_EDIT_MS = 5000;
@@ -289,10 +290,15 @@ bool preserve(const std::string& bytes) {
 void recover(bool preserved);
 bool keep_last_good() {
     std::string bytes;
+    const bool waited = g_unkept;
     g_unkept = g_held = false;
     if (!read_last_good(last_good(g_path), bytes, &g_held) && !g_held) return false;
     g_unkept = g_held || !preserve(bytes);
     recover(!g_unkept);
+    if (waited && !g_unkept) {
+        g_write_now = true;
+        g_cv->notify_all();
+    }
     return true;
 }
 
@@ -418,6 +424,7 @@ void writer() {
     for (;;) {
         g_cv->wait(lk, [] { return g_dirty && !g_writing; });
         write_pending(lk);
+        g_write_now = false;    // (what was kept just now went out with this write)
         // A failed write (disk full, folder gone, file locked) is tried again after 1 s, then 2, 4, ...
         // up to 60 s: no write (an fsync) every second for as long as it fails. Changes made meanwhile
         // are in the cache and go out with the next try; a flush (exit) tries at once.
@@ -425,7 +432,7 @@ void writer() {
             unsigned shift = g_failures > 7 ? 6 : g_failures - 1;
             auto delay = std::chrono::seconds(std::min(60u, 1u << shift));
             auto until = std::chrono::steady_clock::now() + delay;
-            g_cv->wait_until(lk, until, [] { return !g_dirty; });   // a flush wrote it meanwhile
+            g_cv->wait_until(lk, until, [] { return !g_dirty || g_write_now; });   // a flush wrote it meanwhile, or it works again
         }
     }
 }

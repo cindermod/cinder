@@ -507,13 +507,14 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         if (mode == "no room") return;
         limit.rlim_cur = all;       // and once there is room, the copy is made and the change is saved
         if (setrlimit(RLIMIT_FSIZE, &limit) != 0) { CHECK(false); return; }
-        CHECK(cinder_setting_set_bool("Cinder", "welcomeSeen", true) && cinder_settings_flush());
+        CHECK(cinder_settings_flush());     // (at once, not at the next look a second later)
+        CHECK(cinder_setting_set_bool("Test", "enabled", false) && cinder_settings_flush());
         CHECK(copies(file.parent_path()) == 1 && file_bytes(last) == backup && file_json(file).contains("_cinderRecoveryId"));
         CHECK(cinder_settings_warning().find("settings.json was gone") != std::string::npos);
 #endif
         return;
     }
-    if (mode == "held") {
+    if (mode == "held" || mode == "held flush" || mode == "held import") {
         // settings.json is gone, and another program (a virus scanner) has the backup: that is not "no backup".
         const json kept = {{"cinder", 1}, {"lastGood", true}, {"settings", saved}};
         std::ofstream(good, std::ios::binary) << kept.dump(2) << "\n";
@@ -525,7 +526,8 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
 #else
         const auto let_go = [&] { fs::permissions(good, fs::perms::owner_read | fs::perms::owner_write); };
         fs::permissions(good, fs::perms::none);
-        if (std::ifstream(good)) { let_go(); printf("SKIP root reads every file\n"); return; }
+        std::ifstream probe(good);
+        if (probe.is_open()) { let_go(); printf("SKIP root reads every file\n"); return; }
 #endif
         cinder_settings_init(path);
         for (int look = 0; look < 3; ++look) {
@@ -537,9 +539,23 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         }
         CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true) && !cinder_settings_flush());
         CHECK(!fs::exists(path));
+        if (mode == "held") {       // the writer's next try is a minute away by now
+            for (int i = 0; i < 8; ++i) CHECK(!cinder_settings_flush());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        }
         let_go();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
-        cinder_settings_generation();       // looked at again: the copy is made, and the change is saved
+        if (mode == "held flush") CHECK(cinder_settings_flush());       // both look at once
+        if (mode == "held import") {
+            CHECK(cinder_settings_import(kept));
+            CHECK(cinder_setting("Test", "name") == "personal" && cinder_settings_warning().empty());
+            CHECK(copies(path.parent_path()) == 1 && file_bytes(good) == backup && file_json(path)["extra"] == 17);
+            return;
+        }
+        if (mode == "held") {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+            cinder_settings_generation();       // looked at again: the copy is made, and the writer goes on without waiting
+            CHECK(soon([&] { return fs::exists(path); }, 5000));
+        }
         CHECK(cinder_settings_warning().find("settings.json was gone") != std::string::npos);
         CHECK(copies(path.parent_path()) == 1 && file_bytes(good) == backup);
         CHECK(cinder_settings_flush());
@@ -638,7 +654,7 @@ int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc == 3) {
         const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "snapshot", "broken",
-                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "dismissed", "named", "named again", "truncated", "again",
+                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "held flush", "held import", "dismissed", "named", "named again", "truncated", "again",
 #ifndef _WIN32
                                      "short", "blocked",   // (a full disk and a read-only folder can't be made up on Windows)
 #endif
@@ -665,7 +681,7 @@ int main(int argc, char** argv) {
         else if (std::string mode = argv[2]; mode == "snapshot" || mode == "broken" ||
                  mode == "notice" || mode == "restored" || mode == "unsafe" ||
                  mode == "guard" || mode == "short" || mode == "unsaved" || mode == "dismissed" ||
-                 mode == "gone" || mode == "gone again" || mode == "no room" || mode == "no room again" || mode == "held" ||
+                 mode == "gone" || mode == "gone again" || mode == "no room" || mode == "no room again" || mode == "held" || mode == "held flush" || mode == "held import" ||
                  mode == "named" || mode == "named again") snapshot(path, mode);
         else if (std::string mode = argv[2]; mode == "truncated" || mode == "again" || mode == "blocked") recovery(path, mode);
         else { fprintf(stderr, "%s is in the list of steps, but has no test\n", argv[2]); return 2; }
