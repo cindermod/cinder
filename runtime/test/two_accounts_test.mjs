@@ -58,8 +58,8 @@ await fresh();
 C.runAs("C", () => showNotice("C's own notice"));
 await as("A", "post");
 check("somebody else's notice is up: a toast, and that one stays", [texts(), toasts.length, cleared.length], [["C's own notice"], 1, 0]);
-accounts = 1; C.accountsChanged(); await popNotice();
-check("... after it, nothing old comes", texts(), ["C's own notice"]);
+await popNotice();
+check("... after it, it isn't said again", texts(), ["C's own notice"]);
 
 bar = false;
 await fresh();

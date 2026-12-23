@@ -32,7 +32,9 @@ export function tellRefused(who, text) {
     C.runAs(null, () => {
         let shown = false;
         showNotice({ message: text, color: NoticeColors.DANGER, toast: true, twoAccounts: true, onShown() { shown = true; } });
-        if (!shown) N.toast?.(text, 0);
+        if (shown) return;
+        const i = noticesQueue.findIndex(n => n.twoAccounts && n.message === text);   // (else said again when the bar is free)
+        if (N.toast?.(text, 0) && i >= 0) noticesQueue.splice(i, 1);
     });
 }
 
