@@ -370,7 +370,7 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False, ai="
     said = m["checks"].get("ai") if isinstance(m.get("checks"), dict) else None
     if ok and said is not None and (ai == "none" or ai == "unfixed" and "fix" in said):
         ok, why = False, (f"an AI's own work is in it ({str(said['fix'])[:300]}). Look at that" if "fix" in said else
-                          "an AI approved it, not a person. Look at it") + ", then sign it by itself with the password: sign MAP"
+                          "an AI approved it, not a person. Look at it") + ", then sign it by itself, by hand: sign MAP"
     if not ok:
         raise PermissionError(f"{path}: {why}: nothing was written")
     m = {**m, "signature": None}
