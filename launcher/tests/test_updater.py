@@ -496,6 +496,44 @@ def test_an_older_watcher_reads_the_retry_window():
     assert isinstance(st["retry_after"], (int, float)) and float(st.get("retry_after") or 0) > now
 
 
+def test_discord_opened_during_the_patch_is_not_a_try():
+    h, w = _staged_home()
+    now, said, procs = 10 ** 10, [], {}
+    app = os.path.join(h.paths.app, "Cinder.exe")
+
+    def opened(cmd):
+        procs[42] = os.path.join(h.paths.builds, "x", "Discord.exe")
+        return updater.EXIT_IN_USE
+    with mock.patch.object(updater, "_warn", lambda m, *a: said.append(m % a)):
+        for n in range(updater.APPLY_TRIES + 2):
+            procs.clear()
+            assert h.tick(w, now=now + n) == "exit" and h.state()["attempts"]["count"] == 1    # it is closed: at once
+            h.started.clear()
+            assert updater.apply_update(h.paths, "0.15.0", run=opened, start=h.start, procs=procs, restart=True, discord_build="2.0.7") == 1
+            st = h.state()
+            assert st["state"] == "staged" and st["last"]["result"] == "retry" and st["attempts"]["count"] == 0
+            assert not {"retry_after", "retry_for"} & set(st) and "when you close Discord" in st["error"]
+            assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and h.started == [(app, ["--watch"])]   # (Discord is open: not started again)
+            assert h.tick(w, now=now + n, procs=procs) is None and h.state()["attempts"]["count"] == 0     # nothing while it is open
+            assert len(said) == n + 1 and "Discord was opened" in said[-1]
+
+
+def test_an_old_build_in_use_without_discord_waits_between_the_tries():
+    """Closed again by the time it is back, or something else has it open: every 30 minutes, each time in the log, never given up."""
+    h, w = _staged_home()
+    now, said = 10 ** 10, []
+    with mock.patch.object(updater, "_warn", lambda m, *a: said.append(m % a)):
+        for n in range(updater.APPLY_TRIES + 2):
+            assert h.tick(w, now=now) == "exit"
+            with mock.patch.object(updater.time, "time", lambda: now):
+                assert updater.apply_update(h.paths, "0.15.0", run=lambda c: updater.EXIT_IN_USE, start=h.start, procs={}, discord_build="2.0.7") == 1
+            st = h.state()
+            assert st["state"] == "staged" and st["attempts"]["count"] == 0 and "try again later" in st["error"]
+            assert updater.held_off(st, "0.15.0", now + updater.RETRY_EVERY - 1) and h.tick(w, now=now + 60) is None
+            assert len(said) == n + 1 and "Discord was opened" in said[-1]
+            now += updater.RETRY_EVERY + 1
+
+
 def test_a_release_given_up_leaves_no_retry_window():
     h, w = _staged_home()
     assert updater.apply_update(h.paths, "0.15.0", run=lambda cmd: updater.EXIT_REPORTED, start=h.start, procs={},

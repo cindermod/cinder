@@ -663,15 +663,26 @@ void set_watcher_autostart(const std::wstring& exe) {
     RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str(), REG_SZ, cmd.c_str(), (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
 }
 
-void start_watcher(const std::wstring& exe, const std::wstring& dir) {
+// look: how long (ms) to see whether it stays. Returns whether a watcher runs then. The new one stops at once when
+// another one is there (watch.lock), so the lock is only tried then: trying it must not be what makes the new one stop.
+bool start_watcher(const std::wstring& exe, const std::wstring& dir, DWORD look = 0) {
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --watch";
     if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
                        nullptr, dir.c_str(), &si, &pi)) {
+        bool stays = WaitForSingleObject(pi.hProcess, look) == WAIT_TIMEOUT;
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+        if (stays) return true;
     }
+    if (!look) return false;
+    HANDLE f = CreateFileW((cinder_home() + L"\\watch.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    bool held = !LockFile(f, 0, 0, 1, 0);
+    CloseHandle(f);   // (also gives the lock back)
+    return held;
 }
 
 // ---- launcher.json --------------------------------------------------------------------------
@@ -1377,10 +1388,14 @@ std::wstring install_app(bool desktop) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     set_watcher_autostart(exe);
-    start_watcher(exe, app);
+    bool watcher = start_watcher(exe, app, code == 8 ? 5000 : 0);
     if (!awake) return paused;
     if (code == 3)   // launcher/cinder.py EXIT_PAUSED
         return L"!Cinder is installed, but paused for Discord " + S.phoenix_version + L": the patch map it needs doesn't fit this Discord now. Until one fits or a Cinder update supports it, Discord opens without Cinder.";
+    if (code == 8)   // launcher/updater.py EXIT_IN_USE: Discord runs from the build before this one, nothing is wrong
+        return std::wstring(L"Cinder is installed, but Discord was opened during setup. ") +
+               (watcher ? L"Close Discord completely. Cinder then finishes by itself in a few minutes."
+                        : L"Close Discord completely, then start Discord again.");
     if (code != 0)
         return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();

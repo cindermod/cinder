@@ -585,6 +585,14 @@ def attempts(st, version):
     return int(a.get("count") or 0) if isinstance(a, dict) and a.get("version") == version else 0
 
 
+def not_a_try(st, version):
+    """Discord or another installer was in the way: this install doesn't count, and nothing holds the next one off."""
+    if attempts(st, version):
+        st["attempts"]["count"] -= 1
+    st.pop("retry_after", None)
+    st.pop("retry_for", None)
+
+
 def hold_off(st, version, now=None):
     """After a failed or cut-short install: this release not again before RETRY_EVERY. Scoped to
     the release by "retry_for", so a newer one staged meanwhile goes in at once. "retry_after"
@@ -1814,7 +1822,8 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
     The patch's exit code says why it failed: EXIT_REPORTED (the patcher's own record for these
     inputs) gives this release up for this Discord build; anything else (a file in use, out of
     memory, a timeout) rolls back, keeps it staged and tries again after RETRY_EVERY, at most
-    APPLY_TRIES times. Whatever happens, app\\ is there and a watcher starts at the end."""
+    APPLY_TRIES times. EXIT_IN_USE (Discord was opened meanwhile) rolls back too, but is not one of
+    those tries: it goes in when Discord closes. Whatever happens, app\\ is there and a watcher starts at the end."""
     if wait:
         wait()
     app_exe = os.path.join(paths.app, "Cinder.exe")
@@ -1829,12 +1838,7 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
         except (TimeoutError, StateUnreadable) as e:   # (update.json is read before anything is changed)
             _warn("%s; Cinder %s waits", e if isinstance(e, StateUnreadable) else "another installer holds update.lock", version)
 
-            def later(st):   # not a failed try either
-                if attempts(st, version):
-                    st["attempts"]["count"] -= 1
-                st.pop("retry_after", None)
-                st.pop("retry_for", None)
-            update_state(paths, later)
+            update_state(paths, lambda st: not_a_try(st, version))
             return 1
     finally:
         if not os.path.isdir(paths.app):
@@ -1874,10 +1878,7 @@ def _apply(paths, version, run, procs, discord_build):
     app_exe = os.path.join(paths.app, "Cinder.exe")
     if busy(paths, procs):
         _log("Discord with Cinder is open again: Cinder %s waits for the next time it closes", version)
-        if attempts(st, version):   # not a failed try
-            st["attempts"]["count"] -= 1
-        st.pop("retry_after", None)   # it goes in as soon as Discord closes again
-        st.pop("retry_for", None)
+        not_a_try(st, version)   # it goes in as soon as Discord closes again
         save_state(paths, st)
         return 1, True
     st.update(state="applying", applying={"version": version, "from": old, "at": now_iso(), "swapped": False})
@@ -1912,7 +1913,7 @@ def _apply(paths, version, run, procs, discord_build):
     if _replaced_during_rollback(paths, st, version):
         return 1, False
     last = {"version": version, "from": old, "at": now_iso(), "discord": discord_build}
-    final = True
+    final, opened = True, False
     if rc == 0:
         try:
             _save_installer(paths, version, s["payload"]["install.ps1"])
@@ -1930,6 +1931,9 @@ def _apply(paths, version, run, procs, discord_build):
             back = False
             _warn("rollback failed: %s", e)
         _remember(st)
+        if rc == EXIT_IN_USE:
+            not_a_try(st, version)
+            opened = bool(busy(paths, procs))
         if not back:
             # app\ still holds the new release: a later round finishes the rollback
             st.update(state="rollback-pending", error=f"Cinder {version} could not prepare Discord. Cinder has not yet restored the previous version.")
@@ -1951,6 +1955,14 @@ def _apply(paths, version, run, procs, discord_build):
             st.update(state="idle", current=installed_build(paths), error=why, last=last)
             for k in ("attempts", "retry_after", "retry_for"):
                 st.pop(k, None)
+        elif rc == EXIT_IN_USE:
+            final = False
+            why = f"Discord was opened while Cinder {version} was being installed. " + (
+                "Cinder installs it when you close Discord." if opened else "Cinder will try again later.")
+            last.update(result="retry", why=why)
+            st.update(state="staged", current=installed_build(paths), error=why, last=last)
+            if not opened:   # closed again, or something else has it open: tick would come back at once, each time
+                hold_off(st, version)
         else:
             final = False
             why = f"Cinder {version} could not prepare Discord this time (exit {rc}). Cinder will try again later."
@@ -1974,7 +1986,7 @@ def _apply(paths, version, run, procs, discord_build):
         _log("Cinder %s is installed (was %s)", version, old)
     if final:
         _drop(paths, paths.stage(version))
-    return (0 if rc == 0 else 1), False
+    return (0 if rc == 0 else 1), opened
 
 
 def already_back(paths, a):

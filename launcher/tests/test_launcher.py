@@ -1406,9 +1406,15 @@ def test_every_result_has_a_number_of_its_own():
     assert len({0, 1, *found.values()}) == len(found) + 2, found      # (0: it worked, 1: anything else)
     # and what the installers read, in their own languages
     with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
-        assert f"if ($p.ExitCode -eq {cinder.EXIT_PAUSED}) {{   # (launcher/cinder.py EXIT_PAUSED)" in f.read()
+        text = f.read()
+        assert f"if ($p.ExitCode -eq {cinder.EXIT_PAUSED}) {{   # (launcher/cinder.py EXIT_PAUSED)" in text
+        assert f"if ($p.ExitCode -eq {buildinfo.IN_USE}) {{   # (launcher/updater.py EXIT_IN_USE)" in text
+        assert f"if ($p.ExitCode -ne {buildinfo.IN_USE}) {{ throw }}" in text
     with open(os.path.join(REPO, "installer", "installer.cpp"), encoding="utf-8") as f:
-        assert f"if (code == {cinder.EXIT_PAUSED})   // launcher/cinder.py EXIT_PAUSED" in f.read()
+        text = f.read()
+        assert f"if (code == {cinder.EXIT_PAUSED})   // launcher/cinder.py EXIT_PAUSED" in text
+        assert f"if (code == {buildinfo.IN_USE})   // launcher/updater.py EXIT_IN_USE" in text
+        assert f"start_watcher(exe, app, code == {buildinfo.IN_USE} ? 5000 : 0)" in text
 
 
 def test_discord_in_the_way_never_pauses_cinder(tmp_path):

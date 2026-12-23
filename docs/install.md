@@ -493,7 +493,8 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   build before. So when the check fails (no connection), Discord starts without Cinder and the watcher tries
   again every round. The installers allow the build they set up (`Cinder.exe --build-only --allow-build`); exit
   code 3 says that Cinder paused itself instead, as the patch map it needs didn't fit, and 8 that Discord was still
-  running from the old build: nothing is paused then, and the watcher builds it once Discord is closed. A
+  running from the old build: nothing is paused then, and the watcher builds it once Discord is closed. The installers
+  say so as a notice, or to start Discord again when no watcher runs. A
   Discord that the check itself downloaded gets a check of its own in the next round, and a pause for the one before
   it stays until the new one is there. When the user answered the question and the download then failed, the watcher
   checks and asks again after an hour; when a download or the unpacking failed without a question, after 5 minutes,
@@ -733,6 +734,7 @@ pwsh -File install/tests/test_download_folder.ps1                               
 powershell -File install/tests/test_uninstall_setup.ps1                                      # an uninstall after a setup that was cut off
 powershell -File install/tests/test_restore_shortcuts.ps1                               # Discord's shortcuts back, also without a backup
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
+powershell -File install/tests/test_first_build.ps1                                     # what the first build's result says, and whether a watcher runs
 powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does
 powershell -File install/tests/test_failed_download.ps1                                 # a failed download leaves nothing, one that can't fit doesn't start
 powershell -File install/tests/test_running_discord.ps1                                 # a check never removes a Discord that runs or can be opened; Discord opens after an uninstall
