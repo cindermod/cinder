@@ -46,9 +46,9 @@ check("no plugin with only a native.cpp keeps its switch where that is missing",
     all.filter(p => hooks[`hook.${p.name}`] === "missing" && !lacks.has(p.name)).map(p => p.name), []);
 for (const name of ["CharacterCounter", "PinDMs", "GifPaste", "DisableCallIdle", "NoSystemBadge", "SecretRingToneEnabler", "NoServerEmojis"])
     check(`${name}: does nothing here`, lacks.get(name)?.off, hooks[`hook.${name}`] === "yes" ? undefined : "Does nothing on this version of Discord");
-for (const [name, f] of [["QuickReply", "keys"], ["VoiceChatDoubleClick", "channel.click"], ["OpenInApp", "links.hook"], ["LoadingQuotes", "loading.quotes"], ["TypingIndicator", "text.channelRow"]])
+for (const [name, f] of [["QuickReply", "keys"], ["VoiceChatDoubleClick", "channel.click"], ["OpenInApp", "links.hook"], ["LoadingQuotes", "loading.quotes"], ["TypingIndicator", "text.channelRow"], ["SpotifyControls", "slot.account"]])
     ok(`${name}: names ${f}`, states[f] === "yes" || lacks.get(name)?.off.includes(C.host.words(f)), lacks.get(name)?.off);
-for (const name of ["CustomIdle", "CallTimer", "VolumeBooster", "FakeNitro", "RoleColorEverywhere", "ShowHiddenThings"])
+for (const name of ["CustomIdle", "CallTimer", "VolumeBooster", "FakeNitro", "RoleColorEverywhere", "ShowHiddenThings", "AccountPanelServerProfile"])
     ok(`${name}: works in part, keeps its switch`, lacks.get(name) === undefined || lacks.get(name).off === "" && lacks.get(name).note !== "", JSON.stringify(lacks.get(name)));
 for (const name of ["Translate", "ClearURLs", "MessageLogger", "SilentTyping", "NoTrack", "Settings", "Updater", "CustomCommands", "ServerListIndicators"])
     check(`${name}: nothing is missing`, [all.some(p => p.name === name), lacks.get(name)?.off || undefined], [true, undefined]);

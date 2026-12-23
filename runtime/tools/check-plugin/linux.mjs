@@ -29,6 +29,7 @@ export const FEATURE_SYMBOLS = {
     "composer.text": ["rich_text_set_text", "entity_read_rich_text"],
     "slot.chatbar": ["ui_site_chatbar_send"],
     "slot.serverList": ["ui_site_rail_item"],
+    "slot.account": ["user_panels_child_call"],   // (ui_site_account_panel: older builds of Windows and macOS)
     "message.click": ["click_row_render", "chat_pane_type_id"],
     "channel.click": ["channel_list_click"],
     "text.messageHeader": ["header_time_build"],
