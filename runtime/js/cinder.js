@@ -2710,7 +2710,7 @@
         // plugin's onMessageClick(msg, channel, event), as Vencord's MessageEventsAPI does. Commands
         // that only Phoenix can run in that moment (start editing, start a reply) are queued by the
         // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
-        // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
+        // before the click goes on. Returns JSON { cmds, prevented, channel } or "" (nothing to do).
         // A name colour Phoenix would draw in its theme colour (voice user list, ...): the first
         // started plugin's userColor(kind, { guildId, userId, name }) answer, "#rrggbb" or a number.
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
@@ -2728,6 +2728,22 @@
                 } catch (e) { report(`${p.name} userColor`, e); }
             }
             return unknown ? "?" : "";
+        },
+
+        // Which painted texts are worth a userColor call, asked by the native side once a second:
+        // "" (no plugin colours names), or JSON { headers }: the only names wanted as "roleHeader"
+        // (plugins' roleHeaderNames()), null when some plugin doesn't say, so every short grey text is
+        // asked about.
+        userColorTexts() {
+            const ps = plugins.filter(p => p.started && typeof p.userColor === "function");
+            if (!ps.length) return "";
+            const names = new Set();
+            for (const p of ps) {
+                if (typeof p.roleHeaderNames !== "function") return '{"headers":null}';
+                try { for (const n of runAs(p.name, p.roleHeaderNames, p) ?? []) names.add(String(n)); }
+                catch (e) { report(`${p.name} roleHeaderNames`, e); }
+            }
+            return JSON.stringify({ headers: [...names] });
         },
 
         // "/name ..." sent from the message box: true when a Cinder command ran (see @api/Commands,
@@ -2794,7 +2810,9 @@
                 interactionMetadata: raw.interactionMetadata ?? raw.interaction_metadata,
                 deleted: raw.deleted === true,
             });
-            const channel = { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
+            // The channel as the stores know it: its permission overwrites decide whether you can reply.
+            const channel = globalThis.__cinder.channelById?.(msg.channel_id)
+                ?? { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
             const k = JSON.parse(keys || "{}");
             let prevented = false;
             const event = {
@@ -2815,7 +2833,7 @@
             } finally {
                 uiQueue = null;
             }
-            return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
+            return cmds.length || prevented ? JSON.stringify({ cmds, prevented, channel: msg.channel_id }) : "";
         },
         // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
         noteNavigate() { if (uiQueue) uiNavigated = true; },

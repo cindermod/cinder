@@ -412,7 +412,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     if (!read_map(module_dir(self) + L"/vp-symbols.json", &json)) return;
     cinder_symbols_load(std::move(json), exe);
     g_map_loaded = true;
-    if (MH_Initialize() != MH_OK) return;
+    if (MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return;
     g_mh_ready = true;
 #if !defined(_M_ARM64)   // x64 hooks (see vp_main)
     gateway_out_install();   // a login that isn't seen isn't filtered (core/js.cpp cinder_js_gateway_send)
@@ -518,7 +518,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_symbols_load(std::move(json), exe);
     }
 #endif
-    if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
+    if (!g_mh_ready) {   // Linux: platform/linux/keys.cpp may have done it already
+        MH_STATUS st = MH_Initialize();
+        if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) { vp_log("MH_Initialize failed"); return 0; }
+    }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
 #if defined(_M_ARM64)
@@ -626,6 +629,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Paint-time hooks: text_paint, the shaped/wrapped line paints, rich_text_glyph_runs and
     // Window::paint_svg are gpui functions, identical on 2.0.101321 and 2.0.101652 but for
     // register allocation (same struct offsets; the patcher checks the 0x38/0x5c strides).
+#ifndef __linux__   // Linux has none of them as functions of their own: paint_line, below
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
         // other two cover plain text blocks and single shaped lines.
@@ -643,7 +647,13 @@ static DWORD WINAPI vp_main(LPVOID self) {
         else vp_log("render: message body paint hook missing, MessageLogger stays text-only");
         (void)any;
     }
+#endif
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
+#ifdef __linux__
+    // The recolour runs where every line is painted (core/inline_icons.cpp's paint_line hook).
+    { extern bool inline_line_colours(); if (inline_line_colours()) msglog_set_styled(true);
+      else vp_log("render: message body paint hook missing, MessageLogger stays text-only"); }
+#endif
     // Styled display names paint their glyphs in a canvas while their effect runs (a hovered DM
     // row), past text_paint: their icons are drawn from the canvas's glyphs (ui/display_name.cpp).
     // Painter and glyph loop found per build by the patcher; without them the feature stays off.
@@ -664,16 +674,17 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool native_page_init(uint8_t*); native_page_init(exe); }
 #endif
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol
-    // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp).
+    // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp). Linux
+    // is never the baseline, so there every item is read back before it is used.
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif
     // Past here: what still reads fixed offsets of the baseline build. Every subsystem above starts
     // part by part on any build; below wait the plugins' native sides that are not portable yet
     // (cinder_install_native_patches(true) names them) and the debug probes.
     if (!cinder_offsets_checked("native plugin hooks and probes")) goto checked_only;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__linux__)
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif
     for (const PluginDef& p : cinder_plugins())
@@ -763,6 +774,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
     if (second) return;
+    { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }

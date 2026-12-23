@@ -56,4 +56,6 @@ check("six, no pictures", C.typingSeveral(), "u2, u3, and 4 others are typing...
 const avatar = "\u2007" + "\u{E0100}\u200c".repeat(17) + "\u2003";
 check("role colour with avatar", Plugin.userColor("typing", { name: avatar + "u2" }), "#abcdef");
 check("incomplete avatar left alone", Plugin.userColor("typing", { name: avatar.slice(0, -1) + "u2" }), undefined);
+// It colours names, but no role headers, so Cinder asks about none (rolecolors_test.mjs has the rest).
+check("no role headers", C.userColorTexts(), '{"headers":[]}');
 done();

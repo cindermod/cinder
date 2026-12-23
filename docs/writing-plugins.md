@@ -43,7 +43,7 @@ These are the steps behind those commands and how to try the result in Discord.
 5. **Turn it on.** Plugins start off (unless `enabledByDefault: true`): the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
    outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
-   before relying on context menus, slash commands or toasts.
+   before relying on message decorations or slash commands.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
@@ -358,7 +358,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
-| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), ... |
+| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), `redrawChannelNames` (the same for `channelListName` only), ... |
 
 `RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
@@ -625,7 +625,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `onMessageClick(msg, channel, event)`: as in Vencord, for left clicks on a message that are a
   double-click or have Backspace held (other clicks are not reported). `event` has `detail`
   (click count), `shiftKey`, `ctrlKey`, `altKey`, `preventDefault()` and, Cinder only,
-  `cinderKeys.backspace`. Inside it, `MessageActions.startEditMessage(...)` and a
+  `cinderKeys.backspace`. `channel` is the channel as `ChannelStore` has it. Inside it, `MessageActions.startEditMessage(...)` and a
   `FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message, shouldMention })` run
   Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
 - `keybinds: [{ key: "ArrowUp", ctrl: true, shift?: true, alt?: true }]` with `onKeyDown(e)`
@@ -674,8 +674,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   channel. `channel` is Cinder's channel object (server channels only), `name` Phoenix's name.
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
   inline as in decorators), or nothing. Asked when Phoenix draws the row (answers are cached
-  for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
-  list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
+  for a quarter second); call `redrawChannelNames()` from `@utils/misc` when your answer changes so
+  the list is drawn again (it does nothing where Cinder can't change channel rows yet: Linux and
+  macOS). TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
 - `onChannelClick(channel, event)` (Cinder only): a click on a channel in a server's channel list,
   before Discord opens or joins it. `channel` is Cinder's channel object. `event.detail` is the
@@ -715,6 +716,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   Phoenix draws, so only look the answer up (it has 10 ms, other work of yours included); make lists
   in a timer. Answers are kept 3 seconds. Return `null` while you don't know yet: you are asked again
   at the next frame, and `requestRedraw()` brings one.
+  Phoenix doesn't say which text is a role header, so you are asked about every short grey one. Add
+  `roleHeaderNames()`, the list of names you would colour (`[]` for none), and only those are asked
+  about; it is read once a second.
   `GuildMemberStore.getMember(...).colorString` / `colorRoleId` / `colorStrings` and roles'
   `colorString` are there as in Vencord.
 - `stickerToDraft(channelId)` (Cinder only): asked when you pick a sticker in the sticker picker and

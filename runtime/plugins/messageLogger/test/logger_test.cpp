@@ -1,6 +1,6 @@
 // Offline test: feed synthetic gateway frames to the message logger and check what Phoenix gets,
 // the history kept for drawing, the outgoing guard and the settings' defaults.
-#include "core/session_marker.h"
+#include "core/word_mark.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/plugins.h"
 #include "core/deferred.h"
@@ -186,20 +186,18 @@ int main() {
     // ---- Paint hook live (Windows): red markers for deleted, history still drawn -----------------
     settings("");
     msglog_set_styled(true);
-    const auto& M = session_marker::tag(session_marker::Edited);
-    const auto& D = session_marker::tag(session_marker::Deleted);
-    const std::string legacy = "(edited)\xe2\x80\x8c\xef\xb8\x8e";
-    check(!session_marker::matches((const uint8_t*)legacy.data(), legacy.size(), 8, session_marker::Edited),
-          "ordinary Unicode cannot request history styling");
-    check(session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Edited) &&
-          !session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Deleted) &&
-          !session_marker::matches((const uint8_t*)M.data(), M.size()-1, 0, session_marker::Edited),
-          "only complete, matching session tags are accepted");
+    const auto& M = word_mark::mark(word_mark::Edited);
+    const auto& D = word_mark::mark(word_mark::Deleted);
+    // Phoenix keeps only the first of several invisible characters in a row, so a mark is one.
+    check(M.size() == word_mark::size && D.size() == word_mark::size && M != D, "one character marks a word");
     const std::string HIST = "line" + M + " one" + M + "\nline" + M + " two" + M + " (edited)" + M + "\n";
     create("120", "45", "line one\nline two");
     check(edit("120", "45", "new").empty(), "styled: edit passes through");
     check(entry("900", "120")["edits"][0]["content"] == "line one\nline two", "styled: history drawn");
-    check(content_of(del("120")) == "new" + D, "styled delete: red markers, no history in the content");
+    const std::string red = content_of(del("120"));
+    check(red == "new" + D, "styled delete: red markers, no history in the content");
+    check(word_mark::at((const uint8_t*)red.data(), red.size(), 3, word_mark::Deleted) &&
+          !word_mark::at((const uint8_t*)red.data(), red.size(), 3, word_mark::Edited), "styled delete: the paint hook knows the word");
     check(entry("900", "120")["label"] == false, "styled delete: no label (the red is painted)");
     check(content_of(msglog_toggle_highlight("120")) == "new", "styled toggle: markers off");
     check(content_of(msglog_toggle_highlight("120")) == "new" + D, "styled toggle: markers on");

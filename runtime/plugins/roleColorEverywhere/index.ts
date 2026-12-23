@@ -39,10 +39,11 @@ function next(slice: () => void, ms: number) {
     timer = setTimeout(slice, ms);
 }
 
+const guildRoles = (guildId: string) =>
+    Object.values<any>(GuildStore.getRoles?.(guildId) ?? GuildStore.getGuild(guildId)?.roles ?? {});
 function listHeaders(guildId: string) {
     const colors: Names["colors"] = new Map();
-    const roles = GuildStore.getRoles?.(guildId) ?? GuildStore.getGuild(guildId)?.roles ?? {};
-    for (const role of Object.values<any>(roles))
+    for (const role of guildRoles(guildId))
         if (role.hoist && role.color && !colors.has(role.name)) colors.set(role.name, role.color);
     const first = headers?.guildId !== guildId;
     headers = { guildId, colors };
@@ -175,5 +176,10 @@ export default definePlugin({
         if (kind === "mention" && settings.store.chatMentions && userId) return this.getColorInt(userId, guildId) || undefined;
         if (kind === "mention" && settings.store.chatMentions && name) return colorOf(kind, name);
         if (kind === "roleHeader" && settings.store.memberList && name) return colorOf(kind, name);
+    },
+    // The only headers it colours, so Cinder asks about no other text.
+    roleHeaderNames() {
+        const guildId = SelectedGuildStore.getGuildId();
+        return settings.store.memberList && guildId ? guildRoles(guildId).filter(r => r.hoist && r.color).map(r => r.name) : [];
     },
 });

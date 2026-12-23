@@ -58,7 +58,15 @@ using u64 = uint64_t;
 #define ARGS20 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, \
                u64 a11, u64 a12, u64 a13, u64 a14, u64 a15, u64 a16, u64 a17, u64 a18, u64 a19, u64 a20
 #define PASS20 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20
-using fn20 = u64(__fastcall*)(ARGS20);
+// What a hooked function returns, handed back as is. Win64 returns in rax only. SysV x86-64 (Linux)
+// may return a pair of words in rax:rdx, so there the hooks return both: code run after the original
+// (the plugins' items) would otherwise clobber an rdx its caller reads.
+#if defined(__linux__)
+struct R20 { u64 rax, rdx; };
+#else
+using R20 = u64;
+#endif
+using fn20 = R20(__fastcall*)(ARGS20);
 
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
@@ -302,7 +310,7 @@ bool new_item_a(uint8_t* buf, const char* text, u64 capture, const char* what) {
         u64 rc = *(u64*)(buf + kAData), v = ~capture;
         ok = buf[kALabel] == 24 && *(const char**)(buf + kALabel + 8) == text && rc > 0x10000 &&
              read_bytes((const void*)(rc + 0x10), &v, sizeof v) && v == capture &&
-             context_menu_adopt_layout(kALabel, kAId);
+             context_menu_adopt_layout(kALabel, kAId, buf, g_item_a);
     }
     // Unconverted, the item would keep Phoenix's click (with a real user or channel id).
     ok = ok && context_menu_layout_known();
@@ -394,7 +402,7 @@ namespace {
 bool snowflake(u64 v) { return v > (1ull << 50) && v < (1ull << 62); }
 
 template <int I>
-u64 __fastcall build_hook(ARGS20) {
+R20 __fastcall build_hook(ARGS20) {
     // t_ctx is put back however the builder returns (as kind_build_hook's depth): a menu built
     // inside this one (a submenu) must not leave its context behind.
     struct Restore { Ctx saved; ~Restore() { t_ctx = saved; } } restore{t_ctx};
@@ -406,17 +414,29 @@ u64 __fastcall build_hook(ARGS20) {
         break;
     case CHAN_BUILD: t_ctx = Ctx{"channel-context", a2, 0}; break;                    // (out, channel, ...)
     case GDM_BUILD: t_ctx = Ctx{"gdm-context", a2, 0}; break;                         // (out, channel, ...)
-    case GUILD_BUILD: t_ctx = Ctx{"guild-context", a3, 0}; break;                     // (out, cx, guild, ...)
+    case GUILD_BUILD:                                                                 // (out, cx, guild, ...)
+#if defined(__linux__)
+        // Found by its strings and shape on Linux (2.0.101686, 2.0.101989): no menu unless a3 is a
+        // server id.
+        t_ctx = snowflake(a3) ? Ctx{"guild-context", a3, 0} : Ctx{};
+#else
+        t_ctx = Ctx{"guild-context", a3, 0};
+#endif
+        break;
     }
     bool menu = t_ctx.nav != nullptr;
-    u64 r = g_orig[I](PASS20);
+    R20 r = g_orig[I](PASS20);
     if (menu) tooltip_note_menu();   // a menu is open: no hover tooltips over it
     return r;
 }
 
 // (out Vec<MenuItem>, user, Option<GuildId>, ...): the profile "..." menu returns its finished list.
-u64 __fastcall profile_actions_hook(ARGS20) {
-    u64 r = g_orig[PROFILE_ACTIONS](PASS20);
+R20 __fastcall profile_actions_hook(ARGS20) {
+    R20 r = g_orig[PROFILE_ACTIONS](PASS20);
+#if defined(__linux__)
+    // Found by shape on Linux: no items unless a2 is a user id (and a4 a server id when given).
+    if (!snowflake(a2) || ((a3 & 0xff) && !snowflake(a4))) return r;
+#endif
     if (!g_failed_a && a1) append_a((void*)a1, Ctx{"user-profile-actions", a2, (a3 & 0xff) ? a4 : 0});
     return r;
 }
@@ -424,13 +444,13 @@ u64 __fastcall profile_actions_hook(ARGS20) {
 // Depth of the user menu's per-kind builder (2.0.101989): its submenus are collected inside it.
 thread_local int t_kind_depth = 0;
 
-u64 __fastcall kind_build_hook(ARGS20) {
+R20 __fastcall kind_build_hook(ARGS20) {
     struct Depth { Depth() { t_kind_depth++; } ~Depth() { t_kind_depth--; } } depth;
     return g_orig[KIND_BUILD](PASS20);
 }
 
 // (out, Vec<item>*): the user menu's item list, inside the user builder (not a submenu's).
-u64 __fastcall user_collect_hook(ARGS20) {
+R20 __fastcall user_collect_hook(ARGS20) {
     if (t_ctx.nav && !t_ctx.done && t_kind_depth == 0 && strcmp(t_ctx.nav, "user-context") == 0 && !g_failed_a && a2) {
         t_ctx.done = true;
         append_a((void*)a2, t_ctx);
@@ -457,8 +477,8 @@ void append_message_items(void* vec, u64 message) {
     }
 }
 
-u64 __fastcall search_build_hook(ARGS20) {
-    u64 r = g_orig[SEARCH_BUILD](PASS20);
+R20 __fastcall search_build_hook(ARGS20) {
+    R20 r = g_orig[SEARCH_BUILD](PASS20);
     if (!g_failed_a && a1 && a2 && cinder_plugin_enabled("FullSearchContext", false)) {
         // The result's message: its id at +0x1e8, then its channel's (checked as a second snowflake).
         u64 message = read_u64_guarded(a2 + 0x1e8), channel = read_u64_guarded(a2 + 0x1f0);
@@ -470,7 +490,7 @@ u64 __fastcall search_build_hook(ARGS20) {
 }
 
 // (out, Vec<item>*): channel and group DM menus are finished inside their builders.
-u64 __fastcall finish_a_hook(ARGS20) {
+R20 __fastcall finish_a_hook(ARGS20) {
     // The user menu is finished after its builder returns (items go in via user_collect_hook);
     // finishes inside it are submenus (DM list: the mute submenu).
     if (t_ctx.nav && !t_ctx.done && strcmp(t_ctx.nav, "guild-context") != 0 &&
@@ -482,6 +502,10 @@ u64 __fastcall finish_a_hook(ARGS20) {
 }
 
 // ---- server menu (0x488-byte records, clicks by id)
+// On Linux (2.0.101686, 2.0.101989) the same: 0x4b0-byte records with the id at +0x1a0, the label at
+// +0x1b8 and the disabled flag at +0x49e; the builder is (out, cx, guild, ...), the record
+// constructor (out, id, len, &label), the finisher (out, &Vec), and the dispatcher gets the id in
+// its fifth and sixth arguments (r8, r9).
 // A record's disabled flag ("Mark As Read" with nothing unread stores !unread there): +0x476 of
 // 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9), +0x49e of 0x4b0 on
 // 2.0.101989 (0x122ef483; `xor al, 1; mov [rdx + 0x49e], al` before the 0x4b0-byte copy, as at the
@@ -526,7 +550,7 @@ void append_b(void* vec, const Ctx& c) {
     }
 }
 
-u64 __fastcall guild_finish_hook(ARGS20) {
+R20 __fastcall guild_finish_hook(ARGS20) {
     if (t_ctx.nav && !t_ctx.done && strcmp(t_ctx.nav, "guild-context") == 0 && !g_failed_b && a2) {
         t_ctx.done = true;   // the "Move to" submenu is finished after the menu itself
         append_b((void*)a2, t_ctx);
@@ -536,7 +560,7 @@ u64 __fastcall guild_finish_hook(ARGS20) {
 
 // The dispatcher gets the clicked item's id as (ptr, len) in arguments 5 and 6 and returns what
 // Phoenix should do; an unknown id falls through to "nothing".
-u64 __fastcall guild_click_hook(ARGS20) {
+R20 __fastcall guild_click_hook(ARGS20) {
     char id[256];
     size_t len = (size_t)a6;
     if (a5 && len > sizeof kGuildPrefix - 1 && len < sizeof id && read_bytes((const void*)a5, id, len) &&
@@ -570,6 +594,10 @@ u64 __fastcall guild_click_hook(ARGS20) {
 // 2.0.101652 grew the item to 0xe8 bytes, the slot moving to +0x38 (the element is unchanged). Both
 // are read from the code (the push's item stride, the constructor's `add rcx, slot`) and must be
 // one of those two pairs; every item is checked after it is made (slot tag, no click yet, our label).
+// Linux (2.0.101686, 2.0.101989) builds it the same way, 0xe8-byte items with the slot at +0x38, the
+// element as above, the functions taking the same arguments in the SysV registers. It has no rc_alloc:
+// the RcBox comes from menu_chain_alloc, Phoenix's __rust_alloc(size, align), which the stock click
+// setters call (`mov edi, 0x28; mov esi, 8`) and which returns null when out of memory.
 constexpr size_t kSlotSize = 0x38, kChainMenu = 0xb0, kElemLabel = 0x88, kElemClick = 0x100, kChainMax = 0x100;
 size_t g_chain_item = 0xe0, g_chain_slot = 0x30;
 constexpr u64 kChainMagic = 0x6e69756372656e63ull;
@@ -579,7 +607,8 @@ using chain_set_click_t = void(__fastcall*)(uint8_t* out, uint8_t* slot, void* r
 using chain_push_t = void(__fastcall*)(uint8_t* out, uint8_t* menu, uint8_t* item);
 using rc_alloc_t = u64*(__fastcall*)(u64 align, u64 size);
 // The same over __rust_alloc(size, align), where neither rc_alloc nor ui_alloc_or_oom is a function of
-// its own (2.0.101989). Unlike those two it returns null when out of memory: append_chain checks.
+// its own (2.0.101989, and Linux's menu_chain_alloc). Unlike those two it returns null when out of
+// memory: append_chain checks.
 using rust_alloc_t = u64*(__fastcall*)(u64 size, u64 align);
 rust_alloc_t g_rust_alloc = nullptr;
 u64* __fastcall rc_from_rust(u64 align, u64 size) { return g_rust_alloc(size, align); }
@@ -617,11 +646,14 @@ void append_chain(uint8_t* menu, const Ctx& c) {
         alignas(16) uint8_t item[kChainMax], tmp[kChainMax];
         memset(item, 0, sizeof item);
         const size_t kChainSlot = g_chain_slot;
+        // The click's RcBox first: without memory no item is made (and none leaks).
+        u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
+        if (!rc) { vp_log("menus: out of memory, no more plugin items in the emoji menu"); return; }
         ((chain_item_new_t)g_fn[CHAIN_ITEM_NEW])(item, it.id.data(), it.id.size(), label);
         u64 elem = *(u64*)(item + kChainSlot + 8), click = 1, lab = 0;
         if (item[kChainSlot] != 0x1a || !read_u64(elem + kElemClick, click) || click != 0 ||
             !read_u64(elem + kElemLabel + 8, lab) || lab != (u64)text) {
-            g_failed_chain = true;   // the item leaks once; better than adding a bad one
+            g_failed_chain = true;   // the item and the RcBox leak once; better than adding a bad one
             vp_log("menus: unexpected emoji menu item layout, plugin items there off");
             return;
         }
@@ -643,8 +675,6 @@ void append_chain(uint8_t* menu, const Ctx& c) {
             bool off = it.disabled || !it.phoenix.empty();
             g_chain[seq % 256] = off ? ChainClick{seq} : ChainClick{seq, c.nav, it.plugin, it.id, it.native};
         }
-        u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
-        if (!rc) { vp_log("menus: out of memory, no more plugin items in the emoji menu"); return; }   // the item leaks once
         rc[0] = 1; rc[1] = 1; rc[2] = kChainMagic; rc[3] = seq; rc[4] = 0;
         // set_click writes the slot, 0x38 bytes (the finder reads that from its code). The room behind it is for
         // a build where that is not so, found by a map from before that check.
@@ -681,8 +711,8 @@ bool emoji_from_url(u64 s, u64& id, bool& animated) {
     return id != 0;
 }
 
-u64 __fastcall emoji_build_hook(ARGS20) {
-    u64 r = g_orig[EMOJI_BUILD](PASS20);
+R20 __fastcall emoji_build_hook(ARGS20) {
+    R20 r = g_orig[EMOJI_BUILD](PASS20);
     if (!g_failed_chain && a1) {
         u64 id = 0;
         bool animated = false;
@@ -697,13 +727,31 @@ u64 __fastcall emoji_build_hook(ARGS20) {
 // Its only item, "Copy Role ID", is made by `role_item(out, role id)`; the caller then puts it in a
 // one-item Vec of 0x210-byte items and opens the menu with `role_open(cx, view, x, y, &vec, ...)`,
 // whose third and fourth arguments are floats (xmm2, xmm3): the hook keeps them as floats.
+// On Linux (2.0.101686, 2.0.101989) the opener is `role_open(cx, &_, &vec, &_, x, y)`: SysV passes
+// the floats in xmm0/xmm1 and the integers in rdi, rsi, rdx, rcx, ... whatever their position, so
+// the Vec is the third integer argument (rdx) there. The hook declares the two floats after the six
+// register integers, which puts every argument back where the original reads it.
 thread_local u64 t_role = 0;
 
-u64 __fastcall role_item_hook(ARGS20) {
+R20 __fastcall role_item_hook(ARGS20) {
     t_role = a2;
     return g_orig[ROLE_ITEM](PASS20);
 }
 
+#if defined(__linux__)
+// It takes nothing on the stack, and its caller keeps the Vec right there (rsp + 0x50), so no stack
+// arguments are declared.
+using role_open_t = R20 (*)(u64, u64, u64, u64, u64, u64, float, float);
+role_open_t g_role_open_orig;
+
+R20 role_open_hook(u64 a1, u64 a2, u64 vec, u64 a4, u64 a5, u64 a6, float x, float y) {
+    u64 role = t_role;
+    t_role = 0;
+    // Found by its strings and shape: no items unless role_item was given a role id.
+    if (snowflake(role) && vec && !g_failed_a) append_a((void*)vec, Ctx{"dev-context", role, 0});
+    return g_role_open_orig(a1, a2, vec, a4, a5, a6, x, y);
+}
+#else
 using role_open_t = u64(__fastcall*)(u64, u64, float, float, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64,
                                      u64, u64, u64, u64, u64);
 role_open_t g_role_open_orig;
@@ -716,6 +764,7 @@ u64 __fastcall role_open_hook(u64 a1, u64 a2, float x, float y, u64 a5, u64 a6, 
     if (role && a5 && !g_failed_a) append_a((void*)a5, Ctx{"dev-context", role, 0});
     return g_role_open_orig(a1, a2, x, y, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20);
 }
+#endif
 
 // ---- install
 // The element size a Vec::push multiplies by: the first `imul r64, r/m64, imm32` (REX.W 69 /r with
@@ -745,9 +794,15 @@ bool learn_stride(const uint8_t* fn, size_t& size, const char* what) {
 }
 
 // The element size of a RawVec::grow_one: `sub rsp, 0x28; mov rdx, [rcx]; mov qword ptr
-// [rsp + 0x20], size`; 0 if fn does not start so.
+// [rsp + 0x20], size` (Win64), `push rax; mov rsi, [rdi]; mov edx, 1; mov ecx, 8; mov r8d, size`
+// (Linux: 2.0.101686, 2.0.101989); 0 if fn does not start so.
 size_t grow_stride(const uint8_t* fn) {
+#if defined(__linux__)
+    static const uint8_t head[] = {0x50, 0x48, 0x8b, 0x37, 0xba, 0x01, 0x00, 0x00, 0x00, 0xb9, 0x08, 0x00, 0x00, 0x00,
+                                   0x41, 0xb8};
+#else
     static const uint8_t head[] = {0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x11, 0x48, 0xc7, 0x44, 0x24, 0x20};
+#endif
     uint8_t code[sizeof head + 4];
     if (!fn || !read_bytes(fn, code, sizeof code) || memcmp(code, head, sizeof head) != 0) return 0;
     uint32_t v = *(const uint32_t*)(code + sizeof head);
@@ -780,10 +835,15 @@ bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[3], bool& 
 }
 
 // The emoji menu's item layout on this build: the push's item stride and the constructor's slot
-// (`push rsi; sub rsp, 0x20; mov rsi, rcx; add rcx, slot`), one of the pairs Cinder knows.
+// (`push rsi; sub rsp, 0x20; mov rsi, rcx; add rcx, slot`; Linux: `push rbx; mov rbx, rdi; add rdi,
+// slot`), one of the pairs Cinder knows.
 bool learn_chain() {
     size_t size = push_stride(g_fn[CHAIN_PUSH]);
+#if defined(__linux__)
+    static const uint8_t head[] = {0x53, 0x48, 0x89, 0xfb, 0x48, 0x83, 0xc7};
+#else
     static const uint8_t head[] = {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x48, 0x83, 0xc1};
+#endif
     uint8_t code[sizeof head + 1];
     if (!read_bytes(g_fn[CHAIN_ITEM_NEW], code, sizeof code) || memcmp(code, head, sizeof head) != 0) {
         vp_log("menus: the emoji menu's item constructor does not start as known, those menus off");
@@ -828,6 +888,11 @@ bool nav_menus_install() {
     const bool kinds_optional = by_kind == 0;
     for (int f = 0; f < kFns; f++) {
         g_fn[f] = cinder_symbol_opt(kDef[f]);
+#if defined(__linux__)
+        // Linux has no rc_alloc: the emoji menu's RcBox comes from __rust_alloc(size, align).
+        if (f == RC_ALLOC && (g_rust_alloc = (rust_alloc_t)cinder_symbol_opt("menu_chain_alloc")))
+            g_fn[f] = (uint8_t*)&rc_from_rust;
+#else
         // Off the baseline Phoenix's allocator stands in for the RcBox allocator the baseline's emoji
         // menu calls (2.0.101652 inlines it): both are (align, size) -> pointer, aborting when out of
         // memory. Resolved here so a build that inlines rc_alloc does not log it as missing.
@@ -839,8 +904,15 @@ bool nav_menus_install() {
                 vp_log("menus: rc_alloc is inlined on this build, using rust_alloc");
             }
         }
+#endif
         if (g_fn[f]) found++;
-        else if (f < KIND_BUILD || !kinds_optional) vp_log("menus: %s not found on this build", kDef[f]);
+        else if (f < KIND_BUILD || !kinds_optional)
+#if defined(__linux__)
+            if (f == RC_ALLOC) vp_log("menus: menu_chain_alloc not found on this build");
+            else vp_log("menus: %s not found on this build", kDef[f]);
+#else
+            vp_log("menus: %s not found on this build", kDef[f]);
+#endif
     }
     // The u64 item constructor: its (out, &label, u64) wrapper where there is one (2.0.101321), else
     // the constructor itself (new_item_a proves each item it makes).

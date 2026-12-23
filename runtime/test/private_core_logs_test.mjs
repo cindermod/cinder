@@ -18,7 +18,7 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 // a theme, or that somebody typed or received: log how many or how long instead.
 const KNOWN = {
     "core/asset_overrides.cpp": ["why"],
-    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()"],
+    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()", "icon.c_str()"],
     "core/crashlog.cpp": ["at"],
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()"],
@@ -49,7 +49,8 @@ const KNOWN = {
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
         "c.id.c_str()", "c.plugin.c_str()"],
     "ui/role_colors.cpp": ["sym"],
-    "ui/themes.cpp": ["plugin.c_str()"],
+    // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
+    "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
     "ui/tooltip.cpp": ["why"],
     "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym"],
     "platform/linux/os.cpp": ["strerror(rc)", "n", "launcher.c_str()"],
@@ -68,7 +69,8 @@ const KNOWN = {
     "plugins/alwaysTrust/native.cpp": ["fmt"],
     "plugins/imageLink/native.cpp": ["what"],
     "plugins/messageLogger/logger.cpp": ["method.c_str()"],
-    "plugins/messageLogger/render.cpp": ["name"],
+    // tokens: themes_header_color(), the same names of colours or one of its fixed texts
+    "plugins/messageLogger/render.cpp": ["name", "tokens.c_str()"],
     "plugins/noSystemBadge/native.cpp": ["base"],
     "plugins/noUnblockToJump/native.cpp": ["text"],
     "plugins/showAllMessageButtons/native.cpp": ["r.c_str()"],
