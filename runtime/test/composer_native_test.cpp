@@ -22,6 +22,7 @@ static int g_asked_js = 0;
 
 void vp_log(const char*, ...) {}
 uint8_t* cinder_exe_base() { return g_submit; }
+int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 uint8_t* cinder_symbol_opt(const char* name) {
     return !strcmp(name, "submit_classify") ? g_submit : !strcmp(name, "autocomplete_enter") ? g_picker : nullptr;
 }
@@ -35,6 +36,7 @@ int cinder_js_pre_send(const std::string&, uint64_t) { g_asked_js++; return 0; }
 void cinder_set_composer_at_enter(bool) {}
 std::string ui_inject_draft() { return {}; }
 bool ui_inject_box_text(const void*, void*, std::string*) { return false; }
+bool ui_inject_pane_text(const void*, uint64_t, std::string*) { return false; }
 
 // Phoenix's own: what it was given is what would be sent.
 static std::string g_sent;
