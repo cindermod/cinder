@@ -269,7 +269,10 @@ const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft,
 // itself: the hook sees only the text, not the attachments or the reply target, and it can send
 // only from inside Phoenix's own Enter. Failed, or not through PROTECT_MS after Enter: the toast
 // that it wasn't sent, and the text stays.
-const PREPARED_MS = 15000, ENTER_WAIT_MS = 50, PROTECT_MS = 5000;
+// Text that starts with "/" may be a command of Discord or a bot, which only Phoenix knows: at Enter
+// only the protecting listeners are asked about it. The ordinary ones run on the message request, if
+// there is one, so a command never uses up what they do (a one-time switch, a translation).
+const PREPARED_MS = 15000, ENTER_WAIT_MS = 50, PROTECT_MS = 5000, CHECKING_MS = 500;
 const prepared = [];   // { channelId, typed, plain, silent, state, steps, ran, carry, at }: for enterSend
 const waiting = new Map();   // channelId -> a run still at work in the background, or through ("ready")
 const nowMs = () => (typeof N.now === "function" ? N.now() : Date.now());
@@ -282,6 +285,11 @@ function notSent(o, why) {
     toast(`Not sent: ${o} (protects ${C.protects(o)}) ${why}. Try again.`, "failure");
     return "CANCEL";
 }
+// (the note a cancel on the request gets: js/cinder.js httpStep)
+function cancelledAtEnter(o) {
+    if (o) toast(`Not sent: ${o} cancelled it. Try again.`, "failure");
+    return "CANCEL";
+}
 
 // A promise's answer if it comes within ms (the core's runJobs / waitIO run its jobs meanwhile, and
 // the timers of o, the listener's plugin: C.waitHere).
@@ -292,7 +300,7 @@ const settleFor = (v, ms, o) => C.waitHere(v, ms, [o], 10);
 // its plugin it was called in: switched off while it works, it is left out however that ends;
 // switched on again meanwhile, it runs once more (once). run.ran: listener -> the start it ran in.
 function newRun(text, channelId) {
-    const run = { channelId, typed: text, ran: new Map(), steps: [], rerun: new Set(), carry: null, state: "", entry: null, deadline: nowMs() + PROTECT_MS };
+    const run = { channelId, typed: text, ran: new Map(), steps: [], rerun: new Set(), carry: null, state: "", entry: null, began: nowMs(), deadline: nowMs() + PROTECT_MS };
     // (the listeners get it as the request will have it: "@silent " off, the silent flag on)
     run.m = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
     run.o = { allowedMentions: DEFAULT_MENTIONS(), flags: 0 };
@@ -300,8 +308,20 @@ function newRun(text, channelId) {
     run.plain = run.m.content;
     run.silent = run.plain !== text;
     run.channel = ChannelStore.getChannel(channelId);
-    run.list = [...[...sendListeners].filter(guarding), ...[...sendListeners].filter(ordinary)];
+    run.list = [...sendListeners].filter(guarding);
+    if (!/^\s*\//.test(text)) run.list.push(...[...sendListeners].filter(ordinary));
     return run;
+}
+// Which plugin a run spends its time in, for the note when the core cuts it off: the one at work
+// (run.busy), or one before it that took longer (run.most).
+function busyWith(run, o) {
+    const b = run.busy, ms = b ? nowMs() - b.at : 0;
+    if (b && ms > (run.most?.ms ?? 0)) run.most = { o: b.o, ms };
+    run.busy = o ? { o, at: nowMs() } : null;
+}
+function slowest(run) {
+    if (run) busyWith(run, run.busy?.o);
+    return run?.most?.o ?? run?.busy?.o ?? null;
 }
 
 // Copies for one listener. What only the request knows (the reply target, stickers, attachments)
@@ -391,7 +411,9 @@ function step(run, i, atEnter) {
     for (; i < run.list.length; i++) {
         const l = currentAt(run, i);
         if (!l) continue;   // its plugin is off
-        const o = C.ownerOf(l), guard = !!C.protects(o), st = startOf(l);
+        const o = C.ownerOf(l);
+        busyWith(run, o);
+        const guard = !!C.protects(o), st = startOf(l);
         const c = fresh(run), before = snap(run);
         let r;
         try {
@@ -410,7 +432,7 @@ function step(run, i, atEnter) {
         const later_ = r && typeof r.then === "function";
         if (later_) r = C.runAs(o, once, undefined, r);   // (its then() is its plugin's code)
         if (c.rd.set) {   // it sets the reply or the stickers: asked again on the request (its answer, a promise too, isn't waited for)
-            if (!later_ && r?.cancel) return "CANCEL";
+            if (!later_ && r?.cancel) return cancelledAtEnter(o);
             ended(run, l, st, c, undefined, before);
             continue;
         }
@@ -419,15 +441,18 @@ function step(run, i, atEnter) {
                 run.carry = { l, st, r, c, base: c.base, pending: true };
                 break;
             }
+            busyWith(run, o);
             const got = atEnter ? settleFor(r, ENTER_WAIT_MS, o) : { done: false };
+            run.busy = { o, at: nowMs() };   // (the wait isn't time it was busy)
             if (!got.done) { later(run, i, r, c, o, st, before); return "WAIT"; }
             if (!liveAt(l, st)) { if (onceAt(run, i)) i--; continue; }   // switched off while it worked (on again: once more)
             if (!got.ok) return notSent(o, "failed");
             r = got.value;
         }
-        if (r?.cancel) return "CANCEL";
+        if (r?.cancel) return cancelledAtEnter(o);
         ended(run, l, st, c, r, before);
     }
+    busyWith(run, null);
     run.entry = run.ran.size || run.carry ? {
         channelId: run.channelId, typed: run.typed, plain: run.plain, silent: run.silent, state: snap(run), steps: run.steps, ran: run.ran, carry: run.carry, at: nowMs(),
     } : null;
@@ -450,9 +475,13 @@ function later(run, i, r, c, o, st, before) {
     waiting.set(run.channelId, run);
     let over = false;
     const l = run.list[i];
+    // Held for longer than a moment: said once a run.
+    run.note ??= setTimeout(() => {
+        if (waiting.get(run.channelId) === run && run.state === "pending" && run.pending?.live() && nowMs() < run.deadline) toast("Checking, one moment");
+    }, Math.max(0, run.began + CHECKING_MS - nowMs()));
     // The rest of the run, from j, in the background (quiet: for an Enter that sends it at once).
     const goOn = (j, quiet) => {
-        run.pending = null;
+        run.pending = run.busy = run.most = null;
         const out = step(run, j, false);
         if (out === "WAIT") return;
         if (out === "CANCEL") { drop(run); return; }
@@ -478,7 +507,7 @@ function later(run, i, r, c, o, st, before) {
     r.then(v => {
         if (over || !end()) return;
         if (!liveAt(l, st)) return left();
-        if (v?.cancel) { drop(run); return; }
+        if (v?.cancel) { drop(run); cancelledAtEnter(o); return; }
         ended(run, l, st, c, v, before);
         goOn(i + 1);
     }, e => {
@@ -489,19 +518,31 @@ function later(run, i, r, c, o, st, before) {
     });
 }
 
+let entering = null;   // the run the current (or last) Enter works on
+
 function preSend(text, channelId) {
+    entering = null;
     for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > PREPARED_MS) prepared.splice(i, 1);
     if (!sendListeners.size || typeof text !== "string") return "";
     const w = waiting.get(channelId);
     let again = false;
     if (w) {
         if (w.typed.trim() === text.trim()) {
+            entering = w;
             if (w.state === "pending" && w.pending && !w.pending.live()) w.pending.skip();   // never held for one that is off
-            if (w.state === "pending") return "HOLD";   // still at work: one waiting send per channel
+            // Still at work: one waiting send per channel. Past its deadline it is gone: the core cut it
+            // off in the background (its timer is gone with it), so it would hold the text for good.
+            const gone = w.state === "pending" && nowMs() >= w.deadline;
+            if (w.state === "pending" && !gone) return "HOLD";
             waiting.delete(channelId);
+            if (gone) {
+                const o = slowest(w);
+                console.warn(`[MessageEvents] the check at Enter was cut off${o ? ` in ${o}` : ""}; checked again`);
+                toast(`${o ?? "A plugin"} took too long to check the message. Checking it again.`, "failure");
+            }
             // through: this Enter sends it (however long after), unless a listener that ran was
             // switched off (or off and on) since: then a fresh run below, and its note says so
-            if (stands(w.ran)) {
+            if (!gone && stands(w.ran)) {
                 if (w.entry) prepared.push({ ...w.entry, at: nowMs() });
                 return "";
             }
@@ -510,6 +551,7 @@ function preSend(text, channelId) {
     }
     const run = newRun(text, channelId);
     run.again = again;
+    entering = run;
     const out = step(run, 0, true);
     if (out === "WAIT") return "HOLD";   // a protecting listener is still at work: kept in the box meanwhile
     if (out === "CANCEL") return "CANCEL";
@@ -523,7 +565,14 @@ C.preSendAtEnter = preSend;
 C.preSendAtEnterStuck = () => {
     const g = [...sendListeners].find(guarding);
     if (!g) return false;
-    notSent(C.ownerOf(g), "took too long");
+    if (entering) drop(entering);
+    const o = slowest(entering) ?? C.ownerOf(g);
+    entering = null;
+    if (C.protects(o)) notSent(o, "took too long");
+    else {
+        console.warn(`[MessageEvents] ${o} took too long at Enter; not sent, as not every check may have run`);
+        toast(`Not sent: ${o} took too long. Try again.`, "failure");
+    }
     return true;
 };
 
