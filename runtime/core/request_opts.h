@@ -9,10 +9,12 @@ namespace request_opts {
 constexpr size_t kOld = 0x2a0;      // 2.0.101321, 2.0.101652
 // 2.0.101989 to PTB 2.0.102154: one more None at +0x210, everything from the old +0x210 on 0x18 bytes later
 constexpr size_t kNew = 0x2b8;
-// Canary 2.0.102155: the same up to +0x288. Behind it are two more optional pointers (0: none) and one more flag,
-// and what was there moved; all of it starts as 0. Read in DiscordCanary.exe: 12 routes write these defaults (e.g.
-// 0xc83f1c0 to 0xc83f2d1), and other code reads the same fields: the clone (0xe128fd0) all of them, the drop
-// (0xc6a8480) those that own memory, the body's reader (0xe10be14) +0x178 to +0x1c8, and the executor (0xe07218e)
+// Canary 2.0.102155: the same up to +0x280. New are the optional pointers (0: none) at +0x280 and +0x2a8 and the flag at
+// +0x2d5; the old +0x280, +0x288 and +0x298 are now at +0x290, +0x298 and +0x2b8, and the flags at +0x2c8. All of these start
+// as 0. Read in DiscordCanary.exe: of the 12 places that make a request, 8 write these defaults inline (e.g. 0xc83f1c0 to
+// 0xc83f2d1) and 4 pass on a finished struct. +0x2d6 is a choice of 0, 1 or 2 that 5 of the 8 set to 1, as they do with
+// +0x2b5 on PTB 2.0.102154; Cinder sends 0 for both. Other code reads the same fields: the clone (0xe128fd0) all of them,
+// the drop (0xc6a8480) those that own memory, the body's reader (0xe10be14) +0x178 to +0x1c8, and the executor (0xe07218e)
 // tests the three dwords for -1.
 constexpr size_t kCanary = 0x2e0;
 
