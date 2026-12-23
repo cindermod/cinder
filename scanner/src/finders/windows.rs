@@ -189,6 +189,7 @@ const FALLBACKS: &[(&str, Finder)] = &[
     ("member_row_c", lists::symbol),
     ("profile_roles_section", lists::symbol),
     ("voice_name_leaf", lists::symbol),
+    ("menu_emoji_build", menus::symbol),
     ("menu_chain_icon", menus::symbol),
     ("menu_chain_item_new", menus::symbol),
     ("menu_chain_push", menus::symbol),
@@ -268,6 +269,9 @@ fn by_pattern(s: &Scan, name: &str) -> R<u64> {
     let why = match patterns::symbol(s, name) {
         Ok(f) => {
             if name == "user_profile_open" { profile::check(s, f)?; }   // NATIVE_CHECKS
+            if name == "menu_emoji_build" && menus::emoji_build_checked(s)? != f {
+                return Err(Miss::Refused(format!("menu_emoji_build: its pattern fits {f:#x}, not the emoji menu builder")));
+            }
             return Ok(f);
         }
         Err(e) => e,
