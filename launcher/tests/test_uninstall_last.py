@@ -2,7 +2,8 @@
 and finishes it, in a new process. And that it only removes what is Cinder's under discord:// and in the folder of a
 downloaded Discord. Runs the real do_uninstall, with the registry, the known folders and LOCALAPPDATA of its own.
 The registry is a file in the test's folder (T_HIVE). Each program loads it and puts it in the place of its own
-HKEY_CURRENT_USER, so the user's real one is never written.
+HKEY_CURRENT_USER, so the user's real one is never written. It tries for about 5 seconds: right after a program was
+killed, Windows can still hold the file.
 
 It really deletes, so it runs only where only_vm.py allows it, and not on a PC with
 files that matter.
@@ -72,7 +73,10 @@ int wmain(int argc, wchar_t** argv) {
     wchar_t hive[MAX_PATH], reg[256], purge[8];
     HKEY h, k;
     DWORD n = GetEnvironmentVariableW(L"T_HIVE", hive, MAX_PATH);
-    if (!n || n >= MAX_PATH || RegLoadAppKeyW(hive, &h, KEY_ALL_ACCESS, 0, 0) || RegOverridePredefKey(HKEY_CURRENT_USER, h)) return 9;
+    if (!n || n >= MAX_PATH) return 9;
+    for (int more = 50; RegLoadAppKeyW(hive, &h, KEY_ALL_ACCESS, 0, 0); Sleep(100))
+        if (!more--) return 9;
+    if (RegOverridePredefKey(HKEY_CURRENT_USER, h)) return 9;
     if (argc < 2 || !GetEnvironmentVariableW(L"T_REG", reg, 256) || RegOpenKeyExW(HKEY_CURRENT_USER, reg, 0, KEY_ALL_ACCESS, &k) ||
         RegOverridePredefKey(HKEY_CURRENT_USER, k)) return 9;
     std::wstring self = self_path(), moved = cinder_home() + L"\\CinderInstaller.removing.exe";
@@ -111,12 +115,17 @@ SCRIPT = r"""
 param([switch]$Uninstall, [switch]$Yes, [switch]$KeepPhoenix, [string]$Channel)
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
 trap { "$_" | Out-File "$PSScriptRoot\..\script-failed.txt" -Encoding ascii; exit 1 }
-if (-not $env:LOCALAPPDATA -or $PSScriptRoot -ne "$env:LOCALAPPDATA\Cinder" -or -not $env:T_REG) { exit 9 }
+if (-not $env:LOCALAPPDATA -or $PSScriptRoot -ne "$env:LOCALAPPDATA\Cinder" -or -not $env:T_REG) { throw 'not in the test''s folder' }
 # the test's registry in the place of this process's HKCU: (Environment is in every user's real one)
 Add-Type -Namespace Test -Name Hive -MemberDefinition '[DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern int RegLoadAppKeyW(string file, out IntPtr key, uint access, uint options, uint zero);
 [DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr to);'
 $hive = [IntPtr]::Zero
-if (-not $env:T_HIVE -or [Test.Hive]::RegLoadAppKeyW($env:T_HIVE, [ref]$hive, 0xF003F, 0, 0) -or [Test.Hive]::RegOverridePredefKey([IntPtr](-2147483647), $hive) -or (Test-Path -LiteralPath 'HKCU:\Environment')) { exit 9 }
+if (-not $env:T_HIVE) { throw 'no file for the test''s registry' }
+for ($more = 50; $failed = [Test.Hive]::RegLoadAppKeyW($env:T_HIVE, [ref]$hive, 0xF003F, 0, 0); $more--) {
+    if (-not $more) { throw "the test's registry could not be loaded: $failed" }
+    Start-Sleep -Milliseconds 100
+}
+if ([Test.Hive]::RegOverridePredefKey([IntPtr](-2147483647), $hive) -or (Test-Path -LiteralPath 'HKCU:\Environment')) { throw 'this is the user''s own registry' }
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 foreach ($l in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -cmatch '^\$Cinder(Dirs|Files|Data|Left|App[a-zA-Z]*)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
@@ -154,12 +163,17 @@ exit 0
 """
 # What Pc asks of the test's registry, in a process of its own: only there HKEY_CURRENT_USER is the file, and never without it.
 REGISTRY = r"""
-import ctypes, json, sys, winreg
+import ctypes, json, sys, time, winreg
 from ctypes import wintypes
 HKCU, api, hive = winreg.HKEY_CURRENT_USER, ctypes.WinDLL("advapi32"), wintypes.HKEY()
 api.RegLoadAppKeyW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.HKEY), wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
 api.RegOverridePredefKey.argtypes = [wintypes.HKEY, wintypes.HKEY]
-failed = api.RegLoadAppKeyW(sys.argv[1], ctypes.byref(hive), winreg.KEY_ALL_ACCESS, 0, 0)
+for more in range(50)[::-1]:
+    failed = api.RegLoadAppKeyW(sys.argv[1], ctypes.byref(hive), winreg.KEY_ALL_ACCESS, 0, 0)
+    if not failed:
+        break
+    if more:
+        time.sleep(0.1)
 failed = failed or api.RegOverridePredefKey(wintypes.HKEY(0x80000001 - (1 << 32)), hive)    # (HKEY_CURRENT_USER itself)
 if failed:
     sys.exit(f"the test's registry could not be loaded: {failed}")
@@ -645,6 +659,7 @@ def test_cinders_folder_is_a_link(pc, cinder, known, script):
             env.update(T_SCRIPT=str(ROOT / "install" / "install.ps1"), T_OWNED=os.path.join(pc.home, "phoenix"))
         before = files(there)
         said = pc.start(f'"{pc.exe}" --uninstall', **env)
+        assert not os.path.exists(os.path.join(pc.top, "local", "script-failed.txt")), Path(pc.top, "local", "script-failed.txt").read_text(errors="replace")
         assert said.startswith("+") and pc.values(UNINSTALL) is None, said
         if cinder and not known:
             assert os.path.lexists(pc.home) and files(there) == ["notes.txt"], said
