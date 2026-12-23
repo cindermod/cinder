@@ -56,7 +56,7 @@ int main() {
         n.begin(0, ONE); n.begin(1, TWO);
         check("two logins, then two READYs: both seen", n.ready(TWO) && n.ready(ONE) && !n.ready(ONE));
         n.begin(3, ONE); n.begin(3, ONE);   // op 9
-        check("two over one websocket (an invalid session): one READY", n.ready(ONE) && !n.ready(ONE));
+        check("two over one websocket (an invalid session): seen", n.ready(ONE));
     }
     {
         Net n;
@@ -65,7 +65,7 @@ int main() {
         n.begin(0, ONE); n.begin(1, TWO);
         check("another account's login was lost without a word, READY", n.ready(TWO));
         n.beats({1}, 200);
-        check("... and the lost one doesn't stay", !n.ready(TWO));
+        check("... one more READY is the lost one's, and then there is none to come", n.ready(TWO) && !n.ready(TWO));
         n.begin(2, ONE); n.send(2, 1, "null"); n.send(2, 1, "1");
         check("heartbeats before READY change nothing", n.ready(ONE));
         n.begin(2, ONE); n.send(2, 0, "{\"server_id\":\"1\",\"token\":\"v\"}");
@@ -104,31 +104,58 @@ int main() {
         n.login(0, ONE); n.asks(n.c.epoch(), 0);
         const uint64_t before = n.may();
         n.begin(1, ONE); n.c.closed(n.at + 1, n.now);
-        check("a second login that is closed before its READY: as if it hadn't been", n.may() == before);
+        check("a second login that is closed before its READY: Cinder may have its client, so it counts as one that left", !n.may() && n.c.turn(before, n.now) == Connections::Turn::refused);
+        n.asks(n.c.epoch(), 0);
+        const uint64_t after = n.may();
+        check("... until Phoenix's next request", after && after != before);
         n.begin(1, ONE);
-        n.beats({0}, 80);
-        check("... one that is silent: held", !n.may());
+        n.beats({0}, 80); n.asks(n.c.epoch(), 1);
+        check("... one that is silent: held, whatever Phoenix asks for", !n.may());
         n.beats({0}, 120);
-        check("... until it is silent for too long", n.may() == before);
-        n.c.closed(n.at, n.now); n.quiet(40); n.asks(n.c.epoch(), 1); n.begin(1, TWO); n.c.closed(n.at + 1, n.now);
-        check("... another client came with it: held", !n.may());
+        check("... then it is over: as when it is closed", !n.may() && n.c.held(n.now) == Connections::Held::left);
+        n.asks(n.c.epoch(), 0);
+        check("... until Phoenix's next request", n.may() != 0);
     }
     {
         Net n;
         n.asks(n.c.epoch(), 0);
         const uint64_t before = n.may();
         n.begin(0, ONE); n.c.closed(n.at, n.now);
-        check("the first login never got its READY: Cinder may have its client, so it counts as one that left", before && !n.may());
-        n.login(1, TWO);
-        const bool held = !n.may();
+        check("the first login never got its READY: the same", before && !n.may());
+        n.beats({}, 10); n.asks(n.c.epoch(), 1);
+        n.begin(1, TWO); n.asks(n.c.epoch(), 1);
+        n.ready(TWO);
         n.asks(n.c.epoch(), 1);
-        check("... until Phoenix's next request", held && n.may() && n.may() != before);
+        check("... and with the next login's READY and Phoenix's next request it is over", n.may() && n.may() != before && !n.c.maybe(7));
+    }
+    {   // ---- the REST client while the first login waits
+        Net n;
+        n.begin(0, ONE); n.asks(n.c.epoch(), 0);
+        const uint64_t before = n.may();
+        n.asks(n.c.epoch(), 1);
+        const bool held = !n.may() && n.c.held(n.now) == Connections::Held::client;
+        n.ready(ONE);
+        check("another client while the first login waits: held, and its READY doesn't end that", before && held && !n.may() && n.c.held(n.now) == Connections::Held::client);
+        n.asks(n.c.epoch(), 0);
+        check("... the client from before does", n.may() == before);
+    }
+    {   // the one account signs in again, with other clients
+        Net n;
+        n.login(0, ONE); n.asks(n.c.epoch(), 0);
+        const uint64_t before = n.may();
+        n.c.closed(n.at, n.now); n.begin(1, ONE); n.asks(n.c.epoch(), 1); n.ready(ONE);
+        check("signed out and in, with a new client: it goes out", n.may() == before);
+        n.c.closed(n.at + 1, n.now); n.begin(2, ONE); n.asks(n.c.epoch(), 2); n.asks(n.c.epoch(), 3); n.ready(ONE);
+        check("... with two new ones: one may be somebody else's", !n.may() && n.c.held(n.now) == Connections::Held::client);
     }
     {
         Net n;
         n.login(0, ONE); n.begin(1, TWO); n.beats({0, 1}, 80);
-        check("its READY wasn't seen, but events came: an account nobody knows", !n.may() && n.c.held(n.now) == Connections::Held::two && n.c.maybe(7));
-        check("... and no other READY is taken for its", !n.ready(ONE));
+        check("its READY wasn't seen: it waits", !n.may() && n.waits());
+        n.beats({0, 1}, 160);
+        check("... not for ever: an account nobody knows", !n.may() && n.c.held(n.now) == Connections::Held::two && n.c.maybe(7));
+        n.begin(2, ONE); n.ready(ONE);
+        check("... and its READY may still come: the next login's isn't taken for sure", n.waits() || n.c.held(n.now) == Connections::Held::two);
     }
     {   // ---- more than one login waits: which READY is whose can't be told
         Net n;
@@ -143,18 +170,98 @@ int main() {
     }
     {
         Net n;
-        n.login(0, ONE);
-        n.begin(1, ONE); n.begin(2, TWO); n.ready(TWO); n.beats({0, 2}, 40);
-        check("one of the two has events, and only one READY came: it is that one's", n.c.known(100000000000000002ull, n.now).connected && !n.may());
-        n.ready(ONE);
-        check("... the other READY is the other one's", n.c.accounts() == 2 && !n.c.maybe(7));
+        n.begin(0, ONE); n.begin(1, TWO); n.ready(TWO); n.ready(ONE); n.beats({0, 1}, 40);
+        n.c.closed(n.at + 1, n.now); n.beats({0}, 80); n.resume(2, TWO);
+        check("both signed in at once, one is gone and goes on: two accounts", n.c.accounts() == 2 && !n.may());
+        n.asks(n.c.epoch(), 1); n.beats({0, 2}, 300);
+        check("... and it stays that way", n.c.accounts() == 2 && !n.may());
     }
     {
         Net n;
-        n.login(0, ONE);
-        const uint64_t before = n.may();
-        n.begin(1, ONE); n.begin(2, ONE); n.ready(ONE); n.c.closed(n.at + 1, n.now);
-        check("one READY for two, then one is closed: the other stays unknown", !n.may() && n.c.maybe(7) && n.c.turn(before, n.now) == Connections::Turn::refused);
+        n.begin(1, TWO); n.begin(0, ONE); n.ready(TWO); n.c.closed(n.at + 1, n.now); n.resume(2, TWO); n.asks(n.c.epoch(), 1); n.ready(ONE);
+        n.beats({0, 2}, 200); n.asks(n.c.epoch(), 1);
+        check("one goes on before the other's READY: two accounts", n.c.accounts() == 2 && !n.may());
+    }
+    {
+        Net n;
+        n.begin(0, ONE); n.begin(1, TWO); n.ready(TWO); n.c.closed(n.at + 1, n.now); n.begin(2, TWO); n.ready(ONE); n.asks(n.c.epoch(), 0);
+        check("one READY for two, then one is closed: the other's is still to come, and isn't taken for the next login's", !n.may() && n.waits() == false && !n.c.known(100000000000000001ull, n.now).latest);
+        n.ready(TWO); n.asks(n.c.epoch(), 0);
+        check("... all of them came: two accounts", !n.may() && n.c.accounts() == 2);
+    }
+    {
+        Net n;
+        n.login(0, ONE); n.asks(n.c.epoch(), 0); n.beats({0}, 80); n.begin(0, ONE); n.send(0, 1, "500");
+        check("a heartbeat with the number of the session before says nothing", n.waits() && n.ready(ONE) && n.may());
+    }
+    {
+        Net n;
+        n.login(0, ONE); n.asks(n.c.epoch(), 0); n.c.closed(n.at, n.now); n.begin(1, ONE); n.c.closed(n.at + 1, n.now); n.begin(2, ONE);
+        n.beats({2}, 10); n.ready(ONE); n.asks(n.c.epoch(), 0);
+        check("one account, a login lost, the next a little later: known with its READY", n.may() && !n.c.maybe(7));
+    }
+    {
+        Net n;
+        n.login(0, ONE); n.asks(n.c.epoch(), 0); n.c.closed(n.at, n.now); n.begin(1, ONE); n.c.closed(n.at + 1, n.now); n.begin(2, ONE); n.ready(ONE);
+        int t = 0;
+        while (t < 600 && !n.may()) { n.beats({2}, 40); n.asks(n.c.epoch(), 0); t += 40; }
+        printf("one account, a login lost, the next one and its READY at once: held for %d s\n", t);
+        check("... until its third heartbeat", t == 120);
+    }
+    {   // ---- one READY that was missed doesn't slow down every later sign-in
+        Net n;
+        n.login(0, ONE); n.asks(n.c.epoch(), 0);
+        n.c.closed(n.at, n.now); n.begin(1, ONE);   // its READY never comes to Cinder
+        n.beats({1}, 160); n.asks(n.c.epoch(), 0);
+        const uint64_t turn = n.c.nameless();
+        check("one account, a READY was missed: soon asked for its name", turn && n.c.name(100000000000000001, turn) && n.may());
+        n.beats({1}, 200);
+        bool at_once = true;
+        for (int ws = 2; ws < 5; ws++) {
+            n.c.closed(n.at + ws - 1, n.now); n.login(ws, ONE); n.asks(n.c.epoch(), 0);
+            at_once = at_once && n.may();
+        }
+        check("... minutes later it signs in as always", at_once);
+    }
+    {   // ---- a READY heard long ago, whose login isn't waited for any more, isn't another login's
+        Net n;
+        n.begin(0, ONE); n.begin(1, TWO);
+        n.beats({0, 1}, 200); n.ready(ONE); n.beats({0, 1}, 80);
+        n.begin(2, TWO); n.beats({0, 1, 2}, 80);   // (the first two are given up)
+        n.begin(0, ONE); n.ready(ONE); n.asks(n.c.epoch(), 0);
+        check("an old READY and a new one name the same account, another one's login is open: held", !n.may() && n.c.accounts() > 1);
+        n.c.closed(n.at + 1, n.now); n.beats({0, 2}, 80); n.asks(n.c.epoch(), 0);
+        check("... also once only these two are there", !n.may() && n.c.accounts() == 2);
+    }
+    {   // ---- the orders in which a session once named the other account's connection
+        Net n;
+        n.begin(2, TWO); n.begin(0, ONE); n.ready(TWO); n.c.closed(n.at + 2, n.now); n.asks(n.c.epoch(), 0); n.resume(1, TWO);
+        check("two logins, one READY, that one closed, a request, its session goes on: held", !n.may());
+        n.ready(ONE); n.asks(n.c.epoch(), 0);
+        check("... two accounts", !n.may() && n.c.accounts() == 2);
+    }
+    {
+        Net n;
+        n.begin(1, ONE); n.begin(0, TWO); n.ready(TWO); n.c.closed(n.at, n.now); n.asks(n.c.epoch(), 0); n.c.closed(n.at + 1, n.now); n.resume(2, TWO);
+        check("... both closed: not with the client of the one that is gone", !n.may());
+        n.asks(n.c.epoch(), 1);
+        check("... until the other one's asks for something", n.may() != 0);
+    }
+    {
+        Net n;
+        n.begin(0, ONE); n.asks(n.c.epoch(), 0);
+        const uint64_t asked = n.c.may_ask(n.now);
+        n.c.closed(n.at, n.now); n.begin(0, ONE); n.c.closed(n.at, n.now); n.login(1, TWO); n.asks(n.c.epoch(), 1);
+        check("a change asked for while the first one signed in, then another account did: refused", asked && n.c.turn(asked, n.now) == Connections::Turn::refused);
+        n.beats({1}, 200); n.asks(n.c.epoch(), 1);
+        check("... also once changes may go out again", n.may() && n.c.turn(asked, n.now) == Connections::Turn::refused);
+    }
+    {
+        Net n;
+        n.login(1, TWO); n.asks(n.c.epoch(), 1); n.begin(0, ONE); n.beats({1}, 20); n.begin(2, ONE); n.asks(n.c.epoch(), 0);
+        const uint64_t asked = n.c.may_ask(n.now);
+        n.c.closed(n.at, n.now); n.c.closed(n.at + 2, n.now); n.asks(n.c.epoch(), 1);
+        check("... asked for while the second one signed in, and it closed", asked && n.c.turn(asked, n.now) == Connections::Turn::refused);
     }
     {   // ---- a login that Cinder didn't see
         Net n;
@@ -162,7 +269,9 @@ int main() {
         check("a READY of a login that wasn't seen, then its heartbeats: one account", n.c.accounts() == 1 && n.may());
         const uint64_t before = n.may();
         n.c.closed(n.at, n.now); n.resume(1, ONE);
-        check("... a RESUME of its session tells whose it is, and nothing changed", n.c.accounts() == 1 && n.may() == before && !n.c.maybe(7));
+        check("... a RESUME of its session: that one's account is known, the other's isn't", before && !n.may() && n.c.accounts() == 2 && n.c.known(100000000000000001ull, n.now).latest);
+        n.beats({1}, 120); n.asks(n.c.epoch());
+        check("... until the other is over", n.may() && n.c.accounts() == 1 && !n.c.maybe(7));
         n.ready(TWO);
         check("another such READY: a second account", n.c.accounts() == 2 && !n.may());
     }

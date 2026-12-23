@@ -6,6 +6,8 @@
 // looked at. The sessions' ids stay in here, as long as the connection counts, and nothing here is logged.
 // The parsers don't say which connection a READY came over. With one login waiting it is that one's. With more, all of
 // them wait until each had its READY: all for the same account, then they are that account's, else nobody knows whose.
+// A login that ended without its READY still counts there for a moment, as that READY may be on its way.
+// In doubt an account is one nobody knows: it counts as one more, so nothing is changed for the wrong one.
 // No system or Phoenix pieces, so test/connections_test.cpp runs it as it is.
 #include <algorithm>
 #include <cstdint>
@@ -24,6 +26,11 @@ public:
     static constexpr int64_t kAfterCloseMs = 30'000;
     // No message from anyone: the computer slept, and nobody can be called silent for it.
     static constexpr int64_t kStepMs = 20'000;
+    // A login ended without its READY: so long that one may still come and be taken for another login's.
+    static constexpr int64_t kLateReadyMs = 5'000;
+    // A login is open that long without a READY: it was missed, and none is waited for any more (Discord sends it within
+    // seconds). Else every later login would have to wait for it too.
+    static constexpr uint64_t kOwedMs = 300'000;
     // Phoenix's requests go out with another REST client, and nobody signed in: an account may be about to. So long at most.
     static constexpr uint64_t kOtherClientMs = 30'000;
 
@@ -37,11 +44,12 @@ public:
             if (at != all_.end()) take_out(at);
         } else if (op == 2 || op == 6) {
             if (s.find("\"token\"") == s.npos) return;   // (a voice websocket's)
-            One c{ws, unknown(), clock_, now_ms, ++seq_, op == 2};
+            One c(ws, unknown(), clock_, now_ms, ++seq_, op == 2);
             if (op == 6) resumes(s, &c);
             else {
                 turn_++;
                 if (at != all_.end() && !at->closed && !at->waits) c.over = at->account;
+                if (!waits()) { asked_ = nullptr; asked_many_ = false; }
             }
             if (at != all_.end()) take_out(at);
             all_.push_back(std::move(c));
@@ -49,13 +57,9 @@ public:
             at->last = clock_;
             at->closed = false;
             if (op == 1) at->beats++;
-            if (op == 1 && at->waits && beat(s) > 2) {   // events came: it had its READY
-                if (heard_.size() > 1) return settle(0);
-                return settle(heard_.empty() ? 0 : heard_[0], &*at);   // (the only one that came, or it wasn't seen)
-            }
         } else if (op == 1 && beat(s) >= 0) {   // a login from before Cinder's hook was in: nobody knows whose
             at = std::find_if(all_.begin(), all_.end(), [](const One& c) { return !c.ws; });   // (its READY was seen)
-            if (at == all_.end()) at = all_.insert(at, One{nullptr, unknown(), clock_, now_ms, ++seq_, false});
+            if (at == all_.end()) at = all_.insert(at, One(nullptr, unknown(), clock_, now_ms, ++seq_, false));
             at->ws = ws;
             at->last = clock_;
             at->beats = 1;
@@ -69,6 +73,8 @@ public:
         if (at != all_.end() && at->waits) take_out(at);
         else if (at != all_.end()) {
             at->closed = true;
+            if (at->owed) late_.push_back(clock_ + kLateReadyMs);
+            at->owed = false;
             at->last = std::min(at->last, clock_ - (kSilentMs - kAfterCloseMs));
         }
         prune();
@@ -78,21 +84,20 @@ public:
         Session is;
         read_ready(frame, &is);
         std::lock_guard<std::mutex> lk(mu_);
-        const size_t waiting = waits();
-        if (!waiting) {
-            // Somebody's whose login wasn't seen, or came to another's READY: a connection of its own, until it sends something.
-            if (!is.account || !std::binary_search(ids_.begin(), ids_.end(), is.account)) {
-                all_.push_back({nullptr, unknown(), clock_, now_, ++seq_, false});
+        prune();
+        if (!owed()) {
+            if (!late_.empty()) late_.erase(late_.begin());   // a login's that ended just now
+            else if (!is.account || std::none_of(all_.begin(), all_.end(), [&](const One& c) { return c.account == is.account; })) {
+                // Somebody's whose login wasn't seen: a connection of its own, until it sends something.
+                all_.push_back(One(nullptr, unknown(), clock_, now_, ++seq_, false));
                 all_.back().sessions.push_back(std::move(is));
                 prune();
             }
             return false;
         }
-        for (One& c : all_) if (c.waits) c.sessions.push_back(is);
+        for (One& c : all_) if (c.waits || c.owed) c.sessions.push_back(is);
         heard_.push_back(is.account);
-        if (heard_.size() < waiting) return true;
-        const bool same = std::all_of(heard_.begin(), heard_.end(), [&](uint64_t id) { return id == is.account; });
-        settle(same ? is.account : 0);
+        if (heard_.size() >= owed() + late_.size()) settle(all_same());
         return true;
     }
     // How many accounts are connected. A connection nobody knows the account of counts as one of its own, a login that
@@ -108,6 +113,7 @@ public:
     // And not while the requests of Phoenix go out with another client than before although nobody signed in: that may be a
     // second account before its login. Until the accounts change, the client from before is back, or kOtherClientMs.
     // And not while an account signs in, unless it is the first one and alone: it is known a moment later, with its READY.
+    // A login that ended without its READY counts as an account that left.
     enum class Held { no, two, left, signs_in, client };
     Held held(uint64_t now_ms) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -138,10 +144,14 @@ public:
     void client_seen(uint64_t since, const void* client, uint64_t now_ms) {
         std::lock_guard<std::mutex> lk(mu_);
         held_at(now_ms);
-        // Expected: the first one, the one from before, or a new one as accounts came or went.
-        if (!client_ || client == client_ || ids_.size() != 1 || left_ || back_) {
+        const bool waiting = waits() > 0;
+        if (waiting && asked_ && asked_ != client) asked_many_ = true;
+        if (waiting) asked_ = client;
+        // Expected: the first one, the one from before, or a new one as accounts came or went. Not a new one while the first
+        // login waits: that may be a second account's.
+        if (!client_ || client == client_ || ids_.size() > 1 || (ids_.empty() && !waiting) || left_ || back_) {
             trust(client);
-            if (since == epoch_) left_ = false;
+            if (since == epoch_ && !waiting) left_ = false;
         } else if (client != other_) {
             other_ = client;
             other_until_ = now_ms + kOtherClientMs;
@@ -161,7 +171,9 @@ public:
     bool name(uint64_t id, uint64_t turn) {
         std::lock_guard<std::mutex> lk(mu_);
         if (!id || id >= kNoId || turn != turn_ || ids_.size() != 1 || !(ids_[0] & kNoId)) return false;
-        rename(ids_[0], id);
+        for (One& c : all_) if (c.account == ids_[0]) c.account = id;
+        ids_[0] = id;
+        turn_++;
         return true;
     }
     // Whether account id is connected, or may be: a connection's account isn't known.
@@ -186,15 +198,17 @@ public:
 private:
     struct Session { std::string id; uint64_t account = 0; };
     struct One {
+        One(const void* ws, uint64_t account, int64_t clock, uint64_t began, uint64_t seq, bool waits)
+            : ws(ws), account(account), last(clock), began(began), seq(seq), waits(waits) {}
         const void* ws;   // nullptr: not known yet
         uint64_t account;
         int64_t last;
         uint64_t began, seq;
         bool waits;   // for its READY; not in ids_ until then
+        bool owed = false;   // it waited for too long and counts as nobody's, but its READY may still come
         bool closed = false;
         int beats = 0;
-        uint64_t over = 0;     // a login over an open connection: whose that was
-        bool client = false;   // while it waited, Phoenix's REST client became another one
+        uint64_t over = 0;               // a login over an open connection: whose that was
         std::vector<Session> sessions;   // of the READYs that may have been this one's
     };
     using At = std::vector<One>::iterator;
@@ -209,71 +223,71 @@ private:
             epoch_++;
         }
         const size_t waiting = waits();
-        return ids_.size() > 1 ? Held::two : left_ ? Held::left : waiting > 1 || (waiting && !ids_.empty()) ? Held::signs_in
+        const bool first = waiting == 1 && ids_.empty() && late_.empty() && heard_.empty();
+        return ids_.size() > 1 ? Held::two : left_ ? Held::left : waiting && !first ? Held::signs_in
              : other_ ? Held::client : Held::no;
     }
     void trust(const void* client) {
         if (client != client_ || other_) turn_++;
-        if (client != client_) for (One& c : all_) if (c.waits) c.client = true;
         client_ = client;
         other_ = nullptr;
         back_ = false;
     }
     size_t waits() const { return (size_t)std::count_if(all_.begin(), all_.end(), [](const One& c) { return c.waits; }); }
-    // The logins that wait (or only one of them) had their READY: account id, 0 when it isn't known whose.
-    void settle(uint64_t id, One* only = nullptr) {
-        bool open = false, client = false;
+    size_t owed() const { return (size_t)std::count_if(all_.begin(), all_.end(), [](const One& c) { return c.waits || c.owed; }); }
+    uint64_t all_same() const {   // the account that every READY heard of names, else 0
+        return !heard_.empty() && std::all_of(heard_.begin(), heard_.end(), [&](uint64_t id) { return id == heard_[0]; }) ? heard_[0] : 0;
+    }
+    // The logins that wait had their READY: account id, 0 when it isn't known whose.
+    void settle(uint64_t id) {
+        bool open = false;
         for (One& c : all_) {
-            if (c.waits && (!only || &c == only)) {
-                c.waits = false;
-                client = client || c.client;
+            if (c.waits || c.owed) {
+                c.waits = c.owed = false;
                 open = open || c.over == id;
                 if (id) c.account = id;
-            } else if (!c.waits && c.account == id && !c.closed) open = true;
+            } else if (c.account == id && !c.closed) open = true;
         }
+        late_.clear();
         heard_.clear();
         turn_++;
+        const bool first = ids_.empty();
         if (prune() || !id || open || ids_.size() != 1 || ids_[0] != id) return;
-        // The one account is back (it had signed out, or it is the first): it may come with a new REST client, or came with it.
-        if (other_) trust(other_); else if (!client) back_ = true;
+        // The one account is back (it had signed out, or it is the first): it may come with a new REST client, or came with
+        // it. With two new ones, or with one while it was the first, that may be somebody else's.
+        if (!asked_) { if (other_ && !first) trust(other_); else if (!other_) back_ = true; }
+        else if (!first && !asked_many_) trust(asked_);
+        else if (!first) {
+            other_ = asked_;
+            other_until_ = now_ + kOtherClientMs;
+        }
     }
-    // A connection is over. If it waited for its READY, nobody will know whose it was. That matters when Cinder may have
-    // that account's REST client now, or when it was the first: then it counts as one that left.
+    // A connection is over. If it waited for its READY, nobody will know whose it was, and Cinder may have that account's
+    // REST client now: then it counts as one that left.
     At take_out(At at) {
         const One c = std::move(*at);
         at = all_.erase(at);
-        if (!c.waits) return at;
-        turn_++;
-        if (ids_.empty() || c.client || !heard_.empty()) {
+        if (c.waits || c.owed) late_.push_back(clock_ + kLateReadyMs);
+        if (c.waits) {
+            turn_++;
             epoch_++;
             left_ = true;
         }
-        if (!heard_.empty()) for (One& o : all_) o.waits = false;   // one of those READYs may have been its
-        heard_.clear();
+        if (!owed()) heard_.clear();
         return at;
     }
-    // Account was, not known until now, is this one. Nothing changed by that: they are one, and none left.
-    void rename(uint64_t was, uint64_t id) {
-        for (One& c : all_) if (c.account == was) c.account = id;
-        std::replace(ids_.begin(), ids_.end(), was, id);
-        std::sort(ids_.begin(), ids_.end());
-        ids_.erase(std::unique(ids_.begin(), ids_.end()), ids_.end());
-        turn_++;
-    }
-    // Whose session a RESUME goes on with, if its READY was seen and the connection still counts.
+    // Whose session a RESUME goes on with, if its READY was seen and the connection still counts. It says nothing about
+    // that connection: with two logins at once its READY may have been the other's.
     void resumes(std::string_view s, One* c) {
         std::vector<token_guard::Member> v;
         if (!token_guard::in_d(s, "session_id", &v) || v.size() != 1) return;
         const std::string id = token_guard::detail::key_name(s.substr(v[0].at, v[0].end - v[0].at));
         if (s[v[0].at] != '"' || id.empty()) return;
-        Session found;
-        const One* of = nullptr;
-        int had = 0;
-        for (const One& o : all_) for (const Session& is : o.sessions) if (is.id == id && is.account) { found = is; of = &o; had++; }
-        if (!had) return;
-        if (had == 1 && !of->waits && (of->account & kNoId)) rename(of->account, found.account);
-        c->account = found.account;
-        c->sessions.push_back(std::move(found));
+        for (const One& o : all_) for (const Session& is : o.sessions) if (is.id == id && is.account) {
+            c->account = is.account;
+            c->sessions.push_back(is);
+            return;
+        }
     }
     // The account and the session of a READY. account: 0 when they can't be read.
     static void read_ready(std::string_view s, Session* is) {
@@ -290,6 +304,20 @@ private:
     // Whether the accounts are others now.
     bool prune() {
         for (At at = all_.begin(); at != all_.end();) at = clock_ - at->last >= kSilentMs ? take_out(at) : at + 1;
+        for (One& c : all_) if (c.owed && now_ - c.began >= kOwedMs) {
+            c.owed = false;
+            late_.push_back(clock_);   // (counts on while there are READYs heard that may have been its)
+        }
+        if (!owed()) heard_.clear();
+        // (one of the READYs heard may have been its: then it counts on)
+        if (heard_.empty()) late_.erase(std::remove_if(late_.begin(), late_.end(), [this](int64_t until) { return clock_ >= until; }), late_.end());
+        // One that waits so long although it is open won't get its READY any more, or it wasn't seen, or can't be told from
+        // another's.
+        for (One& c : all_) if (c.waits && now_ - c.began >= (uint64_t)kSilentMs) {
+            c.waits = false;
+            c.owed = true;
+            turn_++;
+        }
         std::vector<uint64_t> ids;
         for (const One& c : all_) if (!c.waits) ids.push_back(c.account);
         std::sort(ids.begin(), ids.end());
@@ -326,6 +354,9 @@ private:
     std::mutex mu_;
     std::vector<One> all_;
     std::vector<uint64_t> heard_;   // the accounts of READYs that came while more than one login waited (0: not readable)
+    std::vector<int64_t> late_;     // logins that ended without their READY: until when it may still come
+    const void* asked_ = nullptr;   // the REST client seen last while a login waited
+    bool asked_many_ = false;       // there were others
     std::vector<uint64_t> ids_;   // the accounts in all_, each once, in order; with nobody connected, the ones before
     bool none_ = true;            // nobody is connected
     bool left_ = false;           // one is gone, and no request of Phoenix's was seen since
