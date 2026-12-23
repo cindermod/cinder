@@ -357,9 +357,7 @@ def read_manifest(base, opener=open_url):
     if len(data) > 4 << 20:
         raise ValueError("release manifest too large")
     remote = base.lower().startswith("https://") or not local_ok()
-    if remote and not RELEASE_KEY:
-        _warn("release key not yet configured. The manifest is unauthenticated.")
-    if remote and RELEASE_KEY:
+    if remote:   # (always, also in a build without a key: verify_manifest refuses everything then)
         stream, _ = opener(join(files_base(final), "manifest.json.sig"))
         with contextlib.closing(stream):
             signature = stream.read(16385)

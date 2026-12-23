@@ -1,4 +1,5 @@
 """Integrity checks on temporary Linux release folders. The installer is always a stand-in."""
+import os
 from pathlib import Path
 
 import pytest

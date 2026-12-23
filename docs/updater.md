@@ -525,8 +525,9 @@ It doesn't protect:
 The key is an Ed25519 key of its own, not the one for the patch maps. The private half is kept offline.
 
 Once, before the first signed release: `python install/sign_release.py pin release.pub` writes the public key
-into the launcher and both installers. Everything in the release is built from that commit. While the key is
-empty, the clients warn and only check the checksums. From then on they refuse every release that isn't signed.
+into the launcher and both installers. Everything in the release is built from that commit. Without a
+signature of that key they take nothing from a server, wherever it is, and without a key nothing at all from
+there. Only a local folder needs no signature. That is for tests: a dry run or `CINDER_ALLOW_LOCAL=1`.
 
 `python install/sign_release.py key-check` asks for the private key and only says whether it is the right one.
 

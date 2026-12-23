@@ -1022,10 +1022,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
 # ---- the release manifest
 function Get-VerifiedManifest {
     if ($CinderBaseUrl -notmatch '^https://') { return Get-Text (Join-Url 'manifest.json') }
-    if ($ReleaseKey -eq '') {
-        Write-Warning 'Release key not yet configured. The manifest is unauthenticated.'
-        return Get-Text (Join-Url 'manifest.json')
-    }
+    if (-not $ReleaseKey) { throw 'this script has no release key, so it can not check a release' }
     $verifier = Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh-keygen.exe'
     $allowed = Join-Path $script:Work 'release-allowed'
     $sig = Join-Path $script:Work 'manifest.json.sig'

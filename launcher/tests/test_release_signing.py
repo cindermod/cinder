@@ -91,6 +91,21 @@ def test_a_tested_folder_is_signed_and_the_launcher_takes_it(release, monkeypatc
     assert m["version"] == "1.0.0"
 
 
+@pytest.mark.parametrize("local", ["", "1"])
+@pytest.mark.parametrize("key", ["", None])
+def test_an_unsigned_release_from_a_server_never_counts(monkeypatch, local, key):
+    """Not in a build without a key either, nor where local folders are allowed for tests."""
+    monkeypatch.setenv("CINDER_ALLOW_LOCAL", local)
+    if key is not None:
+        monkeypatch.setattr(updater, "RELEASE_KEY", key)
+
+    def server(url):
+        return io.BytesIO(b"nothing" if url.endswith(".sig") else b'{"schema":1,"name":"cinder","version":"9.0.0"}'), url
+    for base in ("https://example.test", "HTTPS://example.test/dl/"):
+        with pytest.raises(ValueError, match="sign"):
+            updater.read_manifest(base, server)
+
+
 @pytest.mark.skipif(not shutil.which("ssh-keygen"), reason="no OpenSSH here")
 def test_the_signature_is_what_openssh_makes(tmp_path):
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp_path / "test")], check=True)

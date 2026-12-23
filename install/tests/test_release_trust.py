@@ -54,15 +54,6 @@ def test_updater_authenticates_exact_bytes(signed, monkeypatch):
         read()
 
 
-def test_unconfigured_build_warns_without_fetching_signatures(monkeypatch, caplog):
-    monkeypatch.setattr(updater, "RELEASE_KEY", "")
-    def read(url):
-        assert url == "https://example.test/manifest.json"
-        return io.BytesIO(b'{"schema":1,"name":"cinder","version":"1.0.0"}'), url
-    assert updater.read_manifest("https://example.test", read)[0]["version"] == "1.0.0"
-    assert "unauthenticated" in caplog.text
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
 def test_shell_authenticates_exact_bytes(signed):
     s = (signed / "install/install.sh").read_text()
@@ -74,7 +65,6 @@ release_key=$2
 CINDER_BASE_URL=https://example.test
 fetch() { cp "$work/source.sig" "$2"; }
 die() { exit 3; }
-warn() { echo "$1" >&2; }
 """ + verify + "verify_manifest\n"
     sig = signed / "manifest.txt.sig"
     sig.rename(signed / "source.sig")
@@ -82,8 +72,7 @@ warn() { echo "$1" >&2; }
     subprocess.run(cmd, check=True)
     (signed / "manifest.txt").write_bytes(b"changed")
     assert subprocess.run(cmd).returncode == 3
-    result = subprocess.run(cmd[:-1] + [""], capture_output=True, check=True)
-    assert b"unauthenticated" in result.stderr
+    assert subprocess.run(cmd[:-1] + [""]).returncode == 3      # a script without a key takes nothing
 
 
 def test_signature_failure_precedes_json_decoding(signed):

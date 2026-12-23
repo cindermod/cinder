@@ -1184,10 +1184,7 @@ download() {
 
 # ---- the release manifest (manifest.txt: tab-separated records, see make_manifest.py)
 verify_manifest() {
-   if [ -z "$release_key" ]; then
-      warn "Release key not yet configured. The manifest is unauthenticated."
-      return 0
-   fi
+   [ -n "$release_key" ] || die "This script has no release key, so it can't check a release"
    [ -x /usr/bin/ssh-keygen ] || die "OpenSSH ssh-keygen with -Y support is required"
    fetch "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 2>>"$log" ||
       die "could not download the release signature${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
