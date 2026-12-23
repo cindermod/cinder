@@ -189,7 +189,8 @@ const PRIVATE = /\b(message|reason|stack|statusText|error|err|e|\w*([uU]rl|[cC]o
 }
 
 const HARMLESS = ["p.name", "e?.body?.code", "name", "pluginName", "JSON.stringify(navId)", "scrobbler.name",
-    "protects(name)"];   // a plugin's own words for what it protects ("the names of your files")
+    "protects(name)",   // a plugin's own words for what it protects ("the names of your files")
+    "n.cinderId"];   // Cinder's own running number for a notice
 // The route a plugin asked for, with ":id" in the place of ids.
 const ROUTES = ["js/cinder.js key", "js/cinder.js job.key"];
 const values = call => {

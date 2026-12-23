@@ -1450,8 +1450,14 @@ def test_only_the_watcher_remembers(tmp_path):
     with _reads() as read:
         assert look() is None and look() is None
     assert read == [exe, exe] and seen == before
+
+
+def test_a_change_that_the_watcher_cannot_see_is_found_without_its_memory(tmp_path):
+    windows_only("elsewhere st_ctime is the time of the last change, which can't be put back, so the watcher sees this too")
+    look, seen, exe = _remembered(tmp_path)
+    before = dict(seen)
     st = os.stat(exe)
-    write(exe, open(exe, "rb").read().upper())      # the change that the watcher can't see
+    write(exe, open(exe, "rb").read().upper())      # the same file and size
     os.utime(exe, ns=(st.st_atime_ns, st.st_mtime_ns))
     with _reads() as read:
         assert look(seen=seen) is None and read == []
