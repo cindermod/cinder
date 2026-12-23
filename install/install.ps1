@@ -61,6 +61,7 @@ foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes',
 }
 foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Variable -Name $n -Value ([string]$Bound[$n]) }
 
+$ReleaseKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
 $CinderDefaultBase = 'https://cinder.inimi.dev/dl'
 $CinderBaseUrl = if ($env:CINDER_BASE_URL) { $env:CINDER_BASE_URL } else { $CinderDefaultBase }
 if ($CinderBaseUrl -match '^file:///?(.+)$') { $CinderBaseUrl = $Matches[1] }
@@ -956,6 +957,23 @@ function Get-Text([string]$Url) {
     try { return (New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() } finally { $resp.Close() }
 }
 
+# A small file as it is, byte for byte; more than $Max bytes is an error.
+function Get-Bytes([string]$Url, [int]$Max) {
+    $src = Resolve-Source $Url
+    $resp = $null
+    if ($src.ContainsKey('file')) { $in = [IO.File]::OpenRead($src.file) }
+    else { Log "GET $Url"; $resp = Open-Url $src.fetch; $in = $resp.GetResponseStream() }
+    $all = New-Object IO.MemoryStream
+    try {
+        $buf = New-Object byte[] 65536
+        while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            $all.Write($buf, 0, $n)
+            if ($all.Length -gt $Max) { throw "more than $Max bytes" }
+        }
+    } finally { $in.Dispose(); if ($resp) { $resp.Close() } }
+    return , $all.ToArray()
+}
+
 function Head-Size([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return (Get-Item -LiteralPath $src.file).Length }
@@ -1003,13 +1021,40 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
 }
 
 # ---- the release manifest
+function Get-VerifiedManifest {
+    if ($CinderBaseUrl -notmatch '^https://') { return Get-Text (Join-Url 'manifest.json') }
+    if (-not $ReleaseKey) { throw 'this script has no release key, so it can not check a release' }
+    $verifier = Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh-keygen.exe'
+    $allowed = Join-Path $script:Work 'release-allowed'
+    $sig = Join-Path $script:Work 'manifest.json.sig'
+    [IO.File]::WriteAllText($allowed, "cinder $ReleaseKey" + [char]10, [Text.Encoding]::ASCII)
+    $bytes = Get-Bytes (Join-Url 'manifest.json') 4194304
+    [IO.File]::WriteAllBytes($sig, (Get-Bytes (Join-Url 'manifest.json.sig') 16384))
+    # PowerShell pipelines recode strings. Feed the original manifest bytes directly to OpenSSH.
+    $proc = New-Object Diagnostics.Process
+    try {
+        $proc.StartInfo.FileName = $verifier
+        $proc.StartInfo.Arguments = "-Y verify -f ""$allowed"" -I cinder -n cinder-release-json -s ""$sig"""
+        $proc.StartInfo.UseShellExecute = $false
+        $proc.StartInfo.CreateNoWindow = $true
+        $proc.StartInfo.RedirectStandardInput = $true
+        [void]$proc.Start()
+        try { $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length) }
+        finally { $proc.StandardInput.BaseStream.Close() }
+        if (-not $proc.WaitForExit(15000)) { $proc.Kill(); throw 'Release verification timed out' }
+        if ($proc.ExitCode -ne 0) { throw 'Release signature verification failed' }
+    } finally { $proc.Dispose() }
+    return [Text.Encoding]::UTF8.GetString($bytes)
+}
+
 function Load-Manifest {
     Check-Base
-    try { $script:Man = (Get-Text (Join-Url 'manifest.json')) | ConvertFrom-Json }
+    try { $script:Man = (Get-VerifiedManifest) | ConvertFrom-Json }
     catch { Fail "could not read the Cinder manifest at $(Join-Url 'manifest.json'): $($_.Exception.Message)" }
     if ($script:Man.schema -ne 1 -or $script:Man.name -ne 'cinder') { Fail 'Setup stopped because the release file is not a valid Cinder manifest (schema 1).' }
     $script:Release = $script:Man.version
     $script:ReleaseBuild = $script:Man.build
+    if ($script:Release -notmatch '^\d+\.\d+\.\d+\z') { Fail 'Setup stopped because the release has no valid version number.' }
     Log "manifest: Cinder $($script:Release) ($($script:ReleaseBuild))"
 }
 
@@ -1037,6 +1082,13 @@ function Needs-NewCinder([string]$Installed, [string]$Need) {
     $mine = ($Installed -split '[+-]')[0]
     if ($mine -notmatch '^\d+\.\d+\.\d+$' -or $Need -notmatch '^\d+\.\d+\.\d+$') { return $false }
     return -not (Version-Ge $mine $Need)
+}
+
+# This release is older than the installed Cinder. A signature never runs out, so an old release that is
+# offered again still has a good one: only this comparison keeps it from going over a newer Cinder.
+function Older-Release {
+    $mine = ([string]$script:InstalledVersion -split '[+-]')[0]
+    return $mine -match '^\d+\.\d+\.\d+\z' -and -not (Version-Ge $script:Release $mine)
 }
 
 function Supported([string]$Build) {
@@ -1263,6 +1315,11 @@ function Show-Facts {
 function Do-Install {
     Banner 'installer - windows'
     Load-Manifest
+    if (Older-Release) {
+        $said = "Cinder $($script:InstalledVersion) is installed. The download server offers an older one ($($script:Release))"
+        if ($Update) { Section 'Up to date'; Say "  $said, so nothing changes."; return }
+        Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings stay), then install it."
+    }
     Find-Phoenix
     Show-Facts
     if ($script:Man.missing -contains $script:OsArch) {
@@ -1873,6 +1930,10 @@ function Do-CheckUpdate {
     if (-not $script:Record.Count) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
     Load-Manifest
+    if (Older-Release) {   # what it says about Discord is older than this Cinder too: no reason to pause or ask
+        Say "Cinder $($script:InstalledVersion) is installed. The download server offers an older one ($($script:Release)), so nothing changes."
+        return
+    }
     Find-Phoenix
     $current = $script:PhxVersion
     $offered = $null
@@ -1901,7 +1962,7 @@ function Do-CheckUpdate {
         $cfg = $script:LCfg
         # -Gui never installs: if only the new release supports $target, Cinder stays paused for it and
         # the launcher's updater is asked to check; it asks the user before installing that release
-        # (the release manifest is not signed yet; TODO: may ask for 'install' again once it is) and
+        # even with a valid signature, and
         # unpauses once it is in.
         if ($Gui -and (Needs-NewCinder $script:InstalledVersion $c.cinder)) {
             if (-not $cfg['pin']) { $cfg['paused'] = $target }

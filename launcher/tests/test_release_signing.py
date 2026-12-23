@@ -1,0 +1,243 @@
+"""Signing a release folder by hand (install/sign_release.py). Made-up keys and a made-up release in a
+temporary folder: nothing real is signed, asked for or downloaded."""
+import base64
+import hashlib
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import types
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "install"), str(ROOT / "launcher"), str(ROOT / "patcher")]
+import ed25519  # noqa: E402
+import make_manifest  # noqa: E402
+import sign_release as S  # noqa: E402
+import updater  # noqa: E402
+
+string = updater._ssh_string
+
+
+def key_text(seed, cipher=b"none"):
+    """An OpenSSH private key, as `ssh-keygen -t ed25519` writes it."""
+    public = ed25519.public_key(seed)
+    inner = b"\1\2\3\4" * 2 + string(b"ssh-ed25519") + string(public) + string(seed + public) + string(b"test")
+    inner += bytes(range(1, 9))[:-len(inner) % 8]
+    blob = (b"openssh-key-v1\0" + string(cipher) + string(b"none") + string(b"") + b"\0\0\0\1"
+            + string(string(b"ssh-ed25519") + string(public)) + string(inner))
+    return f"{S.BEGIN}\n{base64.encodebytes(blob).decode()}{S.END}\n"
+
+
+def public_line(seed):
+    return "ssh-ed25519 " + base64.b64encode(string(b"ssh-ed25519") + string(ed25519.public_key(seed))).decode()
+
+
+@pytest.fixture
+def release(tmp_path, monkeypatch):
+    """A checkout with a made-up key, and the release folder make_manifest.py makes there."""
+    root, seed = tmp_path / "checkout", os.urandom(32)
+    shutil.copytree(ROOT / "install", root / "install", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    (root / "launcher").mkdir()
+    shutil.copyfile(ROOT / "launcher" / "updater.py", root / "launcher" / "updater.py")
+    S.pins(root, public_line(seed))
+    assert S.pins(root) == public_line(seed)
+    monkeypatch.setattr(make_manifest, "HERE", str(root / "install"))
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "vpcore-windows-x86_64.dll").write_bytes(b"MZ made up")
+    with tarfile.open(dist / "cinder-linux-x86_64.tar.gz", "w:gz") as t:
+        t.add(root / "launcher" / "updater.py", "patcher/updater.py")
+    folder = tmp_path / "dl"
+    make_manifest.make(str(dist), str(folder), str(root / "install" / "compat.json"), version="1.0.0", build="1.0.0+abc")
+    return types.SimpleNamespace(root=root, folder=folder, seed=seed, key=public_line(seed))
+
+
+def sums_again(folder):
+    """SHA256SUMS as somebody who changed a file would write it."""
+    path = folder / S.SUMS
+    names = [line[66:] for line in path.read_text(encoding="utf-8").splitlines()]
+    path.write_bytes("".join(f"{make_manifest.sha256_file(folder / n)}  {n}\n" for n in names).encode())
+
+
+def unsigned(folder):
+    return not list(folder.rglob("*.sig*"))
+
+
+def never():
+    pytest.fail("asked for the key")
+
+
+def test_a_tested_folder_is_signed_and_the_launcher_takes_it(release, monkeypatch):
+    r = release
+    code = S.look(r.root, r.folder)
+    before = {p: p.read_bytes() for p in r.folder.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="is not signed"):
+        S.check(r.root, r.folder, code)
+    S.sign(r.root, r.folder, code, ask=lambda: key_text(r.seed))
+    S.check(r.root, r.folder, code)
+    after = {p: p.read_bytes() for p in r.folder.rglob("*") if p.is_file()}
+    assert {p.name for p in set(after) - set(before)} == {"manifest.json.sig", "manifest.txt.sig"}
+    assert all(after[p] == before[p] for p in before)
+    assert not any(base64.b64encode(r.seed)[:40] in data or r.seed in data for data in after.values())
+
+    monkeypatch.setattr(updater, "RELEASE_KEY", r.key)
+    m, _ = updater.read_manifest("https://example.test", lambda url: (
+        io.BytesIO((r.folder / url.split("/")[-1]).read_bytes()), url))
+    assert m["version"] == "1.0.0"
+
+
+@pytest.mark.parametrize("local", ["", "1"])
+@pytest.mark.parametrize("key", ["", None])
+def test_an_unsigned_release_from_a_server_never_counts(monkeypatch, local, key):
+    """Not in a build without a key either, nor where local folders are allowed for tests."""
+    monkeypatch.setenv("CINDER_ALLOW_LOCAL", local)
+    if key is not None:
+        monkeypatch.setattr(updater, "RELEASE_KEY", key)
+
+    def server(url):
+        return io.BytesIO(b"nothing" if url.endswith(".sig") else b'{"schema":1,"name":"cinder","version":"9.0.0"}'), url
+    for base in ("https://example.test", "HTTPS://example.test/dl/"):
+        with pytest.raises(ValueError, match="sign"):
+            updater.read_manifest(base, server)
+
+
+@pytest.mark.skipif(not shutil.which("ssh-keygen"), reason="no OpenSSH here")
+def test_the_signature_is_what_openssh_makes(tmp_path):
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp_path / "test")], check=True)
+    seed = S.seed_of((tmp_path / "test").read_text())
+    assert public_line(seed) == " ".join((tmp_path / "test.pub").read_text().split()[:2])
+    theirs = subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(tmp_path / "test"), "-n", "cinder-release-json"],
+                            input=b"made up\n", capture_output=True, check=True).stdout
+    assert S.signature(seed, b"made up\n", b"cinder-release-json").split() == theirs.split()
+
+
+@pytest.mark.parametrize("change", ["changed", "extra", "missing", "another release", "manifest.txt", "size", "script key", "bundle key"])
+def test_another_folder_than_the_tested_one_is_refused_before_the_key_is_asked_for(release, change):
+    r = release
+    code, other = S.look(r.root, r.folder), public_line(os.urandom(32)).encode()
+    dll = r.folder / "1.0.0" / "vpcore-windows-x86_64.dll"
+    if change == "changed":
+        dll.write_bytes(b"MZ made uq")
+    elif change == "extra":
+        (r.folder / "1.0.0" / "more.dll").write_bytes(b"MZ")
+    elif change == "missing":
+        dll.unlink()
+    elif change == "another release":       # whole in itself, so only the code tells
+        path = r.folder / "manifest.json"
+        path.write_bytes(path.read_bytes() + b"\n")
+        sums_again(r.folder)
+        assert S.look(r.root, r.folder) != code
+    elif change == "manifest.txt":
+        path = r.folder / "manifest.txt"
+        path.write_bytes(path.read_bytes().replace(b"1.0.0+abc", b"1.0.0+abd"))
+        sums_again(r.folder)
+        code = hashlib.sha256((r.folder / S.SUMS).read_bytes()).hexdigest()
+    elif change == "size":
+        dll.write_bytes(b"MZ another one")
+        sums_again(r.folder)
+        code = hashlib.sha256((r.folder / S.SUMS).read_bytes()).hexdigest()
+    else:                                    # built with another key than the one this checkout has
+        for name, var in S.PINS.items():
+            path = r.root / name
+            path.write_bytes(path.read_bytes().replace(r.key.encode(), other))
+        if change == "bundle key":           # (the scripts are looked at first)
+            for name in ("install.sh", "install.ps1"):
+                path = r.folder / name
+                path.write_bytes(path.read_bytes().replace(r.key.encode(), other))
+            sums_again(r.folder)
+            for name in ("manifest.json", "manifest.txt"):
+                path = r.folder / name
+                text = path.read_bytes()
+                for script in ("install.sh", "install.ps1"):
+                    was = hashlib.sha256((r.folder / script).read_bytes().replace(other, r.key.encode())).hexdigest()
+                    text = text.replace(was.encode(), make_manifest.sha256_file(r.folder / script).encode())
+                path.write_bytes(text)
+            sums_again(r.folder)
+            code = hashlib.sha256((r.folder / S.SUMS).read_bytes()).hexdigest()
+    want = {"changed": "was changed", "extra": "other files", "missing": "other files", "another release": "not the one that was tested",
+            "manifest.txt": "don't say the same", "size": "not about this", "script key": "install.*another key", "bundle key": "updater in .*another key"}
+    with pytest.raises(ValueError, match=want[change]):
+        S.sign(r.root, r.folder, code, ask=never)
+    assert unsigned(r.folder)
+
+
+def test_nothing_is_signed_before_there_is_a_public_key(release):
+    r = release
+    code = S.look(r.root, r.folder)
+    for name in S.PINS:
+        path = r.root / name
+        path.write_bytes(path.read_bytes().replace(r.key.encode(), b""))
+    with pytest.raises(ValueError, match="pin a public key"):
+        S.sign(r.root, r.folder, code, ask=never)
+
+
+def test_a_key_that_is_not_cinders_signs_nothing(release):
+    r = release
+    code, stranger = S.look(r.root, r.folder), os.urandom(32)
+    good = key_text(r.seed)
+    for text, why in [(key_text(stranger), "not Cinder's release key"), (key_text(r.seed, b"aes256-ctr"), "passphrase"),
+                      ("", "OpenSSH's format"), ("a password", "OpenSSH's format"), (public_line(r.seed), "OpenSSH's format"),
+                      (good[:150], "OpenSSH's format"), (good.replace(S.END, ""), "OpenSSH's format"),
+                      (good.replace("A", "B", 1), "OpenSSH's format"), (S.BEGIN + S.END, "OpenSSH's format")]:
+        with pytest.raises(ValueError, match=why) as e:
+            S.sign(r.root, r.folder, code, ask=lambda text=text: text)
+        assert "a password" not in str(e.value) and good.split("\n")[2] not in str(e.value)
+        assert unsigned(r.folder)
+
+
+def test_a_damaged_signature_is_noticed(release):
+    r = release
+    code = S.look(r.root, r.folder)
+    S.write_signatures(r.folder, r.seed, r.key)
+    shutil.copyfile(r.folder / "manifest.txt.sig", r.folder / "manifest.json.sig")
+    with pytest.raises(ValueError, match="signature"):
+        S.check(r.root, r.folder, code)
+
+
+def test_the_command_says_what_happened_and_never_the_key(release, monkeypatch, capsys):
+    r = release
+    monkeypatch.setattr(S, "ROOT", r.root)
+    monkeypatch.setattr(S.sign, "__defaults__", (lambda: key_text(r.seed),))
+    assert S.main(["look", str(r.folder)]) == 0
+    code = capsys.readouterr().out.split()[-1]
+    assert S.main(["sign", str(r.folder), "--tested", "0" * 64]) == 1
+    assert capsys.readouterr().out.startswith("STOP: ") and unsigned(r.folder)
+    assert S.main(["sign", str(r.folder), "--tested", code]) == 0
+    out = capsys.readouterr()
+    assert out.out.splitlines()[-1].startswith("ALL GOOD: signed") and not out.err
+    assert not any(line in out.out for line in key_text(r.seed).splitlines())
+    assert S.main(["check", str(r.folder), "--tested", code]) == 0
+    assert capsys.readouterr().out.startswith("ALL GOOD: ")
+
+
+def test_key_check_only_says_whether_it_is_the_right_key(release, monkeypatch, capsys):
+    r = release
+    monkeypatch.setattr(S, "ROOT", r.root)
+    before = {p: p.read_bytes() for p in r.root.parent.rglob("*") if p.is_file()}
+    for text, code in ((key_text(r.seed), 0), (key_text(os.urandom(32)), 1), ("a password", 1)):
+        monkeypatch.setattr(S.key_check, "__defaults__", (lambda text=text: text,))
+        assert S.main(["key-check"]) == code
+        out = capsys.readouterr().out
+        assert out.startswith("STOP: " if code else "ALL GOOD: ") and "a password" not in out
+        assert not any(line in out for line in text.splitlines())
+    assert {p: p.read_bytes() for p in r.root.parent.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows console")
+@pytest.mark.parametrize("pasted", [True, False])
+def test_nothing_that_was_pasted_is_left_for_the_shell(monkeypatch, capsys, pasted):
+    """A shell would run what is left over, and keep it in its history."""
+    key = key_text(os.urandom(32))
+    # a whole key and what comes after it, or the lines without the first one: the first Enter ends that
+    waiting = list((key if pasted else key.split("\n", 1)[1]).replace("\n", "\r") + "\rmore\r")
+    monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(
+        getwch=lambda: waiting.pop(0), kbhit=lambda: bool(waiting)))
+    got = S._hidden_line("Key: ")
+    assert not waiting
+    assert (S.seed_of(got) if pasted else got) == (S.seed_of(key) if pasted else key.split("\n")[1])
+    assert capsys.readouterr().out == "Key: \n"

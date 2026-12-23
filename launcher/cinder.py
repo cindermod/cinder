@@ -37,6 +37,7 @@ Usage (pythonw for no console; launcher\\Cinder.cmd does that):
   Cinder.exe --expand-brotli IN OUT   decompress a brotli file (Discord's .distro package) and exit:
                 0 when done, else non-zero and a message on stderr. install.ps1 uses it on a
                 Windows PowerShell 5.1 with no other brotli decoder (no pwsh, brotli or node).
+  Cinder.exe --fetch-installer ...    CinderInstaller.exe asks its own copy for the newest one (newest.py).
 
 launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key optional):
   source        the Phoenix folder to use instead of %LOCALAPPDATA%\\Discord (a Phoenix the
@@ -976,7 +977,7 @@ def ask_paused_update(approval):
     has no Updater page, so a window asks whether to install the release that supports it. On its
     own thread, so the watcher keeps going. Yes writes an "install" request naming the release
     (version and build) and the Discord build that were shown: tick counts it only for those.
-    (The release manifest is not signed yet, so nothing installs without this yes.)"""
+    (Nothing installs without this yes, also with a valid signature.)"""
     version, build, discord_build = approval["version"], approval["build"], approval["discord"]
 
     def run():
@@ -1404,6 +1405,9 @@ def main(argv=None):
     diagnostic = _diagnostic_options(options)
     if not diagnostic and argv and argv[0] == "--expand-brotli":
         return expand_brotli_cli(argv[1:])
+    if not diagnostic and argv and argv[0] == "--fetch-installer":
+        import newest
+        return newest.main(argv[1:])
     ch = channel_from(argv, sys.executable if buildinfo.FROZEN else None)
     use_channel(ch if ch in buildinfo.CHANNEL_DIRS else "stable")   # a wrong --channel: argparse says so
     if diagnostic:

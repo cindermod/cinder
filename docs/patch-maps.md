@@ -196,7 +196,7 @@ Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which 
   - Exe: `Discord.app/Contents/MacOS/Discord`, from the osx-arm64 `.distro` (`Discord PTB` and `Discord Canary` in both places on those channels); the unpack keeps it and `Info.plist`.
   - The mac runtime's required symbols (`cinder_symbols.required("m")`) must be found, as the launcher requires.
 - **ios:**
-  - Exe: `Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient` in a decrypted IPA.
+  - Exe: `Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient` in the app's IPA, readable program file needed.
   - `unpack` reads the IPA (a zip) in Python and keeps only that binary and `Payload/Discord.app/Info.plist`.
   - The stock folder is named `phoenix-<app version>`, for example `phoenix-359.0`. The app's `CFBundleVersion` becomes the map's `discord.app_build`. A map is keyed by the app version (its name), that build, and the binary's sha256 (`files`).
   - Nothing is required, because there is no iOS runtime yet.

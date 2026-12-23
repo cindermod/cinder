@@ -19,16 +19,14 @@ State for the launcher, the runtime's notice and the Updater page: update.json (
 from the runtime: update-request.json ({"action": "check" | "install" | "restart"}).
 launcher.json "updates": "notify" (default), "auto" or "off"; "update_base" overrides the base URL
 (else install.json "base_url", else DEFAULT_BASE, the /dl tree: manifest.json and <version>/<name>).
-With no base at all (DEFAULT_BASE None, a build made without a release location) nothing is checked. "notify" is the default until releases are signed (an Ed25519 manifest.json.sig checked
-against a key built into Cinder.exe, docs/updater.md): today the SHA-256s come from the same
-manifest, so a download is only as trustworthy as the HTTPS server, and Cinder asks first. Until
-then nothing is staged or installed without the user's yes (the Updater page, tick's ask() while
-Cinder is paused) or "auto", which the user turns on; TODO: relax this once the signature is checked.
+With no base at all (DEFAULT_BASE None), nothing is checked. A pinned release key requires a
+detached OpenSSH signature before decoding remote offers. Notify mode still requires consent
+for the exact version and build shown. Start with a trusted installer or launcher.
 
 The applier holds update.lock while it swaps app\\ and patches; update.json "applying" records
 what it was doing, so a round after a crash can finish the rollback (finish_interrupted).
 """
-import contextlib, hashlib, json, os, re, shutil, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+import base64, contextlib, hashlib, json, os, re, shutil, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 if not getattr(sys, "frozen", False):
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
@@ -297,11 +295,75 @@ def files_base(final_manifest_url):
     return os.path.dirname(final_manifest_url)
 
 
+RELEASE_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
+
+
+def _ssh_strings(blob, count):
+    """count length-prefixed fields, and nothing after them."""
+    out = []
+    for _ in range(count):
+        n = int.from_bytes(blob[:4], "big")
+        if len(blob) < 4 + n:
+            raise ValueError("cut short")
+        out.append(blob[4:4 + n])
+        blob = blob[4 + n:]
+    if blob:
+        raise ValueError("something after the end")
+    return out
+
+
+def _ssh_string(data):
+    return len(data).to_bytes(4, "big") + data
+
+
+def verify_manifest(data, signature, namespace=b"cinder-release-json", key=None):
+    """Raises ValueError unless signature is `ssh-keygen -Y sign`'s, made with key (RELEASE_KEY) over exactly
+    these bytes. Checked here and not by ssh-keygen, which a machine may not have: without it nobody
+    there could update. The format is OpenSSH's PROTOCOL.sshsig."""
+    pinned = key or RELEASE_KEY
+    if not pinned:
+        raise ValueError("no release signing key pinned in this build")
+    import ed25519   # patcher/, in Cinder.exe already for the patch maps
+    try:
+        lines = signature.decode("ascii").strip().splitlines()
+        if lines[0] != "-----BEGIN SSH SIGNATURE-----" or lines[-1] != "-----END SSH SIGNATURE-----":
+            raise ValueError("not an SSH signature")
+        blob = base64.b64decode("".join(lines[1:-1]), validate=True)
+        if blob[:10] != b"SSHSIG\0\0\0\1":
+            raise ValueError("not a version 1 SSH signature")
+        key, space, reserved, hashed, sig = _ssh_strings(blob[10:], 5)
+        # The signature names its own key, purpose and hash: none of them is taken on trust.
+        if key != base64.b64decode(pinned.split()[1], validate=True):
+            raise ValueError("made with another key")
+        if space != namespace or hashed not in (b"sha512", b"sha256"):
+            raise ValueError("made for something else")
+        kind, public = _ssh_strings(key, 2)
+        sig_kind, raw = _ssh_strings(sig, 2)
+        if kind != b"ssh-ed25519" or sig_kind != kind:
+            raise ValueError("not an Ed25519 signature")
+        signed = b"SSHSIG" + b"".join(map(_ssh_string, (
+            space, reserved, hashed, hashlib.new(hashed.decode(), data).digest())))
+        if not ed25519.verify(public, signed, raw):
+            raise ValueError("not made for this manifest")
+    except (ValueError, IndexError) as e:
+        raise ValueError(f"release signature verification failed: {e}") from e
+
+
 def read_manifest(base, opener=open_url):
     """(manifest, base for its files). Raises ValueError for anything that is not a Cinder manifest."""
     stream, final = opener(join(base, "manifest.json"))
     with contextlib.closing(stream):
-        data = stream.read(4 << 20)
+        data = stream.read((4 << 20) + 1)
+    if len(data) > 4 << 20:
+        raise ValueError("release manifest too large")
+    remote = base.lower().startswith("https://") or not local_ok()
+    if remote:   # (always, also in a build without a key: verify_manifest refuses everything then)
+        stream, _ = opener(join(files_base(final), "manifest.json.sig"))
+        with contextlib.closing(stream):
+            signature = stream.read(16385)
+        if not signature or len(signature) > 16384:
+            raise ValueError("invalid release signature size")
+        verify_manifest(data, signature)
     try:
         m = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as e:
@@ -490,7 +552,7 @@ def staged(paths, version, build=None):
     except ValueError:
         return None
     s = read_json(os.path.join(d, "staged.json"))
-    if s.get("version") != version or not os.path.isfile(os.path.join(d, "app", "Cinder.exe")):
+    if s.get("trust") != RELEASE_KEY or s.get("version") != version or not os.path.isfile(os.path.join(d, "app", "Cinder.exe")):
         return None
     if build is not None and s.get("build") != build:
         return None
@@ -586,7 +648,7 @@ def stage(paths, m, fbase, opener=open_url):
         f.write(m.get("build") or version)
     shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.ps1"))
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
-    write_json(os.path.join(dest, "staged.json"), {"version": version, "build": m.get("build") or version,
+    write_json(os.path.join(dest, "staged.json"), {"trust": RELEASE_KEY, "version": version, "build": m.get("build") or version,
                                                     "staged": now_iso(), "discord_builds": sorted(d.get("builds") or {}),
                                                     "unlisted": d.get("unlisted")})
     st = load_state(paths)
@@ -696,12 +758,8 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         else:
             _log("an %s request that names no release: nothing is installed for it, checking", req)
             req = "check"
-    # Paused for this Discord build (stock Discord runs, with no Updater page): the release
-    # manifest is not signed yet, so in notify mode only a yes to ask() for this very release and
-    # Discord build installs. A wish without that scope (left by an older Cinder) or for another
-    # release or build is dropped, and ask() asks again. "updates": "auto" is the user's own choice.
-    # TODO: this may install by itself again once read_manifest verifies manifest.json.sig (the
-    # manifest-signing PR); until then keep asking.
+    # While paused there is no Updater page. In notify mode a yes to ask() covers only
+    # the displayed release and Discord build, even with a valid signature.
     paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
     paused_here = bool(paused) and paused == discord_build and mode != "auto"
 
@@ -1049,6 +1107,15 @@ def _apply(paths, version, run, procs, discord_build):
         save_state(paths, st)
         return 1, False
     old = installed_build(paths)
+    if parse_version(old) and parse_version(version) <= parse_version(old):
+        # Installed by hand after this one was downloaded. check() compared with the Cinder of that time.
+        st.update(state="idle", current=old, error=None)
+        for k in ("attempts", "retry_after", "retry_for", "restart", "wanted", "wanted_for"):
+            st.pop(k, None)
+        save_state(paths, st)
+        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _log("Cinder %s stays: the downloaded %s is not newer", old, version)
+        return 1, False
     app_exe = os.path.join(paths.app, "Cinder.exe")
     if busy(paths, procs):
         _log("Discord with Cinder is open again: Cinder %s waits for the next time it closes", version)

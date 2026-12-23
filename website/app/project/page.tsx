@@ -1,11 +1,18 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
 import AuthorList from '../../components/AuthorList';
+import SourceCredit from '../../components/SourceCredit';
 import links from '../../components/links.json';
 import content from '../../generated/content.json';
 import plugins from '../../generated/plugins.json';
 
 export const metadata = { title: 'About Cinder' };
+
+function authorsOf(plugin: string) {
+  const entry = plugins.find(([name]) => name === plugin);
+  if (!entry) throw new Error('No plugin called ' + plugin);
+  return { plugin, ids: entry[3] };
+}
 
 export default function About() {
   return (
@@ -81,11 +88,23 @@ export default function About() {
             </div>
             <div>
               <dt>BetterFormattingRedux</dt>
-              <dd>Zerebos’s work is the basis for BetterFormatting.</dd>
+              <dd>
+                <SourceCredit
+                  {...authorsOf('BetterFormatting')}
+                  work="work is the basis for BetterFormatting."
+                  unnamed="The basis for BetterFormatting."
+                />
+              </dd>
             </div>
             <div>
               <dt>UpsideDownText</dt>
-              <dd>smokeygigabit’s Vencord plugin, adapted for Cinder.</dd>
+              <dd>
+                <SourceCredit
+                  {...authorsOf('UpsideDownText')}
+                  work="Vencord plugin, adapted for Cinder."
+                  unnamed="A Vencord plugin, adapted for Cinder."
+                />
+              </dd>
             </div>
             <div>
               <dt>DiscordPhoenixPatcher</dt>
