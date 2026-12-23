@@ -17,6 +17,7 @@ PATCHES = {
     "crash-reports-off": "crash reports off (Discord's mod scan, injected.rs, only runs to tag them)",
     "krisp-host-check": "Krisp's 'exe signed by Discord' check always passes (the patched exe is not signed)",
     "app-access": "opens Discord's access gate",
+    "app-access-off": "gives Discord's access gate back where it was opened before",
     "entry-loader": "loads Cinder (vpcore.dll) from the app folder at startup; without the DLL Discord starts unmodded",
 }
 

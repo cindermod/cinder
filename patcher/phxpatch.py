@@ -8,6 +8,7 @@ refuses, so a changed build fails loudly instead of being corrupted.
 Usage:
   python phxpatch.py check  <Discord.exe>              # locate only, print plan
   python phxpatch.py patch  <Discord.exe> <out.exe>    # write patched copy
+  python phxpatch.py access-check <Discord.exe>        # can the app-access patch open the gate here?
 """
 import sys, bisect, hashlib, re, struct
 import numpy as np
@@ -10408,17 +10409,27 @@ def add_entry_loader(data, dll, record=None):
 
 
 
-# Experiments gating who may use Phoenix at all ("No Access: This client is only
-# available for select users"). Same idea as Vendicated/DiscordPhoenixPatcher's
-# host patch: every function that reads one of these experiment definitions is
-# made to return Some(true). Only when asked for (update.py --app-access,
-# or launcher.json's app_access, which install.ps1 sets).
+# Experiments gating who may use Phoenix at all ("No Access: This client is only available for
+# select users"). Only when asked for (update.py --app-access, or launcher.json's app_access, which
+# install.ps1 sets).
+#
+# The patch changes one answer, the gate's: a short function B that asks the experiment's evaluator
+# E (call E; cmp al, 1; sete al) gets `mov al, 1; nop` in place of the sete, so it answers yes.
+# Its first checks stay, and E is left as it is: the exposure log, the evaluator's only other
+# caller, still gets the user's own value. They are found from that log, a small function X that
+# names one of these experiments: it calls a wrapper W (a lock around E), compares the result with
+# 2 (none) and passes it on to the logger. Anything that doesn't fit exactly is refused.
 APP_ACCESS_EXPERIMENTS = [
     "2026-11-phoenix-app-access", "2026-12-phoenix-app-access", "2026-12-phoenix-app-access-desktop",
     "2027-01-phoenix-app-access", "2027-01-phoenix-app-access-desktop",
     "2027-02-phoenix-app-access", "2027-02-phoenix-app-access-desktop",
     "2027-03-phoenix-app-access", "2027-03-phoenix-app-access-desktop",
 ]
+ACCESS_STOCK = bytes.fromhex("0f94c0")     # sete al
+ACCESS_OPEN = bytes.fromhex("b00190")      # mov al, 1; nop
+_ACCESS_SMALL = 0x60                       # most bytes X and W may have
+_ACCESS_GATE_MAX = 0x40                    # most bytes B may have
+_ACCESS_NEAR = 0x40                        # how near a definition E must point
 
 
 def _qwords(img):
@@ -10434,59 +10445,171 @@ def _qwords(img):
     return out
 
 
-def _leaf_bounds(img, site):
-    """Function containing site; tiny leaf stubs have no .pdata, so bound them by int3 padding."""
-    try:
-        return img.func_of(site)
-    except PatchError:
-        off = img.rva_to_off(site)
-        b = off
-        while img.data[b - 1] != 0xCC and off - b < 64:
-            b -= 1
-        e = off
-        while img.data[e] != 0xCC and e - off < 64:
-            e += 1
-        if img.data[b - 1] != 0xCC or img.data[e] != 0xCC:
-            raise
-        return site - (off - b), site + (e - off)
+def _access_disasm(img, beg, end):
+    """img.disasm, also for an image without a disassembler of its own (a mapped one)."""
+    cs = getattr(img, "cs", None) or Cs(CS_ARCH_X86, CS_MODE_64)
+    off = img.rva_to_off(beg)
+    return list(cs.disasm(bytes(img.data[off:off + end - beg]), beg))
 
 
-def patch_app_access(img):
+def _access_target(x):
+    return int(x.op_str, 16) if x.op_str.startswith("0x") else None
+
+
+def _access_rip_targets(code):
+    out = []
+    for x in code:
+        m = re.search(r"\[rip ([+-]) (0x[0-9a-f]+)\]", x.op_str)
+        if m:
+            d = int(m.group(2), 16)
+            out.append(x.address + x.size + (d if m.group(1) == "+" else -d))
+    return out
+
+
+def _access_calls(img, target):
+    """call rel32 sites landing on target: the image's index, or one pass over .text in pieces for an
+    image that keeps no copy of it (a mapped one, which has find_refs)."""
+    if not hasattr(img, "find_refs") and getattr(img, "text", None) is not None:
+        return _call_sites(img, target)
+    t = img.secs[".text"]
+    out, piece = [], 1 << 22
+    for at in range(0, t.SizeOfRawData - 5, piece):
+        off = t.PointerToRawData + at
+        b = np.frombuffer(bytes(img.data[off:off + min(piece + 4, t.SizeOfRawData - at)]), dtype=np.uint8)
+        n = len(b) - 4
+        idx = np.nonzero(b[:n] == 0xE8)[0]
+        rel = np.zeros(len(idx), dtype=np.uint32)
+        for k in range(4):
+            rel |= b[idx + 1 + k].astype(np.uint32) << np.uint32(8 * k)
+        site = idx.astype(np.int64) + t.VirtualAddress + at
+        out += [int(s) for s in site[site + 5 + rel.view(np.int32) == target]]
+    return out
+
+
+def _access_slots(img):
+    """Where the experiments' names sit as &'static str slices (pointer, length) in .rdata/.data,
+    and the pointers to those. (no slot, False) when no name is in the build at all."""
     qws = _qwords(img)
     slots, present = set(), False
     for name in APP_ACCESS_EXPERIMENTS:
         strs = img.strings(name)
-        if not strs:
-            continue
-        present = True
+        present = present or bool(strs)
         for st in strs:
             for va, a in qws:
                 for i in np.nonzero(a[:-1] == img.base + st)[0]:
-                    if int(a[i + 1]) == len(name):          # &'static str slice of exactly this name
+                    if int(a[i + 1]) == len(name):
                         slots.add(va + int(i) * 8)
-    if not present:
-        raise PatchError("no phoenix-app-access experiment in this build (gate moved?)")
-    # one level of indirection (GOT-like pointer tables)
     for va, a in qws:
         for slot in list(slots):
             for i in np.nonzero(a == img.base + slot)[0]:
                 slots.add(va + int(i) * 8)
-    funcs = set()
-    for slot in slots:
-        for site in img.refs(slot):
-            funcs.add(_leaf_bounds(img, site))
-    if not funcs:
-        # 2.0.101652 no longer keeps the experiment in a definition slot: it is evaluated inside an
-        # async state machine and only the name is referenced, for the exposure log. Not ported.
-        raise PatchError("app-access experiment definitions found but nothing reads them "
-                         "(read inline on this build; not ported)")
-    edits = []
-    for beg, end in sorted(funcs):
-        if end - beg < 3:
-            raise PatchError(f"evaluator at {beg:#x} too small")
-        off = img.rva_to_off(beg)
-        edits.append((beg, bytes(img.data[off:off + 3]), b"\xB0\x01\xC3", f"evaluator {beg:#x} -> mov al,1; ret (Some(true))"))
-    return edits
+    return slots, present
+
+
+def _access_logs(img):
+    """(X, W) for every small function X naming an app-access experiment with one call (W), a
+    `cmp al, 2` and a jmp at its end."""
+    out = set()
+    strs = {name: img.strings(name) for name in APP_ACCESS_EXPERIMENTS}
+    if hasattr(img, "find_refs"):   # a mapped image: all of them in one pass
+        img.find_refs([st for v in strs.values() for st in v])
+    for name in APP_ACCESS_EXPERIMENTS:
+        for st in strs[name]:
+            for site in img.refs(st):
+                try:
+                    beg, end = img.func_of(site)
+                except PatchError:
+                    continue
+                if end - beg > _ACCESS_SMALL:
+                    continue
+                code = _access_disasm(img, beg, end)
+                calls = [_access_target(x) for x in code if x.mnemonic == "call"]
+                if (len(calls) == 1 and calls[0] is not None and code and code[-1].mnemonic == "jmp"
+                        and any(x.mnemonic == "cmp" and x.op_str == "al, 2" for x in code)):
+                    out.add((beg, calls[0]))
+    return sorted(out)
+
+
+def app_access_gate(img):
+    """(rva, bytes there) of the `sete al` in the gate's question B; PatchError when anything on the
+    way doesn't fit exactly. The bytes are ACCESS_STOCK, or ACCESS_OPEN where it was opened already."""
+    slots, present = _access_slots(img)
+    if not present:
+        raise PatchError("no phoenix-app-access experiment in this build (gate moved?)")
+    logs = _access_logs(img)
+    if len(logs) != 1:
+        raise PatchError(f"app-access: {len(logs)} exposure logs for the experiments, expected 1")
+    _, w = logs[0]
+    wb, we = img.func_of(w)
+    if wb != w or we - wb > _ACCESS_SMALL:
+        raise PatchError(f"app-access: the log's call {w:#x} isn't a small function of its own")
+    wcalls = [_access_target(x) for x in _access_disasm(img, wb, we) if x.mnemonic == "call"]
+    if len(wcalls) < 2 or wcalls[1] is None:
+        raise PatchError(f"app-access: wrapper {w:#x} makes {len(wcalls)} calls, the evaluator isn't the second")
+    e = wcalls[1]
+    eb, ee = img.func_of(e)
+    if eb != e:
+        raise PatchError(f"app-access: evaluator {e:#x} isn't the start of a function")
+    if not any(abs(t - s) <= _ACCESS_NEAR for t in _access_rip_targets(_access_disasm(img, eb, ee)) for s in slots):
+        raise PatchError(f"app-access: evaluator {e:#x} doesn't point at an experiment definition")
+    sites = _access_calls(img, e)
+    others = []
+    for c in sites:
+        try:
+            cb, _ = img.func_of(c)
+        except PatchError:
+            cb = None
+        if cb != wb:
+            others.append(c)
+    if len(sites) != 2 or len(others) != 1:
+        raise PatchError(f"app-access: evaluator {e:#x} has {len(sites)} callers, expected the wrapper and one more")
+    c = others[0]
+    bb, be = img.func_of(c)
+    if be - bb > _ACCESS_GATE_MAX:
+        raise PatchError(f"app-access: the evaluator's other caller {bb:#x} has {be - bb:#x} bytes, more than a question")
+    code = _access_disasm(img, bb, be)
+    k = next((i for i, x in enumerate(code) if x.address == c), None)
+    if k is None or k + 2 >= len(code):
+        raise PatchError(f"app-access: the call at {c:#x} isn't an instruction of {bb:#x}")
+    cmp_ = code[k + 1]
+    at = cmp_.address + cmp_.size
+    off = img.rva_to_off(at)
+    now = bytes(img.data[off:off + 3])
+    rest = [x for x in code if x.address >= at + 3]
+    if (f"{cmp_.mnemonic} {cmp_.op_str}" != "cmp al, 1" or now not in (ACCESS_STOCK, ACCESS_OPEN)
+            or not rest or rest[0].address != at + 3 or rest[-1].mnemonic != "ret"
+            or any(x.mnemonic not in ("add", "pop", "ret") for x in rest)
+            or any(x.mnemonic == "add" and not x.op_str.startswith("rsp, ") for x in rest)):
+        raise PatchError(f"app-access: {bb:#x} doesn't end in `call E; cmp al, 1; sete al; ret`")
+    return at, now
+
+
+def patch_app_access(img):
+    """[(rva, old, new, why)]: the gate's question answers yes. Where it was opened already, the edit
+    keeps the bytes as they are."""
+    at, now = app_access_gate(img)
+    why = "the access gate's question answers yes (sete al -> mov al, 1)"
+    return [(at, now, ACCESS_OPEN, why + (", opened already" if now == ACCESS_OPEN else ""))]
+
+
+def unpatch_app_access(img):
+    """[(rva, old, new, why)] that put Discord's own answer back where the gate was opened, else []
+    (also where the gate isn't found: then there is nothing of ours to take back)."""
+    try:
+        at, now = app_access_gate(img)
+    except PatchError:
+        return []
+    return [(at, now, ACCESS_STOCK, "the access gate's question asks again (mov al, 1 -> sete al)")] if now == ACCESS_OPEN else []
+
+
+def app_access_check(img):
+    """None when patch_app_access can open the gate on this build, else why not. A look at the exe
+    alone: no symbol scan."""
+    try:
+        app_access_gate(img)
+        return None
+    except PatchError as e:
+        return str(e)
 
 # (name, function, binaries it applies to)
 PATCHES = [
@@ -10511,13 +10634,28 @@ def plan(img, optional=()):
                 out.append((name,) + e)
         except PatchError as err:
             errors.append((name, str(err)))
+    if "app-access" not in optional and here in OPTIONAL_PATCHES["app-access"][2]:
+        # A Discord whose gate was opened already gets its own answer back when it isn't asked for.
+        out += [("app-access-off",) + e for e in unpatch_app_access(img)]
     return out, errors
 
 
 def main(argv):
-    if len(argv) < 3 or argv[1] not in ("check", "patch"):
+    if len(argv) < 3 or argv[1] not in ("check", "patch", "access-check"):
         print(__doc__)
         return 2
+    if argv[1] == "access-check":
+        img = globals().get("MappedImage", Image)(argv[2])
+        try:
+            at, now = app_access_gate(img)
+        except PatchError as e:
+            print(f"no: {e}")
+            return 1
+        finally:
+            getattr(img, "close", lambda: None)()
+        state = "Discord's own" if now == ACCESS_STOCK else "opened"
+        print(f"yes: Cinder can open the access gate on this build (rva {at:#x}: {now.hex()}, {state})")
+        return 0
     img = Image(argv[2])
     print(f"{argv[2]}  sha256 {hashlib.sha256(img.data).hexdigest()[:16]}")
     edits, errors = plan(img)
