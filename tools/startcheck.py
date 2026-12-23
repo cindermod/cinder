@@ -1,6 +1,8 @@
-"""After a start of Discord with Cinder: one line per feature from cinder.log, works or off and why.
+"""After a start of Discord with Cinder: one line per feature from its log, works or off and why.
 
-    python3 startcheck.py CINDER.LOG [--platform win|linux|osx]        (default: this machine's)
+    python3 startcheck.py LOG [--platform win|linux|osx]        (default: this machine's)
+
+LOG is vpcore.log in Cinder's folder, or cinder.log on a Mac.
 
 "Discord starts" is not a test: a build whose map lacks something starts fine, with Cinder's pages empty. This
 reads the last start in the log. It is one file for Python 3 alone, so it can be copied to a Mac or a VM.
@@ -14,6 +16,8 @@ import sys
 
 START = "cinder: crash reports "               # the first line of every start, on every system
 PAGES_OFF = ("native pages off", "Cinder pages stay empty")
+# core/rest.cpp and rest_mac.cpp: the log has "ready" once Discord has made its first request itself
+REQUESTS = (("rest: ready",), ("RestAPI off", "REST off", "REST hooks off", "own requests off", "no tokio runtime"))
 ENTRY = ("hook settings_page_title", "hook settings_category_header", "hook settings_page_visible")
 
 
@@ -35,6 +39,7 @@ LINES = {
         "menu": (("hook message_menu_collect|hook message_menu_next",), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
         "notices": (("notice: ready",), ("notices fall back to notifications",)),
+        "requests": REQUESTS,
     },
     "linux": {
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
@@ -53,11 +58,13 @@ LINES = {
         "menu": (hooks("message_menu_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: ready",), ("toasts off",)),
         "notices": (("notice: ready",), ("notices fall back to notifications", "notices off")),
+        "requests": REQUESTS,
     },
 }
 NAMES = {"settings": "Cinder in Discord's settings", "pages": "Cinder's settings pages", "plugins": "Plugin list and its settings",
          "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
-         "toasts": "Toasts", "notices": "Notice bar"}
+         "toasts": "Toasts", "notices": "Notice bar",
+         "requests": "Cinder's own web requests"}
 STATUS = {"toast: hook ", "inline icons: paint_line hook "}
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
   1. Discord's settings, then every Cinder page: is it filled, do the switches and dropdowns work?
@@ -103,7 +110,7 @@ def check(text, platform):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Which features of Cinder came up at the last start, from cinder.log.")
+    p = argparse.ArgumentParser(description="Which features of Cinder came up at the last start, from its log (vpcore.log, or cinder.log on a Mac).")
     p.add_argument("log")
     p.add_argument("--platform", choices=sorted(LINES), default={"win32": "win", "darwin": "osx"}.get(sys.platform, "linux"))
     a = p.parse_args(argv)

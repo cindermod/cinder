@@ -34,9 +34,12 @@ LOSES = {
     "menu": "plugins would have no entries in the message menu",
     "toasts": "Cinder's short messages (toasts) would be missing",
     "notices": "Cinder's notice bar would be missing",
+    "requests": "Cinder's own web requests would not work, or be wrong",
+    "events": "what Cinder sends into Discord's live connection could break it",
 }
 
-# One need per line or word: a symbol, or #field. a|b: one of the two is enough. a+b: both together.
+# One need per word: a symbol, or #field. a|b: one of the two is enough. a+b: both together. a?b: b, when the map has a.
+# #field=1/2: the field, and with a value the runtime knows.
 # Elements: ui/native_page.cpp native_page_init, what turns "native pages off" everywhere
 ELEMENTS = "ui_div ui_gap ui_items_center ui_child_div ui_child_str ui_child_any ui_div_into_any"
 WIDGETS = "ui_switch_new ui_switch_row ui_button_new ui_child_button ui_select_new ui_select_label ui_select_options ui_select_value ui_select_into_any"
@@ -45,6 +48,10 @@ SIZES = "#ui_switch_size #ui_switch_inner #ui_switch_slot #ui_button_size #ui_bu
 TEXT_FIELDS = ("ui_field_state_new ui_field_state_text ui_text_input_new ui_text_input_placeholder ui_child_text_input ui_entity_map_get "
                "ui_update_entity ui_field_set_value_call")
 ENTRY = "settings_page_title settings_page_visible settings_category_header settings_page_icons settings_page_dispatch"
+# core/rest.cpp and platform/mac/rest_mac.cpp build a request's options themselves, for these two layouts
+REQUESTS = ("rest_request rest_future_poll rest_future_drop bytes_static_clone tokio_try_current tokio_enter rust_dealloc "
+            "#rest_opts_size=0x2a0/0x2b8")
+EVENTS = "gateway_ws_next?#ws_message_tag"
 NOTICES = "shown_notice_get shown_notice_set shown_notice_clear shown_notice_render_ret"
 
 WIN = f"{ELEMENTS} ui_alloc_or_oom|rust_alloc #ui_style_box"           # flex and flex_col have stand-ins there
@@ -65,6 +72,8 @@ NEEDS = {
         "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
         "toasts": "toast_show theme_current",
         "notices": f"{NOTICES} shown_notice_dismiss_click string_clone",
+        "requests": REQUESTS,
+        "events": EVENTS,
     },
     ("linux", "x64"): {
         "settings": f"{ENTRY} settings_page_changed #settings_page_off #settings_prev_off #settings_category_table #settings_jump_table",
@@ -78,16 +87,19 @@ NEEDS = {
         "pages": f"{MAC} {MAC_WIDGETS}",
         "plugins": f"{MAC_WIDGETS} {TEXT_FIELDS} ui_field_set_value_vtable",
         "version": f"ui_site_settings_footer {MAC}",
-        "text": "text_paint paint_svg rust_alloc rust_dealloc",
+        "text": "text_paint paint_svg rust_alloc rust_dealloc #text_run_size",
         "menu": "message_menu_item message_menu_collect #menu_ctx_message",
         "toasts": "toast_show theme_current smolstr_new",
         "notices": f"{NOTICES} shown_notice_dismiss rust_alloc",
+        "requests": f"{REQUESTS} #rest_future_size",
+        "events": EVENTS,
     },
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
-NOT_YET = {("linux", "x64"): {"menu": "message_menu_item", "toasts": "toast_show", "notices": "shown_notice_get"}}
-# Needed, although the runtime doesn't ask for them yet: it uses fixed sizes on the Mac, which are wrong since 2.0.101989.
-AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES}"}
+NOT_YET = {("linux", "x64"): {"menu": "message_menu_item", "toasts": "toast_show", "notices": "shown_notice_get",
+                               "requests": "rest_request", "events": "gateway_ws_next"}}
+# Needed, although the runtime doesn't ask for them yet: it uses fixed values on the Mac, which are wrong since 2.0.101989.
+AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES} #text_run_size #rest_opts_size #ws_message_tag"}
 
 # What the same source files ask for and can do without: names -> what is lost
 NICE = {
@@ -113,6 +125,7 @@ NICE = {
     # other parts of Cinder in the same files, each off by itself
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",
+    "rest_encode_body": "plugins that change what Discord sends",
     "ui_site_rail_item #rail_items": "plugins' parts in the server list, and tooltips",
     "ui_site_typing": "plugins' parts next to the typing line",
     "settings_sidebar": "nothing on the Mac: only a test build asks for it",
@@ -126,18 +139,28 @@ NICE = {
 }
 
 
-def _has(m, name):
-    part = m.get("fields" if name.startswith("#") else "symbols")
-    return isinstance(part, dict) and part.get(name.lstrip("#")) is not None
+def _wrong(m, name):
+    """None when m has the name, else how to say what is wrong with it."""
+    field, (name, _, known) = name.startswith("#"), name.lstrip("#").partition("=")
+    part = m.get("fields" if field else "symbols")
+    value = part.get(name) if isinstance(part, dict) else None
+    if value is None:
+        return f"{name} (a field)" if field else name
+    if known and value not in [int(k, 0) for k in known.split("/")]:
+        return f"{name} (a field: the runtime knows {known.replace('/', ' and ')}, not {hex(value) if isinstance(value, int) else 'this'})"
+    return None
 
 
 def lacks(m, needs):
     """The needs that m doesn't meet, as names. Of alternatives, the one the least is missing of (the first of equals)."""
     out = []
     for need in needs.split():
-        ways = [[n for n in way.split("+") if not _has(m, n)] for way in need.split("|")]
-        out += [n for n in min(ways, key=len) if n not in out]
-    return [n.lstrip("#") + " (a field)" if n.startswith("#") else n for n in out]
+        only_with, _, need = need.rpartition("?")
+        if only_with and _wrong(m, only_with):
+            continue
+        ways = [[w for w in (_wrong(m, n) for n in way.split("+")) if w] for way in need.split("|")]
+        out += [w for w in min(ways, key=len) if w not in out]
+    return out
 
 
 @functools.lru_cache(maxsize=1)
@@ -196,7 +219,7 @@ SYSTEMS = {"win": "Windows", "linux": "Linux", "osx": "Mac"}
 
 
 def _sentence(m, items):
-    return f"on {SYSTEMS[_where(m)[0][0]]}, " + "; ".join(f"{x.loses} (not found: {', '.join(x.names)})" for x in items)
+    return f"on {SYSTEMS[_where(m)[0][0]]}, " + "; ".join(f"{x.loses} (missing: {', '.join(x.names)})" for x in items)
 
 
 def why_not(m):

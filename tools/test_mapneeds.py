@@ -20,9 +20,10 @@ from mapapply import FINDERS  # noqa: E402
 SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "core/inline_icons.cpp")
 MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
-    "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp"),
+    "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp"),
     "linux": SHARED,
-    "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp"))
+    "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
+                                       "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
 }
 
@@ -99,15 +100,18 @@ def runtime_asks(platform):
     for f in SOURCES[platform]:
         with open(os.path.join(RUNTIME, f), encoding="utf-8") as src:
             out |= asked(src.read(), platform, f)
-    if platform == "win":                                       # vpcore.cpp has much more: only its table of paint hooks
-        with open(os.path.join(RUNTIME, "core", "vpcore.cpp"), encoding="utf-8") as src:
-            table = re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', src.read())
-        out |= set(re.findall(r'"([a-z_]+)"', table[1]))
+    # The files with the gateway have much more: only what puts events into it, and vpcore.cpp's table of paint hooks.
+    if platform != "linux":
+        with open(os.path.join(RUNTIME, "core/vpcore.cpp" if platform == "win" else MAC + "gateway_mac.cpp"), encoding="utf-8") as src:
+            text = src.read()
+        out |= {"#" * (n == "ws_message_tag") + n for n in re.findall(r'"(gateway_ws_next|ws_message_tag)"', text)}
+        if platform == "win":
+            out |= set(re.findall(r'"([a-z_]+)"', re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', text)[1]))
     return out
 
 
 def names(needs):
-    return set(re.split(r"[\s|+]+", needs.strip()))
+    return set(re.split(r"[\s|+?]+", re.sub(r"=\S+", "", needs).strip()))
 
 
 NICE = set().union(*map(names, mn.NICE))
@@ -152,9 +156,11 @@ def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000
          "signature": None}
     for needs in mn.NEEDS[system].values():
         for need in needs.split():
-            for n in need.split("|")[-1].split("+"):
+            for n in need.replace("?", "+").split("|")[-1].split("+"):
+                n, _, known = n.partition("=")
                 if n not in without:
-                    m["fields" if n[0] == "#" else "symbols"][n.lstrip("#")] = 8 if n[0] == "#" else {"rva": "0x1000", "head": "00" * 16}
+                    m["fields" if n[0] == "#" else "symbols"][n.lstrip("#")] = \
+                        int(known.split("/")[0] or "8", 0) if n[0] == "#" else {"rva": "0x1000", "head": "00" * 16}
     return m
 
 
@@ -180,14 +186,14 @@ def test_each_feature_is_missed(system, allow):
     assert mn.missing(a_map(system)) == {} and mn.why_not(a_map(system)) is None
     for feature, needs in mn.NEEDS[system].items():
         for need in needs.split():
-            gone = mn.missing(a_map(system, without=names(need)))
+            gone = mn.missing(a_map(system, without=names(need.rpartition("?")[2])))
             assert feature in gone and gone[feature].loses == mn.LOSES[feature] and gone[feature].reason is None, need
 
 
 def test_the_mac_map_that_started_all_this(allow):
     m = a_map(("osx", "arm64"), without={"ui_flex", "ui_flex_col", "ui_gap", "text_paint", "#ui_style_box"})
     why = mn.why_not(m)
-    assert why.startswith("on Mac, Cinder's settings pages would be empty (not found: ui_gap, ui_flex, ui_flex_col, ui_style_box (a field))")
+    assert why.startswith("on Mac, Cinder's settings pages would be empty (missing: ui_gap, ui_flex, ui_flex_col, ui_style_box (a field))")
     assert set(mn.missing(m)) == {"pages", "version", "text"} and "text_paint" in why
 
 
@@ -201,10 +207,38 @@ def test_one_of_two_ways_is_enough(allow):
     assert mn.missing(m) == {}
 
 
+def test_the_values_of_a_request(allow):
+    for system in (("win", "x64"), ("osx", "arm64")):
+        m = a_map(system)
+        for size in (0x2a0, 0x2b8):
+            m["fields"]["rest_opts_size"] = size
+            assert mn.missing(m) == {}
+        for size, said in ((0x2c8, "not 0x2c8"), ("0x2b8", "not this"), ([], "not this")):
+            m["fields"]["rest_opts_size"] = size
+            assert set(mn.missing(m)) == {"requests"} and said in mn.why_not(m)
+    with open(os.path.join(RUNTIME, "core", "rest.cpp"), encoding="utf-8") as f:
+        known = re.search(r"kOptsOld = (0x\w+), kOptsNew = (0x\w+);", f.read())
+    assert f"#rest_opts_size={known[1]}/{known[2]}" in mn.REQUESTS, "the runtime knows other sizes now"
+
+
+def test_the_tag_is_only_needed_with_its_hook(allow):
+    m = a_map(without={"#ws_message_tag"})
+    assert set(mn.missing(m)) == {"events"}
+    del m["symbols"]["gateway_ws_next"]
+    assert mn.missing(m) == {}
+
+
+def test_the_list_can_move():
+    """It goes along with Cinder one day, without the rest of tools/."""
+    with open(mn.__file__, encoding="utf-8") as f:
+        found = set(re.findall(r"^\s*(?:import|from) (\w+)", f.read(), re.M))
+    assert found and found <= set(sys.stdlib_module_names)
+
+
 def test_a_strange_map_or_system_raises_nothing(allow):
     for m in ({}, [], None, {"discord": "x"}, {"discord": {"platform": ["win"]}}, {"discord": {"platform": "ios", "arch": "arm64"}}):
         assert mn.missing(m) == {} and mn.why_not(m) is None and mn.excepted(m) == []
-    assert len(mn.missing({"discord": a_map()["discord"], "symbols": [], "fields": "x"})) == len(mn.NEEDS["win", "x64"])
+    assert len(mn.missing({"discord": a_map()["discord"], "symbols": [], "fields": "x"})) == len(mn.NEEDS["win", "x64"]) - 1        # "events" needs its hook
 
 
 def test_an_exception_is_for_one_map_and_one_feature(allow):
@@ -398,7 +432,8 @@ def test_startcheck_knows_the_runtimes_lines():
                     text[p] += for_platform(src, p) if "platform" not in folder else src
     for platform, features in startcheck.LINES.items():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
-        assert set(features) == set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) and set(features) <= set(startcheck.NAMES)
+        # not "events": without it they only come later, and the log has no word for a wrong one
+        assert set(features) == set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events"} and set(features) <= set(startcheck.NAMES)
         for needed, off in features.values():
             for piece in (w for x in needed for w in x.split("|")):
                 if piece.startswith("hook "):
@@ -406,5 +441,5 @@ def test_startcheck_knows_the_runtimes_lines():
                 else:
                     assert piece in logged or re.sub("(found|ready)$", "%s", piece) in logged, piece
             for piece in off:
-                if piece != "site settings_footer":                             # "ui: site %s not found on this build"
+                if piece not in ("site settings_footer", "own requests off"):   # "ui: site %s not found on this build"; the Mac says it soon
                     assert piece in logged, f"{platform}: nothing logs {piece!r}"
