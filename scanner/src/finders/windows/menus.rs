@@ -21,6 +21,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "menu_guild_finish" => finisher(s, SERVER),
         "menu_guild_item_new" => guild_item_new(s, SERVER),
         "menu_guild_click" => guild_click(s),
+        "menu_emoji_build" => emoji_build_checked(s),
         "menu_chain_item_new" => Ok(chain(s)?.item_new),
         "menu_chain_icon" => Ok(chain(s)?.icon),
         "menu_chain_push" => Ok(chain(s)?.push),
@@ -178,13 +179,63 @@ fn guild_click(s: &Scan) -> R<u64> {
 
 // ---------------------------------------------------------------- the emoji picker's menu
 
+/// `_EMOJI_FAVORITE`, `_EMOJI_COPY`: the emoji picker menu's own labels and action ids (not the
+/// sticker ones, not the analytics name only some builders log). A builder of that menu has some of
+/// both groups; the message menu's reaction items have one group each.
+const EMOJI_FAVORITE: &[&str] = &["Favorite Emoji", "Unfavorite Emoji", "FAVORITE_EMOJI", "UNFAVORITE_EMOJI"];
+const EMOJI_COPY: &[&str] = &["Copy Emoji ID", "Copy Emoji Image Link", "COPY_ID_EMOJI", "COPY_EMOJI_IMAGE_LINK"];
+
+/// How many of `texts` each function references (sites outside any function are skipped).
+fn label_counts(s: &Scan, texts: &[&str]) -> BTreeMap<u64, usize> {
+    let mut got: BTreeMap<u64, usize> = BTreeMap::new();
+    for t in texts {
+        let fs: BTreeSet<u64> = s.strings(t).into_iter().take(64).flat_map(|at| s.refs(at)).filter_map(|site| s.lx_fn(site).map(|f| f.0)).collect();
+        for f in fs { *got.entry(f).or_default() += 1; }
+    }
+    got
+}
+
+/// `_emoji_menu_builders`: functions with at least two of each group, called or jumped to from somewhere.
+pub fn emoji_menu_builders(s: &Scan) -> Vec<u64> {
+    let (fav, copy) = (label_counts(s, EMOJI_FAVORITE), label_counts(s, EMOJI_COPY));
+    fav.iter().filter(|&(f, &n)| n >= 2 && copy.get(f).copied().unwrap_or(0) >= 2).map(|(&f, _)| f)
+        .filter(|&f| !s.call_sites(f).is_empty() || !s.rel32_sites(0xE9, f).is_empty()).collect()
+}
+
+/// `_emoji_build_uncached`: the one emoji menu builder, which its pattern (where it fits) must agree on.
+/// 2.0.101989 has two: the old chain builder (still called) and a new one making the server menu's kind of record, which Cinder can't fill yet.
+/// Which one a picker uses can't be told from the code, so with two (or none) it is refused.
+fn pick_emoji_build(builders: &[u64], pattern: Option<u64>) -> R<u64> {
+    let list = builders.iter().map(|b| format!("{b:#x}")).collect::<Vec<_>>().join(", ");
+    match (builders, pattern) {
+        ([f], None) => Ok(*f),
+        ([f], Some(p)) if p == *f => Ok(*f),
+        _ => refuse!("menu_emoji_build: the emoji menu is built by {} functions ({}){}: which one the picker uses is not known",
+            builders.len(), if list.is_empty() { "none".to_string() } else { list },
+            pattern.map(|p| format!(", its pattern fits {p:#x}")).unwrap_or_default()),
+    }
+}
+
+/// `_emoji_build`, once per scan.
+fn emoji_build(s: &Scan) -> R<u64> {
+    s.memo("_emoji_build", || pick_emoji_build(&emoji_menu_builders(s), crate::patterns::symbol(s, "menu_emoji_build").ok())).map(|f| *f)
+}
+
+/// `sym_menu_emoji_build`: the builder, only if it builds the chain the runtime fills (a refusal, so no
+/// anchor rule stands in for it).
+pub fn emoji_build_checked(s: &Scan) -> R<u64> {
+    let f = emoji_build(s)?;
+    chain(s).map_err(|e| Miss::Refused(e.msg().to_string()))?;
+    Ok(f)
+}
+
 struct Chain { item_new: u64, icon: u64, push: u64, set_click: u64 }
 
 /// `_chain_fns`: each item of the emoji picker's menu is made with item_new, given an icon and a click,
 /// and pushed, one call after another on the same slots.
 fn chain(s: &Scan) -> R<Arc<Chain>> {
     s.memo("_chain_fns", || {
-        let ins = s.lx_body(builder(s, "menu_emoji_build")?, None)?;
+        let ins = s.lx_body(emoji_build(s)?, None)?;
         let mut items: Vec<[u64; 4]> = Vec::new();   // item_new, icon, the click's wrapper, push
         for (i, _) in ins.iter().enumerate().filter(|(_, x)| is(x, "mov", "qword ptr [r8], 5")) {
             let call = |mut r: std::ops::Range<usize>| r.find(|&k| ins[k].mnemonic == "call");
@@ -309,6 +360,21 @@ fn role(s: &Scan) -> R<Arc<(u64, u64)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // as test_emoji_menu_build.py
+    #[test]
+    fn one_emoji_menu_builder_or_none() {
+        assert_eq!(pick_emoji_build(&[0x5000], None).ok(), Some(0x5000));
+        assert_eq!(pick_emoji_build(&[0x5000], Some(0x5000)).ok(), Some(0x5000));
+        for (b, p, why) in [(&[0x5000u64, 0x9000][..], None, "built by 2 functions (0x5000, 0x9000)"),
+                            (&[][..], None, "built by 0 functions (none)"),
+                            (&[0x5000][..], Some(0x6000), "its pattern fits 0x6000")] {
+            match pick_emoji_build(b, p) {
+                Err(Miss::Refused(m)) => assert!(m.contains(why), "{m}"),
+                r => panic!("{b:x?} {p:x?}: {r:?}"),
+            }
+        }
+    }
 
     // as test_set_click.py: the known code, shortened
     const CODE: &str = "push rbp; push rsi; mov rsi, rcx; mov qword ptr [rbp - 0x30], r8; cmp byte ptr [rdx], 0x1a; dec qword ptr [rax]; lea rcx, [rax + 0x100]; call 0xa7226e0; \
