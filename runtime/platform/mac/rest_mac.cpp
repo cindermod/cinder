@@ -147,9 +147,10 @@ void log_fault(const char* what) {
     int exc;
     unsigned long long pc, addr;
     mac_guard_last_fault(&exc, &pc, &addr);
-    uint8_t* base = cinder_exe_base();
-    vp_log("rest: %s faulted (exception %d at +%#llx, %s), REST off", what, exc,
-           base && pc >= (unsigned long long)base ? pc - (unsigned long long)base : 0, addr < 0x10000 ? "near address 0" : "elsewhere");
+    const unsigned long long lo = (unsigned long long)cinder_exe_base(), hi = (unsigned long long)cinder_exe_end();
+    char at[32] = "outside Discord's program";
+    if (lo && pc >= lo && pc < hi) snprintf(at, sizeof at, "at +%#llx", pc - lo);
+    vp_log("rest: %s faulted (exception %d %s, %s), REST off", what, exc, at, addr < 0x10000 ? "near address 0" : "elsewhere");
 }
 
 // Err payload of an API error (variant 1): i64 code at +0x10, message String {cap, ptr, len} at
