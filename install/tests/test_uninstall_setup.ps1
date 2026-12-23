@@ -41,5 +41,17 @@ foreach ($Purge in $false, $true) {
         Check "${name}: settings and plugins $(if ($Purge) { 'go' } else { 'stay' })" ($(if ($Purge) { $there.Count -eq 0 } else { ($there -join ' ') -eq 'plugins settings.json' }))
     }
 }
+# a Discord that Cinder downloaded into one of its own folders earlier, while install.json names another one
+foreach ($Purge in $false, $true) {
+    $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome
+    $script:AppDir = Join-Path $h 'app'; $script:BuildsDir = Join-Path $h 'builds'
+    $script:Record = @{ phoenix_owned = (Join-Path $h 'phoenix\') }
+    foreach ($d in 'app', 'builds\mine', 'phoenix') { New-Item -ItemType Directory -Path (Join-Path $h $d) | Out-Null }
+    foreach ($d in 'builds\mine', 'phoenix') { [IO.File]::WriteAllText((Join-Path $h "$d\.cinder-phoenix"), 'x') }
+    Remove-Cinder
+    $there = @(Get-ChildItem -LiteralPath $h -Force | ForEach-Object Name) -join ' '
+    Check "both downloaded Discords stay$(if ($Purge) { ', with -Purge' })" ($there -eq 'builds phoenix' -and (Test-Path -LiteralPath (Join-Path $h 'builds\mine\.cinder-phoenix')))
+    Check "and it says which folder stayed$(if ($Purge) { ', with -Purge' })" (@($script:Left | Where-Object { $_ -eq $script:BuildsDir }).Count -eq 1)
+}
 "what the test made is in $top"
 exit $fail

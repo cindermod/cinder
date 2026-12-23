@@ -1974,7 +1974,7 @@ function Holds-Discord([string]$Folder, [string]$Kept) {
 # As CinderInstaller.exe's do_uninstall, plus what this script adds.
 function Remove-Cinder {
     $n = $script:LnkName
-    $script:Left = @()   # what a purge left because a downloaded Discord is, or may be, in there
+    $script:Left = @()   # what stayed because a downloaded Discord is, or may be, in there
     $kept = [string]$script:Record['phoenix_owned']
     Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n -ErrorAction SilentlyContinue }
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
@@ -1984,7 +1984,9 @@ function Remove-Cinder {
     foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'), (Join-Path $script:CinderHome 'updates'), "$($script:AppDir).prev", "$($script:AppDir).new", "$($script:AppDir).setup", "$($script:AppDir).old", "$($script:AppDir).failed")) {
         if (-not (Test-Path -LiteralPath $d)) { continue }
         $in = if ($kept) { In-Folder $kept $d } else { $false }
-        if ($in -or ($null -eq $in -and (Holds-Discord $d ''))) { Log "left alone: $d (the Discord that Cinder downloaded is in there)"; continue }
+        # (a marker without a record: a Discord it downloaded there earlier)
+        $marked = @(Get-ChildItem -LiteralPath $d -Recurse -Force -Filter '.cinder-phoenix' -ErrorAction SilentlyContinue).Count -gt 0
+        if ($in -or $marked -or ($null -eq $in -and (Holds-Discord $d ''))) { Log "left alone: $d (a Discord that Cinder downloaded is in there)"; $script:Left += $d; continue }
         Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force }
     }
     foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
@@ -1997,7 +1999,7 @@ function Remove-Cinder {
         foreach ($e in Get-ChildItem -LiteralPath $script:CinderHome -Force) {
             if ($script:Side -eq 'stable' -and ($e.Name -ieq 'ptb' -or $e.Name -ieq 'canary')) { continue }   # their own Cinder
             if ($e.Name -ieq 'install.ps1') { continue }
-            if (Holds-Discord $e.FullName $kept) { Log "left alone: $($e.FullName) (a Discord that Cinder downloaded is, or may be, in there)"; $script:Left += $e.FullName; continue }
+            if (Holds-Discord $e.FullName $kept) { Log "left alone: $($e.FullName) (a Discord that Cinder downloaded is, or may be, in there)"; if ($script:Left -notcontains $e.FullName) { $script:Left += $e.FullName }; continue }
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
     }

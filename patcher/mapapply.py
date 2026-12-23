@@ -271,6 +271,13 @@ def check_map(m, expect, pubkey=None):
         name = edit.get("patch")
         if name not in MAP_PATCHES:
             raise MapError(f"a map can't bring the patch {name!r}: only {', '.join(MAP_PATCHES)}")
+        for k in ("offset", "rva"):   # below 0 Python counts from the end of the file: a second name for a place
+            try:
+                below = k in edit and _int(edit[k]) < 0
+            except (TypeError, ValueError, OverflowError):
+                raise MapError(f"a map's edit has no number as its {k}") from None
+            if below:
+                raise MapError(f"a map's edit has a negative {k}")
     if _opens_gate(m.get("edits", [])):
         raise MapError("a map can't change who Discord lets in")
     have = m["discord"]

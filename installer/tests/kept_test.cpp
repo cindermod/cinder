@@ -69,6 +69,8 @@ int main() {
     DeleteFileW((px + L"\\.cinder-phoenix").c_str());
     file(deep + L"\\.cinder-phoenix", "x");
     check("found deeper down without install.json", downloaded(home).folder == deep && goes(downloaded(home), home));
+    check("Cinder's own folder with another one in it", inside(mine, {px, true}) && inside(mine, {L"", true}) && inside(px, {px, true}) &&
+                                                            !inside(near_, {px, true}) && !inside(near_, {L"phoenix", true}) && !inside(root + L"\\missing", {px, true}));
     check("a folder around a marker is left alone", holds(mine, {L"", true}) && holds(mine, {out, true}) && !holds(near_, {L"", true}));
     file(near_ + L"\\.cinder-phoenix", "x");
     check("two of them: the question can't name both, so both stay", !goes({deep, true}, home) && holds(mine, {deep, true}) && holds(near_, {deep, true}));

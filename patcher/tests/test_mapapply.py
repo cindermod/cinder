@@ -422,6 +422,18 @@ def test_a_map_cannot_open_the_access_page_under_another_name():
         with pytest.raises(mapapply.MapError, match="can't change who Discord lets in"):
             mapapply.check_map(make_map(edits=edits() + split(["Discord.exe"] * 2))[0], EXPECT, PUB)
         mapapply.check_map(make_map(edits=edits() + split(["Discord.exe", "discord_media_core.dll"]))[0], EXPECT, PUB)   # two files
+    # one half named from the end of the file: apply_file would write b0 01 90 all the same
+    end = len(STOCK) - 64    # (without the certificate, which is cut off first)
+    halves = [{"file": "Discord.exe", "patch": "entry-loader", "offset": at, "old": old, "new": new}
+              for at, old, new in ((0x20, "0f", "b0"), (0x21 - end, "94c0", "0190"))]
+    code = STOCK[:0x20] + mapapply.ACCESS_BYTES[0] + STOCK[0x23:end]
+    assert mapapply.apply_file(code, halves)[0x20:0x23] == mapapply.ACCESS_BYTES[1]
+    for edit in (halves[1], {**halves[1], "offset": "-0x3df"}, {**halves[0], "rva": "-1"}, {**halves[0], "rva": -1}):
+        with pytest.raises(mapapply.MapError, match="negative"):
+            mapapply.check_map(make_map(edits=edits() + [edit])[0], EXPECT, PUB)
+    for bad in ("here", None, []):
+        with pytest.raises(mapapply.MapError, match="no number"):
+            mapapply.check_map(make_map(edits=edits() + [{**halves[0], "offset": bad}])[0], EXPECT, PUB)
     longer = {"file": "Discord.exe", "patch": "entry-loader", "rva": "0x1020", "offset": "0x20", "old": "0f", "new": "b001"}
     with pytest.raises(mapapply.MapError, match="changes the length"):
         mapapply.check_map(make_map(edits=edits() + [longer])[0], EXPECT, PUB)

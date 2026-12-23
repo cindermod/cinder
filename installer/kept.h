@@ -132,6 +132,14 @@ bool goes(const Discord& d, const std::wstring& home) {
            found.size() == 1 && in(found[0], d.folder) == kYes && in(d.folder, found[0]) == kYes;
 }
 
+// Whether it is certainly in `folder`, or another one with Cinder's marker is. For Cinder's own folders (builds, app),
+// which go in every other case.
+bool inside(const std::wstring& folder, const Discord& d) {
+    std::vector<std::wstring> found;
+    marked(folder, found);
+    return !found.empty() || (!d.folder.empty() && in(d.folder, folder) == kYes);
+}
+
 // Whether deleting `folder` would, or might, delete it. For an uninstall whose question didn't name it.
 bool holds(const std::wstring& folder, const Discord& d) {
     if (gone(folder)) return false;
