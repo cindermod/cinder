@@ -116,6 +116,7 @@
         ["fetch", "fetch", "The plugin’s own web requests"],
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
+        ["gateway.parts", "frameHeld framePart", "Read only the parts of a big gateway event that a plugin looks at"],
         ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
@@ -293,7 +294,7 @@
     };
     const FIELD_FEATURES = {
         flux: "gateway.events", gateway: "gateway.rewrite", gatewaySend: "gateway.send",
-        httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
+        httpRequest: "http.request", httpResponse: "http.response", httpWatch: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
         chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
         renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
@@ -1313,6 +1314,7 @@
     const fluxListeners = new Map();   // FluxDispatcher.subscribe(type, fn)
     const messageClickListeners = new Set();   // @api/MessageEvents addMessageClickListener
     const httpInterceptors = new Map();      // addHttpInterceptor("req:POST /route" | "res:GET /route", fn)
+    const httpWatchers = new Map();          // addHttpInterceptor("watch", "GET /route", fn), by "res:GET /route"
     const gatewayInterceptors = new Map();   // addGatewayInterceptor(type, fn); "send:<op>" for outgoing
     // Gateway opcodes the client sends (plugin `gatewaySend` keys may use these names or numbers).
     const GatewayOpcodes = {
@@ -2166,6 +2168,21 @@
         job.over = true;   // answered: a promise left out starts nothing more
         return out;
     }
+    // The handlers that only look at an answer (`httpWatch`, addHttpInterceptor("watch", ...)), after those that may
+    // change it: what Phoenix gets. Each plugin has a body of its own; the stores share one.
+    function httpWatched(key, path, status, text, asked) {
+        const route = key.slice(4), fns = [];
+        for (const p of plugins) { const fn = p.started && p.httpWatch?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
+        for (const fn of httpWatchers.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+        if (!fns.length) return;
+        const parse = () => { try { return JSON.parse(text); } catch { return text; } };
+        const info = Object.freeze({ method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path });
+        let shared;
+        for (const [who, fn, self, o] of fns) {
+            const where = `${who} http ${key}`;
+            try { reportAsync(runAs(o, fn, self, o ? parse() : shared ??= parse(), info), where); } catch (e) { report(where, e); }
+        }
+    }
     const serial = (job, v) => typeof v === "string" && !job.json ? v : JSON.stringify(v);
     // The answer from what finished: the last snapshot ("" when nothing changed).
     const sofar = job => {
@@ -2463,7 +2480,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, defaultOf, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+        refreshHidden, defaultOf, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, httpWatchers, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
@@ -2523,9 +2540,11 @@
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
-                    ...Object.keys(p.httpRequest ?? {}).map(k => "req:" + k), ...Object.keys(p.httpResponse ?? {}).map(k => "res:" + k),
+                    ...Object.keys(p.httpRequest ?? {}).map(k => "req:" + k), ...new Set([...Object.keys(p.httpResponse ?? {}), ...Object.keys(p.httpWatch ?? {})].map(k => "res:" + k)),
                     ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k), ...Object.keys(p.httpUrl ?? {}).map(k => "url:" + k)]
                     .filter(k => k !== "send:undefined"),
+                // Of those, the answers its handlers only look at: the core doesn't wait for them.
+                watches: Object.keys(p.httpWatch ?? {}).filter(k => !p.httpResponse?.[k]).map(k => "res:" + k),
                 options: Object.entries(p.settings?.def ?? {})
                     .filter(([, d]) => d && typeof d === "object" && (!d.hidden || typeof d.hidden === "function"))
                     .map(([key, d]) => ({
@@ -2744,11 +2763,15 @@
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
-        http(key, path, status, text, asked) {
+        // watchedLater: the core calls httpWatched itself, once Phoenix has the answer.
+        http(key, path, status, text, asked, watchedLater) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            return httpBody(key, path, status, text, asked);
+            const out = httpBody(key, path, status, text, asked);
+            if (!watchedLater && key.startsWith("res:")) httpWatched(key, path, status, typeof out === "string" && out ? out : text, asked);
+            return out;
         },
+        httpWatched,
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open
         // instead, false to not open it, or nothing to leave it. Returns "", "CANCEL" or a URL.

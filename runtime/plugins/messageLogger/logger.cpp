@@ -649,17 +649,23 @@ struct Queued { Kind kind; std::shared_ptr<const std::string> frame; };
 static std::mutex g_queued_mu;
 static std::deque<std::shared_ptr<const Queued>> g_queued;
 
-static void queue_frame(const std::string& t, GatewayText& frame) {
-    auto q = std::make_shared<const Queued>(Queued{t == "READY" ? Kind::Login : channel_event(t) ? Kind::Channel : Kind::Message, frame.kept()});
+template <class Read>
+static void queue_job(Kind kind, std::shared_ptr<const std::string> text, Read read) {
+    auto q = std::make_shared<const Queued>(Queued{kind, std::move(text)});
     {
         std::lock_guard<std::mutex> lk(g_queued_mu);
         g_queued.push_back(q);
     }
-    cinder_defer([t, q] {
+    cinder_defer([read, q] {
         // Out of the queue once handled, however that ends (jobs run in order, so it is the first).
         struct Done { ~Done() { std::lock_guard<std::mutex> lk(g_queued_mu); g_queued.pop_front(); } } done;
-        if (t == "READY" || server_event(t)) read_servers(t, *q->frame);
-        else handle(t, json::parse(*q->frame, nullptr, false));
+        read(*q->frame);
+    });
+}
+static void queue_frame(const std::string& t, GatewayText& frame) {
+    queue_job(t == "READY" ? Kind::Login : channel_event(t) ? Kind::Channel : Kind::Message, frame.kept(), [t](const std::string& text) {
+        if (t == "READY" || server_event(t)) read_servers(t, text);
+        else handle(t, json::parse(text, nullptr, false));
     });
 }
 
@@ -894,6 +900,16 @@ void msglog_remember(const json& messages) {
     }
 }
 
+bool msglog_wants_http(const std::string& key) {
+    return key == "res:GET /channels/:id/messages" && cinder_plugin_enabled("MessageLogger", false);
+}
+// In the queue with the gateway's messages: an edit or delete that is handled meanwhile finds the text and waits for it
+// (needs_queue).
+void msglog_on_http(int status, std::shared_ptr<const std::string> body) {
+    if (status != 200) return;
+    queue_job(Kind::Message, std::move(body), [](const std::string& text) { msglog_remember(json::parse(text, nullptr, false)); });
+}
+
 void msglog_mark_own_delete(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_own_deletes.size() > 500) g_own_deletes.clear();
@@ -924,8 +940,6 @@ json h_clear(const json& args) { send(msglog_clear_history(arg_id(args), can_inj
 json h_ids(const json& args) { return msglog_history_ids(arg_id(args)); }
 // entries(channelId): {id: {edits: [{content, timestamp}], deleted, label}} for drawing.
 json h_entries(const json& args) { return json::parse(msglog_entries_json(arg_id(args)), nullptr, false); }
-// remember(messages): channel history Phoenix loaded over REST.
-json h_remember(const json& args) { if (args.is_array() && !args.empty()) msglog_remember(args[0]); return nullptr; }
 // ownDelete(messageId): the user is deleting the message (index.tsx's httpRequest).
 json h_own_delete(const json& args) { msglog_mark_own_delete(arg_id(args)); return nullptr; }
 // guardOutgoing(method, path, body): the body without Cinder's history text, or null if unchanged.
@@ -940,7 +954,6 @@ NativeHelper h1{"MessageLogger", "toggleHighlight", h_toggle, true};
 NativeHelper h2{"MessageLogger", "clearHistory", h_clear, true};
 NativeHelper h3{"MessageLogger", "historyIds", h_ids, true};
 NativeHelper h4{"MessageLogger", "entries", h_entries, true};
-NativeHelper h5{"MessageLogger", "remember", h_remember, true};
 NativeHelper h6{"MessageLogger", "ownDelete", h_own_delete, true};
 NativeHelper h7{"MessageLogger", "guardOutgoing", h_guard, true};
 } // namespace

@@ -55,6 +55,10 @@ void msglog_mark_own_delete(const std::string& id);
 // Messages Phoenix loaded over REST (channel history): cached like gateway messages, so their
 // deletes and edits are logged too (Vencord's logger sees every message in MessageStore).
 void msglog_remember(const nlohmann::json& messages);
+// The same from the answer to a request, read on Cinder's background thread (core/js.cpp cinder_js_http): whether
+// this one is asked for ("res:GET /channels/:id/messages" while the plugin is on), and its text.
+bool msglog_wants_http(const std::string& key);
+void msglog_on_http(int status, std::shared_ptr<const std::string> body);
 // Messages of a channel with logged history, for drawing it (index.tsx's message accessory):
 // JSON {id: {edits: [{content, timestamp}], deleted, label}}. edits is empty where the
 // editsInContent fallback already wrote them into the content; label: draw "deleted" (the paint

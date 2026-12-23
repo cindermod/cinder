@@ -88,7 +88,7 @@ int main() {
         check(tsx.find("\"Whether to ignore messages by yourself\"") != std::string::npos, "index.tsx: Vencord's ignoreSelf description");
         check(tsx_default(tsx, "editsInContent") == "false", "index.tsx: the content fallback is off by default");
     }
-    for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "remember", "ownDelete"}) {
+    for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "ownDelete"}) {
         const NativeHelper* n = cinder_native_helper("MessageLogger", h);
         if (!n || !n->portable) { check(false, h); }
     }
@@ -299,20 +299,33 @@ int main() {
         cinder_defer([open] { open.wait(); });   // the background thread is busy, as while it reads READY
         event("READY", {{"user", {{"id", "44"}}}, {"guilds", json::array()}});
         create("2002", "45", "queued");
+        // Channel history that was just loaded, from the answer to Phoenix's request (core/js.cpp).
+        const std::string page = "res:GET /channels/:id/messages";
+        check(msglog_wants_http(page) && !msglog_wants_http("res:GET /users/:id/profile"), "it wants channel history");
+        auto history = [](const char* id) {
+            json m = {{"id", id}, {"channel_id", "900"}, {"content", std::string("history")}, {"author", {{"id", "45"}}}};
+            return std::make_shared<const std::string>(json::array({m}).dump());
+        };
+        msglog_on_http(200, history("2006"));
+        msglog_on_http(403, history("2007"));
         auto returns = [](std::future<std::string>& f) { return f.wait_for(std::chrono::milliseconds(300)) == std::future_status::ready; };
         auto unknown_edit = std::async(std::launch::async, [] { return edit("2003", "45", "never seen"); });
         auto unknown_del = std::async(std::launch::async, [] { return del("2004"); });
         bool edit_now = returns(unknown_edit), del_now = returns(unknown_del);
         auto queued_del = std::async(std::launch::async, [] { return del("2002"); });
+        auto history_del = std::async(std::launch::async, [] { return del("2006"); });
         auto cached_del = std::async(std::launch::async, [] { return del("2001"); });
         // the same id with a digit written as a JSON escape (seen in no real frame, but valid)
         feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"20\u00305","channel_id":"900","content":"escaped","author":{"id":"45"}}})J");
         auto escaped_del = std::async(std::launch::async, [] { return del("2005"); });
         bool escaped_waits = !returns(escaped_del);
+        bool history_waits = !returns(history_del);
         bool queued_waits = !returns(queued_del), cached_waits = !returns(cached_del);
         gate.set_value();
         check(edit_now && unknown_edit.get().empty(), "an edit of an unknown message does not wait for the queue");
         check(del_now && unknown_del.get().empty(), "a delete of an unknown message does not wait for the queue");
+        check(history_waits && content_of(history_del.get()).find("history") == 0, "a delete of a message of history just loaded waits for it and keeps it");
+        check(!msglog_menu_state("2007").cached, "a refused request brings no messages");
         check(queued_waits && content_of(queued_del.get()).find("queued") == 0, "a delete of a queued message waits for it and keeps it");
         check(escaped_waits && content_of(escaped_del.get()).find("escaped") == 0, "... also when its id has an escaped digit");
         check(cached_waits && content_of(cached_del.get()).find("cached") == 0, "a delete of a cached message waits for READY and keeps it");

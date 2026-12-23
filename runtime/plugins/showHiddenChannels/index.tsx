@@ -612,7 +612,7 @@ export default definePlugin({
     // Typing, sending, acking and new forum posts in a hidden channel, and (as Vencord) fetching its
     // messages. A blocked request is never started: Phoenix waits on it. One fetch still goes out:
     // that of the channel just selected while the plugin didn't know it as hidden yet (no lock
-    // screen from the select), whose refusal opens the lock screen (httpResponse below).
+    // screen from the select), whose refusal opens the lock screen (httpWatch below).
     httpBlock: {
         "GET /channels/:id/messages"({ path }: { path: string; }) {
             const id = channelOf(path);
@@ -681,7 +681,7 @@ export default definePlugin({
         },
     },
 
-    httpResponse: {
+    httpWatch: {
         // Discord refused the messages of the channel just opened (one the select above didn't know
         // as hidden yet). A fetch long after the select (a background one) opens nothing.
         "GET /channels/:id/messages"(_body: any, { path, status }: { path: string; status: number; }) {

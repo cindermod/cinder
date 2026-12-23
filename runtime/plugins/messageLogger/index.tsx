@@ -42,7 +42,6 @@ const Native = VencordNative.pluginHelpers.MessageLogger as {
     historyIds(channelId: string): string[];
     entries(channelId: string): Record<string, Entry> | undefined;
     ownDelete(messageId: string): void;
-    remember(messages: any[]): void;
     guardOutgoing(method: string, path: string, body: string): any;
 };
 
@@ -342,14 +341,8 @@ export default definePlugin({
     hidesMenuItems: buttonsToRemove,
 
     // Vencord keeps your own deleted messages too (unless ignoreSelf). Phoenix removes its copy as
-    // soon as the delete request succeeds, so tell the native side to add it back.
-    // Channel history Phoenix loads: cached too, so deleting or editing an older message is logged.
-    httpResponse: {
-        "GET /channels/:id/messages"(body: any, { status }: { status: number }) {
-            if (status === 200 && Array.isArray(body)) Native.remember(body);
-        },
-    },
-
+    // soon as the delete request succeeds, so tell the native side to add it back. (Channel history
+    // Phoenix loads is cached natively, msglog_on_http, so deleting or editing an older message is logged.)
     httpRequest: {
         "DELETE /channels/:id/messages/:id"(_, { path }) {
             Native.ownDelete(path.split("?")[0].split("/").pop()!);

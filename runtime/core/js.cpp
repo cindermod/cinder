@@ -1267,7 +1267,7 @@ const char* keep(const std::string& s) { g_strings.push_back(s); return g_string
 struct JsPlugin {
     std::string name;
     bool def = false, required = false, protects = false;
-    std::vector<std::string> menus, flux, gateway;
+    std::vector<std::string> menus, flux, gateway, watches;   // watches: of gateway, those whose handlers only look
     bool loaded = true;   // false: a user plugin whose code has not run (user_plugin_sync); under g_flux_mu
 };
 std::vector<JsPlugin> g_js_plugins;
@@ -1322,10 +1322,44 @@ bool rewrites_locked(const std::string& type) {
     for (const JsPlugin& p : g_js_plugins)
         for (const std::string& f : p.gateway)
             if (f == type) {
-                if (p.loaded && (p.required || cinder_plugin_enabled(p.name.c_str(), p.def))) return true;
+                if (p.loaded && std::find(p.watches.begin(), p.watches.end(), type) == p.watches.end() && (p.required || cinder_plugin_enabled(p.name.c_str(), p.def))) return true;
                 break;
             }
     return false;
+}
+
+// Whether a wanted key ("res:GET /route") has a handler that only looks (httpWatch). Under g_flux_mu.
+bool watched_locked(const std::string& key) {
+    for (const auto& f : g_watch_names) if (f.first == key) return true;
+    for (const JsPlugin& p : g_js_plugins)
+        if (p.loaded && std::find(p.watches.begin(), p.watches.end(), key) != p.watches.end()
+            && (p.required || cinder_plugin_enabled(p.name.c_str(), p.def))) return true;
+    return false;
+}
+
+// The answers to requests that handlers only look at (httpWatch, js/cinder.js httpWatched): Phoenix has its answer
+// already, and the JS thread hands them over. Whoever asks JS something meanwhile that an answer may bring (a gateway
+// rewrite, a click, a menu) hands over those that wait first: so for all of them it is as if the answer had been
+// looked at before Phoenix got it.
+struct HttpWatch {
+    std::string key, path, status, asked;
+    std::shared_ptr<const std::string> body;
+};
+std::mutex g_http_watch_mu;
+std::deque<HttpWatch> g_http_watches;
+// With the JS lock held.
+void run_http_watches() {
+    for (;;) {
+        HttpWatch w;
+        {
+            std::lock_guard<std::mutex> lk(g_http_watch_mu);
+            if (g_http_watches.empty()) return;
+            w = std::move(g_http_watches.front());
+            g_http_watches.pop_front();
+        }
+        JsScope js(150);
+        call_cinder("httpWatched", {w.key, w.path, w.status, *w.body, w.asked});
+    }
 }
 
 // gatewayWant(type, watch): copy frames of this type to JS from now on. watch: the handler only
@@ -1639,6 +1673,7 @@ void register_plugins() {
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
         for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
+        if (p.contains("watches")) for (const json& f : p["watches"]) jp.watches.push_back(f.get<std::string>());
         jp.loaded = p.value("loaded", true);
         if (!p.value("hidden", false)) cinder_register_plugin(d);
         g_js_plugins.push_back(std::move(jp));
@@ -1941,6 +1976,7 @@ void cinder_js_start() {
             std::string res;
             {
                 JsScope js(250);
+                run_http_watches();
                 res = call_cinder("messageMenu", {name, message.dump()});
             }
             if (res.empty()) return;
@@ -1975,6 +2011,7 @@ void cinder_js_start() {
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b) {
     if (!g_ctx) return "";
     JsScope js(250);
+    run_http_watches();
     return json_from_js(call_cinder("navMenu", {nav, a ? std::to_string(a) : std::string(), b ? std::to_string(b) : std::string()}));
 }
 
@@ -1998,6 +2035,7 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
     JsScope js(20);
+    run_http_watches();
     out = call_cinder("messageDecoration", {message.dump()});
     return true;
 }
@@ -2298,6 +2336,7 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
     JsScope js(250);
+    run_http_watches();
     return call_cinder("messageClick", {message.dump(), std::to_string(clicks), keys});
 }
 
@@ -2364,6 +2403,7 @@ void cinder_js_gateway_event(const std::string& type, GatewayText& frame) {
 }
 
 bool cinder_js_wants(const std::string& key) {
+    if (msglog_wants_http(key)) return true;
     if (!g_icpt_any || !g_ctx) return false;
     std::lock_guard<std::mutex> lk(g_flux_mu);
     return wanted_locked(key, true);
@@ -2376,15 +2416,44 @@ std::string cinder_js_open_link(const std::string& url) {
     return call_cinder("openLink", {url});
 }
 
+static std::string http_in_js(const std::string& key, const std::string& path, int status, const std::string& body, const std::string& asked);
 // A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'
 // httpRequest / httpResponse handlers. asked: the URL Phoenix built when a "url:" handler replaced
 // it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
                            const std::string& asked) {
+    if (key.compare(0, 4, "res:") != 0) return http_in_js(key, path, status, body, asked);
+    bool changes = false, watched = false;
+    if (g_icpt_any && g_ctx) {
+        std::lock_guard<std::mutex> lk(g_flux_mu);
+        changes = rewrites_locked(key);
+        watched = watched_locked(key);
+    }
+    const bool logged = msglog_wants_http(key);
+    std::string out = changes ? http_in_js(key, path, status, body, asked) : std::string();
+    if ((!watched && !logged) || token_guard::key_is_private(key, path)) return out;
+    // They see what Phoenix gets, and Phoenix doesn't wait for them (run_http_watches). MessageLogger, which handles
+    // the edit or delete that may come next on Phoenix's own thread, waits for this there (msglog_on_event).
+    auto text = std::make_shared<const std::string>(out.empty() ? body : out);
+    if (logged) msglog_on_http(status, text);
+    if (!watched) return out;
+    {
+        std::lock_guard<std::mutex> lk(g_http_watch_mu);
+        g_http_watches.push_back({key, path, std::to_string(status), asked, std::move(text)});
+    }
+    if (!js_post(jsq(), run_http_watches)) {   // JS is off for good
+        std::lock_guard<std::mutex> lk(g_http_watch_mu);
+        g_http_watches.clear();
+    }
+    return out;
+}
+static std::string http_in_js(const std::string& key, const std::string& path, int status, const std::string& body,
+                              const std::string& asked) {
     if (!cinder_js_wants(key)) return {};
     const bool logout = token_guard::key_is_logout(key, path);
     if (!logout && token_guard::key_is_private(key, path)) return {};
     JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
+    run_http_watches();
     if (logout) { call_cinder("http", {key, "/auth/logout", "0", "{}", ""}); return {}; }
     // Cut off by its time budget, or failed in cinder.js: what cinder.js said holds by then
     // (__native.httpFallback: refused while a protecting plugin is due, else what those left),
@@ -2393,7 +2462,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     std::string* outer = g_http_fallback;
     g_http_fallback = &fallback;
     bool threw = false;
-    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked}, &threw);
+    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked, "watched later"}, &threw);
     g_http_fallback = outer;
     if (threw && !fallback.empty()) {
         const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
@@ -2568,6 +2637,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         if (held && !wanted_now(type)) { g_mu.unlock(); return {}; }
     } else if (!gateway_lock(type, js_gateway_wait_ms(false, rewrites), false)) return {};
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    run_http_watches();
     // The stores first take the events queued ahead of this one (bounded; core/js_lock.h js_feed_ahead).
     js_feed_ahead(g_mu, jsq(), [](const std::function<void()>& feed) {
         JsScope js(kGatewayRewriteBudgetMs);
