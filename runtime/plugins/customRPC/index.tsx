@@ -9,10 +9,10 @@
  *
  * Vencord builds the activity and dispatches LOCAL_ACTIVITY_UPDATE; Discord's client then sends it
  * in your presence. Phoenix has no such local event, so Cinder adds the same activity (built as
- * Vencord's createActivity builds it) to the presence Phoenix sends itself: IDENTIFY's presence and
- * every presence update (op 3). Cinder never sends a presence update of its own, so a change (a
- * profile edit, turning it on or off) shows at your next presence update: connecting, changing your
- * status, or a game starting or stopping.
+ * Vencord's createActivity builds it) to the presence updates Phoenix sends itself (op 3). Cinder never
+ * sends one of its own, so a change (a profile edit, turning it on or off) shows at your next presence
+ * update: changing your status, or a game starting or stopping. A login (IDENTIFY) goes without it:
+ * which account it is, and what that one shares, is only known afterwards.
  *
  * Image links are turned into Discord assets as Discord's client does (fetchAssetIds): one
  * POST /applications/:id/external-assets for links it has not resolved yet, "mp:<path>" in the
@@ -37,8 +37,8 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
-import { RestAPI } from "@webpack/common";
-import { assetResolver, isLink, showCurrentGameOf } from "cinder/activities";
+import { UserStore } from "@webpack/common";
+import { activitySharing, assetResolver, isLink } from "cinder/activities";
 
 import { RPCSettings } from "./RpcSettings";
 
@@ -98,7 +98,6 @@ export const settings = definePluginSettings({
         component: RPCSettings
     },
 }).withPrivateSettings<{
-    activitySharing?: boolean;
     profiles?: RpcProfile[];
     selectedProfileId?: string;
     externalAssets?: Record<string, string>;
@@ -285,34 +284,11 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
 
 // ---- Activity Sharing ------------------------------------------------------------------------------
 // Discord's client leaves an activity like this one out of your presence while you are invisible or
-// "Share your detected activities" (the synced setting status.showCurrentGame) is off
-// (SelfPresenceStore); Vencord's goes through that, so Cinder leaves it out the same way. The
-// setting comes from READY and USER_SETTINGS_PROTO_UPDATE, and the last value is kept in the
-// plugin's settings for the first IDENTIFY of the next launch. Phoenix identifies with the settings
-// version it has cached, so READY often leaves the proto out: then it is fetched
-// (GET /users/@me/settings-proto/1), as the kept value may be from before a change made elsewhere,
-// or missing (on, Discord's default) the first time.
-function setActivitySharing(on: boolean) {
-    if (settings.store.activitySharing !== on) settings.store.activitySharing = on;
-}
-
-// Settings that say nothing about it: Discord's default (on). Settings that can't be read: off.
-function sharingIn(proto: string): boolean {
-    const sharing = showCurrentGameOf(proto);
-    return sharing === undefined ? true : sharing === true;
-}
-
-let sharingUpdates = 0;   // updates that set Activity Sharing: one during a fetch is newer than it
-function fetchActivitySharing() {
-    const seen = sharingUpdates;
-    RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
-        const proto = r?.body?.settings;
-        if (typeof proto !== "string" || sharingUpdates !== seen) return;
-        setActivitySharing(sharingIn(proto));
-    }, e => logger.error("Failed to fetch Activity Sharing", e));
-}
-
-export const activitySharingEnabled = () => settings.store.activitySharing !== false;
+// "Share your detected activities" is off (SelfPresenceStore); Vencord's goes through that, so Cinder
+// leaves it out the same way, and also while it isn't known (cinder/activities).
+const sharing = activitySharing();
+// For the warning in the settings: not while it isn't known.
+export const activitySharingEnabled = () => sharing.allowed() || !sharing.isKnown();
 
 // ---- Preview -------------------------------------------------------------------------------------
 // The activity as createActivity builds it, with images resolved without the network: a link as
@@ -348,7 +324,11 @@ export async function setRpc(disable = !settings.store.enablePresence) {
 // Phoenix's own activities, with ours added last.
 const withActivity = (activities: any) => [...(Array.isArray(activities) ? activities : []), current];
 // Discord's SelfPresenceStore: no activity while invisible or with Activity Sharing off.
-const shouldAdd = (status: unknown) => current != null && status !== "invisible" && activitySharingEnabled();
+function shouldAdd(status: unknown) {
+    if (current == null || status === "invisible") return false;
+    sharing.ask();   // if the last question failed: known for the next update
+    return sharing.allowed();
+}
 
 export default definePlugin({
     name: "CustomRPC",
@@ -362,42 +342,27 @@ export default definePlugin({
 
     start() {
         migrateProfiles();
+        sharing.start(UserStore.getCurrentUser());
         return setRpc();
     },
-    stop: () => setRpc(true),
+    stop() {
+        sharing.stop();
+        return setRpc(true);
+    },
 
     flux: {
+        ...sharing.flux,
         // Vencord: START_SESSION. A new session starts its "since Discord open" time again.
         READY(e: any) {
-            // Not in READY's settings: Discord's default (on). No settings in READY: fetched.
-            const known = typeof e?.userSettingsProto === "string";
-            if (known) setActivitySharing(sharingIn(e.userSettingsProto));
-            if (!known || showCurrentGameOf(e.userSettingsProto) === null) fetchActivitySharing();
+            sharing.flux.READY(e);
             setRpc();
-        },
-        USER_SETTINGS_PROTO_UPDATE(e: any) {
-            if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
-            const sharing = showCurrentGameOf(e.settings.proto);
-            // A partial update leaves out what did not change; a full one leaves out defaults.
-            // One that can't be read may have turned it off: off until Discord says otherwise.
-            if (sharing === null) {
-                sharingUpdates++;
-                setActivitySharing(false);
-                fetchActivitySharing();
-                return;
-            }
-            if (sharing !== undefined) setActivitySharing(sharing);
-            else if (!e.partial) setActivitySharing(true);
-            else return;   // another setting (AutoDNDWhilePlaying's status, say): a fetch still holds
-            sharingUpdates++;
         },
     },
 
+    httpRequest: sharing.httpRequest,
+
     gatewaySend: {
-        IDENTIFY(d: any) {
-            if (!d?.presence || !shouldAdd(d.presence.status)) return;
-            return { ...d, presence: { ...d.presence, activities: withActivity(d.presence.activities) } };
-        },
+        ...sharing.gatewaySend,
         PRESENCE_UPDATE(d: any) {
             if (!d || !shouldAdd(d.status)) return;
             return { ...d, activities: withActivity(d.activities) };

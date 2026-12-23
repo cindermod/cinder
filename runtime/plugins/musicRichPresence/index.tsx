@@ -40,8 +40,8 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityFlags, ActivityStatusDisplayType, ActivityType } from "@vencord/discord-types/enums";
-import { RestAPI, UserStore } from "@webpack/common";
-import { assetResolver, showCurrentGameOf } from "cinder/activities";
+import { UserStore } from "@webpack/common";
+import { activitySharing, assetResolver } from "cinder/activities";
 
 import { LastFMScrobbler } from "./lastfm";
 import { invalidateListenBrainzCache, ListenBrainzScrobbler } from "./listenbrainz";
@@ -384,9 +384,9 @@ function forget() {
 
 export async function updatePresence() {
     // While nothing may be shown, nobody is asked for the song either.
-    if (sharing !== true) {
+    if (!sharing.allowed()) {
         forget();
-        if (sharing === null) fetchSharing();
+        sharing.ask();
         return;
     }
     if (!settings.store.username || hasInvalidCustomInstance()) return forget();
@@ -416,42 +416,15 @@ export async function updatePresence() {
 }
 
 // ---- What others may see ---------------------------------------------------------------------------
-// "Share your detected activities" (status.showCurrentGame) of the account that is logged in. Not known
-// (null): nothing is added and Discord is asked.
-let sharing: boolean | null = null;
-let sharingChanges = 0;        // a fetch that an update or a login overtook is dropped
-let fetchingAt = -1;           // sharingChanges of the fetch that is out
-let loggedIn = false;
-
-function setSharing(on: boolean | null) {
-    const was = sharing;
-    sharing = on;
-    sharingChanges++;
-    if (on !== true) forget();
-    else if (was !== true) updatePresence();
-}
-
-function fetchSharing() {
-    if (!loggedIn || fetchingAt === sharingChanges) return;
-    const seen = fetchingAt = sharingChanges;
-    RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
-        if (seen !== sharingChanges) return;
-        const on = showCurrentGameOf(r?.body?.settings);
-        // All of the settings, and nothing about it: Discord's default. Unreadable: stays unknown.
-        if (on !== null) setSharing(on ?? true);
-    }, () => { }).finally(() => { if (fetchingAt === seen) fetchingAt = -1; });   // asked again with the next song check
-}
-
-function askAgain() {
-    setSharing(null);
-    fetchSharing();
-}
-
-// Another account may come next: what the last one shares says nothing about it.
-function loggedOut() {
-    loggedIn = false;
-    setSharing(null);
-}
+// "Share your detected activities" of the account that is logged in. Whenever it isn't on, or isn't
+// known, the song is thrown away and answers that are still on their way change nothing.
+let wasAllowed = false;
+const sharing = activitySharing((allowed: boolean) => {
+    const before = wasAllowed;
+    wasAllowed = allowed;
+    if (!allowed) forget();
+    else if (!before) updatePresence();
+});
 
 // Vencord's activity goes through the filters of these two. Here they may have looked at the presence
 // already when this plugin's turn comes, so they are asked about the song on its own.
@@ -469,7 +442,7 @@ function hiddenByPlugins(status: unknown) {
 }
 
 function addTo(presence: any) {
-    if (!current || !presence || presence.status === "invisible" || sharing !== true) return;
+    if (!current || !presence || presence.status === "invisible" || !sharing.allowed()) return;
     if (currentSettings !== settingsNow()) return drop();   // made with settings that changed since
     const others: any[] = Array.isArray(presence.activities) ? presence.activities : [];
     if (settings.store.hideWithActivity && others.some(a => a?.type !== ActivityType.CUSTOM_STATUS)) return;
@@ -493,44 +466,22 @@ export default definePlugin({
 
     start() {
         failing = false;
-        loggedIn = !!UserStore.getCurrentUser()?.id;
+        sharing.start(UserStore.getCurrentUser());
         updatePresence();
         interval = setInterval(updatePresence, POLL_MS);
     },
 
     stop() {
         clearInterval(interval);
-        loggedOut();
+        sharing.stop();
     },
 
-    flux: {
-        READY(e: any) {
-            loggedIn = true;
-            setSharing(null);
-            const on = typeof e?.userSettingsProto === "string" ? showCurrentGameOf(e.userSettingsProto) : null;
-            // Nothing about it in the settings: Discord's default. READY often leaves them out: asked for.
-            if (on === null) fetchSharing();
-            else setSharing(on ?? true);
-        },
-        LOGOUT: loggedOut,
-        USER_SETTINGS_PROTO_UPDATE(e: any) {
-            const type = e?.settings?.type;
-            if (type !== undefined && type !== 1) return;   // other settings
-            const on = showCurrentGameOf(e?.settings?.proto);
-            if (typeof on === "boolean") setSharing(on);
-            // It can't be read, or it is all of the settings and leaves this out: only Discord knows then,
-            // unless it was on and still is by default.
-            else if (on === null || (e.partial !== true && sharing !== true)) askAgain();
-        },
-    },
-
-    httpRequest: {
-        "POST /auth/logout": () => loggedOut(),
-    },
+    flux: sharing.flux,
+    httpRequest: sharing.httpRequest,
 
     gatewaySend: {
         // A login gets no song: which account it is, and what it shares, is only known with READY.
-        IDENTIFY: () => loggedOut(),
+        ...sharing.gatewaySend,
         PRESENCE_UPDATE: (d: any) => addTo(d),
     },
 });

@@ -2,11 +2,13 @@
 // added to the presence Phoenix sends, but never while the user hides what they do: invisible, Activity
 // Sharing off or not known yet, IgnoreActivities, GameActivityToggle.
 // Run: node runtime/test/musicrichpresence_test.mjs (needs npm install in runtime/tools).
+import { sharingTable } from "./activity_sharing_table.mjs";
 import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const APP = "1108588077900898414"; // private-check: ok, Vencord's public application
 const stored = new Map(), on = new Set(["MusicRichPresence"]);
 const rest = [];
+let held = null;      // while a list, the settings answers wait in it
 let remote = null, linksFail = false;   // the settings GET answers with; whether Discord takes a link
 const C = bootCinder({
     now: () => Date.now(), pluginEnabled: name => on.has(name),
@@ -14,13 +16,16 @@ const C = bootCinder({
     rest: (id, method, url, body) => {
         rest.push(`${method} ${url}`);
         let status = 200, out = {};
-        if (url === "/users/@me/settings-proto/1") out = remote === null ? {} : { settings: remote };
-        else if (url.endsWith("/assets")) out = [{ name: "lastfm-large", id: "11" }, { name: "lastfm-small", id: "12" }, { name: "listenbrainz-large", id: "21" }, { name: "listenbrainz-small", id: "22" }, { name: "placeholder", id: "31" }];
+        if (url.endsWith("/assets")) out = [{ name: "lastfm-large", id: "11" }, { name: "lastfm-small", id: "12" }, { name: "listenbrainz-large", id: "21" }, { name: "listenbrainz-small", id: "22" }, { name: "placeholder", id: "31" }];
         else if (url.endsWith("/external-assets")) {
             if (linksFail) { status = 400; out = { code: 1, message: "no" }; }
             else out = JSON.parse(body).urls.map(u => ({ url: u, external_asset_path: `external/${u.length}` }));
         }
-        setImmediate(() => globalThis.__cinderRestDone(id, String(status), JSON.stringify(out), status === 200 ? "" : `HTTP ${status}`));
+        const reply = () => {
+            if (url === "/users/@me/settings-proto/1") out = remote === null ? {} : { settings: remote };
+            globalThis.__cinderRestDone(id, String(status), JSON.stringify(out), status === 200 ? "" : `HTTP ${status}`);
+        };
+        if (held && url === "/users/@me/settings-proto/1") held.push(reply); else setImmediate(reply);
         return true;
     },
 });
@@ -331,6 +336,17 @@ C.http("req:POST /auth/logout", "/auth/logout", 0, "{}");
 asked.length = 0; before = rest.length;
 await updatePresence();
 check("logged out: nothing is added, nobody is asked", [send(), asked.length, rest.length], [[], 0, before]);
+ready(SHARING_ON);
+await flush();
+
+// ---- Every event in every state ----
+await sharingTable({
+    C, check, flush,
+    answers: { get value() { return remote; }, set value(v) { remote = v; }, get held() { return held; }, set held(v) { held = v; } },
+    added: status => send([], status).length === 1,
+    login: op => op === 2 ? send([], "online", 2) : C.intercept("send:6", JSON.stringify({ op: 6, d: { token: "t", session_id: "s", seq: 1 } })) ? ["changed"] : [],
+    tick: updatePresence,
+});
 ready(SHARING_ON);
 await flush();
 
