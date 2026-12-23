@@ -23,6 +23,12 @@ The build is incremental, and a rebuild gives the same `libcinder.so` as a clean
   of the options, so changing it rebundles every plugin.
   `tools/embed_js.py` rewrites `out/gen/js_bundle.cpp` only when its content changed (the version
   and commit it embeds are part of it, so a new commit recompiles that one file).
+- **Bytecode.** `tools/js_bytecode.cpp`, a small tool linked from this build's own QuickJS and `js_bundle.cpp`,
+  compiles the bundled JavaScript to QuickJS bytecode (`out/gen/js_bytecode.cpp`), with which the plugins
+  load in less than half the time. It runs here also with `CINDER_SKIP_JS=1` and in the release container. Bytecode only fits the engine
+  that made it, so it carries a hash of QuickJS's sources and of the bundle, and the library reads the source when either
+  differs; it always does for user plugins and for what is in `CINDER_JS_DIR`. Where the tool can't run (a cross
+  compiler) the build says so and the library reads the source. The Windows and macOS builds have no bytecode yet.
 - **C and C++.** Each object has a dependency file (`-MMD -MP`) and is recompiled when its source
   or a header it includes is newer than the object, or one of them is gone. An object is written
   under a temporary name and renamed when complete, so a stopped build leaves nothing that looks
@@ -157,7 +163,7 @@ line then says not to share it.
 | What | Command |
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
-| C++ tests (Linux; `qjs_smoke` and `perf_bench` after a build) | `sh runtime/test/<name>.sh`, each |
+| C++ tests (Linux; `qjs_smoke`, `perf_bench` and `js_native_test` and `js_bytecode_test` after a build) | `sh runtime/test/<name>.sh`, each |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 

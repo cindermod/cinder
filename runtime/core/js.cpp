@@ -52,6 +52,9 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #ifndef CINDER_QJS_COMMIT
 #define CINDER_QJS_COMMIT "unknown"
 #endif
+#ifndef CINDER_QJS_SOURCES
+#define CINDER_QJS_SOURCES "unknown"
+#endif
 #include "core/platform.h"
 #include "core/js_budget.h"
 #include "core/js_lock.h"
@@ -151,10 +154,13 @@ const EmbeddedJs* embedded(const std::string& path) {
 std::filesystem::path g_dev_dir;
 int64_t g_dev_reload_mtime = 0;
 
-bool source_of(const std::string& path, std::string& out) {
+bool dev_source(const std::string& path, std::string& out) {
     // plugins/... only from out/gen: runtime/plugins/<name>/index.js is the unbundled source.
-    if (!g_dev_dir.empty() && read_file((path.rfind("plugins/", 0) == 0 ? g_dev_dir / "out" / "gen" : g_dev_dir) / upath(path), out))
-        return true;
+    return !g_dev_dir.empty() && read_file((path.rfind("plugins/", 0) == 0 ? g_dev_dir / "out" / "gen" : g_dev_dir) / upath(path), out);
+}
+
+bool source_of(const std::string& path, std::string& out) {
+    if (dev_source(path, out)) return true;
     const EmbeddedJs* e = embedded(path);
     if (!e) return false;
     out.assign(e->data, e->size);
@@ -1209,20 +1215,47 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
 // allowed (core/user_plugins.h). A user module comes from here only, never from the disk.
 std::map<std::string, std::string> g_user_files;
 
-JSModuleDef* compile_module(JSContext* ctx, const std::string& name, const std::string& src) {
-    JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+// An embedded file as its bytecode (core/js_bundle.h), about 7 times as fast to load as its source. False: from
+// the source, as this library has none for it, or made by another engine, or the file comes from CINDER_JS_DIR.
+bool read_bytecode(JSContext* ctx, const std::string& name, JSValue* out) {
+#ifdef CINDER_JS_BYTECODE
+    static const bool ours = js_code_key(CINDER_QJS_SOURCES) == cinder_js_bytecode_key;
+    std::string text;
+    if (!ours || dev_source(name, text)) return false;
+    for (const JsBytecode* b = cinder_js_bytecode; b->path; b++) {
+        if (name != b->path) continue;
+        *out = JS_ReadObject(ctx, b->data, b->size, JS_READ_OBJ_BYTECODE);
+        if (!JS_IsException(*out)) return true;
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        vp_log("js: the bytecode of a built-in file can't be read, its source is used");
+        return false;
+    }
+#else
+    (void)ctx; (void)name; (void)out;
+#endif
+    return false;
+}
+
+JSModuleDef* module_of(JSContext* ctx, JSValue v) {
     if (JS_IsException(v)) return nullptr;
     JSModuleDef* m = (JSModuleDef*)JS_VALUE_GET_PTR(v);
     JS_FreeValue(ctx, v);
     return m;
 }
+JSModuleDef* compile_module(JSContext* ctx, const std::string& name, const std::string& src) {
+    JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    return module_of(ctx, v);
+}
 
 JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
     std::string n = name, src;
+    JSValue code;
     if (const std::string* p = g_user_modules.path(n)) {
         auto it = g_user_files.find(*p);
         if (it == g_user_files.end()) { JS_ThrowReferenceError(ctx, "cannot read module %s", name); return nullptr; }
         src = it->second;
+    } else if (read_bytecode(ctx, n, &code)) {
+        return module_of(ctx, code);
     } else if (!source_of(n, src)) {
         JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
         return nullptr;
@@ -1230,11 +1263,8 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
     return compile_module(ctx, n, src);
 }
 
-// Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder. The caller holds
-// the JS lock. False too once a fault has stopped JS.
-bool eval_entry(const std::string& name, const std::string& src) {
-    if (g_mu.dead()) return false;
-    JSValue v = JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
+// An entry module's evaluation (v: what JS_Eval or JS_EvalFunction gave), under its name in the log.
+bool entry_done(const std::string& name, JSValue v) {
     if (JS_IsException(v)) { log_exception(name.c_str(), true); return false; }
     run_jobs(false);
     forget_rejection(v);   // a module that failed to load is logged below, under its name
@@ -1248,6 +1278,26 @@ bool eval_entry(const std::string& name, const std::string& src) {
     }
     JS_FreeValue(g_ctx, v);
     return ok;
+}
+
+// Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder. The caller holds
+// the JS lock. False too once a fault has stopped JS.
+bool eval_entry(const std::string& name, const std::string& src) {
+    if (g_mu.dead()) return false;
+    return entry_done(name, JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE));
+}
+
+// The same for an embedded file, a module or (cinder.js) a script: *out is what it gave. False: there is no such file.
+bool eval_embedded(const std::string& name, bool module, JSValue* out) {
+    std::string src;
+    if (read_bytecode(g_ctx, name, out)) {
+        if (module && JS_ResolveModule(g_ctx, *out) < 0) { JS_FreeValue(g_ctx, *out); *out = JS_EXCEPTION; }
+        else *out = JS_EvalFunction(g_ctx, *out);
+        return true;
+    }
+    if (!source_of(name, src)) return false;
+    *out = JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL);
+    return true;
 }
 
 // ---- registry glue -------------------------------------------------------------------------------
@@ -1838,10 +1888,9 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     {
         JsScope js(10000);
         install_native();
-        std::string core;
-        if (!source_of("js/cinder.js", core)) vp_log("js: cinder.js missing from the bundle");
+        JSValue r;
+        if (!eval_embedded("js/cinder.js", false, &r)) vp_log("js: cinder.js missing from the bundle");
         else {
-            JSValue r = JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
             if (JS_IsException(r)) log_exception("js/cinder.js");
             else { core_ok = true; g_error_log.core_ran(g_ctx); }
             JS_FreeValue(g_ctx, r);
@@ -1861,9 +1910,8 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         if (p.rfind("plugins/", 0) != 0 || p.size() < 9 || p.compare(p.size() - 9, 9, "/index.js") != 0) continue;
         if (p.find('/', 8) != p.size() - 9) continue;
         JsScope one(3000);   // a budget per plugin: a looping module must not use up the others'
-        std::string src;
-        if (!source_of(p, src)) src.assign(e->data, e->size);
-        (eval_entry(p, src) ? loaded : failed)++;
+        JSValue v;
+        (!g_mu.dead() && eval_embedded(p, true, &v) && entry_done(p, v) ? loaded : failed)++;
     }
     // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
     try { load_user_plugins(user_dir, loaded, failed); }

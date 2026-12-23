@@ -103,7 +103,7 @@ fi
 # changed; kept as it is where there is no git, as in the release container's copy).
 python3 tools/qjs_stamp.py header out/gen/qjs_commit.h
 
-# The jobs: "kind source object". Objects keep build.cmd's flat names (out/obj/core_js.cpp.o).
+# The jobs, before the bytecode: "kind source object". Objects keep build.cmd's flat names (out/obj/core_js.cpp.o).
 jobs=""
 objs=""
 for s in $(ls core/*.cpp ui/*.cpp plugins/*/*.cpp platform/linux/*.cpp) out/gen/js_bundle.cpp; do
@@ -119,16 +119,46 @@ for f in dtoa libregexp libunicode quickjs; do
   jobs="$jobs c $QJ/$f.c out/qjs/$f.o"
   qjs="$qjs out/qjs/$f.o"
 done
+by=out/obj/out_gen_js_bytecode.cpp.o
+objs="$objs $by"
 dup=$(printf '%s\n' $objs | sort | uniq -d)
 [ -z "$dup" ] || { echo "two sources map to the same object: $dup" >&2; exit 1; }
 
-rm -f out/obj/fail
-# shellcheck disable=SC2086
-printf '%s %s %s\n' $jobs | xargs -P "$JOBS" -n 3 sh "$PWD/build.sh" --compile
-if [ -f out/obj/fail ]; then
+compile() {
+  rm -f out/obj/fail
+  printf '%s %s %s\n' "$@" | xargs -P "$JOBS" -n 3 sh "$PWD/build.sh" --compile
+  [ -f out/obj/fail ] || return 0
   while read -r s log; do echo "== $s"; grep -E "error|note: " "$log" | head -20; done <out/obj/fail
   exit 1
+}
+# shellcheck disable=SC2086
+compile $jobs
+
+# The bundled JavaScript as bytecode, by a tool made of this build's own QuickJS and js_bundle.cpp (so it is
+# made here also in the release container and with CINDER_SKIP_JS=1). Where the tool can't run (a cross
+# compiler), the library has none and reads the source.
+made=out/obj/js_bytecode.stamp
+tool="out/obj/js_bytecode"
+stale=""
+for f in tools/js_bytecode.cpp core/js_bundle.h out/gen/qjs_commit.h out/obj/out_gen_js_bundle.cpp.o $qjs; do
+  [ -f "$made" ] && [ -f out/gen/js_bytecode.cpp ] && [ ! "$f" -nt "$made" ] || { stale=1; break; }
+done
+if [ -n "$stale" ]; then
+  # shellcheck disable=SC2086
+  $CXX $CXXFLAGS tools/js_bytecode.cpp out/obj/out_gen_js_bundle.cpp.o $qjs -o "$tool" $LDFLAGS
+  rc=0
+  "$tool" out/gen/js_bytecode.cpp || rc=$?
+  if [ "$rc" = 126 ] || [ "$rc" = 127 ]; then
+    echo "js: the bytecode tool can't run here, so libcinder.so reads the source"
+    printf '%s\n' '#include "core/js_bundle.h"' 'const JsBytecode cinder_js_bytecode[] = {{nullptr, nullptr, 0}};' \
+      'const char cinder_js_bytecode_key[] = "";' >out/gen/js_bytecode.cpp
+  elif [ "$rc" != 0 ]; then
+    echo "tools/js_bytecode.cpp failed ($rc)" >&2
+    exit 1
+  fi
+  : >"$made"
 fi
+compile cxx out/gen/js_bytecode.cpp "$by"
 
 # Link in the order the old out/obj/*.o glob gave (static initialisers run in link order), taking
 # only this build's objects.
