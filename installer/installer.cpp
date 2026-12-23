@@ -1263,9 +1263,9 @@ std::wstring install_app(bool desktop) {
     for (const wchar_t* d : {L"app.prev", L"app.new", L"app.failed"}) clear(d);
     Entry state = home.find(L"update.json");
     if (!state.folder()) erase(home, state);
-    home.close();
     restore_url_handler();
     bool awake = end_pause();   // (only now: the old files don't support that Discord)
+    home.close();               // (held until its settings are written)
     const std::wstring paused = L"!Cinder is installed, but it may still be paused, and Discord then starts without it: Cinder's settings could not be saved. Close programs that use " +
                                 launcher_json(S.channel) + L", then select Repair / Update.";
 
