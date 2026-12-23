@@ -22,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include "core/js.h"
+#include "core/request_opts.h"
 #include "core/rest.h"
 #include "core/http_url.h"
 #include "core/symbols.h"
@@ -109,33 +110,12 @@ bool make_waker() {
     return true;
 }
 
-// ---- RequestOpts, defaults as Phoenix's own routes write them inline. 0x2a0 bytes on 2.0.101321
-// and 2.0.101652; 0x2b8 on 2.0.101989, whose routes write one more None (qword -1) at +0x210 and
-// everything from the old +0x210 on 0x18 bytes later (billing route; encode_body's +0x258 read
-// moved to +0x270). The size comes from the map (field rest_opts_size, from the routes' copies).
-constexpr size_t kOptsOld = 0x2a0, kOptsNew = 0x2b8;
+// ---- RequestOpts: the defaults for each size are in core/request_opts.h. The size comes from the map (field
+// rest_opts_size, from the routes' copies).
 size_t g_opts_size = 0;
 const char kJson[] = "application/json";
 
-void default_opts(uint8_t* o) {
-    memset(o, 0, g_opts_size);
-    auto q = [o](size_t off, int64_t v) { memcpy(o + off, &v, 8); };
-    auto d = [o](size_t off, int32_t v) { memcpy(o + off, &v, 4); };
-    size_t late = g_opts_size == kOptsNew ? 0x18 : 0;   // shift of the fields from +0x210 on
-    q(0x000, 2);
-    q(0x0b0, -1);
-    q(0x0d0, 0); q(0x0d8, 8); q(0x0e0, 0);   // empty Vec {cap, dangling ptr, len}
-    q(0x0e8, 0); q(0x0f0, 8); q(0x0f8, 0);
-    q(0x100, -1);
-    q(0x148, -1);
-    q(0x160, -1);
-    q(0x178, -1);   // no raw body
-    q(0x1b0, -1);   // no multipart
-    q(0x1e0, -1);
-    q(0x1f8, -1);
-    if (late) q(0x210, -1);
-    d(0x218 + late, -1); d(0x228 + late, -1); d(0x238 + late, -1);
-}
+void default_opts(uint8_t* o) { request_opts::defaults(o, g_opts_size); }
 
 // Raw body: the branch encode_body takes for Phoenix's raw-JSON routes. The content type String
 // {cap 0 (never freed), "application/json" or a multipart form's} at +0x178, Bytes at +0x190 over
@@ -372,9 +352,9 @@ void rest_install() {
         vp_log("rest: symbols missing, RestAPI off");
         return;
     }
-    int64_t opts_size = cinder_field("rest_opts_size", (int64_t)kOptsOld);
-    if (opts_size != (int64_t)kOptsOld && opts_size != (int64_t)kOptsNew) {
-        vp_log("rest: RequestOpts is %#llx bytes on this build (known: 0x2a0, 0x2b8), RestAPI off",
+    int64_t opts_size = cinder_field("rest_opts_size", (int64_t)request_opts::kOld);
+    if (!request_opts::known(opts_size)) {
+        vp_log("rest: RequestOpts is %#llx bytes on this build (known: 0x2a0, 0x2b8, 0x2e0), RestAPI off",
                (unsigned long long)opts_size);
         return;
     }

@@ -174,7 +174,9 @@ own check before they ship.
   cases are in the same order with the same String/Vec reads (Binary 3 is its second case).
 - RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
   old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
-  rest_request); core/rest.cpp lays out both sizes and turns RestAPI off for any other.
+  rest_request); RestAPI is off for a size that core/request_opts.h doesn't know.
+  Canary 2.0.102155 has 0x2e0 bytes: only what starts as 0, behind +0x288, moved or is new. The
+  defaults of all three sizes, and where they were read, are in that file.
 - The message context menu builder now takes a 16-byte menu entry by reference: (out, &ctx,
   &entry), kind at +0, flag at +1 and a payload at +8 that only copy-project-id reads; the item ids
   sit in a separate leaf (`id(&entry) -> &str`) and items are 0x220 bytes. The kinds moved too
