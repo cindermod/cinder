@@ -31,7 +31,8 @@ The build is incremental, and a rebuild gives the same `libcinder.so` as a clean
   differ, everything is rebuilt. Switching `CINDER_SANITIZE` on or off is such a change.
 - **Linking.** Only the objects of the current source list are linked, in the order the build
   always used (static initialisers run in link order), so the object of a deleted source is never
-  linked. The link is skipped when no object is newer than `libcinder.so` and the link command is
+  linked. `platform/linux/init_last.cpp` is linked last: it starts Cinder, once the globals of every
+  other file exist (`runtime/test/preload_test.sh` checks the order). The link is skipped when no object is newer than `libcinder.so` and the link command is
   the same.
 
 On a 4-core machine a clean build takes about a minute, a rebuild with nothing changed a quarter of a
@@ -157,7 +158,7 @@ line then says not to share it.
 | What | Command |
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
-| C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
+| C++ tests (Linux; `qjs_smoke` and `preload_test` after a build) | `sh runtime/test/<name>.sh`, each |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 

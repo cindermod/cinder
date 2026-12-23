@@ -54,8 +54,8 @@ QJ=third_party/quickjs
 CXX=${CXX:-g++}
 CC=${CC:-gcc}
 JOBS=${JOBS:-$(nproc)}
-# Win32 sources the Linux build replaces (platform/linux/*.cpp has their counterparts).
-SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp plugins/betterUploadButton/native.cpp"
+# Win32 sources the Linux build replaces (platform/linux/*.cpp has their counterparts), and init_last.cpp (below).
+SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp plugins/betterUploadButton/native.cpp platform/linux/init_last.cpp"
 # -fno-optimize-sibling-calls: hooks forward more stack arguments than some functions take (ARGS20),
 # and those extra slots are the caller's own locals. A tail call writes the saved copies back there,
 # which undoes a change the hook made to a local it was given (a menu's Vec, regrown: Phoenix then
@@ -114,6 +114,9 @@ for s in $(ls core/*.cpp ui/*.cpp plugins/*/*.cpp platform/linux/*.cpp) out/gen/
 done
 jobs="$jobs mh $MH/src/trampoline.c out/obj/mh_trampoline.o mh $MH/src/hde/hde64.c out/obj/mh_hde64.o"
 objs="$objs out/obj/mh_trampoline.o out/obj/mh_hde64.o"
+# Linked last: its constructor starts Cinder once every other file's globals exist.
+last=out/obj/platform_linux_init_last.cpp.o
+jobs="$jobs cxx platform/linux/init_last.cpp $last"
 qjs=""
 for f in dtoa libregexp libunicode quickjs; do
   jobs="$jobs c $QJ/$f.c out/qjs/$f.o"
@@ -136,7 +139,7 @@ link=""
 for o in out/obj/*.o; do
   case " $objs " in *" $o "*) link="$link $o" ;; esac
 done
-link="$link $qjs"
+link="$link $qjs $last"
 cmd="$CXX -shared -o out/libcinder.so$link $LDFLAGS"
 relink=""
 [ -f out/libcinder.so ] && [ "$cmd" = "$(cat out/obj/link 2>/dev/null)" ] || relink=1

@@ -748,7 +748,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
 // media helpers, xdg-open for links): only Phoenix itself, the program the launcher named in
 // CINDER_TARGET, gets the runtime, and LD_PRELOAD is taken out of the environment so the
 // processes Phoenix starts never load it.
-__attribute__((constructor)) static void cinder_linux_init() {
+// Called by the library's last initialiser (platform/linux/init_last.cpp): the thread started below
+// uses globals of every other file at once, and only then have they been constructed.
+extern "C" void cinder_linux_init() {
     const char* target = getenv("CINDER_TARGET");
     char exe[4096] = {};
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
