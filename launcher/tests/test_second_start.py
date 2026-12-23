@@ -81,6 +81,17 @@ def child(c):
     cinder.log.setLevel(logging.INFO)
     cinder.setup_logging = lambda: None
     cinder.SETTLE_SECS = c.get("settle", cinder.SETTLE_SECS)
+    cinder.SHOW_SECS = 2            # (the made-up Discord has no window)
+    if c.get("slow_start"):         # Windows checks the new file
+        start = cinder.start_detached
+
+        def slow(exe, args=()):
+            note("starting", exe)
+            wait_for("checked by windows")
+            if c["slow_start"] == "denied":
+                raise PermissionError(13, "Access is denied")
+            return start(exe, args)
+        cinder.start_detached = slow
     if c.get("confirm"):
         cinder.confirm_start.__defaults__ = (6,)     # seconds that count as a good start
     else:
@@ -91,6 +102,11 @@ def child(c):
     cinder.run_patcher = patch
     cinder.check_update = check
     cinder.message_box = box
+    if c.get("broken_window"):
+        def broken(*x, **k):
+            note("windows", "broken")
+            raise RuntimeError("no window")
+        cinder.with_progress = broken
     import tkinter as tk
 
     class Hidden(tk.Tk):
@@ -533,6 +549,104 @@ def test_strange_notes_in_the_state_file_never_keep_discord_from_opening(w):
         w.done(w.start())
         assert w.settled(n + 1) == [("open", w.cinder, "")] * (n + 1)
         w.quit()
+
+
+def ready(w):
+    """What the patcher makes is there: a start only has to open Discord."""
+    w.go()
+    w.done(w.start("--build-only"))
+
+
+@pytest.mark.parametrize("window", [{}, {"no_windows": True}, {"broken_window": True}, {"press": "close"}])
+def test_a_slow_start_of_discord_has_a_window_that_only_watches(w, window):
+    ready(w)
+    p = w.start("--", LINK, slow_start=True, **window)
+    if window.get("no_windows"):
+        w.until("starting")
+        time.sleep(cinder.SLOW_START + 1)
+    else:
+        w.until("windows")
+    time.sleep(0.5)
+    assert p.poll() is None and not w.discord() and not w.notes("closed")
+    w.go("checked by windows")
+    assert w.done(p) == 0
+    assert w.settled() == [("open", w.cinder, LINK)] and not w.notes("boxes")
+    assert w.notes("windows") == w.notes("closed") + ["broken"] * bool(window.get("broken_window"))
+    assert len(w.notes("windows")) == (0 if window.get("no_windows") else 1)
+
+
+def test_an_ordinary_start_has_no_window(w):
+    ready(w)
+    w.go("checked by windows")
+    w.done(w.start(slow_start=True))
+    assert w.settled() == [("open", w.cinder, "")] and not w.notes("windows")
+
+
+def test_clicks_during_a_slow_start_open_nothing_more(w):
+    ready(w)
+    p = w.start(slow_start=True)
+    w.until("windows")
+    links = [f"discord://-/channels/1/{n}" for n in range(3)]
+    w.done(w.start("--", links[0]), w.start("--", links[1]), w.start("--stock", "--", links[2]), w.start())
+    assert w.notes("windows") == ["progress"] and w.notes("front") == ["Cinder"] * 4 and not w.discord() and p.poll() is None
+    w.go("checked by windows")
+    w.done(p)
+    rows = w.settled(4)
+    assert rows[0] == ("open", w.cinder, "") and sorted(rows[1:]) == [("handed", w.cinder, x) for x in links]
+    assert len(w.notes("starting")) == 4 and not w.notes("boxes")     # (the links go through the same call)
+
+
+def test_the_waiting_window_goes_when_the_slow_start_begins(w):
+    """Its button would open a second Discord."""
+    p = w.first(slow_start=True)
+    window = w.waiting("--", LINK)
+    w.go()
+    assert w.done(window) == 0 and p.poll() is None and not w.discord()
+    w.until("windows", 3)
+    w.go("checked by windows")
+    w.done(p)
+    assert w.settled(2) == [("open", w.cinder, ""), ("handed", w.cinder, LINK)]
+
+
+def test_the_button_pressed_right_before_that_opens_no_second_discord(w):
+    p = w.first(slow_start=True)
+    window = w.waiting("--", LINK, press="stock", when="press")
+    w.go()
+    w.until("starting")
+    w.go("press")
+    w.done(window)
+    assert not w.discord() and p.poll() is None
+    w.go("checked by windows")
+    w.done(p)
+    assert w.settled(2) == [("open", w.cinder, ""), ("handed", w.cinder, LINK)]
+
+
+def test_the_look_for_discords_window():
+    tk = pytest.importorskip("tkinter")
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        root.update()
+        assert not cinder.has_window({os.getpid()})
+        root.geometry("200x200+-4000+-4000")        # (outside every screen)
+        root.deiconify()
+        root.update()
+        assert cinder.has_window({os.getpid()}) and not cinder.has_window({0}) and not cinder.has_window(set())
+    finally:
+        root.destroy()
+
+
+@pytest.mark.parametrize("how", ["denied", "crash"])
+def test_a_slow_start_that_fails_closes_the_window(w, how):
+    ready(w)
+    if how == "crash":
+        w.go("crash")
+    p = w.start(slow_start="denied" if how == "denied" else True)
+    w.until("windows")
+    w.go("checked by windows")
+    assert w.done(p) == (1 if how == "denied" else 0)
+    assert w.notes("windows") == w.notes("closed") == ["progress"] and not w.discord("open")
+    assert len(w.notes("boxes")) == (1 if how == "denied" else 0)
 
 
 def test_many_starts_at_the_same_moment(w):

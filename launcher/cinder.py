@@ -88,6 +88,8 @@ DISCORD_SOURCE = buildinfo.DEFAULT_SOURCE   # Discord's own install of CHANNEL
 LNK_NAME = "Cinder"                         # Start Menu name: "Cinder PTB", "Cinder Canary"
 CONFIRM_SECS = 90   # a Discord that runs this long counts as a good start
 SETTLE_SECS = 1     # a Discord that ends sooner was not opened (open_discord)
+SLOW_START = 3      # seconds that Windows may take to start Discord's process before a window says so (open_discord)
+SHOW_SECS = 60      # and that window waits at most this long for Discord's own one after that
 READY_SECS = 3      # a Discord opened less long ago may not take a link yet (just_opened)
 CRASH_LIMIT = 2     # crashes at start in a row before Discord starts without Cinder
 TELL_EVERY = 18 * 3600   # "Discord started without Cinder" at most this often within one session
@@ -679,6 +681,29 @@ def show_window(title):
         return 0
 
 
+def has_window(pids):
+    """Whether one of these processes shows a window. True as well when nobody can tell: nothing waits for it then."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, found = ctypes.windll.user32, []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def look(hwnd, _):
+            pid, r = wintypes.DWORD(), wintypes.RECT()
+            user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+            if pid.value in pids and user32.IsWindowVisible(wintypes.HWND(hwnd)):
+                user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
+                if r.right - r.left > 50 and r.bottom - r.top > 50:
+                    found.append(hwnd)
+            return True
+        user32.EnumWindows(look, 0)
+        return bool(found)
+    except Exception as e:
+        log.info("could not look for Discord's window: %s: %s", type(e).__name__, e)
+        return True
+
+
 def wait_window(text, button, look):
     """The waiting window: text (and the "without Cinder" button) until look() says how the waiting
     ended. That, "stock" (the button), "closed", or None when there are no windows here."""
@@ -720,6 +745,11 @@ def wait_for_turn(a, take):
     Discord without Cinder: the first of them has it (waiting.lock), the others bring it to the front,
     leave their link with it (leave_link) and end. take(): try for launcher.lock. True once it is ours;
     False when this start is over."""
+    if being_opened(a):     # its window says so already, and it passes the link on (open_discord)
+        log.info("another start is opening Discord, and Windows takes its time: nothing to do here")
+        leave_link(a)
+        show_window("Cinder")
+        return False
     name = pick_build(a.source, load_config())
     src = os.path.join(a.source, name) if name else None
     exe = discord_exe(a)
@@ -747,6 +777,8 @@ def wait_for_turn(a, take):
         what = wait_here(a, src, take)
     if what == "closed":
         take_links()            # what was clicked for that window goes with it
+    elif what == "opening":
+        leave_link(a)
     elif what != "turn":
         send_own_link(a)
         pass_on_links(a)
@@ -754,12 +786,19 @@ def wait_for_turn(a, take):
 
 
 def wait_here(a, src, take):
-    """wait_for_turn for the start that has the window: "turn", "opened" or "closed"."""
+    """wait_for_turn for the start that has the window: "turn", "opened", "opening" (being_opened) or "closed"."""
+    since = []
     text = "Cinder is already getting Discord ready. Discord opens when that is done."
 
     def look():
         if opened_meanwhile(a):
             return "opened"
+        if updater.lock_held(open_lock()):
+            since.append(time.monotonic())
+            if since[-1] - since[0] >= SLOW_START:
+                return "opening"    # (the button here would be for a second Discord)
+        else:
+            since.clear()
         try:
             return "turn" if take() else None
         except OSError as e:
@@ -972,26 +1011,104 @@ def just_opened():
     return isinstance(at, (int, float)) and 0 <= time.time() - at < READY_SECS
 
 
+def open_lock():
+    return os.path.join(os.path.dirname(STATE_PATH), "open.lock")
+
+
 @contextlib.contextmanager
 def opening():
-    """open.lock: held while a launcher starts Discord, until it is known whether that worked."""
+    """open.lock: held while a launcher starts Discord, until it is known whether that worked. False when another one
+    holds it all the time."""
     with contextlib.ExitStack() as held:
+        ours = True
         try:
-            held.enter_context(single_instance(os.path.join(os.path.dirname(STATE_PATH), "open.lock"), timeout=15))
+            held.enter_context(single_instance(open_lock(), timeout=15))
         except (TimeoutError, OSError) as e:
             log.warning("open.lock: %s; going on without it", e)
-        yield
+            ours = not isinstance(e, TimeoutError)
+        yield ours
+
+
+def being_opened(a):
+    """True when another launcher has been starting Discord for SLOW_START seconds and there is no process yet."""
+    end = time.monotonic() + SLOW_START
+    while updater.lock_held(open_lock()) and discord_exe(a) is None:
+        if time.monotonic() >= end:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+SLOW_TEXT = ("Discord is starting. The first time, Windows may check it before it opens.\n"
+             "This can take a few minutes. You don't have to do anything.")
 
 
 def open_discord(a, exe):
+    """_open_discord in a thread of its own: Windows can hold the start of a new Discord.exe for minutes (it checks the
+    file), and nothing is visible meanwhile. After SLOW_START seconds in that call a window says so, until Discord shows
+    its own or ends. The window only watches: without it, or when it fails, the start is the same."""
+    if threading.current_thread() is not threading.main_thread():
+        return _open_discord(a, exe)
+    result, called, made = {}, threading.Event(), threading.Event()
+
+    def work():
+        try:
+            result["p"] = _open_discord(a, exe, called, made)
+        except BaseException as e:
+            result["error"] = e
+        finally:
+            called.set()
+            made.set()
+
+    def shown():
+        t.join()
+        p, end = result.get("p"), time.monotonic() + SHOW_SECS
+        while p and p.poll() is None and time.monotonic() < end and not has_window({p.pid, *discord_procs(a)}):
+            time.sleep(0.2)
+    gc.collect()   # (an earlier window's remains, as in wait_here: not on that thread)
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    called.wait()
+    slow = not made.wait(SLOW_START)
+    if slow:
+        log.info("Windows takes its time to start Discord: a window says so")
+        try:
+            with_progress("Cinder", SLOW_TEXT, shown, quiet=0)
+        except Exception as e:
+            log.warning("no window for the slow start: %s: %s", type(e).__name__, e)
+    t.join()
+    if slow:
+        gc.collect()
+    if "error" in result:
+        raise result["error"]
+    if slow:
+        log.info("Discord's process is there")
+        with contextlib.suppress(OSError):
+            pass_on_links(a)    # of the clicks meanwhile (being_opened)
+    return result["p"]
+
+
+def _open_discord(a, exe, called=None, made=None):
     """Every start of Discord goes through here, one at a time over all launchers (open.lock). Opens
     exe, or none when Discord was opened meanwhile (opened_meanwhile) or only just: then False, and
     only the link goes there. Returns the process. OSError when it can't be started, or crashes at
-    once without Cinder: nobody then takes it for open, because what counts is a running Discord."""
-    with opening():
+    once without Cinder: nobody then takes it for open, because what counts is a running Discord.
+    called and made are set right before and after Windows is asked to start it."""
+    with opening() as ours:
+        if not ours and discord_exe(a) is None:     # it is still being started there: that one passes the link on
+            log.info("another start is still opening Discord: not opening another")
+            leave_link(a)
+            a.link_sent = True
+            return False
         there = opened_meanwhile(a) or just_opened() and discord_exe(a) is not None
         if not there:
-            p = start_detached(exe, a.discord_args)
+            if called:
+                called.set()
+            try:
+                p = start_detached(exe, a.discord_args)
+            finally:
+                if made:
+                    made.set()
             rc = None
             if p is not None:
                 with contextlib.suppress(subprocess.TimeoutExpired):
