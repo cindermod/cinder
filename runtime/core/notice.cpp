@@ -370,7 +370,7 @@ static_assert(sizeof(BannerButton) == 0x30);
 
 // One block for each notice with a button, for good: a count that never reaches 0 keeps Discord's allocator away from it.
 RcBlock* rc_block(uint64_t id) {
-    static std::map<uint64_t, RcBlock*> blocks;   // (UI thread)
+    static auto& blocks = *new std::map<uint64_t, RcBlock*>;   // (UI thread; not taken down at exit either)
     RcBlock*& b = blocks[id];
     if (!b) b = new RcBlock{1ull << 62, 1, id};
     return b;
