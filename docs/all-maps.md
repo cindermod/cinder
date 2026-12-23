@@ -18,7 +18,7 @@ canary moved to 2.0.102109 and nobody has a map for it: Windows x64, Linux x64, 
 ## What it does for each build
 
 1. **Looks up** stable, ptb and canary for Windows, Linux and Mac, x64 and arm64, in Discord's own manifest feed.
-2. **Skips what is done.** A map is made again when Discord changed the build, or when the finders changed. If the new map says the same as the old one, the old one stays, with its signature.
+2. **Skips what is done.** A map is made again when Discord changed the build, or when the finders changed. If the new map says the same as the old one, the old one stays, with its signature. A map that another key than this Cinder's (`patcher/map_pubkey.py`) signed is made again, too.
 3. **Downloads** Discord's package from Discord's own servers and checks its sha256. A download that was cut off goes on where it stopped, also in the next run. A package that is there already is used again.
 4. **Unpacks and scans** in a process of its own, runs the static check, and measures time and peak memory.
 5. **Compares** with the map it replaces, or with the newest older build's, and says what was lost and which plugins that touches. A lost function isn't always a lost feature, because some have a second way, so it says "may not work".
@@ -93,7 +93,7 @@ python tools/allmaps.py clean --older-than 7d --yes       # for a timer
 
 It deletes the folders of runs and packages whole, with everything in them, so don't keep files of your own in there. It only takes folders that carry the tool's marker with their own random name.
 
-**The maps are unsigned.** The maintainer signs all of them at once, with one password:
+**The maps are unsigned.** The maintainer signs all of them at once:
 
 ```
 python tools/mappipeline.py sign --all <root>/maps

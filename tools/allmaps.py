@@ -219,6 +219,12 @@ def hosted(get=mapapply._get):
 
 # --- what has to be done
 
+def _signed(m):
+    """Whether this Cinder's map key signed the map. One that another key signed is of no use to anybody who has
+    this Cinder, so it is made again."""
+    return mapapply.check_signature(m, mapapply.default_pubkey())
+
+
 def plan(targets, root, state, served=(), force=False, ai=False):
     """Fill in each target's "result" ("todo": a map must be made), "why", "name", "finders" and
     "new" (nobody has a map for this build: neither ROOT/maps nor the public index). ai: what waits for
@@ -231,7 +237,8 @@ def plan(targets, root, state, served=(), force=False, ai=False):
         have = _read_map(root.maps, name)
         t["new"] = have is None and name not in served
         if have:
-            t["signed"] = bool(have.get("signature"))
+            t["signed"] = _signed(have)
+        foreign = bool(have and have.get("signature") and not t["signed"])
         try:
             mapplatforms.adapter(*key(t), need_scan=False)
         except mapplatforms.NotScannable as e:
@@ -248,12 +255,13 @@ def plan(targets, root, state, served=(), force=False, ai=False):
         waits = _read_json(os.path.join(root.waiting, _review_name(name)))
         if not force and waits.get("finders") == t["finders"] and waits.get("package") == package:
             t.update(result="todo" if ai else "waiting", why="waits for an AI's approval", waits=waits if ai else None)
-        elif have and unchanged:
+        elif have and unchanged and not foreign:
             t.update(result="current", why="")
         elif unchanged and before.get("result") in STICKY and (before.get("ai") or not ai):
             t.update(result=before["result"], why=f"{before.get('why')} (nothing changed since: not tried again)")
         else:
             t.update(result="todo", why="new build" if not have else "asked for" if force else
+                     "another key than this Cinder's signed it" if foreign and unchanged else
                      "Discord replaced this build" if before.get("package") not in (None, package) else
                      "it failed, and no AI has looked at it" if before.get("finders") == t["finders"] else
                      "the finders changed")
@@ -500,8 +508,8 @@ def _put_away(t, answer, root, run):
     folder = {"made": root.maps, "waiting": root.waiting, "rejected": root.rejected}.get(t["result"], root.experimental)
     if t["result"] == "made":
         old = _read_map(root.maps, name)
-        if old and mapimpact.same(m, old) and (not t.get("ai") or mapverify.ai_ok(old)[0] and "ai" in old["checks"]):
-            t.update(result="same", signed=bool(old.get("signature")))
+        if old and mapimpact.same(m, old) and (not old.get("signature") or _signed(old)) and (not t.get("ai") or mapverify.ai_ok(old)[0] and "ai" in old["checks"]):
+            t.update(result="same", signed=_signed(old))
             return
         if old and old.get("signature"):
             t["notes"].append("The map it replaces was signed (it is in replaced/). The new one needs a signature.")

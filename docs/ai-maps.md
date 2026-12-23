@@ -24,7 +24,7 @@ An approval counts for exactly the map the AI looked at. If the map changes afte
 
 Signing, publishing and the index refuse a map that waits, was rejected, or was changed after its approval, wherever the file is.
 
-**An approval is not a signature.** A person signs, with the password. A key stored on the machine (`--key-store`) never signs a map that went through `--ai`. `sign --all` leaves out maps with an AI's own work in them (a finder patch or an address): look at that, then sign each one by itself with `sign MAP`.
+**An approval is not a signature.** A person signs, by hand. A key stored on the machine (`--key-store`) never signs a map that went through `--ai`. `sign --all` leaves out maps with an AI's own work in them (a finder patch or an address): look at that, then sign each one by itself with `sign MAP`.
 
 ## Fixes
 
