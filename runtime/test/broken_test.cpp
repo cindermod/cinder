@@ -51,6 +51,20 @@ int main(int argc, char** argv) {
     // A new folder of its own, given by broken_test.cmd.
     if (argc < 2 || !*argv[1] || !fs::is_directory(argv[1]) || !fs::path(argv[1]).is_absolute()) { printf("no folder\n"); return 2; }
     const fs::path dir = argv[1];
+    if (cinder_safe_mode()) {   // CINDER_SAFE=1, no list of what is broken
+        { std::ofstream(dir / "settings.json") << R"({"plugins": {"Fine": {"enabled": true}}})"; }
+        cinder_settings_init(dir / "settings.json");
+        cinder_broken_apply(dir);
+        cinder_install_native_patches(true);
+        CHECK(!cinder_plugin_enabled("Fine", false) && !cinder_plugin_enabled("Unset", true));
+        CHECK(g_fine_installs == 0 && g_broken_installs == 0 && cinder_features_json().empty());
+        CHECK(cinder_setting("Fine", "enabled") == true);
+        CHECK(cinder_setting_set_bool("Fine", "other", true) && cinder_settings_flush());
+        std::ifstream f(dir / "settings.json");
+        CHECK(nlohmann::json::parse(f) == nlohmann::json::parse(R"({"plugins": {"Fine": {"enabled": true, "other": true}}})"));
+        printf("%d/%d checks passed (safe mode)\n", g_checks - g_fail, g_checks);
+        return g_fail ? 1 : 0;
+    }
     CHECK(cinder_features_json().empty());   // before any install: the core says nothing
 
     BrokenList l = parse(R"({"platform": "windows", "build": "2.0.5", "plugins": ["PinDMs"], "features": ["text.typing"], "symbols": ["dm_sort_key"], "why": "Moved", "later": 1})");

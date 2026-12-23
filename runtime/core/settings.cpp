@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -480,7 +481,13 @@ void cinder_plugin_block(const std::string& name) {
     g_off_plugins.store(next);
 }
 
+bool cinder_safe_mode() {
+    static const bool safe = [] { const char* v = getenv("CINDER_SAFE"); return v && !strcmp(v, "1"); }();
+    return safe;
+}
+
 bool cinder_plugin_blocked(const char* name) {
+    if (cinder_safe_mode()) return true;
     const Blocked* b = g_off_plugins.load();
     return b && b->find(std::string_view(name)) != b->end();
 }

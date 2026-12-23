@@ -9,3 +9,5 @@ ${CXX:-c++} -std=c++20 -O1 -g -Wall -ffunction-sections -Wl,--gc-sections $SAN_F
   test/broken_test.cpp core/broken.cpp core/settings.cpp core/plugins.cpp core/symbols.cpp core/health.cpp platform/linux/platform_linux.cpp -pthread -o "$dir/broken_test"
 mkdir "$dir/data"
 "$dir/broken_test" "$dir/data"
+mkdir "$dir/safe"
+CINDER_SAFE=1 "$dir/broken_test" "$dir/safe"

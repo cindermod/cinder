@@ -1452,7 +1452,9 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
     };
     if (!d.listed) vp_log("js: the user plugins folder could not be read to its end");
 
-    auto on = [](const std::string& name) { return cinder_plugin_enabled(name.c_str(), false); };
+    // (the saved switch, also in safe mode: the record remembers which were on)
+    const bool safe = cinder_safe_mode();
+    auto on = [safe](const std::string& name) { return safe ? cinder_setting_bool(name.c_str(), "enabled", false) : cinder_plugin_enabled(name.c_str(), false); };
     userplugins::Start s = userplugins::begin(d, on);
     g_user_record = std::move(s.record);
     g_user_problem = s.problem;
@@ -1463,6 +1465,7 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
     }
     for (auto& [files, what] : s.plugins) g_user_plugins.push_back({std::move(files), what});
     for (UserPlugin& u : g_user_plugins) {
+        if (safe && u.what == Load::Run) u.what = Load::Off;
         if (u.what == Load::Run) {
             JsScope one(3000);
             (run_user_plugin(u) ? loaded : failed)++;
@@ -1480,7 +1483,7 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
             g_user_by_name.emplace(name, &u - g_user_plugins.data());
             g_user_stubs.push_back(a);
         }
-        if (u.what == Load::Ask) {
+        if (u.what == Load::Ask && !safe) {   // (safe mode: at the next start without it)
             u.question.looked(any);   // asked now, so its switch being on is no second reason
             ask_user_plugin(u);
             if (u.files.hash.empty()) g_user_record.plugins[u.files.key] = {{"big", true}};
@@ -1579,6 +1582,7 @@ void register_plugins() {
             d.off = keep(p["off"].get<std::string>());
             cinder_plugin_block(d.name);
         }
+        if (cinder_safe_mode() && !p.value("required", false)) d.off = kCinderSafeOff;
         for (const json& o : p["options"]) {
             int t = o.value("type", -1);
             OptionType ot;
@@ -1885,6 +1889,7 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file) {
 static void plugins_lack() {
     JsScope js(3000);
     const json list = json::parse(json_from_js(call_cinder("hostReady", {})), nullptr, false);
+    if (cinder_safe_mode()) return;   // the pages say that they are off for this start
     int off = 0;
     if (list.is_array()) for (const json& p : list) {
         const std::string name = json_str(p, "name", ""), why = json_str(p, "off", ""), note = json_str(p, "note", "");

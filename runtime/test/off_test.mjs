@@ -93,6 +93,24 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
         "This version of Discord broke P0, P1, P2, P3 and 3 more plugins, so they are off for now and come back by themselves. Not protected until then: file names (P6).");
 }
 
+// CINDER_SAFE=1 (core/settings.cpp cinder_safe_mode; test/broken_test.cpp runs that half): the core says of every plugin that
+// it is off, so only the required ones start, and core/js.cpp puts why on every other one's page and runs no file of the user's.
+{
+    const saved = new Map([["Fine.enabled", "true"]]), before = JSON.stringify([...saved]);
+    const C = bootCinder({ now: () => 1000, pluginEnabled: () => false, settingGet: (p, k) => saved.get(`${p}.${k}`), settingSet: (p, k, v) => saved.set(`${p}.${k}`, v) });
+    await bundle({ ts: `
+        import definePlugin from "@utils/types";
+        export const Fine = definePlugin({ name: "Fine", description: "d", authors: [], enabledByDefault: true, start() { } });
+        export const Core = definePlugin({ name: "Core", description: "d", authors: [], required: true, start() { } });
+    ` });
+    C.sync();
+    check("safe mode: only what is required starts, and no choice changes", [C.plugins.filter(p => p.started).map(p => p.name), JSON.stringify([...saved])], [["Core"], before]);
+    const js = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/g, "\n"), load = js.slice(js.indexOf("void load_user_plugins("), js.lastIndexOf("JSValue n_user_plugin_questions("));
+    ok("its page says why", js.includes('if (cinder_safe_mode() && !p.value("required", false)) d.off = kCinderSafeOff;'));
+    ok("no file of the user's runs or is asked about", load.indexOf("if (safe && u.what == Load::Run) u.what = Load::Off;") < load.indexOf("run_user_plugin(u)") && load.includes("if (safe && u.what == Load::Run)") && load.includes("if (u.what == Load::Ask && !safe)"));
+    ok("the record of them is made from the saved switches", load.includes('safe ? cinder_setting_bool(name.c_str(), "enabled", false) : cinder_plugin_enabled('));
+}
+
 // core/broken.cpp refuses the symbols that Settings, Updater and NoTrack work with: every symbol of those groups in
 // patcher/cinder_symbols.py is refused, and a plugin's own is not.
 {

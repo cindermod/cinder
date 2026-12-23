@@ -13,6 +13,10 @@ bool cinder_plugin_enabled(const char* plugin, bool def);
 // on. The saved choice stays (core/broken.h).
 void cinder_plugin_block(const std::string& plugin);
 bool cinder_plugin_blocked(const char* plugin);
+// CINDER_SAFE=1: a start with every optional plugin off, to find out whether one of them breaks Discord. Every plugin is
+// then blocked (the required ones don't ask), and the user's own files aren't run. The saved choices stay.
+bool cinder_safe_mode();
+constexpr const char* kCinderSafeOff = "Off for this start: Discord was started with CINDER_SAFE=1. Your own choice is kept";
 bool cinder_setting_bool(const char* plugin, const char* key, bool def);
 // Raw value of plugins.<plugin>.<key>, null when unset.
 nlohmann::json cinder_setting(const char* plugin, const char* key);

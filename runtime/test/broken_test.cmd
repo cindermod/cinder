@@ -9,3 +9,7 @@ if not exist out mkdir out
 mkdir "%D%" || exit /b 1
 cl /nologo /Od /MT /EHsc /std:c++20 /W3 /I. /Ithird_party\json /I%MINHOOK_INC% test\broken_test.cpp core\broken.cpp core\settings.cpp core\plugins.cpp core\symbols.cpp core\health.cpp core\platform_win.cpp user32.lib shell32.lib ole32.lib /Fo"%D%\\" /Fe"%D%\broken_test.exe" >"%D%\build.log" 2>&1 || (type "%D%\build.log" & exit /b 1)
 "%D%\broken_test.exe" "%D%"
+if errorlevel 1 exit /b 1
+mkdir "%D%\safe"
+set CINDER_SAFE=1
+"%D%\broken_test.exe" "%D%\safe"
