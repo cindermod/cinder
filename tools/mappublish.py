@@ -13,6 +13,9 @@ builds keep their maps) unless a DIR has another copy that isn't older (its sign
 index.json is written last, so a client never sees an index naming a map that isn't there; --to uploads the maps first and index.json last
 the same way (rsync when the host has it, else scp), and only index.json and the maps it lists, checked
 again into a staging folder (stage()). Pure stdlib.
+
+broken.json in a DIR, the signed list of what a Discord version broke (tools/offlist.py), goes into TREE
+and up with the maps when its signature checks and it isn't older than the one there. It isn't in index.json.
 """
 import json
 import os
@@ -27,6 +30,8 @@ import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
 from mapapply import _TOKEN, made, map_name  # noqa: E402
 import mapverify  # noqa: E402
 import ownfolder  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "launcher"))
+import brokenlist  # noqa: E402
 
 INDEX = "index.json"
 ATTESTATION = ".live.json"      # a live launch attestation (mapverify.attest), kept next to its map
@@ -82,6 +87,34 @@ def publishable(path, pubkey, min_status="verified-static"):
 OLDER = "older than the map in the tree"     # publish()'s refusal of a map a refreshed one replaced
 
 
+def off_list(folder, pubkey):
+    """(list, its bytes) from folder/broken.json, (None, None) without one; raises brokenlist.ListError."""
+    path = os.path.join(folder, brokenlist.NAME)
+    if not os.path.isfile(path) or os.path.islink(path):
+        return None, None
+    with open(path, "rb") as f:
+        raw = f.read(brokenlist.MAX_BYTES + 1)
+    return brokenlist.parse(raw, pubkey), raw
+
+
+def publish_off_list(folder, tree, pubkey):
+    """Copy folder's off list into tree. None, or why not."""
+    try:
+        new, raw = off_list(folder, pubkey)
+        if new is None or os.path.realpath(folder) == os.path.realpath(tree):
+            return None
+    except brokenlist.ListError as e:
+        return str(e)
+    try:
+        there, _ = off_list(tree, pubkey)
+    except brokenlist.ListError:
+        there = None                        # signed with an older key, or broken: replaced
+    if there and new["made"] < there["made"]:
+        return "older than the list in the tree"
+    ownfolder.write_whole(os.path.join(tree, brokenlist.NAME), raw)
+    return None
+
+
 def publish(dirs, tree, pubkey=None, min_status="verified-static"):
     """Copy every publishable map in dirs into tree and rewrite tree/index.json. Returns
     (published names, [(path, why not)])."""
@@ -92,8 +125,11 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
     os.makedirs(tree, exist_ok=True)
     done, refused = [], []
     for d in dirs:
+        why = publish_off_list(d, tree, pubkey)
+        if why:
+            refused.append((os.path.join(d, brokenlist.NAME), why))
         for fn in sorted(os.listdir(d)):
-            if not fn.endswith(".json") or fn == INDEX or fn.endswith(ATTESTATION):   # nor .debug.jsonc
+            if not fn.endswith(".json") or fn in (INDEX, brokenlist.NAME) or fn.endswith(ATTESTATION):   # nor .debug.jsonc
                 continue
             path = os.path.join(d, fn)
             m, why = publishable(path, pubkey, min_status)
@@ -111,7 +147,7 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
             done.append(fn)
     entries = []
     for fn in sorted(os.listdir(tree)):                     # what the tree holds now, old maps too
-        if not fn.endswith(".json") or fn == INDEX or fn.endswith(ATTESTATION):
+        if not fn.endswith(".json") or fn in (INDEX, brokenlist.NAME) or fn.endswith(ATTESTATION):
             continue
         path = os.path.join(tree, fn)
         m, why = publishable(path, pubkey, min_status)
@@ -152,7 +188,7 @@ def stage(tree, out, pubkey=None):
     try:
         for e in index["maps"]:
             name = e.get("name") if isinstance(e, dict) else None
-            if not isinstance(name, str) or not _FILE.match(name) or name == INDEX or name in names:
+            if not isinstance(name, str) or not _FILE.match(name) or name in (INDEX, brokenlist.NAME) or name in names:
                 raise UploadError(f"{INDEX}: bad map name {name!r}")
             path = os.path.join(tree, name)
             if not os.path.isfile(path) or os.path.islink(path):
@@ -165,10 +201,17 @@ def stage(tree, out, pubkey=None):
             m, why = publishable(staged, pubkey, "experimental")
             if m is None:
                 raise UploadError(f"{name}: {why}")
+        try:
+            _, listed = off_list(tree, pubkey)
+        except brokenlist.ListError as e:
+            raise UploadError(f"{brokenlist.NAME}: {e}")
+        if listed:
+            with open(os.path.join(out, brokenlist.NAME), "wb") as f:
+                f.write(listed)
         with open(os.path.join(out, INDEX), "wb") as f:
             f.write(raw)
     except BaseException:
-        for name in names + [INDEX]:
+        for name in names + [brokenlist.NAME, INDEX]:
             try:
                 os.remove(os.path.join(out, name))
             except OSError:
