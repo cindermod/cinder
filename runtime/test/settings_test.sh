@@ -30,6 +30,7 @@ done
 "$out" "$dir/gone" "gone again"
 "$out" "$dir/room" "no room"
 "$out" "$dir/room" "no room again"
+"$out" "$dir/held" held
 for mode in mixed missing linked hardlink collision stays unsafe guard short; do
     "$out" "$dir/$mode" "$mode"
 done

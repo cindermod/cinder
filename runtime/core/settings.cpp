@@ -32,6 +32,7 @@ fs::path g_recovery;
 bool g_using_defaults = false;
 bool g_blocked = false;    // saving is paused: g_warning says why
 bool g_unkept = false;     // settings.json is gone, and the last good backup could not be copied yet (keep_last_good)
+bool g_held = false;       // (because it can't be read)
 bool g_linked = false;     // a link, or a file with a second name: read, never written
 uint64_t g_unreadable = 0; // since when a write waits for somebody else's edit to be complete
 constexpr uint64_t OUTSIDE_EDIT_MS = 5000;
@@ -210,9 +211,16 @@ fs::path recovered_copy(const json& settings) {
     return fs::is_regular_file(fs::symlink_status(copy, ec)) ? copy : fs::path();
 }
 
-// The bytes of the last good backup, if Import Settings takes them and they are not just the defaults.
-bool read_last_good(const fs::path& file, std::string& bytes) {
-    if (!read_complete(file, bytes)) return false;
+// The bytes of the last good backup, if Import Settings takes them and they are not just the defaults. *held: it is
+// there, but can't be read now (another program has it, or no permission), so nobody knows. Not for a folder or a link:
+// a backup never replaces those (save_snapshot).
+bool read_last_good(const fs::path& file, std::string& bytes, bool* held = nullptr) {
+    if (!read_complete(file, bytes)) {
+        std::error_code ec;
+        const auto type = fs::symlink_status(file, ec).type();
+        if (held) *held = type == fs::file_type::regular || type == fs::file_type::none || type == fs::file_type::unknown;
+        return false;
+    }
     const auto backup = json::parse(bytes, nullptr, false);
     return valid_backup(backup) && backup.contains("lastGood") && backup["lastGood"] == true &&
            backup["settings"] != for_backup(cinder_default_settings());
@@ -276,14 +284,14 @@ bool preserve(const std::string& bytes) {
 }
 
 // settings.json is gone, but not the backup of the last good start. The next start would replace that with the
-// defaults this one uses, so it is kept like a damaged file first. False when there is nothing to keep. Without room
-// for the copy nothing is saved, and it is tried again at every look at the file.
+// defaults this one uses, so it is kept like a damaged file first. False when there is nothing to keep. While it
+// can't be read, or there is no room for the copy, nothing is saved, and it is tried again at every look at the file.
 void recover(bool preserved);
 bool keep_last_good() {
     std::string bytes;
-    g_unkept = false;
-    if (!read_last_good(last_good(g_path), bytes)) return false;
-    g_unkept = !preserve(bytes);
+    g_unkept = g_held = false;
+    if (!read_last_good(last_good(g_path), bytes, &g_held) && !g_held) return false;
+    g_unkept = g_held || !preserve(bytes);
     recover(!g_unkept);
     return true;
 }
@@ -301,6 +309,8 @@ void recover(bool preserved) {
     const char* using_now = g_using_defaults ? "Using defaults. " : "Keeping your current settings. ";
     std::string warning = std::string(using_now) + (preserved
         ? recovery_notice()
+        : g_unkept && g_held ? "Saving is paused: settings.json is gone, and the settings of your last good start can't be read right now. "
+                               "Close programs that use " + utf8(last_good(g_path)) + ", or check its permissions."
         : g_unkept ? "Saving is paused: settings.json is gone, and there is no room for a copy of your last good settings, " +
                      utf8(last_good(g_path)) + ". Check free space and permissions of that folder."
         : "Saving is paused: settings.json can't be read, or there is no room for a copy of it. Check free space and permissions of " + utf8(g_path));

@@ -19,6 +19,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef _WIN32
+#include <share.h>
+#endif
 #include "core/settings.h"
 
 nlohmann::json cinder_default_settings() {   // core/plugins.cpp: the registry's defaults
@@ -510,6 +513,39 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
 #endif
         return;
     }
+    if (mode == "held") {
+        // settings.json is gone, and another program (a virus scanner) has the backup: that is not "no backup".
+        const json kept = {{"cinder", 1}, {"lastGood", true}, {"settings", saved}};
+        std::ofstream(good, std::ios::binary) << kept.dump(2) << "\n";
+        const auto backup = file_bytes(good);
+#ifdef _WIN32
+        FILE* held = _wfsopen(good.c_str(), L"rb", _SH_DENYRW);
+        CHECK(held);
+        const auto let_go = [&] { fclose(held); };
+#else
+        const auto let_go = [&] { fs::permissions(good, fs::perms::owner_read | fs::perms::owner_write); };
+        fs::permissions(good, fs::perms::none);
+        if (std::ifstream(good)) { let_go(); printf("SKIP root reads every file\n"); return; }
+#endif
+        cinder_settings_init(path);
+        for (int look = 0; look < 3; ++look) {
+            CHECK(cinder_settings_warning().find("can't be read right now") != std::string::npos);
+            CHECK(cinder_setting("Test", "name") == "image");
+            CHECK(!fs::exists(path) && copies(path.parent_path()) == 0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1100));       // (the file is looked at once a second)
+            cinder_settings_generation();
+        }
+        CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true) && !cinder_settings_flush());
+        CHECK(!fs::exists(path));
+        let_go();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        cinder_settings_generation();       // looked at again: the copy is made, and the change is saved
+        CHECK(cinder_settings_warning().find("settings.json was gone") != std::string::npos);
+        CHECK(copies(path.parent_path()) == 1 && file_bytes(good) == backup);
+        CHECK(cinder_settings_flush());
+        CHECK(file_json(path).contains("_cinderRecoveryId") && file_json(path)["plugins"]["Cinder"]["welcomeSeen"] == true);
+        return;
+    }
     if (mode == "unsaved") {        // starts that save nothing: one copy is enough
         std::ofstream(path) << broken;
         cinder_settings_init(path);
@@ -602,7 +638,7 @@ int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc == 3) {
         const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "snapshot", "broken",
-                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "dismissed", "named", "named again", "truncated", "again",
+                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "dismissed", "named", "named again", "truncated", "again",
 #ifndef _WIN32
                                      "short", "blocked",   // (a full disk and a read-only folder can't be made up on Windows)
 #endif
@@ -629,7 +665,7 @@ int main(int argc, char** argv) {
         else if (std::string mode = argv[2]; mode == "snapshot" || mode == "broken" ||
                  mode == "notice" || mode == "restored" || mode == "unsafe" ||
                  mode == "guard" || mode == "short" || mode == "unsaved" || mode == "dismissed" ||
-                 mode == "gone" || mode == "gone again" || mode == "no room" || mode == "no room again" ||
+                 mode == "gone" || mode == "gone again" || mode == "no room" || mode == "no room again" || mode == "held" ||
                  mode == "named" || mode == "named again") snapshot(path, mode);
         else if (std::string mode = argv[2]; mode == "truncated" || mode == "again" || mode == "blocked") recovery(path, mode);
         else { fprintf(stderr, "%s is in the list of steps, but has no test\n", argv[2]); return 2; }
