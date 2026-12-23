@@ -1759,9 +1759,12 @@ def doctor_cli(argv):
 
 
 def storage_failure(a, path, error):
-    """Offer the official build without needing a log, lock, or launcher-state write."""
+    """Offer the official build without needing a log, lock, or launcher-state write. It is still opened like every
+    other start (open_discord): one at a time as far as open.lock can be had, and not beside a Discord that is open."""
     if a.build_only or a.watch or a.install_shortcut:
         return 1
+    if not hasattr(a, "was_open"):      # (before the question: another start can open Discord meanwhile)
+        a.was_open = discord_exe(a) is not None
     if not a.stock:
         reason = error.strerror or str(error) or type(error).__name__
         text = (f"Cinder can't start right now. It couldn't open this file for writing.\n"
@@ -1776,7 +1779,7 @@ def storage_failure(a, path, error):
             message_box(f"Cinder could not find Discord under\n{a.source}\n\nCheck your Discord installation.",
                         MB_OK | MB_ICONERROR)
             return 1
-        start_detached(app_exe_path(os.path.join(a.source, name)), a.discord_args)
+        open_discord(a, app_exe_path(os.path.join(a.source, name)))
     except (OSError, ValueError) as e:
         message_box(f"Cinder could not start Discord.\n\n{e}", MB_OK | MB_ICONERROR)
         return 1

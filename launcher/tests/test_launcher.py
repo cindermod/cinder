@@ -851,26 +851,30 @@ def test_log_failure_omits_log_from_crash_prompt_and_followup_note(tmp_path):
     assert e.started == [os.path.join(e.src_dir, "Discord.exe")] * 2
 
 
-def _storage_failure(e, failure, *args, start_error=None):
-    """Run main with an inaccessible log or lock and a read-only fallback to the pinned build."""
+def _storage_failure(e, failure, *args, start_error=None, runs=(None,)):
+    """Run main with an inaccessible log or lock and a read-only fallback to the pinned build. runs: the Discord that is
+    open each time somebody looks (the last one from then on). Returns (exit code, whether Discord was started)."""
+    proc = mock.Mock(pid=4)
+    proc.wait.side_effect = cinder.subprocess.TimeoutExpired("Discord.exe", 1)      # (it goes on running)
+    seen = list(runs)
     make_install(e.source, "2.0.8")
     e.configure(source=e.source, pin="phoenix-2.0.7")
     log_error = OSError(28, "disk full") if failure in ("log", "both") else None
     with mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
             mock.patch.object(cinder, "setup_logging", side_effect=log_error), \
             mock.patch.object(cinder, "single_instance") as lock, \
-            mock.patch.object(cinder, "update_state") as state, mock.patch.object(cinder, "launch") as launch, \
+            mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "discord_procs", return_value={}), \
+            mock.patch.object(cinder, "discord_exe", lambda a: seen.pop(0) if len(seen) > 1 else seen[0]), \
+            mock.patch.object(cinder, "save_state", side_effect=lambda *a: None), mock.patch.object(cinder, "launch") as launch, \
             mock.patch.object(cinder, "installing_now", return_value=False), \
             mock.patch.object(cinder, "message_box", lambda text, flags: e.boxes.append(text) or e.answer), \
-            mock.patch.object(cinder, "start_detached", side_effect=start_error) as start:
+            mock.patch.object(cinder, "start_detached", side_effect=start_error, return_value=proc) as start:
         lock.return_value.__enter__.side_effect = PermissionError("read only")
         rc = cinder.main([*args, "--", "discord://test", "--channel", "ptb"])
-        state.assert_not_called()
         launch.assert_not_called()
-        if failure == "log":
-            lock.assert_not_called()
-        else:
-            lock.assert_called_once()
+        asked = [os.path.basename(c.args[0]) for c in lock.call_args_list]
+        assert ("launcher.lock" in asked) == (failure != "log")
+        assert not start.called or "open.lock" in asked        # one start of Discord at a time, where that can be had
         if start.called:
             start.assert_called_once_with(os.path.join(e.src_dir, "Discord.exe"), ["discord://test", "--channel", "ptb"])
         assert all("launcher.log" not in box and "Details:" not in box for box in e.boxes)
@@ -894,6 +898,19 @@ def test_launch_offers_stock_when_lock_is_unwritable_with_or_without_logging(tmp
             assert os.path.join(cinder.CINDER_HOME, "launcher.lock") in e.boxes[0]
             assert "read only" in e.boxes[0] and "settings and plugins" in e.boxes[0]
             assert "open Cinder again" in e.boxes[0] and "without Cinder this time?" in e.boxes[0]
+
+
+def test_a_storage_failure_opens_no_second_discord(tmp_path):
+    """Another start opened Discord while this one asked: only the link goes there."""
+    for failure in ("both", "lock"):
+        e = Env(tmp_path)
+        e.answer = cinder.IDYES
+        there = os.path.join(e.src_dir, "Discord.exe")
+        with mock.patch.object(cinder, "open_discord", wraps=cinder.open_discord) as opened, \
+                mock.patch.object(cinder, "send_links") as sent:
+            assert _storage_failure(e, failure, runs=(None, there)) == (1, False)
+            assert opened.call_count == sent.call_count == 1 and len(e.boxes) == 1
+            assert sent.call_args.args[1] == [["discord://test", "--channel", "ptb"]]
 
 
 def test_locked_log_keeps_watcher_and_builds_running_without_prompts(tmp_path):
