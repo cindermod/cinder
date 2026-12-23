@@ -172,9 +172,9 @@ void hook_dismiss(void* self, void* event, void* window, void* app) {
     if (g_listener) g_listener(id, "close");
 }
 
-bool hook(uint8_t* target, void* detour, void** orig) {
+bool hook(const char* name, uint8_t* target, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = cinder_enable_hook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, name);
     return st == MH_OK;
 }
 
@@ -194,11 +194,11 @@ bool notice_install(uint8_t* exe) {
         vp_log("notice: Phoenix's notice bar not found on this build, notices fall back to notifications");
         return false;
     }
-    if (!hook(get, (void*)&hook_get, (void**)&g_get_orig) || !hook(dismiss, (void*)&hook_dismiss, (void**)&g_dismiss_orig)) {
+    if (!hook("shown_notice_get", get, (void*)&hook_get, (void**)&g_get_orig) || !hook("shown_notice_dismiss_click", dismiss, (void*)&hook_dismiss, (void**)&g_dismiss_orig)) {
         vp_log("notice: hooks failed, notices fall back to notifications");
         return false;
     }
-    bool styled = mnew && hook(mnew, (void*)&hook_new, (void**)&g_new_orig);
+    bool styled = mnew && hook("message_notice_new", mnew, (void*)&hook_new, (void**)&g_new_orig);
     g_ok = true;
     vp_log("notice: ready%s", styled ? "" : " (red, no action button: message_notice_new not found)");
     return true;

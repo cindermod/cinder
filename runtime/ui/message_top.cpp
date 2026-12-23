@@ -207,7 +207,7 @@ bool message_top_install(uint8_t* exe) {
     }
     if (!native_page_ready()) { vp_log("message top: native elements are off, elements above messages off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&text_hook, (void**)&g_orig);
-    if (st == MH_OK) st = cinder_enable_hook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, "msg_text_build");
     vp_log("message top: text builder hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;
 }

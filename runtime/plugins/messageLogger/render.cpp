@@ -288,7 +288,7 @@ bool render_install(int kind, const char* name, uint8_t* target) {
         return false;
     }
     MH_STATUS st = MH_CreateHook(target, stub, &g_tramps[kind]);
-    if (st == MH_OK) st = cinder_enable_hook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, name);
     vp_log("hook %s: %s", name, MH_StatusToString(st));
     if (st != MH_OK) return false;
     bool first = !g_ok;

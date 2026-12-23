@@ -52,7 +52,7 @@ bool cinder_smolstr_filter(SmolStrFilter filter) {
         g_tried = true;
         uint8_t* p = resolve();
         MH_STATUS st = p ? MH_CreateHook(p, (void*)&smol_hook, (void**)&g_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-        if (st == MH_OK) st = cinder_enable_hook(p);
+        if (st == MH_OK) st = cinder_enable_hook(p, "smolstr_new");
         g_ok = st == MH_OK;
         vp_log("SmolStr::new hook: %s", MH_StatusToString(st));
     }

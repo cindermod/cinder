@@ -43,6 +43,7 @@
 #include "core/context_menu.h"
 #include "core/plugins.h"
 #include "core/js.h"
+#include "core/js_bundle.h"
 #include "core/broken.h"
 #include "core/symbols.h"
 #include "core/gateway_events.h"
@@ -57,6 +58,29 @@ static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 static bool g_log_refused = false;
 bool cinder_log_refused() { return g_log_refused; }
 
+// The first line of every start, before the first hook: "start: Cinder 0.94.2 (1a2b3c4d), 2026-12-23". The lines
+// themselves only have the time, and the hooks are logged long before "vpcore loaded". The version is the one the
+// bundled JS has (tools/embed_js.py). A tool that reads the log finds a start by "start: Cinder ".
+static void log_start() {
+    auto text = [](std::string_view js, std::string_view name) -> std::string {
+        size_t at = js.find(std::string(name) + " = \"");
+        if (at == js.npos) return "";
+        at += name.size() + 4;
+        return std::string(js.substr(at, js.find('"', at) - at));
+    };
+    std::string version, hash;
+    for (const EmbeddedJs* f = cinder_js_files; f->path; f++)
+        if (strcmp(f->path, "js/cinder/version.js") == 0) {
+            version = text({f->data, f->size}, "version");
+            hash = text({f->data, f->size}, "gitHash");
+        }
+    char date[16] = "";
+    const time_t now = time(nullptr);
+    if (const tm* t = localtime(&now)) strftime(date, sizeof date, "%Y-%m-%d", t);
+    vp_log("start: Cinder %s%s%s%s, %s", version.empty() ? "(unknown version)" : version.c_str(), hash.empty() ? "" : " (",
+           hash.c_str(), hash.empty() ? "" : ")", date);
+}
+
 // After the check that this is the only Cinder here: a second one would start the log again, and say what is in it for the
 // first one, which goes on writing.
 static void open_log(const std::wstring& dir, CinderLogUse use) {
@@ -64,6 +88,7 @@ static void open_log(const std::wstring& dir, CinderLogUse use) {
     std::vector<std::string> refused;
     g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, use, &refused);
     g_log_refused = !g_log;
+    log_start();
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 

@@ -119,9 +119,9 @@ bool smol_filter(const char*, size_t, std::string& out) {
     return true;
 }
 
-bool hook(uint8_t* target, void* detour, void** orig) {
+bool hook(const char* name, uint8_t* target, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = cinder_enable_hook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, name);
     return st == MH_OK;
 }
 
@@ -140,10 +140,10 @@ void start() {
         return;
     }
     g_remaining = rem, g_max = max, g_count = count, g_flair = flair, g_upsell = upsell;
-    bool ok = state ? hook(state, (void*)&state_hook, (void**)&g_state_orig)
-                    : hook(props, (void*)&props_hook, (void**)&g_props_orig);
+    bool ok = state ? hook("char_counter_state", state, (void*)&state_hook, (void**)&g_state_orig)
+                    : hook("char_counter_props", props, (void*)&props_hook, (void**)&g_props_orig);
     // The text swap needs both hooks; without them the counter still shows Phoenix's own number.
-    if (ok && cinder_smolstr_filter(smol_filter)) hook(render, (void*)&render_hook, (void**)&g_render_orig);
+    if (ok && cinder_smolstr_filter(smol_filter)) hook("char_counter_render", render, (void*)&render_hook, (void**)&g_render_orig);
     vp_log("CharacterCounter: hooks %s%s", ok ? "on" : "failed", g_render_orig ? "" : " (no count/max text)");
 }
 

@@ -92,7 +92,7 @@ bool hook(const char* name, void* detour, void** orig) {
     HMODULE m = LoadLibraryW(L"shell32.dll");
     void* target = m ? (void*)GetProcAddress(m, name) : nullptr;
     MH_STATUS st = target ? MH_CreateHook(target, detour, orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (st == MH_OK) st = cinder_enable_hook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, name);
     vp_log("hook %s: %s", name, MH_StatusToString(st));
     return st == MH_OK;
 }

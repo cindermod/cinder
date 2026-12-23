@@ -133,7 +133,7 @@ void start() {
     }
     g_off = off;
     MH_STATUS st = MH_CreateHook(fn, (void*)&poll_hook, (void**)&g_poll);
-    if (st == MH_OK) st = cinder_enable_hook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn, "idle_timer_poll");
     vp_log("CustomIdle: idle timer poll hook @ +%#llx (timeout at +%#llx): %s",
            (unsigned long long)(fn - exe), (unsigned long long)off, MH_StatusToString(st));
 }

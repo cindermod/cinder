@@ -201,6 +201,16 @@ struct MinHookLib {
 MinHookLib g_mh;
 hook_batch::Batch<MinHookLib>& batch() { static hook_batch::Batch<MinHookLib> b(g_mh); return b; }
 
+// What the symbol map calls the function at target; several names when the linker made one function of
+// some that are the same. "" when it isn't in the map.
+std::string name_in_map(void* target) {
+    std::string names;
+    if (g_exe)
+        for (const auto& [name, s] : tables().syms)
+            if (g_exe + s.rva == target) names += (names.empty() ? "" : "/") + name;
+    return names;
+}
+
 std::string hook_label(const hook_batch::Outcome& o) {
     char rva[32];
     snprintf(rva, sizeof rva, "+%#llx", (unsigned long long)((uint8_t*)o.target - g_exe));
@@ -210,7 +220,10 @@ std::string hook_label(const hook_batch::Outcome& o) {
 
 void cinder_hooks_begin(const char* name) { batch().begin(name); }
 
-MH_STATUS cinder_enable_hook(void* target) { return (MH_STATUS)batch().enable(target); }
+MH_STATUS cinder_enable_hook(void* target, const char* name) {
+    if (!batch().open()) return (MH_STATUS)batch().enable(target);   // (at once: the caller logs how it went)
+    return (MH_STATUS)batch().enable(target, (name && *name ? std::string(name) : name_in_map(target)).c_str());
+}
 void cinder_hooks_unit_begin() { batch().begin_unit(); }
 void cinder_hooks_unit_end() { batch().end_unit(); }
 void cinder_hooks_unit_fail() { batch().fail_unit(); }
@@ -223,7 +236,7 @@ int cinder_hooks_apply() {
         std::string& to = o.alone ? alone : o.partner ? partners : failed;
         to += (to.empty() ? "" : ", ") + hook_label(o) + (o.alone || o.partner ? "" : std::string(": ") + MH_StatusToString((MH_STATUS)o.status));
         if (o.alone) continue;
-        // (a hook made through cinder_enable_hook has no name: its address stands for it)
+        // (no name given, and none in the map: the address stands for it)
         const std::string what = o.name.empty() ? hook_label(o) : o.name;
         cinder_health("hook", what.c_str(), false,
                       o.partner ? "off again: another hook it works with didn't go in" : MH_StatusToString((MH_STATUS)o.status));

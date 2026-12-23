@@ -38,7 +38,7 @@
 namespace hook_batch {
 
 struct Outcome {
-    std::string name;   // as the caller named it ("" for a hook made through cinder_enable_hook)
+    std::string name;   // as the caller named it (core/symbols.cpp takes the symbol map's name when it gave none)
     void* target;
     int status;         // the library's code: ok, or why it isn't in
     bool alone;         // went in on its own after MH_ApplyQueued
@@ -194,7 +194,9 @@ void cinder_hooks_begin(const char* batch);
 int cinder_hooks_apply();
 // MH_EnableHook for a hook made with MH_CreateHook: queued while a batch is open, at once otherwise.
 // Returns MinHook's status (MH_OK when queued; a hook that the batch can't write is logged then).
-MH_STATUS cinder_enable_hook(void* target);
+// name: for the log and the health list. Without one it is the target's name in the symbol map, so a hook on
+// anything else (a Windows function, a method) has to give one (test/hook_names_test.mjs).
+MH_STATUS cinder_enable_hook(void* target, const char* name = nullptr);
 // The hooks enabled while one is alive go in together or not at all (see above). For an installer
 // whose hooks only work as a whole: `HookUnit unit;` before its first enable.
 void cinder_hooks_unit_begin();

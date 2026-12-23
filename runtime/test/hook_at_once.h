@@ -4,7 +4,7 @@
 // exactly one file of the test.
 #include "core/hook_batch.h"
 
-MH_STATUS cinder_enable_hook(void* target) { return MH_EnableHook(target); }
+MH_STATUS cinder_enable_hook(void* target, const char*) { return MH_EnableHook(target); }
 void cinder_hooks_unit_begin() {}
 void cinder_hooks_unit_end() {}
 void cinder_hooks_unit_fail() {}
