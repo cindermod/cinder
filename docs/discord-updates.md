@@ -290,8 +290,9 @@ own check before they ship.
   patcher reads the shift from those constructors (field `render_image_shift`, 0 before) and
   checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, its own
   never-freed Arc first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0,
-  plus the shift). Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
-  themes) and several plugin helpers have no finder on this build yet. The window's redraw token
+  plus the shift). Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows
+  and several plugin helpers have no finder on this build yet. Themes have one since #384 (all five theme functions,
+  found by what ManaTheme's setters call), so a patch map made before that has no themes. The window's redraw token
   is not found in the new window procedure, so a plugin element changes on Phoenix's next redraw.
 - The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's
   reset_composer builds (it starts with the pane's Option<ChannelId> check). pane_composer is
