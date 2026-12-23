@@ -271,6 +271,7 @@ function Restart-OldLogs {
 
 function Keep-Log([string]$Result) {
     if (-not $script:LogPath -or -not (Test-Path -LiteralPath $script:LogPath)) { return }
+    if ($script:Away -and -not $DryRun) { return }   # (nothing is written into somebody else's folder)
     $keep = Log-Keep-Path
     try {
         if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Set-Log $keep (@($script:LogFirst) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8 | ForEach-Object { Clean-Log $_ })) }
@@ -2645,7 +2646,7 @@ function Linked-Elsewhere([switch]$Install) {
             }
             if (-not (Is-SharedPlace $at.Real) -and ((Holds-Cinder $at.Real) -or (Holds-Cinder $script:CinderHome) -or ($Install -and (Holds-Settings $at)))) { continue }
             $to = $(if (-not $at.Real) { 'something that cannot be opened' } else { $at.Real -replace '^\\\\\?\\UNC\\', '\\' -replace '^\\\\\?\\', '' })
-            if ($Install -or $d -ne $script:CinderHome) { throw "$d is a link to $to, and that is not a folder of Cinder's. Nothing was changed" }
+            if ($Install -or $d -ne $script:CinderHome) { $script:Away = $to; throw "$d is a link to $to, and that is not a folder of Cinder's. Nothing was changed" }
             return $to
         }
     } finally { foreach ($p in $above, $at) { if ($p) { $p.Dispose() } } }
