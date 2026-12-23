@@ -421,7 +421,8 @@ Discord the user starts keeps the handler.
 - **Uninstall**: both uninstallers remove the same files (`$CinderFiles` / `$CinderDirs` in
   `install.ps1`, `kOurFiles` / `kOurDirs` in `installer.cpp`; `launcher/tests/test_uninstall_lists.py`
   compares them and checks that every file the launcher keeps is listed). Settings, plugins, themes,
-  `launcher.log` and `vpcore.log` stay; "purge" removes them too, also by name (`$CinderData`,
+  `launcher.log` and `vpcore.log` stay, `launcher.json` (a pause, the choices about updates and "No Access") doesn't, and the
+  uninstall says so; "purge" removes them too, also by name (`$CinderData`,
   `kOurData`). There is no "everything else": what Cinder does not know stays, and the message names it
   (`map-signing`, a developer's signing key from `tools/mapkey.py`, lives there too). A link goes itself,
   never what it points at. `takeover` goes only when it is empty, and a downloaded Phoenix without

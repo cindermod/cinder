@@ -2184,8 +2184,13 @@ void start(bool install) {
                                                  : L"Uninstall Cinder? Your settings, plugins, themes and plugin data stay in " + cinder_home() + L".")
                                       : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its own files in " + cinder_home() : L"") +
                                             L"? Settings, plugins and themes are shared with Cinder and stay in " + cinder_root() + L".";
+    if (S.channel != 0 || !S.purge) ask += L"\n\nWhat you chose about updates, a pause and \"No Access\" is forgotten.";   // (launcher.json goes)
+    std::wstring elsewhere;
+    if (!install) check_home(false, OpenFolder(home_known() ? cinder_home() : L""), &elsewhere);
+    if (!elsewhere.empty())   // (do_uninstall looks again)
+        ask = L"Uninstall " + lnk_name() + L"?\n\n" + cinder_home() + L" is a link to " + elsewhere + L", and that is not a folder of Cinder's. Only the link goes: nothing in there is deleted.";
     bool discord_goes = false;
-    if (!install && S.purge) {   // the Discord that Cinder downloaded is named, whether it goes too or stays
+    if (!install && S.purge && elsewhere.empty()) {   // the Discord that Cinder downloaded is named, whether it goes too or stays
         kept::Discord d = kept::downloaded(cinder_home());
         discord_goes = kept::goes(d, cinder_home());
         if (discord_goes) ask += L"\n\nThis also deletes the Discord app that Cinder downloaded:\n" + d.folder + L"\nYour Discord login and data stay.";
@@ -2352,7 +2357,7 @@ void paint(HWND w) {
         S.btn[kDesktop] = {m, y, m + px(260), y + px(26)};
         draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
         S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
-        draw_check(g, dc, kPurge, S.purge, S.channel == 0 ? L"Uninstall: also delete all data" : L"Uninstall: also delete its folder");
+        draw_check(g, dc, kPurge, S.purge, S.channel == 0 ? L"Uninstall: also delete all data" : L"Uninstall: also delete its own files");
         S.btn[kAccess] = {};
         if (S.can_access != State::kNo) {
             y += px(30);

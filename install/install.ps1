@@ -1592,7 +1592,7 @@ function Do-Install {
     if (Older-Release) {
         $said = "Cinder $($script:InstalledVersion) is installed. The download server offers an older one ($($script:Release))"
         if ($Update) { Section 'Up to date'; Say "  $said, so nothing changes."; return }
-        Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings stay), then install it."
+        Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings, plugins and themes stay), then install it."
     }
     Find-Phoenix
     Assert-NotInBuilds
@@ -2303,7 +2303,8 @@ function Do-Uninstall {
     $script:Steps.Clear()
     $sClose = Step 'Close Discord if it is running with Cinder'
     $sEntry = Step "Restore Discord shortcuts and links"
-    $sRm = Step "Remove $($script:LnkName)$(if ($Purge) { if ($script:Side -eq 'stable') { ' and its data' } else { ' and its own folder' } })"
+    $sRm = Step $(if ($away) { "Remove $($script:LnkName) (its folder is a link: only the link goes)" }
+        else { "Remove $($script:LnkName)$(if ($Purge) { if ($script:Side -eq 'stable') { ' and its data' } else { ' and its own files' } })" })
     if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
     $sLast = Step 'Remove the uninstall entry'
     Draw-Plan 'Uninstalling'
@@ -2330,6 +2331,9 @@ function Do-Uninstall {
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $lines = @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(Data-Note))
+    # launcher.json goes with every uninstall: it also has what an install worked out (where Discord is, who opens its links, a build
+    # to keep), and a later install would take that for what somebody wants now
+    if (-not $away -and ($script:Side -ne 'stable' -or -not $Purge)) { $lines += "What you chose about updates, a pause and ""No Access"" $(if ($DryRun) { 'would be' } else { 'is' }) forgotten." }
     Box $lines
     if ($away) { Say "  Cinder's folder was a link. Only the link was removed: the files are still in $away" }
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
@@ -2343,6 +2347,7 @@ function Do-Uninstall {
 # What happened to the user's data. Cinder PTB and Canary share stable's, one folder up.
 function Data-Note {
     $did = if ($DryRun) { 'would be' } else { 'were' }
+    if ($script:Away) { return "Cinder's folder is a link to $($script:Away). Nothing in there $(if ($DryRun) { 'would be' } else { 'was' }) deleted." }
     if ($script:Side -ne 'stable') {
         return "$(if ($Purge) { "The files of $($script:LnkName) $did deleted. " })Shared settings, plugins and themes stay in $(Short (Split-Path $script:CinderHome))"
     }

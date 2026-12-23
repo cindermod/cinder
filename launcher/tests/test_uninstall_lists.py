@@ -225,6 +225,19 @@ def test_files_in_app_that_are_not_cinders_are_moved_and_never_deleted():
         assert "kept-files" in text   # (it is named)
 
 
+def test_an_uninstall_says_what_it_really_deletes():
+    """A linked folder: only the link goes. PTB and Canary: only the files with Cinder's names. And launcher.json always goes."""
+    note = body(PS, "function Data-Note {")
+    assert note.index("if ($script:Away) { return") < note.index("$Purge")
+    ask = body(CPP, "void start(bool install) {")
+    assert ask.index("check_home(false") < ask.index("if (!elsewhere.empty())") < ask.index("kept::downloaded(") < ask.index("MessageBoxW(S.wnd, ask")
+    assert "S.purge && elsewhere.empty()" in ask
+    for text in (PS, CPP):
+        assert "also delete its folder" not in text and "and its own folder'" not in text
+        assert "What you chose about updates, a pause and" in text
+    assert "launcher.json" in FILES
+
+
 def test_each_run_of_the_script_starts_afresh():
     """With irm | iex the class stays in the session."""
     assert "public static void Start() { halted = null; seen.Clear(); }" in PS
