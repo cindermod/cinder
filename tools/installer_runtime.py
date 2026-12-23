@@ -7,6 +7,11 @@ import struct
 QJS_MARK = re.compile(rb"CINDER-QUICKJS-COMMIT:([0-9a-f]{40}(?:-dirty)?|unknown)")
 
 
+def has_probes(data):
+    """Whether a runtime was built with the research probes (runtime\\build.cmd probes): only then it names their file."""
+    return b"probes.txt" in data or "probes.txt".encode("utf-16-le") in data
+
+
 def packed_dll(raw):
     """Walk CNDRPAK1 in memory. Ignore marks in the launcher or other dependencies."""
     if raw[:8] != b"CNDRPAK1":

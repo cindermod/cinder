@@ -115,6 +115,15 @@ def check_brotli(app):
     sys.exit(f"{app} has no _brotli*.pyd: Cinder.exe --expand-brotli would not work")
 
 
+def check_probes(dll):
+    """The runtime is one for people: without the research probes."""
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    import installer_runtime
+    with open(dll, "rb") as f:
+        if installer_runtime.has_probes(f.read()):
+            sys.exit(f"{dll} was built with the research probes: run runtime\\build.cmd without 'probes'")
+
+
 def patcher_data():
     """--add-data for every file in buildinfo.PATCHER_FILES: the frozen launcher hashes exactly
     these (buildinfo.patcher_hash) to tell when a build is stale."""
@@ -205,6 +214,7 @@ def main():
     dll = os.path.join(REPO, "runtime", "out", "vpcore.dll")
     if not os.path.isfile(dll):
         sys.exit("runtime\\out\\vpcore.dll is missing: run runtime\\build.cmd first")
+    check_probes(dll)
     os.makedirs(OUT, exist_ok=True)
     icon = os.path.join(OUT, "cinder.ico")
     draw_icon(icon)

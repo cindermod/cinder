@@ -586,6 +586,38 @@ def test_embedded_versions(tmp_path):
     assert len(w) == 1 and "does not say which Cinder build" in w[0], w
 
 
+def test_probes_are_refused(tmp_path):
+    from pathlib import Path
+    names = [n for n in NAMES if release.runtime_binaries(os.path.join(fake_dist(str(tmp_path / "a"))[0], n), n)]
+    assert len(names) == 4
+    d, _ = fake_dist(str(tmp_path / "b"))
+    release.refuse_probes({n: os.path.join(d, n) for n in NAMES})
+    dll = os.path.join(d, "vpcore-windows-x86_64.dll")
+    good = Path(dll).read_bytes()
+    for mark in (b"probes.txt", "/probes.txt".encode("utf-16-le")):
+        Path(dll).write_bytes(good + mark)
+        try:
+            release.refuse_probes({n: os.path.join(d, n) for n in NAMES})
+            raise AssertionError("not refused")
+        except ValueError as e:
+            assert str(e).startswith("vpcore-windows-x86_64.dll was built with the research probes"), e
+    # what is built without the define has none of it, and only the build for research sets it
+    runtime = Path(REPO, "runtime")
+    for f in [p for d in ("core", "ui", "plugins", "platform") for p in (runtime / d).rglob("*") if p.suffix in (".cpp", ".h", ".mm") and p.name != "probe.h"]:
+        kept, depth = [], 0
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if depth or line.startswith("#ifdef CINDER_PROBES"):
+                depth += line.startswith("#if") - line.startswith("#endif")
+                if depth == 1 and line.startswith("#else"):
+                    depth = 0
+                continue
+            kept.append(line.split("//")[0])
+        assert not re.search(r"probes\.txt|probes_install|probe\.h", "\n".join(kept)), f
+    build = (runtime / "build.cmd").read_text(encoding="utf-8")
+    assert build.count("CINDER_PROBES") == 1 and '"%TARGET%"=="probes" (set O=out\\probes& set DEFS= /DCINDER_PROBES&' in build
+    assert "CINDER_PROBES" not in (runtime / "build.sh").read_text(encoding="utf-8")
+
+
 def test_quickjs_commits(tmp_path):
     root = str(tmp_path)
 

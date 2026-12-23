@@ -40,6 +40,8 @@ second, and touching a header recompiles only the files that include it.
 On Windows, `runtime\build.cmd` compiles every file again, several at a time (`CINDER_JOBS=n`, by default
 as many as the cores and free memory allow). `runtime\build.cmd dev` keeps the objects and compiles only
 what changed. Both reuse QuickJS while its sources, the compiler and the flags are the same.
+`runtime\build.cmd probes` builds `runtime\out\probes\vpcore.dll` with the research probes (`core/probe.cpp`), which write
+pieces of memory into the log. Only for your own research: the installer and the release tool refuse it.
 
 ## Windows on ARM64: `runtime\build.cmd arm64`
 

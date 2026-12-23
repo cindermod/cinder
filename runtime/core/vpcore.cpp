@@ -39,7 +39,9 @@
 #include "plugins/messageLogger/render.h"
 #include "core/settings.h"
 #include "ui/settings_ui.h"
+#ifdef CINDER_PROBES
 #include "core/probe.h"
+#endif
 #include "core/gateway.h"
 #include "core/context_menu.h"
 #include "core/plugins.h"
@@ -765,7 +767,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_health("offsets", ("native plugin hooks: " + waiting).c_str(), false, std::string("struct offsets checked on ") + kCinderBaseline + " only");
     cinder_hooks_apply();
     cinder_js_start();
-    if (!g_dir.empty()) probes_install(g_dir + L"/probes.txt", exe);   // nothing without that file
+#ifdef CINDER_PROBES
+    if (!g_dir.empty()) probes_install(g_dir + L"/probes.txt", exe);
+#endif
     return 0;
 }
 

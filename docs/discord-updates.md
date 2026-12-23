@@ -273,7 +273,7 @@ own check before they ship.
   half that called msg_text_build (the text sizes 16/22) is elsewhere, so msg_text_build and the
   message-top element row stay off.
 - Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so only
-  the debug probes (`probes.txt`) are left to 2.0.101321. The five plugin symbols whose patterns stopped
+  the debug probes (`build.cmd probes`) are left to 2.0.101321. The five plugin symbols whose patterns stopped
   fitting have scans that find them on 2.0.101321, 2.0.101652 and 2.0.101989 alike
   (patcher/tests/test_build_scans.py checks them against the builds named in
   CINDER_TEST_PHOENIX):
