@@ -704,8 +704,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` keeps the message from being sent. On Windows at Enter it stays in the box
-  (the text, files and reply). A message that a listener cancels on the request (it reached the
-  request without that Enter, or a listener cancels only there) is refused: the desktop core makes
+  (the text, files and reply), with the note "Not sent: <plugin> cancelled it". A message that a
+  listener cancels on the request (it reached the request without that Enter, or a listener cancels
+  only there) is refused: the desktop core makes
   the request's body `{}`, which Discord turns down, so Phoenix shows the message as failed and none
   of it leaves; the note "Not sent: <plugin> ..." says why. A refused edit isn't saved (Discord
   answers it as if nothing changed), and the note says so. A refused message's files are at Discord
@@ -723,7 +724,11 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `onBeforeMessageSend` / `onBeforeMessageEdit` given as fields. A listener that it adds only in
   `start()` (`addMessagePreSendListener`) can't be known then, so give such a plugin a route of
   its own (the field, or an `httpRequest` handler). Not checked at all: forum posts,
-  threads started with a message, and the text of slash commands (#408).
+  threads started with a message, and the text of slash commands (#408), with one exception: when
+  text starting with `/` that isn't a Cinder command is sent on Windows, Enter can't tell a command of
+  Discord or a bot from a message. It asks only the listeners of plugins that protect something: a
+  cancel keeps the text in the box, a change goes only into a message, never into a command. Every
+  other listener is asked on the message request, so never for a command.
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.
