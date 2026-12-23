@@ -129,7 +129,7 @@ def scanners(d, symbols=None, fields=None, errors=(), names=NAMES, native=True, 
 
 def tar_of(entries):
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as t:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
         for name, data, kind, link in entries:
             info = tarfile.TarInfo(name)
             info.type, info.linkname = kind, link
@@ -214,6 +214,46 @@ def test_scanner_order():
     with tempfile.TemporaryDirectory() as d, scanners(d, native=False, py=True):
         assert lin.scanner() == ("python", None) and lin.available() == (True, "")
         assert mpl.adapter("linux", "x64") is lin
+
+
+def test_a_cinder_scan_from_other_source_is_passed_over():
+    """It has other finders than the ones the map would be noted for (finders.txt). The checksum is read out of
+    the file: nothing runs a program to ask it."""
+    lin = mpl.PLATFORMS["linux"]
+    with tempfile.TemporaryDirectory() as d, scanners(d, native=False, py=True):
+        top = os.path.join(mpl.REPO, "scanner")
+        write(os.path.join(top, "Cargo.lock"), b"lock\n")
+        write(os.path.join(top, "src", "main.rs"), b"fn main() {}\n")
+        write(os.path.join(top, "src", "finders", "a.rs"), b"// a\n")
+        source = mpl.scanner_source(mpl.REPO)
+        write(os.path.join(top, "src", "main.rs"), b"fn main() {}\r\n")         # a checkout on Windows
+        assert mpl.scanner_source(mpl.REPO) == source
+        given = os.path.join(d, "given-scan")
+        built = os.path.join(top, "target", "release", "cinder-scan.exe" if os.name == "nt" else "cinder-scan")
+        os.environ["CINDER_SCAN"] = given
+        for content in (b"from before", mpl.SOURCE_MARK + b"0" * 64):
+            write(given, content)
+            assert lin.scanner() == ("python", None) and f"given-scan {mpl.OTHER_SOURCE}" in lin.native()[1]
+        write(built, b"\0" + mpl.SOURCE_MARK + source.encode() + b"text after it")
+        assert lin.scanner() == ("cinder-scan", built)                          # the next place has the right one
+        write(given, mpl.SOURCE_MARK + source.encode())
+        assert lin.scanner() == ("cinder-scan", given)
+        write(os.path.join(top, "src", "finders", "a.rs"), b"// b\n")           # a finder changed: both are old now
+        assert lin.scanner() == ("python", None)
+        lin.python_ok = lambda: (False, "no numpy")
+        try:
+            ok, why = lin.available()
+        finally:
+            del lin.python_ok
+        assert not ok and mpl.OTHER_SOURCE in why and "cargo" in why
+
+
+def test_the_program_says_which_source_it_is_from():
+    """The mark in main.rs is the one that is looked for, and build.rs takes the files that scanner_source does."""
+    read = lambda *p: open(os.path.join(HERE, "..", "scanner", *p), encoding="utf-8").read()      # noqa: E731
+    assert f'concat!("{mpl.SOURCE_MARK.decode()}", env!("CINDER_SCAN_SOURCE"))' in read("src", "main.rs")
+    assert "cargo:rustc-env=CINDER_SCAN_SOURCE=" in read("build.rs")
+    assert len(mpl.scanner_source(os.path.join(HERE, ".."))) == 64
 
 
 def test_python_ok_names_what_is_lacking():
@@ -347,7 +387,7 @@ def test_linux_py_accepts_the_signed_map():
     with tempfile.TemporaryDirectory() as d, scanners(d):
         stock = stock_folder(d)
         path, _ = mp.make_map(stock, "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
-        signed = mp.sign_file(path, password, pub)
+        signed = mp.sign_file(path, password, pub, unchecked=True)
         root = os.path.join(d, "data")
         write(os.path.join(root, "maps", NAME), open(path, "rb").read())
         binary = os.path.join(stock, "bin", "discord-phoenix")
@@ -393,7 +433,8 @@ def test_fetch_makes_the_linux_map():
                              platforms=("linux",), arches=("x64", "arm64")))
         assert done[NAME] == "verified-static"
         assert done["stable-linux-arm64-2.0.101989.json"].startswith("not scannable: linux arm64")
-        stock = os.path.join(work, "stock", "linux-x64", "Discord", "phoenix-2.0.101989")
+        (run, _), = mp.ownfolder.runs(work, "run")
+        stock = os.path.join(run, NAME[:-len(".json")], "stock", "Discord", "phoenix-2.0.101989")
         assert os.listdir(stock) == ["bin"] and os.listdir(os.path.join(stock, "bin")) == ["discord-phoenix"]
         index = json.load(open(os.path.join(out, "index.json")))
         assert [(x["name"], x["status"]) for x in index["maps"]] == [(NAME, "verified-static")]

@@ -127,6 +127,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (misc::scroll_handle, None),                    // _lx_scroll_handle
     (misc::rail_items, None),                       // _lx_rail_items
     (footer::fields, Some("footer")),         // _lx_footer_text(img)["fields"]
+    (themes::fields, Some("themes")),         // {"theme_def_id": _lx_theme_def_id(img)}
     (misc::listener_fields, None),                  // _lx_listener_fields
     (misc::request_frame_force, None),              // _lx_request_frame_force
     (text::text_run_size, Some("text")),      // {"text_run_size": _lx_text_align(img)[1]}
@@ -229,11 +230,11 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
         Some("themes") => 100,
         Some(_) => 20,
         // an index, a native part, a UI site, or fields of their own: viewport and
-        // listener_fields take ~40 ms
+        // listener_fields (places 3 and 8 in FIELDS) take ~40 ms
         None => match jobs {
             [Job::Index(k)] => 1100 - *k as u32,  // after native, in INDEXES order
             [Job::Part(k)] => 1000 - *k as u32,   // then the native parts, in PARTS order
-            [Job::Fields(3)] | [Job::Fields(7)] => 40,
+            [Job::Fields(3)] | [Job::Fields(8)] => 40,
             _ => 50,
         },
     }

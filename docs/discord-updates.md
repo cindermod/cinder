@@ -44,6 +44,17 @@ from there. To add one:
    declared names, and that every name the runtime looks up is declared and not one typo away from
    one.
 
+### The Mac finders are frozen between maps
+
+The Mac launcher takes a signed map only when exactly its own finders made it. It compares one hash
+over `mac_symbols.py`, `macho.py`, `native_anchors.py` and `mac_ui_symbols.py` (`buildinfo.MAC_FINDERS`)
+with the one in the map. So once the maps for a release are made, these four files stay as they are
+until the next maps. Any change to them, even to a comment, puts every Mac back to scanning, and
+nobody sees an error: only `launcher.log` says "made by other Mac finders". When one has to
+change, make and sign the osx maps again before the release.
+
+The check before a release (`tools/mapbehind.py`) says when a published Mac map comes from other finders than the release has, and `allmaps.py` makes a new one then, also when it finds the same.
+
 ## Struct offsets
 
 The runtime was written against 2.0.101321 and reads about 260 fixed struct offsets. 2.0.101652
@@ -80,8 +91,12 @@ waiting for a checked build: ...`). On 2.0.101652 these start this way:
 - Styled display names (`ui/display_name.cpp`): no fields. The icons of a styled name painted in
   its canvas are drawn under the content mask the effect painter was entered with: gpui Window's
   mask stack (`Vec<Bounds<Pixels>>`, ptr +0x2cd0, len +0x2cd8, read by `Window::content_mask`) is
-  lowered for the draw and restored. Those offsets are checked on 2.0.101652 and 2.0.101321 only;
-  elsewhere the masks are left alone and an icon outside the painter's bounds stays clipped.
+  lowered for the draw and restored. The field `window_content_masks` has the pointer's offset on
+  newer builds (0x2e68 on 2.0.101989, 0x4200 on 2.0.102086 and 2.0.102113, read where the painter
+  pushes a mask); without it the masks are left alone and an icon outside the painter's bounds stays
+  clipped. On these builds a glyph of a styled name is 0x40 bytes instead of 0x38 (`{dx, dy}` at +0x10 is
+  new, the rest moved up by 8), so their painter is the symbol `display_name_paint_40`: a Cinder that
+  knows only the old glyphs doesn't find `display_name_paint` and leaves these names alone.
 - BetterUploadButton: field `composer_plus_bounds`. 2.0.101652 inlines the upload and menu calls
   into `composer_plus_clicked`, so its pattern no longer fits; the finder follows the composer
   "+" button's click listener, a leaf thunk that reads the click count from the ClickEvent and
@@ -187,7 +202,9 @@ own check before they ship.
   where it stores {1, its r8} on its stack and hands that to the per-kind builder as r8. The field
   `menu_user_by_kind` says which shape a build has (0 on 2.0.101321 and 2.0.101652, 1 here); off
   the baseline nav_menus.cpp needs the per-kind builder unless it is 0. menu_item_new_u64,
-  menu_items_push, menu_guild_items_push and rc_alloc stay absent as on 2.0.101652.
+  menu_items_push, menu_guild_items_push and rc_alloc stay absent as on 2.0.101652. ui_alloc_or_oom,
+  which stood in for rc_alloc there, is gone too: the emoji menu's click boxes come from `rust_alloc`
+  (size, align; null when out of memory), as Discord's own do.
 - menu_profile_actions_build (the profile "..." menu, 0x14d54b0) is the one user_menu.rs function
   naming full_profile_overflow_menu, as on 2.0.101321 and 2.0.101652; its arguments and output (a
   Vec of 0x220-byte items) are as there.

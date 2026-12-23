@@ -9,7 +9,7 @@
 # CinderUI), draw the icon, freeze launcher/cinder_mac.py with the map finders into Cinder.app
 # (PyInstaller, arm64), add libcinder.dylib and CinderUI, ad-hoc sign, wrap in the installer app,
 # ad-hoc sign that, then hdiutil / ditto. Needs: Xcode command line tools (swiftc), a Python
-# with numpy, capstone and pyinstaller.
+# with numpy, capstone, truststore and pyinstaller.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=$PWD
@@ -17,7 +17,7 @@ PY=${PYTHON:-python3}
 OUT=$REPO/installer/out/mac
 DYLIB=$REPO/runtime/out/mac/libcinder.dylib
 [ -f "$DYLIB" ] || { echo "missing $DYLIB: run runtime/platform/mac/build.sh first" >&2; exit 1; }
-"$PY" -c "import numpy, capstone, PyInstaller" || { echo "$PY needs numpy, capstone and pyinstaller" >&2; exit 1; }
+"$PY" -c "import numpy, capstone, truststore, PyInstaller" || { echo "$PY needs numpy, capstone, truststore and pyinstaller" >&2; exit 1; }
 
 # X.Y.Z+hash from the commit titles (tools/version.py --full: CINDER_BUILD_HASH when set, else the
 # commit, with -dirty for uncommitted changes, which tools/release.py refuses to release). A tree that
@@ -45,13 +45,14 @@ iconutil -c icns "$ICONSET" -o "$OUT/cinder.icns"
 echo "== Cinder.app (PyInstaller)"
 PYI=$OUT/pyi
 HIDDEN=(--hidden-import buildinfo --hidden-import mac_symbols --hidden-import macho --hidden-import native_anchors
-        --hidden-import mac_takeover --hidden-import cinder_symbols --hidden-import progress_text)
+        --hidden-import mac_takeover --hidden-import cinder_symbols --hidden-import progress_text
+        --hidden-import mapapply --hidden-import map_pubkey --hidden-import ed25519 --hidden-import net --hidden-import truststore)
 DATA=()
-for f in mac_symbols.py macho.py native_anchors.py mac_ui_symbols.py cinder_symbols.py; do
-    [ -f "patcher/$f" ] || continue          # mac_ui_symbols.py is optional
+# (the launcher hashes these: buildinfo.MAC_FINDERS, cinder_mac.MAP_RULES)
+for f in mac_symbols.py macho.py native_anchors.py mac_ui_symbols.py cinder_symbols.py mapapply.py map_pubkey.py ed25519.py; do
     DATA+=(--add-data "$REPO/patcher/$f:patcher")
-    [ "$f" = mac_ui_symbols.py ] && HIDDEN+=(--hidden-import mac_ui_symbols)
 done
+HIDDEN+=(--hidden-import mac_ui_symbols)
 "$PY" -m PyInstaller --noconfirm --clean --log-level WARN --windowed --name Cinder --target-arch arm64 \
     --osx-bundle-identifier dev.inimi.cinder --icon "$OUT/cinder.icns" \
     --distpath "$PYI/dist" --workpath "$PYI/build" --specpath "$PYI" \
@@ -62,6 +63,8 @@ APP=$OUT/Cinder.app
 ditto "$PYI/dist/Cinder.app" "$APP"
 cp "$DYLIB" "$APP/Contents/Resources/libcinder.dylib"
 cp "$OUT/CinderUI" "$APP/Contents/MacOS/CinderUI"
+echo "$VERSION" > "$APP/Contents/Resources/version.txt"      # a patch map can ask for a newer Cinder (mapapply.py)
+"$PY" "$REPO/installer/licenses.py" "$APP/Contents/Resources"    # before signing
 P=$APP/Contents/Info.plist
 plutil -replace CFBundleName -string Cinder "$P"
 plutil -replace CFBundleDisplayName -string Cinder "$P"
