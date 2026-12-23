@@ -58,6 +58,7 @@ REPO = os.path.dirname(HERE)
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy/pefile)
+import keep  # noqa: E402  (backups: written once, never over another)
 import updater  # noqa: E402  (Cinder's own updates, docs/updater.md)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
@@ -898,7 +899,10 @@ def watch(a):
     asked = set()  # builds install.ps1 -CheckUpdate already ran for
     if buildinfo.FROZEN:
         with contextlib.suppress(OSError):
-            updater.clean_stages(updater.Paths(CINDER_HOME))
+            paths = updater.Paths(CINDER_HOME)
+            updater.clean_stages(paths)
+            if not updater.lock_held(paths.lock):   # this runs from app\: nothing to put back any more
+                updater.clear_way_back(paths)
     woke = None
     while True:
         try:
@@ -962,9 +966,12 @@ def idle(seconds, step=5):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         time.sleep(min(step, max(end - time.monotonic(), 0.1)))
+        try:
+            st = updater.load_state(paths)
+        except updater.StateUnreadable:   # a round could do nothing now, not even with a request: it stays
+            continue
         if os.path.exists(paths.request):
             return "request"
-        st = updater.load_state(paths)
         if st.get("restart") and st.get("state") == "staged" and updater.staged_latest(paths, st):
             return "restart"
     return None
@@ -998,8 +1005,12 @@ def update_round(a, cfg, name):
     paths = updater.Paths(CINDER_HOME)
     record = load_config(paths.record)
     discord = name.removeprefix("phoenix-") if name else None
-    return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid(),
-                        ask=ask_paused_update)
+    try:
+        return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid(),
+                            ask=ask_paused_update)
+    except updater.StateUnreadable as e:   # nothing was changed: the next round reads it again
+        log.warning("update: %s; trying again later", e)
+        return None
 
 
 URL_KEY = r"Software\Classes\discord"
@@ -1116,8 +1127,8 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
     """Replace mode: Discord's updater writes its Discord.lnk files again (Start Menu, desktop,
     taskbar), back to stock Discord, so opening Discord quietly stops opening Cinder. Each one the
     install took over is looked at when its file changed since Cinder last saw it; one that starts
-    stock Discord again (a target in stock_dirs) is taken over again, keeping its icon, and Discord's
-    new file becomes the backup the uninstall puts back. One pointing anywhere else (the user's) is
+    stock Discord again (a target in stock_dirs) is taken over again, keeping its icon. Discord's new file
+    is saved first, beside the original the uninstall puts back; without that nothing is changed. One pointing anywhere else (the user's) is
     left alone. Returns the paths taken back. A .lnk's target and the stock folders are Windows
     paths, compared as such (ntpath) whatever runs this."""
     entries = takeover_shortcuts(record)
@@ -1144,8 +1155,7 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
         target = ntpath.normcase(ntpath.abspath(info["target"]))
         if target and any(target.startswith(d) for d in dirs):
             try:
-                os.makedirs(os.path.dirname(backup), exist_ok=True)
-                shutil.copyfile(path, backup)
+                keep.keep(path, os.path.dirname(backup), os.path.basename(backup))
                 icon = info.get("icon") or ""
                 if not icon or icon.startswith(","):
                     icon = f"{info['target']},0"
@@ -1171,7 +1181,11 @@ def installing_now(a):
     swapped and patched: this launcher must not wait inside it. Starts Discord without Cinder, says
     why, and returns True."""
     paths = updater.Paths(CINDER_HOME)
-    if updater.load_state(paths).get("state") not in updater.UNFINISHED or not updater.lock_held(paths.lock):
+    try:
+        unfinished = updater.load_state(paths).get("state") in updater.UNFINISHED
+    except updater.StateUnreadable:   # then the lock alone says it
+        unfinished = True
+    if not unfinished or not updater.lock_held(paths.lock):
         return False   # update.lock is held only by an applier (install or rollback)
     name = buildinfo.pick_version(a.source)
     log.info("a Cinder update is being installed: starting Discord %s without Cinder this time", name)
@@ -1183,9 +1197,23 @@ def installing_now(a):
     return True
 
 
-def apply_update(a):
-    """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher."""
+def leave_prev(a, argv):
+    """True when this Cinder.exe was started from app.prev (updater.leave_prev) and another took over."""
     paths = updater.Paths(CINDER_HOME)
+    if not buildinfo.FROZEN or a.build_only or \
+            os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) != os.path.normcase(os.path.abspath(paths.prev)):
+        return False
+    log.info("started from app.prev")
+    return updater.leave_prev(paths, start_detached, os.getpid(), argv, restart=not a.watch)
+
+
+def apply_update(a):
+    """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher (with
+    --if-missing: by the RunOnce entry of a swap that was cut short)."""
+    paths = updater.Paths(CINDER_HOME)
+    if a.if_missing:
+        return updater.put_back(paths, a.apply_update, start=start_detached, restart=a.restart,
+                                wait=lambda: updater.wait_pid(a.wait_pid))
     run = lambda cmd: subprocess.call(cmd, creationflags=0x00004000 | 0x08000000, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                       timeout=updater.BUILD_TIMEOUT)   # killed and counted as a failure
@@ -1262,6 +1290,7 @@ def parse_args(argv):
     ap.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--discord-build", default=None, help=argparse.SUPPRESS)
     ap.add_argument("--roll-back", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--if-missing", action="store_true", help=argparse.SUPPRESS)
     if diagnostic:
         a, unknown = ap.parse_known_args(argv)
         if unknown or not a.doctor:
@@ -1392,10 +1421,12 @@ def main(argv=None):
             lnk = install_shortcut(a.source, a.out)
             print(f"created {lnk}")
             return 0
-        if a.watch:
-            return watch(a)
         if a.apply_update:
             return apply_update(a)
+        if leave_prev(a, argv):
+            return 0
+        if a.watch:
+            return watch(a)
         if not a.build_only and installing_now(a):
             return 0
         with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):

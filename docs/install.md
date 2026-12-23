@@ -655,6 +655,8 @@ pwsh -File install/tests/run_windows.ps1 -Fixtures "$OUT" [-Shell powershell.exe
 sh install/tests/test_uninstall_keeps.sh                                                # what stays when something cannot be put back
 sh installer/mac/tests/uninstall_keeps.sh                                              # the same for Cinder Installer.app (macOS)
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back
+powershell -File install/tests/test_restore_shortcuts.ps1                               # Discord's shortcuts back, also without a backup
+powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 ```
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
@@ -742,11 +744,7 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    the launcher's `pin` only holds while the old folder exists. A real veto needs a hook in the
    updater path (vpcore on Windows: the function that applies an update / writes `phoenix.toml`,
    skipped while `launcher.json` has a `hold` build; the macOS equivalent in the mac runtime).
-5. **CinderInstaller.exe uninstall** (`installer/installer.cpp do_uninstall`) knows nothing about the
-   script's takeover. The script points Apps & Features at `install.ps1 -Uninstall`, but running the
-   GUI installer afterwards rewrites that entry; `do_uninstall` should run `install.ps1 -Uninstall`
-   when `%LOCALAPPDATA%\Cinder\install.json` exists.
-6. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
+5. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
    Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. The
    watcher takes discord:// back from a Cinder build and from stock Discord that Cinder started
    itself (paused or falling back), not from one the user started. On Linux Phoenix rewrites its
