@@ -100,6 +100,30 @@ def test_pick_nothing_installed(tmp_path):
     assert buildinfo.pick_version(str(tmp_path / "missing")) is None
 
 
+def test_a_zero_in_front_is_a_build_too(tmp_path):
+    """The installer shows the same one (installer/tests/phoenix_test.cpp has the same folders)."""
+    src = str(tmp_path)
+    for added, picked in (("2.0.7", "2.0.7"), ("02.0.9", "02.0.9"), ("2.0.9", "2.0.9"), ("2.0.10", "2.0.10")):
+        make_install(src, added)
+        assert buildinfo.pick_version(src) == "phoenix-" + picked
+
+
+def test_the_exe_that_the_packaging_file_names_makes_a_build(tmp_path):
+    """The installer shows the same one (installer/tests/phoenix_test.cpp has the same cases)."""
+    cases = {'{"runtime_executable": "Next.exe"}': "2.0.9", '{"runtime_executable": "NEXT.EXE"}': "2.0.9", '{"runtime_executable": "gone.exe"}': "2.0.7",
+             '{"runtime_executable": "..\\\\phoenix-2.0.7\\\\Discord.exe"}': "2.0.7", '{"runtime_executable": "Next.dll"}': "2.0.7",
+             '{"runtime_executable": 1}': "2.0.7", '{"runtime_executable": "Next.exe"': "2.0.7", "": "2.0.7"}
+    if os.name != "nt":
+        del cases['{"runtime_executable": "NEXT.EXE"}']   # (names of files differ there)
+    src = str(tmp_path)
+    make_install(src, "2.0.7")
+    for name in ("Next.exe", "Next.dll"):
+        write(os.path.join(src, "phoenix-2.0.9", name), "x")
+    for text, picked in cases.items():
+        write(os.path.join(src, "phoenix-2.0.9", "discord-packaging.json"), text)
+        assert buildinfo.pick_version(src) == "phoenix-" + picked, text
+
+
 # ---------------------------------------------------------------- check_build
 
 def _setup(tmp_path):
@@ -839,6 +863,15 @@ def test_config_app_access_change_rebuilds(tmp_path):
     e.configure(app_access=True)
     e.run()
     assert e.patcher_calls == [("phoenix-2.0.7", "auto")]
+
+
+def test_a_config_with_a_byte_order_mark_is_read(tmp_path):
+    source = str(tmp_path / "Cinder" / "phoenix")
+    make_install(source, "2.0.8")
+    cfg = {"source": source, "updates": "auto"}
+    path = write(str(tmp_path / "launcher.json"), json.dumps(cfg).encode("utf-8-sig"))
+    with mock.patch.object(cinder, "CONFIG_PATH", path):
+        assert cinder.load_config() == cfg and cinder.parse_args([]).source == source
 
 
 def test_pin_keeps_the_older_build(tmp_path):

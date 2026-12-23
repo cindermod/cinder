@@ -138,7 +138,7 @@ def test_a_link_is_removed_and_never_followed():
     one = one[:one.index("\n}\n")]
     assert "FILE_FLAG_OPEN_REPARSE_POINT" in one and 'final_path(h) == in.real + L"\\\\" + e.name' in one and "if (!same) halt(path);" in one
     # what isn't in Cinder's folder, or is a file that the program itself just made
-    assert set(re.findall(r"(?:DeleteFileW|RemoveDirectoryW)\(([^;]+?)\)[;) ]", CPP)) == {"desktop_lnk().c_str(", "lnk.c_str(", "(cinder_home(", "raw(home).c_str("}
+    assert set(re.findall(r"(?:DeleteFileW|RemoveDirectoryW)\(([^;]+?)\)[;) ]", CPP)) == {"desktop_lnk().c_str(", "lnk.c_str(", "(cinder_home(", "raw(home).c_str(", "tmp.c_str(", "copy.c_str("}
     assert re.findall(r'DeleteFileW\(\(cinder_home\(\) \+ L"([^"]+)', CPP) == [r"\\progress.txt", r"\\progress-detail.txt"]
     ps = PS[PS.index("function Do-Uninstall {"):PS.index("# ===================================================================== Discord update check")]
     assert [x for x in re.findall(r"Remove-Item [^;}]+-Recurse", ps) if "$script:UninstallKey" not in x] == []
@@ -299,6 +299,17 @@ def test_a_recorded_download_is_marked_before_anything_goes():
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
     assert cpp.index("mark_recorded(home)") < cpp.index("CopyFileW(") < cpp.index("ReplaceFileW(") < cpp.index("MoveFileExW(") < cpp.index("undo_script_install(")
     assert PS.count("'.cinder-keep'") == 1 and PS.count('\\.cinder-keep"') == 2 and CPP.count('\\.cinder-keep"') == 2
+
+
+def test_the_exe_writes_the_settings_when_nothing_else_does():
+    """install_app: looked at before anything is unpacked or stopped, written after the watcher is stopped and before
+    anything is replaced. The pause ends once the new files are in place."""
+    cpp = CPP[CPP.index("std::wstring install_app(bool desktop) {"):]
+    cpp = cpp[:cpp.index("\n}\n")]
+    steps = ["remember_phoenix(&big, true)", "find_phoenix(S.channel, cfg)", "unpack(fresh", "stop_cinder_watcher()", "remember_phoenix(&big))",
+             'clear(L"app.old")', "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
+    at = [cpp.index(s) for s in steps]
+    assert at == sorted(at), dict(zip(steps, at))
 
 
 def test_the_uninstall_entry_goes_last():

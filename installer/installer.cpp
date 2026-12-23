@@ -49,6 +49,8 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "user32.lib")
@@ -103,7 +105,8 @@ struct State {
     RECT btn[kBtnCount]{};
     int hot = -1, down = -1;
     bool busy = false, desktop = false, purge = false, uninstall_mode = false;
-    std::wstring status, phoenix, installed, version;
+    std::wstring status, installed, version;
+    std::wstring phoenix, phoenix_dir;   // "2.0.7 (Cinder's own copy)", empty: none; and its folder
     bool status_error = false, status_ok = false;
     int tick = 0;   // progress animation frame while busy
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
@@ -184,28 +187,6 @@ std::wstring widen(const std::string& s) {
     return w;
 }
 
-// Newest complete Discord Phoenix folder (%LOCALAPPDATA%\Discord\phoenix-<a.b.c>, DiscordPTB with
-// DiscordPTB.exe, ...), as "a.b.c".
-std::wstring find_phoenix(int ch) {
-    std::wstring dir = local_app() + L"\\" + kDiscordDir[ch] + L"\\";
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((dir + L"phoenix-*").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return {};
-    std::wstring best;
-    unsigned long long best_v = 0;
-    do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
-        std::wstring name = fd.cFileName;
-        unsigned a = 0, b = 0, c = 0;
-        if (swscanf_s(name.c_str(), L"phoenix-%u.%u.%u", &a, &b, &c) != 3) continue;
-        if (!exists(dir + name + L"\\" + kDiscordExe[ch])) continue;
-        unsigned long long v = ((unsigned long long)a << 40) | ((unsigned long long)b << 32) | c;
-        if (v >= best_v) { best_v = v; best = name.substr(8); }
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return best;
-}
-
 // ---- payload --------------------------------------------------------------------------------
 bool resource(int id, const uint8_t** data, size_t* size) {
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
@@ -228,7 +209,7 @@ bool make_dirs(const std::wstring& dir) {
     return r == ERROR_SUCCESS || r == ERROR_ALREADY_EXISTS || r == ERROR_FILE_EXISTS;
 }
 
-bool write_file(const std::wstring& path, const uint8_t* data, size_t size) {
+bool write_file(const std::wstring& path, const uint8_t* data, size_t size, bool flush = false) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
     bool ok = true;
@@ -238,6 +219,7 @@ bool write_file(const std::wstring& path, const uint8_t* data, size_t size) {
         data += chunk;
         size -= chunk;
     }
+    if (flush && ok) ok = FlushFileBuffers(f) != 0;
     CloseHandle(f);
     return ok;
 }
@@ -646,9 +628,11 @@ bool stop_cinder_processes() {
     return stopped;
 }
 
-// Again until there is none left: the watcher may have started an applier while the list was made.
-void stop_cinder_watcher() {
-    for (int i = 0; i < 5 && stop_cinder_processes(); i++) {}
+// Again until there is none left: the watcher may have started an applier while the list was made. Whether one was stopped.
+bool stop_cinder_watcher() {
+    bool stopped = false;
+    for (int i = 0; i < 5 && stop_cinder_processes(); i++) stopped = true;
+    return stopped;
 }
 
 // Sign-in entry for the watcher, which patches each Discord update as soon as Discord installs
@@ -668,6 +652,430 @@ void start_watcher(const std::wstring& exe, const std::wstring& dir) {
                        nullptr, dir.c_str(), &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+    }
+}
+
+// ---- launcher.json --------------------------------------------------------------------------
+// One JSON object, written by install.ps1 and the launcher. This installer needs a few strings of it
+// and changes one, so everything else in the file stays as it is. A file that is not whole (cut off)
+// is one the launcher reads as empty: it is never edited, but replaced by a complete one (change_settings).
+// ok: whether nothing went wrong with reading it (a missing file, or one that is in use, is not an empty one).
+// all: whether that is the whole file. At most kReadMax of it is read.
+constexpr size_t kReadMax = 1u << 20;
+std::string read_text(const std::wstring& path, bool* ok = nullptr, bool* all = nullptr) {
+    std::string s;
+    if (ok) *ok = false;
+    if (all) *all = false;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return s;
+    char buf[4096];
+    DWORD n = 0;
+    BOOL read = TRUE;
+    // (one byte more than kReadMax: only then it is known whether the file ends there)
+    while (s.size() <= kReadMax && (read = ReadFile(f, buf, sizeof buf, &n, nullptr)) && n > 0) s.append(buf, n);
+    if (ok) *ok = read != FALSE;
+    if (all) *all = read != FALSE && s.size() <= kReadMax;
+    if (s.size() > kReadMax) s.resize(kReadMax);
+    CloseHandle(f);
+    return s;
+}
+
+std::wstring json_unescape(const std::string& text);
+
+// A strict JSON reader: s is one whole object, as Python's json reads it. member (optional) gets the
+// text of the value of a member of that object; the last one counts when a name is there twice.
+struct JsonReader {
+    const std::string& s;
+    std::string name;
+    size_t i = 0, at = 0, from = 0, to = 0;   // (at: where the member's name starts)
+    bool found = false;
+
+    void space() { while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) i++; }
+    bool eat(char c) { space(); return i < s.size() && s[i] == c ? (i++, true) : false; }
+    bool word(const char* w) { size_t n = strlen(w); return s.compare(i, n, w) == 0 ? (i += n, true) : false; }
+    bool digits() { size_t at = i; while (i < s.size() && s[i] >= '0' && s[i] <= '9') i++; return i > at; }
+    bool string() {   // i after the opening quote
+        for (; i < s.size(); i++) {
+            unsigned char c = (unsigned char)s[i];
+            if (c == '"') { i++; return true; }
+            if (c < 0x20) return false;
+            if (c != '\\') continue;
+            if (++i >= s.size()) return false;
+            if (s[i] == 'u') {
+                for (int k = 0; k < 4; k++) if (++i >= s.size() || !isxdigit((unsigned char)s[i])) return false;
+            } else if (!memchr("\"\\/bfnrt", s[i], 8)) return false;
+        }
+        return false;
+    }
+    bool number() {
+        if (s[i] == '-') i++;
+        if (i < s.size() && s[i] == '0') i++;
+        else if (!digits()) return false;
+        if (i < s.size() && s[i] == '.') { i++; if (!digits()) return false; }
+        if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+            i++;
+            if (i < s.size() && (s[i] == '+' || s[i] == '-')) i++;
+            return digits();
+        }
+        return true;
+    }
+    bool value(int depth) {
+        space();
+        if (i >= s.size() || depth > 50) return false;
+        char c = s[i];
+        if (c == '"') { i++; return string(); }
+        if (c == '{') { i++; return object(depth); }
+        if (c == '[') {
+            i++;
+            if (eat(']')) return true;
+            do { if (!value(depth + 1)) return false; } while (eat(','));
+            return eat(']');
+        }
+        return word("true") || word("false") || word("null") || number();
+    }
+    bool object(int depth) {   // i after the opening brace
+        if (eat('}')) return true;
+        do {
+            if (!eat('"')) return false;
+            size_t k = i;
+            if (!string()) return false;
+            std::string key = s.substr(k, i - k - 1);
+            if (!eat(':')) return false;
+            space();
+            size_t v = i;
+            if (!value(depth + 1)) return false;
+            if (depth == 0 && (key == name || (key.find('\\') != std::string::npos && json_unescape(key) == widen(name)))) { at = k - 1; from = v; to = i; found = true; }
+        } while (eat(','));
+        return eat('}');
+    }
+    bool whole() {
+        if (!s.empty() && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), nullptr, 0)) return false;
+        i = 0;
+        if (!eat('{') || !object(0)) return false;
+        space();
+        return i == s.size();
+    }
+};
+
+bool json_whole(const std::string& s) { return JsonReader{s, {}}.whole(); }
+
+bool json_member(const std::string& s, const std::string& name, size_t* from, size_t* to) {
+    JsonReader r{s, name};
+    if (!r.whole() || !r.found) return false;
+    *from = r.from;
+    *to = r.to;
+    return true;
+}
+
+std::wstring json_string(const std::string& s, const std::string& name) {   // "" when it is not there or no string
+    size_t a, b;
+    if (!json_member(s, name, &a, &b) || b - a < 2 || s[a] != '"') return {};
+    return json_unescape(s.substr(a + 1, b - a - 2));
+}
+std::wstring json_unescape(const std::string& text) {   // what is between the quotes
+    std::wstring raw = widen(text), out;
+    for (size_t i = 0; i < raw.size(); i++) {
+        if (raw[i] != L'\\' || i + 1 >= raw.size()) { out += raw[i]; continue; }
+        wchar_t c = raw[++i];
+        if (c == L'u' && i + 4 < raw.size()) { out += (wchar_t)wcstoul(raw.substr(i + 1, 4).c_str(), nullptr, 16); i += 4; }
+        else out += c == L'n' ? L'\n' : c == L't' ? L'\t' : c == L'r' ? L'\r' : c == L'b' ? L'\b' : c == L'f' ? L'\f' : c;
+    }
+    return out;
+}
+
+std::string json_quote(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string u(n, 0), r = "\"";
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), u.data(), n, nullptr, nullptr);
+    for (char c : u) { if (c == '\\' || c == '"') r += '\\'; r += c; }   // (paths and commands: no control characters)
+    return r + "\"";
+}
+
+// s, a whole object, with this member set.
+std::string json_set(std::string s, const std::string& name, const std::string& value) {
+    size_t a, b;
+    if (json_member(s, name, &a, &b)) return s.replace(a, b - a, value);
+    size_t open = s.find('{'), next = s.find_first_not_of(" \t\r\n", open + 1);
+    return s.insert(open + 1, "\"" + name + "\": " + value + (s[next] == '}' ? "" : ", "));
+}
+
+// s, a whole object, without this member, however often it has it.
+std::string json_remove(std::string s, const std::string& name) {
+    for (;;) {
+        JsonReader r{s, name};
+        if (!r.whole() || !r.found) return s;
+        size_t from = r.at, to = s.find_first_not_of(" \t\r\n", r.to);
+        if (s[to] == ',') to = s.find_first_not_of(" \t\r\n", to + 1);
+        else {   // the last one: the comma before it goes
+            to = r.to;
+            size_t before = s.find_last_not_of(" \t\r\n", from - 1);
+            if (s[before] == ',') from = before;
+        }
+        s.erase(from, to - from);
+    }
+}
+
+std::wstring launcher_json(int ch) { return cinder_home(ch) + L"\\launcher.json"; }
+std::wstring discord_dir(int ch) { return local_app() + L"\\" + kDiscordDir[ch]; }
+
+bool same_folder(const std::wstring& a, const std::wstring& b) {
+    auto full = [](const std::wstring& p) {
+        wchar_t out[MAX_PATH * 2];
+        DWORD n = GetFullPathNameW(p.c_str(), MAX_PATH * 2, out, nullptr);
+        std::wstring r = n && n < MAX_PATH * 2 ? std::wstring(out, n) : p;
+        while (!r.empty() && (r.back() == L'\\' || r.back() == L'/')) r.pop_back();
+        return r;
+    };
+    return _wcsicmp(full(a).c_str(), full(b).c_str()) == 0;
+}
+
+// Longer than what is read here: whether it is whole is not known, so it is never taken for a broken one.
+bool too_big(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    return GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) && !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+           (a.nFileSizeHigh || a.nFileSizeLow > kReadMax);
+}
+
+// launcher.json, read once: what is decided and written comes from this one read.
+// known: it was read to its end, or it is not there. Without it nobody knows what is in it.
+struct Launcher { bool known = false, there = false, whole = false, big = false; std::string raw, text; };
+Launcher read_launcher(int ch) {
+    Launcher r;
+    std::wstring path = launcher_json(ch);
+    bool ok, all;
+    r.raw = read_text(path, &ok, &all);
+    DWORD why = ok || GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES ? ERROR_SUCCESS : GetLastError();
+    r.there = why != ERROR_FILE_NOT_FOUND && why != ERROR_PATH_NOT_FOUND;
+    r.known = ok || !r.there;
+    r.big = r.there && ((ok && !all) || too_big(path));
+    r.text = r.raw.compare(0, 3, "\xEF\xBB\xBF") == 0 ? r.raw.substr(3) : r.raw;   // (a byte order mark: the launcher reads past it)
+    r.whole = all && json_whole(r.text);   // (the start of a file says nothing about its end)
+    return r;
+}
+
+// The settings in it, always a whole object. Of a broken or missing one, what install.ps1 wrote there
+// (Register-Cinder), by its own record install.json, or empty for an install made by this exe: the
+// launcher's defaults. *known: false when install.json is needed, and there, but can't be read.
+std::string settings_of(int ch, const Launcher& now, bool* known = nullptr) {
+    if (known) *known = true;
+    if (now.whole) return now.text;
+    std::wstring record = cinder_home(ch) + L"\\install.json";
+    bool ok, all;
+    std::string rec = read_text(record, &ok, &all), s = "{}";
+    if (known) *known = ok || !exists(record);
+    if (rec.compare(0, 3, "\xEF\xBB\xBF") == 0) rec.erase(0, 3);
+    if (!all || !json_whole(rec)) return s;
+    std::wstring phoenix = json_string(rec, "phoenix"), script = cinder_home(ch) + L"\\install.ps1";
+    std::wstring exe = L"\"" + cinder_home(ch) + L"\\app\\Cinder.exe\"";
+    if (ch == 0 && json_string(rec, "mode") == L"Replace") {
+        s = json_set(s, "url_icon", json_quote(exe + L",0"));
+        s = json_set(s, "url_handler", json_quote(exe + L" -- --url -- \"%1\""));
+    }
+    if (exists(script)) s = json_set(s, "check_update", json_quote(script));
+    s = json_set(s, "app_access", json_string(rec, "gate") == L"Open" ? "true" : "false");
+    if (!phoenix.empty() && !same_folder(phoenix, discord_dir(ch))) s = json_set(s, "source", json_quote(phoenix));
+    return s;
+}
+std::string settings(int ch, bool* as_is = nullptr) {   // only to look at: what is written comes from change_settings
+    Launcher now = read_launcher(ch);
+    if (as_is) *as_is = now.whole;
+    return settings_of(ch, now);
+}
+
+// Both files whole, byte by byte, whatever their size. False as well when a read fails: then nobody knows.
+bool same_content(const std::wstring& a, const std::wstring& b) {
+    HANDLE f[2];
+    const std::wstring* path[2] = {&a, &b};
+    for (int i = 0; i < 2; i++)
+        f[i] = CreateFileW(path[i]->c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    bool same = f[0] != INVALID_HANDLE_VALUE && f[1] != INVALID_HANDLE_VALUE;
+    std::vector<char> buf[2] = {std::vector<char>(1 << 16), std::vector<char>(1 << 16)};
+    while (same) {
+        DWORD n[2] = {};
+        for (int i = 0; i < 2; i++) same = same && ReadFile(f[i], buf[i].data(), (DWORD)buf[i].size(), &n[i], nullptr);
+        if (!same || (n[0] == 0 && n[1] == 0)) break;
+        same = n[0] == n[1] && memcmp(buf[0].data(), buf[1].data(), n[0]) == 0;
+    }
+    for (HANDLE h : f)
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return same;
+}
+
+// Saves a file before something takes its place, as patcher/keep.py: a backup is written once, read back, and
+// never written over. As to, or to-1, to-2, ... beside it. False: not saved, and the caller changes nothing.
+bool keep_once(const std::wstring& src, const std::wstring& to) {
+    for (int n = 0; n < 1000; n++) {
+        std::wstring copy = to + (n ? L"-" + std::to_wstring(n) : L"");
+        if (CopyFileW(src.c_str(), copy.c_str(), TRUE)) {
+            if (same_content(copy, src)) return true;
+            DeleteFileW(copy.c_str());   // this run's own
+            return false;
+        }
+        if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS && !exists(copy)) return false;
+        if (same_content(copy, src)) return true;     // saved before
+    }
+    return false;
+}
+
+// Puts s in the place of launcher.json as it was read (was): the file is always a whole one, and a broken one is kept
+// beside it. False: nothing was replaced (it is another one than was read, so s is not made from it, or something has it
+// open), or somebody wrote it right after.
+bool save_settings(int ch, const Launcher& was, const std::string& s) {
+    std::wstring path = launcher_json(ch), tmp = path + L".new";
+    make_dirs(cinder_home(ch));
+    if (was.there && !was.whole && !keep_once(path, path + L".broken")) return false;
+    bool ok = write_file(tmp, (const uint8_t*)s.data(), s.size(), true);
+    if (ok) {   // right before: the launcher, or the user, can have written it since
+        Launcher now = read_launcher(ch);
+        // (one that was not there is not replaced either)
+        ok = now.known && now.there == was.there && now.raw == was.raw && MoveFileExW(tmp.c_str(), path.c_str(), (was.there ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH);
+    }
+    if (!ok) {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+    Launcher now = read_launcher(ch);
+    return !now.known || now.raw == s;   // (it is in place, also when something has it open again already)
+}
+
+// Changes launcher.json: change gets the settings and returns them as they should be. A broken one is replaced, and so is
+// a missing one that install.ps1 had written. A file that can't be read or replaced now (a scanner or a backup has it), or
+// that somebody writes meanwhile, is read again a moment later, and may be right by then. False when it could not be
+// saved: then nothing was changed.
+// *big: it is longer than what is read here, or would be. Then it is never written: whether it is whole isn't known, and
+// the next start would take it for broken. look: says what is wrong already, and writes nothing.
+template <class Change> bool change_settings(int ch, Change change, bool* big = nullptr, bool look = false) {
+    if (big) *big = false;
+    for (int n = 0; n < 4; n++) {
+        if (n) Sleep(200);
+        Launcher was = read_launcher(ch);
+        bool known;
+        std::string s = settings_of(ch, was, &known);
+        if (!was.big && (!was.known || !known)) continue;
+        std::string want = change(s);
+        if (was.big || want.size() > kReadMax) {
+            if (big) *big = true;
+            return false;
+        }
+        if (look || (want == s && (was.whole || (!was.there && s == "{}")))) return true;
+        if (n < 3 && save_settings(ch, was, want)) return true;   // (the last time it only looks)
+    }
+    return false;
+}
+
+// ---- Phoenix --------------------------------------------------------------------------------
+bool is_file(const std::wstring& p) {
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// Discord's exe in a phoenix-<a.b.c> folder, as the launcher finds it (patcher/buildinfo.py app_exe): the one that
+// discord-packaging.json names, else ch's, else any channel's. Empty when none is there: not a finished build.
+std::wstring app_exe(const std::wstring& dir, int ch = 0) {
+    bool all;
+    std::string s = read_text(dir + L"\\discord-packaging.json", nullptr, &all);
+    std::wstring name = all ? json_string(s, "runtime_executable") : L"";
+    if (name.size() > 4 && name.find_first_of(L"\\/:") == std::wstring::npos && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0 && is_file(dir + L"\\" + name)) return name;
+    for (const wchar_t* n : {kDiscordExe[ch], kDiscordExe[0], kDiscordExe[1], kDiscordExe[2]})
+        if (is_file(dir + L"\\" + n)) return n;
+    return {};
+}
+
+// Phoenix in a folder, as "a.b.c": the build Discord's updater finished last (install-state\phoenix.toml
+// "next"), else the newest, as the launcher picks it (patcher/buildinfo.py pick_version). Only finished
+// builds count: exactly phoenix-<a.b.c>, any digits (not .partial or .old), with Discord's exe in it (app_exe).
+// pin: launcher.json's, the build to keep while it is there (launcher/cinder.py pick_build).
+std::wstring newest_phoenix(std::wstring dir, const std::wstring& pin) {
+    if (dir.empty()) return {};
+    dir += L"\\";
+    std::string toml = "\n" + read_text(dir + L"install-state\\phoenix.toml");
+    std::wstring next;
+    for (size_t at = 0; next.empty() && (at = toml.find('\n', at)) != std::string::npos;) {
+        at = toml.find_first_not_of(" \t\r\n", at);
+        if (at == std::string::npos) break;
+        size_t eq = toml.compare(at, 4, "next") == 0 ? toml.find_first_not_of(" \t", at + 4) : std::string::npos;
+        if (eq == std::string::npos || toml[eq] != '=') continue;
+        size_t q = toml.find_first_not_of(" \t", eq + 1), end = q == std::string::npos ? q : toml.find('"', q + 1);
+        if (end != std::string::npos && toml[q] == '"') next = widen(toml.substr(q + 1, end - q - 1));
+    }
+    if (next.compare(0, 8, L"phoenix-") == 0) next = next.substr(8);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"phoenix-*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::wstring best;
+    // as sorted() in pick_version: by the numbers, then by the name (phoenix-02.0.9 is a build too, before phoenix-2.0.9)
+    static const std::wregex re(L"phoenix-([0-9]{1,18})\\.([0-9]{1,18})\\.([0-9]{1,18})");
+    std::tuple<unsigned long long, unsigned long long, unsigned long long, std::wstring> best_v;
+    bool recorded = false;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        std::wstring name = fd.cFileName;
+        std::wsmatch m;
+        if (!std::regex_match(name, m, re)) continue;
+        if (app_exe(dir + name).empty()) continue;
+        if (name == pin) { best = name.substr(8); break; }
+        if (name.substr(8) == next) { best = next; recorded = true; continue; }
+        auto v = std::make_tuple(std::stoull(m[1]), std::stoull(m[2]), std::stoull(m[3]), name);
+        if (!recorded && (best.empty() || v > best_v)) { best_v = v; best = name.substr(8); }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return best;
+}
+
+// The Phoenix the launcher will use, and its folder: the one launcher.json names while it is there,
+// else Discord's own, else the copy install.ps1 downloaded into Cinder's folder (its marker file says
+// so). Never a folder that only happens to be called phoenix.
+struct Phoenix { std::wstring version, dir, whose; };
+Phoenix find_phoenix(int ch, const std::string& cfg) {
+    std::wstring named = json_string(cfg, "source"), pin = json_string(cfg, "pin"), own = cinder_home(ch) + L"\\phoenix";
+    auto marked = [](const std::wstring& dir) { return exists(dir + L"\\.cinder-phoenix"); };
+    for (const std::wstring& dir : {named, discord_dir(ch), own}) {
+        std::wstring v = newest_phoenix(dir, pin);
+        if (v.empty()) continue;
+        if (same_folder(dir, discord_dir(ch))) return {v, dir, L"installed by Discord"};
+        if (marked(dir)) return {v, dir, L"Cinder's own copy"};
+        if (dir == named) return {v, dir, L"in " + dir};
+    }
+    return {};
+}
+Phoenix find_phoenix(int ch) { return find_phoenix(ch, settings(ch)); }
+
+// The launcher looks in Discord's own folder unless launcher.json names another: make sure it uses the
+// one found here (Cinder's own copy, after launcher.json went away; Discord's, when the folder
+// launcher.json names is gone). It is looked for now, with the settings as they are now: what the window
+// shows can be old (a drive that is back since). See change_settings.
+bool remember_phoenix(bool* big = nullptr, bool look = false) {
+    int ch = S.channel;
+    return change_settings(ch, [ch](const std::string& s) {
+        std::wstring dir = find_phoenix(ch, s).dir, named = json_string(s, "source");
+        return dir.empty() || same_folder(named.empty() ? discord_dir(ch) : named, dir) ? s : json_set(s, "source", json_quote(dir));
+    }, big, look);
+}
+
+// "paused": Cinder waits for a release that supports this Discord build, and Discord starts without it. install.ps1
+// sends people to this installer then, and takes it away too when it installs (Register-Cinder). "pin" stays: a choice.
+bool end_pause() {
+    return change_settings(S.channel, [](const std::string& s) { return json_remove(s, "paused"); });
+}
+
+// An install.ps1 install that opens Discord's links in Cinder (launcher.json url_handler): Discord
+// points discord:// at its own exe each time it starts, which is Cinder's build. The watcher puts it
+// back every round (launcher/cinder.py reassert_url_handler), but it is stopped here and starts again
+// only after the patch. As there: only over a value that points into Cinder's folder.
+void restore_url_handler() {
+    std::string cfg = settings(S.channel);
+    std::wstring home = cinder_home() + L"\\";
+    for (auto [name, sub] : {std::pair{"url_handler", L"Software\\Classes\\discord\\shell\\open\\command"},
+                             std::pair{"url_icon", L"Software\\Classes\\discord\\DefaultIcon"}}) {
+        std::wstring want = json_string(cfg, name);
+        wchar_t now[2048];
+        DWORD n = sizeof now;
+        if (want.empty() || RegGetValueW(HKEY_CURRENT_USER, sub, nullptr, RRF_RT_REG_SZ, nullptr, now, &n) != ERROR_SUCCESS) continue;
+        std::wstring is = now;
+        bool ours = std::search(is.begin(), is.end(), home.begin(), home.end(),
+                                [](wchar_t a, wchar_t b) { return towlower(a) == towlower(b); }) != is.end();
+        if (want != is && ours)
+            RegSetKeyValueW(HKEY_CURRENT_USER, sub, nullptr, REG_SZ, want.c_str(), (DWORD)((want.size() + 1) * sizeof(wchar_t)));
     }
 }
 
@@ -736,6 +1144,17 @@ namespace newest { std::wstring too_old(const std::wstring& own, const std::wstr
 std::wstring install_app(bool desktop) {
     std::wstring elsewhere, wrong = check_home(true, OpenFolder(home_known() ? cinder_home() : L""), &elsewhere);
     if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
+    bool big;
+    auto unsaved = [&] {
+        return L"!Nothing was changed: Cinder's settings could not be saved. " +
+               (big ? launcher_json(S.channel) + L" is too big (over 1 MB). Move it away, then try again." : L"Close programs that use " + launcher_json(S.channel) + L", then try again.");
+    };
+    if (!remember_phoenix(&big, true)) return unsaved();   // (known already: nothing is unpacked or stopped for it)
+    bool known;
+    Launcher now = read_launcher(S.channel);
+    std::string cfg = settings_of(S.channel, now, &known);
+    // (only when it is known which folder is meant)
+    if (now.known && known && find_phoenix(S.channel, cfg).version.empty()) return L"!Nothing was changed: Discord's new desktop app is not there any more. Open Discord once, then try again.";
     // Not app.new: an update that goes in meanwhile puts its own files there.
     std::wstring app = app_dir(), fresh = app + L".setup", old = app + L".old", prev = app + L".prev";
     post_status(L"Unpacking Cinder...");
@@ -758,7 +1177,8 @@ std::wstring install_app(bool desktop) {
         return L"!Setup could not copy the installer. Check your free disk space, or download the installer again, and try again.";
     }
     post_status(L"Installing Cinder files...");
-    stop_cinder_watcher();
+    bool watched = stop_cinder_watcher();
+    auto watch_again = [&] { if (watched && exists(app + L"\\Cinder.exe")) start_watcher(app + L"\\Cinder.exe", app); };   // (nothing was replaced)
     if (final_path(cinder_home()) != home.real) return L"!Setup stopped: " + cinder_home() + L" was changed by something else at the same time.";
     // Discord was closed for this, which is what a waiting update waits for: it may have gone in meanwhile.
     // Nobody can put one in from here on. (No app: it was stopped between its two renames, and prev is the Cinder.)
@@ -769,6 +1189,12 @@ std::wstring install_app(bool desktop) {
         start_watcher(app + L"\\Cinder.exe", app);   // it finishes or undoes an update that was stopped here
         return L"!" + why;
     }
+    // Before anything is replaced: without it Cinder may not find Discord. And only now: the watcher could write there too.
+    if (!remember_phoenix(&big)) {
+        clear(L"app.setup");
+        watch_again();
+        return unsaved();
+    }
     clear(L"app.old");
     // This program can be the one in app: out of there first, as a running program can be moved but not deleted.
     const std::wstring exe_in_app = app + L"\\CinderInstaller.exe", moved = cinder_home() + L"\\CinderInstaller.removing.exe";
@@ -778,11 +1204,13 @@ std::wstring install_app(bool desktop) {
     if (exists(app) && !MoveFileExW(app.c_str(), old.c_str(), 0)) {
         back();
         clear(L"app.setup");
+        watch_again();
         return L"!Setup could not replace Cinder's files. Close any open copies of Cinder and try again.";
     }
     if (!MoveFileExW(fresh.c_str(), app.c_str(), 0)) {
         if (exists(old)) MoveFileExW(old.c_str(), app.c_str(), 0);
         back();
+        watch_again();
         return L"!Setup could not move Cinder's files into place. Close Cinder and try again.";
     }
     uninstalled = false;
@@ -793,6 +1221,10 @@ std::wstring install_app(bool desktop) {
     Entry state = home.find(L"update.json");
     if (!state.folder()) erase(home, state);
     home.close();
+    restore_url_handler();
+    bool awake = end_pause();   // (only now: the old files don't support that Discord)
+    const std::wstring paused = L"!Cinder is installed, but it may still be paused, and Discord then starts without it: Cinder's settings could not be saved. Close programs that use " +
+                                launcher_json(S.channel) + L", then select Repair / Update.";
 
     post_status(L"Adding Cinder to the Start Menu...");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -811,7 +1243,7 @@ std::wstring install_app(bool desktop) {
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --build-only";
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
-        return L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
+        return !awake ? paused : L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
     int last_pct = -2;
     std::wstring last_text;
@@ -833,6 +1265,7 @@ std::wstring install_app(bool desktop) {
     CloseHandle(pi.hProcess);
     set_watcher_autostart(exe);
     start_watcher(exe, app);
+    if (!awake) return paused;
     if (code != 0)
         return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();
@@ -1060,8 +1493,8 @@ Own discord_own() {
     if (!file(ico)) ico.clear();
     if (file(dir + L"\\" + exe)) return {dir + L"\\" + exe, L"", dir, ico};
     if (file(dir + L"\\Update.exe")) return {dir + L"\\Update.exe", L"--processStart " + exe, dir, ico};
-    std::wstring v = find_phoenix(S.channel), build = dir + L"\\phoenix-" + v;
-    return !v.empty() && file(build + L"\\" + exe) ? Own{build + L"\\" + exe, L"", build, ico} : Own{};
+    std::wstring v = newest_phoenix(dir, L""), build = dir + L"\\phoenix-" + v;
+    return !v.empty() ? Own{build + L"\\" + app_exe(build, S.channel), L"", build, ico} : Own{};   // (it has one: newest_phoenix)
 }
 
 // Discord's own shortcuts that open Cinder now, whatever install.json says (it can be broken or gone).
@@ -1509,7 +1942,8 @@ struct Job { bool install; bool flag; };
 DWORD WINAPI worker(LPVOID p) {
     Job j = *(Job*)p;
     delete (Job*)p;
-    std::wstring r = j.install ? do_install(j.flag) : do_uninstall(j.flag);
+    std::wstring r = !home_known() ? L"!Windows does not say where your app data is (LOCALAPPDATA). Nothing was changed."
+                                   : j.install ? do_install(j.flag) : do_uninstall(j.flag);
     PostMessageW(S.wnd, kMsgDone, 0, (LPARAM) new std::wstring(r));
     return 0;
 }
@@ -1526,14 +1960,16 @@ bool has_leftover(int ch) {
 
 void refresh() {
     // Offer the channels whose Discord is installed, and any with a Cinder to repair or remove.
-    for (int c = 0; c < kChannels; c++) S.offered[c] = !find_phoenix(c).empty() || !installed_version(c).empty() || has_leftover(c);
+    for (int c = 0; c < kChannels; c++) S.offered[c] = !find_phoenix(c).version.empty() || !installed_version(c).empty() || has_leftover(c);
     if (!S.offered[S.channel]) {   // the default (stable) when nothing else is: the "not installed" message
         int first = 0;
         while (first < kChannels && !S.offered[first]) first++;
         S.channel = first < kChannels ? first : 0;
         S.offered[S.channel] = true;
     }
-    S.phoenix = find_phoenix(S.channel);
+    Phoenix p = find_phoenix(S.channel);
+    S.phoenix = p.version.empty() ? L"" : p.version + L" (" + p.whose + L")";
+    S.phoenix_dir = p.dir;
     S.installed = installed_version(S.channel);
     S.registered = RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"UninstallString", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
     S.leftover = has_leftover(S.channel);
