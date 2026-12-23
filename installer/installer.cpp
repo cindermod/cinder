@@ -117,6 +117,7 @@ struct State {
     // (on when there is none) still counts then. kUnknown: only the patcher can tell, while it builds.
     enum Can { kNo, kYes, kUnknown } can_access = kNo;
     int tick = 0;   // progress animation frame while busy
+    RECT bar{};     // where the moving bar was drawn: all that changes from frame to frame
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
     int channel = 0;                  // kChannelId index
     int setup[kChannels] = {};        // each channel's install whose setup still runs in the background (0: none)
@@ -125,6 +126,7 @@ struct State {
     bool offered[kChannels] = {};     // shown in the channel row: its Discord (or its Cinder) is installed
 } S;
 constexpr UINT_PTR kAnimTimer = 1;
+constexpr UINT kAnimEvery = 100;   // ms. Without a graphics card the processor draws every frame, and the setup needs it more.
 
 int px(int v) { return MulDiv(v, (int)S.dpi, 96); }
 
@@ -2312,7 +2314,7 @@ void start(bool install) {
     S.busy = true;
     S.pct = -1;
     S.status_error = S.status_ok = false;
-    SetTimer(S.wnd, kAnimTimer, 30, nullptr);
+    SetTimer(S.wnd, kAnimTimer, kAnimEvery, nullptr);
     HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? S.desktop : S.purge, discord_goes}, 0, nullptr);
     if (t) CloseHandle(t);
     else S.busy = false;
@@ -2410,6 +2412,7 @@ void paint(HWND w) {
     HDC dc = CreateCompatibleDC(wdc);
     HBITMAP bmp = CreateCompatibleBitmap(wdc, rc.right, rc.bottom);
     HGDIOBJ oldb = SelectObject(dc, bmp);
+    IntersectClipRect(dc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);   // only what is asked for: the rest isn't copied below either
     HBRUSH bg = CreateSolidBrush(kBg);
     FillRect(dc, &rc, bg);
     DeleteObject(bg);
@@ -2492,6 +2495,8 @@ void paint(HWND w) {
             y += px(18);
         } else if (S.busy) {   // indeterminate bar: an ember segment sliding along a dark track
             RECT track{m, y, rc.right - m, y + px(6)};
+            S.bar = track;
+            InflateRect(&S.bar, px(6), px(6));   // (its smooth edge too: GDI+ draws up to a few pixels past it)
             round_rect(g, kBox, track, px(3));
             int tw = track.right - track.left, seg = tw / 4;
             int pos = (S.tick * px(6)) % (tw + seg) - seg;
@@ -2541,7 +2546,10 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_PAINT: paint(w); return 0;
     case WM_TIMER:
-        if (wp == kAnimTimer) { S.tick++; InvalidateRect(w, nullptr, FALSE); }
+        if (wp == kAnimTimer && S.pct < 0) {   // (a known percentage doesn't move by itself)
+            S.tick += 3;   // as fast as it was with a frame every 30 ms
+            InvalidateRect(w, &S.bar, FALSE);
+        }
         return 0;
     case WM_ERASEBKGND: return 1;
     case WM_MOUSEMOVE: {
@@ -2610,6 +2618,7 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         make_fonts();
         RECT* r = (RECT*)lp;
         SetWindowPos(w, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(w, nullptr, FALSE);
         return 0;
     }
     case WM_CLOSE:
