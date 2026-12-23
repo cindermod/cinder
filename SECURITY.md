@@ -77,6 +77,8 @@ If anything below is not true, that is a vulnerability: please report it.
   meet the minimum Cinder version. It rejects unsafe paths, files outside the selected folders
   and revoked payloads. Ship revocations in patcher/mapapply.py as SHA-256 hashes of the canonical
   signed payload without the signature. Clients need the updated policy to learn of a revocation.
+- **Patch maps on a Mac** change no file: they only say where Discord's functions are. A map with
+  edits is refused, and so is one that wasn't made by exactly the finders this Cinder has.
 - **Hosted patch maps:** when no local map fits a new Discord build, the installer and the
   launcher ask `https://cinder.inimi.dev/maps` (or the base URL in `CINDER_MAP_URL`; `off` turns
   this off) for `index.json` and the build's map. They also ask when they build with a local map

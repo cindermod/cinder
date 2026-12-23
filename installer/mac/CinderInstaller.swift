@@ -451,6 +451,16 @@ func removeNamed(_ patterns: [String], folders: [String], _ failed: inout [Strin
     }
 }
 
+/// The signed patch maps the launcher kept (cinder_mac.py MAPS_DIR), and their folder when nothing else is in it.
+func removeMaps(_ failed: inout [String]) {
+    let dir = cinderHome + "/maps"
+    guard (try? fm.attributesOfItem(atPath: dir))?[.type] as? FileAttributeType == .typeDirectory else { return }
+    for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where fnmatch("stable-osx-arm64-[0-9]*.json", name, 0) == 0 {
+        do { try fm.removeItem(atPath: dir + "/" + name) } catch { failed.append(dir + "/" + name) }
+    }
+    rmdir(dir)
+}
+
 func doUninstall(purge: Bool, _ r: Reporter) -> String {
     r.status("Giving Discord back its Dock tile, links and login item...")
     var failed: [String] = []
@@ -479,6 +489,7 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
     r.status("Removing Cinder...")
     removeFromDock()
     removeNamed(ourNames, folders: ourFolders, &failed)
+    removeMaps(&failed)
     rmdir(backups)   // only when empty: a backup that is still there was not given back
     if purge { removeNamed(dataNames, folders: dataFolders, &failed) }
     // The app last: a second try starts from it.

@@ -198,8 +198,12 @@ def _version(v):
 
 
 def _client_version():
-    folder = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
-              else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if not getattr(sys, "frozen", False):
+        folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    elif sys.platform == "darwin":       # Cinder.app/Contents/Resources: beside the program it can't be signed
+        folder = os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "Resources")
+    else:
+        folder = os.path.dirname(sys.executable)
     try:
         with open(os.path.join(folder, "version.txt"), encoding="utf-8") as f:
             return _version(f.read(128).strip().split("+", 1)[0])
