@@ -49,21 +49,25 @@ static void on_fault(int sig, siginfo_t* info, void* ctx) {
         t_guard = g->prev;   // the frames between here and the guard are left without unwinding
         siglongjmp(g->env, 1);
     }
+    const struct sigaction c = g_chained[sig];
+    const bool sent = info->si_code <= 0;   // by kill or raise: no instruction to run again
+    if (sent && sig != SIGABRT && c.sa_handler == SIG_IGN) return;
     if (cinder_on_crash) {
         const int err = errno;
         cinder_on_crash(sig, info, ctx);
         errno = err;
     }
-    const struct sigaction& c = g_chained[sig];
-    if (g_chained_set[sig] && (c.sa_flags & SA_SIGINFO) && c.sa_sigaction) { c.sa_sigaction(sig, info, ctx); return; }
-    if (g_chained_set[sig] && c.sa_handler != SIG_DFL && c.sa_handler != SIG_IGN) { c.sa_handler(sig); return; }
+    const bool chained = g_chained_set[sig];
+    if (c.sa_flags & SA_RESETHAND) { g_chained[sig] = {}; g_chained_set[sig] = false; }   // one that returns counts on it: the same fault comes again
+    if (chained && (c.sa_flags & SA_SIGINFO) && c.sa_sigaction) { c.sa_sigaction(sig, info, ctx); return; }
+    if (chained && c.sa_handler != SIG_DFL && c.sa_handler != SIG_IGN) { c.sa_handler(sig); return; }
     if (sig == SIGABRT && c.sa_handler == SIG_IGN) return;   // abort() goes on by itself
     // Nobody else handles it: default action. Returning re-runs the faulting instruction, which
     // now kills the process the normal way (core dump, crash handler process sees it).
     struct sigaction d = {};
     d.sa_handler = SIG_DFL;
     real_sigaction()(sig, &d, nullptr);
-    if (sig == SIGFPE || sig == SIGILL || sig == SIGABRT || info->si_code <= 0) raise(sig);   // (sent by kill: nothing re-runs)
+    if (sig == SIGFPE || sig == SIGILL || sig == SIGABRT || sent) raise(sig);
 }
 
 void cinder_fault_handler_install() {

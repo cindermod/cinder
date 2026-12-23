@@ -173,24 +173,38 @@ const char* signal_name(int sig) {
 
 uint64_t g_stack[2048];
 // The words from sp up, as many as there are: a page at a time, and through the kernel, which says no instead of faulting.
+// After a stack overflow sp is below the stack, so it looks a few pages up for where that begins.
 size_t read_stack(uintptr_t sp) {
     size_t got = 0;
+    int below = 16;
     sp &= ~(uintptr_t)7;
     while (got < sizeof g_stack) {
         size_t n = 4096 - ((sp + got) & 4095);
         if (n > sizeof g_stack - got) n = sizeof g_stack - got;
         iovec here{(char*)g_stack + got, n}, there{(void*)(sp + got), n};
-        if (syscall(SYS_process_vm_readv, getpid(), &here, 1ul, &there, 1ul, 0ul) != (ssize_t)n) break;
+        if (syscall(SYS_process_vm_readv, getpid(), &here, 1ul, &there, 1ul, 0ul) != (ssize_t)n) {
+            if (got || !below--) break;
+            sp = (sp | 4095) + 1;
+            continue;
+        }
         got += n;
     }
     return got / 8;
 }
 
 void on_crash(int sig, const siginfo_t* info, const void* context) {
-    static std::atomic_flag busy = ATOMIC_FLAG_INIT;   // one at a time: another thread's crash, or one in here
+    static std::atomic<pid_t> writer{0};   // the thread that writes: one at a time
     static int said = 0;
     static uintptr_t last = 0;
-    if (g_fd < 0 || busy.test_and_set(std::memory_order_acquire)) return;
+    const pid_t self = (pid_t)syscall(SYS_gettid);
+    if (g_fd < 0) return;
+    // Whoever returns from here ends the process, so another thread's report gets a second to be written. Its own: a crash in here.
+    pid_t free = 0;
+    for (int ms = 0; !writer.compare_exchange_strong(free, self, std::memory_order_acquire); ms++, free = 0) {
+        if (free == self || ms == 1000) return;
+        const timespec t{0, 1000000};
+        nanosleep(&t, nullptr);
+    }
     uintptr_t at = 0, sp = 0;
 #if defined(__x86_64__)
     const auto& r = ((const ucontext_t*)context)->uc_mcontext.gregs;
@@ -212,7 +226,7 @@ void on_crash(int sig, const siginfo_t* info, const void* context) {
             const uintptr_t a = (uintptr_t)info->si_addr;
             if (a < 0x10000) { l.put(", address "); l.hex(a); } else l.put(", an address that isn't null");
         }
-        l.put(", thread "); l.number((uint64_t)syscall(SYS_gettid), 10);
+        l.put(", thread "); l.number((uint64_t)self, 10);
         char name[17] = {};   // what the program called it: "tokio-runtime-w"
         prctl(PR_GET_NAME, name);
         l.put(" (");
@@ -231,7 +245,7 @@ void on_crash(int sig, const siginfo_t* info, const void* context) {
         }
         if (shown) l.write_to(g_fd);
     }
-    busy.clear(std::memory_order_release);
+    writer.store(0, std::memory_order_release);
 }
 }  // namespace
 

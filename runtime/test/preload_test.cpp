@@ -5,7 +5,8 @@
 //   preload_test exit MS [keyboard]   exit() after MS milliseconds, whatever Cinder is doing
 //   preload_test saved N        exit() once the test's plugin has saved its Nth value; prints the last one it said
 //   preload_test keyboard       makes a wl_keyboard as Phoenix does, then as loaded
-//   preload_test crash HOW      as loaded, then a crash: null, null-handler, abort, raise
+//   preload_test crash HOW      as loaded, then a crash: null, null-handler, null-once, overflow, threads, abort, raise
+//   preload_test ignored        as loaded, with a SIGSEGV that was sent while it is ignored
 #include <dlfcn.h>
 #include <link.h>
 #include <signal.h>
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 
 // gate: a check with a "je" for crash_reports_gate_branch. clone: the shape gateway_out.cpp reads
 // (the lea at +16). frame_a and frame_b: something that can be hooked.
@@ -101,12 +103,40 @@ static void own_handler(int sig, siginfo_t*, void*) {
     signal(sig, SIG_DFL);
 }
 
+// One that counts on SA_RESETHAND: it only returns, and the next fault is the system's.
+static void once_handler(int, siginfo_t*, void*) {
+    static const char said[] = "own handler\n";
+    (void)!write(1, said, sizeof said - 1);
+}
+
+__attribute__((noinline)) static int deeper(int n) {
+    if (n < 0) return 0;
+    volatile char here[200];
+    here[n % 200] = (char)n;
+    return deeper(n + 1) + here[(n + 1) % 200];
+}
+
 __attribute__((noinline)) static void crash(const char* how) {
-    if (!strcmp(how, "null-handler")) {
+    const bool once = !strcmp(how, "null-once");
+    if (once || !strcmp(how, "null-handler")) {
         struct sigaction a = {};
-        a.sa_sigaction = own_handler;
-        a.sa_flags = SA_SIGINFO;
+        a.sa_sigaction = once ? once_handler : own_handler;
+        a.sa_flags = SA_SIGINFO | (once ? (int)SA_RESETHAND : 0);
         sigaction(SIGSEGV, &a, nullptr);
+    }
+    if (!strcmp(how, "overflow")) {
+        static char other[65536];   // as Rust's runtime gives its threads
+        stack_t st = {};
+        st.ss_sp = other;
+        st.ss_size = sizeof other;
+        sigaltstack(&st, nullptr);
+        deeper(0);
+    }
+    if (!strcmp(how, "threads")) {   // what one thread broke, the others run into at the same time
+        static pthread_barrier_t together;
+        pthread_barrier_init(&together, nullptr, 4);
+        for (int i = 0; i < 4; i++) std::thread([] { pthread_barrier_wait(&together); *(volatile int*)8 = 1; }).detach();
+        pause();
     }
     if (!strcmp(how, "abort")) abort();
     if (!strcmp(how, "raise")) raise(SIGSEGV);
@@ -126,6 +156,7 @@ int main(int argc, char** argv) {
     if (mode == "exit") { usleep(atoi(argv[2]) * 1000); exit(0); }
     if (!wait_for("js: plugins started in ")) return 5;
     if (mode == "crash") { crash(argv[2]); return 6; }
+    if (mode == "ignored") { signal(SIGSEGV, SIG_IGN); raise(SIGSEGV); }
     if (mode == "saved") {
         if (!wait_for(("saved " + std::string(argv[2]) + "\n").c_str())) return 7;
         const std::string log = log_text();

@@ -15,7 +15,7 @@ CINDER_SANITIZE=
 case ",$(cat out/sanitize 2>/dev/null)," in
   *,address,*) SAN_PRELOAD="$(${CXX:-g++} -print-file-name=libasan.so):"; export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0:handle_segv=0:handle_abort=0}" ;;
 esac
-${CXX:-c++} -std=c++20 -O1 -Wall -Wextra test/preload_test.cpp -o "$dir/phoenix" -ldl
+${CXX:-c++} -std=c++20 -O1 -Wall -Wextra test/preload_test.cpp -o "$dir/phoenix" -ldl -pthread
 # A libwayland-client with only what platform/linux/keys.cpp asks for; a proxy is its class name.
 mkdir "$dir/lib" "$dir/runtime"
 printf '%s\n' 'const char* wl_proxy_get_class(const char* p) { return p; }' \
@@ -118,20 +118,30 @@ rc=0; ! readelf --dyn-syms -W out/libcinder.so | grep -q ' UND __cxa_atexit[@ ]'
 check $rc "no global of Cinder's is destroyed at exit"
 
 # ---- a crash: one report in the log, and the program still ends (or its own handler runs) as without Cinder
-for how in "null 139" "null-handler 139" "abort 134" "raise 139"; do
+for how in "null 139" "null-handler 139" "null-once 139" "overflow 139" "threads 139" "abort 134" "raise 139"; do
   name="crash-${how% *}"
   start "$name" crash "${how% *}"
   log="$dir/$name/data/vpcore.log"
   signal=SIGSEGV; at="at Phoenix\+0x[0-9a-f]+, address 0x8, thread [0-9]+ \(phoenix\)$"
-  case $how in abort*) signal=SIGABRT at='at libc\.so\.6\+0x' ;; raise*) at='at libc\.so\.6\+0x[0-9a-f]+, thread' ;; esac
+  case $how in abort*) signal=SIGABRT at='at libc\.so\.6\+0x' ;; raise*) at='at libc\.so\.6\+0x[0-9a-f]+, thread' ;;
+    overflow*) at="at Phoenix\+0x[0-9a-f]+, an address that isn't null, thread" ;; esac
   rc=0
   [ "$(cat "$dir/$name/status")" = "${how#* }" ] && [ "$(grep -c 'crash: SIG' "$log")" = 1 ] &&
     grep -qE "^[0-9:.]{12} crash: $signal \\(code -?[0-9]+\\) $at" "$log" &&
-    grep -qE 'crash:   called from( [A-Za-z0-9._+-]+\+0x[0-9a-f]+)+$' "$log" && grep -q 'called from.* libc\.so\.6+' "$log" || rc=1
-  case $how in null-handler*) grep -q 'own handler' "$dir/$name/out" || rc=1 ;; esac
-  [ $rc = 0 ] || { cat "$dir/$name/status" "$dir/$name/out"; grep crash: "$log" || true; }
+    grep -qE 'crash:   called from( [A-Za-z0-9._+-]+\+0x[0-9a-f]+)+$' "$log" || rc=1
+  case $how in overflow*) ;; *) grep -q 'called from.* libc\.so\.6+' "$log" || rc=1 ;; esac   # (the top 16 KB are all one function)
+  case $how in null-handler*|null-once*) [ "$(grep -c 'own handler' "$dir/$name/out")" = 1 ] || rc=1 ;; esac
+  [ $rc = 0 ] || { cat "$dir/$name/status"; head -c 500 "$dir/$name/out"; grep crash: "$log" || true; }
   check $rc "a crash ($how) is in the log, and goes on to who else handles it"
 done
+# When several threads crash at once, none may end the process while another still writes.
+seq "$runs" | xargs -P 8 -I N "$dir/start" several.N crash threads
+n=$(cat "$dir"/several.*/data/vpcore.log | grep -c 'crash:   called from')
+rc=0; [ "$n" = "$runs" ] || rc=1
+check $rc "four threads that crash at once leave one whole report ($n of $runs)"
+start ignored ignored
+rc=0; [ "$(cat "$dir/ignored/status")" = 0 ] && ! grep -q crash: "$dir/ignored/data/vpcore.log" || rc=1
+check $rc "a fault signal that is sent while it is ignored stays ignored"
 
 # ---- a plugin that never stops logging
 mkdir -p "$dir/chatty/data/userplugins"
