@@ -17,7 +17,7 @@
 */
 
 import * as DataStore from "@api/DataStore";
-import { NoticeColors, showNotice } from "@api/Notices";
+import { NoticeColors, noticeAccountNow, showNotice } from "@api/Notices";
 import { showNotification } from "@api/Notifications";
 import { getUniqueUsername, openUserProfile } from "@utils/discord";
 import { FluxStore } from "@vencord/discord-types";
@@ -51,6 +51,7 @@ async function runMigrations() {
 }
 
 export async function syncAndRunChecks() {
+    const who = noticeAccountNow();
     await runMigrations();
     if (UserStore.getCurrentUser() == null) return;
 
@@ -66,14 +67,14 @@ export async function syncAndRunChecks() {
         if (settings.store.groups && oldGroups?.size) {
             for (const [id, group] of oldGroups) {
                 if (!groups.has(id))
-                    notify(`You are no longer in the group ${group.name}.`, group.iconURL);
+                    notify(`You are no longer in the group ${group.name}.`, group.iconURL, undefined, who);
             }
         }
 
         if (settings.store.servers && oldGuilds?.size) {
             for (const [id, guild] of oldGuilds) {
                 if (!guilds.has(id) && !GuildAvailabilityStore.isUnavailable(id))
-                    notify(`You are no longer in the server ${guild.name}.`, guild.iconURL);
+                    notify(`You are no longer in the server ${guild.name}.`, guild.iconURL, undefined, who);
             }
         }
 
@@ -86,7 +87,8 @@ export async function syncAndRunChecks() {
                     notify(
                         `You are no longer friends with ${getUniqueUsername(user)}.`,
                         user.getAvatarURL(undefined, undefined, false),
-                        () => openUserProfile(user.id)
+                        () => openUserProfile(user.id),
+                        who
                     );
             }
         }
@@ -103,19 +105,22 @@ export async function syncAndRunChecks() {
                     notify(
                         `Friend request from ${getUniqueUsername(user)} has been revoked.`,
                         user.getAvatarURL(undefined, undefined, false),
-                        () => openUserProfile(user.id)
+                        () => openUserProfile(user.id),
+                        who
                     );
             }
         }
     }
 }
 
-export function notify(text: string, icon?: string, onClick?: () => void) {
+// Cinder: who is the account it is about, taken before anything was waited for.
+export function notify(text: string, icon?: string, onClick?: () => void, who?: string) {
     if (settings.store.notices)
         showNotice({
             message: text,
-            color: NoticeColors.WARNING
-        });
+            color: NoticeColors.WARNING,
+            forAccount: who
+        } as any);
 
     showNotification({
         title: "Relationship Notifier",

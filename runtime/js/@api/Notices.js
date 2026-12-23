@@ -61,6 +61,9 @@ C.pluginHooks.add({ stop(p) { C.dropNotices(p.name); } });
 
 let account = "0";   // the user id of the last sign-in, "0" when it isn't known
 const ofAccount = n => n.cinderOwner != null && !n.everyAccount;
+// (Cinder's) For a plugin that waits for something before it shows a notice: the account from before the wait, for the
+// notice's forAccount. If another one signed in meanwhile, the notice isn't shown.
+export const noticeAccountNow = () => account;
 // Somebody signed in (cinder/stores.js; id: who), or logged out (cinder/accounts.js; no id).
 export function noticeAccount(id) {
     if (!id || (account !== "0" && account !== String(id))) removeNotices(ofAccount);
@@ -157,6 +160,7 @@ export function showNotice(messageOrNotice, buttonText, onOkClick) {
         type: VENCORD_NOTICE_TYPE,
         cinderOwner: C.currentOwner(),   // its callback runs under the plugin that showed it
     };
+    if (ofAccount(fullNotice) && (notice.forAccount ?? "0") !== "0" && notice.forAccount !== account) return;
     noticesQueue.push(fullNotice);
     if (!currentNotice) nextNotice();
 }

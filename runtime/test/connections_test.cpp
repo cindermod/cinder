@@ -581,6 +581,42 @@ int main() {
         check("... said now and then, not at every frame", lines <= 1);
         check("no number of an account in it", all.find("10000000000000000") == all.npos);
     }
+    {   // ---- whose notice bar can be up (core/notice.cpp)
+        const uint64_t one = 100000000000000001ull, two = 100000000000000002ull;
+        auto is = [](Net& n, uint64_t only, bool several, bool any) {
+            const Connections::Shown s = n.c.shown(n.now);
+            return s.only == only && s.several == several && s.any == any;
+        };
+        Net n;
+        check("nobody yet", is(n, 0, false, false));
+        n.begin(0, ONE);
+        check("the first one signs in: not known yet, and it is no second one", is(n, 0, false, false));
+        n.ready(ONE); n.asks(n.c.epoch());
+        check("... then it is the only one", is(n, one, false, true));
+        n.begin(0, ONE);
+        const bool waits = is(n, 0, true, false);
+        n.ready(ONE); n.asks(n.c.epoch());
+        check("it signs in again: may be a second one until READY, and then it isn't", waits && is(n, one, false, true));
+        n.asks(n.c.epoch(), 1);
+        check("requests with another client: somebody may be about to sign in", is(n, 0, false, true));
+        n.begin(1, TWO); n.ready(TWO);
+        check("two", is(n, 0, true, true));
+        n.beats({1}, 200);
+        const bool left = is(n, 0, true, true);
+        n.asks(n.c.epoch(), 1);
+        check("one left: the other one is it from Phoenix's next request on, and there were two", left && is(n, two, true, true));
+        Net m;
+        m.login(0, ONE); m.asks(m.c.epoch());
+        m.c.closed(m.at, m.now);
+        check("its connection was closed: not sure who comes next", is(m, 0, false, true));
+        m.quiet(200); m.login(1, TWO); m.asks(m.c.epoch(), 1);
+        check("one after the other: also two since the start", is(m, two, true, true));
+        Net k;
+        k.beats({0}, 160); k.asks(k.c.epoch());
+        const bool nameless = is(k, 0, false, true);
+        k.c.name(one, k.c.nameless());
+        check("a login from before the hooks: the only one once it has a name", nameless && is(k, one, false, true));
+    }
     printf("%d/%d passed\n", total - bad, total);
     return bad != 0;
 }
