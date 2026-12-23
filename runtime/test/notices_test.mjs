@@ -69,6 +69,17 @@ check("Discord wouldn't keep it: not closed by the user, and the next one comes"
 close();
 check("closed by the user", closed, 1);
 
+// ---- no bar: a toast that nobody can click or close
+{
+    const show = globalThis.__native.noticeShow, toast = globalThis.__native.toast, how = [];
+    globalThis.__native.noticeShow = () => false;
+    globalThis.__native.toast = () => true;
+    as("Alpha", { message: "toast", toast: true, onClosed: () => how.push("closed"), onToast: () => how.push("toast") });
+    check("a toast is not a notice the user closed", how, ["toast"]);
+    globalThis.__native.noticeShow = show;
+    globalThis.__native.toast = toast;
+}
+
 // ---- a notice of an account that isn't up
 cleared.length = 0;
 let pressed = 0, shut = 0;

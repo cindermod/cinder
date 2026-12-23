@@ -48,6 +48,7 @@ function withoutWindow() {
         callback: ({ dismiss }) => { remember(); dismiss(); guide(); },
         onNotificationClick() { remember(); guide(); },
         onClosed: remember,
+        onToast: remember,
     });
 }
 

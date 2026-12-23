@@ -72,11 +72,14 @@ export function noticeAccount(id) {
 C.noticeAccount = noticeAccount;
 
 // onShown (Cinder's): the notice reached the front and was handed to Discord. That doesn't say that it was on the screen:
-// what must be remembered as seen goes by onClosed and the button. A notice that became a toast can't be answered, so
-// onClosed runs right away then: else it would come at every start.
+// what must be remembered as seen goes by onClosed and the button. Nobody can click or close a
+// toast: onToast runs when the notice became one, for a notice that would else come at every start.
 function delivered(n) {
-    if (typeof n.onShown !== "function") return;
-    try { C.runAs(n.cinderOwner, n.onShown, n); } catch (e) { C.report("notice", e); }
+    run(n, n.onShown);
+}
+function run(n, fn) {
+    if (typeof fn !== "function") return;
+    try { C.runAs(n.cinderOwner, fn, n); } catch (e) { C.report("notice", e); }
 }
 
 export function nextNotice() {
@@ -88,7 +91,7 @@ export function nextNotice() {
     if (n.toast && N.toast?.(text(n.message), 0)) {
         currentNotice = undefined;
         delivered(n);
-        closed(n);
+        run(n, n.onToast);
         if (!currentNotice) nextNotice();
         return;
     }
@@ -102,13 +105,8 @@ export function nextNotice() {
     console.info(`[Cinder] notice #${n.cinderId}: there is no notice bar, sent as a ${toast ? "toast" : "notification"}`);
     currentNotice = undefined;
     delivered(n);
-    if (toast) closed(n);
+    if (toast) run(n, n.onToast);
     if (!currentNotice) nextNotice();
-}
-
-function closed(n) {
-    if (typeof n.onClosed !== "function") return;
-    try { C.runAs(n.cinderOwner, n.onClosed, n); } catch (e) { C.report("notice", e); }
 }
 
 C.noticeEvent = (id, what) => {
@@ -121,7 +119,7 @@ C.noticeEvent = (id, what) => {
         else {   // closed with Dismiss, or Discord wouldn't keep it in the bar
             if (what === "hidden") hidden.add(n); else hidden.delete(n);
             if (currentNotice === n) currentNotice = undefined;
-            if (what === "close") closed(n);
+            if (what === "close") run(n, n.onClosed);
             if (!currentNotice) nextNotice();
         }
     } catch (e) { C.report("notice", e); }
