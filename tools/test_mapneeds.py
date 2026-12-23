@@ -235,17 +235,42 @@ def test_one_of_two_ways_is_enough(allow):
 
 
 def test_the_values_of_a_request(allow):
-    for system in (("win", "x64"), ("osx", "arm64")):
+    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
         m = a_map(system)
         for size in (0x2a0, 0x2b8):
             m["fields"]["rest_opts_size"] = size
             assert mn.missing(m) == {}
-        for size, said in ((0x2c8, "doesn't take 0x2c8, it knows 0x2a0 and 0x2b8"), ("0x2b8", "doesn't take '0x2b8'"), ([], "doesn't take []")):
+        for size, said in ((0x2c8, f"doesn't take 0x2c8, it knows {sizes}"), ("0x2b8", "doesn't take '0x2b8'"), ([], "doesn't take []")):
             m["fields"]["rest_opts_size"] = size
             assert set(mn.missing(m)) == {"requests"} and said in mn.why_not(m)
-    with open(os.path.join(RUNTIME, "core", "rest.cpp"), encoding="utf-8") as f:
-        known = re.search(r"kOptsOld = (0x\w+), kOptsNew = (0x\w+);", f.read())
-    assert mn.REQUEST_SIZES["rest_opts_size"] == (int(known[1], 16), int(known[2], 16)), "the runtime knows other sizes now"
+    m["fields"]["rest_opts_size"] = 0x2e0                                        # still the Mac: its runtime doesn't know it
+    assert set(mn.missing(m)) == {"requests"} and "doesn't take 0x2e0" in mn.why_not(m)
+    with open(os.path.join(RUNTIME, "core", "request_opts.h"), encoding="utf-8") as f:
+        known = [int(x, 16) for x in re.findall(r"^constexpr size_t k\w+ = (0x\w+);", f.read(), re.M)]
+    assert mn.TAKES["win", "x64"]["rest_opts_size"] == tuple(known), "the runtime knows other sizes now"
+
+
+def test_a_new_value_needs_the_cinder_that_knows_it(allow, monkeypatch):
+    m = a_map()
+    m["fields"]["rest_opts_size"] = 0x2e0
+    monkeypatch.setitem(mn.SINCE, ("win", "x64"), {("rest_opts_size", 0x2e0): None})
+    m["cinder_min"] = "9999.0.0"
+    assert set(mn.missing(m)) == {"requests"} and "no released Cinder takes 0x2e0 yet" in mn.why_not(m)
+    monkeypatch.setitem(mn.SINCE, ("win", "x64"), {("rest_opts_size", 0x2e0): "0.98.0"})
+    for least in ("0.39.0", "0.97.9", "0.9.99", "0.98", "", None, 98, "0.98.0+x"):
+        m["cinder_min"] = least
+        assert set(mn.missing(m)) == {"requests"} and "only Cinder 0.98.0 and later take 0x2e0" in mn.why_not(m), least
+    for least in ("0.98.0", "0.98.1", "0.100.0", "1.0.0"):
+        m["cinder_min"] = least
+        assert mn.missing(m) == {}, least
+    m["cinder_min"], m["fields"]["rest_opts_size"] = "0.39.0", 0x2b8
+    assert mn.missing(m) == {}
+
+
+def test_each_new_value_is_one_the_runtime_takes():
+    for system, values in mn.SINCE.items():
+        for (field, value), since in values.items():
+            assert value in mn.TAKES[system][field] and (since is None or mn._version(since)), (field, value)
 
 
 @pytest.mark.parametrize("field, value, said", [
