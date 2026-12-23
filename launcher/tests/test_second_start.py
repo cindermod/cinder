@@ -87,7 +87,10 @@ def child(c):
 
         def slow(exe, args=()):
             note("starting", exe)
+            p = start(exe, args) if c["slow_start"] == "listed" else None     # (the process is there before the call is over)
             wait_for("checked by windows")
+            if p:
+                return p
             if c["slow_start"] == "denied":
                 raise PermissionError(13, "Access is denied")
             return start(exe, args)
@@ -110,6 +113,13 @@ def child(c):
     import tkinter as tk
 
     class Hidden(tk.Tk):
+        begun = None
+
+        def withdraw(self):
+            if self.begun:
+                note("hidden", self.begun)
+            super().withdraw()
+
         def __init__(self):
             if c.get("no_windows"):
                 raise tk.TclError("no display")
@@ -119,6 +129,8 @@ def child(c):
         def mainloop(self, n=0):
             name = "waiting" if self.title() == cinder.WAIT_TITLE else "progress"
             note("windows", name)
+            note("on top", bool(self.attributes("-topmost")))
+            self.begun = name
             kids = self.winfo_children()
 
             def press():
@@ -211,6 +223,13 @@ class World:
 
     def go(self, what="go"):
         T.write(os.path.join(self.dir, what))
+
+    def began(self, at):
+        """The first start of Discord began then (launcher-state.json)."""
+        path = os.path.join(self.dir, "Cinder", "launcher-state.json")
+        st = json.loads(read_text(path))
+        assert 0 <= time.time() - st["starting_at"] < SLOW
+        T.write(path, json.dumps({**st, "starting_at": at}))
 
     def marker(self):
         """Whether launcher-state.json says that a stock Discord started by Cinder has discord://."""
@@ -571,6 +590,7 @@ def test_a_slow_start_of_discord_has_a_window_that_only_watches(w, window):
     w.go("checked by windows")
     assert w.done(p) == 0
     assert w.settled() == [("open", w.cinder, LINK)] and not w.notes("boxes")
+    assert w.notes("hidden") == ["progress"] * ("press" in window)
     assert w.notes("windows") == w.notes("closed") + ["broken"] * bool(window.get("broken_window"))
     assert len(w.notes("windows")) == (0 if window.get("no_windows") else 1)
 
@@ -619,6 +639,65 @@ def test_the_button_pressed_right_before_that_opens_no_second_discord(w):
     w.go("checked by windows")
     w.done(p)
     assert w.settled(2) == [("open", w.cinder, ""), ("handed", w.cinder, LINK)]
+
+
+def test_only_the_slow_starts_window_is_not_on_top(w):
+    p = w.first(slow_start=True)
+    w.go()
+    w.until("windows", 2)
+    w.go("checked by windows")
+    w.done(p)
+    assert w.notes("on top") == [True, False]
+
+
+@pytest.mark.parametrize("stock", [False, True])
+def test_a_first_start_that_never_comes_back_locks_nobody_out(w, stock):
+    ready(w)
+    p = w.start(slow_start=True)
+    w.until("windows")
+    w.began(time.time() - cinder.HANG_SECS - 1)
+    if stock:
+        w.done(w.start("--stock", "--", LINK))
+    else:
+        w.done(w.waiting("--", LINK, press="stock"))
+    assert w.settled() == [("open", w.stock, LINK)] and p.poll() is None
+    time.sleep(cinder.READY_SECS)
+    w.done(w.start("--", LINK))     # and links reach that Discord, although the first one still hangs
+    assert w.settled(2)[1:] == [("handed", w.stock, LINK)] and p.poll() is None and not w.notes("boxes")
+
+
+@pytest.mark.parametrize("at", ["x", None])
+def test_a_start_time_that_is_no_time_locks_nobody_out(w, at):
+    ready(w)
+    p = w.start(slow_start=True)
+    w.until("windows")
+    w.began(at)
+    w.waiting()
+    assert w.notes("windows") == ["progress", "waiting"] and p.poll() is None
+
+
+def test_a_process_that_is_listed_during_the_slow_start_is_not_started_again(w):
+    ready(w)
+    p = w.start(slow_start="listed")
+    w.until("discord")
+    w.done(w.start("--", LINK), w.start())
+    assert w.settled() == [("open", w.cinder, "")] and p.poll() is None and len(w.notes("starting")) == 1
+    w.go("checked by windows")
+    w.done(p)
+    assert w.settled(2) == [("open", w.cinder, ""), ("handed", w.cinder, LINK)] and not w.notes("boxes")
+
+
+@pytest.mark.parametrize("at, held_up", [("now", True), (-5, True), (-299, True), (-301, False), (60, False), (None, False), ("x", False),
+                                         ([1], False), (float("nan"), False), (float("inf"), False), (10 ** 400, False)])
+def test_when_a_start_counts_as_hanging(tmp_path, monkeypatch, at, held_up):
+    state = tmp_path / "launcher-state.json"
+    monkeypatch.setattr(cinder, "STATE_PATH", str(state))
+    assert not cinder.starting_now()        # (no file)
+    state.write_text("{")
+    assert not cinder.starting_now()
+    at = time.time() + (0 if at == "now" else at) if at == "now" or type(at) is int and abs(at) < 1000 else at
+    state.write_text(json.dumps({"starting_at": at}))
+    assert cinder.starting_now() == held_up
 
 
 def test_the_look_for_discords_window():

@@ -89,6 +89,7 @@ LNK_NAME = "Cinder"                         # Start Menu name: "Cinder PTB", "Ci
 CONFIRM_SECS = 90   # a Discord that runs this long counts as a good start
 SETTLE_SECS = 1     # a Discord that ends sooner was not opened (open_discord)
 SLOW_START = 3      # seconds that Windows may take to start Discord's process before a window says so (open_discord)
+HANG_SECS = 300     # after this long another click may open Discord although that start still hangs (starting_now)
 SHOW_SECS = 60      # and that window waits at most this long for Discord's own one after that
 READY_SECS = 3      # a Discord opened less long ago may not take a link yet (just_opened)
 CRASH_LIMIT = 2     # crashes at start in a row before Discord starts without Cinder
@@ -228,7 +229,7 @@ def report_progress(pct, text):
 
 def load_state(path=None):
     """launcher-state.json: {"failed": {build dir: {"key", "stock"}}, "crashes": {key: {"count", ...}},
-    "stock_started": {"at", "pid", "born"}, "told": session, "opened_at" and "stock_wish": seconds, "links": [[time, args]]
+    "stock_started": {"at", "pid", "born"}, "told": session, "opened_at", "starting_at" and "stock_wish": seconds, "links": [[time, args]]
     (leave_link)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
     try:
         with open(path or STATE_PATH, encoding="utf-8") as f:
@@ -574,13 +575,14 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False, maps_o
     return True, ""
 
 
-def with_progress(title, text, fn, stock=None, opened=None, quiet=None, then=None):
+def with_progress(title, text, fn, stock=None, opened=None, quiet=None, then=None, calm=False):
     """Run fn() in a worker thread while a small window says what is happening. stock: what the
     window's "Open Discord without Cinder now" does; the window then closes and fn() goes on. It also
     closes when opened() says that Discord was opened some other way; then() is called once it has,
     while fn() still goes on. quiet: fn() has no steps to show
     and can ask something in a window of its own, in the middle of the screen: this one comes only when
-    fn() takes longer than that many seconds, and above the middle."""
+    fn() takes longer than that many seconds, and above the middle. calm: not on top of other windows, and closing
+    it hides it; fn() goes on either way."""
     result = {}
 
     def work():
@@ -604,8 +606,8 @@ def with_progress(title, text, fn, stock=None, opened=None, quiet=None, then=Non
     asked, looks, there = [], [], []
     root.title(title)
     root.resizable(False, False)
-    root.attributes("-topmost", True)
-    root.protocol("WM_DELETE_WINDOW", lambda: None)
+    root.attributes("-topmost", not calm)
+    root.protocol("WM_DELETE_WINDOW", root.withdraw if calm else lambda: None)
     tk.Label(root, text=text, justify="left", padx=16, pady=12).pack()
     bar = ttk.Progressbar(root, mode="determinate" if quiet is None else "indeterminate", maximum=100, length=360)
     bar.pack(padx=16, pady=(0, 0 if quiet is None else 16))
@@ -793,7 +795,7 @@ def wait_here(a, src, take):
     def look():
         if opened_meanwhile(a):
             return "opened"
-        if updater.lock_held(open_lock()):
+        if updater.lock_held(open_lock()) and starting_now():
             since.append(time.monotonic())
             if since[-1] - since[0] >= SLOW_START:
                 return "opening"    # (the button here would be for a second Discord)
@@ -1029,10 +1031,21 @@ def opening():
         yield ours
 
 
+def starting_now():
+    """Whether the start that holds open.lock began less than HANG_SECS ago ("starting_at"). After that, and when the time is
+    missing or can't be right, it counts as hanging: then nobody waits for it, and Discord can be opened without it."""
+    at = load_state().get("starting_at")
+    try:
+        return isinstance(at, (int, float)) and 0 <= time.time() - at < HANG_SECS
+    except OverflowError:   # (the file can hold any number)
+        return False
+
+
 def being_opened(a):
-    """True when another launcher has been starting Discord for SLOW_START seconds and there is no process yet."""
+    """True when another launcher has been starting Discord for SLOW_START seconds and there is no process yet. Not when
+    that start hangs (starting_now)."""
     end = time.monotonic() + SLOW_START
-    while updater.lock_held(open_lock()) and discord_exe(a) is None:
+    while updater.lock_held(open_lock()) and starting_now() and discord_exe(a) is None:
         if time.monotonic() >= end:
             return True
         time.sleep(0.2)
@@ -1073,7 +1086,7 @@ def open_discord(a, exe):
     if slow:
         log.info("Windows takes its time to start Discord: a window says so")
         try:
-            with_progress("Cinder", SLOW_TEXT, shown, quiet=0)
+            with_progress("Cinder", SLOW_TEXT, shown, quiet=0, calm=True)
         except Exception as e:
             log.warning("no window for the slow start: %s: %s", type(e).__name__, e)
     t.join()
@@ -1095,13 +1108,15 @@ def _open_discord(a, exe, called=None, made=None):
     once without Cinder: nobody then takes it for open, because what counts is a running Discord.
     called and made are set right before and after Windows is asked to start it."""
     with opening() as ours:
-        if not ours and discord_exe(a) is None:     # it is still being started there: that one passes the link on
+        if not ours and starting_now():     # it is still being started there: that one passes the link on
             log.info("another start is still opening Discord: not opening another")
             leave_link(a)
             a.link_sent = True
             return False
         there = opened_meanwhile(a) or just_opened() and discord_exe(a) is not None
         if not there:
+            if ours:    # (else the time of the one that hangs stays: it is over for that one)
+                update_state(lambda st: st.__setitem__("starting_at", time.time()))
             if called:
                 called.set()
             try:
@@ -1142,7 +1157,11 @@ def send_links(a, links, exe=None):
     links = [args for args in links if args or exe]
     if not links:
         return
-    with opening():     # one that is being opened right now counts as just opened then
+    with opening() as ours:     # one that is being opened right now counts as just opened then
+        if not ours and starting_now():     # its exe would be a second Discord: that start passes them on (open_discord)
+            log.info("another start is still opening Discord: the link is kept for it")
+            keep_links(links)
+            return
         exe = exe or discord_exe(a)
         new = exe and just_opened()
     if new:

@@ -398,7 +398,8 @@ Discord the user starts keeps the handler.
   Discord already runs because another start opened it. A start that fails counts for nothing, so the
   next one opens Discord. Windows can hold the first start of a new `Discord.exe` for minutes while it checks the file.
   After 3 seconds a window says so, until Discord shows its own window or ends. A click meanwhile brings that window to
-  the front, leaves its link and ends.
+  the front, leaves its link and ends. Closing the window only hides it. A start that hangs longer than 5 minutes
+  (`starting_at` in `launcher-state.json`) holds nobody up any more: the next click has the waiting window with its button.
 - **Watcher** (`Cinder.exe --watch`, HKCU Run at sign-in): every 2 minutes as today (new Discord
   builds, `discord://`), plus:
   - Replace mode: each `Discord.lnk` Cinder took over (`install.json` `takeover`, copied into
