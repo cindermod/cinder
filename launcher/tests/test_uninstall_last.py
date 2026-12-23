@@ -447,7 +447,7 @@ def test_a_script_that_cannot_be_read_stops(pc):
     pc.finish()
 
 
-@pytest.mark.parametrize("link", ["userplugins", "userplugins/own/linked", "themes/a", "builds/phoenix-9.9.9", "builds/phoenix-2.0.7/x", "updates/0.15.0", "phoenix/phoenix-2.0.9/x",
+@pytest.mark.parametrize("link", ["userplugins", "userplugins/own/linked", "themes/a", "builds/phoenix-9.9.9", "builds/phoenix-2.0.7/x", "updates/0.15.0", "phoenix/phoenix-2.0.9/x", "builds/maps", "builds/gate",
                                   "app.old", "app.setup", "app.setup/_internal/linked"])
 def test_only_the_link_goes(pc, link):
     pc.install(f'"{pc.app_exe}" --uninstall')
@@ -1115,6 +1115,25 @@ def test_what_has_no_name_of_cinders_stays_whatever_the_record_says(pc, record):
         said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
         assert said.startswith("+") and "my notes" in said and "photos" in said, said
         assert files(pc.home) == sorted(theirs)
+
+
+@pytest.mark.parametrize("script", [False, True])
+@pytest.mark.parametrize("mine", [False, True])
+def test_what_the_patcher_keeps_beside_the_builds(pc, mine, script):
+    """The cache of a scan and the patch maps from the server. What somebody put there, or gave such a name as a folder, stays."""
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    for n in ("builds/phoenix-2.0.7/Discord.exe", "builds/symbols-cache.json.4242.tmp", "builds/maps/stable-win-x64-2.0.7.json", "builds/maps/ptb-win-x64-2.0.8.json",
+              "builds/maps/tmpab_12xyz", "builds/gate/phoenix-2.0.7/Discord.exe", "builds/gate/symbols-cache.json", "builds/gate/maps/stable-win-x64-2.0.7.json", "update-request.json.new", *([] if mine else ["builds/symbols-cache.json"])):
+        pc.put(n)
+    theirs = ["builds/symbols-cache.json/a.txt", "builds/symbols-cache.json.bak", "builds/maps/notes.json", "builds/maps/stable-win-x64-2.0.9.json/a.txt",
+              "builds/maps/Phoenix/.cinder-phoenix", "builds/maps/Phoenix/phoenix-2.0.9/Discord.exe", "builds/gate/a.txt",
+              "builds/gate/gate/a.txt", "builds/gate/Phoenix/.cinder-phoenix", "builds/gate/Phoenix/phoenix-2.0.9/Discord.exe", "symbols-cache.json", "maps/stable-win-x64-2.0.7.json"] if mine else []
+    for n in theirs:
+        pc.put(n)
+    for _ in range(2):
+        said = pc.steps("$Purge = $true; Remove-Cinder") if script else pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
+        assert said == "done" if script else said.startswith("+") and ("notes.json" in said) == mine and (mine or "These stay" not in said and "Left in" not in said), said
+        assert [n for n in files(pc.home) if n not in ("install.json", "install.ps1")] == sorted(theirs)
 
 
 def test_a_record_that_cannot_be_read_stops_first(pc):

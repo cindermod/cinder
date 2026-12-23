@@ -364,6 +364,20 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
             print(f"no phoenix-* install under {source}")
             return 1
     src, dst = os.path.join(source, name), os.path.join(out, name)
+    if buildinfo.is_arm64(src):   # maps and finders are for x64: nothing is copied or scanned for it
+        why = f"Cinder doesn't support Windows on ARM yet, and {name} is Discord's version for it"
+        print(f"[build] FAILED: {why}")
+        if maps_only:
+            return NO_MAP
+        exe = buildinfo.app_exe(src)
+        record_failure(dst, {
+            "version": name, "runtime": not no_runtime, "app_access": app_access, "gate_open": False,
+            "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "source_dir": src,
+            "sources": {exe: buildinfo.sha256_file(os.path.join(src, exe))},
+            "runtime_sha256": None if no_runtime or not os.path.isfile(runtime) else buildinfo.sha256_file(runtime),
+            "patcher_sha256": buildinfo.patcher_hash(),
+            "errors": [{"patch": "build", "error": why}], "status": "failed"})
+        return 1
     manifest = os.path.join(dst, "build.json")
     if os.path.exists(manifest) and not force:
         info = json.load(open(manifest))

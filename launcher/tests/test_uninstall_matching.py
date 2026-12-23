@@ -21,6 +21,7 @@ THEIRS = ["sett\u0130ngs.json", "sett\u0131ngs.json", "\u017fettings.json", "wat
 RUN_PS = r"""
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
+. (Join-Path (Split-Path $env:T_SCRIPT) 'tests\copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($n in '$CinderFiles', '$CinderData') {
     . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -eq $n }, $true).Extent.Text))
 }

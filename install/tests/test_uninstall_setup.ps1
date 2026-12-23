@@ -53,6 +53,11 @@ foreach ($Purge in $false, $true) {
     $script:Record = @{ phoenix_owned = "$h\phoenix\" }
     Put "$h\app\Cinder.exe" 'x'; Put "$h\builds\phoenix-2.0.7\Discord.exe" 'x'
     foreach ($d in 'builds\mine', 'phoenix') { Put "$h\$d\.cinder-phoenix" 'x'; Put "$h\$d\phoenix-2.0.9\Discord.exe" 'x' }
+    # On a fast PC all of them are made in the same moment. Only the recorded folder itself is the recorded one: a build in it that
+    # got a .cinder-keep would stay for good, also when somebody wants that Discord gone, and app would stay too
+    $moment = [DateTime]::UtcNow
+    foreach ($d in 'app', 'builds\mine\phoenix-2.0.9', 'phoenix\phoenix-2.0.9', 'phoenix') {
+        [IO.Directory]::SetCreationTimeUtc("$h\$d", $moment); [IO.Directory]::SetLastWriteTimeUtc("$h\$d", $moment) }
     Start-Remover
     Remove-Cinder
     $there = @(Get-ChildItem -LiteralPath $h -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($h.Length + 1) } | Sort-Object) -join ' '
@@ -60,6 +65,21 @@ foreach ($Purge in $false, $true) {
     # (without -Purge phoenix stays with the settings: "Settings and plugins stay in" names Cinder's folder)
     $named = @($script:KeptPhoenix) + $script:NotOurs + ($script:StayedBehind -split ', ' | Where-Object { $_ })
     Check "each one that stays is named once$with" (($named -join '|') -eq $(if ($Purge) { "$h\builds\mine|$h\phoenix" } else { "$h\builds\mine" }))
+}
+# Without its marker, which only the record knows then: it is marked, itself and nothing else, however the record writes its path
+foreach ($Purge in $false, $true) {
+    $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome; $with = if ($Purge) { ', with -Purge' } else { '' }
+    $script:AppDir = Join-Path $h 'app'; $script:BuildsDir = Join-Path $h 'builds'; $script:StayedBehind = ''
+    $script:Record = @{ phoenix_owned = "$($h.ToUpper())/updates\MINE\" }
+    Put "$h\app\Cinder.exe" 'x'; Put "$h\updates\mine\files\Discord.exe" 'x'
+    foreach ($d in 'app', 'updates\mine\files', 'updates\mine') { [IO.Directory]::SetCreationTimeUtc("$h\$d", $moment); [IO.Directory]::SetLastWriteTimeUtc("$h\$d", $moment) }
+    Start-Remover
+    # (a second try has no record)
+    foreach ($try in 1, 2) {
+        Remove-Cinder; $script:Record = @{}
+        $there = @(Get-ChildItem -LiteralPath $h -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($h.Length + 1) } | Sort-Object) -join ' '
+        Check "a Discord that only the record knows gets one mark and stays$with, try $try" ($there -eq 'updates\mine\.cinder-keep updates\mine\files\Discord.exe')
+    }
 }
 # the same in app and app.prev: both stay and are named, and what is left of app is no installed Cinder
 foreach ($Purge in $false, $true) {
