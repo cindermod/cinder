@@ -1001,9 +1001,11 @@ saved_base() { [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] && printf '%s' "$
 # fetch_small URL DEST MAX: fetch for a file of at most MAX bytes (a multiple of 512). More of it is never written.
 fetch_small() {
    net_max=$3
-   fetch "$1" "$2"
+   fetch "$1" "$2" 2>"$work/net.txt"   # (the limit is for every file it writes, and the log may be longer)
    fs_rc=$?
    net_max=
+   cat "$work/net.txt" >&2
+   rm -f "$work/net.txt"
    [ "$fs_rc" = 0 ] || return "$fs_rc"
    [ "$(wc -c <"$2")" -le "$3" ] || { vlog "more than $3 bytes"; return 1; }
 }
