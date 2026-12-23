@@ -34,6 +34,11 @@ static std::string js(const std::string& code) {
     JS_FreeValue(g_ctx, v);
     return out;
 }
+// As answer(), for whoever holds the lock already.
+static void allow_locked(const char* key, const std::string& sha) {
+    const std::string code = std::string("__native.userPluginAnswer('") + key + "', '" + sha + "', true)";
+    JS_FreeValue(g_ctx, JS_Eval(g_ctx, code.c_str(), code.size(), "test.js", JS_EVAL_TYPE_GLOBAL));
+}
 static std::string question(const char* key) {
     return js(std::string("JSON.parse(__native.userPluginQuestions()).filter(q => q.key === '") + key + "').map(q => q.sha256)[0] ?? ''");
 }
@@ -156,6 +161,24 @@ int main(int argc, char** argv) {
     check("... nor one of Cinder's", soon([] { return has("plugin-dev.log", "duplicate plugin NoTrack"); }) &&
           js("__cinder.plugins.find(p => p.name === 'NoTrack').description").find("stolen") == std::string::npos);
 
+    // ---- code after definePlugin() that throws: nothing of that version counts
+    save("my/index.js", plugin("Renamed", "broken") + "throw new Error('after definePlugin');\n");
+    check("a throw after definePlugin()", soon([] { return has("plugin-dev.log", "after definePlugin"); }));
+    wait_ms(300);
+    check("... leaves the plugin that ran running", started() == R"(["Old changed since","Renamed four"])", started());
+    save("my/index.js", plugin("Again", "broken") + "throw new Error('with another name');\n");
+    check("... with another name too", soon([] { return has("plugin-dev.log", "with another name"); }));
+    save("my/index.js", plugin("Again", "five"));
+    check("... which it can have once it is put right", soon([] { return started() == R"(["Again five","Old changed since"])"; }), started());
+
+    // ---- taken away, and back
+    std::filesystem::remove_all(dir / "userplugins/my");
+    check("deleted: it stops", soon([] { return started() == R"(["Old changed since"])"; }), started());
+    wait_ms(700);
+    check("... and native asks for nothing of it", [] { std::lock_guard<std::mutex> lk(g_flux_mu); for (const JsPlugin& p : g_js_plugins) if (p.name == "Again") return !p.loaded; return false; }());
+    save("my/index.js", plugin("Again", "five"));
+    check("... and runs again when it is back", soon([] { return started() == R"(["Again five","Old changed since"])"; }), started());
+
     // ---- one that doesn't load at first
     save("late.js", "import { nothing } from '@utils/types';\n" + plugin("Late", "one"));
     soon([&] { return !(sha = question("late.js")).empty(); });
@@ -166,6 +189,21 @@ int main(int argc, char** argv) {
     check("a refused one stays off when it changes", js("typeof neverRan") == "undefined");
     save("never.js", "globalThis.neverRan = 'it ran now';");
     check("... and is asked about again", soon([&] { std::string now = question("never.js"); return !now.empty(); }) && js("typeof neverRan") == "undefined");
+
+    // ---- a yes, and the files change before its turn comes
+    save("race.js", plugin("Race", "one"));
+    soon([&] { return !(sha = question("race.js")).empty(); });
+    save("race.js", plugin("Race", "two"));
+    userplugins::Plugin raced = userplugins::collect(ustr(dir / "userplugins"), "race.js", [](const std::string& p, std::string& out) { return read_file(upath(p), out); });
+    {   // both in one turn of the JS lock, so the order is always this one
+        JsScope scope(3000);
+        allow_locked("race.js", sha);
+        for (UserPlugin& u : g_user_plugins) if (u.files.key == "race.js" && u.files.hash == sha) user_plugin_changed(u, std::move(raced));
+    }
+    check("allowed and changed at once: runs", soon([] { return started().find("Race two") != std::string::npos; }), started());
+    wait_ms(500);
+    save("race.js", plugin("Race", "three"));
+    check("... and can still change", soon([] { return started().find("Race three") != std::string::npos; }), started());
 
     printf("%d/%d passed\n", all - bad, all);
     if (bad) printf("---- plugin-dev.log\n%s", text("plugin-dev.log").c_str());

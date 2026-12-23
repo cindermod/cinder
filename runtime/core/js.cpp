@@ -170,7 +170,7 @@ void dev_log(const std::string& level, const std::string& text) {
     for (size_t i = 0; (i = line.find('\n', i)) != std::string::npos; i += 3) line.replace(i, 1, "\n  ");   // one entry: what follows is indented
     written += line.size();
     if (written > (4u << 20)) line = "log plugin-dev.log is full, the rest is left out until Discord starts again";
-    f << line << "\n";
+    f << (line += "\n");   // in one piece: `cinder-plugin dev` may be reading
 }
 
 bool source_of(const std::string& path, std::string& out) {
@@ -1570,8 +1570,12 @@ JSValue n_user_plugin_questions(JSContext* ctx, JSValueConst, int, JSValueConst*
 
 // Plugin development: the user has just said yes, or a file that may run changed before it ever ran.
 void run_allowed(UserPlugin& u) {
-    if (run_user_plugin(u)) save_user_record();
-    else vp_log("js: %s did not load, Cinder tries again when it changes", user_number(u).c_str());
+    if (!run_user_plugin(u)) return vp_log("js: %s did not load, Cinder tries again when it changes", user_number(u).c_str());
+    save_user_record();
+    for (const std::string& name : u.names) {   // (its switch may be on already, so no change of a setting starts it)
+        JsScope one(3000);
+        call_cinder("syncOne", {name});
+    }
 }
 
 // userPluginAnswer(key, sha256, yes): the user's answer for exactly these files. A yes counts from the
@@ -1603,7 +1607,8 @@ JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueCons
         if (!now) return JS_NewBool(ctx, saved);
         u.allowed_now = false;
         u.what = userplugins::Load::Run;
-        post([i = (size_t)(&u - g_user_plugins.data())] { run_allowed(g_user_plugins[i]); });
+        // (not when the files change before its turn: user_plugin_changed has run the new ones then)
+        post([i = (size_t)(&u - g_user_plugins.data()), hash] { if (g_user_plugins[i].files.hash == hash) run_allowed(g_user_plugins[i]); });
         return JS_NewString(ctx, "now");
     }
     return JS_FALSE;
@@ -1775,6 +1780,13 @@ void declares(const json& p) try {
     vp_log("js: a plugin's description is not as expected (JSON error %d)", e.id);
 }
 
+// A user plugin that isn't there any more: stopped, and native asks for nothing of it.
+void drop_live(const std::string& name) {
+    call_cinder("dropPlugin", {name});
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    for (JsPlugin& jp : g_js_plugins) if (jp.name == name) { jp.loaded = jp.protects = false; jp.menus.clear(); jp.flux.clear(); jp.gateway.clear(); }
+}
+
 // Evaluates a plugin's module again, or a new one; its definePlugin() replaces the running plugin
 // (stopped first, cinder.js), which then starts again if it is enabled. A module that fails to load
 // leaves the old plugin running. label: what the log calls it. mine: null for one of Cinder's own, else the
@@ -1788,7 +1800,7 @@ bool reload_module(const std::string& label, const std::string& module, const st
         JsScope one(3000);
         ok = eval_entry(module, src);
     }
-    json names = json::parse(call_cinder("endReload", {}), nullptr, false);
+    json names = json::parse(call_cinder("endReload", {ok ? "1" : ""}), nullptr, false);
     if (!ok || !names.is_array() || names.empty()) {
         vp_log("js: reload %s failed, the plugin that was running keeps running", label.c_str());
         dev_log("failed", label);
@@ -1801,9 +1813,7 @@ bool reload_module(const std::string& label, const std::string& module, const st
         for (const std::string& name : *mine) {
             if (std::find(now.begin(), now.end(), name) != now.end()) continue;
             was_on = was_on || cinder_plugin_enabled(name.c_str(), false);
-            call_cinder("dropPlugin", {name});
-            std::lock_guard<std::mutex> lk(g_flux_mu);
-            for (JsPlugin& jp : g_js_plugins) if (jp.name == name) { jp.loaded = jp.protects = false; jp.menus.clear(); jp.flux.clear(); jp.gateway.clear(); }
+            drop_live(name);
         }
         *mine = now;
     }
@@ -1892,14 +1902,35 @@ void user_plugin_changed(UserPlugin& u, userplugins::Plugin&& now) {
     const bool off = !names.empty() && !userplugins::flag_of(e, "fresh") &&
         std::none_of(names.begin(), names.end(), [](const std::string& n) { return cinder_plugin_enabled(n.c_str(), false); });
     u.what = off ? userplugins::Load::Off : userplugins::Load::Run;
-    if (off) return vp_log("js: %s changed, it is off", user_number(u).c_str());   // (switched on, the new files run)
+    if (off) {   // switched on, the new files run
+        u.ran = false;
+        return vp_log("js: %s changed, it is off", user_number(u).c_str());
+    }
     run_allowed(u);
+}
+
+// Its file is gone from the folder. When it comes back, the user's answer about it still counts.
+void user_plugin_gone(UserPlugin& u) {
+    vp_log("js: %s is gone from the folder", user_number(u).c_str());
+    for (const std::string& name : u.names) drop_live(name);
+    u.names.clear();
+    u.files.files.clear();
+    u.files.hash.clear();
+    u.ran = true;   // (there is nothing to run)
+    if (std::exchange(u.question.open, false)) call_cinder("userPluginsChanged", {});
 }
 
 void dev_user_plugins() {
     if (!g_user_problem.empty()) return;   // none of them runs
     std::vector<std::string> keys;
-    list_user_plugins(g_user_dir, keys, nullptr);
+    if (list_user_plugins(g_user_dir, keys, nullptr))
+        for (UserPlugin& u : g_user_plugins) {
+            if (u.files.files.empty() || std::find(keys.begin(), keys.end(), u.files.key) != keys.end()) continue;
+            // (an editor may take a file away for a moment to write it: the next look decides)
+            if (std::exchange(g_dev_seen[u.files.key], {"gone", ""}).last != "gone") continue;
+            js_enter(g_mu, [] { return JsScope(10000); }, [&] { user_plugin_gone(u); });
+            g_dev_seen.erase(u.files.key);
+        }
     std::sort(keys.begin(), keys.end());
     const std::string folder = ustr(g_user_dir);
     for (const std::string& key : keys) {
