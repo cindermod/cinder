@@ -55,16 +55,13 @@ void* keep(void* out) {
 
 void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const char* text, size_t len) {
     std::string all;
-    bool have = out && text && channel && len > 0 && len <= 4000 && read_text(text, len, &all);
-    // All of it: any amount of white space may stand before the "/", and a cut could fall into the name.
-    std::string longer;
-    if (out && text && channel && len > 4000 && read_text(text, len, &longer) && cinder_js_too_long_command(longer)) return keep(out);
+    // All of it, whatever its length: the plugins' checks below hold for a long message too.
+    bool have = out && text && channel && len > 0 && read_text(text, len, &all);
     if (have && cinder_js_refuse_send(all, channel)) {
         static std::atomic<int> refused{0};
         if (refused.fetch_add(1) < 10) vp_log("composer: refused by a plugin (%zu bytes), kept in the box", len);
         return keep(out);
     }
-    // Only "/..." of a sane length is ours to look at as a command.
     size_t i = have ? enter_start(all) : 0;
     bool slash = have && i < all.size() && all[i] == '/';
     int kept = have && !slash ? cinder_js_pre_send(all, channel) : 0;
@@ -76,6 +73,8 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
         return keep(out);
     }
     if (!slash) return g_orig(out, client, channel, text, len);
+    // Only "/..." of a length Discord takes as a message is run as a command.
+    if (enter_characters(all) > kEnterMaxCharacters) return cinder_js_too_long_command(all) ? keep(out) : g_orig(out, client, channel, text, len);
     int ran = cinder_js_run_command(all, channel);
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 10) vp_log("composer: \"/...\" (%zu bytes) -> %s", len, ran == 1 ? "Cinder command" : ran ? "Cinder command, not run: kept in the box" : "Phoenix");

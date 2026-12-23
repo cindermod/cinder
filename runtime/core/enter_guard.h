@@ -28,6 +28,13 @@ inline size_t enter_start(const std::string& s) {
     return i;
 }
 
+// How long a text is as Discord counts a message's length: in characters (code points), not bytes. The
+// most it takes, with Nitro.
+constexpr size_t kEnterMaxCharacters = 4000;
+inline size_t enter_characters(const std::string& s) {
+    return (size_t)std::count_if(s.begin(), s.end(), [](char c) { return ((unsigned char)c & 0xC0) != 0x80; });
+}
+
 // Whether text starts one of these commands: "/", a name, then white space or the end. The same rule as
 // findCommand, which decides while JavaScript answers.
 inline bool enter_names_command(const std::vector<std::string>& names, const std::string& text) {

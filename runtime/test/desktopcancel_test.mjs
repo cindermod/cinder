@@ -480,6 +480,17 @@ check("... one note, for the first", toasts.length, 1);
 reset();
 check("an ordinary listener that fails on the request: the message goes, without its change", rest("rejects x").content, "rejects x");
 
+// ---- a long message is a message like any other --------------------------------------------------
+for (const [name, long] of [["1,400 characters of three bytes", "\u3042".repeat(1400)], ["4,000 of them", "\u3042".repeat(4000)]]) {
+    reset();
+    check(`${name}: cancelled at Enter`, C.preSend(`${long} veto`, "1"), "CANCEL");
+    check("... a protecting listener that fails keeps it in the box", C.preSend(`${long} break`, "1"), "CANCEL");
+    reset();
+    check("... never asked at Enter, cancelled on the request: refused", C.http(SEND, "/channels/1/messages", 0, body(`${long} veto`)), "{}");
+    check("... a protecting listener fails there: refused", C.http(SEND, "/channels/1/messages", 0, body(`${long} break`)), "{}");
+    check("... what a protecting listener changes there is what goes out", rest(`${long} secret`).content, `${long} *****`);
+}
+
 // ---- the core cut preSend off (over its time): kept in the box only with a protecting listener --
 reset();
 check("cut off, a protecting listener is on: kept in the box, with a note", [C.preSendStuck(), toasts.length], ["true", 1]);
