@@ -110,8 +110,9 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
    interval.
 4. Builds with a pinned release key authenticate remote manifests before parsing. The launcher and
    `install.ps1` check the signature of `manifest.json`, `install.sh` that of `manifest.txt`. The
-   launcher does it itself; the two scripts need OpenSSH's `ssh-keygen` with `-Y` on the machine and
-   stop without it. A release that was downloaded with another key, or before there was one, is downloaded
+   launcher does it itself, the two scripts leave it to OpenSSH's `ssh-keygen` (8.1 or newer). Without that,
+   `install.ps1` checks it with .NET's own numbers, and `install.sh` with python3 on Linux. When there is
+   nothing to check it with, they stop. A release that was downloaded with another key, or before there was one, is downloaded
    again. "What a signature proves" below has the limits.
 5. A download never reads more than the manifest's size for the file.
 
