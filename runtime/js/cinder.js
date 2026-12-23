@@ -2100,7 +2100,32 @@
         } catch { }
     }
 
+    // A Cinder command typed on a desktop core without the Enter hook (Linux): Phoenix sends its text as a message,
+    // for everybody to read. It runs from that request, which is refused (REFUSED above), so Phoenix shows the text as
+    // not sent, to this user only. Never on a core with the hook: Enter had the text already.
+    // The same request again (its nonce: Phoenix tries once more, or the user presses Retry) runs nothing twice.
+    const SEND_KEY = "req:POST /channels/:id/messages";
+    const ranCommands = [];   // nonces
+    function commandSent(path, text) {
+        if (hostFull() || hostHas("message.cancel")) return false;
+        let body;
+        try { body = JSON.parse(text); } catch { return false; }
+        const typed = body?.content, C = globalThis.__cinder;
+        if (typeof typed !== "string" || !C.hasCommand(typed)) return false;
+        let say = "The command ran. Its text wasn't sent, only you see it.", kind = "success";
+        if (body.nonce !== undefined && ranCommands.includes(body.nonce)) say = "This command ran already. Type it again to run it again.", kind = "message";
+        else {
+            if (body.nonce !== undefined && ranCommands.push(body.nonce) > 50) ranCommands.shift();
+            let ran = false;
+            try { ran = C.runCommand(typed, /^\/channels\/(\d+)\//.exec(path)?.[1] ?? "0") === true; } catch (e) { report("a command from the message request", e); }
+            if (!ran) say = "The command couldn't be started, and its text wasn't sent. Try again.", kind = "failure";
+        }
+        try { if (realFn("toast")) N.toast(say, kind); } catch { }
+        return true;
+    }
+
     function httpBody(key, path, status, text, asked) {
+        if (key === SEND_KEY && commandSent(path, text)) return REFUSED;
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];

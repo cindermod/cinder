@@ -43,7 +43,7 @@ These are the steps behind those commands and how to try the result in Discord.
 5. **Turn it on.** Plugins start off: the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
    outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
-   before relying on message decorations or slash commands.
+   before relying on message decorations or keyboard shortcuts.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
@@ -696,7 +696,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   notifications don't come here. Windows only for now (2.0.101989). JS has a 100 ms budget for the
   answer; without one the click goes ahead.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
-  picker cannot list them, so they run when you send a message typed as `/name ...`: a command
+  picker cannot list them, so they run when you send a message typed as `/name ...` (on Linux Discord
+  then shows that text as not sent: nobody else sees it): a command
   whose only option is a string takes the rest of the line (`/track check this out`), others take
   `option:value` pairs (`/petpet user:@someone delay:30`, quotes for spaces). `execute` may be
   async. As on Discord, a `BUILT_IN_TEXT` command (like `/shrug`) sends the `{ content }` it

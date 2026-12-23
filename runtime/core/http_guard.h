@@ -41,6 +41,18 @@ inline std::string http_guard_default(const std::unordered_map<std::string, std:
     } catch (...) { return {}; }
 }
 
+// The same for the text of a command of Cinder's on a core without the Enter hook (js/cinder.js commandSent runs it
+// from this request): also when JavaScript doesn't get to it, the text isn't posted for everybody to read.
+// names(text): whether it starts a command.
+template <class Names>
+std::string http_command_default(const std::string& key, const std::string& body, Names names) {
+    if (key != "req:POST /channels/:id/messages") return {};
+    const nlohmann::json j = nlohmann::json::parse(body, nullptr, false);
+    if (!j.is_object()) return {};
+    auto text = j.find("content");
+    return text != j.end() && text->is_string() && names(text->template get_ref<const std::string&>()) ? "{}" : "";
+}
+
 // Whether a protecting plugin covers sending a message, for Enter in the message box (core/js.cpp
 // cinder_js_refuse_send): while JavaScript gives no answer, such a message stays in the box.
 inline bool http_guards_messages(const std::unordered_map<std::string, std::string>& guarded) {

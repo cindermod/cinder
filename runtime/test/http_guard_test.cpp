@@ -30,6 +30,13 @@ int main() {
     assert(http_guards_messages(g));
     assert(!http_guards_messages({}));
     assert(!http_guards_messages(http_guard_parse(R"({"req:PATCH /channels/:id/messages/:id":"refuse","req:POST /channels/:id/attachments":"names","block:POST /channels/:id/typing":"block"})")));
+    // a command of Cinder's as a message (a core without the Enter hook): refused, and nothing else is
+    auto names = [](const std::string& t) { return t.rfind("/greet", 0) == 0; };
+    assert(http_command_default("req:POST /channels/:id/messages", R"({"content":"/greet Alice"})", names) == "{}");
+    assert(http_command_default("req:POST /channels/:id/messages", R"({"content":"hello /greet"})", names).empty());
+    assert(http_command_default("req:PATCH /channels/:id/messages/:id", R"({"content":"/greet"})", names).empty());
+    for (const char* other : {"[1]", "not json", "{}", R"({"content":null})"})
+        assert(http_command_default("req:POST /channels/:id/messages", other, names).empty());
     // an unreadable list is refused (the caller keeps the one it had)
     http_guard_parse("[", &ok);
     assert(!ok);

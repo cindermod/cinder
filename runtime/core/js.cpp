@@ -2350,6 +2350,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     // (__native.httpFallback: refused while a protecting plugin is due, else what those left),
     // never the body as it came once a protecting plugin changed it. Under the JS lock.
     std::string fallback = http_guard_default(g_http_guarded, key, body);   // (until cinder.js says one)
+    if (fallback.empty() && !g_composer_at_enter.load()) fallback = http_command_default(key, body, names_command);
     std::string* outer = g_http_fallback;
     g_http_fallback = &fallback;
     bool threw = false;
