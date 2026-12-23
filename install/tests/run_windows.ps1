@@ -70,6 +70,16 @@ $runs = [ordered]@{
     # (for real, inside a copy: CINDER_TEST_LNK) before the installed version is read
     'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
+if (-not $PSBoundParameters.ContainsKey('Shell')) {
+    # a pwsh from the Store can be on the PATH and still be refused (access denied) or hang; install.ps1 has to work in 5.1 anyway
+    $starts = $false
+    try {
+        $p = Start-Process $Shell -ArgumentList '-NoProfile', '-NonInteractive', '-Command', '"exit 7"' -NoNewWindow -PassThru -ErrorAction Stop
+        $null = $p.Handle
+        if ($p.WaitForExit(60000)) { $starts = $p.ExitCode -eq 7 } else { $p.Kill() }
+    } catch { }
+    if (-not $starts) { "$Shell doesn't start here: these runs use Windows PowerShell"; $Shell = 'powershell.exe' }
+}
 $shellName = Split-Path -Leaf $Shell
 $shellExe = (Get-Command $Shell -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source   # (win-bad-pwsh puts another pwsh before it)
 $badPwsh = Join-Path $Out 'bad-pwsh'

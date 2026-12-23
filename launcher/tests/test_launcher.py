@@ -2386,10 +2386,53 @@ def test_the_launcher_of_a_channel_checks_its_folder(tmp_path):
     assert untouched() and said.getvalue().count("ptb/launcher.log isn't written") == 1, said.getvalue()
 
 
+def powershells(found=[]):
+    """The PowerShells here that really start: Windows PowerShell 5.1, which Windows brings and install.ps1 has to work in, and
+    pwsh when there is one. A pwsh from the Store can be on the PATH and still be refused (access denied) or hang. Tried once
+    for all tests. Without 5.1 they fail: skipped, nobody would notice."""
+    import shutil
+    import subprocess as sp
+    import warnings
+    if os.name == "nt" and not found:
+        for exe in ("powershell", "pwsh"):
+            if not shutil.which(exe):
+                continue
+            try:
+                why = sp.run([exe, "-NoProfile", "-Command", "exit 7"], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=60).returncode
+            except (OSError, sp.TimeoutExpired) as e:
+                why = e
+            if why == 7:
+                found.append(exe)
+            else:
+                warnings.warn(f"{exe} is on the PATH but doesn't start ({why}): the installer's tests run without it")
+        assert "powershell" in found, "Windows PowerShell doesn't start here"
+    return found
+
+
+def test_a_pwsh_that_does_not_start_is_left_out():
+    import subprocess as sp
+    import types, warnings
+    for bad in (PermissionError(13, "Access is denied"), sp.TimeoutExpired("pwsh", 60), 1):
+        tried = []
+
+        def run(argv, **kw):
+            assert kw["timeout"]
+            tried.append(argv[0])
+            if argv[0] == "pwsh" and isinstance(bad, Exception):
+                raise bad
+            return types.SimpleNamespace(returncode=bad if argv[0] == "pwsh" else 7)
+        found = []
+        with mock.patch.object(os, "name", "nt"), mock.patch("shutil.which", lambda exe: exe), mock.patch.object(sp, "run", run), \
+                warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            assert powershells(found) == ["powershell"] == powershells(found)
+        assert tried == ["powershell", "pwsh"] and len(said) == 1 and "pwsh is on the PATH" in str(said[0].message)
+
+
 def test_the_installers_leave_a_linked_channel_alone(tmp_path):
     import shutil
     import subprocess as sp
-    shells = ([shutil.which("sh")] if shutil.which("sh") else []) + [e for e in ("powershell", "pwsh") if os.name == "nt" and shutil.which(e)]
+    shells = ([shutil.which("sh")] if shutil.which("sh") else []) + powershells()
     if not shells:
         raise unittest.SkipTest("neither sh nor PowerShell")
     for shell in shells:
@@ -2460,7 +2503,7 @@ def test_the_installers_never_write_through_a_link(tmp_path):
     import re, shutil
     import subprocess as sp
     ran = 0
-    run_sh, run_ps = shutil.which("sh"), [e for e in ("powershell", "pwsh") if os.name == "nt" and shutil.which(e)]
+    run_sh, run_ps = shutil.which("sh"), powershells()
     for shell in ([run_sh] if run_sh else []) + run_ps:
         root = tmp_path / os.path.splitext(os.path.basename(shell))[0]
         odd, fine = root / "a" / "Cinder", root / "disk"
@@ -2518,7 +2561,7 @@ def test_the_installers_know_their_own_logs(tmp_path):
         p.write_bytes(c["text"].encode())
     names = [f"starts/{i}/{os.path.basename(c['log'])}" for i, c in enumerate(cases)]
     ran, sh = 0, shutil.which("sh")
-    for shell in ([sh] if sh else []) + [e for e in ("powershell", "pwsh") if os.name == "nt" and shutil.which(e)]:
+    for shell in ([sh] if sh else []) + powershells():
         home = tmp_path / f"home{ran}" / "Cinder"
         home.mkdir(parents=True)
         (home / "install.log").write_text("my own build of a kitchen\n")
@@ -2563,9 +2606,7 @@ def test_the_installers_clean_their_logs_the_same_way(tmp_path):
         got = sp.run([sh, "clean.sh"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True).stdout.decode().splitlines()
         assert got == [c["out"] for c in cases]
         ran += 1
-    for exe in ("powershell", "pwsh") if os.name == "nt" else ():
-        if not shutil.which(exe):
-            continue
+    for exe in powershells():
         source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
         (tmp_path / "clean.ps1").write_text(re.search(r"^function Clean-Log.*?^\}\n", source, re.S | re.M)[0] +
                                             "Get-Content -LiteralPath in.txt -Encoding UTF8 | ForEach-Object { Clean-Log $_ }\n", encoding="utf-8-sig")
