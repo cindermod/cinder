@@ -15,6 +15,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "out")
 VCVARS = r"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
+if os.name == "nt" and not os.path.isfile(VCVARS):   # another edition, or only the Build Tools ("-products *")
+    try:
+        VCVARS = os.path.join(subprocess.run(
+            [os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"), "-latest", "-products", "*",
+             "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+            capture_output=True, text=True, check=True).stdout.strip() or "none", r"VC\Auxiliary\Build\vcvars64.bat")
+    except (OSError, subprocess.CalledProcessError):
+        pass
 
 
 def version():
