@@ -1020,18 +1020,42 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
 }
 
 # ---- the release manifest
+
+# Windows' own ssh-keygen. A 32-bit PowerShell finds the real System32 under the name Sysnative.
+function Ssh-Keygen {
+    $dir = [Environment]::SystemDirectory
+    if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { $dir = Join-Path $env:SystemRoot 'Sysnative' }
+    return Join-Path $dir 'OpenSSH\ssh-keygen.exe'
+}
+
+# Whether it can check signatures: OpenSSH before 8.1 has no -Y.
+function Can-SshVerify([string]$Exe) {
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return $false }
+    $i = New-Object Diagnostics.ProcessStartInfo $Exe, '-Y x'
+    $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardError = $true
+    try { $proc = [Diagnostics.Process]::Start($i) } catch { Log "ssh-keygen doesn't start: $($_.Exception.Message)"; return $false }
+    try { return $proc.StandardError.ReadToEnd() -notmatch "option -- '?Y" } finally { $proc.Dispose() }
+}
+
 function Get-VerifiedManifest {
     if ($CinderBaseUrl -notmatch '^https://') { return Get-Text (Join-Url 'manifest.json') }
     if (-not $ReleaseKey) { throw 'this script has no release key, so it can not check a release' }
-    $verifier = Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh-keygen.exe'
+    $verifier = Ssh-Keygen
+    if (-not (Can-SshVerify $verifier)) {
+        Fail 'Setup stopped because this Windows has no ssh-keygen that can check a release (OpenSSH 8.1 or newer). Add "OpenSSH Client" under Settings > System > Optional features and run setup again.'
+    }
     $allowed = Join-Path $script:Work 'release-allowed'
     $sig = Join-Path $script:Work 'manifest.json.sig'
     [IO.File]::WriteAllText($allowed, "cinder $ReleaseKey" + [char]10, [Text.Encoding]::ASCII)
     $bytes = Get-Bytes (Join-Url 'manifest.json') 4194304
     [IO.File]::WriteAllBytes($sig, (Get-Bytes (Join-Url 'manifest.json.sig') 16384))
     # PowerShell pipelines recode strings. Feed the original manifest bytes directly to OpenSSH.
+    # In a console set to UTF-8, .NET Framework would write a byte order mark before them.
     $proc = New-Object Diagnostics.Process
+    $console = [Console]::InputEncoding
+    $mark = $console.GetPreamble().Length -gt 0
     try {
+        if ($mark) { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false }
         $proc.StartInfo.FileName = $verifier
         $proc.StartInfo.Arguments = "-Y verify -f ""$allowed"" -I cinder -n cinder-release-json -s ""$sig"""
         $proc.StartInfo.UseShellExecute = $false
@@ -1042,13 +1066,14 @@ function Get-VerifiedManifest {
         finally { $proc.StandardInput.BaseStream.Close() }
         if (-not $proc.WaitForExit(15000)) { $proc.Kill(); throw 'Release verification timed out' }
         if ($proc.ExitCode -ne 0) { throw 'Release signature verification failed' }
-    } finally { $proc.Dispose() }
+    } finally { $proc.Dispose(); if ($mark) { [Console]::InputEncoding = $console } }
     return [Text.Encoding]::UTF8.GetString($bytes)
 }
 
 function Load-Manifest {
     Check-Base
     try { $script:Man = (Get-VerifiedManifest) | ConvertFrom-Json }
+    catch [System.OperationCanceledException] { throw }      # (Fail has said it)
     catch { Fail "could not read the Cinder manifest at $(Join-Url 'manifest.json'): $($_.Exception.Message)" }
     if ($script:Man.schema -ne 1 -or $script:Man.name -ne 'cinder') { Fail 'Setup stopped because the release file is not a valid Cinder manifest (schema 1).' }
     $script:Release = $script:Man.version
