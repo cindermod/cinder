@@ -28,6 +28,7 @@ void test_clicks_on(bool on) {
 }
 #else
 #include "ui/ui_inject.cpp"
+#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 #include <cstdarg>
 #include <cstdio>
 

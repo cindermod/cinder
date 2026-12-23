@@ -13,6 +13,7 @@
 #define min(a, b) ((a) < (b) ? (a) : (b))   // as windows.h on Windows
 #define max(a, b) ((a) > (b) ? (a) : (b))
 #include "ui/name_contrast.h"
+#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 #undef min
 #undef max
 
