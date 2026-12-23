@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds test/linux_notify_test.cpp with platform/linux/os.cpp and runs it twice against a fake
-# notify-send: a current one, and an old one without --action (Linux only).
+# Builds test/linux_notify_test.cpp with platform/linux/os.cpp and runs it against a fake
+# notify-send: a current one, and an old one without --action; then with none at all (Linux only).
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p out
@@ -21,3 +21,5 @@ chmod +x "$fake/notify-send"
 export FAKE_LOG="$fake/log" PATH="$fake:$PATH"
 out/linux_notify_test
 FAKE_OLD=1 out/linux_notify_test old
+mkdir "$fake/empty"
+PATH="$fake/empty" "$PWD/out/linux_notify_test" none

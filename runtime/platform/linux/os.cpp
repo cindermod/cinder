@@ -5,6 +5,7 @@
 #include "platform/linux/os.h"
 #include "core/fetch.h"
 #include "core/notify.h"
+#include "core/toast.h"
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -215,7 +216,10 @@ bool os_app_focused() { return false; }
 // notify-send waits until the notification is closed and prints "default" if it was clicked. That
 // needs libnotify 0.7.10+ (--action) and keeps a thread and a notify-send process per waiting
 // notification, so at most kMaxWaiting wait at once; the rest are shown without a click. "--" keeps
-// a title or body that starts with "-" from being read as an option.
+// a title or body that starts with "-" from being read as an option. Without notify-send the text is a
+// toast in Discord's window, as js/@api/Notifications.js writes one (weak: this file's tests have no
+// core/toast.cpp).
+extern void toast_show(const std::string& text, int kind) __attribute__((weak));
 namespace {
 constexpr int kMaxWaiting = 8;
 std::atomic<int> g_waiting{0};
@@ -235,7 +239,8 @@ bool notify_send_has_actions() {
 void cinder_notify(const std::string& title, const std::string& body, std::function<void()> on_click) {
     if (!have("notify-send")) {
         static std::once_flag once;
-        std::call_once(once, [] { vp_log("notify: no notify-send (libnotify), notifications off"); });
+        std::call_once(once, [] { vp_log("notify: no notify-send (libnotify), notifications show inside Discord"); });
+        if (toast_show) toast_show(title.empty() || body.empty() ? title + body : title + ": " + body, 0);
         return;
     }
     bool wait = on_click && notify_send_has_actions();
