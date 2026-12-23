@@ -168,7 +168,7 @@ def test_the_exe_writes_the_settings_when_nothing_else_does():
     anything is replaced. The pause ends once the new files are in place."""
     cpp = CPP[CPP.index("std::wstring do_install(bool desktop) {"):]
     cpp = cpp[:cpp.index("\n}\n")]
-    steps = ["remember_phoenix(&big, true)", "find_phoenix(S.channel)", "unpack(fresh", "stop_cinder_watcher()", "remember_phoenix(&big))",
+    steps = ["remember_phoenix(&big, true)", "find_phoenix(S.channel, cfg)", "unpack(fresh", "stop_cinder_watcher()", "remember_phoenix(&big))",
              "remove_tree(old)", "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
     at = [cpp.index(s) for s in steps]
     assert at == sorted(at), dict(zip(steps, at))

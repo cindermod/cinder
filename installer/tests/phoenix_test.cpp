@@ -286,6 +286,19 @@ int wmain() {
         int count = 0;
         std::wstring got = run([&](int) { put(L"Cinder\\launcher.json", "{\"n\": " + std::to_string(++count) + "}"); return true; });
         check("written every time: theirs stays", got, L"not saved {\"n\": " + std::to_wstring(count) + L"}");
+        // it can be read, but not replaced, until the next look at it; and it is in place, but can't be read back
+        pc(nullptr, "2.0.8", &good);
+        HANDLE lock = INVALID_HANDLE_VALUE;
+        auto let_go = [&] { if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock); lock = INVALID_HANDLE_VALUE; };
+        got = run([&](int n) {
+            if (n == 2) lock = CreateFileW(launcher_json(0).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);   // (no FILE_SHARE_DELETE)
+            if (n == 3) let_go();
+            return true;
+        });
+        let_go();
+        check("held for a moment: saved the second time", got + L" " + std::to_wstring(g_reads), L"saved " + src + widen(good).substr(1) + L" 5");
+        pc(nullptr, "2.0.8", &good);
+        check("saved, and then held: it is not said to be unchanged", run([](int n) { return n < 3; }), L"saved " + src + widen(good).substr(1));
         pc(nullptr, "2.0.8", nullptr);
         check("not there, and written meanwhile", run([&](int n) { if (n == 2) put(L"Cinder\\launcher.json", later); return true; }), L"saved " + src + widen(later).substr(1));
         std::string cut = "{\"cut";

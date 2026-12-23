@@ -657,33 +657,35 @@ bool keep_once(const std::wstring& src, const std::wstring& to) {
 }
 
 // Puts s in the place of launcher.json as it was read (was): the file is always a whole one, and a broken one is kept
-// beside it. *changed: it is another one than was read, so s is not made from it, and nothing was replaced.
-bool save_settings(int ch, const Launcher& was, const std::string& s, bool* changed) {
+// beside it. False: nothing was replaced (it is another one than was read, so s is not made from it, or something has it
+// open), or somebody wrote it right after.
+bool save_settings(int ch, const Launcher& was, const std::string& s) {
     std::wstring path = launcher_json(ch), tmp = path + L".new";
     make_dirs(cinder_home(ch));
     if (was.there && !was.whole && !keep_once(path, path + L".broken")) return false;
     bool ok = write_file(tmp, (const uint8_t*)s.data(), s.size(), true);
     if (ok) {   // right before: the launcher, or the user, can have written it since
         Launcher now = read_launcher(ch);
-        *changed = !now.known || now.there != was.there || now.raw != was.raw;
         // (one that was not there is not replaced either)
-        ok = !*changed && MoveFileExW(tmp.c_str(), path.c_str(), (was.there ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH);
+        ok = now.known && now.there == was.there && now.raw == was.raw && MoveFileExW(tmp.c_str(), path.c_str(), (was.there ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH);
     }
     if (!ok) {
         DeleteFileW(tmp.c_str());
         return false;
     }
-    return read_launcher(ch).raw == s;
+    Launcher now = read_launcher(ch);
+    return !now.known || now.raw == s;   // (it is in place, also when something has it open again already)
 }
 
 // Changes launcher.json: change gets the settings and returns them as they should be. A broken one is replaced, and so is
-// a missing one that install.ps1 had written. A file that can't be read now (a scanner or a backup has it), or that
-// somebody writes meanwhile, is read again a moment later. False when it could not be saved: then it is as it was.
+// a missing one that install.ps1 had written. A file that can't be read or replaced now (a scanner or a backup has it), or
+// that somebody writes meanwhile, is read again a moment later, and may be right by then. False when it could not be
+// saved: then nothing was changed.
 // *big: it is longer than what is read here, or would be. Then it is never written: whether it is whole isn't known, and
 // the next start would take it for broken. look: says what is wrong already, and writes nothing.
 template <class Change> bool change_settings(int ch, Change change, bool* big = nullptr, bool look = false) {
     if (big) *big = false;
-    for (int n = 0; n < 3; n++) {
+    for (int n = 0; n < 4; n++) {
         if (n) Sleep(200);
         Launcher was = read_launcher(ch);
         bool known;
@@ -695,9 +697,7 @@ template <class Change> bool change_settings(int ch, Change change, bool* big = 
             return false;
         }
         if (look || (want == s && (was.whole || (!was.there && s == "{}")))) return true;
-        bool changed = false;
-        if (save_settings(ch, was, want, &changed)) return true;
-        if (!changed) return false;
+        if (n < 3 && save_settings(ch, was, want)) return true;   // (the last time it only looks)
     }
     return false;
 }
@@ -885,7 +885,11 @@ std::wstring do_install(bool desktop) {
                (big ? launcher_json(S.channel) + L" is too big (over 1 MB). Move it away, then try again." : L"Close programs that use " + launcher_json(S.channel) + L", then try again.");
     };
     if (!remember_phoenix(&big, true)) return unsaved();   // (known already: nothing is unpacked or stopped for it)
-    if (find_phoenix(S.channel).version.empty()) return L"!Nothing was changed: Discord's new desktop app is not there any more. Open Discord once, then try again.";
+    bool known;
+    Launcher now = read_launcher(S.channel);
+    std::string cfg = settings_of(S.channel, now, &known);
+    // (only when it is known which folder is meant)
+    if (now.known && known && find_phoenix(S.channel, cfg).version.empty()) return L"!Nothing was changed: Discord's new desktop app is not there any more. Open Discord once, then try again.";
     std::wstring app = app_dir(), fresh = app + L".new", old = app + L".old";
     post_status(L"Unpacking Cinder...");
     remove_tree(fresh);
@@ -902,19 +906,22 @@ std::wstring do_install(bool desktop) {
     }
     post_status(L"Installing Cinder files...");
     bool watched = stop_cinder_watcher();
+    auto watch_again = [&] { if (watched && exists(app + L"\\Cinder.exe")) start_watcher(app + L"\\Cinder.exe", app); };   // (nothing was replaced)
     // Before anything is replaced: without it Cinder may not find Discord. And only now: the watcher could write there too.
     if (!remember_phoenix(&big)) {
         remove_tree(fresh);
-        if (watched) start_watcher(app + L"\\Cinder.exe", app);
+        watch_again();
         return unsaved();
     }
     remove_tree(old);
     if (exists(app) && !MoveFileExW(app.c_str(), old.c_str(), 0)) {
         remove_tree(fresh);
+        watch_again();
         return L"!Setup could not replace Cinder's files. Close any open copies of Cinder and try again.";
     }
     if (!MoveFileExW(fresh.c_str(), app.c_str(), 0)) {
         if (exists(old)) MoveFileExW(old.c_str(), app.c_str(), 0);
+        watch_again();
         return L"!Setup could not move Cinder's files into place. Close Cinder and try again.";
     }
     if (!remove_tree(old)) MoveFileExW(old.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
@@ -924,6 +931,8 @@ std::wstring do_install(bool desktop) {
     DeleteFileW((cinder_home() + L"\\update.json").c_str());
     restore_url_handler();
     bool awake = end_pause();   // (only now: the old files don't support that Discord)
+    const std::wstring paused = L"!Cinder is installed, but it may still be paused, and Discord then starts without it: Cinder's settings could not be saved. Close programs that use " +
+                                launcher_json(S.channel) + L", then select Repair / Update.";
 
     post_status(L"Adding Cinder to the Start Menu...");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -942,7 +951,7 @@ std::wstring do_install(bool desktop) {
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --build-only";
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
-        return L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
+        return !awake ? paused : L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
     int last_pct = -2;
     std::wstring last_text;
@@ -964,9 +973,7 @@ std::wstring do_install(bool desktop) {
     CloseHandle(pi.hProcess);
     set_watcher_autostart(exe);
     start_watcher(exe, app);
-    if (!awake)
-        return L"!Cinder is installed, but it may still be paused, and Discord then starts without it: Cinder's settings could not be saved. Close programs that use " +
-               launcher_json(S.channel) + L", then select Repair / Update.";
+    if (!awake) return paused;
     if (code != 0)
         return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();
