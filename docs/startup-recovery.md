@@ -22,8 +22,8 @@ Quit Discord completely first, also in the tray. Else the command only brings th
 - **Linux:** `cinder --status` shows a line `Discord` with the path of Discord's own program. Start that file.
   **If it says that Cinder isn't installed,** `linux.json` is probably damaged and there is no path to show. Then look in the folder
   of Discord's new app yourself: the program is `bin/discord-phoenix`, or `bin/DiscordDevelopment` in some builds. A copy that Cinder downloaded is in
-  `~/.local/opt/cinder-phoenix`, unless you chose another folder with `--dir`. The lines `phoenix` and `phoenix_owned` in `~/.local/share/cinder/install.conf`
-  name it too, if you used the one-line installer. **If it tells you about a private data folder instead,** do what it says, then it shows the path again. To repair Cinder: the row **`linux.json` is damaged** [below](#linux).
+  `~/.local/opt/cinder-phoenix`, unless you chose another folder with `--dir`. The lines `phoenix` and `phoenix_owned` in `install.conf`, in
+  the data folder chosen when you installed Cinder (normally `~/.local/share/cinder`), name it too, if you used the one-line installer. **If it tells you about a private data folder instead,** do what it says, then it shows the path again. To repair Cinder: the row **`linux.json` is damaged** [below](#linux).
 
 **Discord's usual shortcut is only a way out if Cinder is installed alongside it.** In Replace mode it starts Cinder, and so do
 `discord://` links and, on Linux, the command `discord`. Which one you have depends on how you installed it:
@@ -62,17 +62,18 @@ Your settings stay ([install.md](install.md#modes)).
 
 | What is wrong | Does Discord open? | What you see, and what helps |
 |---|---|---|
-| **Cinder can't get ready for this Discord** | Yes, without Cinder | The notice "Cinder could not start". The next start tries again. After the second time in a row it opens without Cinder until Discord or Cinder updates. To try sooner: `cinder --retry` |
+| **Cinder can't get ready for this Discord** | Yes, without Cinder | The notice "Cinder could not start". The next start tries again. Only when the scan of Discord itself failed the same way twice in a row, it opens without Cinder until Discord or Cinder updates. To try sooner: `cinder --retry` |
 | **The check for a new version gets no answer** | Yes | After 2 seconds "Getting Discord ready. It opens in a moment.", after 10 seconds at most it goes on without the check. `cinder --status` says so |
 | **You start Cinder twice** while it gets ready | Yes, both | The second waits for the first, 30 seconds at most, and then opens Discord with its own link. If that isn't enough: "Cinder is still getting ready", and Discord opens without it this time |
 | **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates, or until `cinder --retry`. Ending Discord yourself doesn't count |
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
-| **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: the first row. Install Cinder again |
+| **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: "Cinder could not start", at every start until you install Cinder again |
 | **`linux.json` is damaged** | Usually | `cinder --status` says that Cinder isn't installed and shows no path, although Cinder may still run. Keep the folder and install again. Until then: [Discord without Cinder](#the-way-out-discord-without-cinder-this-once) |
 | **Others can open Cinder's data folder,** or it belongs to somebody else (only if you chose it with `CINDER_DATA_DIR`, or if it is a link) | Yes, without Cinder | The notice "Starting Discord without Cinder". `cinder --status` says what to do: make the folder private if only Cinder uses it, else choose another one. The normal folder is made private by itself |
 | **The data folder is a link to a folder that isn't there,** for example on a disk that isn't connected | Yes, without Cinder | The same notice. Connect the disk, or remove the link and install Cinder again |
 
-Without a program for notifications (`notify-send`) you see nothing of all that. `cinder --status` and the log have it.
+Without a program for notifications (`notify-send`) you see nothing of all that. The log has the reason, and `cinder --status` what still applies.
+**The last two rows are only in `cinder --status`:** the folder is checked before anything is written to the log.
 
 ## Damaged settings
 
@@ -93,13 +94,13 @@ This is the same on both systems.
 
 | | Windows | Linux |
 |---|---|---|
-| Folder | `%LOCALAPPDATA%\Cinder`, for PTB and Canary the launcher uses `ptb` and `canary` in it. If you set `CINDER_DATA_DIR`, the settings and `vpcore.log` are there instead, `launcher.log` stays | `$CINDER_DATA_DIR`, else `$XDG_DATA_HOME/cinder`, else `~/.local/share/cinder` |
+| Folder | `%LOCALAPPDATA%\Cinder`, for PTB and Canary the launcher uses `ptb` and `canary` in it. If you set `CINDER_DATA_DIR`, the settings and `vpcore.log` are there instead, `launcher.log` stays | the one chosen when you installed Cinder: `$CINDER_DATA_DIR`, else `$XDG_DATA_HOME/cinder`, else `~/.local/share/cinder`. Changing the variable later doesn't move it: install again |
 | Why a start went wrong | `launcher.log` | `launcher.log` |
 | What Cinder did inside Discord | `vpcore.log` | `vpcore.log`, `health.json` |
 | A summary to share | `Cinder.exe --doctor --share` | `cinder --doctor --share` |
 
 The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 of 2)"
-or "starting Discord ... without Cinder". It can't know who took a file away. If a log is missing or old, it couldn't be written: look at the disk and the folder's permissions first.
+or "starting Discord ... without Cinder". It can't know who took a file away. If a log is missing or old, it usually couldn't be written: look at the disk and the folder's permissions first.
 
 ## How this was checked
 
