@@ -50,7 +50,13 @@ def staged_by_an_old_updater():
     h, w = U.Home(), U.Web()
     L.write(os.path.join(h.paths.app, OLD), b"MZ the old runtime")
     assert h.tick(w) == "exit"
-    old_named(os.path.join(h.paths.stage("0.15.0"), "app"))
+    stage = h.paths.stage("0.15.0")
+    old_named(os.path.join(stage, "app"))
+    receipt = os.path.join(stage, "staged.json")      # an old updater lists the files under the names it gave them
+    s = U.updater.read_json(receipt)
+    s["payload"]["app/" + OLD] = s["payload"].pop("app/" + NEW)
+    U.updater.write_json(receipt, s)
+    assert U.updater.save_state(h.paths, {**h.state(), "stage_sha256": U.updater._digest(receipt)})
     return h, w
 
 
