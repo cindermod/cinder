@@ -408,17 +408,30 @@ default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a m
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
 it cannot be undone. `--keep-phoenix` always keeps it.
 
+On Windows, deleting Cinder's local data (`-Purge`, or "Delete local data on uninstall" in the installer
+window) never deletes a downloaded Discord that the question before it didn't name. A folder that is that
+Discord, contains it or is in it stays, however its path is written, and so does one where that can't be told; the
+last lines name what stayed. `install.ps1` asks about the downloaded Discord on its own. The window's question names
+it when it goes too, or says that it stays because it is outside Cinder's folder. (`installer/kept.h`; its
+test is `installer/tests/kept_test.cmd`.)
+
 ## Discord's access gate
 
 Phoenix shows "No Access" to accounts Discord has not let in.
 
-- Windows: `patcher/phxpatch.py patch_app_access` patches the experiment evaluators. The scripts
+- Windows: `patcher/phxpatch.py patch_app_access` changes one answer, 3 bytes: the short function that
+  asks "does this user have access?" says yes. The experiments' evaluator stays as it is, so what Discord
+  logs about them stays true. The place is found from that log, and anything that doesn't fit exactly is
+  refused: no change then. `python patcher/phxpatch.py access-check <Discord.exe>` says whether a build
+  can be changed. With the choice off, a program opened that way gets Discord's own bytes back. A program
+  whose evaluator an older patch changed is refused, too: its own bytes aren't known, so Discord has to
+  be installed again. Cinder still starts with it and the log says why. The scripts
   write `"app_access": true` to `launcher.json` when the gate choice is Open; the launcher then
-  builds with `app_access="auto"`: where the patch is not ported the build still works and
+  builds with `app_access="auto"`: where the patch is refused the build still works and
   `build.json` says `"gate_open": false`. The access-gate-only mode (as Sunbird has one):
   `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
-  runtime. Status per build is the manifest's `gate` flag; on 2.0.101652 the patch is not ported
-  ("read inline on this build"). Before anything is
+  runtime. Status per build is the manifest's `gate` flag: `true` once the change was tested in a VM,
+  `false` where it can't work, left out while nobody knows (2.0.101989 and 2.0.101652 today). Before anything is
   installed, install.ps1 and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
   open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
@@ -437,8 +450,10 @@ Phoenix shows "No Access" to accounts Discord has not let in.
     `launcher.json` and, after an install.ps1 install, in `install.json`. If the build's `gate_open` is
     false, the window says that Cinder can't change that on this version of Discord.
   - The flag is only a hint for these questions, which come before Cinder or Discord is on the PC. The
-    patcher never reads it: it asks `patch_app_access` itself. A build that isn't listed (every PTB and
-    Canary today) may work or not, so both installers ask and then say if it didn't work.
+    patcher never reads it: it asks `patch_app_access` itself. A build without the flag, or not listed at all
+    (every PTB and Canary today), may work or not, so both installers ask and then say if it didn't work.
+  - Any other error while the patcher looks for the place leaves the gate alone, too, and is in the log. Only
+    `--app-access` makes such a build fail.
   - A signed patch map is made without this patch and is used all the same: the patcher looks for this one
     patch in Discord's program itself, which takes seconds (see [patch-maps.md](patch-maps.md)).
 - Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
@@ -594,6 +609,9 @@ the draft and the `/dl` upload are published by hand.
      in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
      installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
      uncommitted changes has to be built again;
+   - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
+     ([before a release](patch-maps.md#before-a-release)). Stop when one is behind: it has to be signed and published
+     before the release;
    - the notes read well (edit them on the draft if needed);
    - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
      (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
@@ -605,7 +623,7 @@ the draft and the `/dl` upload are published by hand.
 
    ```
    git worktree add ../cinder-release origin/main && cd ../cinder-release
-   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft --signed ../rel/dl --tested CODE
+   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --new-maps ../rel/maps --out ../rel/draft --draft --signed ../rel/dl --tested CODE
    ```
 
    It takes the time and `--min-updater` from the signed release, makes the release again and stops when a byte differs
@@ -625,7 +643,9 @@ the draft and the `/dl` upload are published by hand.
      github.com/cindermod/cinder;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
-   - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
+   - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings;
+   - a published patch map is behind this commit's finders. Add `--new-maps DIR` with the maps made again from this
+     commit ([before a release](patch-maps.md#before-a-release)).
 
    Then it creates a DRAFT
    release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
@@ -743,8 +763,8 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    can add a "Cinder (access gate only)" entry.
 2. **Access gate on macOS**: the same for the arm64 Mach-O (locator in the mac scanner, hook in the
    mac runtime).
-3. **Access gate on Windows 2.0.101652**: `patch_app_access` raises "read inline on this build; not
-   ported". It needs a locator for the inlined evaluation in `patcher/phxpatch.py`.
+3. **Access gate on Windows 2.0.101652**: run `python patcher/phxpatch.py access-check` on its
+   `Discord.exe`. If it says no, `app_access_gate` needs a way to find the question there.
 4. **Vetoing a Phoenix self-update** ("skip this update" for Discord-managed installs): Discord's
    updater writes the new `phoenix-<ver>` folder and `install-state/phoenix.toml` (`next = ...`);
    the launcher's `pin` only holds while the old folder exists. A real veto needs a hook in the
