@@ -16,6 +16,10 @@ void vp_log(const char*, ...) {}
 void cinder_health(const char*, const char*, bool, const std::string&) {}
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
 MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_DisableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_QueueEnableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_QueueDisableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_ApplyQueued(VOID) { return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 
 static int g_fail = 0, g_checks = 0;

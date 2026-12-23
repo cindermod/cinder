@@ -514,18 +514,18 @@ bool cinder_setting_bool(const char* name, const char* key, bool def) {
 // Asked while Discord draws, so without a lock: a block makes a new set, and the old one is never
 // freed (a few at start-up).
 using Blocked = std::set<std::string, std::less<>>;
-static std::atomic<const Blocked*> g_blocked{nullptr};
+static std::atomic<const Blocked*> g_off_plugins{nullptr};
 
 void cinder_plugin_block(const std::string& name) {
     std::lock_guard<std::mutex> lk(g_mu);
-    const Blocked* now = g_blocked.load();
+    const Blocked* now = g_off_plugins.load();
     auto* next = now ? new Blocked(*now) : new Blocked;
     next->insert(name);
-    g_blocked.store(next);
+    g_off_plugins.store(next);
 }
 
 bool cinder_plugin_blocked(const char* name) {
-    const Blocked* b = g_blocked.load();
+    const Blocked* b = g_off_plugins.load();
     return b && b->find(std::string_view(name)) != b->end();
 }
 
