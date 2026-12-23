@@ -45,7 +45,7 @@ const KNOWN = {
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
-    "ui/native_page.cpp": ["p->name", "userplugins::log_name(p->name)", "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", "ps[dev_pending].name", "d.name", "key.c_str()"],
+    "ui/native_page.cpp": ["p->name", "userplugins::log_name(p->name)", "missing", "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", "ps[dev_pending].name", "d.name", "key.c_str()"],
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
         "c.id.c_str()", "c.plugin.c_str()"],
     "ui/role_colors.cpp": ["sym"],
