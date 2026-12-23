@@ -528,6 +528,7 @@ run_step() {
    eval "st_state_$rs_n=run"
    win_step "$rs_n"
    start=$(now10)
+   rs_from=$(wc -c <"$log" | tr -d ' ')
    if [ -n "$plan_drawn" ] || [ -n "$prog_watch" ] || [ -n "${win_on:-}" ] || { [ -n "$scan_on" ] && [ -n "$verbose" ]; }; then
       # --verbose with the scan's list: the list is what the terminal shows, the output goes to the log
       [ -z "$plan_drawn" ] && [ -n "$verbose" ] && eval "printf '%s%s %s%s\n' \"\$c_ember\" \"\$g_arrow\" \"\$st_title_$rs_n\" \"\$c_reset\""
@@ -565,8 +566,11 @@ run_step() {
       status_line ''
       end_plan
       printf '\n'
-      tail -n 15 "$log" | sed 's/^/    /' >&2
-      die "$(eval "printf %s \"\$st_title_$rs_n\"") failed"
+      # linux.py ends with "cinder: " and the reason: that says it, and the rest is in the log.
+      rs_why=$(tail -c "+$((rs_from + 1))" "$log" | sed '/^[[:space:]]*$/d' | tail -n 1)
+      case $rs_why in 'cinder: '?*) rs_why=": ${rs_why#cinder: }" ;; *) rs_why='' ;; esac
+      if [ -z "$rs_why" ] || [ -n "$verbose" ]; then tail -n 15 "$log" | sed 's/^/    /' >&2; fi
+      die "$(eval "printf %s \"\$st_title_$rs_n\"") failed$rs_why"
    fi
    return 0
 }
@@ -1853,6 +1857,8 @@ do_install() {
       win=''
       die "--window needs zenity and a desktop session (Linux)"
    fi
+   # (an installed Cinder shows by itself that the system is fine)
+   if [ "$os" = linux ] && [ -z "$installed_version" ]; then linux_libc; fi
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
    if older_release; then
@@ -2241,6 +2247,37 @@ pkg_hint() {
    [ -n "$ph_pm" ] && ph_p=$(pkg_names "$ph_pm" "$@")
    if [ -n "$ph_p" ]; then printf '%s %s' "$(pkg_cmd "$ph_pm")" "$ph_p"
    else printf "install %s with your distribution's package manager" "$(pkg_names apt "$@")"; fi
+}
+
+# The C library that Discord's new app and Cinder are made for (runtime/tools/check_linux_abi.py refuses a release
+# that needs a newer one).
+GLIBC_MIN=2.35
+
+# linux_libc: stops before the first question and download on a system where Discord's new app can't start. What
+# cannot be read stops nothing: linux.py looks again, with the real files. Tests: CINDER_TEST_OS_RELEASE and
+# CINDER_TEST_LOADER in a dry run.
+linux_libc() {
+   ll_os=/etc/os-release ll_ld=/lib64/ld-linux-x86-64.so.2
+   [ -n "$dry_run" ] && ll_os=${CINDER_TEST_OS_RELEASE:-$ll_os} ll_ld=${CINDER_TEST_LOADER:-$ll_ld}
+   # NixOS has no loader where other systems' programs look for it. nix-ld puts one there, and an FHS environment too.
+   if grep -qE '^ID="?nixos"?$' "$ll_os" 2>/dev/null && [ -z "${NIX_LD:-}" ] &&
+      ! "$ll_ld" --version >/dev/null 2>&1; then
+      die "NixOS can't start Discord's new app as it is. Turn on nix-ld (programs.nix-ld.enable = true;), or run this installer in an FHS environment such as steam-run. Cinder has not been tested on NixOS. Nothing was changed."
+   fi
+   ll_v=$(getconf GNU_LIBC_VERSION 2>/dev/null) || ll_v=
+   if [ -z "$ll_v" ]; then
+      ll_v=$(ldd --version 2>&1 | head -n 1)
+      case $ll_v in
+         musl*) die "This system uses musl. Discord's new app and Cinder are made for glibc $GLIBC_MIN or newer, so they can't run here. Nothing was changed." ;;
+      esac
+   fi
+   ll_v=$(printf '%s\n' "$ll_v" | sed -n 's/.*[^0-9.]\([0-9][0-9]*\.[0-9][0-9]*\)[0-9.]*$/\1/p')
+   [ -n "$ll_v" ] || { vlog "glibc: version unknown"; return 0; }
+   vlog "glibc $ll_v"
+   if [ "${ll_v%.*}" -lt "${GLIBC_MIN%.*}" ] || { [ "${ll_v%.*}" -eq "${GLIBC_MIN%.*}" ] && [ "${ll_v#*.}" -lt "${GLIBC_MIN#*.}" ]; }; then
+      die "This system has glibc $ll_v. Discord's new app and Cinder need $GLIBC_MIN or newer, which Ubuntu 22.04, Debian 12, Fedora 36 and later have. Nothing was changed."
+   fi
+   return 0
 }
 
 # Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and python3-venv only when a

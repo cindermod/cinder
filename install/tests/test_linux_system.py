@@ -1,0 +1,118 @@
+"""install.sh and the system it runs on: the C library, the helper programs, the terminal's width, the menu entry's
+icon, a Discord that an unfinished install left. Its functions, or dry runs without a network. Run from the repo root:
+
+    python3 -m pytest -q install/tests/test_linux_system.py
+"""
+import os, shutil, subprocess, sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path[:0] = [os.path.join(REPO, "tools"), os.path.join(REPO, "patcher"), os.path.join(REPO, "runtime", "tools")]
+import testguard  # noqa: E402
+
+testguard.start_alone()   # before the code under test works out its paths
+import linux  # noqa: E402
+
+if os.name == "nt":
+    pytest.skip("runs install.sh with /bin/sh", allow_module_level=True)
+
+INSTALL_SH = os.path.join(REPO, "install", "install.sh")
+SVG = os.path.join(REPO, "install", "linux-pkg", "dev.inimi.Cinder.svg")
+TOOLS = ("awk basename cat chmod cmp cp cut date dirname env find grep head id ls mkdir mktemp mv od python3 readlink rm rmdir "
+         "sed sh sha256sum sleep sort stty tail tar touch tr uname wc").split()
+
+
+def tools(folder, **stubs):
+    """A PATH with sh's usual tools and only these other programs: {name: the script's text}."""
+    os.makedirs(folder)
+    for tool in TOOLS:                # (macOS has some in other places, or not at all)
+        real = shutil.which(tool, path="/usr/bin:/bin") or shutil.which(tool)
+        if real:
+            os.symlink(real, os.path.join(folder, tool))
+    for name, text in stubs.items():
+        path = os.path.join(folder, name.replace("_", "-"))
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + text + "\n")
+        os.chmod(path, 0o755)
+    return str(folder)
+
+
+def functions(path, script, **env):
+    """install.sh's functions (without its last line, the call of main), then script."""
+    with open(INSTALL_SH) as f:
+        lib, entry = f.read().rstrip("\n").rsplit("\n", 1)
+    assert entry == 'main "$@"'
+    return subprocess.run(["/bin/sh", "-s"], input=lib + "\n" + script + "\n", capture_output=True, text=True,
+                          env={"PATH": path, "TMPDIR": os.environ.get("TMPDIR", "/tmp"), **env})
+
+
+def libc(path, **env):
+    r = functions(path, "dry_run=1; vlog() { echo \"log: $*\"; }; linux_libc; echo went on", **env)
+    return r.returncode, r.stdout + r.stderr
+
+
+def test_an_old_glibc_stops_before_a_download(tmp_path):
+    old = "This system has glibc {}. Discord's new app and Cinder need 2.35 or newer"
+    for i, (text, says) in enumerate((("glibc 2.31", old.format("2.31")), ("glibc 2.34", old.format("2.34")),
+                                      ("glibc 1.99", old.format("1.99")), ("glibc 2.35", None), ("glibc 2.44", None), ("glibc 3.0", None))):
+        rc, out = libc(tools(tmp_path / str(i), getconf=f'[ "$1" = GNU_LIBC_VERSION ] && echo "{text}"'))
+        assert (rc, "went on" in out) == ((1, False) if says else (0, True)) and (says or f"log: {text}") in out, (text, out)
+        assert says is None or "Nothing was changed." in out
+
+
+def test_the_glibc_without_getconf(tmp_path):
+    for i, (text, rc, says) in enumerate((("ldd (Ubuntu GLIBC 2.31-0ubuntu9.9) 2.31", 1, "has glibc 2.31."),
+                                          ("ldd (GNU libc) 2.41", 0, "log: glibc 2.41"),
+                                          ("musl libc (x86_64)", 1, "This system uses musl."),
+                                          ("something else", 0, "went on"))):       # not known: no reason to stop
+        got = libc(tools(tmp_path / str(i), ldd=f'echo "{text}" >&2', getconf="exit 1"))
+        assert got[0] == rc and says in got[1], (text, got)
+    assert "went on" in libc(tools(tmp_path / "none"))[1]
+
+
+def test_the_glibc_is_the_builds_floor():
+    import check_linux_abi
+    r = functions(os.environ["PATH"], 'echo "$GLIBC_MIN"')
+    assert r.stdout.strip() == ".".join(map(str, check_linux_abi.FLOOR["GLIBC"]))
+
+
+def test_nixos_needs_a_loader(tmp_path):
+    release, loader = tmp_path / "os-release", tmp_path / "ld.so"
+    release.write_text('NAME=NixOS\nID=nixos\n')
+    path = tools(tmp_path / "bin", getconf="echo glibc 2.40")
+    env = {"CINDER_TEST_OS_RELEASE": str(release), "CINDER_TEST_LOADER": str(loader)}
+    rc, out = libc(path, **env)
+    assert rc == 1 and "programs.nix-ld.enable = true;" in out and "has not been tested on NixOS" in out, out
+    assert "went on" in libc(path, NIX_LD="/run/current-system/sw/share/nix-ld/lib/ld.so", **env)[1]
+    loader.write_text("#!/bin/sh\nexit 0\n")
+    loader.chmod(0o755)
+    assert "went on" in libc(path, **env)[1]
+    release.write_text("ID=ubuntu\nID_LIKE=nixos-not\n")
+    loader.unlink()
+    assert "went on" in libc(path, **env)[1]
+
+
+def test_the_check_comes_before_the_release_list(tmp_path):
+    (tmp_path / "home").mkdir()
+    r = subprocess.run(["/bin/sh", INSTALL_SH, "--dry-run", "--yes"], capture_output=True, text=True, env={
+        "PATH": tools(tmp_path / "bin", getconf="echo glibc 2.31", ldd="exit 1", curl="echo asked >&2; exit 1"),
+        "HOME": str(tmp_path / "home"), "CINDER_TEST_HOME": str(tmp_path / "home"), "CINDER_TEST_OS": "linux",
+        "CINDER_TEST_ARCH": "x86_64", "CINDER_TEST_NO_TTY": "1", "CINDER_TEST_LOG": str(tmp_path / "log"),
+        "CINDER_BASE_URL": "https://example.invalid/dl"})
+    assert r.returncode == 1 and "has glibc 2.31" in r.stderr and "asked" not in r.stderr, r.stdout + r.stderr
+
+
+def test_a_failed_step_says_linux_pys_reason(tmp_path):
+    script = '''log={0}/log work={0} dry_run= verbose= plan_drawn= prog_watch= scan_on= st_title_1="Get Cinder ready"
+echo "cinder: from an earlier step" >"$log"
+one() {{ echo detail; echo "cinder: this system cannot load Cinder's runtime"; return 1; }}
+two() {{ echo "cinder: only a remark"; echo "tar: broken"; return 1; }}
+run_step 1 {1}'''
+    path = os.environ["PATH"]
+    r = functions(path, script.format(tmp_path, "one"))
+    assert r.returncode == 1 and "Get Cinder ready failed: this system cannot load Cinder's runtime\n" in r.stderr
+    assert "detail" not in r.stderr and "earlier" not in r.stderr
+    r = functions(path, script.format(tmp_path, "two"))
+    assert r.returncode == 1 and "Get Cinder ready failed\n" in r.stderr and "tar: broken" in r.stderr
