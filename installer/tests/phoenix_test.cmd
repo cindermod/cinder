@@ -1,6 +1,7 @@
 @echo off
 rem Builds and runs phoenix_test.cpp (Windows, Visual Studio's C++ tools). Nothing is installed.
 setlocal
+call "%~dp0only_vm.cmd" || exit /b 2
 rem A new folder for this run alone (mkdir fails when there is one). Only what this script put there is deleted.
 set TRY=0
 :pick

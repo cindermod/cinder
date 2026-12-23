@@ -406,6 +406,12 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
         monkeypatch.setenv(n, v)
     guard = ("if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:USERNAME -eq 'runneradmin') -and\n"
              "    ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {\n")
-    for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder"):
+    for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder", "swap_recovery"):
         text = (ROOT / f"install/tests/test_{n}.ps1").read_text(encoding="utf-8-sig")
         assert guard in text and all(x.startswith("#") for x in text[:text.index(guard)].splitlines()), n
+    for n in ("kept", "newest", "phoenix"):
+        text = (ROOT / f"installer/tests/{n}_test.cmd").read_text(encoding="utf-8")
+        first = [x for x in text.splitlines() if not x.startswith("rem ")][:3]
+        assert first == ["@echo off", "setlocal", 'call "%~dp0only_vm.cmd" || exit /b 2'], n
+    rule = (ROOT / "installer/tests/only_vm.cmd").read_text(encoding="utf-8")
+    assert 'if /i "%GITHUB_ACTIONS%"=="true" if /i "%RUNNER_ENVIRONMENT%"=="github-hosted" if /i "%USERNAME%"=="runneradmin" exit /b 0' in rule
