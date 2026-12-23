@@ -8,7 +8,9 @@
 //   {"format": 1, "entries": [{"platform": "windows", "build": "2.0.101321", "plugins": ["PinDMs"],
 //    "features": ["text.typing"], "symbols": ["dm_sort_key"], "why": "Discord changed its list of chats"}]}
 //
-// plugins    off, with their native hooks; what the user chose stays saved
+// plugins    off; what the user chose stays saved. The hooks in the plugin's own native.cpp stay out, but
+//            not those that Cinder puts in for several plugins (the voice rows for RoleColorEverywhere,
+//            the text painting for MessageLogger): for these name the symbols too
 // features   js/cinder.js says "missing" for them, so a plugin that only works through them is off.
 //            This removes no hook: name the hook's symbols too
 // symbols    as if the patcher had not found them, so what hooks or calls them is off

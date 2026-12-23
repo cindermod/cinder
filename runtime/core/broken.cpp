@@ -67,7 +67,7 @@ bool cinder_broken_needed_plugin(const std::string& name) {
 
 bool cinder_broken_needed_feature(const std::string& name) {
     static const char* const kNames[] = {"core", "wait", "fetch", "rest", "links", "notice", "notify", "toast", "updater",
-                                         "gateway.events", "gateway.rewrite"};
+                                         "gateway.events", "gateway.rewrite", "slot.settingsFooter"};
     return starts(name, "settings.") || starts(name, "http.") || one_of(name, kNames);
 }
 
@@ -75,9 +75,11 @@ bool cinder_broken_needed_feature(const std::string& name) {
 // "crash_reports_gate_branch_" + n). test/broken_needed_test.mjs compares this with the groups in
 // patcher/cinder_symbols.py.
 bool cinder_broken_needed_symbol(const std::string& name) {
+    if (name == "ui_site_settings_footer") return true;                        // the Settings plugin's text
     if (starts(name, "ui_site_") || starts(name, "ui_node_")) return false;   // plugins' elements
     static const char* const kPrefixes[] = {"crash_reports_", "gateway_", "rest_", "tokio_", "rust_", "settings_", "ui_", "shown_notice_"};
-    static const char* const kNames[] = {"bytes_static_clone", "message_notice_new", "string_clone", "scroll_handle_new", "smolstr_new"};
+    static const char* const kNames[] = {"bytes_static_clone", "message_notice_new", "string_clone", "scroll_handle_new", "smolstr_new",
+                                         "toast_show", "theme_current"};   // (toasts are shown from the hook on theme_current)
     return std::any_of(std::begin(kPrefixes), std::end(kPrefixes), [&](const char* p) { return starts(name, p); }) || one_of(name, kNames);
 }
 

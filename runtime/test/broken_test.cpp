@@ -69,6 +69,12 @@ int main(int argc, char** argv) {
                   "symbols": ["ui_div", "crash_reports_gate_branch_3", "settings_sidebar", "rest_request", "shown_notice_set", "ui_site_typing", "text_paint"]})");
     CHECK(l.plugins.size() == 1 && l.features.size() == 1 && l.symbols.size() == 2 && l.refused == 11);
 
+    // the settings footer's text, and toasts with the hook that shows them
+    l = parse(R"({"platform": "windows", "build": "2.0.5", "features": ["slot.settingsFooter", "slot.chatbar"],
+                  "symbols": ["ui_site_settings_footer", "toast_show", "theme_current", "theme_resolve", "ui_site_rail_item"]})");
+    CHECK(l.features.size() == 1 && l.features.count("slot.chatbar") && l.refused == 4);
+    CHECK(l.symbols == (std::set<std::string>{"theme_resolve", "ui_site_rail_item"}));
+
     // not a list at all
     for (const std::string& bad : {std::string(), std::string("{"), std::string("[]"), std::string("null"), std::string("\0\xff\xfe", 3), std::string("{\"entries\": []}"),
                                    std::string(R"({"format": 2, "entries": [{"platform": "windows", "build": "2.0.5", "plugins": ["A"]}]})"),

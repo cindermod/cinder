@@ -100,7 +100,7 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
     const body = cpp.slice(cpp.indexOf("bool cinder_broken_needed_symbol("), cpp.indexOf("BrokenList cinder_broken_parse("));
     const strings = name => [...body.match(new RegExp(`${name}\\[\\] = \\{([^}]*)\\}`))[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
     const prefixes = strings("kPrefixes"), names = strings("kNames");
-    const needed = n => !/^ui_(site|node)_/.test(n) && (names.includes(n) || prefixes.some(p => n.startsWith(p)));
+    const needed = n => n === "ui_site_settings_footer" || !/^ui_(site|node)_/.test(n) && (names.includes(n) || prefixes.some(p => n.startsWith(p)));
     const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8").replace(/\r\n/g, "\n");
     const groups = [...decls.matchAll(/^    \("([^"]+)", \[\n([\s\S]*?)^    \]\),/gm)].map(m => [m[1], [...m[2].matchAll(/^        \("([^"]+)"/gm)].map(x => x[1])]);
     ok("the declarations were read", groups.length > 15, groups.length);
@@ -108,6 +108,7 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
     for (const g of ["Startup safety", "Gateway:", "REST and async", "Settings:", "Native pages", "Notices:"])
         check(`needed, so refused: ${g}`, [group(g).length > 0, group(g).filter(n => !needed(n) && !n.startsWith("ws_buffer_"))], [true, []]);
     for (const g of ["Native plugins", "Plugin element sites", "Channel list", "Inline decorations", "Navigation menus", "Above the message text"])
-        check(`can be turned off: ${g}`, [group(g).length > 0, group(g).filter(needed)], [true, []]);
+        check(`can be turned off: ${g}`, [group(g).length > 0, group(g).filter(needed)], [true, g === "Plugin element sites" ? ["ui_site_settings_footer"] : []]);
+    ok("toasts, and the settings footer, are kept", needed("toast_show") && needed("theme_current") && !needed("theme_resolve") && body.includes('name == "ui_site_settings_footer"'));
 }
 done();
