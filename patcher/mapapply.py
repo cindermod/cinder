@@ -258,6 +258,8 @@ def check_map(m, expect, pubkey=None):
         raise MapError("invalid map edits")
     for edit in m.get("edits", []):
         _parts(edit.get("file") if isinstance(edit, dict) else None)
+        if edit.get("patch") == "app-access":   # only the user's own setting turns that on (update.py)
+            raise MapError("a map can't change who Discord lets in")
     have = m["discord"]
     for k in ("build", "platform", "arch", "channel"):
         want = (expect or {}).get(k)
@@ -397,7 +399,8 @@ def refresh_build(build_dir, cache_dir, lock=contextlib.nullcontext, **kw):
         if now != used:
             return [], "the build changed meanwhile"
         stock = {rel.replace("\\", "/"): h for rel, h in info.get("sources", {}).items()}
-        if m.get("edits", []) != info.get("edits") or {f: h["stock_sha256"] for f, h in m["files"].items()} != stock:
+        ours = [e for e in info.get("edits") or [] if e.get("patch") != "app-access"]   # added by update.py, not by a map
+        if m.get("edits", []) != ours or {f: h["stock_sha256"] for f, h in m["files"].items()} != stock:
             return [], f"{where} also changes how Discord's files are patched: the next build uses it"
         new = build_record(m, where)
         new["patch_map"]["files"] = used.get("files")

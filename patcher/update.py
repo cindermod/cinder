@@ -165,10 +165,11 @@ def swap_in(tmp, dst):
     return 0
 
 
-def build_from_map(m, where, src, dst, name, runtime, step, app_access=False):
+def build_from_map(m, where, src, dst, name, runtime, step, app_access=False, access=()):
     """Build <dst> from a checked patch map instead of the scan: copy Discord, patch its files with
     the map (mapapply.apply_map checks every hash), add vpcore.dll, vp-symbols.json and build.json.
-    app_access: the setting this build is for (False, or "auto" where the patch isn't ported).
+    app_access: the setting this build is for; access: that patch's edits (access_edits), made on top of
+    the map's once the files have the hashes the map promises.
     Returns 0, 1 (nothing swapped in) when the map can't be applied here, or SWAP_IN_USE /
     SWAP_FAILED when the map applied but the swap failed (swap_in): a scan would fail the same swap."""
     import mapapply
@@ -183,6 +184,7 @@ def build_from_map(m, where, src, dst, name, runtime, step, app_access=False):
         step(80, "Patching Discord with the signed patch map")
         expect = dict(m["discord"])
         done = mapapply.apply_map(m, src, expect=expect, out_dir=tmp, version=name)
+        write_edits(tmp, access)
     except (mapapply.MapError, OSError) as e:
         shutil.rmtree(tmp, ignore_errors=True)
         print(f"patch map {where} not applied: {e}")
@@ -194,14 +196,14 @@ def build_from_map(m, where, src, dst, name, runtime, step, app_access=False):
         "version": name,
         "runtime": True,
         "app_access": app_access,
-        "gate_open": False,
+        "gate_open": bool(access),
         "scan": None,
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "source_dir": src,
         "sources": {rel.replace("/", os.sep): h["stock_sha256"] for rel, h in m["files"].items()},
         "runtime_sha256": buildinfo.sha256_file(runtime),
         "patcher_sha256": buildinfo.patcher_hash(),
-        "edits": m.get("edits", []),
+        "edits": m.get("edits", []) + list(access),
         "errors": [],
         **record,
         "status": "ok",
@@ -223,14 +225,32 @@ def build_from_map(m, where, src, dst, name, runtime, step, app_access=False):
     return 0
 
 
-def access_patch_fits(src):
-    """Whether the app-access patch is ported to the Discord in src (as the scan would find it)."""
+def access_edits(src):
+    """(edits, why not) of the app-access patch for the Discord in src: maps never have it, so a build
+    from a map looks for it here. A look at the exe alone, seconds instead of a scan."""
+    exe = buildinfo.app_exe(src)
+    img = phxpatch.MappedImage(os.path.join(src, exe))
     try:
-        phxpatch.patch_app_access(phxpatch.Image(os.path.join(src, buildinfo.app_exe(src))))
-        return True
+        return [{"file": exe, "patch": "app-access", "rva": hex(rva), "offset": hex(img.rva_to_off(rva)),
+                 "old": old.hex(), "new": new.hex(), "why": why}
+                for rva, old, new, why in phxpatch.patch_app_access(img)], None
     except phxpatch.PatchError as e:
-        print(f"[app-access] not applied, Discord's access gate stays as it is: {e}")
-        return False
+        return [], str(e)
+    finally:
+        img.close()
+
+
+def write_edits(folder, edits):
+    """Byte edits in the files of an unfinished build. MapError when a place doesn't hold the old bytes."""
+    import mapapply
+    for e in edits:
+        at, old, new = int(e["offset"], 16), bytes.fromhex(e["old"]), bytes.fromhex(e["new"])
+        with open(os.path.join(folder, e["file"]), "r+b") as f:
+            f.seek(at)
+            if f.read(len(old)) != old or len(new) != len(old):
+                raise mapapply.MapError(f"{e['patch']}: {e['file']} doesn't have the expected bytes at {e['offset']}")
+            f.seek(at)
+            f.write(new)
 
 
 def try_map(source, out, name, src):
@@ -269,9 +289,8 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     summed up in build.json's "scan".
 
     use_maps: first look for a signed patch map for this exact build (try_map; docs/patch-maps.md)
-    and build from it without scanning. Maps are made without the app-access patch, so a build that
-    gets it scans; with "auto" on a Discord it isn't ported to, the map gives the same build. A build
-    without the runtime always scans."""
+    and build from it without scanning. Maps are made without the app-access patch: with app_access it is
+    looked for on its own (access_edits). A build without the runtime always scans."""
     step = progress or (lambda pct, text: None)
     if version:
         name = buildinfo.folder_name(version)
@@ -290,14 +309,27 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         print(f"{name} already built ({info['status']})")
         return 0 if info["status"] == "ok" else 1
 
-    if use_maps and app_access in (False, "auto") and not no_runtime and os.path.isfile(runtime):
+    if use_maps and not no_runtime and os.path.isfile(runtime):
         m, where = try_map(source, out, name, src)
-        if m is not None and app_access and access_patch_fits(src):
-            print(f"the signed patch map {where} is made without the app-access patch, which fits {name}")
-            m = None
         if m is not None:
             print(f"using the signed patch map {where} for {name} (no scan)")
-            rc = build_from_map(m, where, src, dst, name, runtime, step, app_access)
+            access = []
+            if app_access:
+                step(10, "Checking whether Cinder can let you in where Discord shows \"No Access\"")
+                access, why = access_edits(src)
+                if why and app_access != "auto":   # asked for by name: no build without it
+                    print(f"[app-access] FAILED: {why}")
+                    exe = buildinfo.app_exe(src)
+                    record_failure(dst, {
+                        "version": name, "runtime": True, "app_access": app_access, "gate_open": False,
+                        "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "source_dir": src,
+                        "sources": {exe: buildinfo.sha256_file(os.path.join(src, exe))},
+                        "runtime_sha256": buildinfo.sha256_file(runtime), "patcher_sha256": buildinfo.patcher_hash(),
+                        "errors": [{"patch": f"{exe}:app-access", "error": why}], "status": "failed"})
+                    return 1
+                if why:
+                    print(f"[app-access] not applied, Discord's access gate stays as it is: {why}")
+            rc = build_from_map(m, where, src, dst, name, runtime, step, app_access, access)
             if rc == 0:
                 return 0
             if rc == SWAP_IN_USE:

@@ -296,7 +296,8 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
   - It copies Discord as before, patches the copy from the map, and adds `vpcore.dll`.
   - It writes `vp-symbols.json` from the map's `symbols` and `fields`. That is the only file the runtime reads (`runtime/core/symbols.cpp`), so the runtime is unchanged.
   - It writes `build.json` with `"patch_map": {...}`, which the launcher takes as a current build.
-  - Maps are made without the app-access patch. The installers ask for it "where it is ported": on a Discord it isn't ported to, the map is used; where it is ported, Cinder scans. `--app-access` and a build without the runtime always scan.
+  - Maps are made without the app-access patch, and a map that has it is refused: only the user's own setting turns it on. With the setting on, `update.access_edits` looks for that patch alone in Discord's program (mapped, a few seconds) and `build` makes those edits after the map's own files passed their hashes. They are in `build.json`'s `edits` too, with `gate_open: true`. Where the patch isn't ported, the build is the map's alone (`gate_open: false`); with `--app-access` it fails instead.
+  - A build without the runtime always scans.
 - **Linux** (`linux.py`): maps have no edits (the binary is never patched). A map whose file entry for the Phoenix binary has the binary's sha256 as `stock_sha256` gives the symbols and fields, and the result is cached like a scan.
 - **If no map applies**, the local scan runs as before. A hosted tree that is down, slow, or has no map for the build only adds a `patch map refused: hosted maps: …` line to the log; it never fails the install.
 - **What the installers report:** after their steps, both say which way was taken:
