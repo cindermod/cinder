@@ -3,6 +3,7 @@ ELF, and with mode 755 whatever its mode on disk. Builds nothing: a temp checkou
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_bundle.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys, tarfile, tempfile, types
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

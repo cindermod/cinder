@@ -2,6 +2,7 @@
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_load_check.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, stat, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

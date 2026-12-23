@@ -13,8 +13,10 @@ export const decorationsFactories = C.decorationsFactories;
 
 export function addMessageDecoration(identifier, decoration) {
     decorationsFactories.set(identifier, C.claim(decoration));   // drawn under the owner that added it
+    globalThis.__native.decorationsChanged?.();
 }
 
 export function removeMessageDecoration(identifier) {
     decorationsFactories.delete(identifier);
+    globalThis.__native.decorationsChanged?.();
 }
