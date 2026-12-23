@@ -60,9 +60,32 @@ def test_the_channel_row():
         assert not in_the_map("channel_list_item", None, scan_finds)
 
 
+def test_every_hook_of_the_list():
+    for name, n in P.HOOK_ARGS.items():
+        assert in_the_map(name, n) and not in_the_map(name, n + 1), name
+
+
+# {symbols: (the file with their hook, the hook)}
+HOOKS = {
+    "channel_list_item": ("ui/channel_list.cpp", "item_hook"), "channel_list_label": ("ui/channel_list.cpp", "label_hook"),
+    "dm_row_render": ("ui/dm_row.cpp", "row_hook"), "dm_order_update": ("plugins/pinDms/native.cpp", "update_hook"),
+    "hover_bar_render": ("plugins/showAllMessageButtons/native.cpp", "render_hook"),
+    "rtc_panel_text": ("plugins/callTimer/native.cpp", "panel_hook"), "rtc_status_label": ("plugins/callTimer/native.cpp", "label_hook"),
+    "char_counter_render": ("plugins/characterCounter/native.cpp", "render_hook"),
+    "emoji_query": ("plugins/favoriteEmojiFirst/native.cpp", "hook"),
+    "header_author_name": ("ui/message_header.cpp", "name_hook"), "header_time_build": ("ui/message_header.cpp", "time_hook"),
+    "ui_site_rail_item": ("ui/ui_inject.cpp", "site_hook"), "ui_site_typing": ("ui/ui_inject.cpp", "site_hook"),
+    **{f"ui_site_chatbar_{kind}": ("ui/ui_inject.cpp", "chat_hook") for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
+}
+
+
 def test_as_many_as_the_hook_passes():
-    with open(os.path.join(os.path.dirname(PATCHER), "runtime", "ui", "channel_list.cpp"), encoding="utf-8") as f:
-        assert re.search(r"item_hook\(ARGS8\)", f.read())
+    assert set(HOOKS) == set(P.HOOK_ARGS)
+    for name, (path, hook) in HOOKS.items():
+        with open(os.path.join(os.path.dirname(PATCHER), "runtime", *path.split("/")), encoding="utf-8") as f:
+            args = re.search(rf"\b{hook}\(([^;{{]*?)\) \{{", f.read())[1]
+        listed = re.fullmatch(r"ARGS(\d+)", args)
+        assert P.HOOK_ARGS[name] == (int(listed[1]) if listed else args.count(",") + 1), (name, args)
 
 
 if __name__ == "__main__":
