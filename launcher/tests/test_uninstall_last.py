@@ -33,6 +33,20 @@ static HRESULT test_folder(REFKNOWNFOLDERID id, DWORD, HANDLE, PWSTR* out) {
     return S_OK;
 }
 #define SHGetKnownFolderPath test_folder
+// T_DIE=<n>: the program ends at its n-th step that changes something, as when it is killed or the power goes
+static void step() {
+    static int left = [] { wchar_t n[16]; return GetEnvironmentVariableW(L"T_DIE", n, 16) ? _wtoi(n) : -1; }();
+    if (left > 0 && --left == 0) TerminateProcess(GetCurrentProcess(), 77);
+}
+template <class F, class... A> static auto stepped(F f, A... a) { step(); return f(a...); }
+static BOOL WINAPI step_delete(LPCWSTR p) { return stepped(DeleteFileW, p); }
+static BOOL WINAPI step_rmdir(LPCWSTR p) { return stepped(RemoveDirectoryW, p); }
+#define DeleteFileW step_delete
+#define RemoveDirectoryW step_rmdir
+#define MoveFileExW(...) stepped(::MoveFileExW, __VA_ARGS__)
+#define ReplaceFileW(...) stepped(::ReplaceFileW, __VA_ARGS__)
+#define CopyFileW(...) stepped(::CopyFileW, __VA_ARGS__)
+#define RegDeleteKeyW(...) stepped(::RegDeleteKeyW, __VA_ARGS__)
 #define wWinMain unused_main
 #include "installer.cpp"
 int wmain(int argc, wchar_t** argv) {
@@ -49,6 +63,7 @@ int wmain(int argc, wchar_t** argv) {
 """
 # install.ps1's own steps of an uninstall that delete, one after another as in Do-Uninstall, on the test's folders and keys.
 SCRIPT = r"""
+# (knows .cinder-keep)
 param([switch]$Uninstall, [switch]$Yes, [switch]$KeepPhoenix, [string]$Channel)
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
 trap { "$_" | Out-File "$PSScriptRoot\..\script-failed.txt" -Encoding ascii; exit 1 }
@@ -113,7 +128,7 @@ class Pc:
         """An install whose entry in Windows' settings starts STARTS."""
         for n in ("app/Cinder.exe", "install.json", "launcher.json"):
             self.put(n)
-        self.put("install.ps1", "exit 0\n")   # (its own uninstall, which CinderInstaller.exe starts first, does nothing here)
+        self.put("install.ps1", "exit 0   # .cinder-keep\n")   # (its own uninstall, which CinderInstaller.exe starts first, does nothing here)
         shutil.copy(self.exe, self.app_exe)
         self.set(UNINSTALL, "DisplayName", "Cinder")
         self.set(UNINSTALL, "NoModify", 1)
@@ -195,6 +210,97 @@ def test_each_last_step_fails(pc, from_app, step):
     else:
         pc.delete(UNINSTALL + "\\held")
     pc.finish()
+
+
+def test_ended_at_any_step_the_entry_finishes_it(pc):
+    """Killed before each step that changes something: what Windows' settings start is there and finishes it. Once the
+    entry is gone, at most the installer, its script and the copy it runs from are left, and any installer takes them."""
+    starts = f'"{pc.app_exe}" --uninstall'
+    for n in range(1, 200):
+        pc.install(starts)
+        for f in ("builds/phoenix-2.0.7/Discord.exe", "updates/0.15.0/staged.json", "settings.json", "themes/a.css"):
+            pc.put(f)
+        code = subprocess.run(starts, env=dict(pc.env, T_PURGE="1", T_DIE=str(n)), capture_output=True, timeout=120, cwd=pc.top).returncode
+        if code == 0:
+            break
+        assert code == 77, (n, code)
+        if pc.values(UNINSTALL):
+            assert os.path.isfile(pc.app_exe), n
+            assert pc.start(starts, T_PURGE="1").startswith("+"), n
+        else:
+            assert set(files(pc.home)) <= {"app/CinderInstaller.exe", "install.ps1", "CinderInstaller.removing.exe"}, n
+            assert pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1").startswith("+"), n
+        wait_until_gone(pc.app_exe, os.path.join(pc.home, "CinderInstaller.removing.exe"))
+        assert files(pc.home) == [] and pc.values(UNINSTALL) is None, n
+    assert 15 < n < 199
+
+
+def test_a_copy_left_by_an_older_installer_goes(pc):
+    """It was ended after it had moved itself: the entry starts nothing. Any installer finishes it, also that copy itself."""
+    moved = os.path.join(pc.home, "CinderInstaller.removing.exe")
+    for exe in (pc.exe, moved):
+        pc.install(f'"{pc.app_exe}" --uninstall')
+        os.replace(pc.app_exe, moved)
+        assert pc.start(f'"{exe}" --uninstall', T_PURGE="1").startswith("+")
+        wait_until_gone(pc.app_exe, moved)
+        assert files(pc.home) == [] and pc.values(UNINSTALL) is None
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_a_script_that_does_not_know_what_to_keep_is_not_started(pc, stuck):
+    script = os.path.join(pc.home, "install.ps1")
+    pc.install(f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{script}" -Uninstall')
+    pc.put("install.ps1", 'Set-Content "$PSScriptRoot\\..\\started.txt" x\nexit 0\n')
+    owned = os.path.join(pc.home, "updates", "mine")
+    pc.put("install.json", json.dumps({"phoenix_owned": owned}))
+    pc.put("updates/mine/files/Discord.exe")
+    held = in_use(pc.put("settings.json")) if stuck else None
+    assert pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1").startswith("!" if stuck else "+")
+    if stuck:   # and the entry doesn't start it either
+        held.close()
+        assert pc.values(UNINSTALL)["UninstallString"] == f'"{pc.app_exe}" --uninstall'
+        assert pc.start(pc.values(UNINSTALL)["UninstallString"], T_PURGE="1").startswith("+")
+        wait_until_gone(pc.app_exe, os.path.join(pc.home, "CinderInstaller.removing.exe"))
+    assert not os.path.exists(os.path.join(pc.top, "local", "started.txt"))
+    assert files(pc.home) == ["updates/mine/.cinder-keep", "updates/mine/files/Discord.exe"]
+
+
+def test_a_script_that_cannot_be_read_stops(pc):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    before = files(pc.home)
+    with locked(os.path.join(pc.home, "install.ps1")):
+        said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
+    assert said.startswith("!") and "install.ps1 could not be read" in said, said
+    assert files(pc.home) == before
+    pc.finish()
+
+
+@pytest.mark.parametrize("link", ["userplugins", "userplugins/own/linked", "themes/a", "builds/phoenix-9.9.9", "builds/phoenix-2.0.7/x", "updates/0.15.0", "phoenix/phoenix-2.0.9/x"])
+def test_only_the_link_goes(pc, link):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    theirs = Path(pc.top, "theirs", "deep")
+    theirs.mkdir(parents=True)
+    (theirs / "a.txt").write_text("mine")
+    pc.put("phoenix/.cinder-phoenix")
+    at = Path(pc.home, *link.split("/"))
+    at.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(theirs.parent)], check=True, stdout=subprocess.DEVNULL)
+    try:
+        said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
+        assert said.startswith("+") and not os.path.lexists(at), said
+        assert (theirs / "a.txt").read_text() == "mine" and files(pc.home) == []
+    finally:
+        if os.path.lexists(at):
+            os.rmdir(at)   # the link only
+
+
+def test_names_in_another_case(pc):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    for n in ("UserPlugins/a.js", "THEMES/a.css", "Settings.json", "Phoenix/.cinder-phoenix", "Phoenix/PHOENIX-2.0.9/Discord.exe", "Phoenix/Install-State/phoenix.toml", "Builds/phoenix-2.0.7/x"):
+        pc.put(n)
+    said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
+    assert said.startswith("+") and "Left in" not in said, said
+    assert files(pc.home) == []
 
 
 def test_an_entry_that_starts_the_script_keeps_it(pc):

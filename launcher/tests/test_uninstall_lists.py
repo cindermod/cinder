@@ -111,7 +111,28 @@ def test_the_name_of_a_file_never_deletes_a_folder():
     folders = {n for n in DATA if n in ("userplugins", "themes")}
     assert len(folders) == 2
     assert "$e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')" in PS
-    assert 'if (folder == (name == L"userplugins" || name == L"themes")) gone(path, folder);' in CPP
+    assert 'if (folder == (same_name(name, L"userplugins") || same_name(name, L"themes"))) gone(path, folder);' in CPP
+
+
+def test_names_are_compared_as_windows_does():
+    """Whatever the case: a folder called Themes is the one that is called themes."""
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    assert re.findall(r"\b(?:name|part|entry)\b [!=]= L?\"", cpp) == []
+
+
+def test_a_link_is_removed_and_never_followed():
+    tree = CPP[CPP.index("bool remove_tree("):]
+    tree = tree[:tree.index("\n}\n")]
+    assert "SHFileOperation" not in CPP and tree.count("remove_tree(p)") == 1
+    assert "if ((a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT)) {" in tree
+    assert "!(e.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) remove_tree(p);" in tree
+
+
+def test_an_older_script_is_not_started():
+    """It would delete Cinder's folders as a whole. This one says what it keeps, so it is."""
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    assert "readable && !old_script && (" in cpp and cpp.count("undo_script_install(") == 1
+    assert ".cinder-keep" in PS
 
 
 def test_nothing_is_deleted_without_a_name():
@@ -162,8 +183,8 @@ def test_a_recorded_download_is_marked_before_anything_goes():
     ps = PS[PS.index("function Remove-Cinder {"):]
     assert ps.index("{ Mark-Recorded $script:CinderHome }") < ps.index("Act ")
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
-    assert cpp.index("mark_recorded(home)") < cpp.index("MoveFileExW(") < cpp.index("undo_script_install(")
-    assert PS.count("'.cinder-keep'") == 2 and CPP.count('.cinder-keep"') == 2
+    assert cpp.index("mark_recorded(home)") < cpp.index("CopyFileW(") < cpp.index("ReplaceFileW(") < cpp.index("MoveFileExW(") < cpp.index("undo_script_install(")
+    assert PS.count("'.cinder-keep'") == 2 and CPP.count('\\.cinder-keep"') == 2
 
 
 def test_the_uninstall_entry_goes_last():
@@ -181,7 +202,9 @@ def test_the_uninstall_entry_goes_last():
     assert "RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key()" not in CPP
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
     entry = cpp.index("stuck = remove_entry(home)")
-    assert cpp.rindex("gone(") < entry < cpp.index("if (!stuck.empty())")
+    # after it only the program that the entry started, and a failure there is told too
+    assert re.findall(r"gone\([^;]*;", cpp[entry:]) == ["gone(entry_exe, false);"]
+    assert entry < cpp.index("gone(entry_exe, false)") < cpp.index("if (!stuck.empty()) {\n        back_in_app()")
     assert len(re.findall(r"(?<!stuck \+= )delete_files\(|(?<!\? !)remove_(?:tree|ours)\(", cpp)) == 0, "a delete whose failure nobody hears of"
     assert "remove_tree(" not in cpp[entry:] and "remove_ours(" not in cpp[entry:] and "delete_files(" not in cpp[entry:]
 
