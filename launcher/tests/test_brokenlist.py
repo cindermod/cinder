@@ -181,6 +181,8 @@ def test_a_server_that_is_down_holds_only_the_first_start_up(tmp_path):
         assert took(slow) >= 0.55
         assert took(Server(signed(made=300))) < 0.4 and not note.exists()    # it answers again
         took(Server(OSError("no network")))
+        assert took(Server(signed(made=301), delay=0.3)) < 0.25 and not note.exists()   # later than this start waits, but in time
+        took(Server(OSError("no network")))
         assert bl.is_down(str(tmp_path))
         took(Server(urllib.error.HTTPError("x", 404, "no list", {}, None)))  # it is there, only the list isn't
         assert not note.exists()

@@ -113,14 +113,16 @@ def hooks_left(e, others, system):
     symbols that are off for the same Discord."""
     out = []
     for n, (own, shared) in sorted(mapimpact.hooks(set(e.get("plugins", [])), system).items()):
-        if own or any(others >= set(symbols) for _, symbols in shared):     # one of them named in full: it was thought of
+        still = [(what, [s for s in symbols if s not in others]) for what, symbols in shared]
+        still = [(what, symbols) for what, symbols in still if symbols]
+        if own or shared and not still:
             continue
         if not shared:
             out.append(f"  {n} has no hook of its own, and this tool knows no other that it works through. If Discord itself crashes, "
                        "find the symbol in the crash report and add it")
             continue
         out.append(f"  CAREFUL: {n} has no hook of its own. Cinder's hooks it works through stay in, so a crash in one of them goes on:")
-        for what, symbols in shared:
+        for what, symbols in still:
             can = [s for s in symbols if not NEEDED_SYMBOLS.fullmatch(s)]
             out.append(f"    {what}: " + (f'add to "symbols": {", ".join(can)}' if can else "Cinder needs that one, only an update can help"))
     return out

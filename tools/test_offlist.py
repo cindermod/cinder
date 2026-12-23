@@ -117,30 +117,61 @@ def test_the_same_names_are_needed_here_and_in_the_runtime():
             assert there == bool(offlist.NEEDED_SYMBOLS.fullmatch(n)), n
 
 
-@pytest.mark.parametrize("plugin, symbols", [
-    ("RoleColorEverywhere", "voice_name_leaf, voice_user_row"), ("ForceOwnerCrown", "member_row_a, member_row_b, member_row_c"),
-    ("MessageLogger", "text_paint, wrapped_line_paint, shaped_line_paint, shaped_line_paint_runs, rich_text_glyph_runs"),
-    ("LoadingQuotes", "loading_tip_text"), ("PictureInPicture", "experiment_eval_bool"),
+PAINT = "text_paint, wrapped_line_paint, shaped_line_paint, shaped_line_paint_runs, rich_text_glyph_runs"
+
+
+def still_in(tmp_path, plugin, symbols="", *more):
+    """{what stays hooked: the rest of its line}, as show says it for one plugin with these symbols."""
+    entry = {**ENTRY, "plugins": [plugin], "symbols": symbols.split(", ") if symbols else []}
+    code, text = run("show", draft(tmp_path, entry, *more))
+    assert code == 0
+    lines = iter(text.split("\n"))
+    if not any(line.startswith(f"  CAREFUL: {plugin} has no hook of its own") for line in lines):
+        assert "no hook of its own" not in text
+        return {}
+    out = {}
+    for line in lines:
+        if not line.startswith("    "):
+            break
+        what, rest = line.strip().split(": ", 1)
+        out[what] = rest
+    return out
+
+
+@pytest.mark.parametrize("plugin, what, symbols", [
+    ("RoleColorEverywhere", "names in a voice channel", "voice_name_leaf, voice_user_row"), ("RoleColorEverywhere", "the painting of text", PAINT),
+    ("ForceOwnerCrown", "names in the member list", "member_row_a, member_row_b, member_row_c"), ("MessageLogger", "the painting of text", PAINT),
+    ("LoadingQuotes", "the loading screen", "loading_tip_text"), ("PictureInPicture", "the check for Discord's experiments", "experiment_eval_bool"),
 ])
-def test_a_plugin_whose_hook_stays_in_is_named_with_the_symbols(tmp_path, plugin, symbols):
-    entry = {**ENTRY, "plugins": [plugin], "symbols": []}
-    code, text = run("show", draft(tmp_path, entry))
-    assert code == 0 and f"CAREFUL: {plugin} has no hook of its own" in text and f'add to "symbols": {symbols}' in text
-    code, text = run("show", draft(tmp_path, {**entry, "symbols": symbols.split(", ")}))
-    assert code == 0 and "no hook of its own" not in text
-    if "," in symbols:                                                          # one of several isn't enough
-        assert "no hook of its own" in run("show", draft(tmp_path, {**entry, "symbols": symbols.split(", ")[:1]}))[1]
+def test_a_plugin_whose_hook_stays_in_is_named_with_the_symbols(tmp_path, plugin, what, symbols):
+    said = still_in(tmp_path, plugin)
+    assert said[what] == f'add to "symbols": {symbols}'
+    # one hook named: only that one is no longer said
+    assert still_in(tmp_path, plugin, symbols) == {k: v for k, v in said.items() if k != what}
+    first, _, rest = symbols.partition(", ")
+    if rest:                                                        # half of one: the other half is still in
+        assert still_in(tmp_path, plugin, first)[what] == f'add to "symbols": {rest}'
+    # all of them named, as told: nothing left to say
+    named = ", ".join(v.split(": ", 1)[1] for v in said.values())
+    assert still_in(tmp_path, plugin, named) == {}
     # named in another entry for the same Discord: fine too; for another Discord: not
-    for build, told in (("2.0.101321", False), ("2.0.5", True)):
-        code, text = run("show", draft(tmp_path, entry, {**ENTRY, "build": build, "plugins": [], "symbols": symbols.split(", ")}))
-        assert code == 0 and ("no hook of its own" in text) == told
+    for build, left in (("2.0.101321", {}), ("2.0.5", said)):
+        assert still_in(tmp_path, plugin, "", {**ENTRY, "build": build, "plugins": [], "symbols": named.split(", ")}) == left
+
+
+def test_typing_tweaks_alone(tmp_path):
+    said = still_in(tmp_path, "TypingTweaks")                       # it colours names where text is painted, not in voice rows
+    assert said == {"the painting of text": f'add to "symbols": {PAINT}', "the making of short texts": "Cinder needs that one, only an update can help"}
+
+
+def test_role_colors_with_only_the_voice_rows_named(tmp_path):
+    assert still_in(tmp_path, "RoleColorEverywhere", "voice_name_leaf, voice_user_row") == {"the painting of text": f'add to "symbols": {PAINT}'}
 
 
 def test_what_stays_in_is_said_right(tmp_path):
     def show(plugin):
         return run("show", draft(tmp_path, {**ENTRY, "plugins": [plugin], "symbols": []}))[1]
     assert "no hook of its own" not in show("PinDMs") and "no hook of its own" not in show("GifPaste")
-    assert "Cinder needs that one" in show("TypingTweaks")
     assert "knows no other that it works through" in show("NoF1") and "CAREFUL" not in show("NoF1")
     # every symbol in the table exists, and somewhere in the runtime
     for what, _, symbols in mapimpact.HOOKS:

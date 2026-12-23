@@ -171,10 +171,11 @@ class Asking:
     """What begin() started. wait(): until the server answered, at most `secs` after begin()."""
 
     def __init__(self, thread=None, home=None, secs=0.0):
-        self.thread, self.home, self.until = thread, home, time.monotonic() + secs
+        self.thread, self.home, self.began = thread, home, time.monotonic()
+        self.until = self.began + secs
 
     def late(self):
-        return time.monotonic() >= self.until
+        return time.monotonic() >= self.began + ASK_SECS
 
     def wait(self):
         if self.thread:
