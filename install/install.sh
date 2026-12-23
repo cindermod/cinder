@@ -1209,11 +1209,84 @@ can_ssh_verify() {
    case $(/usr/bin/ssh-keygen -Y x 2>&1 </dev/null) in *"option -- Y"* | *"option -- 'Y'"*) return 1 ;; esac
 }
 
+# ssh_verify_py KEY PURPOSE FILE SIGNATURE: the same with python3, for a Linux without ssh-keygen. Ed25519 as in
+# RFC 8032 and OpenSSH's PROTOCOL.sshsig, checking only (as patcher/ed25519.py and launcher/updater.py, which
+# aren't here yet). It says "the signature is good": ending with 0 alone is no yes. launcher/tests/test_installer_signature.py has the official test vectors.
+ssh_verify_py() {
+   python3 -I - "$@" <<'PY'
+import base64, hashlib, sys
+p = 2 ** 255 - 19
+q = 2 ** 252 + 27742317777372353535851937790883648493
+d = -121665 * pow(121666, p - 2, p) % p
+def add(P, Q):
+    a, b = (P[1] - P[0]) * (Q[1] - Q[0]) % p, (P[1] + P[0]) * (Q[1] + Q[0]) % p
+    c, e = 2 * P[3] * Q[3] * d % p, 2 * P[2] * Q[2] % p
+    E, F, G, H = b - a, e - c, e + c, b + a
+    return E * F % p, G * H % p, F * G % p, E * H % p
+def mul(s, P):
+    Q = (0, 1, 1, 0)
+    while s:
+        if s & 1: Q = add(Q, P)
+        P, s = add(P, P), s >> 1
+    return Q
+def point(raw):
+    y = int.from_bytes(raw, "little")
+    odd, y = y >> 255, y & (1 << 255) - 1
+    x2 = (y * y - 1) * pow(d * y * y + 1, p - 2, p) % p
+    x = pow(x2, (p + 3) // 8, p)
+    if (x * x - x2) % p: x = x * pow(2, (p - 1) // 4, p) % p
+    if y >= p or (x * x - x2) % p or (odd and not x): raise ValueError("not a point")
+    if x & 1 != odd: x = p - x
+    return x, y, 1, x * y % p
+def ed25519(public, data, sig):
+    if len(public) != 32 or len(sig) != 64: raise ValueError("wrong length")
+    A, R, s = point(public), point(sig[:32]), int.from_bytes(sig[32:], "little")
+    if s >= q: raise ValueError("not reduced")
+    k = int.from_bytes(hashlib.sha512(sig[:32] + public + data).digest(), "little") % q
+    L, M = mul(s, point(b"\x58" + b"\x66" * 31)), add(R, mul(k, A))
+    if (L[0] * M[2] - M[0] * L[2]) % p or (L[1] * M[2] - M[1] * L[2]) % p: raise ValueError("not made for this release")
+def fields(blob, count):
+    out = []
+    for _ in range(count):
+        n = int.from_bytes(blob[:4], "big")
+        if len(blob) < 4 + n: raise ValueError("cut short")
+        out, blob = out + [blob[4:4 + n]], blob[4 + n:]
+    if blob: raise ValueError("something after the end")
+    return out
+def check(pinned, purpose, data, armored):
+    lines = armored.decode("ascii").strip().splitlines()
+    if len(lines) < 3 or lines[0] != "-----BEGIN SSH SIGNATURE-----" or lines[-1] != "-----END SSH SIGNATURE-----": raise ValueError("not an SSH signature")
+    blob = base64.b64decode("".join(lines[1:-1]), validate=True)
+    if blob[:10] != b"SSHSIG\0\0\0\1": raise ValueError("not a version 1 SSH signature")
+    key, space, reserved, hashed, sig = fields(blob[10:], 5)
+    if key != base64.b64decode(pinned.split()[1], validate=True): raise ValueError("made with another key")
+    if space != purpose.encode() or reserved or hashed not in (b"sha512", b"sha256"): raise ValueError("made for something else")
+    (kind, public), (sig_kind, raw) = fields(key, 2), fields(sig, 2)
+    if kind != b"ssh-ed25519" or sig_kind != kind: raise ValueError("not an Ed25519 signature")
+    parts = space, reserved, hashed, hashlib.new(hashed.decode(), data).digest()
+    ed25519(public, b"SSHSIG" + b"".join(len(x).to_bytes(4, "big") + x for x in parts), raw)
+try:
+    check(sys.argv[1], sys.argv[2], *(open(name, "rb").read() for name in sys.argv[3:]))
+except Exception as e:
+    sys.exit(f"release signature: {e}")
+print("the signature is good")
+PY
+}
+
 verify_manifest() {
    [ -n "$release_key" ] || die "This script has no release key, so it can't check a release"
-   can_ssh_verify || die "Setup stopped because there is no ssh-keygen that can check a release (OpenSSH 8.1 or newer). On Ubuntu and Debian it is in the package openssh-client, elsewhere in openssh."
+   if can_ssh_verify; then vm_by=ssh
+   elif [ "$os" = linux ] && need python3; then vm_by=python
+   else die "Setup stopped because there is no ssh-keygen that can check a release (OpenSSH 8.1 or newer). On Ubuntu and Debian it is in the package openssh-client, elsewhere in openssh."
+   fi
    fetch_small "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 16384 2>>"$log" ||
       die "could not download the release signature${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
+   if [ "$vm_by" = python ]; then
+      vlog "no ssh-keygen that can check signatures: python3 checks the release signature"
+      vm_said=$(ssh_verify_py "$release_key" cinder-release-text "$man" "$man.sig" 2>>"$log") && [ "$vm_said" = "the signature is good" ] ||
+         die "Release signature verification failed"
+      return 0
+   fi
    printf 'cinder %s\n' "$release_key" >"$work/allowed" || die "Could not prepare release verification"
    /usr/bin/ssh-keygen -Y verify -f "$work/allowed" -I cinder -n cinder-release-text \
       -s "$man.sig" <"$man" >>"$log" 2>&1 || die "Release signature verification failed"

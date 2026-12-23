@@ -340,7 +340,7 @@ def test_install_ps1_takes_a_signed_release_in_every_console(release, tmp_path, 
         pytest.skip("this Windows has no ssh-keygen")
     S.write_signatures(r.folder, r.seed, r.key)
     text = (ROOT / "install/install.ps1").read_bytes().decode("utf-8")
-    (tmp_path / "functions.ps1").write_text(text[text.index("function Ssh-Keygen {"):text.index("function Asset(")]
+    (tmp_path / "functions.ps1").write_text(text[text.index("function Ed-Int("):text.index("function Asset(")]
                                             + "function Check-Base { }\n", encoding="ascii")
     (tmp_path / "check.ps1").write_text(PS_CHECK, encoding="ascii")
     (tmp_path / "work").mkdir()
@@ -359,5 +359,6 @@ def test_install_ps1_takes_a_signed_release_in_every_console(release, tmp_path, 
     assert "Release signature verification failed" in run()
     manifest.write_bytes(good)
     (tmp_path / "no-ssh").touch()
-    said = run()
-    assert "refused: Setup stopped because this Windows has no ssh-keygen" in said and "could not read" not in said
+    assert run() == f"{codepage} {codepage} taken 1.0.0"        # (checked by install.ps1 itself)
+    manifest.write_bytes(good + b" ")
+    assert "Release signature verification failed: not made for this release" in run()
