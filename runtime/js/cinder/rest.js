@@ -1,5 +1,5 @@
 // Vencord's RestAPI over Phoenix's own REST client (core/rest.cpp): requests carry Phoenix's
-// headers and go through its rate limiting; no token is ever read by Cinder.
+// headers and go through its rate limiting; Cinder adds no login of its own to them and doesn't look at Phoenix's.
 //   RestAPI.get({ url: "/users/@me", query: { with_counts: true } }) -> { ok, status, body, text }
 // A FormData body (or a Blob, or Discord's `attachments: [{ name, file, filename }]` option, with
 // `body` then sent as payload_json) goes out as multipart/form-data, as Discord's client sends
