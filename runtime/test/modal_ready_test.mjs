@@ -15,15 +15,18 @@ const C = bootCinder({
 });
 const pass = async ms => { for (const end = clock + ms; clock < end;) { clock += 50; C.tick(); await new Promise(setImmediate); } };
 globalThis.said = [];
+globalThis.how = { modalKey: "early" };
 await bundle({ ts: `
     import definePlugin from "@utils/types";
     import { openModalWhenReady } from "@utils/modal";
     definePlugin({
         name: "Early", description: "d", authors: [],
         start() {
+            if (!globalThis.how) return;
+            const { tag = "", ...how } = globalThis.how;
             openModalWhenReady(() => null, {
-                modalKey: "early",
-                onOpen: () => globalThis.said.push("open"),
+                ...how,
+                onOpen: () => globalThis.said.push("open" + tag),
                 onCloseCallback: seen => globalThis.said.push("closed " + seen),
                 onUnavailable: () => globalThis.said.push("another way"),
             });
@@ -64,6 +67,27 @@ check("off and on again: one window", [opened.splice(0), news()], [["early"], ["
 stop();
 C.modalClosed("early");
 news();
+
+// ---- off and on again before the first try: the old wait ends, also when nothing takes its place under its key
+for (const how of [{ modalKey: "early" }, {}]) {
+    globalThis.how = how;
+    windows = false;
+    start();
+    await pass(100);
+    stop();
+    start();
+    await pass(100);
+    windows = true;
+    await pass(1500);
+    const keys = opened.splice(0);
+    check(`off and on after 100 ms ${how.modalKey ? "with" : "without"} a key: one window`, [keys.length, news()], [1, ["open"]]);
+    stop();
+    for (const key of keys) C.modalClosed(key);
+    news();
+}
+globalThis.how = { modalKey: "early" };
+
+// ---- never ready
 windows = false;
 start();
 await pass(11000);
@@ -82,5 +106,33 @@ C.modalDrawn("early");
 C.modalClosed("early");
 await pass(1000);
 check("closed once it was on the screen: closed", [opened.splice(0), news()], [["early"], ["open", "closed true"]]);
+stop();
+news();
+// Dropped once the plugin runs again: the new start's window comes, and nothing of the old one
+globalThis.how = { modalKey: "early", tag: " 1" };
+start();
+await pass(50);
+stop();
+globalThis.how = { modalKey: "early", tag: " 2" };
+start();
+await pass(50);
+check("off and on while Phoenix has it: not twice", [opened.splice(0), news()], [["early"], ["open 1"]]);
+C.modalClosed("early");
+await pass(1000);
+check("... dropped then: the new one's comes, once", [opened.splice(0), news()], [["early"], ["open 2"]]);
+C.modalDrawn("early");
+C.modalClosed("early");
+await pass(1000);
+check("... and closed it is closed", [opened.splice(0), news()], [[], ["closed true"]]);
+stop();
+start();
+await pass(50);
+stop();
+globalThis.how = null;
+start();
+await pass(50);
+C.modalClosed("early");
+await pass(1000);
+check("dropped, and the new start opens none: not opened again", [opened.splice(0), news()], [["early"], ["open 2"]]);
 stop();
 done();

@@ -643,7 +643,7 @@ JSValue n_draft_text(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return JS_NewStringLen(ctx, t.data(), t.size());
 }
 // modalOpen(key): opens Cinder modal `key` (its tree is the slot "modal:<key>"); false when
-// modals are off. Cinder.modalDrawn(key) runs once it is on the screen, which can be seconds later, and
+// modals are off. Cinder.modalDrawn(key) runs once it is built into a frame, which can be seconds later, and
 // Cinder.modalClosed(key) once it is closed, by modalClose or by Phoenix.
 JSValue n_modal_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     static bool listening = false;
