@@ -43,6 +43,16 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## NewGuildSettings (show all channels)
+
+Changes settings of the account: only on an account whose owner agreed.
+1. Join a community server that shows only some of its channels to new members. After a few seconds all
+   channels are in the list, and "Show All Channels" in the server's menu is ticked.
+2. Untick it: it stays unticked, also after a restart.
+3. "Apply NewGuildSettings" in the server's menu ticks it again.
+4. A server that is no community, and one with the plugin's setting off: nothing but the notification
+   settings changes. The log has no "could not show all channels".
+
 ## StickerPaste
 Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
