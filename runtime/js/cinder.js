@@ -2479,14 +2479,12 @@
         endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
-        // what describe() says about the plugins it defined, and whether each would have switched
-        // itself on (wantsOn).
+        // what describe() says about the plugins it defined.
         beginUser() { usersOnly = true; defining = []; },
         endUser() {
             const names = new Set(defining ?? []);
             defining = null;
-            return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name))
-                .map(p => ({ ...p, wantsOn: wantsOn(byName.get(p.name)) })));
+            return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
         // The user plugins that wait for the user's answer changed: js/cinder/userplugins.js asks.
         userPluginsChanged() { globalThis.__cinder.askUserPlugins?.(); },

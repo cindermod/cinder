@@ -32,7 +32,8 @@ async function session(questions, { modal = true, bar = true, saves = true, miss
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
     const tree = () => JSON.parse(slots.get("modal:cinder-user-plugin") || "null");
     const wait = async ms => { clock += ms; C.tick(); await new Promise(setImmediate); };
-    return { C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
+    const long = async () => { for (const ms of [100, 1600, 100]) await wait(ms); };   // the window is drawn, may be answered, is drawn again
+    return { long, C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
 }
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const text = t => nodes(t).map(x => x.s ?? "").join(" ");
@@ -52,6 +53,9 @@ check("one question at a time", s.dialogs, ["cinder-user-plugin"]);
 ok("new: which file, and what a plugin can do",
     ["Run foo.js?", "read your messages", "in your name", "anybody on the internet", "trust the person"].every(x => text(s.tree()).includes(x)), text(s.tree()));
 check("showing it is no answer", s.answers, []);
+click(s, "Allow (in a moment)");
+check("a click in the first moment is no yes, the question stays", [s.answers, text(s.tree()).includes("Run foo.js?")], [[], true]);
+await s.long();
 click(s, "Allow");
 check("Allow: yes for exactly these files", s.answers, [["foo.js", "11", true]]);
 ok("Allow: says when it starts", s.toasts.at(-1)?.includes("next time you open Discord"));
@@ -74,6 +78,7 @@ click(s, "Keep it off");
 await s.wait(500);
 s.ask({ ...fresh, count: 3 });
 check("refused and switched on: asked again", [s.dialogs.length, text(s.tree()).includes("Run foo.js?")], [3, true]);
+await s.long();
 click(s, "Allow", 2);
 check("a double click on Allow is one yes, and no error", [s.answers.at(-1), s.answers.length, s.toasts.filter(x => x.includes("could not")).length], [["foo.js", "11", true], 2, 0]);
 await s.wait(500);
@@ -82,13 +87,11 @@ check("one switched on later is asked about", [s.dialogs.length, text(s.tree()).
 
 s = await session([fresh], { saves: false });
 s.ready();
+await s.long();
 click(s, "Allow");
 ok("an answer that can't be saved: says that it stays off", s.toasts.at(-1)?.includes("stays off"), JSON.stringify(s.toasts));
 
 // ---- why nothing runs
-s = await session([{ ...fresh, key: "", sha256: "", name: "", count: 0, problem: "write" }]);
-s.ready(); s.ready();
-check("the record can't be written: a notice with the reason, no question", [s.dialogs, s.notices.length, s.notices[0]?.message.includes("disk is full")], [[], 1, true]);
 s = await session([{ ...fresh, sha256: "", problem: "big" }, changed]);
 s.ready();
 await s.wait(500);
@@ -107,6 +110,9 @@ check("Dismiss is no answer", s.answers, []);
 s = await session([fresh], { modal: false });
 s.ready();
 s.C.noticeEvent(s.notices[0].id, "button");
+check("its button in the first moment: nothing", s.answers, []);
+await s.long();
+s.C.noticeEvent(s.notices[0].id, "button");
 check("its button: yes", s.answers, [["foo.js", "11", true]]);
 s = await session([fresh], { modal: false, bar: false });
 s.ready();
@@ -114,7 +120,12 @@ check("neither window nor bar: a notification that says what a click does", [s.n
 s.C.notificationClick(s.notifications[0].id);
 check("a click on it is no yes, but brings the question", [s.answers, s.notifications.length, s.notifications[1]?.title, s.notifications[1]?.body.startsWith("Click here to allow it.")], [[], 2, "Allow foo.js?", true]);
 s.C.notificationClick(s.notifications[1].id);
+check("the second half of a double click: no yes, it is shown again", [s.answers, s.notifications.length, s.notifications[2]?.title], [[], 3, "Allow foo.js?"]);
+await s.long();
 s.C.notificationClick(s.notifications[1].id);
+check("the old one does nothing any more", s.answers, []);
+s.C.notificationClick(s.notifications[2].id);
+s.C.notificationClick(s.notifications[2].id);
 check("a click on that one: yes, once", s.answers, [["foo.js", "11", true]]);
 
 // ---- READY came before Cinder's hooks: no CONNECTION_OPEN
@@ -145,7 +156,7 @@ let caught = "";
 try { s.C.definePlugin({ name: "BuiltIn", authors: [] }); } catch (e) { caught = e.message; }
 const about = JSON.parse(s.C.endUser());
 ok("a built-in plugin's name can't be taken", caught.includes("duplicate"), caught);
-check("endUser: only what the file defined, and that it wanted to be on", about.map(p => [p.name, p.wantsOn, p.flux]), [["Pushy", true, ["READY"]]]);
+check("endUser: only what the file defined", about.map(p => [p.name, p.flux]), [["Pushy", ["READY"]]]);
 check("not required, not on by default, not hidden", [about[0].required, about[0].enabledByDefault, about[0].hidden], [false, false, false]);
 check("a built-in one keeps all of that", JSON.parse(s.C.describe()).filter(p => p.name === "BuiltIn").map(p => [p.required, p.enabledByDefault]), [[true, true]]);
 s.C.sync();

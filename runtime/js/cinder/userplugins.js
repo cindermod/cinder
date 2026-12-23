@@ -35,8 +35,6 @@ export const TRUST = "Only allow it if you trust the person who made it. Nobody 
 
 // Not questions: why something in the folder doesn't run.
 export const PROBLEMS = {
-    write: () => "The plugins from your plugins folder are off for now: Cinder can't write user-plugins.json. Check if your disk is full, then restart Discord.",
-    read: () => "The plugins from your plugins folder are off for now, because Cinder can't read that folder. Restart Discord to try again.",
     big: q => `${q.name} is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run.`,
 };
 
@@ -46,8 +44,19 @@ function answer(q, yes) {
     else if (yes) showToast(`${q.name} starts the next time you open Discord.`, Toasts.Type.SUCCESS);
 }
 
+// Questions come up by themselves, maybe right under a click that was meant for something else: a yes counts
+// only after this many ms.
+const WAIT = 1500;
+function shownLongEnough() {
+    let yes = false;
+    setTimeout(() => { yes = true; }, WAIT);
+    return () => yes;
+}
+
 function Question({ q, reply }) {
     const t = texts(q);
+    const [ready, setReady] = C.useState(false);
+    C.useEffect(() => { setTimeout(() => setReady(true), WAIT); }, []);
     return h(ModalRoot, {},
         h(ModalHeader, {}, h("span", { style: { fontSize: 22, fontWeight: 700 } }, t.title)),
         h(ModalContent, { style: { gap: 12 } },
@@ -57,7 +66,7 @@ function Question({ q, reply }) {
                 ...POWERS.map(p => h("span", {}, "• " + p))),
             h("span", {}, TRUST)),
         h(ModalFooter, {},
-            h("button", { onClick: () => reply(true) }, "Allow"),
+            h("button", { onClick: () => reply(true) }, ready ? "Allow" : "Allow (in a moment)"),
             h("button", { onClick: () => reply(false), style: { background: "#ffb76b", color: "#16182c" } }, "Keep it off")));
 }
 
@@ -76,14 +85,30 @@ function next() {
     showing = true;
     const done = () => { showing = false; setTimeout(next, 300); };
     let replied = false;   // a double click is one answer
+    const mayAllow = shownLongEnough();
     const key = openModal(props => h(Question, { q, reply(yes) {
-        if (replied) return;
+        if (replied || (yes && !mayAllow())) return;
         replied = true;
         answer(q, yes);
         props.onClose();
     } }), { modalKey: "cinder-user-plugin", onCloseCallback: done });
     if (hasModalOpen(key)) return;
 
+    // The second notification below. A click uses a notification up, so one that came too early shows it again.
+    const confirm = () => {
+        const mayAllow = shownLongEnough();
+        showNotification({
+            title: `Allow ${q.name}?`,
+            body: `Click here to allow it. If you don't, it stays off. ${TRUST}`,
+            permanent: true,
+            onClick() {
+                if (replied) return;
+                if (!mayAllow()) return confirm();
+                replied = true;
+                answer(q, true);
+            },
+        });
+    };
     // macOS and builds without the modal layer: the notice bar, whose Dismiss is no answer.
     showNotice({
         message: `${texts(q).title} Plugins from outside Cinder can read your messages and act in your name.`,
@@ -91,19 +116,10 @@ function next() {
         // Without the bar it is a Windows notification. A click on one is easily made without reading it, so it is no
         // yes yet: it brings a second one that says what the next click does.
         notificationButton: "Decide",
-        onNotificationClick: () => showNotification({
-            title: `Allow ${q.name}?`,
-            body: `Click here to allow it. If you don't, it stays off. ${TRUST}`,
-            permanent: true,
-            onClick: () => {
-                if (replied) return;
-                replied = true;
-                answer(q, true);
-            },
-        }),
+        onNotificationClick: confirm,
         buttonText: "Allow",
         callback: ({ dismiss }) => {
-            if (replied) return;
+            if (replied || !mayAllow()) return;
             replied = true;
             dismiss();
             answer(q, true);
