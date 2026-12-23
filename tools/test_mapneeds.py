@@ -447,7 +447,10 @@ def a_log(platform, without=(), more=()):
 
 @pytest.mark.parametrize("said, off", [
     ("NOT in: text_paint @ +0x10: MH_ERROR_NOT_EXECUTABLE", {"hooks", "text"}), ("NOT in: +0x10: MH_ERROR_NOT_EXECUTABLE", {"hooks"}),
-    ("on their own after it: text_paint @ +0x10", set()),
+    ("on their own after it: text_paint @ +0x10", set()), ("NOT in: theme_current/theme_other @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "toasts"}),
+    ("NOT in: shown_notice_get @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "notices"}), ("NOT in: workspace_lookup @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "modals"}),
+    ("NOT in: ui_site_settings_footer @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "version"}),
+    ("NOT in: message_menu_item @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "menu"}), ("NOT in: rest_future_poll @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "requests"}),
     ("NOT in: gateway_parse_b @ +0x20: MH_ERROR_MEMORY_PROTECT; off again with them: gateway_parse_a @ +0x10", {"hooks", "gateway"})])
 def test_startcheck_a_hook_that_didnt_go_in(said, off):
     group = "hooks: batch Cinder: "
@@ -529,6 +532,8 @@ def test_startcheck_knows_the_runtimes_lines():
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
         assert set(features) == listed | ({"hooks", "plugincode", "gateway"} if platform == "win" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
+        for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
+            assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)
         for needed, off in features.values():
             for piece in (w for x in needed for w in x.split("|")):
                 if piece.startswith("hook "):

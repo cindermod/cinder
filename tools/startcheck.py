@@ -76,6 +76,16 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
          "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
          "requests": "Cinder's own web requests"}
+# Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
+# line says that they didn't go in.
+IN_GROUPS = {"win": {
+    "toasts": ("theme_current",),
+    "notices": ("shown_notice_get", "shown_notice_dismiss_click", "message_notice_new"),
+    "modals": ("workspace_lookup",),
+    "version": ("ui_site_settings_footer",),
+    "menu": ("message_menu_item", "message_menu_entry_item"),
+    "requests": ("rest_future_poll", "rest_future_drop", "rest_encode_body"),
+}}
 STATUS = {"toast: hook ", "inline icons: paint_line hook "}
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
   1. Discord's settings, then every Cinder page: is it filled, do the switches and dropdowns work?
@@ -127,6 +137,8 @@ def check(text, platform):
         said = next((x for x in lines if any(o in x for o in off)), None)
         if feature == "hooks" and failed:
             said = said or failed[0][0]
+        for name in IN_GROUPS.get(platform, {}).get(feature, ()):
+            said = said or next((x for x, gone in failed if re.search(rf"\b{name}\b", gone)), None)
         silent = []
         for piece in needed:
             ways = [there(way, lines) for way in piece.split("|")]
