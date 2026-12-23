@@ -6775,9 +6775,12 @@ def _ringtone_secret_roll(img):
     0x9b7cd40 on 2.0.101989). Halloween's and winter's rings are chosen before it. The roll is
     `random % 1000 == k`, as an inverse of 125 multiplied and rotated, compared; a `jae`
     goes to the plain ring, and otherwise an `and` with 1 << 32 keeps one more random bit: rax >> 32 then gives the name's length and rax == 0
-    its pointer. Returns the RVA of that `jae` (0x9b7d045). The runtime makes its rel8 0 (always
-    secret) and the `and` a `mov` (always the second name), so all of it, down to the two names and
-    their lengths, has to be exactly this."""
+    its pointer. Returns the RVA of that `jae` (0x9b7d045). The runtime makes the first byte of its
+    distance 0 (always secret) and the `and` a `mov` (always the second name), so all of it, down to the
+    two names and their lengths, has to be exactly this.
+    2.0.102180 (0xa465cd0, 0xa465f70) has the same roll with the name in rdi and the length in rbx, and
+    the plain ring too far away for a short `jae`: a near one, whose distance is under 0x100. The runtime
+    tells the two apart by the bytes; one that only knows the first leaves the second alone."""
     fn = _one({b for b, _ in funcs_referencing(img, "call_ringing_beat")}
               & {b for b, _ in funcs_referencing(img, "call_ringing_snow_halation")},
               "ringtone_secret_roll: the function picking the call ring")
@@ -6790,14 +6793,17 @@ def _ringtone_secret_roll(img):
             continue
         before = [("movabs", "rcx, 0x1cac083126e978d5"), ("imul", "rcx, rax"), ("movabs", "rdx, 0x1cac083126e978d1"),
                   ("add", "rdx, rcx"), ("ror", "rdx, 3"), ("movabs", "rcx, 0x4189374bc6a7f0"), ("cmp", "rdx, rcx")]
-        after = [("mov", "rcx, rax"), ("shr", "rcx, 0x20"), ("test", "rax, rax"), ("lea", "r14, [rcx + rcx*8 + 0x11]")]
+        near = bytes(x.bytes)[0] == 0x0f
+        length, picked = ("rbx", "rdi") if near else ("r14", "rbx")
+        after = [("mov", "rcx, rax"), ("shr", "rcx, 0x20"), ("test", "rax, rax"), ("lea", f"{length}, [rcx + rcx*8 + 0x11]")]
         if k < 7 or ops[k - 7:k] != before or ops[k + 3:k + 7] != after:
             raise PatchError(f"ringtone_secret_roll: the code around {x.address:#x} is not the known roll")
         beat, snow, pick, end = ins[k + 7:k + 11]
         plain = int(x.op_str, 16)
-        if bytes(x.bytes)[0] != 0x73 or (beat.mnemonic, snow.mnemonic) != ("lea", "lea") \
-                or not beat.op_str.startswith("rax, ") or not snow.op_str.startswith("rbx, ") \
-                or (pick.mnemonic, pick.op_str) != ("cmove", "rbx, rax") or (end.mnemonic, end.op_str) != ("jmp", hex(plain)):
+        jump = bytes(x.bytes)
+        if not (jump[0] == 0x73 or jump[:2] == b"\x0f\x83" and jump[2] and jump[3:] == b"\0\0\0") or (beat.mnemonic, snow.mnemonic) != ("lea", "lea") \
+                or not beat.op_str.startswith("rax, ") or not snow.op_str.startswith(f"{picked}, ") \
+                or (pick.mnemonic, pick.op_str) != ("cmove", f"{picked}, rax") or (end.mnemonic, end.op_str) != ("jmp", hex(plain)):
             raise PatchError(f"ringtone_secret_roll: {x.address:#x} does not pick between two names")
         for lea, name in ((beat, b"call_ringing_beat"), (snow, b"call_ringing_snow_halation")):
             at = img.rva_to_off(rip_target(lea))
@@ -6839,7 +6845,7 @@ def _sound_play(img):
     """NotificationVolume: Phoenix's play of a bundled in-app sound on its audio thread
     (discord-desktop-platform/src/sounds.rs), play(rcx, rdx, r8, volume: f32 in xmm3, play: u8,
     u64, u64, u8): with `play` set it posts a Play command carrying the volume (`movaps xmm6,
-    xmm3` ... `movss dword ptr [rcx + 0x48], xmm6`, tag 0x8000000000000001) to the audio
+    xmm3` ... `movss dword ptr [rcx + 0x48], xmm6`, tag 0x8000000000000001, on 2.0.102180 3) to the audio
     thread. It is what web's Sound.play is for Vencord's patch: the notification sound (the
     function naming "notification sound: playing"), the voice sounds (mute, unmute, push to talk:
     the one naming "voice sound: off"), the play-by-name helper and an async player all call it.
@@ -6847,7 +6853,7 @@ def _sound_play(img):
     the incoming call ring has its own command to the audio thread.
     Its four stack arguments are slots 5 to 8 exactly, and every call site sets xmm3 and slots 5, 6
     and 8, and slot 7 unless slot 6 is 0 (_sound_play_caller_ok), and none past them: a hook can
-    forward all eight as they are. 0x9b7c214 on 2.0.101989."""
+    forward all eight as they are. 0x9b7c214 on 2.0.101989, 0xa46503e on 2.0.102180."""
     cache = img.__dict__.setdefault("_sound_play_cache", {})
     if "v" in cache:
         return cache["v"]
@@ -6872,7 +6878,8 @@ def _sound_play(img):
         # the volume from xmm3, stored as a float, in a Play command
         ok = ("movaps", "xmm6, xmm3") in ops \
             and any(m == "movss" and o.startswith("dword ptr [") and o.endswith("], xmm6") for m, o in ops) \
-            and ("movabs", "rax, 0x8000000000000001") in ops
+            and (("movabs", "rax, 0x8000000000000001") in ops
+                 or {("movss", "dword ptr [rcx + 0x48], xmm6"), ("mov", "qword ptr [rcx], 3")} <= set(ops))
         return ins if ok else None
 
     hits = [f for f in sorted(both & other) if plays(f)]
@@ -6967,9 +6974,12 @@ def _stack_float_ok(run, at, end):
         (last[0] == "movss" and last[3].startswith("xmm")) or last[0::3] == ("mov", "0"))
 
 
+_RING_TAGS = (0x8000000000000000, 2)   # 2.0.101989 to 2.0.102170, 2.0.102180
+
+
 def _ring_command(run):
-    """Whether run makes the ring's command in [rcx]: its tag, 0x8000000000000000, at +0 and its
-    volume, a float, at +0x18, with rcx left pointing at it for the call."""
+    """The ring's command in [rcx], as run makes it: its tag, one of _RING_TAGS, at +0 and its
+    volume, a float, at +0x18, with rcx left pointing at it for the call. Returns the tag, or None."""
     tag, sets = None, {}
     for x in run:
         dst, _, src = x.op_str.partition(", ")
@@ -6977,11 +6987,14 @@ def _ring_command(run):
             sets = {}
         elif dst in ("rax", "eax", "ax", "al"):
             tag = src if x.mnemonic == "movabs" else None
-        m = re.match(r"\w+ ptr \[rcx(?: \+ (0x[0-9a-f]+|\d+))?\]$", dst)
+        m = re.match(r"(\w+) ptr \[rcx(?: \+ (0x[0-9a-f]+|\d+))?\]$", dst)
         if m and src:
-            sets[int(m.group(1) or "0", 0)] = (x.mnemonic, tag if src == "rax" else src)
+            at = int(m.group(2) or "0", 0)
+            sets[at] = (x.mnemonic if at or m.group(1) == "qword" else "", tag if src == "rax" else src)
     vol = sets.get(0x18, ("", ""))
-    return sets.get(0) == ("mov", "0x8000000000000000") and vol[0] == "movss" and vol[1].startswith("xmm")
+    op, src = sets.get(0, ("", ""))
+    tag = next((t for t in _RING_TAGS if op == "mov" and src == (hex(t) if t > 9 else str(t))), None)
+    return tag if vol[0] == "movss" and vol[1].startswith("xmm") else None
 
 
 def _spoiler_is_open(img):
@@ -7134,22 +7147,60 @@ def _sound_send(img):
     2.0.101989). sound_play posts its Play through it, and so does the incoming call ring (the
     function naming "call_ringing_snow_halation"), which makes its own command: tag
     0x8000000000000000, its volume a float at +0x18. The runtime scales that one volume, by its
-    tag, so the ring must be the only caller that sends it."""
+    tag, so the ring must be the only caller that sends it.
+    On 2.0.102180 (0xa465c26) the tags are small numbers, the ring's is 2 (field sound_ring_tag). 0 and 1
+    are a value of the one command that has no tag of its own, whose sender takes it from its caller; that
+    the tags start at 2 says the code that takes a command apart (_tags_from_2)."""
+    return _sound_sender(img)[0]
+
+
+def _tags_from_2(img, f):
+    """Whether f tells what is in [rcx] apart by its first number, with 0 and 1 for one and the same."""
+    try:
+        ops = [(x.mnemonic, x.op_str) for x in list(img.disasm(*img.func_of(f)))[:16]]
+    except PatchError:
+        return False
+    return any(ops[k] == ("mov", "rcx, qword ptr [rcx]") and ops[k + 1] == ("sub", "rcx, 2") and ops[k + 2][0] == "mov"
+               and re.fullmatch(r"eax, (0x[0-9a-f]+|\d)", ops[k + 2][1]) and ops[k + 3] == ("cmovae", "rax, rcx") for k in range(len(ops) - 3))
+
+
+def _sound_sender(img):
+    """(sound_send, the ring's tag)"""
     ring = _one({b for b, _ in funcs_referencing(img, "call_ringing_snow_halation")}, "sound_send: the call ring")
     fn = _one({f for f in _callees(img, _sound_play(img)) & _callees(img, ring)
                if any(_ring_command(_last_run(img, s)) for s in _call_sites(img, f) if img.func_of(s)[0] == ring)},
               "sound_send: the function the player and the call ring both send with")
+    tags = {_ring_command(_last_run(img, s)) for s in _call_sites(img, fn) if img.func_of(s)[0] == ring}
+    if len(tags) != 1 or None in tags:
+        raise PatchError("sound_send: the ring sends something else too")
+    tag = tags.pop()
+    if tag == 2 and not any(_tags_from_2(img, f) for f in sorted(_callees(img, fn))):
+        raise PatchError("sound_send: nothing shows that the commands' tags start at 2")
     others = [s for s in _call_sites(img, fn) if img.func_of(s)[0] != ring]
     for s in others:
         b, e = img.func_of(s)
-        if any(x.mnemonic == "movabs" and x.op_str.endswith(", 0x8000000000000000") for x in img.disasm(b, e)):
+        if any((x.mnemonic == "movabs" and x.op_str.endswith(", 0x8000000000000000")) if tag != 2 else
+               (x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[[^\]]+\], 2", x.op_str)) for x in img.disasm(b, e)):
             raise PatchError(f"sound_send: the caller at {s:#x} may send the ring's command too")
-    if any(not _ring_command(_last_run(img, s)) for s in _call_sites(img, fn) if img.func_of(s)[0] == ring):
-        raise PatchError("sound_send: the ring sends something else too")
     head = list(img.disasm(*img.func_of(fn)))[:12]
     if not any(x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[rbp \+ 0x[0-9a-f]+\], rcx", x.op_str) for x in head):
         raise PatchError(f"sound_send: {fn:#x} does not take the command in rcx")
-    return fn
+    return fn, tag
+
+
+def _sound_ring_tag(img):
+    """The field sound_ring_tag, only on a build whose ring has another tag than 2.0.101989: a map
+    without it means 0x8000000000000000."""
+    try:
+        tag = _sound_sender(img)[1]
+    except PatchError as e:
+        raise FieldDefault(str(e))   # no sound_send, nothing to compare a tag with
+    if tag == _RING_TAGS[0]:
+        raise FieldDefault("sound_ring_tag: as before")
+    return tag
+
+
+DERIVED_FIELDS["sound_ring_tag"] = _sound_ring_tag
 
 
 def _voice_sounds(img):
