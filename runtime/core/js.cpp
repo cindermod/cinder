@@ -120,6 +120,7 @@ JsStartup& g_startup = *new JsStartup;
 uint64_t g_loaded_ms = 0;   // when the plugins were loaded (the startup's log line)
 std::filesystem::path g_user_dir;
 std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this time of js_clock_ms (0: no limit)
+JsSoon g_soon;   // ... or sooner while Discord waits: the JS thread's jobs (core/js_lock.h), under g_mu
 
 // The JS thread's jobs (core/js_lock.h). Never freed: a detached thread still waits on the
 // condition variable when the process exits, and on Linux exit() runs static destructors; destroying
@@ -174,15 +175,21 @@ bool g_interrupted = false;
 bool is_our_file(const std::string& path) { return embedded(path) != nullptr; }
 ErrorLog g_error_log{is_our_file};   // what may be in the log of an error, under g_mu
 
+// A budget of its own for a call that follows one which may have used up its time. Under g_mu.
+struct OwnBudget {
+    const uint64_t deadline = g_deadline;
+    const JsSoon soon = g_soon;
+    explicit OwnBudget(uint32_t ms) { g_deadline = js_clock_ms() + ms; g_soon.off(); }
+    ~OwnBudget() { g_deadline = deadline; g_soon = soon; }
+};
+
 void log_exception(const char* where, bool loading = false) {
     JSValue e = JS_GetException(g_ctx);
     // Never what the error says: it can be a message or a name that a plugin put in it.
     // The call that failed may have used up its time, and reading an error can run a plugin's code.
-    const uint64_t deadline = g_deadline;
     const bool interrupted = g_interrupted;
-    g_deadline = js_clock_ms() + 50;
+    const OwnBudget own(50);
     const std::string line = g_error_log.line(g_ctx, e, loading);
-    g_deadline = deadline;
     g_interrupted = interrupted;
     vp_log("js: %s: %s", where, line.c_str());
     JS_FreeValue(g_ctx, e);
@@ -249,12 +256,14 @@ void reset_if_interrupted() {
 
 // While Discord paints: a call does its lookup and nothing that other JS left behind. Promise jobs stay for the JS
 // thread, and no garbage is collected, which goes through everything there is (a big server's members).
-enum class JsWork { all, paint };
+// job: the JS thread's own, which is cut off sooner while Discord waits for it (JsSoon).
+enum class JsWork { all, paint, job };
 
 // Enter/leave QuickJS from the current thread with a time budget.
 struct JsScope {
     std::lock_guard<JsLock> lk{g_mu};
     uint64_t saved;
+    JsSoon saved_soon;
     const bool paint;
     size_t gc_at = 0;
     explicit JsScope(uint32_t budget_ms, JsWork work = JsWork::all) : paint(work == JsWork::paint) {
@@ -263,16 +272,18 @@ struct JsScope {
         JS_UpdateStackTop(g_rt);
         if (paint) { gc_at = JS_GetGCThreshold(g_rt); JS_SetGCThreshold(g_rt, SIZE_MAX); }
         saved = g_deadline;
-        g_deadline = js_clock_ms() + budget_ms;
+        saved_soon = g_soon;
+        const uint64_t now = js_clock_ms();
+        g_deadline = now + budget_ms;
+        if (work == JsWork::job) g_soon.begin(now, g_mu);
+        else g_soon.off();
         reset_if_interrupted();
     }
     ~JsScope() {
         if (g_mu.dead()) return;
         if (g_interrupted) {   // (with a budget of its own: this scope's has run out)
-            uint64_t d = g_deadline;
-            g_deadline = js_clock_ms() + 50;
+            OwnBudget own(50);
             reset_if_interrupted();
-            g_deadline = d;
         }
         if (!paint) run_jobs();
         else {
@@ -283,6 +294,7 @@ struct JsScope {
             }
         }
         g_deadline = saved;
+        g_soon = saved_soon;
     }
 };
 
@@ -297,13 +309,17 @@ bool js_yield_between() {
     if (!g_mu.yield_held()) return false;
     if (g_mu.dead()) return true;
     JS_UpdateStackTop(g_rt);
-    if (g_deadline) g_deadline = g_deadline + (js_clock_ms() - t0);
+    const uint64_t away = js_clock_ms() - t0;
+    if (g_deadline) g_deadline = g_deadline + away;
+    g_soon.later(away);
     return true;
 }
 
 int interrupt_handler(JSRuntime*, void*) {
     uint64_t d = g_deadline;
-    if (!d || js_clock_ms() <= d) return 0;
+    if (!d) return 0;
+    const uint64_t now = js_clock_ms();
+    if (now <= d && !g_soon.due(now, g_mu)) return 0;
     g_interrupted = true;
     return 1;
 }
@@ -361,9 +377,12 @@ void after_interrupt() {
     JSValue f = JS_IsObject(cinder) ? JS_GetPropertyStr(g_ctx, cinder, "afterInterrupt") : JS_UNDEFINED;
     if (JS_IsFunction(g_ctx, f)) {
         JSValue r = JS_Call(g_ctx, f, cinder, 0, nullptr);
+        std::string who;   // the plugin that ran
         if (JS_IsException(r)) log_exception("afterInterrupt");
+        else if (const char* s = JS_IsString(r) ? JS_ToCString(g_ctx, r) : nullptr) { who = s; JS_FreeCString(g_ctx, s); }
         JS_FreeValue(g_ctx, r);
-        vp_log("js: a call was cut off by its time budget; the owner and busy plugins are reset");
+        if (who.empty()) who = "Cinder";
+        vp_log("js: a call was cut off by its time budget (%s); the owner and busy plugins are reset", userplugins::log_name(who.c_str()));
     }
     JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
 }
@@ -439,12 +458,14 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (ms > 1000) ms = 1000;
     uint64_t want = js_clock_ms() + ms + 100;
     if (g_deadline < want) g_deadline = want;
+    const uint64_t t0 = js_clock_ms();
     std::deque<JsJob> work;
     {
         std::unique_lock<std::mutex> lk(jsq().mu);
         jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return js_has_io(jsq()); });
         work = js_take_io(jsq());
     }
+    g_soon.later(js_clock_ms() - t0);
     for (auto& job : work) job.fn();
     run_jobs(false);   // called from JS (MessageEvents' settle): its caller may still handle a rejection
     return JS_NewBool(ctx, !work.empty());
@@ -1722,7 +1743,7 @@ void js_thread() {
             jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake || !jsq().jobs.empty(); });
             jsq().wake = false;
         }
-        js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); job(); });
+        js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000, JsWork::job); job(); });
         if (g_mu.dead()) {
             vp_log("js: stopped after a fault, plugins are off until Discord is restarted");
             say_js_stopped();
@@ -1737,7 +1758,7 @@ void js_thread() {
         g_mu.yield();
         std::string next;
         {
-            JsScope js(5000);
+            JsScope js(5000, JsWork::job);
             next = call_cinder("tick", {});
         }
         double ms = next.empty() ? -1 : atof(next.c_str());
@@ -1878,6 +1899,22 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file) {
     return true;
 }
 
+// The JS lock for the UI thread where it can do without the plugins (core/js_lock.h UiWait). True: taken, the
+// caller lets it go.
+static bool ui_lock() {
+    static thread_local UiWait wait;
+    if (!wait.lock(g_mu, js_clock_ms())) return false;
+    if (!g_mu.dead()) return true;
+    g_mu.unlock();
+    return false;
+}
+
+// What JavaScript gets of a message: as MessageLogger keeps it, or its id alone.
+static std::string message_text(uint64_t message_id) {
+    std::string id = std::to_string(message_id), text = msglog_message_json(id);
+    return text.empty() ? "{\"id\":\"" + id + "\"}" : text;
+}
+
 void cinder_js_start() {
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
         g_startup.end();
@@ -1941,8 +1978,12 @@ void cinder_js_start() {
 
 // The items plugins add to a menu Phoenix builds natively (ui/nav_menus.cpp), by Vencord navId:
 // JSON [{plugin, id, label, icon, danger, disabled}]. a/b are the menu's target ids (user + guild, channel, guild).
-std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b) {
+// *busy: no answer because JavaScript is busy: worth asking again when the menu is next built.
+std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b, bool* busy) {
+    *busy = false;
     if (!g_ctx) return "";
+    if (!ui_lock()) { *busy = !g_mu.dead(); return ""; }
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(250);
     return json_from_js(call_cinder("navMenu", {nav, a ? std::to_string(a) : std::string(), b ? std::to_string(b) : std::string()}));
 }
@@ -1963,18 +2004,16 @@ uint32_t cinder_deco_gen() {
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    std::string id = std::to_string(message_id);
-    json message = json::parse(msglog_message_json(id), nullptr, false);
-    if (!message.is_object()) message = {{"id", id}};
     JsScope js(20);
-    out = call_cinder("messageDecoration", {message.dump()});
+    out = call_cinder("messageDecoration", {message_text(message_id)});
     return true;
 }
 
 // A click on a channel in the channel list, from the UI thread (ui/channel_click.cpp); clicks: 0 for the
 // keyboard or a screen reader. True when a plugin's onChannelClick prevented it.
 bool cinder_js_channel_click(uint64_t channel_id, int clicks) {
-    if (!g_ctx) return false;
+    if (!g_ctx || !ui_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(100);
     return call_cinder("channelClick", {std::to_string(channel_id), std::to_string(clicks)}) == "true";
 }
@@ -2135,11 +2174,8 @@ bool cinder_js_user_color_texts(std::string& out) {
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    std::string id = std::to_string(message_id);
-    json message = json::parse(msglog_message_json(id), nullptr, false);
-    if (!message.is_object()) message = {{"id", id}};
     JsScope js(20);
-    out = call_cinder("messageAuthorName", {message.dump(), name});
+    out = call_cinder("messageAuthorName", {message_text(message_id), name});
     return true;
 }
 
@@ -2148,11 +2184,8 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
 bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    std::string id = std::to_string(message_id);
-    json message = json::parse(msglog_message_json(id), nullptr, false);
-    if (!message.is_object()) message = {{"id", id}};
     JsScope js(20);
-    std::string r = call_cinder("authorColor", {message.dump(), name, colored ? "1" : ""});
+    std::string r = call_cinder("authorColor", {message_text(message_id), name, colored ? "1" : ""});
     *rgb = r.empty() ? -1 : r == "\x01" || r == "?" ? -2 : (int32_t)strtol(r.c_str(), nullptr, 10);
     return true;
 }
@@ -2262,12 +2295,10 @@ bool cinder_js_favorite_emojis(std::string& out) {
 // A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
 // answer: JSON { cmds: [{cmd, id, mention}], prevented, channel } or "" (nothing to do).
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {
-    if (!g_ctx) return {};
-    std::string id = std::to_string(message_id);
-    json message = json::parse(msglog_message_json(id), nullptr, false);
-    if (!message.is_object()) message = {{"id", id}};
+    if (!g_ctx || !ui_lock()) return {};
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(250);
-    return call_cinder("messageClick", {message.dump(), std::to_string(clicks), keys});
+    return call_cinder("messageClick", {message_text(message_id), std::to_string(clicks), keys});
 }
 
 // A guarded block on this thread faulted (core/seh.h). If it was inside JS, JS never runs again in
@@ -2309,7 +2340,7 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
         unsigned calls = 0, yields = 0;
         auto call = [&](const char* fn, std::initializer_list<std::string> args) {
             calls++;
-            JsScope js(5000);
+            JsScope js(5000, JsWork::job);
             return call_cinder(fn, args);
         };
         auto between = [&] { yields += js_yield_between(); };
@@ -2329,7 +2360,8 @@ bool cinder_js_wants(const std::string& key) {
 
 // A link Phoenix is about to open: plugins' onOpenLink. "CANCEL", a replacement URL, or "" (unchanged).
 std::string cinder_js_open_link(const std::string& url) {
-    if (!g_ctx) return {};
+    if (!g_ctx || !ui_lock()) return {};
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(200);
     return call_cinder("openLink", {url});
 }

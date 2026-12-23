@@ -725,6 +725,60 @@ int main() {
         lock.unlock();
     }
 
+    // The UI thread's wait where it can do without the plugins: once, and not again for a while.
+    {
+        JsLock lock;
+        UiWait ui;
+        std::atomic<bool> held{false}, done{false};
+        std::thread js([&] {
+            lock.lock();
+            held = true;
+            while (!done) std::this_thread::yield();
+            lock.unlock();
+        });
+        while (!held) std::this_thread::yield();
+        auto t0 = Clock::now();
+        CHECK(!ui.lock(lock, 5000));
+        CHECK(ms_since(t0) >= UiWait::kLimitMs - 1);
+        t0 = Clock::now();
+        for (int i = 0; i < 10; i++) CHECK(!ui.lock(lock, 5001 + UiWait::kPauseMs / 2));
+        CHECK(ms_since(t0) < UiWait::kLimitMs);
+        t0 = Clock::now();
+        CHECK(!ui.lock(lock, 5001 + UiWait::kPauseMs));
+        CHECK(ms_since(t0) >= UiWait::kLimitMs - 1);
+        CHECK(lock.missed() == 12);
+        done = true;
+        js.join();
+        CHECK(ui.lock(lock, 6100));   // free: at once, and the next wait is a whole one
+        lock.unlock();
+    }
+
+    // A job is cut off early only when it has run for long and somebody waits, or waited since it began.
+    {
+        JsLock lock;
+        JsSoon soon;
+        CHECK(!soon.due(1u << 30, lock));   // no job
+        lock.lock();
+        soon.begin(100, lock);
+        const uint64_t late = 101 + JsSoon::kAfterMs;
+        CHECK(!soon.due(late, lock));   // nobody
+        std::thread([&] { CHECK(!lock.lock_for(1)); }).join();   // (gave up)
+        CHECK(!soon.due(late - 1, lock));
+        CHECK(soon.due(late, lock));
+        soon.later(50);
+        CHECK(!soon.due(late + 49, lock));
+        CHECK(soon.due(late + 50, lock));
+        soon.off();
+        CHECK(!soon.due(late + 50, lock));
+        soon.begin(100, lock);   // the next job: that one was before it
+        CHECK(!soon.due(late, lock));
+        std::thread waiter([&] { lock.lock(); lock.unlock(); });
+        while (lock.waiting() == 0) std::this_thread::yield();
+        CHECK(soon.due(late, lock));
+        lock.unlock();
+        waiter.join();
+    }
+
     // The lock stays recursive: a thread that holds it gets it again at once.
     {
         JsLock lock;

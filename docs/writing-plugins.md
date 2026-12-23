@@ -446,6 +446,14 @@ plugin's call happened to start is therefore not cleared when that plugin stops.
 callback it stores with `__cinder.claim(fn)`, calling it with `__cinder.callOwned(fn, ...)`. Plugins
 use the global timers.
 
+### How long a call may take
+
+All plugins share one JavaScript thread, so a call has a time limit: 3 s for `start()` and `stop()`, 5 s for a timer or a
+`flux` handler, and 250 ms or less where Discord waits for the answer (a menu, a click, a request). A call that goes over it is
+cut off where it is, `finally` blocks included, and `vpcore.log` names the plugin. While a timer or a `flux` handler runs,
+Discord can be waiting for the thread: after a second of that it is cut off early, and until then menus open without the
+plugins' items and clicks go through. Spread long work over several timers.
+
 ### Elements in Phoenix's UI
 
 Some APIs draw a plugin's elements inside Phoenix's own UI (server list, ...). Phoenix has no DOM,

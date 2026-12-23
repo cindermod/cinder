@@ -3050,7 +3050,9 @@
         // it shows as on. Cut off again (or in that clean-up), it is stopped the same way and counts as
         // failed to start (as one whose start() threw): until it is switched off and on its routes are
         // held back (down()), and the log, a toast and a notice that stays say so.
+        // Returns the plugin that ran, "" for none (the log names it).
         afterInterrupt() {
+            const who = owner ?? "";
             owner = null;
             waitDepth = 0;
             globalThis.__cinder.currentPlugin = undefined;
@@ -3060,6 +3062,7 @@
                 if (p?.cinderStarting && !timers.has(p.cinderRedo) && protects(name)) cutStart(p);
                 busy.delete(name);
             }
+            return who;
         },
 
         // Runs due timers; returns ms until the next one (-1: none).
