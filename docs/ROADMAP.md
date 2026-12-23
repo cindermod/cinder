@@ -23,10 +23,10 @@ each of them:
 | A Vencord plugin, unedited, loads in Cinder | ≈ 92 of 188 | ≥ 130 of 188, with a warning for each part Phoenix can't do |
 | A developer writes a TypeScript plugin outside the repo | not possible without rebuilding the runtime | type-checked, hot-reloaded, published as a file or link |
 | Updating Cinder | Windows: the Updater page, with rollback (#108, #130). Linux and macOS: from outside the app | in-app updater with release notes; Discord pins follow it |
-| Getting Cinder | Linux: one-line `install.sh` and the `.deb`, from a release built by hand. Windows and macOS: GUI installers and `install.ps1`, built by hand. `tools/release.py` drafts a GitHub release from collected builds | a GitHub release per version for Linux, macOS and Windows, built by CI, each artifact with LICENSE and THIRD_PARTY_NOTICES; the installers on all three OSes take Phoenix from Discord's pinned, hash-checked builds and handle Discord's update gate |
+| Getting Cinder | Linux: one-line `install.sh`, a `.deb` and an `.rpm`, from a release built by hand. Windows and macOS: GUI installers and `install.ps1`, built by hand. `tools/release.py` drafts a GitHub release from collected builds | a GitHub release per version for Linux, macOS and Windows, built by CI, each artifact with LICENSE and THIRD_PARTY_NOTICES; the installers on all three OSes take Phoenix from Discord's pinned, hash-checked builds and handle Discord's update gate |
 
 v1 stays GPL-3.0-or-later, keeps the Vencord credit, and ships LICENSE and THIRD_PARTY_NOTICES.md in
-every artifact (zip, tarball, .deb, installers).
+every artifact (zip, tarball, .deb, .rpm, installers).
 
 ## Principles
 
@@ -159,7 +159,7 @@ works on one OS is marked so in PROGRESS.md.
   (docs/install.md, Releasing); the CI build of the assets is still to do.
 - Installers on all three OSes:
   - the GUI installers (Windows, macOS);
-  - the one-line installs (`install.sh`, `install.ps1`) and the Linux `.deb`;
+  - the one-line installs (`install.sh`, `install.ps1`) and the Linux `.deb` and `.rpm`;
   - the prompt when Discord's update gate blocks a build.
   Each takes Phoenix only from Discord's URLs as pinned and hash-checked in `compat.json`.
 - In-app updater: check, notes, update on restart, Discord pin alongside.

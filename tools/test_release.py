@@ -529,7 +529,7 @@ def test_dry_run_and_dl_out(tmp_path):
 
     # the /dl tree: what make_manifest.py writes for the same inputs, and --dl-out is a copy of it
     # (with a Linux bundle among the assets, make_manifest.py also writes the .deb: install/linux-pkg)
-    want = ["SHA256SUMS", "index.html", f"{VERSION}/manifest.json", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb"] + [f"{VERSION}/{n}" for n in NAMES]
+    want = ["SHA256SUMS", "index.html", f"{VERSION}/manifest.json", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb", f"cinder-setup-{VERSION}-1.noarch.rpm"] + [f"{VERSION}/{n}" for n in NAMES]
     assert _tree(dl_out) == sorted(want), _tree(dl_out)
     ref = os.path.join(root, "ref")
     # release.py adds the changelog the updater shows (from the commits since the last tag)

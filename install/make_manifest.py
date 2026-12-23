@@ -11,8 +11,9 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
   OUT/index.html                         the download page (dl_page.py)
   OUT/<version>/manifest.json            the same manifest, kept for the page's older versions
   OUT/SHA256SUMS                         sha256 of every file in OUT, for people checking by hand
-  OUT/cinder-setup_<version>_all.deb     the no-terminal installer for Debian/Ubuntu (linux-pkg/make_deb.py):
-                                         a "Cinder" menu entry that runs install.sh --window
+  OUT/cinder-setup_<version>_all.deb     the no-terminal installer (linux-pkg/setup_package.py), a "Cinder" menu
+  OUT/cinder-setup-<version>-1.noarch.rpm   entry that runs install.sh --window: for Debian and Ubuntu, and for
+                                         Fedora and openSUSE. With a Linux build only
   OUT/<version>/<asset>                  the release's files
 
 Asset names say what they are and for which os-arch (os-arch as the installers name it):
@@ -39,7 +40,7 @@ https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--n
 short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
 update notice; older installers ignore them.
 """
-import argparse, datetime, gzip, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
+import argparse, calendar, datetime, gzip, io, json, os, re, shutil, struct, subprocess, sys, tarfile, time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -47,6 +48,8 @@ sys.path.insert(0, os.path.join(REPO, "patcher"))
 from buildinfo import sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
 sys.path.insert(0, HERE)
 import dl_page  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
+import make_deb, make_rpm  # noqa: E402
 from linux import app_modules  # noqa: E402  (what linux.py --install copies)
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
 ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller|libcinder)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
@@ -352,9 +355,9 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
     with open(os.path.join(out, "manifest.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(manifest_text(manifest))
     if "linux-x86_64" in have or "linux-aarch64" in have:
-        sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
-        import make_deb
-        make_deb.build(version, out)
+        when = calendar.timegm(time.strptime(manifest["released"], "%Y-%m-%dT%H:%M:%SZ"))
+        for packager in (make_deb, make_rpm):
+            packager.build(version, out, when, os.path.join(out, "install.sh"))
     if flat:
         dl_page.write_sums(out)
     else:
