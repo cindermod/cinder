@@ -8,7 +8,7 @@
 #include <chrono>
 #include <cstring>
 #include <vector>
-#include <deque>
+#include "core/kept_frames.h"
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -19,9 +19,8 @@
 namespace {
 std::unordered_map<std::string, unsigned> g_event_counts, g_rewrite_counts;
 std::mutex g_events_mu;
-std::deque<std::string> g_kept;   // replacement frames, newest at the back
+KeptFrames& g_kept = *new KeptFrames;   // replacement frames
 std::mutex g_kept_mu;
-constexpr size_t kKeptFrames = 4096;
 
 // The event's name; *clear (if given): whether the frame says it plainly (core/token_guard.h).
 std::string event_name(const uint8_t* p, size_t len, bool* clear = nullptr) {
@@ -66,27 +65,31 @@ const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
     // What Phoenix gets and what JavaScript gets are two texts where Phoenix's has something in it that
     // isn't for plugins: shown is that event as they may see it, "" where the two are one.
     std::string js, shown;
+    std::shared_ptr<const std::string> changed;
     if (clear) js = cinder_js_gateway_rewrite(name, ptr, len, &shown);
     if (!js.empty()) {
-        ptr = (const uint8_t*)js.data(); len = js.size();
-        name = event_name(ptr, len);
+        changed = std::make_shared<const std::string>(std::move(js));
+        ptr = (const uint8_t*)changed->data(); len = changed->size();
+        // The same event, or the few bytes of a dropped one (core/js.cpp): a big one isn't read again.
+        if (len < 4096) name = event_name(ptr, len);
     }
+    GatewayText text = changed ? GatewayText(changed) : GatewayText(ptr, len);
     auto t1 = std::chrono::steady_clock::now();
-    if (!shown.empty()) cinder_js_gateway_event(name, (const uint8_t*)shown.data(), shown.size());
-    else if (clear) cinder_js_gateway_event(name, ptr, len);
+    if (!shown.empty()) { GatewayText other(std::make_shared<const std::string>(std::move(shown))); cinder_js_gateway_event(name, other); }
+    else if (clear) cinder_js_gateway_event(name, text);
     auto t2 = std::chrono::steady_clock::now();
-    std::string repl = msglog_on_event(name, ptr, len);
+    std::string repl = msglog_on_event(name, text);
     if (g_diag) {
         g_diag_step[0] += us_of(t1 - t0); g_diag_step[1] += us_of(t2 - t1);
         g_diag_step[2] += us_of(std::chrono::steady_clock::now() - t2);
     }
-    if (repl.empty()) repl = std::move(js);
-    if (repl.empty()) return nullptr;
+    if (!repl.empty()) changed = std::make_shared<const std::string>(std::move(repl));
+    if (!changed) return nullptr;
     // Logged like the events (first few, then powers of two): vp_log writes and flushes the log
     // file, and MessageLogger rewrites every edit and delete it sees.
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_rewrite_counts[name]; }
-    if (n <= 3 || (n & (n - 1)) == 0) vp_log("rewrite: %s -> %zu bytes (#%u)", name.c_str(), repl.size(), n);
-    return cinder_gateway_keep(std::move(repl));
+    if (n <= 3 || (n & (n - 1)) == 0) vp_log("rewrite: %s -> %zu bytes (#%u)", name.c_str(), changed->size(), n);
+    return cinder_gateway_keep(std::move(changed));
 }
 
 // Phoenix checks some frames twice (on Linux, frames over 1 MiB pass two from_utf8 sites): the
@@ -126,11 +129,13 @@ const std::string* on_frame(const uint8_t* ptr, size_t len) {
 std::string cinder_gateway_event_name(const uint8_t* p, size_t len) { return event_name(p, len); }
 const std::string* cinder_gateway_frame(const uint8_t* ptr, size_t len) { return on_frame(ptr, len); }
 void cinder_gateway_set_injecting(bool on) { g_injecting = on; }
-const std::string* cinder_gateway_keep(std::string frame) {
+const std::string* cinder_gateway_keep(std::string frame) { return cinder_gateway_keep(std::make_shared<const std::string>(std::move(frame))); }
+const std::string* cinder_gateway_keep(std::shared_ptr<const std::string> frame) {
+    const std::string* at = frame.get();
+    std::vector<std::shared_ptr<const std::string>> old;   // (freed outside the lock)
     std::lock_guard<std::mutex> lk(g_kept_mu);
-    g_kept.push_back(std::move(frame));
-    if (g_kept.size() > kKeptFrames) g_kept.pop_front();   // deque keeps element addresses stable on push/pop at the ends
-    return &g_kept.back();
+    old = g_kept.add(std::move(frame), std::chrono::steady_clock::now());
+    return at;
 }
 
 void cinder_gateway_diag(bool on) { g_diag = on; }

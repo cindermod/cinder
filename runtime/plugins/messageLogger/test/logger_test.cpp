@@ -15,6 +15,9 @@
 #include <sstream>
 #include <string>
 #include "core/log.h"
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 void vp_log(const char*, ...) {}
 using json = nlohmann::json;
 static int fails = 0;
@@ -88,7 +91,7 @@ int main() {
         check(tsx.find("\"Whether to ignore messages by yourself\"") != std::string::npos, "index.tsx: Vencord's ignoreSelf description");
         check(tsx_default(tsx, "editsInContent") == "false", "index.tsx: the content fallback is off by default");
     }
-    for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "remember", "ownDelete"}) {
+    for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "ownDelete"}) {
         const NativeHelper* n = cinder_native_helper("MessageLogger", h);
         if (!n || !n->portable) { check(false, h); }
     }
@@ -237,6 +240,19 @@ int main() {
     create("123", "45", "**bold** ~~x~~ **");
     check(content_of(del("123")) == "**bold" + D + "** ~~x" + D + "~~ **", "marker inside closing delimiters");
 
+    // A message with no word that takes a mark keeps the label, also after the highlight went off and on
+    struct { const char *id, *text, *what; } bare[] = {{"150", "https://x.y/z", "a link"}, {"151", "\xF0\x9F\x98\x80", "an emoji"},
+        {"152", "<:wave:100000000000000001>", "a custom emoji"}, {"153", "<@100000000000000002>", "a mention"},
+        {"154", "", "no text"}};
+    for (const auto& b : bare) {
+        create(b.id, "45", b.text);
+        check(content_of(del(b.id)) == b.text && entry("900", b.id)["label"] == true, (std::string("styled delete, only ") + b.what + ": label").c_str());
+        check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == false, (std::string("styled toggle, only ") + b.what + ": no label").c_str());
+        check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == true, (std::string("styled toggle back, only ") + b.what + ": label").c_str());
+    }
+    create("155", "45", "see https://x.y/z");
+    check(content_of(del("155")) == "see" + D + " https://x.y/z" && entry("900", "155")["label"] == false, "styled delete, a word and a link: no label");
+
     // ---- Vencord's ignore lists -------------------------------------------------------------------
     settings(R"("ignoreUsers":"99, 46","ignoreChannels":"777")");
     create("140", "46", "x");
@@ -248,8 +264,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 18 && s.deletes_logged == 11 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
-          s.frames_rewritten == 11 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 24 && s.deletes_logged == 17 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
+          s.frames_rewritten == 17 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
@@ -286,20 +302,33 @@ int main() {
         cinder_defer([open] { open.wait(); });   // the background thread is busy, as while it reads READY
         event("READY", {{"user", {{"id", "44"}}}, {"guilds", json::array()}});
         create("2002", "45", "queued");
+        // Channel history that was just loaded, from the answer to Phoenix's request (core/js.cpp).
+        const std::string page = "res:GET /channels/:id/messages";
+        check(msglog_wants_http(page) && !msglog_wants_http("res:GET /users/:id/profile"), "it wants channel history");
+        auto history = [](const char* id) {
+            json m = {{"id", id}, {"channel_id", "900"}, {"content", std::string("history")}, {"author", {{"id", "45"}}}};
+            return std::make_shared<const std::string>(json::array({m}).dump());
+        };
+        msglog_on_http(200, history("2006"));
+        msglog_on_http(403, history("2007"));
         auto returns = [](std::future<std::string>& f) { return f.wait_for(std::chrono::milliseconds(300)) == std::future_status::ready; };
         auto unknown_edit = std::async(std::launch::async, [] { return edit("2003", "45", "never seen"); });
         auto unknown_del = std::async(std::launch::async, [] { return del("2004"); });
         bool edit_now = returns(unknown_edit), del_now = returns(unknown_del);
         auto queued_del = std::async(std::launch::async, [] { return del("2002"); });
+        auto history_del = std::async(std::launch::async, [] { return del("2006"); });
         auto cached_del = std::async(std::launch::async, [] { return del("2001"); });
         // the same id with a digit written as a JSON escape (seen in no real frame, but valid)
         feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"20\u00305","channel_id":"900","content":"escaped","author":{"id":"45"}}})J");
         auto escaped_del = std::async(std::launch::async, [] { return del("2005"); });
         bool escaped_waits = !returns(escaped_del);
+        bool history_waits = !returns(history_del);
         bool queued_waits = !returns(queued_del), cached_waits = !returns(cached_del);
         gate.set_value();
         check(edit_now && unknown_edit.get().empty(), "an edit of an unknown message does not wait for the queue");
         check(del_now && unknown_del.get().empty(), "a delete of an unknown message does not wait for the queue");
+        check(history_waits && content_of(history_del.get()).find("history") == 0, "a delete of a message of history just loaded waits for it and keeps it");
+        check(!msglog_menu_state("2007").cached, "a refused request brings no messages");
         check(queued_waits && content_of(queued_del.get()).find("queued") == 0, "a delete of a queued message waits for it and keeps it");
         check(escaped_waits && content_of(escaped_del.get()).find("escaped") == 0, "... also when its id has an escaped digit");
         check(cached_waits && content_of(cached_del.get()).find("cached") == 0, "a delete of a cached message waits for READY and keeps it");
@@ -455,6 +484,25 @@ int main() {
         }
         check(!wrong, "20,000 random changes: the same histories as from asking about every message");
     }
+
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 33) && !defined(__SANITIZE_ADDRESS__)
+    // The memory 5000 messages take: about their text, not a tree of it (six times as much).
+    {
+        settings("");
+        json d = {{"channel_id", "901"}, {"content", "of typical length"}, {"author", {{"id", "45"}, {"username", "u"}, {"avatar", nullptr}, {"clan", nullptr}}},
+                  {"member", {{"roles", {"1100000000000000001", "1100000000000000002"}}, {"nick", nullptr}, {"mute", false}, {"deaf", false}}},
+                  {"attachments", json::array()}, {"embeds", json::array()}, {"mentions", json::array()}, {"components", json::array()},
+                  {"timestamp", "2026-01-01T10:00:00.000000+00:00"}, {"edited_timestamp", nullptr}, {"pinned", false}, {"tts", false}, {"flags", 0}};
+        auto fill = [&](int from) { for (int i = 0; i < 5000; i++) { d["id"] = std::to_string(from + i); event("MESSAGE_CREATE", d); if (i % 100 == 0) cinder_defer_drain(); } cinder_defer_drain(); };
+        fill(1000000);   // (the cache is full from here on)
+        const size_t with = mallinfo2().uordblks;
+        for (int i = 0; i < 5000; i++) event("MESSAGE_CREATE", {{"id", std::to_string(2000000 + i)}});
+        cinder_defer_drain();
+        const size_t each = (with - mallinfo2().uordblks) / 5000, text = d.dump().size();
+        printf("     a cached message takes %zu bytes more than an empty one, its text has %zu\n", each, text);
+        check(each < 2 * text, "a cached message takes about as much memory as its text");
+    }
+#endif
 
     settings(R"("logToFile":true)");
     create("995", "44", "before");

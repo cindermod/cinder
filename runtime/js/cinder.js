@@ -115,7 +115,7 @@
         ["settings.component", "uiSet pointerInside", "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>"],
         ["fetch", "fetch", "The plugin’s own web requests"],
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
-        ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
+        ["gateway.rewrite", "gatewayWant gatewayUnwant frameHeld framePart", "Change or drop a gateway event before Discord handles it"],
         ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
@@ -293,7 +293,7 @@
     };
     const FIELD_FEATURES = {
         flux: "gateway.events", gateway: "gateway.rewrite", gatewaySend: "gateway.send",
-        httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
+        httpRequest: "http.request", httpResponse: "http.response", httpWatch: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
         chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
         renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
@@ -1315,6 +1315,7 @@
     const fluxListeners = new Map();   // FluxDispatcher.subscribe(type, fn)
     const messageClickListeners = new Set();   // @api/MessageEvents addMessageClickListener
     const httpInterceptors = new Map();      // addHttpInterceptor("req:POST /route" | "res:GET /route", fn)
+    const httpWatchers = new Map();          // addHttpInterceptor("watch", "GET /route", fn), by "res:GET /route"
     const gatewayInterceptors = new Map();   // addGatewayInterceptor(type, fn); "send:<op>" for outgoing
     // Gateway opcodes the client sends (plugin `gatewaySend` keys may use these names or numbers).
     const GatewayOpcodes = {
@@ -1344,6 +1345,33 @@
     const guardsSend = (p, type) => !!protects(p.name) && !!sendHandler(p, type) && isEnabled(p);
     let heldTold = false;
     const BIG_FRAME = 1 << 19;   // characters
+    // A big event comes in parts (core/frame_parts.h): d has a 0 for each big member, names lists them. Reading
+    // one parses it then, from the text the core holds, and it is an ordinary member from there on.
+    // Returns the getters by name: d still has one where nobody looked.
+    function lazyParts(d, names) {
+        const held = N.frameHeld(), left = new Map();
+        const own = (o, k, value) => { Reflect.defineProperty(o, k, { value, writable: true, enumerable: true, configurable: true }); return value; };
+        names.forEach((k, i) => {
+            const get = function () { return own(this, k, JSON.parse(N.framePart(held, i))); };   // (this: no circle with d, so the text goes with it)
+            left.set(k, get);
+            Object.defineProperty(d, k, { get, set(v) { own(this, k, v); }, enumerable: true, configurable: true });
+        });
+        return left;
+    }
+    // The answer for such an event: the members that are gone, and those that changed. "" when it is as it came.
+    // Throws as sendable does.
+    function partsAnswer(d, left, smallText) {
+        const was = JSON.parse(smallText).d, set = [], kept = new Set();
+        for (const k of Object.keys(d)) {
+            if (left.has(k) && Object.getOwnPropertyDescriptor(d, k).get === left.get(k)) { kept.add(k); continue; }
+            const text = JSON.stringify(d[k]);
+            if (text === undefined) continue;
+            kept.add(k);
+            if (left.has(k) || !Object.hasOwn(was, k) || JSON.stringify(was[k]) !== text) set.push(`${JSON.stringify(k)}:${text}`);
+        }
+        const gone = Object.keys(was).filter(k => !kept.has(k));
+        return set.length || gone.length ? `PARTS${JSON.stringify(gone)}\n{${set.join(",")}}` : "";
+    }
     // A payload as text. Throws for one that has none: a circle, a BigInt, a function.
     function sendable(d) {
         const text = JSON.stringify(d);
@@ -2172,6 +2200,21 @@
         job.over = true;   // answered: a promise left out starts nothing more
         return out;
     }
+    // The handlers that only look at an answer (`httpWatch`, addHttpInterceptor("watch", ...)), after those that may
+    // change it: what Phoenix gets. Each plugin has a body of its own; the stores share one.
+    function httpWatched(key, path, status, text, asked) {
+        const route = key.slice(4), fns = [];
+        for (const p of plugins) { const fn = p.started && p.httpWatch?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
+        for (const fn of httpWatchers.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+        if (!fns.length) return;
+        const parse = () => { try { return JSON.parse(text); } catch { return text; } };
+        const info = Object.freeze({ method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path });
+        let shared;
+        for (const [who, fn, self, o] of fns) {
+            const where = `${who} http ${key}`;
+            try { reportAsync(runAs(o, fn, self, o ? parse() : shared ??= parse(), info), where); } catch (e) { report(where, e); }
+        }
+    }
     const serial = (job, v) => typeof v === "string" && !job.json ? v : JSON.stringify(v);
     // The answer from what finished: the last snapshot ("" when nothing changed).
     const sofar = job => {
@@ -2469,7 +2512,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, defaultOf, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+        refreshHidden, defaultOf, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, httpWatchers, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
@@ -2529,9 +2572,11 @@
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
-                    ...Object.keys(p.httpRequest ?? {}).map(k => "req:" + k), ...Object.keys(p.httpResponse ?? {}).map(k => "res:" + k),
+                    ...Object.keys(p.httpRequest ?? {}).map(k => "req:" + k), ...new Set([...Object.keys(p.httpResponse ?? {}), ...Object.keys(p.httpWatch ?? {})].map(k => "res:" + k)),
                     ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k), ...Object.keys(p.httpUrl ?? {}).map(k => "url:" + k)]
                     .filter(k => k !== "send:undefined"),
+                // Of those, the answers its handlers only look at: the core doesn't wait for them.
+                watches: Object.keys(p.httpWatch ?? {}).filter(k => !p.httpResponse?.[k]).map(k => "res:" + k),
                 options: Object.entries(p.settings?.def ?? {})
                     .filter(([, d]) => d && typeof d === "object" && (!d.hidden || typeof d.hidden === "function"))
                     .map(([key, d]) => ({
@@ -2632,7 +2677,9 @@
         // those can be changed but not dropped. Plugins never see the account token: in an outgoing
         // payload that has one (IDENTIFY, RESUME) d.token is TOKEN_HIDDEN, and a changed frame goes
         // out with the real token in its place, whatever token the handlers returned.
-        intercept(type, frameText) {
+        // parts: for a big event, the names of the members that are a 0 in frameText (lazyParts). The answer is
+        // then partsAnswer's, unless a handler returned another object than d: a whole frame, as always.
+        intercept(type, frameText, parts) {
             const fns = [];
             const outgoing = type.startsWith("send:");
             for (const p of plugins) {
@@ -2647,6 +2694,8 @@
             if (!fns.length) return held ? "HOLD" : "";
             let frame;
             try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return held ? "HOLD" : ""; }
+            const big = parts && frame.d && typeof frame.d === "object" ? JSON.parse(parts) : null;
+            let left = big && lazyParts(frame.d, big), whose = left && frame.d;   // whose: the payload they are in
             // Taken out before any handler runs, and only here: what handlers get, also after a failure, is
             // always made from own, never again from frameText.
             let token, own = null;
@@ -2659,13 +2708,14 @@
             // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
             // changes of the ones before go too, and Discord's own frame is what is left.
             let changed = false, good = null, by;   // by: whose answer it is now
-            const keeps = frameText.length <= BIG_FRAME, guarded = PRESENCE_SENDS.has(type) && fns.some(f => protects(f[3]));
+            const keeps = !left && frameText.length <= BIG_FRAME, guarded = PRESENCE_SENDS.has(type) && fns.some(f => protects(f[3]));
             const asCame = () => own ?? (own = JSON.stringify(JSON.parse(frameText).d));
             const undo = (who, o, e) => {
                 report(`${who} gateway ${type}`, e);
                 if (guarded && protects(o)) held = true;   // (another one's failure goes back to good, which has what was hidden)
                 changed = good !== null;
                 frame.d = changed ? JSON.parse(good) : own !== null ? JSON.parse(own) : JSON.parse(frameText).d;
+                if (left) { whose = frame.d; left = lazyParts(whose, big); }
             };
             for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
@@ -2695,6 +2745,7 @@
             if (!changed) return held ? "HOLD" : "";   // native sends the frame it had, byte for byte
             // The last one's answer, or what one after it changed in place, may be nothing that can be sent.
             const whole = () => {
+                if (left && frame.d === whose && typeof whose.toJSON !== "function") return partsAnswer(whose, left, frameText);
                 const d = sendable(token !== undefined && frame.d && typeof frame.d === "object" ? { ...frame.d, token } : frame.d);
                 return `{${Object.keys(frame).map(k => `${JSON.stringify(k)}:${k === "d" ? d : JSON.stringify(frame[k])}`).join(",")}}`;
             };
@@ -2744,11 +2795,15 @@
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
-        http(key, path, status, text, asked) {
+        // watchedLater: the core calls httpWatched itself, once Phoenix has the answer.
+        http(key, path, status, text, asked, watchedLater) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            return httpBody(key, path, status, text, asked);
+            const out = httpBody(key, path, status, text, asked);
+            if (!watchedLater && key.startsWith("res:")) httpWatched(key, path, status, typeof out === "string" && out ? out : text, asked);
+            return out;
         },
+        httpWatched,
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open
         // instead, false to not open it, or nothing to leave it. Returns "", "CANCEL" or a URL.

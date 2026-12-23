@@ -1316,7 +1316,7 @@ watchGatewayDispatch("send:2", () => leaveLogin(null));
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
 
-addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
+addHttpInterceptor("watch", "GET /channels/:id/messages", (body, { status }) => {
     if (status === 200 && Array.isArray(body)) for (const m of body) putMessage(m);
 });
 // Vencord's UserAffinitiesStore: the people you talk to most, from Discord's
@@ -1383,7 +1383,7 @@ export const UserAffinitiesStore = {
 // menu items plugins add to a result's menu (FullSearchContext): { messages: [[message], ...] }.
 const searchResults = new Map();   // id -> message, the last 500
 for (const route of ["GET /guilds/:id/messages/search", "GET /channels/:id/messages/search"])
-    addHttpInterceptor("response", route, (body, { status }) => {
+    addHttpInterceptor("watch", route, (body, { status }) => {
         if (status !== 200 || !Array.isArray(body?.messages)) return;
         for (const group of body.messages) for (const m of Array.isArray(group) ? group : [group]) {
             if (!m?.id) continue;

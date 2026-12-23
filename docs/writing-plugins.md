@@ -340,7 +340,7 @@ Imports use Vencord's paths. What exists:
 | `@api/ServerList` | `addServerListElement(ServerListRenderPosition.Above, Component)` / `removeServerListElement`: elements below the Home button in the server list (see "Elements in Phoenix's UI"). `In` is drawn at the same place for now |
 | `@components/ErrorBoundary` | `ErrorBoundary` (`noop`, `fallback`, `onError`) and `ErrorBoundary.wrap(Component, opts)`: a render error is reported and nothing (or the fallback) is shown |
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
-| `@api/Http` | `addHttpInterceptor("request" \| "response" \| "block" \| "url", "METHOD /route", fn)` (Cinder only, see below) |
+| `@api/Http` | `addHttpInterceptor("request" \| "response" \| "watch" \| "block" \| "url", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/Assets` | `addAssetOverride(path, replacement)` / `removeAssetOverride(path)` / `assetOverridesSupported()` / `assetOverridesPlatformSupported()` (Cinder only, Windows only): another file in place of one of Phoenix's embedded assets, by path (`"lottie/icons/Gif.json"`, `"rive/GlowButton.riv"`). `replacement` is another embedded path (`"lottie/icons/Gift.json"` or `{ path }`, in the same asset folder as `path`, else the asset loads as it is) or the file's contents as text (`{ data: "<svg ...>" }`: text assets such as SVG or lottie JSON only, not binary files; up to 8 MiB). An override belongs to the plugin that added it: another plugin's `removeAssetOverride` leaves it, and where two plugins override one path the later add wins. Phoenix keeps an icon it has drawn (per path and size), so an override reaches what is drawn after it is in: icons already on screen change after a restart. A native plugin that has to be in from the first frame registers in C++ instead: `static AssetOverride x{"PluginName", path, replacement};` (`core/asset_overrides.h`), in place when that plugin is on at Discord's start, so turning it on or off shows after a restart |
 | `@api/LoadingQuotes` | `setLoadingQuotes(id, quotes, { discord })` / `removeLoadingQuotes(id)` / `loadingQuotesSupported()` / `loadingQuotesPlatformSupported()` (Cinder only, Windows only: the last says whether this platform can show them at all): the quotes Phoenix's connecting screen shows in its "Did you know" tip. Every source's quotes go in one pool (plus Discord's own tips when a source passes `discord: true`); a pick stays the same for the whole screen. Use your plugin's name as `id`: the pool is saved in settings.json and shown at the next start before plugins run, then only for sources whose plugin is on. Plain text, up to 1000 quotes of 1000 bytes. `setLoadingQuotes` returns false on a build without the hook |
 | `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` and their own timers included, for up to 5 s while the request waits; other plugins' JS waits meanwhile (their timers don't run then), so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` keeps the message from being sent (see `onBeforeMessageSend` below, and [slow handlers](portable-plugin/README.md#slow-handlers) for other hosts). `addMessageClickListener(fn)` gets the clicks `onMessageClick` gets (see below) |
@@ -580,6 +580,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
   sends it). Return a changed object to change what Phoenix sees, `null` (or `false`) to drop the
   event, or nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task.
+  A big event (over 512 KB: READY) isn't parsed as a whole: `d.guilds`, `d.users` and other big members are
+  parsed when you first read them, and only what changed is written again. So look only at what you need, and
+  change `d` and return it rather than a copy (`{ ...d, x }` reads all of it).
 - `gatewaySend: { PRESENCE_UPDATE(d) {...} }` (Cinder only): commands Phoenix sends to the
   gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
   `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be
@@ -594,6 +597,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `req` is `{ method, path, route, status, askedPath }`; for a GET, `path` ends with its query
   (`/gifs/search?q=cat&media_format=mp4&locale=en-US`), which Cinder reads from where Phoenix
   keeps it. Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
+- `httpWatch: { "GET /channels/:id/messages"(body, req) {...} }` (Cinder only): the same for a handler that only
+  looks at an answer, as Phoenix gets it (after every `httpResponse`). What it returns is ignored. Phoenix doesn't
+  wait for it, so use this unless you change the answer. It still runs before any later gateway event or click
+  reaches a plugin.
 - `httpGuards: { "POST /channels/:id/messages"(body, req) { return body.attachments?.length > 0; } }`
   (Cinder only, for a plugin with `protects`): whether a request body has anything for it to
   protect. Return `false` and the request isn't held back for it when its handler fails, runs out

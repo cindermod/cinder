@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#include "core/gateway_events.h"
 #include "json.hpp"
 
 struct MsgLogStats {
@@ -15,9 +16,10 @@ struct MsgLogStats {
 
 void msglog_open(const std::filesystem::path& path);
 bool msglog_wants(const std::string& t);
-// t = gateway event name, p/n = raw JSON of the whole frame.
+// t = gateway event name, frame = raw JSON of the whole frame.
 // Returns a replacement frame for Phoenix to parse instead, or "" to leave it alone.
-std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n);
+std::string msglog_on_event(const std::string& t, GatewayText& frame);
+inline std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) { GatewayText f(p, n); return msglog_on_event(t, f); }
 MsgLogStats msglog_stats();
 // True once the paint hook is live: a deleted message's words get invisible red markers (Vencord
 // look); without it its content stays as it was and index.tsx draws a "deleted" label.
@@ -53,6 +55,10 @@ void msglog_mark_own_delete(const std::string& id);
 // Messages Phoenix loaded over REST (channel history): cached like gateway messages, so their
 // deletes and edits are logged too (Vencord's logger sees every message in MessageStore).
 void msglog_remember(const nlohmann::json& messages);
+// The same from the answer to a request, read on Cinder's background thread (core/js.cpp cinder_js_http): whether
+// this one is asked for ("res:GET /channels/:id/messages" while the plugin is on), and its text.
+bool msglog_wants_http(const std::string& key);
+void msglog_on_http(int status, std::shared_ptr<const std::string> body);
 // Messages of a channel with logged history, for drawing it (index.tsx's message accessory):
 // JSON {id: {edits: [{content, timestamp}], deleted, label}}. edits is empty where the
 // editsInContent fallback already wrote them into the content; label: draw "deleted" (the paint
