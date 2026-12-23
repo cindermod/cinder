@@ -1273,6 +1273,14 @@ struct JsPlugin {
     bool def = false, required = false, protects = false;
     std::vector<std::string> menus, flux, gateway, watches;   // watches: of gateway, those whose handlers only look
     bool loaded = true;   // false: a user plugin whose code has not run (user_plugin_sync); under g_flux_mu
+    // What it handles, from its entry in __cinder.describe().
+    void handles(const json& p) {
+        auto names = [&p](const char* key, std::vector<std::string>& to) {
+            to.clear();
+            if (p.contains(key)) for (const json& n : p[key]) to.push_back(n.get<std::string>());
+        };
+        names("menus", menus); names("flux", flux); names("gateway", gateway); names("watches", watches);
+    }
 };
 std::vector<JsPlugin> g_js_plugins;
 std::atomic<bool> g_plugins_loaded{false};   // cinder_js_init is through: g_js_plugins, g_ctx and the rest may be read
@@ -1680,10 +1688,7 @@ void register_plugins() {
             d.options.push_back(std::move(opt));
         }
         JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false), p.value("protects", false)};
-        for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
-        for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
-        for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
-        if (p.contains("watches")) for (const json& f : p["watches"]) jp.watches.push_back(f.get<std::string>());
+        jp.handles(p);
         jp.loaded = p.value("loaded", true);
         if (!p.value("hidden", false)) cinder_register_plugin(d);
         g_js_plugins.push_back(std::move(jp));
@@ -1756,10 +1761,7 @@ void dev_reload() {
                         if (jp.name != name) continue;
                         known = true;
                         jp.protects = p.value("protects", false);
-                        jp.menus.clear(); jp.flux.clear(); jp.gateway.clear();
-                        for (const json& x : p["menus"]) jp.menus.push_back(x.get<std::string>());
-                        for (const json& x : p["flux"]) jp.flux.push_back(x.get<std::string>());
-                        for (const json& x : p["gateway"]) jp.gateway.push_back(x.get<std::string>());
+                        jp.handles(p);
                         if (!jp.flux.empty()) g_flux_any = true;
                         if (!jp.gateway.empty()) g_icpt_any = true;
                     }

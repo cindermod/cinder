@@ -120,6 +120,16 @@ int main(int, char** argv) {
     ok("the author of a message just loaded is known when a plugin is asked",
        soon([&] { return cinder_js_message_author_name(5001, "alice", name); }) && name.find("page") != std::string::npos, name);
     ok("... and it didn't wait for all of READY", soon([&] { return cinder_js_message_author_name(5001, "alice", name) && name.find("event") != std::string::npos; }) && name == "page event ", name);
+
+    // A plugin that is loaded again (dev_reload) may look only where it changed the answer before, or the other way round.
+    auto http = [] { return cinder_js_http("res:GET /test", "/test", 200, "{}"); };
+    auto looked = [&](const char* as) { return (cinder_js_message_author_name(5001, "alice", name) && name == as) || (http(), false); };
+    plugin(dir, R"(httpWatch: { "GET /test"() { seen = "looked"; } })");
+    ok("loaded again, it looks at an answer", soon([&] { return looked("looked"); }), name);
+    plugin(dir, R"(httpResponse: { "GET /test"() { return { v: 2 }; } })");
+    ok("... then changes it", soon([&] { return http() == R"({"v":2})"; }));
+    plugin(dir, R"(httpWatch: { "GET /test"() { seen = "looked again"; } })");
+    ok("... then only looks", soon([&] { return looked("looked again"); }) && http().empty(), name);
     printf("%d/%d passed\n", total - fails, total);
     fflush(stdout);
     _exit(fails ? 1 : 0);   // (the JS thread runs on: no destructors)
