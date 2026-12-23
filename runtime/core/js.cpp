@@ -111,6 +111,7 @@ bool gateway_arm64_send_on();
 bool gateway_arm64_inject_on();
 bool http_arm64_request_on();
 bool http_arm64_response_on();
+bool rest_arm64_on();
 #endif
 
 namespace {
@@ -1062,7 +1063,7 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     json hooks = {{"gateway.events", ev}, {"gateway.rewrite", ev}, {"gateway.send", gateway_arm64_send_on()},
                   {"gateway.inject", gateway_arm64_inject_on()}, {"http.request", req}, {"http.response", res},
                   {"http.block", res}, {"http.url", false}, {"message.send", req}, {"message.cancel", false},
-                  {"composer.refuse", false}, {"commands", false}};
+                  {"composer.refuse", false}, {"commands", false}, {"rest", rest_arm64_on()}};
     s += ", \"hookFeatures\": " + hooks.dump();
 #endif
     s += "}";

@@ -172,10 +172,10 @@ check("hostChanged: one that can't run any more stops", [h1.started, describe(C)
 // ---- the desktop core on Windows ARM64: hooks into Phoenix part by part (hostInfo hookFeatures) ----
 for (const [label, hookFeatures] of [["arm64, hooks off", { "gateway.events": false, "gateway.rewrite": false, "gateway.send": false,
         "gateway.inject": false, "http.request": false, "http.response": false, "http.block": false, "http.url": false, "message.send": false,
-        "message.cancel": false, "composer.refuse": false, "commands": false }],
+        "message.cancel": false, "composer.refuse": false, "commands": false, "rest": false }],
     ["arm64, hooks on", { "gateway.events": true, "gateway.rewrite": true, "gateway.send": true, "gateway.inject": true, "http.request": true,
         "http.response": true, "http.block": true, "http.url": false, "message.send": true, "message.cancel": false, "composer.refuse": false,
-        "commands": false }],
+        "commands": false, "rest": true }],
     ["x64", undefined]]) {
     const tag = label.replace(/\W/g, "");
     const C = bootCinder({ ...base, pluginEnabled: () => true, composerAtEnter: () => !hookFeatures,
@@ -191,14 +191,14 @@ for (const [label, hookFeatures] of [["arm64, hooks off", { "gateway.events": fa
     const d = describe(C);
     const guard = d[`Guard${tag}`], plain = d[`Plain${tag}`];
     if (label === "arm64, hooks off") {
-        check(`${label}: the hook features are no`, ["gateway.send", "http.request", "message.send", "gateway.events"].map(C.host.state), ["no", "no", "no", "no"]);
+        check(`${label}: the hook features are no`, ["gateway.send", "http.request", "message.send", "gateway.events", "rest"].map(C.host.state), ["no", "no", "no", "no", "no"]);
         check(`${label}: a plugin that protects something: off, can't be used, why`, [m.g.started, guard.unusable, guard.notes.at(-2)],
             [false, true, "Off here: it protects file names, and not all of what it needs for that is in on this platform yet"]);
         check(`${label}: ... and its missing ways in are named`, guard.notes.filter(n => n.startsWith("Not available")).length >= 2, true);
         check(`${label}: an ordinary plugin with start(): on, with its line`, [m.p.started, "unusable" in plain, plain.notes],
             [true, false, ["Not available on this platform: change what Discord sends to the gateway (presence, voice state)"]]);
     } else if (label === "arm64, hooks on") {
-        check(`${label}: what is in is yes, the rest no`, ["gateway.send", "http.request", "message.send", "http.url"].map(C.host.state), ["yes", "yes", "yes", "no"]);
+        check(`${label}: what is in is yes, the rest no`, ["gateway.send", "http.request", "message.send", "rest", "http.url"].map(C.host.state), ["yes", "yes", "yes", "yes", "no"]);
         check(`${label}: the protecting plugin can run`, [m.g.started, "unusable" in guard], [true, false]);
     } else {
         check(`${label}: no hookFeatures: nothing changes`, [m.g.started, "unusable" in guard, "notes" in guard && guard.notes.some(n => n.startsWith("Off here")),

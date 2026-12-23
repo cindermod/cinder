@@ -655,6 +655,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     cinder_hooks_begin("arm64");
     { extern void gateway_arm64_install(); gateway_arm64_install(); }
     { extern void http_arm64_install(); http_arm64_install(); }
+    { extern void rest_arm64_install(); rest_arm64_install(); }   // after http's: it needs its poll and drop
     cinder_hooks_apply();
     cinder_js_start();
     return 0;

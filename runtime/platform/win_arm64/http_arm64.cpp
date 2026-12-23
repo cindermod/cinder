@@ -30,6 +30,8 @@
 
 #include "core/log.h"
 
+void rest_capture(const uint8_t* future);   // platform/win_arm64/rest_arm64.cpp
+
 namespace {
 using Poll = void (*)(int64_t* out, uint8_t* self, void* cx);    // Windows-shaped thunks
 using Encode = void (*)(int64_t* out, void* json, void* opts);
@@ -139,6 +141,7 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
         req = nullptr;
     }
     if (!req && arm64_safe_read(&state, self + g_state_off, 1) && state == 0) {
+        if (!g_pass) rest_capture(self);   // Cinder's own requests use Phoenix's client (rest_arm64.cpp)
         Req r;
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
@@ -226,6 +229,18 @@ uint32_t movz_w_imm(const uint8_t* fn, int max_ins, uint32_t min) {
 }  // namespace
 
 bool http_arm64_request_on() { return g_request_on; }
+
+// For rest_arm64.cpp: Phoenix's own poll and drop, not the hooks (plugin HTTP handlers never see
+// Cinder's own requests). False if it faulted or isn't there.
+bool http_arm64_poll_raw(int64_t* out, uint8_t* future, void* cx) {
+    Poll poll = g_poll;
+    return poll && arm64_guarded([&] { poll(out, future, cx); });
+}
+bool http_arm64_future_drop_raw(uint8_t* future) {
+    Drop drop = g_drop_in ? g_drop : (Drop)cinder_symbol("rest_future_drop");   // not hooked: the function itself
+    return drop && arm64_guarded([&] { drop(future); });
+}
+uint32_t http_arm64_future_size() { return g_future_size; }
 bool http_arm64_response_on() { return g_response_on; }
 
 void http_arm64_install() {
