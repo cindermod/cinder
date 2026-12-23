@@ -436,7 +436,9 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     if (!history_in_content(c->full)) c->full.erase("_cinder_in_content");
     c->full["_cinder_deleted"] = true;
     g_with_history.insert(id);
-    c->full["_cinder_marked"] = g_styled;   // the red is in the content (else: index.tsx's label)
+    // Whether the red is in the content; else index.tsx draws its label. A message of only links, emoji
+    // and mentions has no word that takes a mark.
+    c->full["_cinder_marked"] = g_styled && mark_lines(c->original, kMarkDeleted) != c->original;
     json d = clean(c->full);
     d["content"] = content_for(id, c, true);
     json out = {{"t", own ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};

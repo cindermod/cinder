@@ -237,6 +237,19 @@ int main() {
     create("123", "45", "**bold** ~~x~~ **");
     check(content_of(del("123")) == "**bold" + D + "** ~~x" + D + "~~ **", "marker inside closing delimiters");
 
+    // A message with no word that takes a mark keeps the label, also after the highlight went off and on
+    struct { const char *id, *text, *what; } bare[] = {{"150", "https://x.y/z", "a link"}, {"151", "\xF0\x9F\x98\x80", "an emoji"},
+        {"152", "<:wave:100000000000000001>", "a custom emoji"}, {"153", "<@100000000000000002>", "a mention"},
+        {"154", "", "no text"}};
+    for (const auto& b : bare) {
+        create(b.id, "45", b.text);
+        check(content_of(del(b.id)) == b.text && entry("900", b.id)["label"] == true, (std::string("styled delete, only ") + b.what + ": label").c_str());
+        check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == false, (std::string("styled toggle, only ") + b.what + ": no label").c_str());
+        check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == true, (std::string("styled toggle back, only ") + b.what + ": label").c_str());
+    }
+    create("155", "45", "see https://x.y/z");
+    check(content_of(del("155")) == "see" + D + " https://x.y/z" && entry("900", "155")["label"] == false, "styled delete, a word and a link: no label");
+
     // ---- Vencord's ignore lists -------------------------------------------------------------------
     settings(R"("ignoreUsers":"99, 46","ignoreChannels":"777")");
     create("140", "46", "x");
@@ -248,8 +261,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 18 && s.deletes_logged == 11 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
-          s.frames_rewritten == 11 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 24 && s.deletes_logged == 17 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
+          s.frames_rewritten == 17 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
