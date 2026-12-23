@@ -84,6 +84,26 @@ Discord recorded(const std::string& json) {
     return unreadable;
 }
 
+// Every folder under `dir` with Cinder's marker in it, at any depth. Links are not followed. false: a folder
+// couldn't be read. top: `dir` is stable's own folder, where ptb and canary are Cinders of their own.
+bool marked(const std::wstring& dir, std::vector<std::wstring>& out, bool top = false) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool ok = true;
+    do {
+        std::wstring name = fd.cFileName;
+        if (name == L"." || name == L"..") continue;
+        if (_wcsicmp(name.c_str(), L".cinder-phoenix") == 0) out.push_back(dir);
+        if (top && (_wcsicmp(name.c_str(), L"ptb") == 0 || _wcsicmp(name.c_str(), L"canary") == 0)) continue;
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            ok = marked(dir + L"\\" + name, out) && ok;
+    } while (FindNextFileW(h, &fd));
+    ok = GetLastError() == ERROR_NO_MORE_FILES && ok;
+    FindClose(h);
+    return ok;
+}
+
 // The one in the folder `home` (Cinder's own).
 Discord downloaded(const std::wstring& home) {
     Discord d;
@@ -97,20 +117,27 @@ Discord downloaded(const std::wstring& home) {
         text.resize(ok ? n : 0);
         d = recorded(text);
     }
-    if (d.known && d.folder.empty() && exists(home + L"\\phoenix\\.cinder-phoenix")) d.folder = home + L"\\phoenix";
     if (!d.folder.empty() && full(d.folder) && gone(d.folder)) d.folder.clear();
+    std::vector<std::wstring> found;
+    if (d.known && d.folder.empty()) marked(home, found, S.channel == 0);   // install.json is gone or doesn't name it
+    if (!found.empty()) d.folder = found[0];
     return d;
 }
 
-// Whether it goes when everything in `home` is deleted: only where that is certain and Cinder's marker is in it.
+// Whether it goes when everything in `home` is deleted: only where that is certain, Cinder's marker is in it and
+// there is no second one that the question wouldn't name.
 bool goes(const Discord& d, const std::wstring& home) {
-    return d.known && !d.folder.empty() && in(d.folder, home) == kYes && exists(d.folder + L"\\.cinder-phoenix");
+    std::vector<std::wstring> found;
+    return d.known && !d.folder.empty() && in(d.folder, home) == kYes && marked(home, found, S.channel == 0) &&
+           found.size() == 1 && in(found[0], d.folder) == kYes && in(d.folder, found[0]) == kYes;
 }
 
 // Whether deleting `folder` would, or might, delete it. For an uninstall whose question didn't name it.
 bool holds(const std::wstring& folder, const Discord& d) {
     if (gone(folder)) return false;
-    if (!d.known || exists(folder + L"\\.cinder-phoenix")) return true;
+    DWORD a = GetFileAttributesW(folder.c_str());
+    std::vector<std::wstring> found;
+    if (!d.known || (a & FILE_ATTRIBUTE_REPARSE_POINT) || !marked(folder, found) || !found.empty()) return true;
     return !d.folder.empty() && (in(d.folder, folder) != kNo || in(folder, d.folder) != kNo);
 }
 

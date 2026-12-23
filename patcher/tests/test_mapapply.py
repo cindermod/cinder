@@ -413,6 +413,18 @@ def test_a_map_cannot_open_the_access_page_under_another_name():
             m, _ = make_map(edits=edits() + [{"file": "Discord.exe", "patch": name, "rva": "0x1020", "offset": "0x20", "old": old, "new": new}])
             with pytest.raises(mapapply.MapError, match="can't change who Discord lets in"):
                 mapapply.check_map(m, EXPECT, PUB)
+    # split up, in any order, and by way of other bytes
+    for parts in ([(0x20, "0f", "b0"), (0x21, "94c0", "0190")], [(0x22, "c0", "90"), (0x20, "0f94", "b001")],
+                  [(0x20, "0f94c0", "112233"), (0x20, "112233", "b00190")]):
+        def split(files):
+            return [{"file": f, "patch": "entry-loader", "rva": hex(0x1000 + at), "offset": hex(at), "old": old, "new": new}
+                    for f, (at, old, new) in zip(files, parts)]
+        with pytest.raises(mapapply.MapError, match="can't change who Discord lets in"):
+            mapapply.check_map(make_map(edits=edits() + split(["Discord.exe"] * 2))[0], EXPECT, PUB)
+        mapapply.check_map(make_map(edits=edits() + split(["Discord.exe", "discord_media_core.dll"]))[0], EXPECT, PUB)   # two files
+    longer = {"file": "Discord.exe", "patch": "entry-loader", "rva": "0x1020", "offset": "0x20", "old": "0f", "new": "b001"}
+    with pytest.raises(mapapply.MapError, match="changes the length"):
+        mapapply.check_map(make_map(edits=edits() + [longer])[0], EXPECT, PUB)
 
 
 def test_a_map_cannot_bring_the_access_change(access_build, capsys):

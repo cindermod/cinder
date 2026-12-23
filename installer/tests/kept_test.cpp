@@ -66,6 +66,19 @@ int main() {
     check("goes when everything in Cinder's folder does", goes({px + L"\\", true}, home) && !goes({px, true}, mine));
     check("the marker alone counts", holds(px, {L"", true}) && holds(px, {out, true}));
     check("found without install.json", downloaded(home).folder == px);
+    DeleteFileW((px + L"\\.cinder-phoenix").c_str());
+    file(deep + L"\\.cinder-phoenix", "x");
+    check("found deeper down without install.json", downloaded(home).folder == deep && goes(downloaded(home), home));
+    check("a folder around a marker is left alone", holds(mine, {L"", true}) && holds(mine, {out, true}) && !holds(near_, {L"", true}));
+    file(near_ + L"\\.cinder-phoenix", "x");
+    check("two of them: the question can't name both, so both stay", !goes({deep, true}, home) && holds(mine, {deep, true}) && holds(near_, {deep, true}));
+    std::wstring ptb = folder(home + L"\\ptb"), ptb_px = folder(ptb + L"\\phoenix");
+    DeleteFileW((near_ + L"\\.cinder-phoenix").c_str());
+    file(ptb_px + L"\\.cinder-phoenix", "x");
+    check("PTB's own doesn't count for stable", downloaded(home).folder == deep && goes({deep, true}, home));
+    S.channel = 1;
+    check("but it does for PTB", downloaded(ptb).folder == ptb_px && goes(downloaded(ptb), ptb));
+    S.channel = 0;
     file(home + L"\\install.json", "{\"phoenix_owned\": \"C:\\\\");
     check("install.json is broken", !downloaded(home).known);
 
