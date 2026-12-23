@@ -2485,7 +2485,7 @@ void build_plugins(DivBuf& root) {
             std::lock_guard<std::mutex> lk(g_expand_mu);
             g_in_modal.insert(dev_pending);
         }
-        vp_log("native page: dev expand %s (%s)", ps[dev_pending].name, open ? "modal requested" : "already open");
+        vp_log("native page: dev expand %s (%s)", ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name, open ? "modal requested" : "already open");
         dev_pending = (size_t)-1;
     }
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
