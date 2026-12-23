@@ -11,7 +11,7 @@ FOLDER/result.txt says how it went. Exit code 0: "<sha256> <size>" of FOLDER/INS
 installer checks once more while it holds the file open, right before it starts it. Else: why not, in one
 line. FOLDER/progress.txt has the percent meanwhile.
 """
-import contextlib, http.client, os, re, urllib.error
+import contextlib, os, re, urllib.error
 
 import net
 import updater
@@ -49,7 +49,7 @@ def fetch(folder, shown, have, opener=None):
     """Downloads the installer of release SHOWN into folder. Returns its entry in the signed list."""
     opener = opener or (lambda url: updater.open_url(url, timeout=TIMEOUT))
     want = numbers(shown)
-    if not have or any(want <= numbers(v.partition("+")[0]) for v in have):
+    if not have or any(want <= numbers(re.split("[+-]", v)[0]) for v in have):
         raise ValueError("this release is not newer than the Cinder that is here")
     if not updater.RELEASE_KEY:     # read_manifest takes an unsigned list then
         raise ValueError("this installer has no key to check a release with")
@@ -75,7 +75,7 @@ def why(error):
     if not net.untrusted(error):
         if isinstance(error, urllib.error.HTTPError):
             return f"GitHub answered with error {error.code}"
-        if isinstance(error, (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError)):
+        if isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError)):
             return "GitHub could not be reached"
     return " ".join(net.why(error).split())[:300] or type(error).__name__
 

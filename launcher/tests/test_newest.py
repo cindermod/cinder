@@ -137,7 +137,7 @@ def test_never_the_same_or_a_lower_version(tmp_path):
         web = Web()
         refused(tmp_path, web, "Cinder", have=have)
         assert web.asked == []
-    assert run(tmp_path, Web(), have=("0.9.0",))[0] == 0     # as numbers
+    assert run(tmp_path, Web(), have=("0.9.0", "0.9.1-test"))[0] == 0     # as numbers
 
 
 @pytest.mark.parametrize("shown", ["", "1", "0.33", "0.33.0 ", "0.33.0\n", "0.33.0+abc", "00.33.0", "0.33.00", "../../x", "0.33.0/../..", "0.33.\u0663",

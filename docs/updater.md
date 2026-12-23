@@ -106,7 +106,8 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
    the other two, and the new installer's size and SHA-256. Without a pinned key it takes nothing.
 4. The installer opens the download so that nobody else can write to it, checks the SHA-256 once more, and starts
    it while it is still held open. It keeps the chosen channel. Then it closes its window, waits for the new installer
-   to end, and deletes the files it made.
+   to end, and deletes what it downloaded. The copy in `Cinder\app` doesn't wait, because the new installer replaces
+   that folder. Then the download stays in the temp folder.
 
 If anything goes wrong, one line says why and the button is back to the version in the file. Uninstalling never
 goes online.

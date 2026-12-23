@@ -81,6 +81,9 @@ int wmain(int argc, wchar_t** argv) {
     O.files = {exe, first + L"\\never written", first + L"\\app\\a", first + L"\\app\\_internal\\deep\\b"};
     put(O.files[2], "a");
     put(O.files[3], "b");
+    put(exe, "abc");
+    clean_up(exe);
+    check("the new installer stays while it runs, the rest goes", exists(exe) && !exists(first + L"\\app") && O.folder == first && O.files.size() == 1);
     clean_up();
     check("what it wrote is gone, and the empty folders", !exists(exe) && !exists(first + L"\\app"));
     check("what it didn't write stays", exists(first + L"\\other") && O.folder.empty() && O.files.empty());

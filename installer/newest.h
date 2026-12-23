@@ -9,7 +9,7 @@
 //   3. hand_over(): the new installer is opened without letting anybody else write to it, checked once
 //      more, and started from right there while it is still held.
 //   4. finish(): this process waits, without a window, until the new installer has closed, and deletes
-//      the files it made, each by its name.
+//      it. The other files it made are gone by then. Each is deleted by its name.
 //
 // Uninstalling never comes here: wWinMain calls look() only when it opens to install. An option that
 // works without a window mustn't call it either.
@@ -138,11 +138,12 @@ std::wstring new_folder() {
 }
 
 // Deletes the files on the list, then the folders they were in while those are empty. Nothing is
-// looked for: what isn't on the list stays, and so does its folder.
-void clean_up() {
+// looked for: what isn't on the list stays, and so does its folder. but: a file to keep for now.
+void clean_up(const std::wstring& but = {}) {
     std::vector<std::wstring> dirs;
     int tries = 30;   // for all of them together
     for (auto& f : O.files) {
+        if (f == but) continue;
         // A program that has just ended can still be held for a moment, by a virus scanner for one.
         while (!DeleteFileW(f.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND && tries-- > 0)
             Sleep(100);
@@ -154,7 +155,8 @@ void clean_up() {
     for (auto& d : dirs) RemoveDirectoryW(d.c_str());
     if (!O.folder.empty()) RemoveDirectoryW(O.folder.c_str());
     O.files.clear();
-    O.folder.clear();
+    if (but.empty()) O.folder.clear();
+    else O.files.push_back(but);
 }
 
 // Why not, or empty: then the new installer is in O.folder and O.sha is what it has to be.
@@ -270,7 +272,9 @@ std::wstring hand_over() {
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --channel " + kChannelId[S.channel];
-    bool ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
+    // Not in this one's current folder: that can be Cinder\app, which couldn't be replaced then.
+    std::wstring dir = env(L"SystemRoot") + L"\\System32";
+    bool ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi);
     CloseHandle(f);
     if (!ok) {
         only_one();
@@ -297,7 +301,11 @@ void message(WPARAM what, LPARAM lp) {
     KillTimer(S.wnd, kAnimTimer);
     if (what == kReady && !O.close) {
         why = hand_over();
-        if (why.empty()) { DestroyWindow(S.wnd); return; }   // finish() does the rest
+        if (why.empty()) {
+            DestroyWindow(S.wnd);
+            clean_up(O.folder + L"\\" + kInstaller);   // that one runs now; finish() does the rest
+            return;
+        }
     }
     clean_up();
     if (O.close) { DestroyWindow(S.wnd); return; }
@@ -309,10 +317,15 @@ void message(WPARAM what, LPARAM lp) {
 
 void finish() {
     if (O.child) {
-        WaitForSingleObject(O.child, INFINITE);
+        // The copy in Cinder\app must not run while the new installer replaces that folder, so it doesn't
+        // wait. The new installer stays in the temp folder then.
+        std::wstring root = cinder_root() + L"\\";
+        if (_wcsnicmp(self_path().c_str(), root.c_str(), root.size()) != 0) {
+            WaitForSingleObject(O.child, INFINITE);
+            clean_up();
+        }
         CloseHandle(O.child);
         O.child = nullptr;
-        clean_up();
     }
     if (O.mutex) CloseHandle(O.mutex);
 }
