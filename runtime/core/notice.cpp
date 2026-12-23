@@ -97,7 +97,7 @@ struct Slot {
     int said = 0;                // lines in the log about that
 };
 std::deque<Slot> g_slots;        // one per account scope Cinder had something to do with
-bool g_scope_is_account = false; // one of a scope's numbers was the id of the user that is signed in
+bool g_scope_is_account = false; // one of a scope's numbers was the id of a connected account
 thread_local bool t_busy = false;
 thread_local uint64_t t_rendering = 0;   // id of the notice being drawn
 NoticeListener g_listener;
@@ -226,10 +226,10 @@ void drawn(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
         }
     }
     if (what == Holds::ours) s.id = id;
+    if (!g_scope_is_account) g_scope_is_account = cinder_js_account_connected(a) || cinder_js_account_connected(b);
     Note n{};
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        for (const Note& x : g_notes) if (x.account && (x.account == a || x.account == b)) g_scope_is_account = true;
         Note* p = pick(s);
         if (!p) {
             if (s.id) {   // one that ended already

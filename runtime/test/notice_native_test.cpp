@@ -94,6 +94,8 @@ MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 void cinder_js_notice_scope(uint64_t, uint64_t) {}
+static std::vector<uint64_t> g_connected;
+bool cinder_js_account_connected(uint64_t id) { return std::find(g_connected.begin(), g_connected.end(), id) != g_connected.end(); }
 
 using get_t = uint64_t (*)(void*, uint64_t, uint64_t, void*);
 using new_t = void* (*)(void*, const char*, size_t, uint8_t, void*, void*, uint64_t, uint64_t);
@@ -344,15 +346,13 @@ int main() {
     dismiss(A);
     CHECK(look(A).text == "one");
 
-    // Account 10's, while the bar of another scope is up first (the screen before the sign-in): once a scope is known to
-    // go by the account, only that account's bar has it
+    // Account 10's, while 20's bar is up: never there, as Discord goes by the id of an account that is connected
     reset();
     const Account C{1, 30};
+    g_connected = {10, 20};
     notice_show(1, "private", "", 5, NoticeStay::this_account, 10);
-    look(C);
+    CHECK(look(B).text.empty() && look(C).text.empty());
     CHECK(look(A).text == "private");
-    g_slot.erase({C.a, C.b});
-    CHECK(look(C).text.empty() && look(B).text.empty());
     g_slot.erase({A.a, A.b});
     CHECK(look(B).text.empty() && look(C).text.empty());
     notice_show(2, "for B", "", 5, NoticeStay::this_account, 20);
