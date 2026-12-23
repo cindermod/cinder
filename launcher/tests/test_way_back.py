@@ -21,6 +21,8 @@ RUN_ONCE = {}
 @pytest.fixture(autouse=True)
 def the_key(monkeypatch):
     RUN_ONCE.clear()
+    updater._moved.clear()   # (one process here has many Cinder folders, a launcher only one)
+    updater._stays.clear()
     monkeypatch.setattr(updater, "set_run_once",
                         lambda n, c: RUN_ONCE.pop(n, None) if c is None else RUN_ONCE.__setitem__(n, c))
 
