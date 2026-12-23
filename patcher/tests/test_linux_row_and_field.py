@@ -46,7 +46,7 @@ def code(lines):
     out = []
     for line in lines.splitlines():
         address, mnemonic, *ops = line.split(" ", 2)
-        out.append(SimpleNamespace(address=int(address, 16), mnemonic=mnemonic, op_str=ops[0] if ops else ""))
+        out.append(SimpleNamespace(address=int(address, 16), size=4, mnemonic=mnemonic, op_str=ops[0] if ops else ""))
     return out
 
 
@@ -83,6 +83,69 @@ def test_copies_of_a_plain_field_share_field_state_new(other):
     assert phxpatch._lx_one_function([(0x10, kind(FIELD), 1), (0x110, kind(own), 16)], "x") == 0x110
     with pytest.raises(phxpatch.PatchError, match="ui_field_state_new: 2 different functions fit"):
         phxpatch._lx_one_function([(0x10, kind(FIELD), 1), (0x110, kind(other), 16)], "ui_field_state_new")
+
+
+def after(more):
+    """FIELD with lines put after the call of FieldState::new."""
+    return FIELD.replace(CALL, CALL + more + "\n")
+
+
+@pytest.mark.parametrize("early", ["0c mov rdx, qword ptr [rdx + 0x18]", "0c lea rdx, [rsi + 8]", "0c mov edx, 1", "0c call 0x880",
+                                   "0c mul rcx", "0c xchg rax, rdx"])
+def test_the_window_is_saved_as_it_came(early):
+    assert not only_makes(f"{early}\n{FIELD}")
+    assert only_makes(f"0c mov rax, rdx\n{FIELD}")                                        # read, not written
+    assert not only_makes(FIELD.replace("28 lea rdi", "26 mov r12b, 1\n28 lea rdi"))      # a part of the saved one
+    assert not only_makes(FIELD.replace("28 lea rdi", "26 je 0x30\n28 lea rdi"))
+
+
+@pytest.mark.parametrize("more", [
+    "39 mov byte ptr [rax + 0x80], 1",                            # rax: what FieldState::new returns
+    "39 mov r15, rax",
+    "39 lea rcx, [rsp + 0x100]\n3a mov qword ptr [rcx + 0x98], 0",
+    "39 mov rcx, rsp\n3a add rcx, 0x180\n3b movups xmmword ptr [rcx + 8], xmm0",     # only its end is in there
+    "39 mov byte ptr [rsp + rcx + 8], 1",
+    "39 mov dword ptr [rsp + 0x18e], 1",
+    "39 jmp 0x5c", "39 jmp rcx",
+])
+def test_the_new_state_is_not_changed_through_a_register(more):
+    assert not only_makes(after(more))
+    held = FIELD.replace("20 lea rsi", "1e mov r15, rdi\n20 lea rsi")
+    assert only_makes(held) and not only_makes(held.replace(CALL, CALL + "39 mov dword ptr [r15 + 4], 1\n"))
+    assert only_makes(after("39 lea rcx, [rsp + 0x100]\n3a mov qword ptr [rcx + 0x88], 0\n3b je 0x40"))      # just below it
+    assert only_makes(after("39 mov eax, 5\n3a mov byte ptr [rax + 8], 1"))              # rax is something else by then
+
+
+def test_code_after_the_return_counts_when_a_jump_leads_there():
+    look = lambda lines: phxpatch._lx_code(phxpatch._lx_to_return(code(lines)))  # noqa: E731
+    jumps = FIELD.replace("54 mov rax, r14", "52 je 0x5c\n54 mov rax, r14")
+    table = jumps.replace("je 0x5c", "jmp rcx")
+    short = FIELD.replace("50 call", "4e je 0x54\n50 call")
+    for lines, counts in ((jumps, True), (table, True), (short, False)):
+        assert (look(lines) != look(lines.replace("call 0xa00", "call 0xa80"))) is counts
+
+
+def test_indirect_calls_keep_their_operand():
+    kind = lambda call: phxpatch._lx_steps(code(FIELD.replace("50 call 0x980", call)), 10)  # noqa: E731
+    assert kind("50 call 0x980") == kind("50 call 0x988") != kind("50 call rcx")
+    assert kind("50 call qword ptr [rax + 0x18]") != kind("50 call qword ptr [rax + 0x20]")
+    assert kind("50 call qword ptr [rip + 0x100]") != kind("50 call qword ptr [rip + 0x108]")   # another slot of the GOT
+
+
+def test_the_lowest_of_equals_is_taken_in_any_order():
+    one = phxpatch._lx_code(code(FIELD))
+    assert phxpatch._lx_one_function([(0x110, one, 7), (0x10, one, 7), (0x210, one, 7)], "x") == 0x10
+
+
+def test_the_rows_location_is_the_divs_own():
+    # 0x1000: forms.rs; 0x2000: another file. The second one only mentions forms.rs.
+    own = "10 mov rbx, rsi\n14 lea rsi, [rip + 0xfe8]\n18 lea rdi, [rsp + 8]\n1c call 0x900\n20 lea rsi, [rip + 0x1fdc]\n24 call 0x980"
+    other = "10 lea rdx, [rip + 0xfec]\n14 lea rsi, [rip + 0x1fe8]\n18 lea rdi, [rsp + 8]\n1c call 0x900\n20 lea rsi, [rip + 0xfdc]\n24 call 0x980"
+    where = lambda lines, at: phxpatch._lx_location_arg(code(lines), at)  # noqa: E731
+    assert where(own, 3) == 0x1000 and where(other, 3) == 0x2000
+    assert where("10 lea rsi, [rip + 0xfec]\n14 mov esi, 1\n18 call 0x900", 2) is None
+    assert where("10 lea rsi, [rip + 0xfec]\n14 call 0x880\n18 call 0x900", 2) is None
+    assert where("10 call 0x900", 0) is None
 
 
 def test_a_missing_row_is_missing_alone(monkeypatch):

@@ -8689,43 +8689,163 @@ def _lx_one_function(cands, what):
 
 def _lx_to_return(ins):
     """A function's instructions up to its first return: what it does when nothing panics. The cleanup
-    code after it calls each crate's own copies of the drops, so copies of one function differ there."""
-    end = next((i for i, x in enumerate(ins) if x.mnemonic == "ret"), len(ins) - 1)
+    code after it calls each crate's own copies of the drops, so copies of one function differ there.
+    All of it when a jump leads past that return: then code after it runs as well."""
+    end = next((i for i, x in enumerate(ins) if x.mnemonic == "ret"), None)
+    if end is None or not _lx_jumps_stay(ins[:end], ins[0].address, ins[end].address):
+        return ins
     return ins[:end + 1]
 
 
+def _lx_jumps_stay(ins, lo, hi):
+    """Whether every jump in ins leads to an address from lo to hi. A jump through a register or a table
+    can lead anywhere."""
+    return all(x.op_str.startswith("0x") and lo <= int(x.op_str, 16) <= hi for x in ins if x.mnemonic.startswith("j"))
+
+
 def _lx_steps(ins, at):
-    """_lx_code up to the first return, for generic code: of the calls only ins[at] keeps its target. A
-    crate can call its own copies of the other generic functions."""
-    return ["call" if c.startswith("call ") and i != at else c for i, c in enumerate(_lx_code(_lx_to_return(ins)))]
+    """_lx_code up to the first return, for generic code: a direct call other than ins[at] loses its
+    target, since a crate can call its own copies of the other generic functions. An indirect call keeps
+    its operand, one through the GOT the address of its slot."""
+    ins = _lx_to_return(ins)
+    out = _lx_code(ins)
+    for i, x in enumerate(ins):
+        if x.mnemonic == "call" and i != at:
+            if x.op_str.startswith("0x"):
+                out[i] = "call"
+            elif "[rip" in x.op_str:
+                out[i] = f"call [{rip_target(x):#x}]"
+    return out
+
+
+# A register's names, the whole one first.
+_LX_REGS = {names.split()[0]: tuple(names.split()) for names in (
+    "rax eax ax al ah", "rbx ebx bx bl bh", "rcx ecx cx cl ch", "rdx edx dx dl dh", "rsi esi si sil", "rdi edi di dil",
+    "rbp ebp bp bpl", "rsp esp sp spl", *(f"r{n} r{n}d r{n}w r{n}b" for n in range(8, 16)))}
+_LX_LOST = ("rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11")     # what a call may change
+_LX_WIDTH = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "xmmword": 16, "ymmword": 32, "zmmword": 64}
+
+
+def _lx_sets(x, reg):
+    """Whether an instruction writes a register (named whole: "rdx"), a part of it, or may do so."""
+    m, ops = x.mnemonic.split(" ")[-1], [o.strip() for o in x.op_str.split(",")]
+    names = _LX_REGS[reg]
+    if m == "call":
+        return reg in _LX_LOST
+    if m.startswith("j") or m in ("cmp", "test", "push", "bt", "ret", "nop"):
+        return False
+    if ops[0] in names:
+        return True
+    if m in ("xchg", "xadd", "cmpxchg") and (ops[-1] in names or reg == "rax"):
+        return True
+    if "es:[" in x.op_str:                                       # movs, stos and the like
+        return reg in ("rcx", "rsi", "rdi")
+    if m in ("mul", "div", "idiv", "cqo", "cdq", "cwd", "rdtsc", "rdtscp", "xgetbv") or m == "imul" and len(ops) == 1:
+        return reg in ("rax", "rdx") or m == "rdtscp" and reg == "rcx"
+    return m == "cpuid" and reg in ("rax", "rbx", "rcx", "rdx") or m in ("cdqe", "cwde", "cbw") and reg == "rax"
+
+
+def _lx_reads(x, reg):
+    """Whether an instruction uses what is in a register, as a value or in an address."""
+    import re
+    first, comma, rest = x.op_str.partition(",")
+    if comma and "[" not in first and (x.mnemonic in ("mov", "movabs", "lea", "movzx", "movsx", "movsxd") or
+                                       x.mnemonic == "xor" and first.strip() == rest.strip()):
+        text = "" if x.mnemonic == "xor" else rest
+    else:
+        text = x.op_str
+    return any(name in _LX_REGS[reg] for name in re.findall(r"[a-z][a-z0-9]*", text))
+
+
+def _lx_memory(op):
+    """The memory operands of an instruction: [(registers, offset, bytes)], bytes 1 when not given."""
+    out = []
+    for part in op.split("[")[1:]:
+        regs, offset, sign = [], 0, 1
+        for word in part.split("]")[0].split(" "):
+            if word in ("+", "-"):
+                sign = 1 if word == "+" else -1
+            elif word[:1].isdigit():
+                offset += sign * int(word, 0)
+            else:
+                regs.append(word.split("*")[0])
+        out.append((regs, offset))
+    size = op.split(" ptr")[0].split(" ")[-1] if " ptr" in op else ""
+    return [(regs, offset, _LX_WIDTH.get(size, 1)) for regs, offset in out]
+
+
+def _lx_leaves_state(ins, at, end, slot, size):
+    """Whether nothing between the call ins[at] and ins[end] reads or writes the `size` bytes at
+    [rsp + slot] or takes their address: straight, or through a register known to hold an address on
+    the stack. ins[at] returns the address of what it made there in rax."""
+    known = {"rsp": 0}
+    for i, x in enumerate(ins[:end]):
+        if i > at:
+            for regs, offset, wide in _lx_memory(x.op_str):
+                held = [r for r in regs if r in known]
+                if held and (len(regs) > 1 or known[held[0]] + offset < slot + size and known[held[0]] + offset + wide > slot):
+                    return False
+            if "es:[" in x.op_str or any(slot <= v < slot + size and _lx_reads(x, r) for r, v in known.items()):
+                return False
+        if len(known) > 1 and (x.mnemonic in ("push", "pop") or _lx_sets(x, "rsp")):
+            return False
+        to, _, source = x.op_str.partition(", ")
+        value, memory = None, _lx_memory(source)
+        if x.mnemonic == "lea" and memory and len(memory[0][0]) == 1 and memory[0][0][0] in known:
+            value = known[memory[0][0][0]] + memory[0][1]
+        elif x.mnemonic == "mov" and source in known:
+            value = known[source]
+        elif x.mnemonic in ("add", "sub") and to in known and source[:1].isdigit():
+            value = known[to] + (1 if x.mnemonic == "add" else -1) * int(source, 0)
+        for r in [r for r in known if r != "rsp" and _lx_sets(x, r)]:
+            del known[r]
+        if value is not None and to in _LX_REGS and to != "rsp":
+            known[to] = value
+        if i == at:
+            known["rax"] = slot
+    return True
 
 
 def _lx_only_makes_field(ins, at):
     """Whether an App::new::<FieldState> only makes the field; ins[at] is its call of FieldState::new.
     Cinder passes (out, app, window), FieldNew in native_page.cpp: the third argument has to go on to
     FieldState::new as it came, and the new state has to go into the entity as it came. Its twins take
-    a pointer to captured values there, or give the state a placeholder or a first text on the way."""
+    a pointer to captured values there, or give the state a placeholder or a first text on the way.
+    Code that can't be followed line by line (other jumps than short ones inside a part) is refused."""
     import re
-    before, after = ins[:at], ins[at + 1:]
+    before = ins[:at]
+    if any(x.mnemonic.startswith("j") for x in before):
+        return False
     def last(reg):
-        return next((x for x in reversed(before) if x.op_str.startswith(reg + ", ")), None)
+        return next((x for x in reversed(before) if _lx_sets(x, reg)), None)
     window, state = last("rsi"), last("rdi")
     if window is None or state is None or window.mnemonic != "mov" or state.mnemonic != "lea":
         return False
-    kept = window.op_str[len("rsi, "):]
-    if [(x.mnemonic, x.op_str) for x in before if x.op_str.startswith(kept + ", ")] != [("mov", f"{kept}, rdx")]:
+    kept = window.op_str.partition(", ")[2]
+    if not window.op_str.startswith("rsi, ") or kept not in _LX_REGS or kept in _LX_LOST:
+        return False
+    saved = [i for i, x in enumerate(before) if _lx_sets(x, kept)]
+    if len(saved) != 1 or (before[saved[0]].mnemonic, before[saved[0]].op_str) != ("mov", f"{kept}, rdx") \
+            or any(_lx_sets(x, "rdx") for x in before[:saved[0]]):
         return False
     m = re.match(r"^rdi, \[rsp \+ (0x[0-9a-f]+)\]$", state.op_str)
     if not m:
         return False
-    slot, moved = int(m[1], 16), f"rsi, [rsp + {m[1]}]"
-    i = next((i for i, x in enumerate(after) if x.mnemonic == "lea" and x.op_str == moved), None)
-    if i is None:
+    moved = f"rsi, [rsp + {m[1]}]"
+    end = next((i for i in range(at + 1, len(ins)) if ins[i].mnemonic == "lea" and ins[i].op_str == moved), None)
+    if end is None or any(x.mnemonic == "ret" for x in ins[at:end]) \
+            or not _lx_jumps_stay(ins[at:end], ins[at + 1].address, ins[end].address):
         return False
-    size = next((int(x.op_str[len("edx, "):], 16) for x in after[i:i + 4]
+    size = next((int(x.op_str[len("edx, "):], 16) for x in ins[end:end + 4]
                  if x.mnemonic == "mov" and re.match(r"^edx, 0x[0-9a-f]+$", x.op_str)), 0)
-    used = [int(o, 16) for x in after[:i] for o in re.findall(r"\[rsp \+ (0x[0-9a-f]+)\]", x.op_str)]
-    return size > 0 and not any(slot <= o < slot + size for o in used)
+    return size > 0 and _lx_leaves_state(ins, at, end, int(m[1], 16), size)
+
+
+def _lx_location_arg(ins, at):
+    """The address that the call ins[at] gets as its second argument when it is one in the program's data
+    (`lea rsi, [rip + ..]`, a &'static Location), else None."""
+    x = next((x for x in reversed(ins[:at]) if _lx_sets(x, "rsi")), None)
+    return rip_target(x) if x is not None and x.mnemonic == "lea" and x.op_str.startswith("rsi, [rip") else None
 
 
 def _lx_rc_slot(img, size, what):
@@ -8913,15 +9033,17 @@ def _linux_native_find(img, cache):
         "ui_switch_inner_description")
 
     # The forms.rs row around a Switch: div first, the spacing scale, the Switch moved in. Other pages
-    # have rows of their own like that (overlay.rs: a caption below the Switch), so the file decides.
-    rows, forms = [], _lx_location_funcs(img, "discord-desktop-kit/src/forms.rs")
+    # have rows of their own like that (overlay.rs: a caption below the Switch), so the file decides that
+    # the div's own Location names. Code from forms.rs built into another function isn't enough.
+    rows, forms = [], _lx_locations(img, "discord-desktop-kit/src/forms.rs")
     for s in _lx_callers(img, div):
         fe = _lx_fn(img, s)
-        if not fe or fe[1] - fe[0] > 0x200 or fe[0] not in forms:
+        if not fe or fe[1] - fe[0] > 0x200:
             continue
         ins = img.disasm(*fe)
         calls = _lx_direct(img, ins)
-        if calls and calls[0] == div and S["ui_spacing"] in calls[:6] and _lx_moves(ins, sw_size):
+        if calls and calls[0] == div and S["ui_spacing"] in calls[:6] and _lx_moves(ins, sw_size) \
+                and _lx_location_arg(ins, next(i for i, x in enumerate(ins) if div in _lx_direct(img, [x]))) in forms:
             rows.append((fe[0], _lx_code(_lx_to_return(ins)), _lx_ncallers(img, fe[0])))
     try:                                    # missed alone: the functions after it don't depend on it
         S["ui_switch_row"] = _lx_one_function(rows, "ui_switch_row")
@@ -9359,17 +9481,17 @@ def _lx_def_id(setters, is_builtin, size):
     return _one(at, "theme_def_id: the setters")
 
 
+def _lx_locations(img, path):
+    """The panic Locations in <desktop>/<path> (any line), Linux paths."""
+    return {sec_rva + int(i) * 8
+            for s in img.strings("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/" + path)
+            for sec_rva, qq in _qwords(img) for i in np.nonzero(qq == np.uint64(s))[0]}
+
+
 def _lx_location_funcs(img, path):
     """Functions with a panic Location in <desktop>/<path> (any line), Linux paths."""
-    out = set()
-    for s in img.strings("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/" + path):
-        for sec_rva, qq in _qwords(img):
-            for i in np.nonzero(qq == np.uint64(s))[0]:
-                for site in img.refs(sec_rva + int(i) * 8):
-                    fe = _lx_fn(img, site)
-                    if fe:
-                        out.add(fe[0])
-    return out
+    found = (_lx_fn(img, site) for at in _lx_locations(img, path) for site in img.refs(at))
+    return {fe[0] for fe in found if fe}
 
 
 def _linux_modal(img):

@@ -2,7 +2,7 @@
 //! What runtime/ui/native_page.cpp builds Cinder's settings pages from, on Linux: GPUI's Div
 //! builders and Discord's Switch, Button and Select, plus the text field parts
 //! (`_linux_native_text`). See the Python docstrings for the why of each search.
-use super::themes::lx_location_funcs;
+use super::themes::lx_locations;
 use super::util::{par_map, bre, esc, le32, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
@@ -166,46 +166,171 @@ fn one_function(cands: Vec<(u64, Vec<String>, usize)>, what: &str) -> R<u64> {
     if cands.is_empty() { miss!("{what}: not found"); }
     let kinds: BTreeSet<&Vec<String>> = cands.iter().map(|c| &c.1).collect();
     if kinds.len() > 1 { miss!("{what}: {} different functions fit", kinds.len()); }
-    Ok(pymax(cands.into_iter().map(|c| (c.0, c.2)), |c| c.1).unwrap().0)
+    let by_address: BTreeSet<(u64, usize)> = cands.into_iter().map(|c| (c.0, c.2)).collect();   // the lowest on a tie
+    Ok(pymax(by_address, |c| c.1).unwrap().0)
 }
 
 /// `_lx_to_return(ins)`: a function's instructions up to its first return: what it does when nothing
 /// panics. The cleanup code after it calls each crate's own copies of the drops, so copies of one
-/// function differ there.
+/// function differ there. All of it when a jump leads past that return: then code after it runs as well.
 fn to_return(ins: &[Ins]) -> &[Ins] {
-    ins.iter().position(|x| x.mnemonic == "ret").map_or(ins, |end| &ins[..=end])
+    match ins.iter().position(|x| x.mnemonic == "ret") {
+        Some(end) if jumps_stay(&ins[..end], ins[0].address, ins[end].address) => &ins[..=end],
+        _ => ins,
+    }
 }
 
-/// `_lx_steps(ins, at)`: `code_of` up to the first return, for generic code: of the calls only ins[at]
-/// keeps its target. A crate can call its own copies of the other generic functions.
+/// `_lx_jumps_stay(ins, lo, hi)`: whether every jump in ins leads to an address from lo to hi. A jump
+/// through a register or a table can lead anywhere.
+fn jumps_stay(ins: &[Ins], lo: u64, hi: u64) -> bool {
+    ins.iter().filter(|x| x.mnemonic.starts_with('j')).all(|x| x.op_str.starts_with("0x")
+        && parse_int(&x.op_str).is_some_and(|to| (lo..=hi).contains(&(to as u64))))
+}
+
+/// `_lx_steps(ins, at)`: `code_of` up to the first return, for generic code: a direct call other than
+/// ins[at] loses its target, since a crate can call its own copies of the other generic functions. An
+/// indirect call keeps its operand, one through the GOT the address of its slot.
 fn steps(ins: &[Ins], at: usize) -> Vec<String> {
-    code_of(to_return(ins)).into_iter().enumerate()
-        .map(|(i, c)| if i != at && c.starts_with("call ") { "call".into() } else { c }).collect()
+    let ins = to_return(ins);
+    code_of(ins).into_iter().zip(ins).enumerate().map(|(i, (c, x))| {
+        if x.mnemonic != "call" || i == at { return c; }
+        if x.op_str.starts_with("0x") { return "call".into(); }
+        match rip_target(x) { Some(slot) => format!("call [{slot:#x}]"), None => c }
+    }).collect()
+}
+
+/// `_LX_REGS`: a register's names, the whole one first.
+static REGS: [&[&str]; 16] = [
+    &["rax", "eax", "ax", "al", "ah"], &["rbx", "ebx", "bx", "bl", "bh"], &["rcx", "ecx", "cx", "cl", "ch"],
+    &["rdx", "edx", "dx", "dl", "dh"], &["rsi", "esi", "si", "sil"], &["rdi", "edi", "di", "dil"],
+    &["rbp", "ebp", "bp", "bpl"], &["rsp", "esp", "sp", "spl"],
+    &["r8", "r8d", "r8w", "r8b"], &["r9", "r9d", "r9w", "r9b"], &["r10", "r10d", "r10w", "r10b"], &["r11", "r11d", "r11w", "r11b"],
+    &["r12", "r12d", "r12w", "r12b"], &["r13", "r13d", "r13w", "r13b"], &["r14", "r14d", "r14w", "r14b"], &["r15", "r15d", "r15w", "r15b"],
+];
+/// `_LX_LOST`: what a call may change.
+const LOST: [&str; 9] = ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"];
+
+/// The names of a register named whole ("rdx").
+fn names_of(reg: &str) -> &'static [&'static str] { REGS.iter().find(|r| r[0] == reg).copied().unwrap_or(&[]) }
+
+/// The number a word starts with a digit of (`int(word, 0)`), if it does.
+fn number(word: &str) -> Option<i64> { if word.starts_with(|c: char| c.is_ascii_digit()) { int0(word) } else { None } }
+
+/// `_lx_sets(x, reg)`: whether an instruction writes a register (named whole: "rdx"), a part of it, or
+/// may do so.
+fn sets(x: &Ins, reg: &str) -> bool {
+    let m = x.mnemonic.rsplit(' ').next().unwrap_or("");
+    let ops: Vec<&str> = x.op_str.split(',').map(str::trim).collect();
+    let names = names_of(reg);
+    if m == "call" { return LOST.contains(&reg); }
+    if m.starts_with('j') || matches!(m, "cmp" | "test" | "push" | "bt" | "ret" | "nop") { return false; }
+    if names.contains(&ops[0]) { return true; }
+    if matches!(m, "xchg" | "xadd" | "cmpxchg") && (names.contains(&ops[ops.len() - 1]) || reg == "rax") { return true; }
+    if x.op_str.contains("es:[") { return matches!(reg, "rcx" | "rsi" | "rdi"); }   // movs, stos and the like
+    if matches!(m, "mul" | "div" | "idiv" | "cqo" | "cdq" | "cwd" | "rdtsc" | "rdtscp" | "xgetbv") || m == "imul" && ops.len() == 1 {
+        return matches!(reg, "rax" | "rdx") || m == "rdtscp" && reg == "rcx";
+    }
+    m == "cpuid" && matches!(reg, "rax" | "rbx" | "rcx" | "rdx") || matches!(m, "cdqe" | "cwde" | "cbw") && reg == "rax"
+}
+
+/// `_lx_reads(x, reg)`: whether an instruction uses what is in a register, as a value or in an address.
+fn reads(x: &Ins, reg: &str) -> bool {
+    let m = x.mnemonic.as_str();
+    let text = match x.op_str.split_once(',') {
+        Some((first, rest)) if !first.contains('[') && matches!(m, "mov" | "movabs" | "lea" | "movzx" | "movsx" | "movsxd") => rest,
+        Some((first, rest)) if !first.contains('[') && m == "xor" && first.trim() == rest.trim() => "",
+        _ => x.op_str.as_str(),
+    };
+    text.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| names_of(reg).contains(&w))
+}
+
+/// `_lx_memory(op)`: the memory operands of an instruction: (registers, offset, bytes), bytes 1 when
+/// not given.
+fn memory(op: &str) -> Vec<(Vec<&str>, i64, i64)> {
+    let wide = match op.split_once(" ptr").map(|p| p.0.rsplit(' ').next().unwrap_or("")) {
+        Some("word") => 2, Some("dword") => 4, Some("qword") => 8,
+        Some("xmmword") => 16, Some("ymmword") => 32, Some("zmmword") => 64, _ => 1,
+    };
+    op.split('[').skip(1).map(|part| {
+        let (mut regs, mut offset, mut sign) = (Vec::new(), 0, 1);
+        for word in part.split(']').next().unwrap_or("").split(' ') {
+            match word {
+                "+" => sign = 1,
+                "-" => sign = -1,
+                _ => match number(word) {
+                    Some(n) => offset += sign * n,
+                    None => regs.push(word.split('*').next().unwrap_or("")),
+                },
+            }
+        }
+        (regs, offset, wide)
+    }).collect()
+}
+
+/// `_lx_leaves_state(ins, at, end, slot, size)`: whether nothing between the call ins[at] and ins[end]
+/// reads or writes the `size` bytes at [rsp + slot] or takes their address: straight, or through a
+/// register known to hold an address on the stack. ins[at] returns the address of what it made there in
+/// rax.
+fn leaves_state(ins: &[Ins], at: usize, end: usize, slot: i64, size: i64) -> bool {
+    let state = slot..slot + size;
+    let mut known: BTreeMap<&str, i64> = BTreeMap::from([("rsp", 0)]);
+    for (i, x) in ins[..end].iter().enumerate() {
+        if i > at {
+            for (regs, offset, wide) in memory(&x.op_str) {
+                let Some(base) = regs.iter().find_map(|r| known.get(r)) else { continue };
+                if regs.len() > 1 || base + offset < state.end && base + offset + wide > slot { return false; }
+            }
+            if x.op_str.contains("es:[") || known.iter().any(|(r, v)| state.contains(v) && reads(x, r)) { return false; }
+        }
+        if known.len() > 1 && (matches!(x.mnemonic.as_str(), "push" | "pop") || sets(x, "rsp")) { return false; }
+        let (to, source) = x.op_str.split_once(", ").unwrap_or((x.op_str.as_str(), ""));
+        let value = match x.mnemonic.as_str() {
+            "lea" => memory(source).first().filter(|m| m.0.len() == 1).and_then(|m| known.get(m.0[0]).map(|v| v + m.1)),
+            "mov" => known.get(source).copied(),
+            "add" => known.get(to).zip(number(source)).map(|(v, n)| v + n),
+            "sub" => known.get(to).zip(number(source)).map(|(v, n)| v - n),
+            _ => None,
+        };
+        known.retain(|r, _| *r == "rsp" || !sets(x, r));
+        if let (Some(v), Some(&r)) = (value, names_of(to).first().filter(|r| **r != "rsp")) { known.insert(r, v); }
+        if i == at { known.insert("rax", slot); }
+    }
+    true
 }
 
 /// `_lx_only_makes_field(ins, at)`: whether an App::new::<FieldState> only makes the field; ins[at] is
 /// its call of FieldState::new. Cinder passes (out, app, window), FieldNew in native_page.cpp: the
 /// third argument has to go on to FieldState::new as it came, and the new state has to go into the
 /// entity as it came. Its twins take a pointer to captured values there, or give the state a
-/// placeholder or a first text on the way.
+/// placeholder or a first text on the way. Code that can't be followed line by line (other jumps than
+/// short ones inside a part) is refused.
 fn only_makes_field(ins: &[Ins], at: usize) -> bool {
-    let (before, after) = (&ins[..at], &ins[at + 1..]);
-    let last = |to: &str| before.iter().rev().find_map(|x| x.op_str.strip_prefix(to).map(|o| (x.mnemonic.as_str(), o)));
-    let (Some(("mov", kept)), Some(("lea", state))) = (last("rsi, "), last("rdi, ")) else { return false };
-    let to = format!("{kept}, ");
-    let set: Vec<_> = before.iter().filter_map(|x| x.op_str.strip_prefix(&to).map(|o| (x.mnemonic.as_str(), o))).collect();
-    if set != [("mov", "rdx")] { return false; }
-    let Some(slot) = stack_slots(state).next().filter(|o| state == format!("[rsp + {}]", pyhex(*o))) else { return false };
+    let before = &ins[..at];
+    if before.iter().any(|x| x.mnemonic.starts_with('j')) { return false; }
+    let last = |reg: &str| before.iter().rev().find(|x| sets(x, reg)).map(|x| (x.mnemonic.as_str(), x.op_str.as_str()));
+    let (Some(("mov", window)), Some(("lea", state))) = (last("rsi"), last("rdi")) else { return false };
+    let (Some(kept), Some(state)) = (window.strip_prefix("rsi, "), state.strip_prefix("rdi, ")) else { return false };
+    if names_of(kept).is_empty() || LOST.contains(&kept) { return false; }
+    let saved: Vec<usize> = (0..at).filter(|&i| sets(&before[i], kept)).collect();
+    let [save] = saved[..] else { return false };
+    if before[save].mnemonic != "mov" || before[save].op_str != format!("{kept}, rdx") || before[..save].iter().any(|x| sets(x, "rdx")) {
+        return false;
+    }
+    let Some(slot) = state.strip_prefix("[rsp + 0x").and_then(|s| s.strip_suffix(']')).and_then(|n| i64::from_str_radix(n, 16).ok())
+    else { return false };
     let moved = format!("rsi, {state}");
-    let Some(i) = after.iter().position(|x| x.mnemonic == "lea" && x.op_str == moved) else { return false };
-    let size = after[i..].iter().take(4).filter(|x| x.mnemonic == "mov")
+    let Some(end) = (at + 1..ins.len()).find(|&i| ins[i].mnemonic == "lea" && ins[i].op_str == moved) else { return false };
+    if ins[at..end].iter().any(|x| x.mnemonic == "ret") || !jumps_stay(&ins[at..end], ins[at + 1].address, ins[end].address) { return false; }
+    let size = ins[end..].iter().take(4).filter(|x| x.mnemonic == "mov")
         .find_map(|x| x.op_str.strip_prefix("edx, ").filter(|n| n.starts_with("0x")).and_then(parse_int)).unwrap_or(0);
-    size > 0 && !after[..i].iter().flat_map(|x| stack_slots(&x.op_str)).any(|o| slot <= o && o < slot + size)
+    size > 0 && leaves_state(ins, at, end, slot, size)
 }
 
-/// The N of every `[rsp + 0xN]` in an operand string.
-fn stack_slots(op: &str) -> impl Iterator<Item = i64> + '_ {
-    op.split("[rsp + ").skip(1).filter_map(|rest| rest.split_once(']')).filter(|p| p.0.starts_with("0x")).filter_map(|p| parse_int(p.0))
+/// `_lx_location_arg(ins, at)`: the address that the call ins[at] gets as its second argument when it is
+/// one in the program's data (`lea rsi, [rip + ..]`, a &'static Location).
+fn location_arg(ins: &[Ins], at: usize) -> Option<u64> {
+    let x = ins[..at].iter().rev().find(|x| sets(x, "rsi"))?;
+    if x.mnemonic == "lea" && x.op_str.starts_with("rsi, [rip") { rip_target(x) } else { None }
 }
 
 /// The function around a call site if it is under 0x100 bytes and moves a 0x88-byte value (a
@@ -441,15 +566,18 @@ fn search(s: &Scan) -> R<Native> {
         "ui_switch_inner_description")?);
 
     // The forms.rs row around a Switch: div first, the spacing scale, the Switch moved in. Other pages
-    // have rows of their own like that (overlay.rs: a caption below the Switch), so the file decides.
-    let forms = lx_location_funcs(s, "discord-desktop-kit/src/forms.rs");
+    // have rows of their own like that (overlay.rs: a caption below the Switch), so the file decides
+    // that the div's own Location names. Code from forms.rs built into another function isn't enough.
+    let forms = lx_locations(s, "discord-desktop-kit/src/forms.rs");
     let mut rows = Vec::new();
     let row = |&site: &u64| -> R<Option<(u64, Vec<String>, usize)>> {
         let Some(fe) = s.lx_fn(site) else { return Ok(None) };
-        if fe.1 - fe.0 > 0x200 || !forms.contains(&fe.0) { return Ok(None); }
+        if fe.1 - fe.0 > 0x200 { return Ok(None); }
         let ins = s.disasm(fe.0, fe.1)?;
         let calls = s.lx_direct(&ins);
-        Ok((!calls.is_empty() && calls[0] == div && calls.iter().take(6).any(|&t| t == spacing) && lx_moves(&ins, sw_size))
+        Ok((!calls.is_empty() && calls[0] == div && calls.iter().take(6).any(|&t| t == spacing) && lx_moves(&ins, sw_size)
+            && (0..ins.len()).find(|&i| s.lx_direct(&ins[i..=i]).contains(&div)).and_then(|at| location_arg(&ins, at))
+                .is_some_and(|at| forms.contains(&at)))
             .then(|| (fe.0, code_of(to_return(&ins)), s.lx_ncallers(fe.0))))
     };
     for r in par_map(s.img.pool(), &s.lx_callers(div), row) {
@@ -903,7 +1031,6 @@ mod tests {
 
     #[test]
     fn a_plain_field_is_told_from_its_twins() {
-        let after = |more: &str| FIELD.replace(CALL, &format!("{CALL}{more}\n"));
         assert!(only_makes(FIELD));
         assert!(only_makes(&after("39 mov byte ptr [rsp + 0x278], 1")));   // behind the state
         // a placeholder: the state is made in one place and moved to another with a text
@@ -924,6 +1051,75 @@ mod tests {
         assert_ne!(look(FIELD), look(&FIELD.replace("call 0x980", "call 0x988")));
         assert_eq!(to_return(&code("10 nop\n14 jmp 0x10")).len(), 2);
         assert!(to_return(&[]).is_empty());
+    }
+
+    /// FIELD with a line put after the call of FieldState::new.
+    fn after(more: &str) -> String { FIELD.replace(CALL, &format!("{CALL}{more}\n")) }
+
+    #[test]
+    fn the_window_is_saved_as_it_came() {
+        for early in ["0c mov rdx, qword ptr [rdx + 0x18]", "0c lea rdx, [rsi + 8]", "0c mov edx, 1", "0c call 0x880", "0c mul rcx", "0c xchg rax, rdx"] {
+            assert!(!only_makes(&format!("{early}\n{FIELD}")), "{early}");
+        }
+        assert!(only_makes(&format!("0c mov rax, rdx\n{FIELD}")));                    // read, not written
+        assert!(!only_makes(&FIELD.replace("28 lea rdi", "26 mov r12b, 1\n28 lea rdi")));   // a part of the saved one
+        assert!(!only_makes(&FIELD.replace("28 lea rdi", "26 je 0x30\n28 lea rdi")));
+    }
+
+    #[test]
+    fn the_new_state_is_not_changed_through_a_register() {
+        for more in ["39 mov byte ptr [rax + 0x80], 1",                          // rax: what FieldState::new returns
+                     "39 mov r15, rax",
+                     "39 lea rcx, [rsp + 0x100]\n3a mov qword ptr [rcx + 0x98], 0",
+                     "39 mov rcx, rsp\n3a add rcx, 0x180\n3b movups xmmword ptr [rcx + 8], xmm0",   // only its end is in there
+                     "39 mov byte ptr [rsp + rcx + 8], 1",
+                     "39 mov dword ptr [rsp + 0x18e], 1",
+                     "39 jmp 0x5c", "39 jmp rcx"] {
+            assert!(!only_makes(&after(more)), "{more}");
+        }
+        let held = FIELD.replace("20 lea rsi", "1e mov r15, rdi\n20 lea rsi");
+        assert!(only_makes(&held));
+        assert!(!only_makes(&held.replace(CALL, &format!("{CALL}39 mov dword ptr [r15 + 4], 1\n"))));
+        assert!(only_makes(&after("39 lea rcx, [rsp + 0x100]\n3a mov qword ptr [rcx + 0x88], 0\n3b je 0x40")));   // just below it
+        assert!(only_makes(&after("39 mov eax, 5\n3a mov byte ptr [rax + 8], 1")));   // rax is something else by then
+    }
+
+    #[test]
+    fn code_after_the_return_counts_when_a_jump_leads_there() {
+        let jumps = FIELD.replace("54 mov rax, r14", "52 je 0x5c\n54 mov rax, r14");
+        let look = |lines: &str| code_of(to_return(&code(lines)));
+        assert_ne!(look(&jumps), look(&jumps.replace("call 0xa00", "call 0xa80")));
+        let table = jumps.replace("je 0x5c", "jmp rcx");
+        assert_ne!(look(&table), look(&table.replace("call 0xa00", "call 0xa80")));
+        let short = FIELD.replace("50 call", "4e je 0x54\n50 call");
+        assert_eq!(look(&short), look(&short.replace("call 0xa00", "call 0xa80")));
+    }
+
+    #[test]
+    fn indirect_calls_keep_their_operand() {
+        let kind = |call: &str| steps(&code(&FIELD.replace("50 call 0x980", call)), 10);
+        assert_eq!(kind("50 call 0x980"), kind("50 call 0x988"));
+        assert_ne!(kind("50 call qword ptr [rax + 0x18]"), kind("50 call qword ptr [rax + 0x20]"));
+        assert_ne!(kind("50 call qword ptr [rip + 0x100]"), kind("50 call qword ptr [rip + 0x108]"));   // another slot of the GOT
+        assert_ne!(kind("50 call rcx"), kind("50 call 0x980"));
+    }
+
+    #[test]
+    fn one_function_takes_the_lowest_of_equals_in_any_order() {
+        let a = code_of(&code(STRS));
+        assert_eq!(one_function(vec![(0x110, a.clone(), 7), (0x10, a.clone(), 7), (0x210, a, 7)], "x"), Ok(0x10));
+    }
+
+    #[test]
+    fn the_row_s_location_is_the_div_s_own() {
+        // 0x1000: forms.rs; 0x2000: another file. The second one only mentions forms.rs.
+        let own = code("10 mov rbx, rsi\n14 lea rsi, [rip + 0xfe8]\n18 lea rdi, [rsp + 8]\n1c call 0x900\n20 lea rsi, [rip + 0x1fdc]\n24 call 0x980");
+        let other = code("10 lea rdx, [rip + 0xfec]\n14 lea rsi, [rip + 0x1fe8]\n18 lea rdi, [rsp + 8]\n1c call 0x900\n20 lea rsi, [rip + 0xfdc]\n24 call 0x980");
+        assert_eq!(location_arg(&own, 3), Some(0x1000));
+        assert_eq!(location_arg(&other, 3), Some(0x2000));
+        assert_eq!(location_arg(&code("10 lea rsi, [rip + 0xfec]\n14 mov esi, 1\n18 call 0x900"), 2), None);
+        assert_eq!(location_arg(&code("10 lea rsi, [rip + 0xfec]\n14 call 0x880\n18 call 0x900"), 2), None);
+        assert_eq!(location_arg(&code("10 call 0x900"), 0), None);
     }
 
     #[test]
