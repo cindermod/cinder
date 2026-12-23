@@ -171,6 +171,13 @@
     // before them (and again on hostChanged, ignoring the stand-ins).
     const standIns = new WeakSet();
     const realFn = name => typeof N[name] === "function" && !standIns.has(N[name]);
+    // A host's toast has three kinds: 0 message, 1 success, 2 failure (core/toast.h). Vencord names more of them, in
+    // Toasts.Type and as variants: a word becomes its number here and nowhere else, and one without an icon a message.
+    const TOAST_KINDS = new Map([["success", 1], ["failure", 2], ["critical", 2], ["error", 2]]);
+    if (realFn("toast")) {
+        const show = N.toast;
+        N.toast = (text, kind) => show.call(N, text, typeof kind === "number" ? kind : TOAST_KINDS.get(kind) ?? 0);
+    }
     // __native.hostInfo(), parsed: null for a host without it (an old desktop core) or with an answer
     // that is not a JSON object. host.state(feature): "yes", "starting", "no" or "missing".
     // - with hostInfo().features (a phone host): what it says; a feature not in it is "no";
