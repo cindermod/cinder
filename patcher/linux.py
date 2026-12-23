@@ -1444,10 +1444,11 @@ have=
 again=
 [ -f "$rt/check-failed" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ] &&
    [ -n "$(find "$rt/check-failed" -mmin +360 2>/dev/null)" ] && touch "$rt/check-failed" 2>/dev/null && again=1
-# Discord said that this build has expired: the same check offers the new one.
+# Discord said that this build has expired: the same check offers the new one. (Not while it is open: this start only
+# hands it a link then.)
 if [ -f "$rt/expired" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
    if [ "$(sed -n 1p "$rt/expired")" != "$bin_is" ]; then rm -f "$rt/expired"
-   elif [ "$(sed -n 2p "$rt/expired")" = offer ]; then again=1; fi
+   elif [ "$(sed -n 2p "$rt/expired")" = offer ] && ! CINDER_DATA_DIR="$data" "$py" "$cli" --running 2>/dev/null; then again=1; fi
 fi
 # One start at a time gets Cinder ready (the check and the scan below). The lock is this script's fd 9;
 # it stays held over its own exec (CINDERLAUNCH_LOCK is then this process), until unlock or its end.
@@ -1481,6 +1482,7 @@ if {{ [ "$want" != "$have" ] || [ -z "$whole" ] || [ -n "$again" ]; }} && [ "${{
    rm -f "$rt/start.stock" "$rt/start.ready"
 fi
 if [ -n "$waited" ]; then   # what the other start left
+   again=   # (it asked already)
    if [ "$(cat "$rt/start.stock" 2>/dev/null)" = "$want" ]; then
       unlock
       [ $# = 0 ] && exit 0   # it opened Discord without Cinder; only a link still has to go there

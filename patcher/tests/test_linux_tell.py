@@ -170,6 +170,18 @@ def test_an_expired_discord_is_said_once_and_the_next_start_asks_for_a_new_one()
         for n in (1, 2):    # at every start, until it is another Discord
             subprocess.run([s.launcher], env=s.env, timeout=60)
             assert open(checks).read().splitlines() == ["--check-update --gui"] * n
+        # not while Discord is open: that start only hands it a link
+        with open(s.launcher) as f:
+            text = f.read()
+        cli = os.path.join(s.t, "cli.py")
+        with open(cli, "w") as f:
+            f.write("import sys\nsys.exit('--running' not in sys.argv)\n")
+        with open(s.launcher, "w") as f:
+            f.write(text.replace(f"cli={os.path.join(PATCHER, 'linux.py')}", f"cli={cli}"))
+        subprocess.run([s.launcher, "link"], env=s.env, timeout=60)
+        assert len(open(checks).read().splitlines()) == 2
+        with open(s.launcher, "w") as f:
+            f.write(text)
         with open(os.path.join(s.t, "discord"), "a") as f:
             f.write("# another build\n")
         with open(os.path.join(s.root, "runtime", "stamp"), "w") as f:

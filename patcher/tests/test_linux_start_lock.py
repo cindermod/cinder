@@ -15,7 +15,7 @@ LINKS = ["discord://-/channels/1/2", "discord://-/channels/3/4"]
 # The scan: notes itself, waits for "go", then does what the file "result" says.
 SCAN = """#!/bin/sh
 case "$1" in *buildinfo.py) cat >>"$2/launcher.log"; exit 0 ;; esac   # (what cleans and writes the log)
-case "$*" in *--scan-only*) ;; *) exit 0 ;; esac
+case "$*" in *--scan-only*) ;; *--running*) exit 1 ;; *) exit 0 ;; esac
 echo scan >>"$T/log"
 [ -e "$T/slow" ] && while [ ! -e "$T/go" ]; do sleep 0.05; done
 result="$(cat "$T/result")"
@@ -292,6 +292,36 @@ def test_a_copy_of_the_runtime_that_was_cut_short_is_made_again():
             w.done(w.start())
             assert open(w.path("data", "runtime", "libcinder.so")).read() == "runtime"
         assert w.log("scan") == ["scan"] * 3 and set(w.log("discord")) == {"discord cinder"}
+
+
+def ready(w):
+    """The scan is done, and there is an installer whose check notes itself (and waits for "go" with "slow")."""
+    w.write("data/install.sh", 'echo check >>"$T/log"; [ ! -e "$T/slow" ] || while [ ! -e "$T/go" ]; do sleep 0.05; done\n')
+    os.makedirs(w.path("data", "runtime"), exist_ok=True)
+    w.write("data/runtime/libcinder.so")
+    w.write("data/runtime/stamp", linux.stamp(w.path("discord"), w.path("libcinder.so")))
+
+
+def test_two_starts_ask_once_about_an_expired_discord():
+    with world() as w:
+        ready(w)
+        w.write("slow")
+        w.write("data/runtime/expired", linux.file_stamp(w.path("discord")) + "\noffer\n")
+        a = w.start()
+        w.until(lambda: w.log("check"))
+        b = w.start(LINKS[0])
+        time.sleep(1)       # (it waits for the lock)
+        w.write("go")
+        w.done(a, b)
+        assert w.log("check") == ["check"] and len(w.log("discord cinder")) == 2, w.log()
+
+
+def test_a_discord_that_restarts_itself_is_checked_like_any_start():
+    with world() as w:
+        ready(w)
+        w.write("discord", DISCORD + 'echo "env ${CINDERLAUNCH_CHECKED:-clean}" >>"$T/log"\n')   # (another build now)
+        w.done(w.start())
+        assert w.log("check") == ["check"] and w.log("env") == ["env clean"], w.log()
 
 
 if __name__ == "__main__":
