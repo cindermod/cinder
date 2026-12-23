@@ -13,7 +13,13 @@
 //     handlers never see these requests.
 // RequestOpts' size is the map's field rest_opts_size (patcher/winarm64_symbols.py), its defaults
 // core/request_opts.h's. Starts only with CINDER_ARM64_HOOKS=on: in passthru nothing of Cinder's
-// own reaches Phoenix. Not run on a device yet.
+// own reaches Phoenix. Not run on a device yet. Checked against the stock win-arm64 2.0.102170 exe
+// at the map's addresses:
+//   - tokio_try_current keeps x8 as its out and writes {tag, ..} there (tag 2: none);
+//   - tokio_enter keeps x8, passes x0 (&Handle) on and writes 24 bytes through it;
+//   - rest_request's callers pass x0 &Client, x1 &Method, x2/x3 the path, x4 the JSON (xzr), x5 the
+//     options; rust_dealloc takes (x0 ptr, x1 size, x2 align);
+//   - the built DLL's waker_clone returns {vtable, vtable} in x0:x1.
 #if defined(_M_ARM64)
 #include <windows.h>
 #include "platform/win_arm64/abi_arm64.h"
