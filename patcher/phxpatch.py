@@ -10925,6 +10925,45 @@ def _check_paint_image(img, rva):
                          f"images in text off")
 
 
+def _holds_argument(ins, at, reg, first):
+    """Whether the register `reg` still holds the argument that came in the register `first` when ins[at]
+    runs. Copies are followed in the order of the code, through registers and the rbp frame; anything else
+    that writes a copy, and a call for the registers it may change, ends it."""
+    import re
+    full = lambda r: next(iter(sorted((n for n in _reg_family(r) if n[0] == "r" and n[-1] not in "bwd"), key=len)))
+    held = {first}
+    for x in ins[:at]:
+        if x.mnemonic == "call":
+            held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+            continue
+        if x.mnemonic in ("cmp", "test", "push", "pop") or x.mnemonic[0] == "j" or not x.op_str:
+            continue   # (a pop belongs to a way out of the function)
+        dst, _, src = x.op_str.partition(", ")
+        copied = x.mnemonic == "mov" and src in held
+        if (slot := re.fullmatch(r"\w+ ptr (\[rbp [+-] 0x[0-9a-f]+\])", dst)):
+            dst = f"qword ptr {slot.group(1)}"
+        elif re.fullmatch(r"[a-z][a-z0-9]{1,3}", dst) and not re.match(r"[xyz]mm|[cdefgs]s$", dst):
+            dst = full(dst)
+        else:
+            continue
+        held = held | {dst} if copied else held - {dst}
+    return reg in held
+
+
+def _check_settings_dispatch(img, rva):
+    """The runtime's hook reads the page from the settings state in rdx: (out, state, data, vtable, window,
+    cx). Canary 2.0.102155 calls it with (out, a u32, &{state, data, vtable, window, cx}): reading the page
+    from that number crashes Discord as soon as its settings open."""
+    import re
+    ins = list(img.disasm(*img.func_of(rva)))
+    page = f"+ {_section_page_offset(img):#x}]"
+    at = [k for k, x in enumerate(ins[:-2]) if x.mnemonic == "movzx" and x.op_str.endswith(page)
+          and ins[k + 1].mnemonic == "lea" and ins[k + 2].mnemonic == "movsxd"]
+    base = [re.search(r"\[(r\w+) \+", ins[k].op_str) for k in at]
+    if not at or not all(m and _holds_argument(ins, k, m.group(1), "rdx") for k, m in zip(at, base)):
+        raise PatchError(f"settings_page_dispatch: {rva:#x} does not take the settings state as its second argument")
+
+
 def _takes_at_most(name, n):
     """The runtime's hook of `name` passes on n arguments. A function with more would read the rest from
     Cinder's stack: refuse it, however it was found."""
@@ -10944,6 +10983,7 @@ HOOK_ARGS = {
     **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
 }
 LAYOUT_CHECKS = {"paint_image": _check_paint_image,
+                 "settings_page_dispatch": _check_settings_dispatch,
                  **{name: _takes_at_most(name, n) for name, n in HOOK_ARGS.items()},
                  **{f"member_row_{kind}": _check_member_row(kind) for kind in "abc"},
                  **{name: _check_theme(name) for name in ("theme_resolve", "theme_rebuild_derived", "theme_builtin")}}
