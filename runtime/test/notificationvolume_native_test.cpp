@@ -183,6 +183,9 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("NotificationVolume: off, the sound player was not compared on"));
     }
+    reset("phoenix-2.0.102170");   // compared as well
+    cinder_install_native_patches(true);
+    CHECK(hooked() && logged("ring and call sound hooks MH_OK"));
 
     // 2.0.101989 without the symbol: nothing hooked.
     reset("phoenix-2.0.101989", false);

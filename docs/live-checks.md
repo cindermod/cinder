@@ -77,7 +77,7 @@ first drawn with the plugin on, and no `right-click layer failed`.
 **Not fully tested.** In the Windows Sandbox test builds it colours the names above messages. Its settings
 (steps 2 to 5) and steps 6 to 8 have no recorded result.
 
-Windows, 2.0.101989. In the test server, with messages from both test accounts, one with a role colour.
+Windows, 2.0.101989 or 2.0.102170. In the test server, with messages from both test accounts, one with a role colour.
 1. Plugin on: every name above a message has its own colour, the same in every channel and after a
    restart. A user's colour is the same as with Vencord (same seed).
 2. "Apply colors only to users who don't have a predefined color": the role colour is back, the others keep theirs.
@@ -93,7 +93,7 @@ The log has `header: author name of <id> coloured`.
 Passed in a Windows Sandbox test build (0.67.13, `5f30fca5`): steps 1, 2 and 4, 5 with nothing left open, and
 the double click in 7. Not tried: 3, 6 and 8. Needs a patch map with `spoiler_is_open`, else it stays off.
 
-Windows, 2.0.101989. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
+Windows, 2.0.101989 or 2.0.102170. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
 several lines, one with a spoiler in an embed, and an image marked as spoiler.
 1. Plugin on, Ctrl+click on the message with 3: all three open at once, no other message changes.
 2. Ctrl+Shift+click: the text spoilers of the channel's last 100 messages open (as many as Cinder keeps),
@@ -108,7 +108,7 @@ several lines, one with a spoiler in an embed, and an image marked as spoiler.
 The log has `spoilers: hook MH_OK`.
 
 ## StickerPaste
-Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
+Windows, 2.0.101989 or 2.0.102170. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
 2. Plugin on, message box empty: pick one. It shows above the message box and nothing is sent. Enter
    sends it; pick another and its X takes it away again.
@@ -119,7 +119,7 @@ Windows, 2.0.101989. In a server or DM only the test accounts read, with a stick
 The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
 
 ## SecretRingToneEnabler
-Windows, 2.0.101989. Needs the other account, to call you. Outside Discord's Halloween and winter
+Windows, 2.0.101989 or 2.0.102170. Needs the other account, to call you. Outside Discord's Halloween and winter
 ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.
 1. Plugin off: the other account calls, the normal ring plays.
 2. Plugin on: one of the two secret rings plays (the beat one or Snow Halation). A second call in the
@@ -131,7 +131,7 @@ The log has `the ring is always a secret one` (or `always Snow Halation`) at sta
 ## VoiceChatDoubleClick
 **Not fully tested.** Passed in the Windows Sandbox (#284). Nobody tried Narrator (step 6) yet.
 
-Windows, 2.0.101989. In the test server, with a voice, a stage and a text channel; nobody else in them.
+Windows, 2.0.101989 or 2.0.102170. In the test server, with a voice, a stage and a text channel; nobody else in them.
 1. Plugin off: one click on the voice channel joins. Leave it again.
 2. Plugin on: one click does nothing, also after waiting a second and clicking once more. Two quick
    clicks join. The same for the stage channel.
@@ -144,7 +144,7 @@ Windows, 2.0.101989. In the test server, with a voice, a stage and a text channe
 The log has `channel click: hook MH_OK` at startup and `channel click: prevented by a plugin (click 1)`.
 
 ## NotificationVolume
-Windows, 2.0.101989. Needs the other account, for a call. Same system volume throughout.
+Windows, 2.0.101989 or 2.0.102170. Needs the other account, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the other account's incoming call ring and the
    alt joining and leaving the call are as loud as with the plugin off.
 2. At 50, each of them is clearly quieter. Write down each one: they go through four different hooks.
@@ -192,7 +192,7 @@ export default definePlugin({
    change within a second, with no hover.
 
 ## NoPendingCount
-Windows, 2.0.101989. Needs the other account, not a friend of yours. Each count is its own result:
+Windows, 2.0.101989 or 2.0.102170. Needs the other account, not a friend of yours. Each count is its own result:
 write down what each one did.
 1. Plugin off: from the other account, send a friend request and a DM that lands in Message Requests. Note the
    badge on the DM list's Friends row, the one on the Message Requests row, and any other badge that
@@ -309,7 +309,7 @@ say so instead.
 
 ## OverrideForumDefaults
 
-Windows, 2.0.101989 (the only build the getters were compared on). Needs a server with a forum
+Windows, 2.0.101989 or 2.0.102170 (the builds the getters were compared on). Needs a server with a forum
 channel whose own default layout is List and sort is Recently Active (the channel settings), and
 ideally a media channel.
 - Plugin on, Default Layout "Gallery", Default Sort Order "Date Posted": open the forum. Posts show
