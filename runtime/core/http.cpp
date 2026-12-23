@@ -28,6 +28,7 @@
 #include "core/rest_hold.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/token_guard.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/log.h"
 #include "core/log_clean.h"
@@ -335,6 +336,7 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
     size_t oq = r->url.find('?');
     std::string old_query = oq == std::string::npos ? std::string() : r->url.substr(oq);
     bool new_path = path != r->path, new_query = query != old_query;
+    if (token_guard::route_is_private(r->method, path)) return refuse("a sign-in route");
     std::vector<std::pair<std::string, std::string>> pairs;
     if (new_query && !opts) return refuse("its query could not be read");
     // RequestOpts has a flag for adding the query to the URL at all (+0x295 on 2.0.101321, not
