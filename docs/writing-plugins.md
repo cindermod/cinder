@@ -351,9 +351,13 @@ with `body` then sent as `payload_json`. Anything else is sent as JSON. With the
 variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GET are refused.
 
 While two accounts are connected, and after one of them left until Discord's next own request, only
-`GET` is sent: Cinder can't tell yet which of the two a change would be for. Anything else rejects with `twoAccounts: true` on the error, and Cinder tells the user
-once per plugin (`refused` in the options: your own words for it). `twoAccounts()` and
-`onAccountsChange(fn)` from `cinder/accounts` say when it is so and when it is over.
+`GET` is sent: Cinder can't tell yet which of the two a change would be for. That request is very likely
+for the account that is left, not surely. The same goes, for 30 seconds at most, when Discord's requests
+go out with another login although no account signed in. Anything else rejects with `twoAccounts: true` on the error,
+and Cinder tells the user once per plugin (`refused` in the options: your own words for it).
+`twoAccounts()` and `onAccountsChange(fn)` from `cinder/accounts` say when it is so and when it is over.
+`isConnected(id)` from there (`accountConnected(id)` underneath) tells any plugin whether an account
+whose id it already has is signed in here; it never names one.
 
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Blob`, `File`,
 `FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,

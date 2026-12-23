@@ -55,7 +55,6 @@ std::atomic<bool> g_broken{false};        // a request faulted: no more requests
 bool g_get_only = false;                  // CINDER_REST_GET_ONLY=1: Cinder's own requests are GET only (testing)
 Handle g_handle = {2, nullptr};           // captured once, one strong ref kept forever
 std::atomic<void*> g_client{nullptr};     // ArcInner<ClientInner>*, one strong ref kept forever
-void* g_client_slot = nullptr;            // what rest_request reads through &Client
 std::mutex g_capture_mu;
 
 struct Job {
@@ -164,9 +163,9 @@ bool set_body(uint8_t* o, const std::string& body, const std::string& content_ty
 }
 
 // ---- Calls into Phoenix, each guarded: a Rust panic or fault must not take Discord down.
-uint8_t* safe_request(void* method, const std::string& path, uint8_t* opts) {
+uint8_t* safe_request(void** client, void* method, const std::string& path, uint8_t* opts) {
     SEH_TRY {
-        return g_request(&g_client_slot, method, path.data(), path.size(), nullptr, opts);
+        return g_request(client, method, path.data(), path.size(), nullptr, opts);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
@@ -248,11 +247,21 @@ void run(Job& j) {
         HeapFree(GetProcessHeap(), 0, opts);
         return finish(j, 0, {}, "no body support");
     }
-    if (j.may_change && j.may_change != cinder_js_may_change()) {   // it waited, and the accounts changed meanwhile
+    // What the request reads the client through (rest_request's &Client): it keeps this address, and reads it at every poll
+    // and try. So each request has its own, which rest_capture doesn't change, and it lives as long as the request: that is
+    // polled and freed here, and one that faulted is never touched again.
+    void* client;
+    bool held;
+    {
+        std::lock_guard<std::mutex> lk(g_capture_mu);
+        client = g_client.load();
+        held = j.may_change && j.may_change != cinder_js_may_change();   // it waited, and the accounts changed meanwhile
+    }
+    if (held) {
         HeapFree(GetProcessHeap(), 0, opts);
         return finish(j, 0, {}, kRestHeld);
     }
-    uint8_t* fut = safe_request(method, j.path, opts);
+    uint8_t* fut = safe_request(&client, method, j.path, opts);
     if (!fut) {
         g_broken = true;
         vp_log("rest: rest_request faulted, REST off");
@@ -337,9 +346,8 @@ void rest_capture(const uint8_t* future) {
     const uint64_t accounts = cinder_js_accounts_epoch();
     void* inner = read_client(future);
     if (!inner) return;
-    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts);
-    std::lock_guard<std::mutex> lk(g_capture_mu);
-    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts);
+    std::lock_guard<std::mutex> lk(g_capture_mu);   // the client and what is known about it change together (run)
+    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts, inner);
     if (g_handle.tag == 2) {
         Handle h = {2, nullptr};
         safe_try_current(&h);
@@ -347,10 +355,9 @@ void rest_capture(const uint8_t* future) {
         g_handle = h;   // try_current returned a clone: that reference is ours to keep
     }
     _InterlockedIncrement64((volatile LONG64*)inner);   // ArcInner strong count; never released
-    g_client_slot = inner;
     void* was = g_client.exchange(inner);
     vp_log("rest: %s Phoenix's REST client", was ? "switched to another" : "captured");
-    cinder_js_rest_client_seen(accounts);
+    cinder_js_rest_client_seen(accounts, inner);
 }
 
 void rest_install() {

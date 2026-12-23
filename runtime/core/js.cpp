@@ -831,11 +831,14 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
-Connections g_connections;   // Discord's gateway connections, fed by the outgoing hooks (cinder_js_gateway_sent, below)
+// Discord's gateway connections, fed by the outgoing hooks (cinder_js_gateway_sent, below). Never destroyed: Phoenix's
+// threads still use it at exit.
+Connections& g_connections = *new Connections;
 
-// changesHeld(): whether rest() refuses changes, as two accounts are connected or one just left (core/connections.h).
+// changesHeld(): whether rest() refuses changes, as two accounts are connected, one just left, or one may be
+// about to come (core/connections.h).
 // __cinder.accountsChanged() when that or the accounts change.
-JSValue n_changes_held(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, !g_connections.may_change()); }
+JSValue n_changes_held(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, !g_connections.may_change(plat::now_ms())); }
 
 // accountConnected(id): whether that account is; true as well when a connection's account isn't known.
 JSValue n_account_connected(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -860,7 +863,7 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     }
     // A change would go out as whichever account Phoenix's REST client is for, and Cinder can't tell which one is shown.
     // Reading goes on. js/cinder/rest.js says it.
-    const uint64_t may_change = method == "GET" ? 0 : g_connections.may_change();
+    const uint64_t may_change = method == "GET" ? 0 : g_connections.may_change(plat::now_ms());
     if (method != "GET" && !may_change) {
         post([id] { call_cinder("restDone", {id, "0", "", kRestHeld}); });
         return JS_TRUE;
@@ -1966,23 +1969,49 @@ static bool guarded_locked(const std::string& type) {
 }
 // Every command that leaves, and a websocket that is closed (the outgoing hooks): core/connections.h.
 static void accounts_changed() {
-    static std::atomic<int> last{0};
-    const bool held = !g_connections.may_change();
-    const int n = g_connections.accounts(), now = n * 2 + held, was = last.exchange(now);
-    if (now == was) return;
-    if (held || (was & 1)) vp_log("gateway: %d accounts connected, plugins %s", n, !held ? "can change things" : n > 1 ? "can read but not change anything"
-                                  : "can read but not change anything until Discord's next own request");
+    static std::mutex& mu = *new std::mutex;
+    static int last_n = 0;
+    static Connections::Held last = Connections::Held::no;
+    using Held = Connections::Held;
+    std::lock_guard<std::mutex> lk(mu);   // asked and said in one: another thread's older answer must not come last
+    const Held held = g_connections.held(plat::now_ms());
+    const int n = g_connections.accounts();
+    if (n == last_n && held == last) return;
+    if (held != Held::no || last != Held::no)
+        vp_log("gateway: %d accounts connected, plugins %s", n, held == Held::no ? "can change things" : held == Held::two ? "can read but not change anything"
+               : held == Held::left ? "can read but not change anything until Discord's next own request"
+               : "can read but not change anything for now: Discord's requests go out with another REST client than before");
+    last_n = n;
+    last = held;
     post([] { call_cinder("accountsChanged", {}); });
 }
-uint64_t cinder_js_may_change() { return g_connections.may_change(); }
+uint64_t cinder_js_may_change() { return g_connections.may_change(plat::now_ms()); }
 uint64_t cinder_js_accounts_epoch() { return g_connections.epoch(); }
-void cinder_js_rest_client_seen(uint64_t since) {
-    g_connections.client_seen(since);
+void cinder_js_rest_client_seen(uint64_t since, const void* client) {
+    g_connections.client_seen(since, client, plat::now_ms());
     accounts_changed();
+}
+// A connection from before the hooks: whose it is (Connections::nameless). Else the same account looks like a second one
+// when it signs in again. Asked once a minute, five times at most.
+static void name_connection() {
+    static std::atomic<int> asked{0};
+    static std::atomic<uint64_t> next{0};
+    const uint64_t turn = g_connections.nameless(), now = plat::now_ms();
+    uint64_t at = next.load();
+    if (!turn || now < at || asked.load() >= 5 || !next.compare_exchange_strong(at, now + 60000)) return;
+    asked++;
+    cinder_rest(1, "/users/@me", "", [turn](int, std::string body, std::string) {
+        const auto j = nlohmann::json::parse(body, nullptr, false);
+        const auto id = j.is_object() ? j.find("id") : j.end();
+        if (!j.is_object() || id == j.end() || !id->is_string()) return;
+        if (g_connections.name(strtoull(id->get<std::string>().c_str(), nullptr, 10), turn))
+            vp_log("gateway: a connection from before Cinder's hooks: its account is known now");
+    });
 }
 void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t len) {
     g_connections.sent(ws, op, (const char*)text, len, plat::now_ms());
     accounts_changed();
+    if (op == 1) name_connection();
 }
 void cinder_js_gateway_closed(const void* ws) {
     g_connections.closed(ws, plat::now_ms());
