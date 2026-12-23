@@ -484,7 +484,8 @@ def test_a_folder_that_becomes_a_link_meanwhile_stops_it(pc, where, at):
             return
         assert said.startswith("!") and "changed by something else" in said and folder in said, said
         assert files(aside) == ["a.txt", "deep/b.txt"]
-        assert {"install.json", "install.ps1", "launcher.json"} <= set(files(pc.home)) or where.startswith("userplugins"), files(pc.home)
+        # (builds goes first, so then everything after it is still there)
+        assert {"install.json", "install.ps1", *(["launcher.json"] if where.startswith("builds") else [])} <= set(files(pc.home)), files(pc.home)
         assert os.path.exists(pc.app_exe) and pc.values(UNINSTALL)["UninstallString"] == starts
     finally:
         if os.path.lexists(aside) and os.path.lexists(folder):
