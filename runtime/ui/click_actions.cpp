@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
+#include <functional>
 #include <mutex>
 #include <set>
 #include <unordered_map>
@@ -41,6 +42,10 @@
 #include "core/log.h"
 #include "core/log_clean.h"
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys);   // core/js.cpp
+#ifdef __linux__
+bool modal_can_run_ui();   // ui/modal.cpp
+bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);
+#endif
 
 namespace {
 
@@ -319,15 +324,16 @@ const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (vo
 
 // Commands from a plugin keybind (QuickReply's Ctrl+Up): onKeyDown runs in JS after the key, outside
 // any of Phoenix's listeners, but Reply and Edit need the window and App a listener gets. So they wait
-// here, a mouse move is posted to the window, and the first message row's mouse-move listener to see it
-// runs them (key_move). They are dropped if no listener runs within 2 s (no message rows on screen).
+// here. Windows: a mouse move is posted to the window, and the first message row's mouse-move listener to
+// see it runs them (key_move). They are dropped if no listener runs within 2 s (no message rows on
+// screen). Linux: they run before the next frame, as modals open (ui/modal.cpp modal_run_ui).
 std::mutex g_key_mu;
 std::string g_key_cmds;
 ULONGLONG g_key_cmds_at = 0;
 KeySettle g_key_settle;   // under g_key_mu
-std::atomic<bool> g_key_rows{false};   // a plugin with keybind commands is on: rows get key_move
-void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
-    if (phase != kPhaseBubble || g_failed) return;
+std::atomic<bool> g_key_rows{false};   // a plugin with keybind commands is on: rows get key_move (Windows)
+// UI thread: runs the commands that wait, if it is time.
+void run_key_cmds(void* window, void* app) {
     std::string res;
     {
         std::lock_guard<std::mutex> lk(g_key_mu);
@@ -340,6 +346,9 @@ void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, v
         if (now - g_key_cmds_at > 2000) { vp_log("clicks: keybind commands dropped (stale)"); return; }
     }
     run_commands(res, 0, window, app, true);
+}
+void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    if (phase == kPhaseBubble && !g_failed) run_key_cmds(window, app);
 }
 const void* const kKeyMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&key_move, (void*)&key_move, (void*)&key_move};
 
@@ -395,7 +404,7 @@ bool wanted() {
     if (now - last > 1000) {
         last = now;
         // QuickReply's Reply / Edit run from a message row's listener too (key_move).
-#ifndef __linux__   // no plugin keybinds there yet (click_actions_run_later)
+#ifndef __linux__   // there no row is needed (click_actions_run_later)
         g_key_rows = cinder_plugin_enabled("QuickReply", false);
 #endif
         g_ctrl_clicks = cinder_plugin_enabled("RevealAllSpoilers", false);
@@ -615,25 +624,30 @@ bool click_actions_install() {
     return g_on;
 }
 
-// Whether replies and edits from a keybind can run (QuickReply takes its keys only then).
-bool click_actions_on() {
+// Whether there is a way to run a keybind's commands: a message row's mouse move, on Linux the frame hook.
+static bool key_cmds_can_run() {
 #ifdef __linux__
-    return false;   // click_actions_run_later
+    return modal_can_run_ui();
+#else
+    return g_mouse_move_list != 0;
 #endif
-    return g_on && !g_failed && g_mouse_move_list;
 }
 
+// Whether replies and edits from a keybind can run (QuickReply takes its keys only then).
+bool click_actions_on() { return g_on && !g_failed && key_cmds_can_run(); }
+
 // Reply / Edit commands a plugin's onKeyDown queued ({"cmds": [...]}, as from a message click): run
-// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor. With
+// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor; on Linux
+// before its next frame. With
 // "settle": N (a jump to the message was opened in the same keypress), they wait N ms, and so do the
 // commands of later presses until then (ui/key_settle.h), so the reply or edit starts in the view
 // the jump opened rather than racing it.
 void click_actions_run_later(const std::string& res) {
-    if (!g_on || g_failed || !g_mouse_move_list) {
+    if (!click_actions_on()) {
         static std::atomic<bool> told{false};
         if (!told.exchange(true))
             vp_log("clicks: keybind commands dropped: %s", g_failed ? "message clicks hit a fault this session"
-                   : !g_on ? "message clicks are off on this build" : "the mouse-move listeners are unknown");
+                   : !g_on ? "message clicks are off on this build" : "there is no way to run them on this build");
         return;
     }
     unsigned settle = 0;
@@ -661,6 +675,9 @@ void click_actions_run_later(const std::string& res) {
         PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
         PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
     };
+#else
+    auto post = [] { modal_run_ui([](const void*, void* app, void* window) { if (!g_failed) run_key_cmds(window, app); }); };
+#endif
     if (post_in == KeySettle::kNone) return;   // the move already on its way finds them
     if (!post_in) return post();
     try {
@@ -676,10 +693,6 @@ void click_actions_run_later(const std::string& res) {
         static std::atomic<bool> told{false};
         if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", cinder_error_kind(e).c_str());
     }
-#else
-    (void)post_in; (void)at;
-    vp_log("clicks: keybind commands are not run on this platform yet");
-#endif
 }
 
 // Drops keybind commands that haven't run yet (the channel changed or their plugin stopped while a

@@ -624,7 +624,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local
   paths, `file:`, other protocol handlers) is refused and the original link opens.
   `__native.keyPressedWithin(vk, ms)` tells whether a key (Windows virtual-key code) is held or
-  was pressed in Phoenix within the last `ms`, e.g. to react only to links a hotkey opened (NoF1).
+  was pressed in Phoenix within the last `ms`, e.g. to react only to links a hotkey opened (NoF1). On
+  Linux only F1 to F24 are remembered; of any other key it tells whether it is held.
 - `onMessageClick(msg, channel, event)`: as in Vencord, for left clicks on a message that are a
   double-click or have Backspace held (other clicks are not reported, except single ones with Ctrl held
   while RevealAllSpoilers is on: check `detail`). `event` has `detail`
@@ -645,7 +646,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   match is exact: a `ctrl` combo does not fire on Ctrl+Shift. `key` is a single letter or digit,
   `F1`-`F24`, or one of `ArrowUp` `ArrowDown` `ArrowLeft` `ArrowRight` `Enter` `Escape` `Tab`
   `Backspace` `Delete` `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is
-  reported when the plugin starts. Windows only for now.
+  reported when the plugin starts. A letter is the key that types it on the user's keyboard layout, a
+  digit the key in the number row. Windows and Linux (Wayland and X11; not checked in a real Discord on
+  Linux yet).
   `keybindsNeedMessageClicks: true`: the keys only start replies or edits, so on builds where
   those can't run (message clicks off) Cinder leaves them to Phoenix and
   logs it once; if they turn off later (after a fault), the next keypress gives the keys back. A

@@ -336,4 +336,13 @@ on Windows, in the System V calling convention:
   events update a table of bits (`held_keys.h`). Under X11 it asks the server at the click (`xcb_query_keymap`).
   Both are public ABIs, so nothing depends on the Discord build. Keys are not logged, stored or given to plugins:
   a plugin only learns at a click whether Backspace was down.
-- **Not there yet:** plugin keybinds, and the replies they start.
+- **Plugin keybinds** come from the same listener, on X11 from the functions that hand a program its next event
+  (`xcb_poll_for_event` and the two like it, hooked the same way). A press that a plugin asked for goes to that plugin,
+  and neither it nor its release goes to Phoenix; everything else passes unchanged. The modifiers are the event's own
+  (on Wayland the compositor's last `modifiers`), and a letter is looked up in the user's layout: the keymap the
+  compositor sent, read with libxkbcommon, or the X server's keyboard mapping. A Wayland client repeats a held key
+  itself, so Cinder does it for a key Phoenix never saw, at the rate of `repeat_info`. If Phoenix reads its X11 events
+  some other way, no key is ever seen there and keybinds do nothing; `vpcore.log` has a line `keys: Phoenix gets its X11
+  keys from ...` when it does. Not checked in a real Discord yet.
+- **The replies they start** run between two frames (`modal_run_ui`, as modals open), not from a mouse move, in the pane
+  of the selected channel.

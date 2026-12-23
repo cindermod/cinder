@@ -42,6 +42,10 @@ check("Ctrl+Shift+K: upper-case key, KeyK, repeat", pick(seen.at(-1)), { key: "K
 const f5Out = C.keyDown("116", "0", "0");
 check("F5 named F5", pick(seen.at(-1)), { key: "F5", code: "F5", keyCode: 116, ctrl: false, shift: false, alt: false, repeat: false });
 check("a reply started in onKeyDown is returned for Phoenix to run, as from a message click", JSON.parse(f5Out || "null"), { cmds: [{ cmd: "reply", id: "55", mention: false }] });
+const noChannel = C.selectedChannel;
+C.selectedChannel = () => "9";
+check("... with the channel it is for", JSON.parse(C.keyDown("116", "0", "0")).channel, "9");
+C.selectedChannel = noChannel;
 check("a key that starts nothing returns \"\"", upOut, "");
 check("after the key, reply/edit are refused again (only inside a click or key)", C.queueUiCommand({ cmd: "edit", id: "1" }), false);
 const before = seen.length;

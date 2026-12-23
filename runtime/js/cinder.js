@@ -1170,9 +1170,10 @@
     // ---- keybinds --------------------------------------------------------------------------------
     // definePlugin({ keybinds: [{ key: "ArrowUp", ctrl: true }], onKeyDown(e) {...} }): Cinder's stand-in
     // for the document keydown listeners Vencord plugins add. Phoenix has no DOM to listen on, so a
-    // plugin names its combos up front; core/links.cpp swallows them in Phoenix's window (Vencord's
-    // preventDefault) and onKeyDown gets a KeyboardEvent-like object. Windows only for now.
-    // Modifiers: ctrl, shift, alt, meta (Cmd on macOS, the Windows key on Windows), and primary: the
+    // plugin names its combos up front; core/links.cpp (platform/linux/keys.cpp on Linux) swallows them
+    // in Phoenix's window (Vencord's preventDefault) and onKeyDown gets a KeyboardEvent-like object. Not
+    // on macOS yet.
+    // Modifiers: ctrl, shift, alt, meta (Cmd on macOS, the Windows or Super key elsewhere), and primary: the
     // platform's main shortcut key, Cmd on macOS and Ctrl elsewhere (cinder/keys primaryKey(e) for
     // the event). mods bits: 1 ctrl, 2 shift, 4 alt, 8 meta.
     const VK_NAMES = { 8: "Backspace", 9: "Tab", 13: "Enter", 27: "Escape", 32: " ", 33: "PageUp", 34: "PageDown", 35: "End", 36: "Home",
@@ -1228,7 +1229,7 @@
             if (pendingKeyCmds?.owners.has(p.name)) dropKeyCmds(`${p.name} stopped`);
         },
     });
-    // core/links.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
+    // core/links.cpp, platform/linux/keys.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
     function keyDown(vk, mods, repeat) {
         vk = +vk; mods = +mods;
         const named = VK_NAMES[vk] ?? (vk >= 112 && vk <= 135 ? `F${vk - 111}` : String.fromCharCode(vk));
@@ -1264,10 +1265,13 @@
         } finally {
             uiQueue = null;
         }
+        if (!cmds.length) return "";
         // These replace any still waiting (ui/click_actions.cpp keeps one keypress's).
-        if (cmds.length) pendingKeyCmds = { channelId: globalThis.__cinder.selectedChannel?.() ?? null, owners };
-        // A jump opened in the same keypress: the commands wait for it to settle (ui/click_actions.cpp).
-        return cmds.length ? JSON.stringify(uiNavigated ? { cmds, settle: UI_SETTLE_MS } : { cmds }) : "";
+        const channel = globalThis.__cinder.selectedChannel?.() ?? undefined;
+        pendingKeyCmds = { channelId: channel ?? null, owners };
+        // channel: whose pane they run in, where the host knows more than one (as messageClick's). A jump
+        // opened in the same keypress: the commands wait for it to settle (ui/click_actions.cpp).
+        return JSON.stringify(uiNavigated ? { cmds, channel, settle: UI_SETTLE_MS } : { cmds, channel });
     }
 
     // ---- flux (gateway dispatches, shaped like Discord's Flux actions) --------------------------

@@ -377,3 +377,16 @@ hides a missing redraw.
 1. Open a plugin's settings from the Plugins page and flip a switch: it moves at once.
 2. Type in a text field there: every letter shows as it is typed, also when nothing in the chat moves.
 3. Close it: the Plugins page under it shows the change.
+
+## Keys, focus and links (Linux)
+
+Once on Wayland and once on X11 (a session without `WAYLAND_DISPLAY`). `vpcore.log` says where the keys come from
+(`keys: ...`).
+1. QuickReply on: Ctrl+Up starts a reply to the newest message, again goes one up, Ctrl+Down back; Ctrl+Shift+Up edits
+   your last one. Held down, it goes on. Plain Up and Down still move the cursor in the message box.
+2. With a thread open beside its channel, Ctrl+Up replies in the channel that is selected.
+3. QuickReply off: Ctrl+Up does what it does without Cinder.
+4. A notification of a plugin (ValidReply's, ReviewDB's) is a toast in Discord while Discord is in front, and a desktop
+   notification while another window is.
+5. OpenInApp on, click a Spotify link: `vpcore.log` has `links: opening one` only if Discord started xdg-open for it.
+   On a desktop with a portal (GNOME, KDE) it probably asks the portal instead, and the plugin does nothing.
