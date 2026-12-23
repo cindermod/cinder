@@ -576,6 +576,13 @@ the draft and the `/dl` upload are published by hand.
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
    `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
+   The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
+   `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand. After the
+   first release, add `--older ../rel/online`, a copy of the tree that is online now, so that it lists the older
+   versions. Give the draft the same `--older`: `SHA256SUMS` covers the page.
+
+   Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
+   download yet.
 4. **Check** before the draft:
    - no MISSING line and no Warnings. Every asset that records its build must say
      `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
@@ -628,7 +635,7 @@ the draft and the `/dl` upload are published by hand.
 6. **Publish, by hand**:
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
-     The website has no download button yet.
+     The website has no download button yet; https://cinder.inimi.dev/dl/ shows the page from step 3.
    - The one-line installers and Cinder's updater read only the `/dl` tree
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`). Updating from
      GitHub's `releases/latest/download` links is not supported, so a release is not out for
@@ -636,7 +643,7 @@ the draft and the `/dl` upload are published by hand.
    - Keep a copy of the `/dl` tree that is online now, so it can be put back as a whole. Files that are
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
-     (the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
+     (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
      which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
