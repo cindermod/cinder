@@ -117,7 +117,7 @@ const LOADERS = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".js":
 // wrap(p): p with its onLoad results for plugin sources lowered too (the first onLoad wins).
 function pluginLowering(transform, isPlugin) {
     const lower = async (contents, loader, file) => ({
-        contents: (await transform(contents, { loader, sourcefile: file, ...JSX, target: P.target, supported: P.supported })).code,
+        contents: (await transform(contents, { loader, sourcefile: file, ...JSX, target: P.target, supported: P.supported, define: P.define })).code,
         loader: "js", resolveDir: path.dirname(file),
     });
     const filter = /\.[cm]?[jt]sx?$/;

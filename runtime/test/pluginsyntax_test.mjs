@@ -84,6 +84,8 @@ check("a .css import: built, with a warning for each file", [text.includes("colo
 check("... and only its name is in the bundle", text.includes('"style.css"'), true);
 ok("~git-hash, ~plugins, file:// and the IS_... names", ['from "cinder/version"', 'from "@api/PluginManager"', '"help me"', `"${btoa("help me")}"`, "false,", "true"].every(t => text.includes(t)), text);
 
+check("a test's own plugin: Vencord's IS_... names too", (await bundle({ ts: "export default [IS_WEB, IS_DISCORD_DESKTOP];" })).default, [false, true]);
+
 C.sync();
 await new Promise(r => setImmediate(r));
 check("a test's own plugin: still its owner after an await", [owners.before, owners.after], ["Awaits", "Awaits"]);
