@@ -438,6 +438,9 @@ progress, says that the setup goes on in the background, and can be closed then.
 ended (or at the next sign-in, when the window was closed before). Repair / Update and Uninstall end a setup that still
 runs, so they ask first. (`installer/wait.h`; its test is `installer/tests/wait_test.cmd`.)
 
+Neither installs Cinder for Discord's ARM64 build: they stop before anything is changed. Discord's program decides, not
+the PC, so the x64 Discord on an ARM PC is fine. (`installer/pe.h`; its test is `installer/tests/pe_test.cmd`.)
+
 ## Discord's access gate
 
 Phoenix shows "No Access" to accounts Discord has not let in.

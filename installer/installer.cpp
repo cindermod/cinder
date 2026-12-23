@@ -53,6 +53,7 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+#include "pe.h"
 #include "wait.h"
 
 #pragma comment(lib, "user32.lib")
@@ -1079,6 +1080,21 @@ Phoenix find_phoenix(int ch, const std::string& cfg) {
     return {};
 }
 Phoenix find_phoenix(int ch) { return find_phoenix(ch, settings(ch)); }
+
+// Whether the Discord an install would use now is made for Windows on ARM. The one for x64 works there too, so the PC doesn't
+// count. A file that can't be read is not a yes.
+bool discord_is_arm(int ch) {
+    Phoenix p = find_phoenix(ch);
+    if (p.version.empty()) return false;
+    std::wstring dir = p.dir + L"\\phoenix-" + p.version;
+    HANDLE f = CreateFileW((dir + L"\\" + app_exe(dir, ch)).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    uint8_t head[pe::kHead];
+    DWORD n = 0;
+    bool read = ReadFile(f, head, sizeof head, &n, nullptr);
+    CloseHandle(f);
+    return read && pe::is_arm64(head, n);
+}
 
 // The launcher looks in Discord's own folder unless launcher.json names another: make sure it uses the
 // one found here (Cinder's own copy, after launcher.json went away; Discord's, when the folder
@@ -2279,6 +2295,13 @@ void start(bool install) {
                        ? L"Discord's new desktop app was not found. Install it for this Windows account, open it once, then restart this installer."
                        : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app was not found. Install it for this Windows account, open it once, then restart this installer.";
         S.status_error = true;
+        InvalidateRect(S.wnd, nullptr, FALSE);
+        return;
+    }
+    if (install && discord_is_arm(S.channel)) {
+        S.status = L"Cinder doesn't support Windows on ARM yet. Nothing was changed.";
+        S.status_error = true;
+        S.status_ok = false;
         InvalidateRect(S.wnd, nullptr, FALSE);
         return;
     }
