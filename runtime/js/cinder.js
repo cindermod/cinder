@@ -1382,13 +1382,13 @@
     // protecting plugin a handler that fails for what the field may be about (heldKeys), so that is held back like after any
     // failure and names the plugin. Of another plugin's field nothing is left.
     const unreadTold = new Set();
-    const unreadable = () => { throw mistake("its handlers can't be read"); };
+    const unreadHandler = () => { throw mistake("its handlers can't be read"); };
     // key: "req:POST /route", "block:POST /route", "url:GET /route", "send:3"
     function handlerOf(p, field, key) {
         try { return field === "gatewaySend" ? sendHandler(p, key) : p[field]?.[key.slice(key.indexOf(":") + 1)]; } catch (e) {
             const id = `${p.name} ${field}`;
             if (!unreadTold.has(id)) { unreadTold.add(id); report(`${p.name}: its ${field} can't be read`, e); }
-            return protects(p.name) && heldKeys(p, field).includes(key) ? unreadable : undefined;
+            return protects(p.name) && heldKeys(p, field).includes(key) ? unreadHandler : undefined;
         }
     }
     const refusables = p => { try { return Array.isArray(p.httpRefusable) ? p.httpRefusable.map(r => "req:" + r) : []; } catch { return []; } };
