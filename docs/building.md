@@ -141,6 +141,9 @@ goes into all four, and the number in the first line of a log goes up with it (`
 That first line says what isn't in the log. Whichever of Cinder's programs starts first empties every log that begins with
 another line, with the older half beside it (`.log.1`), so the line is true for all of it.
 
+On Linux and macOS a log of 2 MB or more becomes the older half at the next start. On Windows and Linux one run writes at most
+5 MB into `vpcore.log`, and then one line that says so.
+
 Only a plain file with one name is a log. A link, a second name of another file (a hard link), a folder or something that can't
 be written stays exactly as it is, and that log isn't written: whatever went into it would change somebody's own file. There is
 no other file instead, because nobody would look for it, and it would need the same care everywhere. The other logs, the log

@@ -68,9 +68,16 @@ static void open_log(const std::wstring& dir, CinderLogUse use) {
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
+// How much one run writes: a plugin that logs every event would fill the disk.
+static constexpr size_t kLogRunBytes = 5u << 20;
+static size_t g_log_bytes = 0;
+
 void vp_log(const char* fmt, ...) {
     if (!g_log) return;
     std::lock_guard<std::mutex> lk(g_log_mu);
+    if (g_log_bytes == (size_t)-1) return;
+    const bool full = g_log_bytes > kLogRunBytes;
+    if (full) fmt = "logs: 5 MB since Discord started, so nothing more is written until it starts again";
     static char line[16384];   // not on the stack: a crash is logged with what is left of it
     va_list ap; va_start(ap, fmt); int n = vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
     if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
@@ -79,6 +86,7 @@ void vp_log(const char* fmt, ...) {
     fprintf(g_log, "%02d:%02d:%02d.%03d ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
     fwrite(line, 1, len, g_log);
     fputc('\n', g_log); fflush(g_log);
+    g_log_bytes = full ? (size_t)-1 : g_log_bytes + len;
 }
 
 #ifdef _WIN32

@@ -148,6 +148,32 @@ inline bool cinder_log_restart(int fd, const std::string& name, bool show_ids, b
     return true;
 }
 
+#ifndef _WIN32
+// A log this long becomes its older half (its name + ".1") at the next start, as with launcher.log and install.log.
+constexpr long long kCinderLogBytes = 2ll << 20;
+
+// Gives the open log its older half's name. Only in place of nothing or of an older half of Cinder's: when something else has
+// that name, it stays, and the log is started again instead. True: the log's own name is free now.
+inline bool cinder_log_turn(const std::filesystem::path& home, const std::string& name, int fd, bool show_ids) {
+    struct stat mine {}, there {};
+    if (fstat(fd, &mine) != 0 || mine.st_size < kCinderLogBytes) return false;
+    const std::string older = name + ".1";
+    CinderLogGot got = CinderLogGot::none;
+    int was = cinder_log_open_fd(home, older, false, &got);
+    bool free = got == CinderLogGot::none;
+    if (was >= 0) {
+        free = cinder_log_restart(was, older, false, false, false);
+        close(was);
+    }
+    int at = open(home.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    free = free && at >= 0 && fstatat(at, name.c_str(), &there, AT_SYMLINK_NOFOLLOW) == 0 && there.st_ino == mine.st_ino && there.st_dev == mine.st_dev &&
+           renameat(at, name.c_str(), at, older.c_str()) == 0;
+    if (at >= 0) close(at);
+    if (!free && ftruncate(fd, 0) == 0) cinder_log_restart(fd, name, show_ids, false, true);
+    return free;
+}
+#endif
+
 // Whether another Cinder writes to the same log now. alone: none. beside: one may (PTB beside stable, on Windows). unknown:
 // the lock or mutex that says so couldn't be had.
 enum class CinderLogUse { alone, beside, unknown };
@@ -206,6 +232,12 @@ inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* ow
         return nullptr;
     }
 #ifndef _WIN32
+    if (use == CinderLogUse::alone && cinder_log_turn(folder, own, fd, show_ids)) {
+        close(fd);
+        fd = cinder_log_open_fd(folder, own, true, &got);
+        if (fd < 0) return nullptr;
+        cinder_log_restart(fd, own, show_ids, false, true);
+    }
     (void)fchmod(fd, 0600);   // one from an older Cinder may be open to others
 #endif
 #ifdef _WIN32

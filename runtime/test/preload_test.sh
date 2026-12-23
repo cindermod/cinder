@@ -131,6 +131,22 @@ for how in "null 139" "null-handler 139" "abort 134" "raise 139"; do
   check $rc "a crash ($how) is in the log, and goes on to who else handles it"
 done
 
+# ---- a plugin that never stops logging
+mkdir -p "$dir/chatty/data/userplugins"
+cat >"$dir/chatty/data/userplugins/chatty.js" <<'EOF'
+import definePlugin from "@utils/types";
+export default definePlugin({ name: "Chatty", description: "talks", authors: [{ name: "x", id: 1n }], enabledByDefault: true,
+    start() { for (let i = 0; i < 1000; i++) console.log("x".repeat(16000)); } });
+EOF
+start chatty exit 2500
+log="$dir/chatty/data/vpcore.log"
+size=$(wc -c <"$log")
+rc=0; [ "$size" -gt 5000000 ] && [ "$size" -lt 5500000 ] && tail -n 1 "$log" | grep -q 'logs: 5 MB since Discord started' || rc=1
+check $rc "one run writes 5 MB at most ($size bytes)"
+start chatty exit 10
+rc=0; [ "$(wc -c <"$log.1")" = "$size" ] && [ "$(wc -c <"$log")" -lt 5500000 ] || rc=1
+check $rc "and the next one begins a new log"
+
 # Crash reports that can't be turned off: no hook at all, the keyboard's included.
 mkdir "$dir/nogate"
 ln -s "$PWD/out/libcinder.so" "$dir/nogate/libcinder.so"
