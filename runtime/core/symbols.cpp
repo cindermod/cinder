@@ -26,6 +26,7 @@ struct Tables {
     std::map<std::string, Symbol, std::less<>> syms;
     std::map<std::string, int64_t, std::less<>> fields;
     std::string build;
+    std::string own_map;
 };
 static Tables& tables() { static Tables t; return t; }
 
@@ -37,10 +38,14 @@ static bool find_symbol(const char* name, Symbol& out) {
 }
 
 static void parse_map(const std::string& text) {
-    tables().syms.clear(); tables().fields.clear(); tables().build.clear();
+    tables().syms.clear(); tables().fields.clear(); tables().build.clear(); tables().own_map.clear();
     nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
     if (!j.is_object()) { vp_log("symbol map: not valid JSON, no symbols"); return; }
     if (auto v = j.find("version"); v != j.end() && v->is_string()) tables().build = v->get<std::string>();
+    // Only a hash: it goes into the log and, as JSON, to the plugins (hostInfo).
+    if (auto v = j.find("own_map"); v != j.end() && v->is_string())
+        if (auto s = v->get<std::string>(); s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos)
+            tables().own_map = std::move(s);
     if (auto s = j.find("symbols"); s != j.end() && s->is_object())
         for (auto& [name, e] : s->items()) {
             if (!e.is_object()) continue;
@@ -149,6 +154,7 @@ uint8_t* cinder_symbol_unchecked(const char* name) {
 }
 
 const char* cinder_build() { return tables().build.c_str(); }
+const char* cinder_own_map() { return tables().own_map.c_str(); }
 
 bool cinder_is_baseline() { return strcmp(cinder_build(), kCinderBaseline) == 0; }
 

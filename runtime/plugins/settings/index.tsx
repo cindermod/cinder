@@ -16,15 +16,18 @@
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
+import { hostInfo } from "cinder/host";
 import { gitHash, version } from "cinder/version";
 
 // Vencord's row is "Vencord <hash>", in the same style as Discord's build line just above it.
-// Cinder's is "Cinder <major.minor.patch> (<commit>)", the same text as in the installers.
+// Cinder's is "Cinder <major.minor.patch> (<commit>)", the same text as in the installers. While a patch
+// map from a file is in use (the installer's "Advanced"), it says so, with the start of its SHA-256.
 function InfoRows() {
+    const ownMap = hostInfo()?.ownMap;
     return (
         <div>
             <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-                {`Cinder ${version}${gitHash ? ` (${gitHash})` : ""}`}
+                {`Cinder ${version}${gitHash ? ` (${gitHash})` : ""}${ownMap ? `, own patch map ${ownMap.slice(0, 8)}` : ""}`}
             </span>
         </div>
     );

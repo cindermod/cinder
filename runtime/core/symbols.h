@@ -30,6 +30,8 @@ bool cinder_hook(const char* name, void* detour, void** orig);
 constexpr const char* kCinderBaseline = "phoenix-2.0.101321";
 // The Phoenix version of the symbol map ("phoenix-2.0.101321"), "" if unknown.
 const char* cinder_build();
+// The SHA-256 of the user's own patch map (launcher/own_map.py) the symbols come from, "" normally.
+const char* cinder_own_map();
 bool cinder_is_baseline();
 // True on the baseline build. Elsewhere logs "<what> off: ..." once and returns false.
 bool cinder_offsets_checked(const char* what);

@@ -312,6 +312,10 @@ Command line: `Cinder --takeover on|off|status [--app PATH]`. The watcher logs t
   Option held); Cinder picks the new build up on its next start. Windows works the same way (its
   sign-in watcher only patches sooner, it does not download).
 
+## A patch map from a file
+
+For experiments, the installer has "Advanced", closed at first. There you can choose a patch map from a file, or drop one on the window, and then click Install or Repair. Only use a map from somebody you trust: it decides what Cinder changes in Discord. It is used for this Discord version only, and "Use the normal map again" takes it out. If it doesn't fit, the installer says why and Cinder is built as usual. See [patch maps](patch-maps.md#a-map-of-your-own) for what is checked.
+
 ## Building
 
 On the Mac, from the repo:
@@ -337,6 +341,8 @@ anywhere.
                                      through LaunchServices, for ssh sessions; --takeover /
                                      --no-takeover: "Open Cinder when Discord opens" on / off,
                                      neither: as it was)
+    --install --map-file FILE        Install / Repair with a patch map from a file
+    --normal-map [--direct]          Use the normal map again
     --uninstall [--yes] [--purge]    Uninstall (--purge: also settings)
     --launch                         Start Cinder
 

@@ -36,8 +36,16 @@
 //   | --launch | --status
 //     the window's actions without the window (--yes: quit a running Cinder Discord unasked;
 //     --direct: run the first build as this process's child, not through LaunchServices).
+//     --install --map-file FILE: with a patch map of your own; --normal-map: back to the normal one.
+//
+// "Advanced", closed at first: "Use a patch map from a file (experimental)". The file the user picks, or
+// drops on the window, is read once and copied to Cinder's folder (chosen-map.json); the launcher checks
+// that copy (launcher/own_map.py), and says no with a reason when it doesn't fit. The map in use is in
+// own-map.json, written by the launcher.
 import AppKit
+import CryptoKit
 import Darwin
+import UniformTypeIdentifiers
 
 // MARK: - palette (Discord dark, Cinder ember accent)
 
@@ -168,6 +176,43 @@ func cinderEnvArgs() -> [String] {
         .flatMap { ["--env", "\($0.key)=\($0.value)"] }
 }
 
+// MARK: - a patch map of the user's own (launcher/own_map.py)
+
+let ownMapPath = cinderHome + "/own-map.json", chosenMapPath = cinderHome + "/chosen-map.json"
+
+struct ChosenMap { var name: String, sha256: String }
+
+/// The own map in use: (its SHA-256, the Discord version it is for, whether a signed map is there too).
+func ownMap() -> (sha256: String, version: String, replaces: Bool)? {
+    guard let d = try? Data(contentsOf: URL(fileURLWithPath: ownMapPath)),
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+          let sha = o["map_sha256"] as? String, let version = o["version"] as? String else { return nil }
+    return (sha, version, o["replaces"] is String)
+}
+
+/// Reads the picked file, once, and puts what it read into Cinder's folder. nil: `why` says what is wrong.
+/// Whether it is a map at all is for the launcher to say.
+func takeMapFile(_ url: URL, _ why: inout String) -> ChosenMap? {
+    let most = 16 << 20   // mapapply.MAX_MAP_BYTES
+    do {
+        guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            why = "That isn't a file."
+            return nil
+        }
+        let f = try FileHandle(forReadingFrom: url)
+        defer { try? f.close() }
+        let data = try f.read(upToCount: most + 1) ?? Data()
+        if data.count > most { why = "That file is too large for a patch map."; return nil }
+        try fm.createDirectory(atPath: cinderHome, withIntermediateDirectories: true)
+        try data.write(to: URL(fileURLWithPath: chosenMapPath), options: .atomic)
+        return ChosenMap(name: url.lastPathComponent,
+                         sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+    } catch {
+        why = "That file can't be read: \(error.localizedDescription)"
+        return nil
+    }
+}
+
 // MARK: - Dock (com.apple.dock persistent-apps)
 
 let dockDomain = "com.apple.dock" as CFString
@@ -289,7 +334,10 @@ func readProgress() -> (Int, String)? {
 }
 
 /// Result text: prefix "!" marks an error, "+" a success.
-func doInstall(dock: Bool, takeover: Bool?, direct: Bool = false, _ r: Reporter) -> String {
+/// map: a file takeMapFile has copied, to be used for this Discord version. When the launcher refuses it, or
+/// its build fails, Cinder is built without it, so the user has a Cinder that works either way.
+func doInstall(dock: Bool, takeover: Bool?, map: ChosenMap? = nil, direct: Bool = false, _ r: Reporter) -> String {
+    defer { try? fm.removeItem(atPath: chosenMapPath) }
     guard let payload = payloadApp() else { return "!This installer has no Cinder app in it." }
     r.status("Copying Cinder...")
     let stage = cinderHome + "/install.tmp", old = cinderHome + "/install.old"
@@ -344,6 +392,33 @@ func doInstall(dock: Bool, takeover: Bool?, direct: Bool = false, _ r: Reporter)
         runTool("/usr/bin/tccutil", ["reset", "SystemPolicyAppDataDetailed", "dev.inimi.cinder"])
     }
 
+    if map != nil {
+        if let done = prepare(["--map-file", chosenMapPath], direct: direct, r) { return done }
+        if readResult()?.0 == "ok" {
+            let more = ownMap()?.replaces == true ? " There is a signed patch map for this version too: yours is used instead." : ""
+            return firstBuildOutcome(dock: dock) + " It uses your own patch map \(map!.sha256.prefix(8)) until Discord updates." + more + takeoverNote
+        }
+        if ["mapfile", "failed"].contains(readResult()?.0) {
+            let why = readResult()!.1
+            if let done = prepare([], direct: direct, r) { return done }
+            return "!Your patch map was not used: \(why). " + String(firstBuildOutcome(dock: dock).dropFirst()) + takeoverNote
+        }
+        return firstBuildOutcome(dock: dock) + takeoverNote   // blocked, or it did not finish
+    }
+    if let done = prepare([], direct: direct, r) { return done }
+    return firstBuildOutcome(dock: dock) + takeoverNote
+}
+
+/// "Use the normal map again": only a new build of the installed Cinder.
+func doNormalMap(direct: Bool = false, _ r: Reporter) -> String {
+    guard exists(cinderExe) else { return "!Cinder is not installed." }
+    if let done = prepare(["--no-map-file"], direct: direct, r) { return done }
+    let outcome = firstBuildOutcome(dock: false)
+    return outcome.hasPrefix("+") ? "+Cinder uses the normal patch map again." : outcome
+}
+
+/// `Cinder --build-only` with these arguments more. How it ended is in readResult(). Non-nil: the final text.
+func prepare(_ extra: [String], direct: Bool, _ r: Reporter) -> String? {
     r.status("Preparing Discord (first start): starting...")
     try? fm.removeItem(atPath: progressPath)
     try? fm.removeItem(atPath: resultPath)
@@ -352,18 +427,17 @@ func doInstall(dock: Bool, takeover: Bool?, direct: Bool = false, _ r: Reporter)
     var attempt = 0
     while true {
         attempt += 1
-        if let done = runFirstBuild(direct: direct, since: start, r) { return done }
+        if let done = runFirstBuild(extra, direct: direct, since: start, r) { return done }
         // Cinder ended while still blocked, but nobody cancelled and time is left: System Settings
         // may have quit it ("Quit & Reopen") right after the user allowed it. Run it once more.
         if attempt >= 2 || readResult()?.0 != "blocked" || exists(waitCancelPath)
             || Date().timeIntervalSince(start) > 9 * 60 { break }
     }
-    let outcome = firstBuildOutcome(dock: dock)
-    return outcome + takeoverNote
+    return nil
 }
 
 /// One `Cinder --build-only` run, shown step by step. Non-nil: the final result text already.
-func runFirstBuild(direct: Bool, since start: Date, _ r: Reporter) -> String? {
+func runFirstBuild(_ extra: [String], direct: Bool, since start: Date, _ r: Reporter) -> String? {
     // The build reads Discord's folder, which macOS guards. Started through LaunchServices it runs
     // as Cinder (its own responsible app), so the OK the user gives is Cinder's, the one every start
     // needs; this installer (often run from the DMG) never needs one. When blocked, Cinder writes
@@ -371,10 +445,10 @@ func runFirstBuild(direct: Bool, since start: Date, _ r: Reporter) -> String? {
     let p = Process()
     if direct {
         p.executableURL = URL(fileURLWithPath: installedApp + "/Contents/MacOS/Cinder")
-        p.arguments = ["--build-only"]
+        p.arguments = ["--build-only"] + extra
     } else {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        p.arguments = ["-W", "-n"] + cinderEnvArgs() + [installedApp, "--args", "--build-only"]
+        p.arguments = ["-W", "-n"] + cinderEnvArgs() + [installedApp, "--args", "--build-only"] + extra
     }
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = FileHandle.nullDevice
@@ -432,7 +506,8 @@ let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userp
 // .log.<6 letters or digits> (install.sh, mktemp), takeover.json.broken-<1 to 99> and datastore.json.bad-<unix time>.
 let ourNames = ["progress.txt", "progress.txt.tmp", ".log." + String(repeating: "[0-9A-Za-z]", count: 6), "progress-detail.txt",
                 "stock-allowed", "takeover.json", "takeover.json.tmp", "takeover.json.broken", "takeover.json.broken-[1-9]",
-                "takeover.json.broken-[1-9][0-9]", "build-result.txt", "wait-cancel", "launcher.lock"]
+                "takeover.json.broken-[1-9][0-9]", "build-result.txt", "wait-cancel", "launcher.lock",
+                "own-map.json", "chosen-map.json"]
 let dataNames = ["settings.json", "settings.json.tmp", "datastore.json", "datastore.json.tmp",
                  "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "notification-log.json",
                  "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "import-vencord.json",
@@ -599,7 +674,9 @@ func snapshot(_ content: NSView, _ path: String) {
 
 // MARK: - installer window
 
-enum Btn: Int, CaseIterable { case install, uninstall, launch, dock, purge, settings, takeover }
+enum Btn: Int, CaseIterable { case install, uninstall, launch, dock, purge, settings, takeover, advanced, mapFile, normalMap }
+let advancedHeight: CGFloat = 126   // what "Advanced" adds to the window
+enum Work { case install, uninstall, normalMap }
 
 final class InstallerView: FlippedView {
     var rects: [Btn: NSRect] = [:]
@@ -608,12 +685,16 @@ final class InstallerView: FlippedView {
     var waiting = false   // Cinder is blocked and waits for the user's OK in System Settings
     var status = "", statusError = false, statusOK = false
     var pct = -1, tick = 0
+    var advanced = false, map: ChosenMap? = nil   // nothing of "Advanced" is on by itself
+    var own: (sha256: String, version: String, replaces: Bool)? = nil
     var phoenix: String? = nil, installed: String? = nil, version = "dev"
     var timer: Timer? = nil
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        try? fm.removeItem(atPath: chosenMapPath)   // left over: only a file picked in this window counts
         refresh()
+        registerForDraggedTypes([.fileURL])
         dock = !inDock() && installed == nil
         takeover = takeoverChoice() ?? true   // on by default, until the user switches it off
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow,
@@ -625,6 +706,7 @@ final class InstallerView: FlippedView {
         phoenix = findPhoenix()
         installed = exists(installedApp + "/Contents/MacOS/Cinder") ? (bundleVersion(installedApp) ?? "unknown") : nil
         version = payloadApp().flatMap(bundleVersion) ?? "dev"
+        own = ownMap()
     }
 
     func enabled(_ b: Btn) -> Bool {
@@ -632,7 +714,8 @@ final class InstallerView: FlippedView {
         if busy { return false }
         switch b {
         case .uninstall, .launch, .purge: return installed != nil
-        case .install: return payloadApp() != nil
+        case .install, .mapFile: return payloadApp() != nil
+        case .normalMap: return own != nil && installed != nil
         default: return true
         }
     }
@@ -678,7 +761,14 @@ final class InstallerView: FlippedView {
         check(.dock, dock, "Add to the Dock")
         rects[.purge] = NSRect(x: m + 260, y: y, width: w - m - (m + 260), height: 26)
         check(.purge, purge, "Uninstall: also delete my settings")
-        y += 42
+        y += 30
+        rects[.advanced] = NSRect(x: m, y: y, width: 110, height: 26)
+        drawText((advanced ? "\u{25be}" : "\u{25b8}") + "  Advanced", rects[.advanced]!, font: .systemFont(ofSize: 13),
+                 color: hot == .advanced ? kText : kMuted, single: true, center: true)
+        rects[.mapFile] = nil
+        rects[.normalMap] = nil
+        if advanced { drawAdvanced(m, y + 30, w) }
+        y += 38 + (advanced ? advancedHeight : 0)
 
         if busy {
             let track = NSRect(x: m, y: y, width: w - 2 * m, height: 6)
@@ -710,6 +800,48 @@ final class InstallerView: FlippedView {
             rects[.settings] = NSRect(x: m, y: min(y + ceil(h) + 10, bounds.height - 44), width: 170, height: 34)
             button(.settings, "Open Settings", kAccent, kAccentHot)
         }
+    }
+
+    func drawAdvanced(_ m: CGFloat, _ top: CGFloat, _ w: CGFloat) {
+        rects[.mapFile] = NSRect(x: m, y: top, width: w - 2 * m, height: 26)
+        check(.mapFile, map != nil, map.map { "Patch map: \($0.name) (SHA-256 \($0.sha256.prefix(8)))" }
+              ?? "Use a patch map from a file (experimental)")
+        drawText("Only use a map from somebody you trust: it decides what Cinder changes in Discord. It is used for "
+                 + "this Discord version only, from the next Install or Repair on.",
+                 NSRect(x: m + 28, y: top + 28, width: w - 2 * m - 28, height: 36), font: .systemFont(ofSize: 12), color: kMuted)
+        if let own = own {
+            rects[.normalMap] = NSRect(x: w - m - 190, y: top + 72, width: 190, height: 30)
+            button(.normalMap, "Use the normal map again", kButton, kButtonHot)
+            drawText("In use: your own map \(own.sha256.prefix(8)), for Discord \(own.version)",
+                     NSRect(x: m + 28, y: top + 72, width: w - 2 * m - 28 - 200, height: 30),
+                     font: .systemFont(ofSize: 12), color: kText, single: true, center: true)
+        }
+    }
+
+    func setAdvanced(_ on: Bool) {
+        if on == advanced { return }
+        advanced = on
+        grow(on ? advancedHeight : -advancedHeight)
+    }
+
+    func pickMap(_ url: URL) {
+        var why = ""
+        map = takeMapFile(url, &why)
+        setStatus(map == nil ? "!" + why : "Click \(installed == nil ? "Install" : "Repair / Update") to use this patch map.")
+    }
+
+    // Dropping a map on the window: only while "Advanced" is open, so that nobody does it by accident.
+    func dropped(_ s: NSDraggingInfo) -> URL? {
+        guard advanced, !busy, enabled(.mapFile),
+              let urls = s.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              urls.count == 1 else { return nil }
+        return urls[0]
+    }
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { dropped(s) == nil ? [] : .copy }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        guard let url = dropped(s) else { return false }
+        pickMap(url)
+        return true
     }
 
     func button(_ b: Btn, _ label: String, _ base: NSColor, _ hotC: NSColor) {
@@ -756,8 +888,21 @@ final class InstallerView: FlippedView {
     func click(_ b: Btn) {
         guard enabled(b) else { return }
         switch b {
-        case .install: start(install: true)
-        case .uninstall: start(install: false)
+        case .install: start(.install)
+        case .uninstall: start(.uninstall)
+        case .normalMap: start(.normalMap)
+        case .advanced: setAdvanced(!advanced)
+        case .mapFile:
+            if map != nil {
+                map = nil
+                try? fm.removeItem(atPath: chosenMapPath)
+                setStatus("")
+                break
+            }
+            let p = NSOpenPanel()
+            p.message = "Choose a patch map from somebody you trust"
+            p.allowedContentTypes = [.json]
+            if p.runModal() == .OK, let url = p.url { pickMap(url) }
         case .launch:
             if !launchCinder() { setStatus("!Could not start Cinder.") } else { NSApp.terminate(nil) }
         case .dock: dock.toggle()
@@ -770,15 +915,17 @@ final class InstallerView: FlippedView {
 
     /// While Cinder waits for the user's OK the window is taller: the message and its button.
     func setWaiting(_ b: Bool) {
-        if b != waiting, let win = window {
-            var f = win.frame
-            let dh: CGFloat = b ? 90 : -90
-            f.origin.y -= dh
-            f.size.height += dh
-            win.setFrame(f, display: true, animate: true)
-        }
+        if b != waiting { grow(b ? 90 : -90) }
         waiting = b
         needsDisplay = true
+    }
+
+    func grow(_ dh: CGFloat) {
+        guard let win = window else { return }
+        var f = win.frame
+        f.origin.y -= dh
+        f.size.height += dh
+        win.setFrame(f, display: true, animate: true)
     }
 
     func setStatus(_ s: String) {
@@ -797,15 +944,16 @@ final class InstallerView: FlippedView {
         return a.runModal() == .alertFirstButtonReturn
     }
 
-    func start(install: Bool) {
+    func start(_ work: Work) {
         if busy { return }
+        let install = work == .install
         if install && phoenix == nil {
             setStatus(stockHostInstalled()
                 ? "!Discord has not set up its new app for this Mac user yet. Open Discord once, then run this again."
                 : "!Discord is not installed for this Mac user. Install it from discord.com, open it once, then run this again.")
             return
         }
-        if !install && !confirm(purge ? "Uninstall Cinder and delete its settings and plugin data?"
+        if work == .uninstall && !confirm(purge ? "Uninstall Cinder and delete its settings and plugin data?"
                                       : "Uninstall Cinder? Your settings are kept.", ok: "Uninstall") { return }
         if !cinderDiscordPids().isEmpty {
             if !confirm("Discord is running with Cinder. It has to be closed to continue.\n\nClose it now?", ok: "Close Discord") { return }
@@ -820,14 +968,20 @@ final class InstallerView: FlippedView {
             self.tick += 1
             self.needsDisplay = true
         }
-        let dockOn = dock, purgeOn = purge, takeoverOn = takeover
+        let dockOn = dock, purgeOn = purge, takeoverOn = takeover, chosen = map
         let rep = Reporter(status: { s in DispatchQueue.main.async { self.status = s; self.needsDisplay = true } },
                            percent: { p in DispatchQueue.main.async { self.pct = p; self.needsDisplay = true } },
                            blocked: { b in DispatchQueue.main.async { self.setWaiting(b) } })
         Thread.detachNewThread {
-            let result = install ? doInstall(dock: dockOn, takeover: takeoverOn, rep) : doUninstall(purge: purgeOn, rep)
+            let result: String
+            switch work {
+            case .install: result = doInstall(dock: dockOn, takeover: takeoverOn, map: chosen, rep)
+            case .uninstall: result = doUninstall(purge: purgeOn, rep)
+            case .normalMap: result = doNormalMap(rep)
+            }
             DispatchQueue.main.async {
                 self.busy = false
+                if install { self.map = nil }   // its copy is gone: used, or refused
                 self.timer?.invalidate()
                 self.timer = nil
                 self.setWaiting(false)
@@ -848,7 +1002,7 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     func applicationDidFinishLaunching(_ n: Notification) {
         makeMenu()
-        view = InstallerView(frame: NSRect(x: 0, y: 0, width: 600, height: 430))
+        view = InstallerView(frame: NSRect(x: 0, y: 0, width: 600, height: 456))
         window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Cinder Installer"
@@ -856,8 +1010,8 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = kBg
-        let content = BgView(frame: NSRect(x: 0, y: 0, width: 600, height: 458))
-        view.frame = NSRect(x: 0, y: 28, width: 600, height: 430)
+        let content = BgView(frame: NSRect(x: 0, y: 0, width: 600, height: 484))
+        view.frame = NSRect(x: 0, y: 28, width: 600, height: 456)
         view.autoresizingMask = [.height]
         content.addSubview(view)
         window.setContentSize(content.frame.size)
@@ -867,6 +1021,10 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if flag("--demo-blocked") { view.busy = true; view.setWaiting(true); view.status = blockedText }   // test aid
+        if flag("--demo-advanced") {   // test aid
+            view.own = ("0123456789abcdef", "2.0.7", false)
+            view.setAdvanced(true)
+        }
         if let shot = arg("--snapshot") { snapshot(content, shot) }   // test aid
     }
     // A half-done install is worse than waiting; but while Cinder only waits for the user's OK,
@@ -1095,6 +1253,7 @@ func runCLI() -> Int32 {
         print("in dock: \(inDock())")
         print("cinder discord pids: \(cinderDiscordPids())")
         print("open cinder when discord opens: \(takeoverEnabled())")
+        print("own patch map: \(ownMap().map { "\($0.sha256) for Discord \($0.version)" } ?? "none")")
         if exists(cinderExe) && takeoverEnabled() { print(runTool(cinderExe, ["--takeover", "status"]).1, terminator: "") }
         return 0
     }
@@ -1102,14 +1261,21 @@ func runCLI() -> Int32 {
         if !exists(installedApp) { return finish("!Cinder is not installed.") }
         return launchCinder() ? 0 : finish("!Could not start Cinder.")
     }
-    let install = flag("--install")
+    let install = flag("--install"), normal = flag("--normal-map")
     if install && findPhoenix() == nil { return finish("!Discord's new app is not set up for this Mac user (open Discord once).") }
     if !cinderDiscordPids().isEmpty {
         if !flag("--yes") { return finish("!Discord is running with Cinder; quit it first or pass --yes.") }
         if !quitCinderDiscord() { return finish("!Discord with Cinder could not be closed.") }
     }
+    if normal { return finish(doNormalMap(direct: flag("--direct"), rep)) }
+    var map: ChosenMap? = nil
+    if install && flag("--map-file") {
+        var why = "--map-file needs a file."
+        map = arg("--map-file").flatMap { takeMapFile(URL(fileURLWithPath: $0), &why) }
+        if map == nil { return finish("!" + why + " Nothing was changed.") }
+    }
     let takeover: Bool? = flag("--takeover") ? true : flag("--no-takeover") ? false : nil
-    return finish(install ? doInstall(dock: flag("--dock"), takeover: takeover, direct: flag("--direct"), rep)
+    return finish(install ? doInstall(dock: flag("--dock"), takeover: takeover, map: map, direct: flag("--direct"), rep)
                           : doUninstall(purge: flag("--purge"), rep))
 }
 
@@ -1124,7 +1290,7 @@ if Bundle.main.bundleIdentifier == "dev.inimi.cinder.link" {
     app.run()
 } else if let out = arg("--render-icon") {
     exit(renderIcon(out))
-} else if flag("--install") || flag("--uninstall") || flag("--launch") || flag("--status") {
+} else if flag("--install") || flag("--uninstall") || flag("--launch") || flag("--status") || flag("--normal-map") {
     exit(runCLI())
 } else if flag("--alert") {
     exit(runAlert())

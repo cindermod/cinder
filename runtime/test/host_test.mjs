@@ -57,6 +57,11 @@ for (const [platform, want] of [["linux", [false, false, true]], ["macos", [fals
     const h = await bundle("cinder/host");
     check(`desktop ${platform}: cinder/host`, [h.hostPlatform(), h.hostHas("toast"), h.hostState("keys"), h.hostInfo().client], [platform, true, "yes", "phoenix"]);
 }
+{   // a patch map from a file in use (core/js.cpp n_host_info "ownMap"): the settings' version line shows it
+    const ownMap = "0123456789abcdef".repeat(4);
+    bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, platform: "macos", client: "phoenix", arch: "arm64", ownMap }) });
+    check("own patch map in use", (await bundle("cinder/host")).hostInfo().ownMap, ownMap);
+}
 {
     const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, client: "phoenix" }) }, { without: ["toast", "keyWant"] });
     check("desktop core without a function: its feature is no", [C.host.state("toast"), C.host.state("keys"), C.host.state("clipboard")], ["no", "no", "yes"]);

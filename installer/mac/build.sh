@@ -44,10 +44,14 @@ iconutil -c icns "$ICONSET" -o "$OUT/cinder.icns"
 
 echo "== Cinder.app (PyInstaller)"
 PYI=$OUT/pyi
+mkdir -p "$PYI"
+# The fields a map may have (tools/mapshape.py reads them from Cinder's source, which isn't in the app)
+"$PY" -c "import sys; sys.path.insert(0, 'tools'); import mapshape; print('\n'.join(sorted(mapshape.runtime_names())))" > "$PYI/map-names.txt"
 HIDDEN=(--hidden-import buildinfo --hidden-import mac_symbols --hidden-import macho --hidden-import native_anchors
         --hidden-import mac_takeover --hidden-import cinder_symbols --hidden-import progress_text
-        --hidden-import mapapply --hidden-import map_pubkey --hidden-import ed25519 --hidden-import net --hidden-import truststore)
-DATA=()
+        --hidden-import mapapply --hidden-import map_pubkey --hidden-import ed25519 --hidden-import net --hidden-import truststore
+        --hidden-import own_map --hidden-import mapshape)
+DATA=(--add-data "$PYI/map-names.txt:patcher")
 # (the launcher hashes these: buildinfo.MAC_FINDERS, cinder_mac.MAP_RULES)
 for f in mac_symbols.py macho.py native_anchors.py mac_ui_symbols.py cinder_symbols.py mapapply.py map_pubkey.py ed25519.py; do
     DATA+=(--add-data "$REPO/patcher/$f:patcher")
@@ -56,7 +60,7 @@ HIDDEN+=(--hidden-import mac_ui_symbols)
 "$PY" -m PyInstaller --noconfirm --clean --log-level WARN --windowed --name Cinder --target-arch arm64 \
     --osx-bundle-identifier dev.inimi.cinder --icon "$OUT/cinder.icns" \
     --distpath "$PYI/dist" --workpath "$PYI/build" --specpath "$PYI" \
-    --paths "$REPO/patcher" --paths "$REPO/launcher" "${HIDDEN[@]}" "${DATA[@]}" \
+    --paths "$REPO/patcher" --paths "$REPO/launcher" --paths "$REPO/tools" "${HIDDEN[@]}" "${DATA[@]}" \
     --exclude-module tkinter --exclude-module matplotlib \
     "$REPO/launcher/cinder_mac.py"
 APP=$OUT/Cinder.app

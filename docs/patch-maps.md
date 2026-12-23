@@ -307,6 +307,17 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
 
   On Linux that line comes from `<data dir>/runtime/patch-source.txt`.
 
+## A map of your own
+
+For trying a map out, the Mac installer has "Advanced", closed at first, with "Use a patch map from a file (experimental)". Only use a map from somebody you trust: it decides what Cinder changes in Discord.
+
+- `launcher/own_map.py` is the only code that takes a map without a valid signature, and it gets one only from `Cinder --build-only --map-file FILE`, which the installer runs for the file picked in its window. An address, a link, the settings, the environment and a file lying in some folder are not ways in. `mapapply.check_map`, which everything else uses, has no switch that leaves the signature out.
+- The installer reads the picked file once and copies it to Cinder's folder. That copy is what gets checked, hashed and used.
+- Everything but the signature is checked: what `check_map` checks, the shape a map needs before it gets signed (`tools/mapshape.py`), the exact Discord version, the SHA-256 of Discord's program, and that every address is inside that program at the bytes the map gives. A Mac map with `edits` is refused. It must have the symbols Cinder can't start without; others may be missing, and the finders it came from don't matter. One that doesn't fit is refused with the reason, and the build and the choice from before stay.
+- With a map of your own there is no scan and no signed map. `launcher.log` says at every start which one is in use, with its SHA-256, and the version line in Cinder's settings shows the start of it.
+- It is kept in `own-map.json` in Cinder's folder, for exactly this Discord version and program. When either changes, or a new Cinder no longer accepts the map, Cinder goes back to normal by itself. "Use the normal map again" does it at once.
+- When there is a signed map for this version too, the installer says that yours is used instead.
+
 ## Stale maps
 
 A map is a snapshot of what the finders knew when it was made. When a later Cinder adds a plugin that needs a new symbol, the map has no word about it: the symbol is neither in `symbols` nor in `missing`. `mapapply.not_looked_for(map)` lists these names (`cinder_symbols.declared` for the platform, less the map's `symbols` and `missing`), and a map with any is **stale**. A symbol in `missing` was looked for and isn't in the build, so it doesn't make a map stale. This needs nothing new in the map, so it also holds for the maps made before this check.
