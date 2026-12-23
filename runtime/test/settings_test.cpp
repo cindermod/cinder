@@ -78,7 +78,7 @@ static bool link_to(const std::filesystem::path& target, const std::filesystem::
 static int copies(const std::filesystem::path& dir) {
     int n = 0;
     for (const auto& entry : std::filesystem::directory_iterator(dir))
-        n += entry.path().filename().string().starts_with("settings.json.damaged-");
+        n += entry.path().filename().native().starts_with(std::filesystem::path("settings.json.damaged-").native());
     return n;
 }
 static double ms_since(std::chrono::steady_clock::time_point t) {
@@ -396,14 +396,25 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         CHECK(file_json(good)["settings"]["plugins"]["Cinder"]["welcomeSeen"] == true);
         return;
     }
+#ifdef _WIN32
+    const int named = 8;            // the copies after "named": theirs, and one of Cinder's
+#else
+    const int named = 7;
+#endif
     if (mode == "named") {          // copies somebody made and named, with the same content: not taken for Cinder's own
         const char* theirs[] = {"mine", "24976187-0", "1700000000123-07", "1700000000123-100", "1700000000123-1.txt", "1700000000123"};
         for (const char* name : theirs) std::ofstream(path.parent_path() / (std::string("settings.json.damaged-") + name)) << broken;
+#ifdef _WIN32       // half a surrogate pair: a name Windows allows, and that has no UTF-8
+        for (const wchar_t* name : {L"\xD83D notes.txt", L"settings.json.damaged-\xD83D"}) {
+            std::ofstream(path.parent_path() / name) << broken;
+            CHECK(fs::exists(path.parent_path() / name));
+        }
+#endif
         std::ofstream(path) << broken;
         cinder_settings_init(path);
         const auto warning = cinder_settings_warning();
         for (const char* name : theirs) CHECK(warning.find(std::string("damaged-") + name + ".") == std::string::npos);
-        CHECK(copies(path.parent_path()) == 7);
+        CHECK(copies(path.parent_path()) == named);
         CHECK(cinder_setting_set_bool("Cinder", "welcomeSeen", true));
         CHECK(cinder_settings_flush());
         return;
@@ -412,7 +423,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         cinder_settings_init(path);
         CHECK(cinder_settings_warning().find("settings.json.damaged-") != std::string::npos);
         CHECK(cinder_setting_bool("Cinder", "welcomeSeen", false));
-        CHECK(copies(path.parent_path()) == 7);
+        CHECK(copies(path.parent_path()) == named);
         return;
     }
     if (mode == "unsaved") {        // starts that save nothing: one copy is enough
