@@ -104,6 +104,20 @@ def test_the_check_comes_before_the_release_list(tmp_path):
     assert r.returncode == 1 and "has glibc 2.31" in r.stderr and "asked" not in r.stderr, r.stdout + r.stderr
 
 
+def test_the_check_comes_before_a_missing_program(tmp_path):
+    """Who adds curl to a system that can't run Cinder did it for nothing. An uninstall doesn't look."""
+    def run(*args):
+        return subprocess.run(["/bin/sh", INSTALL_SH, "--dry-run", "--yes", *args], capture_output=True, text=True, env={
+            "PATH": str(tmp_path / "bin"), "HOME": str(tmp_path / "home"), "CINDER_TEST_HOME": str(tmp_path / "home"),
+            "CINDER_TEST_OS": "linux", "CINDER_TEST_ARCH": "x86_64", "CINDER_TEST_NO_TTY": "1", "CINDER_TEST_LOG": str(tmp_path / "log")})
+    (tmp_path / "home").mkdir()
+    tools(tmp_path / "bin", getconf="exit 1", ldd="echo 'musl libc (x86_64)' >&2; exit 1", wget="exit 1")
+    r = run()
+    assert r.returncode == 1 and "This system uses musl." in r.stderr and "wget" not in r.stderr, r.stdout + r.stderr
+    r = run("--uninstall")
+    assert r.returncode == 0 and "musl" not in r.stderr, r.stdout + r.stderr
+
+
 def test_missing_helpers_are_named_with_one_command(tmp_path):
     note = "os=linux action=install; helpers_note"
     nothing = tools(tmp_path / "none", apt_get="")
@@ -237,5 +251,11 @@ def test_uninstall_names_the_discord_of_an_unfinished_install(tmp_path):
     (home / ".local" / "bin" / "cinder").write_text("#!/bin/sh\n")
     out = uninstall()
     assert "Cinder is uninstalled" in out and stays in out
+    state = home / ".local" / "share" / "cinder"
+    state.mkdir(parents=True)
+    (state / "install.conf").write_text(f"version=0.9.0\nphoenix_owned={home}/.local/opt/gone\n")   # deleted by hand
+    out = uninstall()
+    assert "Cinder is uninstalled" in out and "stays in ~/.local/opt" not in out
+    (state / "install.conf").unlink()
     (phoenix / ".cinder-phoenix").unlink()                                      # somebody else's folder
     assert "cinder-phoenix" not in uninstall()

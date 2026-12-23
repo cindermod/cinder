@@ -38,7 +38,7 @@ open at the end. See [Modes](#modes) to override that choice.
 ### What you need
 
 - A 64-bit Intel or AMD computer (x86-64) and glibc 2.35 or newer, for example Ubuntu 22.04, Debian 12,
-  Fedora 36 or an up-to-date Arch. `ldd --version` shows your glibc. The installer looks at it first, and
+  Fedora 36 or an up-to-date Arch. `ldd --version` shows your glibc. The installer looks at it before anything else, and
   stops before it downloads anything on an older system or one with musl (Alpine).
 - On NixOS, [nix-ld](https://github.com/nix-community/nix-ld) (`programs.nix-ld.enable = true;`) or an FHS environment
   such as `steam-run`, since NixOS doesn't start other systems' programs by itself. Cinder has not been tested there.

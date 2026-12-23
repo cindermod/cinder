@@ -890,6 +890,10 @@ detect_system() {
    # The installers' os-arch names: Linux uses aarch64, macOS arm64.
    [ "$os" = linux ] && [ "$arch" = arm64 ] && arch=aarch64
    osarch=$os-$arch
+   # Before anything else is asked for. (An installed Cinder shows by itself that the system is fine.)
+   if [ "$os" = linux ] && [ ! -f "$conf" ] && [ ! -f "$state_dir/linux.json" ]; then
+      case $action in install | repair | update) linux_libc ;; esac
+   fi
    if ! need curl; then
       need wget || die "needs curl or wget"
       # (an uninstall downloads nothing)
@@ -1871,8 +1875,6 @@ do_install() {
       win=''
       die "--window needs zenity and a desktop session (Linux)"
    fi
-   # (an installed Cinder shows by itself that the system is fine)
-   if [ "$os" = linux ] && [ -z "$installed_version" ]; then linux_libc; fi
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
    if older_release; then
@@ -2277,7 +2279,7 @@ pkg_hint() {
 # that needs a newer one).
 GLIBC_MIN=2.35
 
-# linux_libc: stops before the first question and download on a system where Discord's new app can't start. What
+# linux_libc: stops before the first question, download or missing program on a system where Discord's new app can't start. What
 # cannot be read stops nothing: linux.py looks again, with the real files. Tests: CINDER_TEST_OS_RELEASE and
 # CINDER_TEST_LOADER in a dry run.
 linux_libc() {
@@ -2832,7 +2834,8 @@ do_uninstall() {
    fi
 }
 
-phoenix_stays() { printf '%s' "Discord's app that Cinder downloaded stays in $(tilde "$prev_owned")."; }
+# (nothing for one that somebody deleted by hand)
+phoenix_stays() { [ ! -d "$prev_owned" ] || printf '%s' "Discord's app that Cinder downloaded stays in $(tilde "$prev_owned")."; }
 
 same_folder() { [ "$1" = "$2" ] || { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" && pwd -P)" = "$(cd "$2" && pwd -P)" ]; }; }
 
