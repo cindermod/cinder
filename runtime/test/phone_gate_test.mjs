@@ -3,7 +3,7 @@
 import { startPhone } from "./phone.mjs";
 import { makeDiscord } from "./phone_discord.mjs";
 import { api, http, PATH, placed, uploader } from "./phone_http.mjs";
-import { protects } from "../host/build.mjs";
+import { mayShip, protects } from "../host/build.mjs";
 import { check, done, ok } from "./harness.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -424,6 +424,23 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     check("one of the fixed words", words("", make()), "fine");
     for (const [what, more] of [["no list", { protects: "file names" }], ["an empty one", { protects: [] }], ["an unknown word", { protects: ["secrets"] }], ["one it does nothing for", { protects: ["file names", "typing"] }], ["changes texts and doesn't say so", { onBeforeMessageSend() { } }]])
         ok(`${what}: never ships`, /^X: protects /.test(words("", make(more))));
+    const ships = words => { try { mayShip("X", words); return "ships"; } catch (e) { return e.message.split(".")[0]; } };
+    check("texts can't be promised yet", [ships(), ships(["file names", "typing", "tracking", "activities"]), ships(["file names", "message text"])], ["ships", "ships", "X: protects \"message text\", which can't be promised yet"]);
+}
+{   // ---- a fault of ours while a request is looked at: it waits, or is stopped ----
+    // Something of Cinder's own only watches these requests, and the first look at the body fails.
+    const once = () => { let n = 0; return Object.defineProperty({ files: [{ id: "0", filename: MINE, file_size: 1 }] }, "x", { enumerable: true, get() { if (!n++) throw Error("odd"); return 1; } }); };
+    const watched = async options => {
+        const b = await begin(options), { addHttpInterceptor } = b.p.shim("@api/Http");
+        for (const route of ["POST /channels/:id/attachments", "POST /channels/:id/typing"]) addHttpInterceptor("request", route, () => { });
+        await spin(b.p);
+        return b;
+    };
+    const b = await watched({ crashed: NAMES });
+    check("the list of files waits, and the user is asked", [await b.end(http(b.p).post({ url: "/channels/1/attachments", body: once() })), b.server.sent, b.d.alerts.length], ["waits", [], 1]);
+    check("typing is stopped", [await b.end(http(b.p).post({ url: "/channels/1/typing", body: once() })), b.leaks()], [204, []]);
+    const c = await watched({ plugins: [] });
+    check("nothing is on: they are Discord's own matter", [await c.end(http(c.p).post({ url: "/channels/1/attachments", body: once() })), await c.end(http(c.p).post({ url: "/channels/1/typing", body: once() })), c.d.alerts.length], [200, 200, 0]);
 }
 {   // ---- 3. Discord has renamed something ----
     const b = await begin({ upload: { renamed: true } });

@@ -457,6 +457,21 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(Bundled.info.plugins.first { $0.name == "AnonymiseFileNames" }?.protectsLine, "Protects: file names")
     }
 
+    /// "Change my messages" is off: files go out with their real names, so the plugin's page must not promise anything else.
+    @MainActor func testKeepsNames() throws {
+        let store = try defaults(), runtime = CinderRuntime(defaults: store)
+        let plugin = { (name: String) in Bundled.info.plugins.first { $0.name == name }! }
+        runtime.changesMessages = false
+        XCTAssertNil(runtime.protectionLine(plugin("AnonymiseFileNames")), "off")
+        for name in ["AnonymiseFileNames", "SilentTyping", "TextReplace"] { runtime.setOn(name, true) }
+        XCTAssertEqual(runtime.protectionLine(plugin("AnonymiseFileNames")), "“Change my messages” is off, so your files are sent with their real names.")
+        let line = runtime.protectionLine(plugin("AnonymiseFileNames"))
+        XCTAssertNotEqual(runtime.protectionLine(plugin("SilentTyping")), line, "typing is held whatever that switch says")
+        XCTAssertNil(runtime.protectionLine(plugin("TextReplace")))
+        runtime.changesMessages = true
+        XCTAssertNotEqual(runtime.protectionLine(plugin("AnonymiseFileNames")), line)
+    }
+
     /// In Discord's Phoenix client nothing is held back, so nothing may say that it is.
     @MainActor func testNothingIsProtectedInPhoenix() async throws {
         let store = try defaults(), runtime = CinderRuntime(defaults: store), host = runtime.host

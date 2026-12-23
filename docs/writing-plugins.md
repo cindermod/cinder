@@ -732,8 +732,9 @@ plugin that nothing can start there can't be switched on. Four fields help:
 - `requires: ["message.send"]`: what the plugin makes no sense without. Write it when the plugin has a `start()`:
   that counts as a way to start it, whatever is missing. The names are in `docs/host-contract.md`, "All features".
 - `protects: ["file names"]`: only for a plugin that keeps something private. It runs before the others, and what it
-  protects isn't sent without it where the client can hold it back. The words are fixed: `file names`, `message text`,
-  `typing`, `tracking` (`docs/mobile-plugins.md`). Another word, or one the plugin does nothing for, stops the build.
+  protects isn't sent without it where the client can hold it back. The words are fixed: `file names`, `typing`, `tracking`,
+  `activities` (`docs/mobile-plugins.md`). Another word, or one the plugin does nothing for, stops the build. So does `message text`,
+  until phones can hold texts in every case.
 - `readsMessages: true`: the plugin looks at what is in messages (text, files, embeds, stickers, reactions, the message
   box). Without it, a phone gives the plugin messages with only their id, channel, author and time, and the contents
   empty. The build stops when it sees that a plugin reads them and doesn't say so. Write `readsMessages: false` when

@@ -58,7 +58,7 @@ ${reasons(decided.offLimits)}
 **Said on the plugin’s page** (\`notes\`)
 
 ${table(["Plugin", "Note"], Object.entries(decided.notes).map(([folder, text]) => [`\`${folder}\``, text]))}`))
-    .replace(...between("protects", table(["Word", "What waits"], Object.entries(protects).map(([word, p]) => [`\`${word}\``, p.holds]))))
+    .replace(...between("protects", table(["Word", "What waits"], Object.entries(protects).map(([word, p]) => [`\`${word}\``, p.notYet ? `${p.holds} Not yet: a plugin that says this isn’t built.` : p.holds]))))
     .replace(...between("places", table(["Host function", "Size", "Where in the React Native client", "Android"],
         features.filter(f => f.phones !== "no" && f.reactNative).map(f => [`\`${f.id}\``, f.size || "-", f.reactNative, f.note ? `${f.android}. ${f.note}` : f.android]))));
 const sources = readdirSync(at("../js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".js")).sort();

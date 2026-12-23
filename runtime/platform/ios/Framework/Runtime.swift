@@ -114,6 +114,8 @@ import Combine
     /// What the page of a plugin that protects something says when it can't do that. nil: it can, or it is off.
     func protectionLine(_ plugin: Bundled.Plugin) -> String? {
         if host.protectsNothing(plugin) { return "Doesn’t protect anything in this version of Discord yet." }
+        // Then the names of files aren't hidden: that switch is a way out for them.
+        if !changesMessages, plugin.protects?.contains("file names") == true, host.isOn(plugin.name) { return "“Change my messages” is off, so your files are sent with their real names." }
         return holds(plugin) ? "It is on, but it can’t work right now. What it protects isn’t sent without asking you." : nil
     }
     /// On, but it can't work here. What it protects is held back all the same.
