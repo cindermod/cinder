@@ -179,7 +179,7 @@ check("the mistakes in a plugin are found, each on its line", [...new Set(tsc({ 
 
 // Ports keep Vencord's text, so the plugins that come with Cinder needn't all pass. The number is for whoever changes types/.
 const bin = createRequire(join(R, "tools/package.json")).resolve("typescript/package.json");
-const own = spawnSync(process.execPath, [join(bin, "..", JSON.parse(readFileSync(bin, "utf8")).bin.tsc), "-p", R, "--pretty", "false"], { encoding: "utf8" });
+const own = spawnSync(process.execPath, [join(bin, "..", JSON.parse(readFileSync(bin, "utf8")).bin.tsc), "-p", R, "--pretty", "false"], { cwd: R, encoding: "utf8" });
 const ports = [...own.stdout.matchAll(/^plugins\S*?\/([^/]+)\/.*error TS/gm)].map(m => m[1]);
 say(`     the plugins that come with Cinder: ${ports.length} type errors, in ${new Set(ports).size} plugins`);
 ok("tsc runs over the plugins that come with Cinder", !own.error && !own.stderr && /^$|error TS/.test(own.stdout) && !own.stdout.includes("TS5"), own.stdout.slice(0, 400));
