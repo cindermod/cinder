@@ -72,7 +72,7 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 
 Everything that comes from the internet is treated as if somebody else could have written it (`tools/discord_manifests.py`, `tools/mapplatforms.py`):
 
-- **Addresses:** the manifests only from `updates.discord.com`, packages only from `*.dl2.discordapp.net`, always over https. A redirect to anywhere else isn't followed.
+- **Addresses:** the manifests only from `updates.discord.com`, packages only from `*.dl2.discordapp.net` and `dl.discordapp.net` (there only below `/distro/phoenix/`), always over https. A redirect to anywhere else isn't followed.
 - **The manifest:** the build number, the sha256, the size and the address are checked before anything uses them. A manifest of more than 1 MB is refused.
 - **Downloads** stop at the size in the manifest, and never go over 1 GB.
 - **Unpacking** counts as it goes. It stops at 20 times the package's size or 4 GB, at a file of 2 GB, and at 100,000 files. Discord's largest package today is 0.36 GB and unpacks to 1.0 GB. Only ordinary files are written, never outside the folder. A package with parts that Discord's don't have is refused.

@@ -9,7 +9,8 @@ pin. The package (a brotli-compressed tar) is unpacked into <dest> with its file
 root; --only keeps just the paths given and what is under them (Discord.exe, or
 Discord.app/Contents/MacOS/Discord and Discord.app/Contents/Info.plist for a check), to save disk.
 The download is kept as <dest>.distro until it has been checked and unpacked. Only
-https://*.dl2.discordapp.net/distro/phoenix/ URLs are fetched, as install.sh does. Needs Python's
+https://*.dl2.discordapp.net/distro/phoenix/ and https://dl.discordapp.net/distro/phoenix/ URLs are
+fetched, as install.sh does. Needs Python's
 brotli module, the brotli command or node to unpack.
 """
 import hashlib
@@ -19,11 +20,12 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import urllib.parse
 import urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPAT = os.path.join(REPO, "install", "compat.json")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import discord_manifests as dm  # noqa: E402
 
 
 def entry(osarch, version=None):
@@ -40,8 +42,7 @@ def entry(osarch, version=None):
 
 
 def allowed(url):
-    u = urllib.parse.urlparse(url)
-    return u.scheme == "https" and (u.hostname or "").endswith(".dl2.discordapp.net") and u.path.startswith("/distro/phoenix/")
+    return dm.allowed(url, dm.PACKAGE_URL)
 
 
 def download(url, path, size, sha256):
