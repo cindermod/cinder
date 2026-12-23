@@ -19,7 +19,7 @@
 import { noticeAccountNow } from "@api/Notices";
 import { getUniqueUsername, openUserProfile } from "@utils/discord";
 import { ChannelType, RelationshipType } from "@vencord/discord-types/enums";
-import { UserUtils } from "@webpack/common";
+import { UserStore, UserUtils } from "@webpack/common";
 
 import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
@@ -47,9 +47,11 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
     if (wasMine(manuallyRemovedFriends, id)) return;
 
     const who = noticeAccountNow();
+    const me = UserStore.getCurrentUser()?.id;
     const user = await UserUtils.getUser(id)
         .catch(() => null);
-    if (!user) return;
+    // Cinder: another account can have signed in meanwhile, and it isn't about that one.
+    if (!user || UserStore.getCurrentUser()?.id !== me) return;
 
     switch (type) {
         case RelationshipType.FRIEND:

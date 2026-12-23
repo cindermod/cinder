@@ -5,7 +5,7 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import ast, contextlib, hashlib, json, os, re, sys, threading, time, unittest
+import ast, contextlib, hashlib, inspect, json, os, re, sys, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1573,6 +1573,26 @@ def test_every_result_has_a_number_of_its_own():
         assert f"if (code == {cinder.EXIT_PAUSED})   // launcher/cinder.py EXIT_PAUSED" in text
         assert f"if (code == {buildinfo.IN_USE})   // launcher/updater.py EXIT_IN_USE" in text
         assert f"start_watcher(exe, app, code == {buildinfo.IN_USE} ? 5000 : 0)" in text
+
+
+def test_only_a_setup_that_has_ended_can_have_failed():
+    """Both installers wait for --build-only. A process that still runs has an exit code too (259), so a limit on that wait must
+    never lead to it. (How long, and what is said meanwhile: installer/wait.h and its own test.)"""
+    with open(os.path.join(REPO, "installer", "installer.cpp"), encoding="utf-8") as f:
+        cpp = f.read()
+    does = cpp[cpp.index("std::wstring install_app(bool desktop) {"):]
+    does = does[does.index("--build-only"):does.index("\n}\n")]
+    assert re.findall(r"[^\n;]*GetExitCodeProcess\([^;]*", does) == ["        if (ended && !GetExitCodeProcess(pi.hProcess, &code)) code = 1"]
+    assert "TerminateProcess" not in does and does.index("Now::kBackground") < does.index("start_watcher(")
+    # --build-only may wait that long for another Cinder without a word: it gets to end by itself first
+    with open(os.path.join(REPO, "installer", "wait.h"), encoding="utf-8") as f:
+        minutes = int(re.search(r"kSilence = (\d+) \* 60 \* 1000;", f.read())[1])
+    assert minutes * 60 >= inspect.signature(cinder.single_instance).parameters["timeout"].default + 120
+    with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
+        text = f.read()
+    does = text[text.index("function First-Build {"):]
+    does = does[:does.index("\n}\n")]
+    assert re.findall(r"while \((.*)\) \{", does) == ["-not $p.HasExited"] and does.index("$p.WaitForExit()") < does.index("$p.ExitCode")
 
 
 def test_discord_in_the_way_never_pauses_cinder(tmp_path):

@@ -2358,10 +2358,12 @@ function First-Build {
     $p = Start-Process $exe -ArgumentList '--build-only', '--allow-build' -WorkingDirectory $script:AppDir -WindowStyle Hidden -PassThru
     $null = $p.Handle   # Windows PowerShell only reports ExitCode for a process whose handle was opened
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    while (-not $p.HasExited -and $sw.Elapsed.TotalMinutes -lt 15) {
+    while (-not $p.HasExited) {   # (however long it takes: only its exit code says that it failed)
         $t = $null
         try { $t = [IO.File]::ReadAllText($prog) } catch { }
-        if ($t -and $t.Contains("`t")) { $pc, $tx = $t.Split("`t", 2); Tick ("{0}  {1}%" -f $tx, $pc) } else { Tick 'preparing Cinder for Discord' }
+        if ($t -and $t.Contains("`t")) { $pc, $tx = $t.Split("`t", 2); $t = "$tx  $pc%" } else { $t = 'preparing Cinder for Discord' }
+        if ($sw.Elapsed.TotalMinutes -ge 5) { $t = "takes longer on this PC: $t" }   # (the step says about 2 minutes)
+        Tick $t
         Scan-Poll
         Start-Sleep -Milliseconds 100
     }

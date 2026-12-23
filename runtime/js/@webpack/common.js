@@ -98,15 +98,16 @@ export {
 } from "cinder/stores";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.
-import { UserStore as _Users, getSessionId as _getSessionId } from "cinder/stores";
+import { UserStore as _Users, getSessionId as _getSessionId, putUser as _putUser } from "cinder/stores";
 import { RestAPI as RestAPI_ } from "cinder/rest";
 // Users fetched over REST: one request per id at a time, kept 10 minutes; ids Discord does not
-// know (404) are remembered too, so plugins that check many ids do not repeat requests.
+// know (404) are remembered too, so plugins that check many ids do not repeat requests. The answer goes into the user
+// store: from there it has what Discord's user objects have (getAvatarURL ...).
 const _fetchedUsers = new Map();   // id -> { at, promise }
 function fetchUser(id) {
     const hit = _fetchedUsers.get(id);
     if (hit && Date.now() - hit.at < 600_000) return hit.promise;
-    const promise = RestAPI_.get({ url: `/users/${id}` }).then(r => r.body, e => {
+    const promise = RestAPI_.get({ url: `/users/${id}` }).then(r => _putUser(r.body), e => {
         if (e?.status !== 404) _fetchedUsers.delete(id);   // retry later after a transient failure
         throw e;
     });

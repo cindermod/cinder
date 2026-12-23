@@ -194,6 +194,15 @@ def test_the_installer_looks_for_discord_again_before_it_replaces_anything():
     assert first < cpp.index('clear(L"app.setup");') < cpp.index("remember_phoenix(&big))") < again < cpp.index('L"app.old"', again) < cpp.index("MoveFileExW(exe_in_app")
 
 
+def test_an_install_stops_at_a_discord_for_arm_before_it_asks_or_closes_anything():
+    """The window's. (install.ps1 stops too: a release without files for it says so. Which programs are for ARM: installer/tests/pe_test.cpp.)"""
+    does = body(CPP, "void start(bool install) {")
+    stop = does.index("if (install && discord_is_arm(S.channel)) {")
+    assert does.index("if (install && S.phoenix.empty()) {") < stop < min(does.index(x) for x in ("MessageBoxW(", "close_cinder_discord()", "S.busy = true", "CreateThread("))
+    said = does[stop:does.index("\n    }\n", stop)]
+    assert "Nothing was changed." in said and "S.status_error = true;" in said and said.rstrip().endswith("return;")
+
+
 def test_a_discord_in_builds_is_named_before_anything_is_changed():
     """The launcher does not build with one (buildinfo.overlap), so both installers say to move it."""
     does = body(PS, "function Do-Install {")
@@ -469,7 +478,7 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
     for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder", "swap_recovery", "failed_download", "map_permission", "running_discord"):
         text = (ROOT / f"install/tests/test_{n}.ps1").read_text(encoding="utf-8-sig")
         assert guard in text and all(x.startswith("#") for x in text[:text.index(guard)].splitlines()), n
-    for n in ("kept", "newest", "phoenix"):
+    for n in ("kept", "newest", "pe", "phoenix", "wait"):
         text = (ROOT / f"installer/tests/{n}_test.cmd").read_text(encoding="utf-8")
         first = [x for x in text.splitlines() if not x.startswith("rem ")][:3]
         assert first == ["@echo off", "setlocal", 'call "%~dp0only_vm.cmd" || exit /b 2'], n

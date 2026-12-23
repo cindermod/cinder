@@ -44,7 +44,7 @@ C.namesVersion = () => namesVersion;
 const userName = u => `${u.username}\0${u.global_name ?? u.globalName ?? ""}`;
 
 // ---- records (raw Discord objects plus the camelCase fields Discord's client records have) ----
-function putUser(u) {
+export function putUser(u) {
     if (!u?.id) return undefined;
     const prev = users.get(u.id) ?? {};
     const before = prev.id ? userName(prev) : null;
