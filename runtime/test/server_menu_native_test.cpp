@@ -39,7 +39,7 @@ void* modal_key_new() { return nullptr; }
 void tooltip_note_menu() {}
 void cinder_tooltip_region(const float*, const std::string&, const void*, void*) {}
 bool cinder_plugin_enabled(const char*, bool) { return false; }
-std::string cinder_js_nav_menu(const char*, uint64_t, uint64_t) { return {}; }
+std::string cinder_js_nav_menu(const char*, uint64_t, uint64_t, bool*) { return {}; }
 bool context_menu_click_args(void**) { return false; }
 bool context_menu_adopt_layout(size_t, size_t, const uint8_t*, size_t) { return false; }
 void context_menu_convert_item(uint8_t*, const MenuItem&) {}
