@@ -18,7 +18,7 @@ canary moved to 2.0.102109 and nobody has a map for it: Windows x64, Linux x64, 
 ## What it does for each build
 
 1. **Looks up** stable, ptb and canary for Windows, Linux and Mac, x64 and arm64, in Discord's own manifest feed.
-2. **Skips what is done.** A map is made again when Discord changed the build, or when the finders changed. If the new map says the same as the old one, the old one stays, with its signature.
+2. **Skips what is done.** A map is made again when Discord changed the build, or when the finders changed. If the new map says the same as the old one, the old one stays, with its signature. A map that another key than this Cinder's (`patcher/map_pubkey.py`) signed is made again, too.
 3. **Downloads** Discord's package from Discord's own servers and checks its sha256. A download that was cut off goes on where it stopped, also in the next run. A package that is there already is used again.
 4. **Unpacks and scans** in a process of its own, runs the static check, and measures time and peak memory.
 5. **Compares** with the map it replaces, or with the newest older build's, and says what was lost and which plugins that touches. A lost function isn't always a lost feature, because some have a second way, so it says "may not work".
@@ -42,6 +42,10 @@ A target starts to work by itself when `tools/mapplatforms.py` gets an adapter f
 
 Phones aren't in the table yet. They need another kind of check.
 
+## With an AI
+
+`python tools/allmaps.py --ai` waits for an AI, which then has to approve every map and can mend what the finders missed: [ai-maps.md](ai-maps.md).
+
 ## Where everything is
 
 In one folder, `cinder-maps` in your home folder, or `--root DIR`.
@@ -50,6 +54,8 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 | --- | --- |
 | `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json` |
 | `experimental/` | maps that failed the static check |
+| `waiting/`, `rejected/`, `finder-patches/` | with `--ai`: maps no AI has answered yet, maps it said no to, and its changes to the finders |
+| `excerpts/` | a little code around each symbol, to compare the next build with |
 | `replaced/` | the maps that newer ones took the place of |
 | `report.md`, `report.json` | the last run |
 | `logs/` | the last scan of each build |
@@ -87,7 +93,7 @@ python tools/allmaps.py clean --older-than 7d --yes       # for a timer
 
 It deletes the folders of runs and packages whole, with everything in them, so don't keep files of your own in there. It only takes folders that carry the tool's marker with their own random name.
 
-**The maps are unsigned.** The maintainer signs all of them at once, with one password:
+**The maps are unsigned.** The maintainer signs all of them at once:
 
 ```
 python tools/mappipeline.py sign --all <root>/maps
@@ -105,6 +111,7 @@ Nothing in `allmaps.py` signs, publishes or knows a key. It never touches the Di
 | 1 | one or more don't; the report says which and why |
 | 3 | another run is going on in that folder |
 | 4 | the run itself stopped with an error |
+| 5 | with `--ai`: the AI left or never came; what is open waits for the next run |
 
 A build that failed isn't scanned again until its finders change, because the answer would be the same. The exit code stays 1. What can pass by itself (no network, no memory, a full disk) is tried again in the next run.
 
