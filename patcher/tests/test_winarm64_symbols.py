@@ -352,3 +352,72 @@ def test_rest_opts_size_from_inline_defaults():
     assert W.rest_opts_size(opts_funcs(quiet, inline_route(ptb)), 0x100, REQ) == 0x2b8
     with pytest.raises(M.MachOError, match="no route stores a field"):
         W.rest_opts_size(opts_funcs(quiet), 0x100, REQ)
+
+
+# --- settings
+
+SIDE, HDR, PC, SP, CONV, NAV = 0x2000, 0x2100, 0x2200, 0x2300, 0x2400, 0x2500
+
+
+def header(keep="x19", tag_reg="x9", tags=(3, 2), same_call=True):
+    """A category header as on win arm64 2.0.102170 (0x2b0ef8)."""
+    second = 0xa00 if same_call else 0xa04
+    return [("str", "x19, [sp, #-0x20]!"), ("ldr", f"{tag_reg}, [x0], #8"), ("mov", f"{keep}, x8"),
+            ("cbz", "x9, #0x38"), ("mov", "x0, sp"), ("add", f"x8, {keep}, #8"), ("bl", "#0xa00"),
+            ("mov", f"w8, #{tags[0]}"), ("b", "#0x58"), ("mov", "x0, sp"), ("add", f"x8, {keep}, #8"),
+            ("bl", f"#{second:#x}"), ("mov", f"w8, #{tags[1]}"), ("str", f"w8, [{keep}]"), ("ret", "")]
+
+
+def settings_funcs(hdr=None, sp=None, conv=None):
+    pc = [("stp", "x19, x20, [sp, #-0x40]!")] + [("nop", "")] * 30 + \
+         [("ldrb", "w8, [x21, #0x3e8]"), ("ldrb", "w9, [x21, #0x1e0]"), ("cmp", "w8, w9"), ("ret", "")]
+    sp = sp or [("stp", "x19, x20, [sp, #-0x20]!"), ("mov", "x19, x2"), ("mov", "x20, x0"), ("bl", f"#{CONV:#x}"),
+                ("mov", "w8, #1"), ("mov", "x0, x20"), ("mov", "x1, x19"), ("strb", "wzr, [x20, #0x662]"),
+                ("bl", f"#{PC:#x}"), ("ret", "")]
+    conv = conv or [("mov", "x28, x0"), ("mov", "x20, x2"), ("mov", "w19, w1"), ("bl", "#0xb00"),
+                    ("mov", "w0, w19"), ("str", "xzr, [x28, #0x3f0]"), ("bl", f"#{NAV:#x}"),
+                    ("ldr", "x9, [x28, #0x208]"), ("str", "x0, [x28, #0x3e0]"), ("strb", "w1, [x28, #0x3e8]"), ("ret", "")]
+    f = Fake({SIDE: (0x4000, [("bl", f"#{HDR:#x}"), ("bl", "#0xc00"), ("ret", "")]),
+              HDR: (0x78, hdr or header()), PC: (0x400, pc), SP: (4 * len(sp), sp), CONV: (0x1a0, conv),
+              0xc00: (0x40, [("mov", "x19, x8"), ("ldr", "x9, [x0], #8"), ("bl", "#0xa00"), ("ret", "")])},
+             refs={"account_paneldata_and_privacy_panel": {PC}})
+    f.memo["fn:settings_sidebar"] = SIDE
+    return f
+
+
+def test_settings_category_header():
+    assert W.settings_category_header(settings_funcs()) == HDR
+    assert W.settings_category_header(settings_funcs(header(keep="x20", tag_reg="x8"))) == HDR
+    for bad in (header(tags=(3, 4)), header(same_call=False), header(keep="x9")):
+        with pytest.raises(M.MachOError, match="settings_category_header: expected 1, found 0"):
+            W.settings_category_header(settings_funcs(bad))
+
+
+def test_settings_set_page_stores_through_a_conversion(monkeypatch):
+    def mac(c):
+        raise M.MachOError("settings_page_changed: expected 1 (page_changed, set_page) pair, found 0")
+    monkeypatch.setattr(W.U, "_page_change", mac)
+    assert W._page_change(settings_funcs()) == (PC, SP, 0x3e8, 0x1e0)
+    c = settings_funcs()
+    assert W.SETTINGS_LOCATORS["settings_set_page"](c) == SP and c.memo["fn:_page_change"][2] == 0x3e8
+    sp = settings_funcs().ops(SP)
+    conv = settings_funcs().ops(CONV)
+    bad = [
+        dict(sp=[sp[0], ("mov", "x1, xzr")] + sp[1:]),                           # the page argument changed first
+        dict(sp=[(m, "x1, x20" if o == "x1, x19" else o) for m, o in sp]),       # page_changed not given cx
+        dict(conv=[(m, "w1, [x28, #0x3f0]" if o == "w1, [x28, #0x3e8]" else o) for m, o in conv]),   # another byte
+        dict(conv=[(m, o) for m, o in conv if o != "w19, w1"]),                  # the page argument not kept
+    ]
+    for kw in bad:
+        with pytest.raises(M.MachOError, match="settings_set_page: expected 1"):
+            W._page_change(settings_funcs(**kw))
+
+
+def test_page_switch():
+    head = [("stp", "x29, x30, [sp, #-0x10]!"), ("and", "x9, x0, #0xff"), ("adrp", "x10, #0x5000"),
+            ("add", "x10, x10, #0x29a"), ("adr", "x11, #0x1170"), ("ldrh", "w12, [x10, x9, lsl #1]"),
+            ("add", "x11, x11, x12, lsl #2"), ("br", "x11")]
+    ins = lambda ops: [SimpleNamespace(mnemonic=m, op_str=o, address=4 * k) for k, (m, o) in enumerate(ops)]
+    assert W._page_switch(ins(head)) == (0x529a, 0x1170)
+    assert W._page_switch(ins([(m, "x9, x1, #0xff" if m == "and" else o) for m, o in head])) is None   # not w0
+    assert W._page_switch(ins([(m, "w12, [x10, x8, lsl #1]" if m == "ldrh" else o) for m, o in head])) is None

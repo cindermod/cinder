@@ -13,10 +13,16 @@ on a win arm64 Discord.exe: the same functions, found the way the build differs.
   (the mac's 2.0.101652: 0x17 and 7); found by the shape (`sub xA, xT, #B; cmp xT, #B-1;
   mov wK, #N; csel`, N >= 6), not the numbers.
 - ws_buffer_frame_a/b: the WebSocketContext test of self+0xf8 loads into any register.
+- the settings entry (settings_sidebar, settings_category_header, settings_set_page and what the
+  mac finders hang off them): no "sidebar.nitro.offer-badge" to anchor the sidebar on, and set_page
+  stores the page through a conversion (as x64 2.0.101989); Developer Options is checked to be the
+  page the runtime borrows.
 
 fields() works out struct sizes the runtime needs from the code that uses them:
-- rest_opts_size: sizeof(RequestOpts), from the routes' copies of their options before rest_request
-  (all the same size), checked against rest_encode_body's reads of its opts argument.
+- rest_opts_size: sizeof(RequestOpts), from the routes' copies or inline fills of their options
+  before rest_request, checked against rest_encode_body's reads of its opts argument.
+- settings_page_off, settings_prev_off: the page byte set_page's conversion stores, and the one
+  page_changed compares it with.
 
 Each locator takes the mac_ui_symbols context (c.img is the PeArm64Image) and returns an rva or
 raises MachOError. find() runs the ones the mac finders left out.
@@ -314,11 +320,246 @@ def ws_buffer_frame_b(c):
     return _ws_buffer_frames(c)[1]
 
 
+# --- settings: the Staff Only category Cinder borrows (runtime/platform/win_arm64/settings_entry_arm64.cpp)
+#
+# The mac finders anchor the sidebar on "sidebar.nitro.offer-badge", which win arm64 2.0.102170 doesn't have
+# (as x64 2.0.101989), and expect set_page to store the page itself, which it no longer does: everything
+# that hangs off those two is found here, and the rest by the mac finders once these are known.
+
+SETTINGS_DEV_OPTIONS = 24       # the borrowed category's page the runtime looks for (Developer Options)
+SETTINGS_PAGES = 31             # Phoenix's settings pages (a u8 it indexes tables with)
+
+
+def _u16(img, rva):
+    o = img.rva_to_off(rva)
+    return int.from_bytes(bytes(img.data[o:o + 2]), "little")
+
+
+def _adr_target(ins, k):
+    """The address `adrp rX; add rX, rX, #lo` at ins[k] forms, or None."""
+    x = ins[k]
+    if x.mnemonic != "adrp" or k + 1 >= len(ins):
+        return None
+    r, y = x.op_str.split(",")[0], ins[k + 1]
+    if y.mnemonic == "add" and y.op_str.startswith(f"{r}, {r}, #"):
+        return U._imm(x.op_str) + U._imm(y.op_str)
+    return None
+
+
+def _page_switch(ins):
+    """(table, base) of a `switch` on the page in w0 at the head of ins: `and xI, x0, #0xff`, the u16
+    table (adrp/add), `adr base`, `ldrh wN, [table, xI, lsl #1]`, `add, lsl #2`, `br`; or None."""
+    idx = tbl = base = None
+    for k, x in enumerate(ins[:12]):
+        if x.mnemonic == "and" and re.match(r"^x\d+, x0, #0xff$", x.op_str):
+            idx = x.op_str.split(",")[0]
+        elif x.mnemonic == "adrp" and tbl is None:
+            tbl = _adr_target(ins, k)
+        elif x.mnemonic == "adr":
+            base = U._imm(x.op_str)
+        elif x.mnemonic == "ldrh" and (idx is None or f", {idx}, lsl #1]" not in x.op_str):
+            return None
+        elif x.mnemonic == "br":
+            return (tbl, base) if None not in (idx, tbl, base) else None
+    return None
+
+
+def _title_pages(c, title, text):
+    """The pages whose case in settings_page_title loads the string `text` (adrp/add), from its u16
+    jump table on the page argument."""
+    sw = _page_switch(c.ins(title))
+    if sw is None:
+        raise M.MachOError(f"settings_page_title: {title:#x} doesn't switch on the page in w0")
+    want, pages = set(c.img.strings(text)), []
+    for p in range(SETTINGS_PAGES):
+        case = sw[1] + 4 * _u16(c.img, sw[0] + 2 * p)
+        ins = c.img.disasm(case, case + 0x60)
+        for k, x in enumerate(ins[:20]):
+            if _adr_target(ins, k) in want:
+                pages.append(p)
+                break
+            if x.mnemonic in ("b", "br", "ret"):
+                break
+    return pages
+
+
+def _settings_title(c):
+    """settings_page_title: the function naming both "DESKTOP_PHOENIX_DEV" and "USER_SETTINGS_PROFILES"
+    (as phxpatch's x64 finder), checked to switch on the page in w0 with Developer Options at the page
+    the runtime borrows."""
+    title = _one(c.funcs_ref("DESKTOP_PHOENIX_DEV") & c.funcs_ref("USER_SETTINGS_PROFILES"), "settings_page_title")
+    pages = _title_pages(c, title, "Developer Options")
+    if pages != [SETTINGS_DEV_OPTIONS]:
+        raise M.MachOError(f"settings_page_title: Developer Options is page {pages} at {title:#x}, "
+                           f"the runtime borrows {SETTINGS_DEV_OPTIONS}")
+    return title
+
+
+def settings_sidebar(c):
+    """fn(state: x0, ...) building the user-settings sidebar: of the functions that reference a
+    settings category table (as mac_ui_symbols.settings_category_table finds them), the one that
+    calls settings_page_title. Kept where the mac finders look it up."""
+    key = "fn:settings_sidebar"
+    if key not in c.memo:
+        title = _settings_title(c)
+        name, hits = "USER_SETTINGS_USER_SECTION", set()
+        for s in c.img.strings(name):
+            for sec, q in c.img.qwords():
+                for i in np.nonzero(q == np.uint64(s))[0].tolist():
+                    if not (i >= 1 and i + 6 < len(q) and int(q[i + 1]) == len(name) and 0 < int(q[i + 6]) < 64):
+                        continue
+                    for r in c.img.refs(sec + (i - 1) * 8):
+                        try:
+                            f = c.img.func_of(r)[0]
+                        except M.MachOError:
+                            continue
+                        if title in c.calls(f):
+                            hits.add(f)
+        c.memo[key] = _one(hits, "settings_sidebar")
+    return c.memo[key]
+
+
+def settings_category_header(c):
+    """fn(category: x0, out: x8): a category's header label {u32 kind, SmolStr at +8}. Anchor: the
+    sidebar callee that keeps x8 (`mov xK, x8`), reads the entry's tag with `ldr xN, [x0], #8`, calls
+    one intl lookup on both paths with x8 = out + 8, and stores kind 3 or 2 as a u32 at out."""
+    hits = set()
+    for t in set(c.calls(settings_sidebar(c))):
+        try:
+            if c.size(t) > 0x200:
+                continue
+        except M.MachOError:
+            continue
+        ins = c.ins(t)
+        keep = next((x.op_str.split(",")[0] for x in ins[:8]
+                     if x.mnemonic == "mov" and re.match(r"^x(19|2[0-8]), x8$", x.op_str)), None)
+        if keep is None or not any(x.mnemonic == "ldr" and re.match(r"^x\d+, \[x0\], #8$", x.op_str) for x in ins[:8]):
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        calls = [k for k, (m, o) in enumerate(ops) if m == "bl"]
+        if len(calls) != 2 or len({ops[k][1] for k in calls}) != 1:
+            continue
+        if not all(("add", f"x8, {keep}, #8") in ops[max(0, k - 4):k] for k in calls):
+            continue
+        tags = {U._imm(o) for m, o in ops if m == "mov" and re.match(r"^w\d+, #\d$", o)}
+        if {2, 3} <= tags and any(m == "str" and re.match(rf"^w\d+, \[{keep}\]$", o) for m, o in ops):
+            hits.add(t)
+    return _one(hits, "settings_category_header")
+
+
+def _writes_arg(x, regs):
+    """x writes one of the argument registers regs (as x or w)."""
+    if x.mnemonic in ("bl", "blr"):
+        return True
+    if x.mnemonic.startswith("st") or x.mnemonic in ("cmp", "cmn", "tst", "cbz", "cbnz", "tbz", "tbnz", "b", "ret"):
+        return False
+    dst = x.op_str.split(",")[0].strip()
+    return any(dst in (f"x{r}", f"w{r}") for r in regs)
+
+
+def _page_store(c, conv, page):
+    """conv(state: x0, page: w1, cx: x2) turns the page into a navigation entry and stores it: it keeps
+    x0 and w1 (`mov xS, x0`, `mov wP, w1`), later calls the converter with `mov w0, wP` and stores its
+    (x0, w1) at state + page - 8 and state + page."""
+    ins = c.ins(conv)
+    head = ins[:24]
+    st = next((x.op_str.split(",")[0] for x in head if x.mnemonic == "mov" and re.match(r"^x(19|2[0-8]), x0$", x.op_str)), None)
+    pg = next((x.op_str.split(",")[0] for x in head if x.mnemonic == "mov" and re.match(r"^w(19|2[0-8]), w1$", x.op_str)), None)
+    if st is None or pg is None:
+        return False
+    for k, x in enumerate(ins):
+        if x.mnemonic == "mov" and x.op_str == f"w0, {pg}":
+            rest = [(y.mnemonic, y.op_str) for y in ins[k + 1:k + 8]]
+            if rest and rest[0][0] != "bl" and not any(m == "bl" for m, _ in rest[:3]):
+                continue
+            if ("str", f"x0, [{st.replace('w', 'x')}, #{page - 8:#x}]") in rest and \
+                    ("strb", f"w1, [{st.replace('w', 'x')}, #{page:#x}]") in rest:
+                return True
+    return False
+
+
+def _page_change(c):
+    """(page_changed, set_page, PAGE_OFF, PREV_OFF), kept where the mac finders look it up: the mac's
+    own when set_page stores the page itself, else (win arm64 2.0.102170, as x64 2.0.101989) the same
+    page_changed and a set_page(state: x0, page: w1, cx: x2) of <= 0x80 bytes whose first call gets
+    x0..x2 untouched and stores the page (_page_store), and whose second is page_changed(state, cx)."""
+    key = "fn:_page_change"
+    if key in c.memo:
+        return c.memo[key]
+    try:
+        return U._page_change(c)
+    except M.MachOError as e:
+        mac = e
+    out = []
+    for f in c.funcs_ref("account_paneldata_and_privacy_panel"):
+        ins = c.ins(f)
+        page = prev = None
+        for k, x in enumerate(ins[:40]):
+            if x.mnemonic != "cmp" or not re.match(r"^w\d+, w\d+$", x.op_str):
+                continue
+            a, b = [r.strip() for r in x.op_str.split(",")]
+            offs = {}
+            for y in ins[max(0, k - 6):k]:
+                m = re.match(r"^(w\d+), \[(x\d+), #(0x[0-9a-f]+)\]$", y.op_str)
+                if y.mnemonic == "ldrb" and m:
+                    offs[m.group(1)] = (m.group(2), int(m.group(3), 16))
+            if a in offs and b in offs and offs[a][0] == offs[b][0]:
+                page, prev = offs[a][1], offs[b][1]
+            break
+        if page is None:
+            continue
+        for s in c.caller_funcs(f):
+            if c.size(s) > 0x80:
+                continue
+            sins = c.ins(s)
+            bls = [k for k, x in enumerate(sins) if x.mnemonic == "bl"]
+            if len(bls) < 2 or int(sins[bls[1]].op_str[1:], 16) != f:
+                continue
+            if any(_writes_arg(x, (0, 1, 2)) for x in sins[:bls[0]]):
+                continue
+            saved = {x.op_str.split(", ")[1]: x.op_str.split(",")[0] for x in sins[:bls[0]]
+                     if x.mnemonic == "mov" and re.match(r"^x(19|2[0-8]), x[02]$", x.op_str)}
+            between = [(x.mnemonic, x.op_str) for x in sins[bls[0] + 1:bls[1]]]
+            if "x0" not in saved or "x2" not in saved or ("mov", f"x0, {saved['x0']}") not in between or \
+                    ("mov", f"x1, {saved['x2']}") not in between:
+                continue
+            if _page_store(c, c.resolve(int(sins[bls[0]].op_str[1:], 16)), page):
+                out.append((f, s, page, prev))
+    if len(out) != 1:
+        raise M.MachOError(f"settings_set_page: expected 1 (page_changed, set_page) pair, found {len(out)} (the mac's: {mac})")
+    c.memo[key] = out[0]
+    return out[0]
+
+
+def _after(first, fn):
+    """fn(c) once first(c) has put what the mac finder hangs off where it looks it up."""
+    def run(c):
+        first(c)
+        return fn(c)
+    run.__name__ = fn.__name__
+    return run
+
+
+SETTINGS_LOCATORS = {
+    "settings_sidebar": settings_sidebar,
+    "settings_category_table": _after(settings_sidebar, U.settings_category_table),
+    "settings_page_icons": _after(settings_sidebar, U.settings_page_icons),
+    "settings_page_visible": _after(settings_sidebar, U.settings_page_visible),
+    "settings_category_header": settings_category_header,
+    "settings_set_page": lambda c: _page_change(c)[1],
+    "settings_page_changed": lambda c: _page_change(c)[0],
+    "settings_page_dispatch": _after(_page_change, U.settings_page_dispatch),
+    "settings_page_dispatch_table": _after(_page_change, U.settings_page_dispatch_table),
+    "settings_page_dispatch_base": _after(_page_change, U.settings_page_dispatch_base),
+}
+
+
 LOCATORS = {
     "tokio_enter": tokio_enter, "tokio_try_current": tokio_try_current,
     "text_paint": text_paint, "wrapped_line_paint": wrapped_line_paint, "shaped_line_paint": shaped_line_paint,
     "shaped_line_paint_runs": shaped_line_paint_runs, "rich_text_glyph_runs": rich_text_glyph_runs,
     "gateway_ws_next": gateway_ws_next, "ws_buffer_frame_a": ws_buffer_frame_a, "ws_buffer_frame_b": ws_buffer_frame_b,
+    **SETTINGS_LOCATORS,
 }
 
 
@@ -528,6 +769,11 @@ def fields(img, syms, problems):
         try:
             out["rest_opts_size"] = rest_opts_size(c, int(syms["rest_encode_body"]),
                                                    int(syms["rest_request"]) if "rest_request" in syms else None)
+        except M.MachOError as e:
+            problems.append(f"fields: win arm64: {e}")
+    if "settings_set_page" in syms:     # the page byte and the one page_changed compares it with
+        try:
+            _, _, out["settings_page_off"], out["settings_prev_off"] = _page_change(c)
         except M.MachOError as e:
             problems.append(f"fields: win arm64: {e}")
     return out
