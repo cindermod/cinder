@@ -15,6 +15,7 @@
 #include "core/notice_id.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
+#include "core/account_check.h"
 #include "core/connections.h"
 #include "core/context_menu.h"
 #include "core/menu_items.h"
@@ -831,6 +832,14 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 Connections g_connections;   // Discord's gateway connections, fed by the outgoing hooks (cinder_js_gateway_sent, below)
 
+// accountsConnected(): how many accounts are connected at once. __cinder.accountsChanged() when it changes.
+JSValue n_accounts_connected(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewInt32(ctx, g_connections.accounts()); }
+
+// accountConnected(id): whether that account is; true as well when a connection's account isn't known.
+JSValue n_account_connected(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return JS_NewBool(ctx, argc > 0 && g_connections.maybe(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10)));
+}
+
 // rest(id, method, path, body[, contentType]): a Discord API request through Phoenix's own client
 // (core/rest.cpp), then __cinder.restDone(id, status, body, error) on the JS thread. body is JSON
 // text, or bytes (an ArrayBuffer or typed array) with a multipart contentType.
@@ -845,6 +854,12 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const std::string path = arg_str(ctx, argv[2]);
     if (token_guard::route_is_private(method, path)) {
         post([id] { call_cinder("restDone", {id, "0", "", "plugins can't use Discord's sign-in routes"}); });
+        return JS_TRUE;
+    }
+    // A change would go out as whichever account Phoenix's REST client is for, and Cinder can't tell which one is shown.
+    // Reading goes on. js/cinder/rest.js says it.
+    if (method != "GET" && g_connections.accounts() > 1) {
+        post([id] { call_cinder("restDone", {id, "0", "", "two accounts are connected"}); });
         return JS_TRUE;
     }
     const bool account = token_guard::route_is_account(method, path);
@@ -1016,7 +1031,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"accountsConnected", n_accounts_connected, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"channelListRows", n_channel_list_rows, 0},
@@ -1940,8 +1955,28 @@ static bool guarded_locked(const std::string& type) {
     return false;
 }
 // Every command that leaves, and a websocket that is closed (the outgoing hooks): core/connections.h.
-void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t len) { g_connections.sent(ws, op, (const char*)text, len, plat::now_ms()); }
-void cinder_js_gateway_closed(const void* ws) { g_connections.closed(ws, plat::now_ms()); }
+static void accounts_changed() {
+    static std::atomic<int> last{0};
+    const int n = g_connections.accounts(), was = last.exchange(n);
+    if (n == was) return;
+    if (n > 1 || was > 1) vp_log("gateway: %d accounts connected%s", n, n > 1 ? ", plugins can read but not change anything" : "");
+    post([] { call_cinder("accountsChanged", {}); });
+}
+void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t len) {
+    g_connections.sent(ws, op, (const char*)text, len, plat::now_ms());
+    accounts_changed();
+}
+void cinder_js_gateway_closed(const void* ws) {
+    g_connections.closed(ws, plat::now_ms());
+    accounts_changed();
+}
+void cinder_js_notice_scope(uint64_t a, uint64_t b) {
+    static const bool on = [] { const char* v = getenv("CINDER_DIAG"); return v && *v == '1'; }();
+    if (!on) return;
+    static AccountCheck check;   // UI thread only
+    const std::string line = check.drawn(a, b, g_connections, plat::now_ms());
+    if (!line.empty()) vp_log("%s", line.c_str());
+}
 
 // How long an outgoing command waits for the JS lock, and may then take in JS. Phoenix sends its heartbeats from the same
 // task, so nothing here waits longer, at a login neither.

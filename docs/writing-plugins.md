@@ -350,6 +350,11 @@ Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, fi
 with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
 variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GET are refused.
 
+While two accounts are connected, only `GET` is sent: Cinder can't tell yet which of the two a change
+would be for. Anything else rejects with `twoAccounts: true` on the error, and Cinder tells the user
+once per plugin (`refused` in the options: your own words for it). `twoAccounts()` and
+`onAccountsChange(fn)` from `cinder/accounts` say when it is so and when it is over.
+
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Blob`, `File`,
 `FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,
 `ArrayBuffer`s, typed arrays, `Blob`s or `FormData`, and responses have `text()`, `json()`,

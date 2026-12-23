@@ -11,6 +11,7 @@
 //     closure, which on the mac is 16 bytes ending in a `b`).
 // Strings are allocated with Phoenix's own __rust_alloc (rust_alloc in the map), so Phoenix can
 // free them; String is {cap, ptr, len} here too.
+#include "core/js.h"
 #include "core/notice.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
@@ -136,7 +137,10 @@ OptNotice hook_get(uint64_t a, uint64_t b, void* app) {
         g_cur = 0;
         if (g_listener) g_listener(gone, "gone");
     }
-    if (ret == g_render_ret) t_rendering = id;
+    if (ret == g_render_ret) {
+        t_rendering = id;
+        cinder_js_notice_scope(a, b);
+    }
     return r;
 }
 

@@ -32,7 +32,7 @@ public:
             if (at != all_.end()) all_.erase(at);
         } else if (op == 2 || op == 6) {
             if (s.find("\"token\"") == s.npos) return;   // (a voice websocket's)
-            One c{ws, account_of(op, s), clock_, clock_, ++seq_, op == 2};
+            One c{ws, account_of(op, s), clock_, now_ms, ++seq_, op == 2};
             if (!c.account) c.account = unknown();
             // An account has one session: a login it began before won't get its READY any more.
             if (op == 2) for (One& o : all_) if (o.account == c.account) o.waits = false;
@@ -41,7 +41,7 @@ public:
             at->last = clock_;
             if (op == 1 && beat(s) > 2) at->waits = false;   // events came: it had its READY
         } else if (op == 1 && beat(s) >= 0) {   // a login from before Cinder's hook was in: nobody knows whose
-            all_.push_back({ws, unknown(), clock_, clock_, ++seq_, false});
+            all_.push_back({ws, unknown(), clock_, now_ms, ++seq_, false});
         }
         prune();
     }
@@ -68,9 +68,14 @@ public:
         std::sort(ids.begin(), ids.end());
         return (int)(std::unique(ids.begin(), ids.end()) - ids.begin());
     }
+    // Whether account id is connected, or may be: a connection's account isn't known.
+    bool maybe(uint64_t id) {
+        std::lock_guard<std::mutex> lk(mu_);
+        return std::any_of(all_.begin(), all_.end(), [id](const One& c) { return c.account == id || (c.account & kNoId); });
+    }
     // For the check of what Phoenix calls an account (core/account_check.h).
     struct Known { bool connected = false, latest = false; int64_t since_login_ms = -1; };
-    Known known(uint64_t id) {
+    Known known(uint64_t id, uint64_t now_ms) {
         std::lock_guard<std::mutex> lk(mu_);
         Known k;
         const One* newest = nullptr;
@@ -78,12 +83,12 @@ public:
             if (c.account == id) k.connected = true;
             if (!newest || c.seq > newest->seq) newest = &c;
         }
-        if (newest) { k.latest = newest->account == id; k.since_login_ms = clock_ - newest->began; }
+        if (newest) { k.latest = newest->account == id; k.since_login_ms = (int64_t)(now_ms - newest->began); }
         return k;
     }
 
 private:
-    struct One { const void* ws; uint64_t account; int64_t last, began; uint64_t seq; bool waits; };   // waits: for its READY
+    struct One { const void* ws; uint64_t account; int64_t last; uint64_t began, seq; bool waits; };   // waits: for its READY
 
     void step(uint64_t now) {
         if (now_ && now > now_) clock_ += std::min<int64_t>((int64_t)(now - now_), kStepMs);

@@ -40,6 +40,8 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len);
 // is closed. For core/connections.h: whose login a READY answers, how many accounts are connected.
 void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t len);
 void cinder_js_gateway_closed(const void* ws);
+// The notice bar is drawn for (a, b), UI thread: core/account_check.h (CINDER_DIAG=1 only).
+void cinder_js_notice_scope(uint64_t a, uint64_t b);
 // A presence (op 2, 3) went out as it came although it should have been changed: logs it and tells the user.
 void cinder_js_presence_unchecked(int op, const char* why);
 std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len);

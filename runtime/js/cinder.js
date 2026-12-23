@@ -46,7 +46,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "activities canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url welcome",
+        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -2873,6 +2873,7 @@
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
+        accountsChanged() { },   // one or two accounts are connected (cinder/accounts.js)
 
         // core/js.cpp calls this first thing in its next call into JS after one was cut off by its
         // time budget. QuickJS's interrupt can't be caught, so no finally of the call ran: the owner

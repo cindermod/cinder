@@ -1,5 +1,6 @@
 // core/connections.h: whether a login passed before its READY, and how many accounts are connected. Made-up tokens.
 // Run from runtime/: test\connections_test.cmd  or  sh test/connections_test.sh
+#include "core/account_check.h"
 #include "core/connections.h"
 #include <cstdio>
 #include <string>
@@ -95,8 +96,35 @@ int main() {
     {
         Net n;
         n.login(0, ONE); n.login(1, TWO);
-        Connections::Known a = n.c.known(100000000000000001ull), b = n.c.known(100000000000000002ull), none = n.c.known(3);
+        Connections::Known a = n.c.known(100000000000000001ull, n.now), b = n.c.known(100000000000000002ull, n.now), none = n.c.known(3, n.now);
         check("which ids are connected, and which came last", a.connected && !a.latest && b.connected && b.latest && !none.connected && !none.latest);
+    }
+    {
+        Net n;
+        n.login(0, ONE);
+        const bool known = n.c.maybe(100000000000000001ull) && !n.c.maybe(100000000000000002ull);
+        n.login(1, "made-up");
+        check("is this account connected: yes, no, and yes when one isn't known", known && n.c.maybe(100000000000000002ull));
+    }
+    {   // ---- the check of what Phoenix's notice bar is kept by (core/account_check.h)
+        Net n;
+        const uint64_t one = 100000000000000001ull, two = 100000000000000002ull;
+        n.login(0, ONE); n.login(1, TWO);
+        AccountCheck k;
+        n.now += 500;
+        const std::string first = k.drawn(one, 7, n.c, n.now);
+        check("what it says", first == "account check: 2 connected; a is a connected account: yes, the last one signed in: no; b: no, no; changed: no; two at once: no; 500 ms after the last sign-in");
+        check("said once", k.drawn(one, 7, n.c, n.now).empty() && k.drawn(one, 7, n.c, n.now + 5000).empty());
+        n.now += 6000;
+        const std::string other = k.drawn(two, 7, n.c, n.now);
+        check("a switch", other.find("the last one signed in: yes") != other.npos && other.find("changed: yes; two at once: no") != other.npos);
+        const std::string back = k.drawn(one, 7, n.c, n.now + 16);
+        check("two windows: in turns", back.find("two at once: yes") != back.npos);
+        int lines = 0;
+        std::string all = first + other + back;
+        for (int i = 0; i < 200; i++) { const std::string l = k.drawn(i % 2 ? one : two, 7, n.c, n.now + 32 + i * 16); lines += !l.empty(); all += l; }
+        check("... said now and then, not at every frame", lines <= 1);
+        check("no number of an account in it", all.find("10000000000000000") == all.npos);
     }
     printf("%d/%d passed\n", total - bad, total);
     return bad != 0;
