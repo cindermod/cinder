@@ -16,6 +16,12 @@ def listing(h):
     return sorted(os.listdir(h.paths.updates)) if os.path.isdir(h.paths.updates) else []
 
 
+@pytest.fixture(autouse=True)
+def signed(monkeypatch):
+    """Web's made-up releases have no real signature (test_release_signing.py checks those)."""
+    monkeypatch.setattr(updater, "verify_manifest", lambda *a, **k: None)
+
+
 def staged_015(h):
     w = Web()
     updater.stage(h.paths, w.manifest, TAG, w.open)

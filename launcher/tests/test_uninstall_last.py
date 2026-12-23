@@ -578,7 +578,7 @@ def test_an_install_into_a_linked_folder(pc, left, fits, script):
     """Where an uninstall has left the settings: yes. Where somebody else's things are: nothing is changed."""
     there = tree(os.path.join(pc.top, "D"), *left)
     os.makedirs(there, exist_ok=True)
-    os.makedirs(os.path.dirname(pc.home))
+    tree(os.path.dirname(pc.home), "Discord/phoenix-2.0.9/Discord.exe")   # (without one an install stops before it unpacks)
     with junction(pc.home, there):
         said = pc.steps("Linked-Elsewhere -Install") if script else pc.start(f'"{pc.exe}" install')
         assert said.startswith(("done" if script else "!Install failed: Cinder files are missing") if fits else ("stopped: " if script else "!")), said
@@ -590,7 +590,7 @@ def test_an_install_into_a_linked_folder(pc, left, fits, script):
 def test_uninstalled_and_installed_again_in_a_linked_folder(pc, script):
     there = os.path.join(pc.top, "D")
     os.makedirs(there)
-    os.makedirs(os.path.dirname(pc.home))
+    tree(os.path.dirname(pc.home), "Discord/phoenix-2.0.9/Discord.exe")   # (without one an install stops before it unpacks)
     with junction(pc.home, there):
         pc.install(f'"{pc.app_exe}" --uninstall')
         for n in ("settings.json", "launcher.log", "userplugins/a.js"):
