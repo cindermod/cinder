@@ -71,8 +71,8 @@ If anything below is not true, that is a vulnerability: please report it.
 - **A newer installer:** when CinderInstaller.exe opens to install, it asks GitHub for the newest release's
   version. That answer isn't checked and only decides what a button says. After a click its own Cinder.exe checks the
   release's signature, version, size and SHA-256. The installer checks the SHA-256 again while nobody else can write to
-  the file, and starts it. It takes no unsigned release, not even with a build that has no key, and none that isn't
-  newer than itself and the installed Cinder. Uninstalling asks nobody.
+  the file, and starts it. It takes no unsigned release, not even with a build that has no key, none that isn't newer than
+  itself, and none older than the installed Cinder. It never puts its own older Cinder over a newer one either. Uninstalling asks nobody.
 - **Patch maps** (prebuilt patch data the installer can download) are signed with Ed25519. Where
   the installer uses maps, it applies a map only when its signature verifies against the public key shipped in
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match

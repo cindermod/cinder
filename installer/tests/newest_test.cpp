@@ -41,12 +41,13 @@ int wmain(int argc, wchar_t** argv) {
     check("text instead of a version", !version_in(head + "0.33.0 is bad, go to x\n").ok);
 
     Version v = version_of(std::string("0.33.0"));
-    check("newer than both", newer_than(v, L"0.32.2+abc", L"0.32.9+abc") && newer_than(v, L"0.32.2+abc", L""));
-    check("each part counts as a number", newer_than(version_of(std::string("0.10.0")), L"0.9.9+a", L"") && !newer_than(version_of(std::string("0.9.9")), L"0.10.0+a", L""));
-    check("the same one is not offered", !newer_than(v, L"0.33.0+abc", L"") && !newer_than(v, L"0.32.2+abc", L"0.33.0+def"));
-    check("nor one below the installed Cinder", !newer_than(v, L"0.32.2+abc", L"0.34.0+abc"));
-    check("nor one below this installer", !newer_than(v, L"0.34.0+abc", L"0.32.2+abc"));
-    check("nor anything when a version can't be read", !newer_than(v, L"dev", L"") && !newer_than(v, L"0.32.2", L"who knows") && !newer_than({}, L"0.1.0", L""));
+    check("newer than both", can_offer(v, L"0.32.2+abc", L"0.32.9+abc") && can_offer(v, L"0.32.2+abc", L""));
+    check("each part counts as a number", can_offer(version_of(std::string("0.10.0")), L"0.9.9+a", L"") && !can_offer(version_of(std::string("0.9.9")), L"0.10.0+a", L""));
+    check("this installer's own one is not offered", !can_offer(v, L"0.33.0+abc", L"") && !can_offer(v, L"0.33.0+abc", L"0.32.2+abc"));
+    check("the installed one is, to repair it", can_offer(v, L"0.32.2+abc", L"0.33.0+def"));
+    check("nor one below the installed Cinder", !can_offer(v, L"0.32.2+abc", L"0.34.0+abc"));
+    check("nor one below this installer", !can_offer(v, L"0.34.0+abc", L"0.32.2+abc"));
+    check("nor anything when a version can't be read", !can_offer(v, L"dev", L"") && !can_offer(v, L"0.32.2", L"who knows") && !can_offer({}, L"0.1.0", L""));
     check("never an older Cinder over a newer one", too_old(L"0.9.9+abc", L"0.10.0+def").find(L"Cinder 0.10.0 is already installed") == 0);
     check("the same one again, a newer one or a first one", too_old(L"0.32.2+abc", L"0.32.2+def").empty() && too_old(L"0.33.0", L"0.32.2").empty() && too_old(L"0.33.0", L"").empty());
     check("a version that can't be read can be repaired", too_old(L"0.33.0", L"who knows").empty());
@@ -63,6 +64,14 @@ int wmain(int argc, wchar_t** argv) {
     if (first.empty() || second.empty()) return 2;
     RemoveDirectoryW(second.c_str());
 
+    for (auto& [text, version] : std::vector<std::pair<std::string, std::wstring>>{
+             {"0.33.0+abc", L"0.33.0+abc"}, {"\xEF\xBB\xBF 0.33.0+abc\r\n", L"0.33.0+abc"}, {"", L""}, {" \r\n", L""}, {std::string(9, '\0'), L""}, {"dev", L""}}) {
+        put(first + L"\\version.txt", text);
+        check("version.txt", app_version(first) == version);
+    }
+    DeleteFileW((first + L"\\version.txt").c_str());
+    check("no version.txt", app_version(first).empty());
+
     const std::wstring exe = first + L"\\" + kInstaller;
     const std::wstring abc = L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";   // SHA-256 of "abc"
     put(exe, "abc");
@@ -75,10 +84,18 @@ int wmain(int argc, wchar_t** argv) {
     put(exe, "abd");
     check("a changed file is refused", hold(exe, abc) == INVALID_HANDLE_VALUE);
     check("and without a checksum every file", hold(exe, L"") == INVALID_HANDLE_VALUE);
-    HANDLE w = CreateFileW(exe.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     put(exe, "abc");
+    HANDLE w = CreateFileW(exe.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     check("and one that somebody else can still write to", w != INVALID_HANDLE_VALUE && hold(exe, abc) == INVALID_HANDLE_VALUE);
     if (w != INVALID_HANDLE_VALUE) CloseHandle(w);
+
+    // a virus scanner that lets go after a moment
+    w = CreateFileW(exe.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE scanner = CreateThread(nullptr, 0, [](LPVOID h) -> DWORD { Sleep(500); CloseHandle(h); return 0; }, w, 0, nullptr);
+    f = hold(exe, abc);
+    check("a file that is open for a moment is waited for", f != INVALID_HANDLE_VALUE);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    if (scanner) { WaitForSingleObject(scanner, 5000); CloseHandle(scanner); }
 
     make_dirs(first + L"\\app\\_internal\\deep");
     O.files = {exe, first + L"\\never written", first + L"\\app\\a", first + L"\\app\\_internal\\deep\\b"};

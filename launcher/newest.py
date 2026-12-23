@@ -3,8 +3,8 @@
     Cinder.exe --fetch-installer FOLDER SHOWN HAVE [HAVE ...]
 
 FOLDER is one the old installer has just made. SHOWN is the version its button names, read from a list
-nobody had checked yet. HAVE are the versions the new one has to be above: the old installer's own and
-the installed Cinder's. The release's signed list comes from GitHub, and only what is in it counts from
+nobody had checked yet. HAVE is the old installer's own version, which the new one has to be above, then
+the installed Cinder's, which it must not be below: the same one again repairs it. The release's signed list comes from GitHub, and only what is in it counts from
 there on: its version has to be SHOWN, and the installer has to have its size and SHA-256.
 
 FOLDER/result.txt says how it went. Exit code 0: "<sha256> <size>" of FOLDER/INSTALLER, which the old
@@ -49,7 +49,8 @@ def fetch(folder, shown, have, opener=None):
     """Downloads the installer of release SHOWN into folder. Returns its entry in the signed list."""
     opener = opener or (lambda url: updater.open_url(url, timeout=TIMEOUT))
     want = numbers(shown)
-    if not have or any(want <= numbers(re.split("[+-]", v)[0]) for v in have):
+    own, *installed = [numbers(re.split("[+-]", v)[0]) for v in have]
+    if want <= own or any(want < v for v in installed):
         raise ValueError("this release is not newer than the Cinder that is here")
     if not updater.RELEASE_KEY:     # (read_manifest refuses everything then, but only after asking)
         raise ValueError("this installer has no key to check a release with")

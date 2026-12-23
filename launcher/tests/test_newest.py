@@ -132,12 +132,17 @@ def test_the_signed_version_counts(tmp_path):
         assert not any(newest.INSTALLER in u for u in web.asked)
 
 
-def test_never_the_same_or_a_lower_version(tmp_path):
-    for have in (("0.33.0+abc",), ("0.34.0+abc", "0.32.0+abc"), ("0.32.0+abc", "0.33.0+def"), ("0.32.0", "1.0.0"), ("dev",), ("0.32.0", "")):
+def test_never_a_lower_version(tmp_path):
+    for have in (("0.33.0+abc",), ("0.33.0", "0.32.0"), ("0.34.0+abc", "0.32.0+abc"), ("0.32.0+abc", "0.33.1+def"), ("0.32.0", "1.0.0"), ("dev",), ("0.32.0", "")):
         web = Web()
         refused(tmp_path, web, "Cinder", have=have)
         assert web.asked == []
     assert run(tmp_path, Web(), have=("0.9.0", "0.9.1-test"))[0] == 0     # as numbers
+
+
+def test_the_installed_version_again_repairs_it(tmp_path):
+    """An update leaves the older installer in Cinder\\app, and that one is what a user has then."""
+    assert run(tmp_path, Web(), have=("0.32.0+abc", "0.33.0+def"))[0] == 0
 
 
 @pytest.mark.parametrize("shown", ["", "1", "0.33", "0.33.0 ", "0.33.0\n", "0.33.0+abc", "00.33.0", "0.33.00", "../../x", "0.33.0/../..", "0.33.\u0663",

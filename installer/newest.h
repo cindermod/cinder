@@ -68,11 +68,14 @@ struct Offer {
     std::vector<std::wstring> files;           // every file in folder, by its path
 } O;
 
-// Whether a release can be offered here: above this installer, and above what the chosen channel has.
-bool newer_than(const Version& latest, const std::wstring& own, const std::wstring& installed) {
-    return above(latest, version_of(own, true)) && (installed.empty() || above(latest, version_of(installed, true)));
+// Whether a release can be offered here: above this installer, and not below what the chosen channel has.
+// The same as the installed one is fine: an update leaves the old installer in Cinder\app, and that one
+// can't repair the newer Cinder itself (too_old).
+bool can_offer(const Version& latest, const std::wstring& own, const std::wstring& installed) {
+    Version here = version_of(installed, true);
+    return above(latest, version_of(own, true)) && (installed.empty() || (here.ok && !above(here, latest)));
 }
-bool offered() { return !S.uninstall_mode && newer_than(O.latest, S.version, S.installed); }
+bool offered() { return !S.uninstall_mode && can_offer(O.latest, S.version, S.installed); }
 std::wstring shown() { return text_of(O.latest); }
 std::wstring note() {
     return L"Cinder " + shown() + L" is out. \"Get Cinder " + shown() + L"\" downloads and opens its installer.";
@@ -223,7 +226,9 @@ DWORD WINAPI fetch_thread(LPVOID p) {
 }
 
 void get() {
-    if (S.busy || !offered()) return;
+    if (S.busy) return;
+    S.installed = installed_version(S.channel);   // Cinder may have updated itself since this window opened
+    if (!offered()) { InvalidateRect(S.wnd, nullptr, FALSE); return; }
     S.busy = true;
     S.pct = -1;
     S.status_error = S.status_ok = false;
@@ -264,7 +269,11 @@ std::wstring sha256_of(HANDLE f) {
 // Opens exe so that nobody can write to it, rename or delete it until the handle is closed, and says
 // whether it is the file with that SHA-256. INVALID_HANDLE_VALUE when it isn't.
 HANDLE hold(const std::wstring& exe, const std::wstring& sha) {
-    HANDLE f = CreateFileW(exe.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    HANDLE f;
+    // A virus scanner may still have the new file open. The checksum comes after that, so waiting is safe.
+    for (int i = 0; (f = CreateFileW(exe.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr)) ==
+                        INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION && i < 10; i++)
+        Sleep(200);
     if (f == INVALID_HANDLE_VALUE) return f;
     if (sha.size() == 64 && sha256_of(f) == sha) return f;
     CloseHandle(f);
@@ -318,8 +327,10 @@ void message(WPARAM what, LPARAM lp) {
     }
     clean_up();
     if (O.close) { DestroyWindow(S.wnd); return; }
-    O.latest = {};   // back to what this installer brought along
-    S.status = L"Cinder " + O.want + L" was not opened: " + why + L". You can install the version in this file.";
+    S.installed = installed_version(S.channel);
+    bool can = too_old(S.version, S.installed).empty();
+    if (can) O.latest = {};   // back to what this installer brought along, unless that is refused: then only trying again helps
+    S.status = L"Cinder " + O.want + L" was not opened: " + why + (can ? L". You can install the version in this file." : L". Try again later.");
     S.status_error = true;
     InvalidateRect(S.wnd, nullptr, FALSE);
 }

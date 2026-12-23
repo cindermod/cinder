@@ -99,19 +99,23 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 1. A thread reads the first lines of `releases/latest/download/manifest.txt`. It takes the version from it and
    nothing else, and only as plain `a.b.c`. That list isn't checked yet, so the version only decides what the
    button says. No answer within 4 seconds, no internet or no release: the window stays as it is and says nothing.
-2. Is that version above the installer's own and above the installed Cinder? Then the button says
-   **Get Cinder 0.33.0**. **Install this one**, next to the installer's own version, installs what it brought along.
+2. Is that version above the installer's own and not below the installed Cinder? Then the button says
+   **Get Cinder 0.33.0**. It also repairs an installed 0.33.0: an update leaves the older installer in `Cinder\app`.
+   **Install this one**, next to the installer's own version, installs what it brought along.
 3. After the click the installer unpacks its own Cinder.exe into a new temp folder and runs `--fetch-installer`.
-   That checks the signature of the release's `manifest.json`, that its version is the one on the button and above
-   the other two, and the new installer's size and SHA-256. Without a pinned key it takes nothing.
+   That checks the signature of the release's `manifest.json`, that its version is the one on the button and passes
+   the same two comparisons, and the new installer's size and SHA-256. Without a pinned key it takes nothing.
 4. The installer opens the download so that nobody else can write to it, checks the SHA-256 once more, and starts
    it while it is still held open. It keeps the chosen channel. Then it closes its window, waits for the new installer
    to end, and deletes what it downloaded. The copy in `Cinder\app` doesn't wait, because the new installer replaces
    that folder. Then the download stays in the temp folder.
 
 It never installs a Cinder that is older than the installed one, and says so. To go back, uninstall Cinder first.
-If anything goes wrong, one line says why and the button is back to the version in the file. Uninstalling never
-goes online.
+The installed version is the one in `app\version.txt`, as for the updater. It is compared on the click, and once more
+after the watcher and an update in progress were stopped, right before `app` is replaced: closing Discord is just what
+a waiting update waits for.
+If anything goes wrong, one line says why and the button is back to the version in the file, unless that is older than the
+installed Cinder. Uninstalling never goes online.
 
 GitHub has the same signed list as `/dl`. Its `url`s are those of the `/dl` tree, so the installer asks for its
 file by name, from the same release. `make_manifest.py --flat` would make a second list with other `url`s, which
@@ -356,7 +360,7 @@ stock while it has to.
   `off` nothing installs it, so a window says why Cinder stays paused: the watcher runs the script
   hidden). It records the
   build, and updates a Phoenix that Cinder installed itself (a new folder the watcher then
-  patches). Uninstall also removes `updates\`, `app.prev` / `app.new` / `app.failed`,
+  patches). Uninstall also removes `updates\`, `app.prev` / `app.new` / `app.setup` / `app.failed`,
   `update.json`, `update.json.lock`, `update-request.json` and `update.lock`, and closes an applier
   running from `updates\`; `CinderInstaller.exe`'s uninstall does the same, and its install
   resets them like `-Update`.
