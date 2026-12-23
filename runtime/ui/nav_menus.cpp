@@ -467,7 +467,10 @@ u64 __fastcall search_build_hook(ARGS20) {
         // The result's message: its id at +0x1e8, then its channel's (checked as a second snowflake).
         u64 message = read_u64_guarded(a2 + 0x1e8), channel = read_u64_guarded(a2 + 0x1f0);
         auto snowflake = [](u64 v) { return v > (1ull << 50) && v < (1ull << 62); };
-        if (snowflake(message) && snowflake(channel)) append_message_items((void*)a1, message);
+        if (snowflake(message) && snowflake(channel)) {
+            append_a((void*)a1, Ctx{"search-result", message, channel});   // items for this menu only
+            append_message_items((void*)a1, message);
+        }
         else vp_log("menus: search result: message not found, no plugin items");
     }
     return r;
