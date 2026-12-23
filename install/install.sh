@@ -2384,7 +2384,7 @@ patch_source() {
 }
 
 # Replace: a `discord` command that starts Cinder (an existing one is kept and put back on
-# uninstall). Alongside: a "Cinder" menu entry. Both are listed in installer-undo, which
+# uninstall). Alongside: a "Cinder" menu entry and its icon. All are listed in installer-undo, which
 # `cinder --uninstall` and --uninstall here work through.
 
 # own_backup: is backup/bin, where the user's own `discord` waits, really in Cinder's folder? This script makes
@@ -2416,6 +2416,8 @@ keep_once() {
    return 1
 }
 
+ICON_MARK="Cinder's mark"   # in dev.inimi.Cinder.svg
+
 linux_mode() {
    # Switching modes or reinstalling: put back what the last install's extras replaced. Only now,
    # after linux.py succeeded: a failed install keeps the old mode's extras and its undo list.
@@ -2441,6 +2443,14 @@ linux_mode() {
 exec $(sh_quote "$launcher") \"\$@\"" || {
          echo "could not write $cmd: check that its folder and $state_dir are writable"; fail_step; return 1; }
    else
+      # Cinder's icon, where every desktop looks for it. One of that name that isn't Cinder's stays, and is used.
+      icon=$data_home/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg icon_name=dev.inimi.Cinder
+      if there "$icon" && ! ours "$icon" "$ICON_MARK"; then :
+      elif [ -f "$work/bundle/dev.inimi.Cinder.svg" ] && add_undo "remove	$icon	$ICON_MARK" &&
+         write_file "$icon" 644 "$(cat "$work/bundle/dev.inimi.Cinder.svg")"; then
+         # (GTK reads its icon cache again when the folder is newer)
+         act touch "$data_home/icons/hicolor"
+      else icon_name=com.discord.libdiscord; fi
       entry=$apps/dev.inimi.Cinder.desktop
       add_undo "remove	$entry	X-Cinder=true" && write_file "$entry" 644 "[Desktop Entry]
 Type=Application
@@ -2448,8 +2458,9 @@ Name=Cinder
 Comment=Discord with Cinder
 Exec=\"$launcher\" %U
 TryExec=$launcher
-Icon=com.discord.libdiscord
+Icon=$icon_name
 Categories=Network;InstantMessaging;
+StartupWMClass=com.discord.libdiscord
 Terminal=false
 X-Cinder=true" || { echo "could not write $entry: check that its folder and $state_dir are writable"; fail_step; return 1; }
       need update-desktop-database && act update-desktop-database "$apps"
@@ -2496,12 +2507,12 @@ undo_why() { echo "$*"; printf '%s\n' "$*" >>"$work/undo.why"; }
 # ours), restore a backup. A line that fails stays in the list (its backup with it: linux.py
 # --uninstall keeps backup/ then); the rest go. In an uninstall (undo_all) that includes a restore
 # whose backup is gone or whose place is taken; an install goes on with what is there.
-# undo_line_ok WHAT A B: the installer writes only these: remove of its `discord` or its menu entry, each with
-# its mark, and restore of the user's own `discord`. A damaged or foreign line touches nothing.
+# undo_line_ok WHAT A B: the installer writes only these: remove of its `discord`, its menu entry or its icon, each
+# with its mark, and restore of the user's own `discord`. A damaged or foreign line touches nothing.
 undo_line_ok() {
    case $2 in /*) ;; *) return 1 ;; esac
    case $1 in
-      remove) case "${2##*/} $3" in "discord cinder-install" | "dev.inimi.Cinder.desktop X-Cinder=true") return 0 ;; *) return 1 ;; esac ;;
+      remove) case "${2##*/} $3" in "discord cinder-install" | "dev.inimi.Cinder.desktop X-Cinder=true" | "dev.inimi.Cinder.svg $ICON_MARK") return 0 ;; *) return 1 ;; esac ;;
       restore)
          case $3 in /*/discord | /discord) ;; *) return 1 ;; esac
          [ "$2" = "$state_dir/backup/bin/discord" ] ;;
@@ -2581,7 +2592,7 @@ drop_undo() {
 
 # installer-undo's whole lines (a last one without its line end was cut off). It can be missing too, so
 # an uninstall adds those that belong there by what linux_mode makes: its `discord`, the user's own in
-# backup/ (which goes back after Cinder's is removed: first in the list) and the "Cinder" menu entry.
+# backup/ (which goes back after Cinder's is removed: first in the list), the "Cinder" menu entry and its icon.
 # The same as linux.py's undo_lines.
 undo_lines() {
    undo=$state_dir/installer-undo
@@ -2598,6 +2609,7 @@ undo_lines() {
    [ -n "${undo_all:-}" ] || return 0
    undo_line_for "$ul_cmd" cinder-install
    undo_line_for "$ul_entry" X-Cinder=true
+   undo_line_for "$data_home/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg" "$ICON_MARK"
    return 0
 }
 undo_line_for() {

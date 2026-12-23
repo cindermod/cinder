@@ -104,6 +104,55 @@ def test_the_check_comes_before_the_release_list(tmp_path):
     assert r.returncode == 1 and "has glibc 2.31" in r.stderr and "asked" not in r.stderr, r.stdout + r.stderr
 
 
+def mode(tmp_path, script="", bundle=True, home=None):
+    """linux_mode for real in a made-up home. Returns (home, the result)."""
+    home = home or tmp_path / "home"
+    state = home / ".local" / "share" / "cinder"
+    work = tmp_path / "work"
+    for d in (state, work / "bundle"):
+        d.mkdir(parents=True, exist_ok=True)
+    if bundle:
+        shutil.copy(SVG, work / "bundle")
+    r = functions(tools(tmp_path / f"bin{len(os.listdir(tmp_path))}"), f'''os=linux dry_run= verbose= mode=alongside work="{work}" log="{work}/log"
+home="{home}" data_home="{home}/.local/share" state_dir="{state}" bindir="{home}/.local/bin"
+{script or "linux_mode"}''')
+    return home, r
+
+
+def test_the_menu_entry_has_cinders_icon(tmp_path):
+    home, r = mode(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    share = home / ".local" / "share"
+    icon, entry = (share / p for p in ("icons/hicolor/scalable/apps/dev.inimi.Cinder.svg", "applications/dev.inimi.Cinder.desktop"))
+    with open(SVG) as f:
+        assert icon.read_text() == f.read()
+    assert "\nIcon=dev.inimi.Cinder\n" in entry.read_text() and "\nStartupWMClass=com.discord.libdiscord\n" in entry.read_text()
+    undo = (share / "cinder" / "installer-undo").read_text().splitlines()
+    assert f"remove\t{icon}\tCinder's mark" in undo
+    # both uninstallers know the line, also when the list is gone
+    assert all(linux.undo_line_ok(str(share / "cinder"), line.split("\t")) for line in undo)
+    (share / "cinder" / "installer-undo").unlink()
+    _, r = mode(tmp_path, "undo_all=1; undo_extras")
+    assert r.returncode == 0 and not icon.exists() and not entry.exists(), r.stdout + r.stderr
+
+
+def test_an_icon_of_the_users_stays(tmp_path):
+    icon = tmp_path / "home" / ".local/share/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg"
+    icon.parent.mkdir(parents=True)
+    icon.write_text("<svg/>")
+    home, _ = mode(tmp_path)
+    assert icon.read_text() == "<svg/>"
+    assert "\nIcon=dev.inimi.Cinder\n" in (home / ".local/share/applications/dev.inimi.Cinder.desktop").read_text()
+    mode(tmp_path, "undo_all=1; undo_extras", home=home)
+    assert icon.read_text() == "<svg/>"
+
+
+def test_a_bundle_without_the_icon(tmp_path):
+    home, r = mode(tmp_path, bundle=False)
+    assert r.returncode == 0
+    assert "\nIcon=com.discord.libdiscord\n" in (home / ".local/share/applications/dev.inimi.Cinder.desktop").read_text()
+
+
 def test_a_failed_step_says_linux_pys_reason(tmp_path):
     script = '''log={0}/log work={0} dry_run= verbose= plan_drawn= prog_watch= scan_on= st_title_1="Get Cinder ready"
 echo "cinder: from an earlier step" >"$log"

@@ -1746,12 +1746,13 @@ def remove_undo_list(path):
 
 
 def undo_line_ok(root, parts):
-    """The installer writes only these: remove of its `discord` or its menu entry, each with its mark, and restore of
-    the user's own `discord`. A damaged or foreign line must not delete or move anything else."""
+    """The installer writes only these: remove of its `discord`, its menu entry or its icon, each with its mark, and restore
+    of the user's own `discord`. A damaged or foreign line must not delete or move anything else."""
     if len(parts) != 3 or not all(os.path.isabs(p) for p in parts[1:2] + (parts[2:] if parts[0] == "restore" else [])):
         return False
     if parts[0] == "remove":
-        return (os.path.basename(parts[1]), parts[2]) in (("discord", "cinder-install"), ("dev.inimi.Cinder.desktop", "X-Cinder=true"))
+        return (os.path.basename(parts[1]), parts[2]) in (("discord", "cinder-install"), ("dev.inimi.Cinder.desktop", "X-Cinder=true"),
+                                                            ("dev.inimi.Cinder.svg", "Cinder's mark"))
     return parts[0] == "restore" and os.path.basename(parts[2]) == "discord" and \
         os.path.abspath(parts[1]) == os.path.join(os.path.abspath(root), "backup", "bin", "discord")
 
@@ -1759,7 +1760,7 @@ def undo_line_ok(root, parts):
 def undo_lines(root, path):
     """installer-undo's whole lines (a last one without its line end was cut off), and those that belong
     there by what linux_mode of install.sh makes: its `discord` command, the user's own in backup/ (which
-    goes back after Cinder's is removed: first in the list) and the "Cinder" menu entry."""
+    goes back after Cinder's is removed: first in the list), the "Cinder" menu entry and its icon."""
     try:
         with open(path, errors="replace") as f:
             text = f.read()
@@ -1770,7 +1771,9 @@ def undo_lines(root, path):
     saved = os.path.join(root, "backup", "bin", "discord")
     if os.path.lexists(saved) and not any(line.startswith(f"restore\t{saved}\t") for line in lines):
         lines.insert(0, f"restore\t{saved}\t{cmd}")
-    for target, marker in ((cmd, "cinder-install"), (os.path.join(apps_dir(), "dev.inimi.Cinder.desktop"), "X-Cinder=true")):
+    icon = os.path.join(os.path.dirname(apps_dir()), "icons", "hicolor", "scalable", "apps", "dev.inimi.Cinder.svg")
+    for target, marker in ((cmd, "cinder-install"), (os.path.join(apps_dir(), "dev.inimi.Cinder.desktop"), "X-Cinder=true"),
+                           (icon, "Cinder's mark")):
         try:
             with open(target, errors="replace") as f:
                 ours = not os.path.islink(target) and marker in f.read()
