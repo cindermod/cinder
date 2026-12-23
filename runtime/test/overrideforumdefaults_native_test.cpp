@@ -111,6 +111,9 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("OverrideForumDefaults: off, the forum getters were not compared on"));
     }
+    reset("phoenix-2.0.102170");   // compared as well
+    cinder_install_native_patches(true);
+    CHECK(both_enabled());
 
     // 2.0.101989 without one of the symbols, or with both the same function: nothing hooked.
     for (int which = 0; which < 3; which++) {

@@ -93,6 +93,11 @@ int main() {
     g_enable_fails = true;
     CHECK(!composer_sticker_install() && g_hooks.empty());   // (made, then taken away again)
     g_enable_fails = false;
+    g_build = "phoenix-2.0.102170";   // compared as well
+    CHECK(composer_sticker_install());
+    CHECK(g_hooks.size() == 1 && g_hooks.at(g_fn).second);
+    g_hooks.clear();
+    g_build = "phoenix-2.0.101989";
     CHECK(composer_sticker_install());
     CHECK(g_hooks.size() == 1 && g_hooks.at(g_fn).second);
 
