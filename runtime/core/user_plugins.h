@@ -10,6 +10,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -371,6 +372,8 @@ public:
         auto it = by_name.find(name);
         if (it == by_name.end()) return;
         Item& u = items[it->second];
+        if (host.on(name)) seen_on.insert(name);
+        else if (seen_on.erase(name) && !host.blocked(name)) switched_off(u);
         if (u.ran || u.allowed_now || u.what == Load::Held) return;
         bool on = false;
         for (const auto& [n, i] : by_name) on = on || (i == it->second && host.on(n));
@@ -403,6 +406,7 @@ public:
                 if (&items[i] == &u && (saved || !yes) && host.has_switch(name)) {
                     kept = host.set_switch(name, yes) && kept;
                     set = true;
+                    if (host.on(name)) seen_on.insert(name);
                 }
             if (saved && yes && set && !(host.flush() && kept)) {   // else the next start finds it switched off
                 record.plugins[key]["turnOn"] = true;
@@ -431,6 +435,18 @@ public:
     }
 
 private:
+    std::set<std::string> seen_on;   // the plugins that were on when their switch was last looked at
+
+    // The user has switched off a plugin of this file. That is newer than a yes whose switch is still to be turned
+    // on at the next start, so the record forgets that part. The files stay allowed.
+    void switched_off(Item& u) {
+        const nlohmann::json e = entry_of(record, u.files.key);
+        if (!flag_of(e, "fresh") && !flag_of(e, "turnOn")) return;
+        record.plugins[u.files.key].erase("fresh");
+        record.plugins[u.files.key].erase("turnOn");
+        save();
+    }
+
     // The log goes to other people: a user plugin is its number in there, never its file's name.
     int number(const Item& u) const { return (int)(&u - items.data()) + 1; }
 
@@ -467,6 +483,7 @@ private:
             if (said_yes && (turn_on || !host.has_switch(name))) {   // the user has just allowed it
                 kept = host.set_switch(name, true) && kept;
                 set = true;
+                if (host.on(name)) seen_on.insert(name);
             }
             a.erase("off");   // true for this version of Discord only, and the entry stays for later ones
             by_name[name] = &u - items.data();

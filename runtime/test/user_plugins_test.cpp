@@ -215,6 +215,34 @@ int main() {
     check("changed, switched on and allowed while settings.json can't be written", m.say("a.js", true));
     m.settings_full = false; m.start();
     check("... on after the next start all the same", m.ran("a.js") && m.now["A"] && m.disk["A"]);
+    // The same, and then the switch can't be saved at the next start either. A later "off" is what counts.
+    for (int off : {0, 1, 2}) {   // 0: never switched off, 1: after it ran, 2: right after the answer
+        m = Machine(); m.disk["A"] = false; m.start(); m.say("a.js", true); m.end(); m.start(); m.flip("A", false); m.end();
+        m.files["/u/a.js"] += " "; m.start();
+        m.flip("A", true); m.settings_full = true;
+        m.say("a.js", true);
+        check("the yes waits in the record", flag_of(parse(m.record).plugins["a.js"], "turnOn"));
+        if (off == 2) m.flip("A", false);
+        m.start();
+        check("it runs, unless it was switched off again", m.ran("a.js") == (off != 2) && m.now["A"] == (off != 2));
+        m.settings_full = false;
+        m.l.sync("A");
+        if (off == 1) m.flip("A", false);
+        if (off) m.end();
+        m.start();
+        check(off ? "switched off after the yes: stays off" : "not switched off: turned on again", m.now["A"] == !off);
+        m.end(); m.start();
+        check("... and at the start after that", m.now["A"] == !off && m.ran("a.js") == !off && !m.asks("a.js"));
+    }
+    // what is no "off" by the user: a switch that could not be turned on, and Cinder's list
+    for (bool linked : {false, true}) {
+        m = Machine(); m.start(); m.say("a.js", true); m.end();
+        (linked ? m.settings_linked : m.settings_full) = true;
+        m.start();
+        if (!linked) m.broken["A"] = "";
+        m.l.sync("A"); m.l.sync("A");
+        check("off, but not by the user: the yes stays", flag_of(parse(m.record).plugins["a.js"], "fresh"));
+    }
     // answered, but the answer could not be saved
     m = Machine(); m.start(); m.record_full = true;
     check("the answer can't be saved: says so", !m.say("a.js", true) && !m.asks("a.js"));

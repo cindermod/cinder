@@ -109,7 +109,9 @@ function next() {
             },
         });
     };
-    // macOS and builds without the modal layer: the notice bar, whose Dismiss is no answer.
+    // macOS and builds without the modal layer: the notice bar, whose Dismiss is no answer. It can wait behind
+    // another notice, so its time starts when it is shown.
+    let barMayAllow = () => false;
     showNotice({
         message: `${texts(q).title} Plugins from outside Cinder can read your messages and act in your name.`,
         color: NoticeColors.BRAND,
@@ -117,9 +119,10 @@ function next() {
         // yes yet: it brings a second one that says what the next click does.
         notificationButton: "Decide",
         onNotificationClick: confirm,
+        onShown() { barMayAllow = shownLongEnough(); },
         buttonText: "Allow",
         callback: ({ dismiss }) => {
-            if (replied || !mayAllow()) return;
+            if (replied || !barMayAllow()) return;
             replied = true;
             dismiss();
             answer(q, true);
