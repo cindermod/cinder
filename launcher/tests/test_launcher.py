@@ -1408,6 +1408,18 @@ def test_a_discord_that_differs_from_the_build_is_not_remembered(tmp_path):
     assert read == [exe, exe]
 
 
+def test_a_remembered_discord_is_read_again_when_the_build_is_of_another(tmp_path):
+    """The same Discord.exe, but build.json has another hash by now: what was remembered was about the build before."""
+    look, seen, exe = _remembered(tmp_path)
+    manifest = str(tmp_path / "builds" / "phoenix-2.0.7" / "build.json")
+    with open(manifest, encoding="utf-8") as f:
+        info = json.load(f)
+    write(manifest, json.dumps({**info, "sources": {"Discord.exe": sha(b"another one")}}))
+    with _reads() as read:
+        assert look(seen=seen) == "official Discord.exe changed"
+    assert read == [exe]
+
+
 def test_a_discord_without_a_readable_id_is_read_every_time(tmp_path):
     look, _, exe = _remembered(tmp_path)
     real = os.stat
