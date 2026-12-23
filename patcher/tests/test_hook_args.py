@@ -34,6 +34,39 @@ class Image:
         return rva
 
 
+def counted(*lines):
+    img = Image(None)
+    img.code = [I(F + k, *line.partition(" ")[::2]) for k, line in enumerate(lines)]
+    return P._stack_args(img, F)
+
+
+FRAME = ["push rbp", "push rsi", "sub rsp, 0x100", "lea rbp, [rsp + 0x80]"]   # entry rsp is rbp + 0x90
+REST = ["nop"] * 20
+
+
+def test_arguments_read_right_after_the_prologue():
+    fifth = "mov rax, qword ptr [rbp + 0xb8]"
+    assert counted(*FRAME, fifth, *REST, "ret") == 5
+    assert counted(*FRAME, *REST, fifth, "ret") == 5
+    assert counted(*FRAME, "mov al, byte ptr [rbp + 0xd0]", fifth, *REST, "ret") == 8
+    assert counted(*FRAME, "mov rax, qword ptr [rbp + 0xb0]", *REST, "ret") == 4   # r9's own place
+    assert counted(*FRAME, fifth, "ret") == 5                                      # a short function
+
+
+def test_a_large_frame():
+    start = ["push rbp", "mov eax, 0x1100", "call 0x5000", "sub rsp, rax", "lea rbp, [rsp + 0x80]"]
+    assert counted(*start, "mov rax, qword ptr [rbp + 0x10b8]", *REST, "ret") == 6
+    # a number in eax alone is no frame
+    assert counted("push rbp", "mov eax, 0x1100", "lea rbp, [rsp + 0x80]", *REST, "ret") is None
+
+
+def test_a_function_without_rbp():
+    assert counted("push rsi", "sub rsp, 0x20", "mov rax, qword ptr [rsp + 0x58]", "ret") == 6
+    assert counted("mov rax, qword ptr [rsp + 0x28]", "ret") == 5
+    assert counted("push rsi", "sub rsp, 0x20", "mov rax, qword ptr [rsp + 0x20]", "ret") == 4
+    assert counted("push rsi", "sub rsp, 0x20", "mov rax, qword ptr [rsp + 0x58]", *REST, "ret") is None
+
+
 def in_the_map(name, args, scan_finds=True):
     def scan(img):
         if not scan_finds:

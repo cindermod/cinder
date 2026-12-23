@@ -2713,10 +2713,10 @@ def sym_ui_child_text_input(img):
 def _stack_args(img, f):
     """Highest argument number a function reads from its caller's frame (5 and up; 4 when it
     reads none), from its `push`/`sub rsp`/`lea rbp, [rsp + X]` prologue. None if the prologue
-    has another shape."""
+    has another shape. Without rbp only a function of up to 16 instructions is counted."""
     import re
     b, e = img.func_of(f)
-    pushes, sub, rbp, top, n = 0, None, None, 4, 0
+    pushes, sub, big, rbp, top, on_rsp, n = 0, None, None, None, 4, 4, 0
     for ins in img.disasm(b, e):
         n += 1
         if n <= 16:
@@ -2725,17 +2725,24 @@ def _stack_args(img, f):
             elif ins.mnemonic == "sub" and ins.op_str.startswith("rsp, 0x"):
                 sub = int(ins.op_str[5:], 16)
             elif ins.mnemonic == "mov" and ins.op_str.startswith("eax, 0x") and sub is None:
-                sub = int(ins.op_str[5:], 16)   # large frames: mov eax, size; call __chkstk; sub rsp, rax
+                big = int(ins.op_str[5:], 16)   # large frames: mov eax, size; call __chkstk; sub rsp, rax
+            elif ins.mnemonic == "sub" and ins.op_str == "rsp, rax":
+                sub = big
             elif ins.mnemonic == "lea" and ins.op_str.startswith("rbp, [rsp + 0x"):
                 rbp = int(ins.op_str[14:-1], 16)
-            continue
-        if sub is None or rbp is None:
+        elif sub is None or rbp is None:
             return None
-        for m in re.finditer(r"\[rbp \+ 0x([0-9a-f]+)\]", ins.op_str):
-            d = int(m.group(1), 16) - (sub + 8 * pushes - rbp)
+        # From the first instruction on: many load their 5th argument right after the prologue.
+        for reg, d in re.findall(r"\[(rbp|rsp) \+ 0x([0-9a-f]+)\]", ins.op_str):
+            if reg == "rbp" and (sub is None or rbp is None):
+                continue
+            d = int(d, 16) - (sub or 0) - 8 * pushes + (rbp if reg == "rbp" else 0)
             if 0x28 <= d <= 8 * 32 and d % 8 == 0:
-                top = max(top, d // 8)
-    return top
+                if reg == "rbp":
+                    top = max(top, d // 8)
+                else:
+                    on_rsp = max(on_rsp, d // 8)
+    return top if rbp is not None else on_rsp
 
 
 def _time_text_funcs(img):
@@ -4299,15 +4306,7 @@ def _banner_layout(img, f):
     wrong = [f"+{at:#x}" for at, what in want.items() if stored.get(at) != what]
     if wrong:
         return "its layout is another one at " + ", ".join(wrong)
-    # The 5th is loaded right at the start, which _stack_args leaves out: from the frame's size here.
-    code = [(x.mnemonic, x.op_str) for x in img.disasm(*img.func_of(f))]
-    sub, base = (next((int(m[1], 16) for n, o in code[:16] if n == want and (m := re.fullmatch(form, o))), None)
-                 for want, form in (("sub", r"rsp, (0x[0-9a-f]+)"), ("lea", r"rbp, \[rsp \+ (0x[0-9a-f]+)\]")))
-    if sub is None or base is None:
-        return "its start has another form"
-    first = sub + 8 * sum(n == "push" for n, _ in code[:16]) - base + 0x28
-    above = {int(m[1], 16) for _, o in code for m in re.finditer(r"\[rbp \+ (0x[0-9a-f]+)\]", o)}
-    return None if {a for a in above if a >= first} == {first} else "it does not take 5 arguments"
+    return None if _stack_args(img, f) == 5 else "it does not take 5 arguments"
 
 
 def sym_global_banner_new(img):

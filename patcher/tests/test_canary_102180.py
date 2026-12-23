@@ -45,6 +45,9 @@ class Img:
         return [x.address for f in self.funcs for x in self.funcs[f] if x.mnemonic == "call" and x.op_str == hex(target)]
 
 
+STACK_ARGS = P._stack_args
+
+
 @pytest.fixture(autouse=True)
 def fakes(monkeypatch):
     monkeypatch.setattr(P, "rip_target", lambda x: int(x.op_str.split("rip + ")[1].rstrip("]"), 16))
@@ -275,6 +278,7 @@ def banner_img(monkeypatch, banner=BANNER, attach=ATTACH, table=(0, 0x10, 8, 0x7
     img = Img({0x1000: [("call", "0x6000"), ("call", "0x2000"), ("call", "0x3000"), ("ret", "")], 0x2000: banner,
                0x3000: attach, 0x6000: [("ret", "")]}, struct.pack("<6Q", *table[:3], *(0x140000000 + t for t in table[3:])))
     img.base, img.rva_to_off = 0x140000000, lambda rva: 0
+    monkeypatch.setattr(P, "_stack_args", STACK_ARGS)
     monkeypatch.setattr(P, "_notice_render", lambda i: (0x1000, 0x1000))
     monkeypatch.setattr(P, "sym_shown_notice_dismiss_click", lambda i: 0x7000)
     monkeypatch.setattr(P, "rip_target", lambda x: 0x8000)
