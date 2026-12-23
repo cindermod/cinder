@@ -72,6 +72,7 @@ DESCRIPTIONS = {
     "settings_page_visible": "the settings page visibility check",
     "settings_category_header": "the settings category headings",
     "settings_page_dispatch": "the settings page loader",
+    "settings_page_dispatch_closure": "the settings page loader",
     "settings_category_table": "the settings category table",
     "settings_page_dispatch_table": "the settings page loader table",
     "settings_page_dispatch_base": "the settings page loader start",

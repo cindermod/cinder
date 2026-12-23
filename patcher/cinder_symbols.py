@@ -84,6 +84,7 @@ GROUPS = [
         ("settings_page_visible", "wlm", "l"),
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
+        ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
