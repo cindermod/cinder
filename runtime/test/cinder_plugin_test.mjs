@@ -139,11 +139,13 @@ load user plugin 2 of 3 is helloThere/index.js
 info plugin HelloThere started
 error HelloThere start: TypeError: not a function
       at shout (user plugin 2 of 3:${line}:20)
+      at next (native)
+      at fulfilled (user plugin 2 of 3:1:29)
       at runAs (js/cinder.js:414:37)
 log [HelloThere] said \x1b[31mthis
 `);
 await shows("what Discord says, in the plugin's own lines", /It started in Discord\.[^]*error: HelloThere start: TypeError: not a function\n      at shout \(parts\/shout\.tsx:2\)\n[^]*\[HelloThere\] said  \[31mthis\n/);
-ok("dev: nothing of other plugins, nor of Cinder's stack", !/secret|Another|runAs/.test(out), out);
+ok("dev: nothing of other plugins, nor of Cinder's stack or its build's helpers", !/secret|Another|runAs|fulfilled|\(native\)/.test(out), out);
 save("parts/shout.tsx", "export const shout = (what: any) => what +;");
 await shows("a mistake: said, and Discord keeps the last version", /Not built, so Discord keeps the last version:\n  parts\/shout\.tsx:1: Unexpected ";"/);
 ok("dev: it does", readFileSync(target, "utf8").includes("toUpperCase"));

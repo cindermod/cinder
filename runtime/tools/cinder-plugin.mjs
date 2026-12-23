@@ -203,9 +203,14 @@ export function devLog({ file, key, name, placeOf, tell }) {
         const place = placeOf()?.(+m[1], +(m[2] ?? 1));
         return (place ?? `${key}:${m[0]}`) + part.slice(m[0].length);
     }).join("").replaceAll(number, name ?? key);
+    // An async function is built as a generator with a few helpers (tools/plugin_syntax.mjs): nobody wrote those.
+    const helper = line => {
+        const at = /^\s+at (?:next|apply|fulfilled|rejected|step|Promise|__async|<anonymous>) \((.*)\)$/.exec(line)?.[1];
+        return at === "native" || at?.startsWith(number + ":") && placeOf() && !placeOf()(...at.slice(number.length + 1).split(":").map(Number));
+    };
     // Below the plugin's own code a stack only has Cinder's.
     const ownStack = text => {
-        const lines = text.split("\n");
+        const lines = text.split("\n").filter(l => !number || !helper(l));
         while (lines.length > 1 && /^\s+at /.test(lines.at(-1)) && !lines.at(-1).includes(number)) lines.pop();
         return lines.join("\n");
     };
