@@ -483,6 +483,10 @@ starting at all. Instead the scan fails, the launcher shows "Cinder could not st
 Discord without Cinder, and `cinder --status` names what is missing. Nothing is stamped, so the next
 start checks again and a fixed runtime (`cinder --update`) is picked up.
 
+Discord loads a copy of the runtime (`<data>/runtime/libcinder.so`), which is on the disk itself before
+the stamp is written. A copy that is not as long as the installed runtime is made again at the next start.
+`cinder --retry`, and a crash right after the start, compare the whole file.
+
 The scan itself is `cinder-scan`, a static binary in `<data>/app` (`scanner/`, Rust; a few seconds).
 How it can fail, and what happens then:
 - It does not finish in 120 s (`SCAN_TIMEOUT` in `linux.py`): it is killed and the scan fails as

@@ -89,12 +89,14 @@ EXIT_STOCK = 5         # --exited: Discord crashed at start once too often; star
 # remembered the same way, so the next start does not scan for up to SCAN_TIMEOUT to fail again.
 CRASH_SECS = 90
 CRASH_LIMIT = 2
+KILL_LIMIT = 3   # the same for a SIGKILL that early: how a desktop's "Force quit" ends a Discord that hangs
 FAIL_LIMIT = 2
-STATE = "launcher-state.json"   # {"crashes": {stamp: {"count"}}, "failed": {stamp: {"count", "why"}}}
+STATE = "launcher-state.json"   # {"crashes": {stamp: {"count", "kills"}}, "failed": {stamp: {"count", "why"}}}
 STOCK = "stock"                 # <data>/runtime/stock: "stamp\nwhy\n", read by the shell launcher
 RUST_PANIC = 101                # a Rust panic's exit status (Phoenix is Rust)
 CRASH_SIGNALS = (4, 5, 6, 7, 8, 11, 31)   # SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGSYS
 KILL_SIGNALS = (1, 2, 9, 15)              # SIGHUP, SIGINT, SIGKILL, SIGTERM: ended from outside
+KILLED = 128 + 9                          # SIGKILL, as the shell reports it
 RELINK_SECS = 120   # how long after a stock start --relink keeps Cinder's discord:// handler in place
 EXIT_RELAUNCH = 6    # --apply-staged: a new Cinder release is in (linux_update.EXIT_RELAUNCH)
 CHECK_EVERY = 6 * 3600   # the launcher's background release check (linux_update.CHECK_EVERY)
@@ -141,7 +143,8 @@ def default_runtime():
 
 
 def log(msg):
-    print(f"cinder: {msg}", file=sys.stderr)
+    with contextlib.suppress(OSError):   # (stderr is a file of the launcher's: its disk can be full)
+        print(f"cinder: {msg}", file=sys.stderr)
 
 
 def notify(title, body):
@@ -894,6 +897,16 @@ def write_preload(rt, so):
         os.remove(path)
 
 
+def sync(path):
+    """This file (or a folder's list of names) is on the disk itself when this returns."""
+    with contextlib.suppress(OSError):   # (not every file system can)
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def prepare(phoenix, runtime, root, rescan=False):
     """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy."""
     why = runtime_load_problem(runtime)
@@ -915,11 +928,14 @@ def prepare(phoenix, runtime, root, rescan=False):
     # loaded file.
     so = os.path.join(rt, "libcinder.so")
     shutil.copy2(runtime, so + ".new")
+    sync(so + ".new")
     os.replace(so + ".new", so)
     write_preload(rt, so)
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
         json.dump(m, f, indent=2)
+    sync(os.path.join(rt, "vp-symbols.json.new"))
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
+    sync(rt)   # before the stamp, which says that both are good: a power cut must not leave only that
     import mapapply   # (symbol_map put this folder on sys.path)
     if any(err in (mapapply.NOT_LOOKED_FOR, mapapply.WRONG_IN_MAP) for _, err in errors):
         log("the patch map is older than this Cinder: the features above stay off until a refreshed map is "
@@ -977,16 +993,22 @@ def load_state(root):
 
 
 def save_state(root, st):
-    """Written atomically; removed when it holds nothing (the shell launcher then skips --exited)."""
+    """Written atomically; removed when it holds nothing (the shell launcher then skips --exited). OSError when it
+    can't be written (a full or read-only disk): then nothing is left of the try."""
     path = os.path.join(root, STATE)
     if not st.get("crashes") and not st.get("failed"):
         with contextlib.suppress(OSError):
             os.remove(path)
         return
     os.makedirs(root, exist_ok=True)
-    with open(path + ".new", "w") as f:
-        json.dump({"crashes": st.get("crashes", {}), "failed": st.get("failed", {})}, f, indent=2)
-    os.replace(path + ".new", path)
+    try:
+        with open(path + ".new", "w") as f:
+            json.dump({"crashes": st.get("crashes", {}), "failed": st.get("failed", {})}, f, indent=2)
+        os.replace(path + ".new", path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(path + ".new")
+        raise
 
 
 def write_stock(root, key, why):
@@ -998,6 +1020,30 @@ def write_stock(root, key, why):
         f.write(f"{key}\n{' '.join(why.split())}\n")
     os.replace(os.path.join(rt, STOCK + ".new"), os.path.join(rt, STOCK))
     with open(os.path.join(rt, "told"), "w"):
+        pass
+
+
+def could_write(what, *args):
+    """what(*args), which writes to the data folder. Whether it could: that is never a reason not to start Discord."""
+    try:
+        what(*args)
+        return True
+    except OSError as e:
+        log(f"could not remember this start: {e.strerror or e}")
+        return False
+
+
+def repair_copy(root, key):
+    """After a crash: when the runtime's loaded copy is not what was installed (a power cut, a bad disk), the stamp goes,
+    so the next start copies it again."""
+    conf, rt = load_conf(root), os.path.join(root, "runtime")
+    try:
+        if stamp(conf["phoenix"], conf["runtime"]) != key or \
+                filecmp.cmp(conf["runtime"], os.path.join(rt, "libcinder.so"), shallow=False):
+            return
+        os.remove(os.path.join(rt, "stamp"))
+        log("the loaded copy of Cinder's runtime was damaged: the next start makes a new one")
+    except (OSError, KeyError, TypeError):
         pass
 
 
@@ -1026,32 +1072,53 @@ def exited(root, key, rc, secs, tell=None):
     """--exited: the shell launcher's report on the Discord with Cinder it started (stamp key, exit
     status rc, after secs seconds). Ended within CRASH_SECS by a crash: one more crash in a row for
     key; at CRASH_LIMIT, runtime/stock makes later starts go without Cinder and EXIT_STOCK asks for
-    Discord without Cinder now. A run of CRASH_SECS or more, or any other exit, clears the count; a
-    kill leaves it. Counts of other stamps (an older Discord or Cinder) are dropped."""
+    Discord without Cinder now. A SIGKILL that early counts for itself, up to KILL_LIMIT (a Discord that
+    hangs is ended that way): later starts go without Cinder, but none is started now, as somebody just
+    ended it. A run of CRASH_SECS or more, or any other exit, clears both; another kill leaves them.
+    Counts of other stamps (an older Discord or Cinder) are dropped.
+    A crash that can't be remembered (a full or read-only disk) would never reach the limit, so for this
+    start it counts as the last one. (Windows, which asks the user, does the opposite.)"""
     st = load_state(root)
     kind = "good" if secs >= CRASH_SECS else exit_kind(rc)
-    old = st["crashes"].get(key, {}).get("count", 0)
-    st["crashes"] = {key: {"count": old}} if old else {}
+    old = st["crashes"].get(key, {})
+    n, kills = old.get("count", 0), old.get("kills") if type(old.get("kills")) is int else 0
+    st["crashes"] = {key: old} if n or kills else {}
     st["failed"] = {}   # Discord started with Cinder for key: its scan worked
-    if kind == "killed":
+    if kind == "killed" and rc != KILLED:
         log(f"Discord was ended from outside (exit {rc}) after {secs} s; crash count unchanged")
-        save_state(root, st)
+        could_write(save_state, root, st)
         return 0
-    if kind != "crash":
-        if old:
+    if kind not in ("crash", "killed"):
+        if n or kills:
             log(f"Discord with Cinder ran {secs} s (exit {rc}): crash count cleared")
         st["crashes"] = {}
-        save_state(root, st)
+        could_write(save_state, root, st)
         return 0
-    n = old + 1
-    st["crashes"] = {key: {"count": n, "at": int(time.time())}}
-    save_state(root, st)
+    crash = kind == "crash"
+    n, kills = n + crash, kills + (not crash)
+    st["crashes"] = {key: {"count": n, **({"kills": kills} if kills else {}), "at": int(time.time())}}
+    remembered = could_write(save_state, root, st)
+    retry = cinder_command(load_conf(root)) + " --retry"
+    if not crash:
+        log(f"Discord with Cinder was killed at start (exit {rc} after {secs} s, {kills} of {KILL_LIMIT})")
+        if kills < KILL_LIMIT:
+            return 0
+        why = f"Discord was force-closed {kills} times right after starting with Cinder"
+        if could_write(write_stock, root, key, why):
+            log(f"{why}: it starts without Cinder until Discord or Cinder updates ({retry} to try again)")
+            (tell or notify)("Discord will start without Cinder",
+                             f"{why}. Cinder tries again when Discord or Cinder updates; now: {retry}")
+        return 0
     log(f"Discord with Cinder crashed at start (exit {rc} after {secs} s, {n} of {CRASH_LIMIT}); see vpcore.log")
+    repair_copy(root, key)
+    if not remembered:
+        (tell or notify)("Discord started without Cinder", "Discord closed right after starting with Cinder, and Cinder "
+                         f"can't write to {root}. Check if your disk is full.")
+        return EXIT_STOCK
     if n < CRASH_LIMIT:
         return 0
     why = f"Discord closed {n} times right after starting with Cinder"
-    write_stock(root, key, why)
-    retry = cinder_command(load_conf(root)) + " --retry"
+    could_write(write_stock, root, key, why)
     log(f"{why}: it starts without Cinder until Discord or Cinder updates ({retry} to try again)")
     (tell or notify)("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates; now: {retry}")
     return EXIT_STOCK
@@ -1064,9 +1131,9 @@ def scan_failed(root, key, why):
     n = st["failed"].get(key, {}).get("count", 0) + 1
     st["failed"] = {key: {"count": n, "why": why, "at": int(time.time())}}
     st["crashes"] = {k: v for k, v in st["crashes"].items() if k == key}
-    save_state(root, st)
+    could_write(save_state, root, st)
     if n >= FAIL_LIMIT:
-        write_stock(root, key, f"The scan failed on this Discord build ({why})")
+        could_write(write_stock, root, key, f"The scan failed on this Discord build ({why})")
     return n
 
 
@@ -1150,7 +1217,11 @@ fi
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
-   --retry) shift; rm -f "$rt/stock" "$rt/told" "$data/launcher-state.json" ;;
+   # A loaded copy of the runtime that isn't the installed one (damaged) is made again too.
+   --retry)
+      shift
+      rm -f "$rt/stock" "$rt/told" "$data/launcher-state.json"
+      cmp -s "$so" "$rt/libcinder.so" 2>/dev/null || rm -f "$rt/stamp" ;;
 esac
 # Discord without Cinder, by Cinder's choice (paused, a failed scan, crashes at start). Discord then
 # points discord:// at itself; `linux.py --relink` points it back at this script while it starts,
@@ -1192,6 +1263,9 @@ if [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || [ -z "$
 fi
 # Fast path: Phoenix and the runtime are unchanged since the last scan, so start straight away.
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
+# The loaded copy is there and as long as the runtime it was made from. (One cut short by a power cut loads as nothing,
+# or crashes Discord.)
+whole() {{ [ -f "$rt/libcinder.so" ] && [ "$(stat -Lc %s "$rt/libcinder.so" 2>/dev/null)" = "$(stat -Lc %s "$so" 2>/dev/null)" ]; }}
 # One start at a time gets Cinder ready (the check and the scan below). The lock is this script's fd 9;
 # it stays held over its own exec (CINDERLAUNCH_LOCK is then this process), until unlock or its end.
 unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
@@ -1201,7 +1275,7 @@ unlock() {{   # unlock without-cinder: this start goes on without Cinder; those 
 }}
 waited="${{CINDERLAUNCH_WAITED:-}}" ready=
 unset CINDERLAUNCH_WAITED
-if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
+if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || ! whole; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
    command -v flock >/dev/null 2>&1 && mkdir -p "$rt" 2>/dev/null && (: >>"$rt/start.lock") 2>/dev/null; then
    exec 9>>"$rt/start.lock"
    n=0
@@ -1229,7 +1303,7 @@ if [ -n "$waited" ]; then   # what the other start left
       stock "$@"
    fi
    # It went on with Cinder, but a part of its scan is tried again: by the next start, not by those that waited.
-   [ "$(cat "$rt/start.ready" 2>/dev/null)" = "$want" ] && [ -f "$rt/libcinder.so" ] && ready=1
+   [ "$(cat "$rt/start.ready" 2>/dev/null)" = "$want" ] && whole && ready=1
    rm -f "$rt/start.stock"
 fi
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
@@ -1252,11 +1326,11 @@ fi
 if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    if [ -z "$(find "$rt/told" -mmin -1080 2>/dev/null)" ]; then
       notify-send -a Cinder "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates; now: $cinder --retry" 2>/dev/null
-      : >"$rt/told"
+      (: >"$rt/told") 2>/dev/null   # (a shell of its own: where it can't be written, dash would end this one before Discord starts)
    fi
    stock "$@"
 fi
-if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }}; then
+if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || ! whole; }}; then
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1
    rc=$?
@@ -1304,6 +1378,10 @@ if {{ [ "$rc" != 0 ] && [ "$secs" -lt {crash_secs} ]; }} || [ -f "$data/launcher
    told=$?
    say "$said"
    [ $told = {exit_stock} ] && stock "$@"   # the crash limit: Discord without Cinder now
+   # The report itself failed (no Python, a full disk), so nothing counts the crashes: this one is enough.
+   case $rc in
+      {crash_codes}) [ $told = 0 ] || [ "$secs" -ge {crash_secs} ] || stock "$@" ;;
+   esac
 fi
 exit $rc
 """
@@ -1444,6 +1522,7 @@ def write_launcher(conf, root):
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), clean=q(os.path.join(os.path.dirname(conf["cli"]), "buildinfo.py")), phoenix=q(conf["phoenix"]),
                            runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK,
+                           crash_codes=" | ".join(str(rc) for rc in (RUST_PANIC, *(128 + s for s in CRASH_SIGNALS))),
                            relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
@@ -2214,6 +2293,10 @@ def status(root):
         print(f"  stock      Discord starts WITHOUT Cinder: {marker[1]}")
         print(f"             until Discord or Cinder updates; `{cinder_command(conf)} --retry` tries again now")
     for e in st["crashes"].values():
+        if e.get("kills"):
+            print(f"  killed     {e['kills']} of {KILL_LIMIT} right after the start (cleared by a start that lasts {CRASH_SECS} s)")
+        if not e["count"]:
+            continue
         print(f"  crashes    {e['count']} of {CRASH_LIMIT} right after the start (cleared by a start that lasts {CRASH_SECS} s)")
     for e in st["failed"].values():
         print(f"  scan       failed {e['count']} time(s) in a row: {str(e.get('why', ''))[:120]}")

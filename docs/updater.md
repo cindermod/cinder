@@ -390,14 +390,19 @@ Crash detection and the failed-scan memo (work plan 2) are in the launcher scrip
 (signals to the script go on to it, its exit status comes back; Ctrl+C becomes a SIGTERM, since a
 background child ignores SIGINT), and how it ended goes to `linux.py --exited STAMP RC SECS` when it
 was within 90 s and not 0, or when there is a count to clear. A crash is a crash signal (SIGSEGV,
-SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS) or a Rust panic's 101; SIGTERM, SIGINT, SIGHUP
-and SIGKILL are ended from outside. The key is the launcher's stamp (`stat` of Phoenix and the
+SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS) or a Rust panic's 101; SIGTERM, SIGINT and SIGHUP
+are ended from outside (logging out, Ctrl+C) and count for nothing. SIGKILL has a count of its own
+(`kills`, 3 in a row): most desktops' "Force quit" sends it, so that is how a Discord that hangs at
+start ends. The third one only turns Cinder off for later starts; no Discord opens right after it. The key is the launcher's stamp (`stat` of Phoenix and the
 runtime), so a Discord or Cinder update starts counting anew. `launcher-state.json` holds `crashes`
 and `failed` (a `ScanFailed`: cinder-scan hung, exited with an error or wrote something unreadable;
 the scanner killed, missing or not runnable, and a runtime the system cannot load, are not
 remembered). At the limit (2 in a row) `linux.py` writes `runtime/stock` (the stamp and why), which
 the script reads without Python: Discord starts without Cinder, with one notification a day
-(`runtime/told`), until the stamp changes or `cinder --retry` deletes both. There is no question
+(`runtime/told`), until the stamp changes or `cinder --retry` deletes both. A crash that can't be
+counted (a full or read-only disk, no Python) starts Discord without Cinder at once, for that start
+only: the count would never get to its limit. (Windows does the opposite with a count it can't write;
+there Discord's own window asks.) No failed write keeps Discord from starting. There is no question
 as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
 (paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
 2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.

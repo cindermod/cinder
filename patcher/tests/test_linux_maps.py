@@ -77,6 +77,22 @@ def start(t, phoenix, cache):
     return root, err.getvalue()
 
 
+@runs_scanner
+def test_the_copy_is_on_the_disk_before_the_stamp_says_so():
+    """A power cut right after an update must not leave a stamp beside a runtime that was never written out."""
+    with world() as t:
+        phoenix, cache = fake_phoenix(t)
+        rt = os.path.join(os.path.dirname(cache), "runtime")
+        real, synced = linux.sync, []
+        linux.sync = lambda p: synced.append((os.path.relpath(p, rt), os.path.exists(os.path.join(rt, "stamp")))) or real(p)
+        try:
+            start(t, phoenix, cache)
+        finally:
+            linux.sync = real
+        assert synced == [("libcinder.so.new", False), ("vp-symbols.json.new", False), (".", False)], synced
+        assert os.path.exists(os.path.join(rt, "stamp"))
+
+
 def put_map(root, m):
     os.makedirs(os.path.join(root, "maps"), exist_ok=True)
     with open(os.path.join(root, "maps", "stable-linux-x64-2.0.101989.json"), "w") as f:

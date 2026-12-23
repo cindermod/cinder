@@ -278,6 +278,20 @@ def test_nothing_to_get_ready_takes_no_lock():
         assert not os.path.exists(w.path("data", "runtime", "start.lock"))
 
 
+def test_a_copy_of_the_runtime_that_was_cut_short_is_made_again():
+    with world() as w:
+        w.write("libcinder.so", "runtime")
+        w.write("python", SCAN.replace(': >"$rt/libcinder.so"', 'cp "$T/libcinder.so" "$rt/libcinder.so"'))
+        w.done(w.start())
+        w.done(w.start())
+        assert w.log("scan") == ["scan"]
+        for damaged in ("", "runt"):
+            w.write("data/runtime/libcinder.so", damaged)
+            w.done(w.start())
+            assert open(w.path("data", "runtime", "libcinder.so")).read() == "runtime"
+        assert w.log("scan") == ["scan"] * 3 and set(w.log("discord")) == {"discord cinder"}
+
+
 if __name__ == "__main__":
     bad = 0
     for name, fn in list(globals().items()):
