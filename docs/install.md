@@ -406,8 +406,7 @@ unknown (no size in the manifest and no `curl` for the HEAD request) or `df` giv
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
 default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
-it cannot be undone. `--keep-phoenix` always keeps it. `install.ps1 -Uninstall` does the same: it keeps
-the folder with `-Yes`, with redirected input and with `-KeepPhoenix`.
+it cannot be undone. `--keep-phoenix` always keeps it.
 
 ## Discord's access gate
 
@@ -420,11 +419,10 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
   runtime. Status per build is the manifest's `gate` flag; on 2.0.101652 the patch is not ported
   ("read inline on this build"). Before anything is
-  installed, it and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
+  installed, install.ps1 and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
   open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
-  build it will run is false),
-  and says what happens to the regular Discord only when there is one (its
+  build it will run is false), and says what happens to the regular Discord only when there is one (its
   shortcuts or `%LOCALAPPDATA%\Discord\Update.exe` / `Discord.exe`). CinderInstaller.exe does not look
   the build up and says Cinder "may not be able to change that".
   The choice is Open unless the user says otherwise:

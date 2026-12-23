@@ -11,7 +11,7 @@
 #   -Update        newest Cinder release (and the tested Phoenix if this script installed Phoenix)
 #   -Repair        reinstall the current release (with -Mode: switch modes)
 #   -Uninstall     remove Cinder and put back everything it changed (-Purge: also settings,
-#                  -KeepPhoenix: keep a Phoenix this script downloaded)
+#                  -KeepPhoenix: keep a Phoenix this script downloaded, as -Yes does too)
 #   -CheckUpdate   is the Discord build installed (or offered) supported by a Cinder release? If not,
 #                  ask: pause Cinder, skip the Discord update, or uninstall (-Gui: in a window)
 #   -Mode Replace|Alongside   opening Discord opens Cinder (default), or Cinder next to stock Discord
