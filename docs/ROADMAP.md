@@ -100,8 +100,9 @@ Milestones overlap; within each, items are in priority order.
   6. the native-plugin pipeline (11 plugins).
 
   Some Linux functions are inlined, so they need new hook points: `gateway_ws_next` (instant
-  inject) and `WrappedLine::paint`. Paint-time recolour also needs a
-  pre-hook stub on Linux.
+  inject) and `WrappedLine::paint`. ImageLink, NoUnblockToJump,
+  AlwaysTrust, NoTypingAnimation and the tray half of NoSystemBadge are built for Linux and wait
+  for finders of their functions there.
 - **macOS**: first settle on one model: keep the twin files, or move the arm64 differences (sret thunks,
   pre-hooks) under the shared files, the way Linux moved Win32 under them. Then port what is off:
   modals, themes, the user, channel and server menus, drafts, slash commands, clicks, keybinds and

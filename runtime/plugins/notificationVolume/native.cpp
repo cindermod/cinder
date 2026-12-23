@@ -173,7 +173,9 @@ void start() {
     if (st == MH_OK) st = MH_EnableHook(play);
     if (st != MH_OK && made) MH_RemoveHook(play);
     vp_log("NotificationVolume: hook %s", MH_StatusToString(st));
-    if (st == MH_OK) start_calls();
+#if !defined(__linux__) || defined(CINDER_WIN64_SLOTS)   // (the test has it on every system)
+    if (st == MH_OK) start_calls();   // Linux keeps stack arguments elsewhere, and nothing finds these there
+#endif
 }
 
 }  // namespace

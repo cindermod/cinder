@@ -46,7 +46,7 @@
 
 namespace {
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 using trusted_t = bool(__fastcall*)(void*, const char*, uintptr_t, void*);
 using download_t = void*(__fastcall*)(void*, const char*, uintptr_t);
 trusted_t g_orig_trusted = nullptr;
@@ -83,7 +83,7 @@ unsigned settings() {
 }
 
 // The key argument is 2.0.101989's (the function making the lookup's key); on the builds whose
-// check takes three arguments, r9 is passed through unread.
+// check takes three arguments, the fourth register is passed through unread.
 bool __fastcall trusted_hook(void* ctx, const char* url, uintptr_t url_len, void* key) {
     uint8_t* from = (uint8_t*)_ReturnAddress();
     if (from == g_domain_ret || (g_domain_ret2 && from == g_domain_ret2)) {
@@ -140,12 +140,13 @@ void start() {
         cinder_hook("masked_link_download_warning", (void*)&download_hook, (void**)&g_orig_download);
 }
 #else
-void start() { vp_log("AlwaysTrust: Windows only for now, off on this platform"); }
+void start() { vp_log("AlwaysTrust: off on this platform"); }
 #endif
 
 }  // namespace
 
 // The plugin itself (definition) is index.ts; this is its native side.
+// Linux: nothing finds the checks there yet (the symbols are Windows only), so it stays off.
 // Portable: the checks' arguments, the bool result and the Option's None (-1 in its first qword).
 // Compared on 2.0.101321, 2.0.101652 and 2.0.101989: the same code and callers.
 static NativePatch reg{"AlwaysTrust", start, true};

@@ -30,7 +30,7 @@
 
 namespace {
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 using check_t = void*(__fastcall*)(void*, void*, void*);
 check_t g_orig = nullptr;
 std::atomic<bool> g_logged_on{false}, g_logged_off{false};
@@ -69,11 +69,12 @@ void start() {
     cinder_hook("jump_rejection_for_message", (void*)&check_hook, (void**)&g_orig);
 }
 #else
-void start() { vp_log("NoUnblockToJump: Windows only for now, off on this platform"); }
+void start() { vp_log("NoUnblockToJump: off on this platform"); }
 #endif
 
 }  // namespace
 
 // The plugin itself (definition) is index.ts; this is its native side.
+// Linux: nothing finds the check there yet (a Windows only symbol), so it stays off.
 // Portable: only the mapped check, its arguments and the allowed tag the finder checks it writes.
 static NativePatch reg{"NoUnblockToJump", start, true};
