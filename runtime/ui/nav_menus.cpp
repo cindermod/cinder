@@ -117,6 +117,7 @@ bool g_inline_a = false, g_inline_b = false;   // no push function: Cinder pushe
 bool g_inner = false;                          // no wrapper: the constructor itself (new_item_a)
 bool g_check = false;                          // off the baseline: read back every item made
 bool g_ok_a = false;                           // user/channel items can be made and pushed (install)
+bool g_guild_on = false;                       // the server menu takes plugin items (install)
 
 // ---- which menu is being built (per UI thread)
 struct Ctx { const char* nav = nullptr; u64 a = 0, b = 0; bool done = false; };
@@ -949,8 +950,10 @@ bool nav_menus_install() {
         if (g_fn[GDM_BUILD] && hook(GDM_BUILD, (void*)&build_hook<GDM_BUILD>)) menus++;
     }
     if (b && hook(GUILD_CLICK, (void*)&guild_click_hook) && hook(GUILD_FINISH, (void*)&guild_finish_hook) &&
-        hook(GUILD_BUILD, (void*)&build_hook<GUILD_BUILD>))
+        hook(GUILD_BUILD, (void*)&build_hook<GUILD_BUILD>)) {
         menus++;
+        g_guild_on = true;
+    }
     if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
         g_fn[RC_ALLOC] && learn_chain() && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
         menus++;
@@ -969,6 +972,8 @@ bool nav_menus_install() {
     vp_log("menus: %d of 8 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
     return menus > 0;
 }
+
+bool nav_menus_guild_on() { return g_guild_on; }
 
 // Phoenix's full profile of a user from a click handler of Cinder's own (a settings page button). Not possible
 // yet: such a click gets the App, not the Context a menu item's click gets, and a stand-in for it faulted on

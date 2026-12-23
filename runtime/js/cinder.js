@@ -233,6 +233,12 @@
             try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
             featureState["message.cancel"] = on ? "yes" : "no";
         }
+        // And the menu of a server takes entries only where ui/nav_menus.cpp found it.
+        if (featureState["menu.guild"] === "yes") {
+            let on = false;
+            try { on = N.serverMenus() === true; } catch (e) { report("serverMenus", e); }
+            featureState["menu.guild"] = on ? "yes" : "no";
+        }
     }
     readHost();
     const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
@@ -2459,6 +2465,9 @@
             addStandIns();
             globalThis.__cinder.sync();
         },
+        // The desktop core's hooks are in (core/js.cpp cinder_js_start): some of its answers come from
+        // them. It starts the plugins next.
+        hostReady() { readHost(); },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.

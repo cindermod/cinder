@@ -44,8 +44,8 @@ const describe = C => Object.fromEntries(JSON.parse(C.describe()).map(p => [p.na
     const C = bootCinder(base);
     check("old core: Windows", C.host.platform(), "windows");
     check("old core: no hostInfo", C.host.info(), null);
-    // message.cancel: only where the core says its Enter hook is in (composerAtEnter, ui/composer.cpp)
-    check("old core: every feature there but cancelling at Enter", C.host.features().filter(f => !C.host.has(f)), ["message.cancel"]);
+    // message.cancel, menu.guild: only where the core says its hooks are in (ui/composer.cpp, ui/nav_menus.cpp)
+    check("old core: every feature there but two that it doesn't answer for", C.host.features().filter(f => !C.host.has(f)), ["message.cancel", "menu.guild"]);
     check("old core: a hook of a plugin's own is there", C.host.state("hook.linkTrust"), "yes");
     check("old core: not a full host (it waits, it can't cancel)", C.host.full(), false);
     const c = await bundle("@utils/constants");
@@ -56,12 +56,21 @@ const describe = C => Object.fromEntries(JSON.parse(C.describe()).map(p => [p.na
 for (const [platform, want] of [["linux", [false, false, true]], ["macos", [false, true, false]], ["windows", [true, false, false]]]) {
     // the Windows core with its Enter hook in; the others without one (ui/composer.cpp is Windows only)
     const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, platform, client: "phoenix", arch: "x64" }),
-        composerAtEnter: () => platform === "windows" });
+        composerAtEnter: () => platform === "windows", serverMenus: () => platform !== "macos" });
     const c = await bundle("@utils/constants");
     check(`desktop ${platform}: IS_WINDOWS, IS_MAC, IS_LINUX`, [c.IS_WINDOWS, c.IS_MAC, c.IS_LINUX], want);
-    check(`desktop ${platform}: features by their functions`, C.host.features().filter(f => !C.host.has(f)), platform === "windows" ? [] : ["message.cancel"]);
+    check(`desktop ${platform}: features by their functions`, C.host.features().filter(f => !C.host.has(f)), { windows: [], linux: ["message.cancel"], macos: ["message.cancel", "menu.guild"] }[platform]);
     const h = await bundle("cinder/host");
     check(`desktop ${platform}: cinder/host`, [h.hostPlatform(), h.hostHas("toast"), h.hostState("keys"), h.hostInfo().client], [platform, true, "yes", "phoenix"]);
+}
+{
+    // The core loads cinder.js before its hooks go in, and says so when they are (core/js.cpp cinder_js_start).
+    let hooked = false;
+    const C = bootCinder({ ...base, composerAtEnter: () => hooked, serverMenus: () => hooked });
+    const before = ["message.cancel", "menu.guild"].map(C.host.state);
+    hooked = true;
+    C.hostReady();
+    check("what depends on a hook is known once the hooks are in", [before, ["message.cancel", "menu.guild"].map(C.host.state)], [["no", "no"], ["yes", "yes"]]);
 }
 {
     const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, client: "phoenix" }) }, { without: ["toast", "keyWant"] });

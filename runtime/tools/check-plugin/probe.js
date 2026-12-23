@@ -14,8 +14,8 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
     // leave absent functions to Cinder's stand-ins so calls generate real host notes.
     if (!info.features) {
         for (const key of nativeNames) native[key] = noop;
-        // The desktop API exists on all three platforms but reports true only on Windows.
-        if (native.serverMenus) native.serverMenus = () => info.platform === "windows";
+        // The desktop API exists on all three platforms but reports false on macOS.
+        if (native.serverMenus) native.serverMenus = () => info.platform !== "macos";
     } else if (info.features.toast === "yes") native.toast = noop;
     Object.assign(native, {
         hostInfo: () => JSON.stringify(info),

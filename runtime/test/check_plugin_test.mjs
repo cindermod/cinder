@@ -91,15 +91,15 @@ check("unsupported hosts stay off", statuses(keys), { ...all, "ios-react-native"
 // Older desktop cores lack the helper. Exercise the public API when it is present.
 if (NATIVE_NAMES.has("serverMenus")) {
     const menus = report(fixture("ServerMenus", `
-        requires: ["menu.guild"],
         start() {
-            if (hasServerMenus() !== (hostPlatform() === "windows")) throw new Error("wrong menu fallback");
+            if (hostPlatform() !== "ios" && hasServerMenus() === (hostPlatform() === "macos")) throw new Error("wrong menu fallback");
         }`, `
         import { hasServerMenus } from "@api/ContextMenu";
         import { hostPlatform } from "cinder/host";
     `));
-    check("server menus on Windows, fallback on Linux and macOS", statuses(menus),
-        { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
+    check("server menus on Windows and Linux, fallback on macOS", statuses(menus), all);
+    const needs = report(fixture("NeedsServerMenus", 'requires: ["menu.guild"], start() {}'));
+    check("a plugin that needs them stays off on macOS", statuses(needs), { ...all, macos: "off", "ios-react-native": "off", "ios-phoenix": "off" });
 }
 
 const unknown = report(fixture("Typo", 'requires: ["message.sent"], start() {}'), 1);
