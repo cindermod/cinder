@@ -108,20 +108,26 @@ def check(draft, index, known):
         need("fixed_in" not in e or brokenlist.version(e["fixed_in"]), f'{at}: fixed_in must be like "0.56.0"')
 
 
+def off_as_long(e, entries):
+    """The symbols that entries turn off for the Discord of entry e, for at least as long as e counts."""
+    def until(x):
+        return brokenlist.version(x["fixed_in"]) if x.get("fixed_in") else (float("inf"),)
+    return {s for x in entries if (x["platform"], x["build"]) == (e["platform"], e["build"]) and until(x) >= until(e) for s in x.get("symbols", [])}
+
+
 def hooks_left(e, others, system):
     """What stays hooked for the plugins of entry e, with the symbols that would end it. others: the
-    symbols that are off for the same Discord."""
+    symbols that are off for as long (off_as_long)."""
     out = []
     for n, (own, shared) in sorted(mapimpact.hooks(set(e.get("plugins", [])), system).items()):
         still = [(what, [s for s in symbols if s not in others]) for what, symbols in shared]
         still = [(what, symbols) for what, symbols in still if symbols]
-        if own or shared and not still:
-            continue
         if not shared:
-            out.append(f"  {n} has no hook of its own, and this tool knows no other that it works through. If Discord itself crashes, "
-                       "find the symbol in the crash report and add it")
+            out.append(f"  no shared hook known for {n}, check by hand")
+        if not still:
             continue
-        out.append(f"  CAREFUL: {n} has no hook of its own. Cinder's hooks it works through stay in, so a crash in one of them goes on:")
+        out.append(f"  CAREFUL: {n}'s own hooks go out, but these stay in, so a crash in one of them goes on:" if own else
+                   f"  CAREFUL: {n} has no hook of its own. Cinder's hooks it works through stay in, so a crash in one of them goes on:")
         for what, symbols in still:
             can = [s for s in symbols if not NEEDED_SYMBOLS.fullmatch(s)]
             out.append(f"    {what}: " + (f'add to "symbols": {", ".join(can)}' if can else "Cinder needs that one, only an update can help"))
@@ -138,8 +144,7 @@ def words(draft, index, known):
             out.append(f"  off: the plugin {n}" + (f". CAREFUL: it protects {guard[n]}. People who use it lose that" if n in guard else ""))
         for n in e.get("features", []):
             out.append(f"  off: {known[n][0].lower()}{known[n][1:]} (plugins that only work through it are off)")
-        others = {s for x in draft["entries"] if (x["platform"], x["build"]) == (e["platform"], e["build"]) for s in x.get("symbols", [])}
-        out += hooks_left(e, others, system)
+        out += hooks_left(e, off_as_long(e, draft["entries"]), system)
         if e.get("symbols"):
             out.append(f"  Cinder no longer uses these places in Discord: {', '.join(e['symbols'])}")
             touched = mapimpact.plugins(e["symbols"], system, index)

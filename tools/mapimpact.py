@@ -48,13 +48,21 @@ USES = {
 THEMES = ("themes", None)          # its group holds the toasts too, which don't need the theme symbols
 
 # Hooks that Cinder puts in for whichever plugins want them, on or off: (what they are at, what a plugin
-# that works through them has in its source, the symbols hooked). A plugin's own hooks aren't here.
+# that works through them has in its source, the symbols hooked). A plugin's own hooks aren't here, nor those
+# of Cinder's connection to Discord, web requests, toasts and notice bar: they are always in (docs/patch-maps.md).
+_IN_LISTS = r"\brenderMemberListDecorator\b|\baddMemberListDecorator\b"
+_BY_MESSAGES = r"\brenderMessageDecoration\b|\baddMessageDecoration\b"
 HOOKS = [
-    ("names in the member list", r"\brenderMemberListDecorator\b|\baddMemberListDecorator\b|\btext\.memberRow\b", ("member_row_a", "member_row_b", "member_row_c")),
-    ("the name and time of a message", r"\brenderMessageDecoration\b|\baddMessageDecoration\b|\bmessageAuthorName\b|\bmessageReplyName\b",
+    ("names in the member list", _IN_LISTS + r"|\btext\.memberRow\b", ("member_row_a", "member_row_b", "member_row_c")),
+    ("names in the list of private chats", _IN_LISTS, ("dm_row_render",)),
+    ("names with an effect", _IN_LISTS, ("display_name_paint", "display_name_paint_40", "display_name_glyphs")),
+    ("the space above private chats", r"\bdm-top:", ("dm_row_render", "dm_list_keys", "dm_list_heights")),
+    ("the name and time of a message", _BY_MESSAGES + r"|\bmessageAuthorName\b",
      ("header_author_name", "header_time_build")),
     ("names in a voice channel", r"\bkind === \"voice\"", ("voice_name_leaf", "voice_user_row")),
-    ("the painting of text", r"\brender_install\(|\bshiki_code_color\(|\bkind === \"(?:mention|typing|roleHeader)\"",
+    # (icons next to names are painted as part of the text)
+    ("the painting of text", r"\brender_install\(|\bshiki_code_color\(|\bkind === \"(?:mention|typing|roleHeader)\"|\b(?:icon|image)Marker\b"
+     rf"|\A(?s:(?=.*(?:{_IN_LISTS}|{_BY_MESSAGES}))(?=.*<(?:svg|PhoenixIcon)\b))",
      ("text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs")),
     ("the making of short texts", r"\bcinder_smolstr_filter\(", ("smolstr_new",)),
     ("the check for Discord's experiments", r"\bexperiment_overrides_install\(", ("experiment_eval_bool",)),
@@ -64,7 +72,7 @@ HOOKS = [
     ("clicks on channels", r"\bonChannelClick\b", ("channel_list_click",)),
     ("clicks on messages", r"\bonMessageClick\b|\bkeybindsNeedMessageClicks\b", ("click_row_render",)),
     ("the space above a message's text", r"\brenderMessageAccessory\b|\baddMessageAccessory\b", ("msg_text_build",)),
-    ("Enter in the message box", r"\bonBeforeMessageSend\b|^\s*commands:", ("submit_classify", "autocomplete_enter")),
+    ("Enter in the message box", r"\bonBeforeMessageSend\b|\brefuseSend\b|^\s*commands:", ("submit_classify", "autocomplete_enter")),
     ("the sticker picker", r"\bstickerToDraft\b", ("composer_sticker_draft",)),
     ("the buttons next to the message box", r"\bchatBarButton\b|\baddChatBarButton\b",
      ("ui_site_chatbar_gift", "ui_site_chatbar_gif", "ui_site_chatbar_sticker", "ui_site_chatbar_emoji", "ui_site_chatbar_apps", "ui_site_chatbar_send")),

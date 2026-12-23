@@ -126,8 +126,8 @@ def still_in(tmp_path, plugin, symbols="", *more):
     code, text = run("show", draft(tmp_path, entry, *more))
     assert code == 0
     lines = iter(text.split("\n"))
-    if not any(line.startswith(f"  CAREFUL: {plugin} has no hook of its own") for line in lines):
-        assert "no hook of its own" not in text
+    if not any(line.startswith((f"  CAREFUL: {plugin} has no hook of its own", f"  CAREFUL: {plugin}'s own hooks go out, but these stay in")) for line in lines):
+        assert "stay in" not in text
         return {}
     out = {}
     for line in lines:
@@ -152,7 +152,7 @@ def test_a_plugin_whose_hook_stays_in_is_named_with_the_symbols(tmp_path, plugin
     if rest:                                                        # half of one: the other half is still in
         assert still_in(tmp_path, plugin, first)[what] == f'add to "symbols": {rest}'
     # all of them named, as told: nothing left to say
-    named = ", ".join(v.split(": ", 1)[1] for v in said.values())
+    named = ", ".join(dict.fromkeys(s for v in said.values() for s in v.split(": ", 1)[1].split(", ")))
     assert still_in(tmp_path, plugin, named) == {}
     # named in another entry for the same Discord: fine too; for another Discord: not
     for build, left in (("2.0.101321", {}), ("2.0.5", said)):
@@ -168,11 +168,43 @@ def test_role_colors_with_only_the_voice_rows_named(tmp_path):
     assert still_in(tmp_path, "RoleColorEverywhere", "voice_name_leaf, voice_user_row") == {"the painting of text": f'add to "symbols": {PAINT}'}
 
 
-def test_what_stays_in_is_said_right(tmp_path):
-    def show(plugin):
-        return run("show", draft(tmp_path, {**ENTRY, "plugins": [plugin], "symbols": []}))[1]
-    assert "no hook of its own" not in show("PinDMs") and "no hook of its own" not in show("GifPaste")
-    assert "knows no other that it works through" in show("NoF1") and "CAREFUL" not in show("NoF1")
+@pytest.mark.parametrize("plugin", ["PlatformIndicators", "UserVoiceShow"])
+def test_names_in_private_chats_and_icons_next_to_names(tmp_path, plugin):
+    said = still_in(tmp_path, plugin)
+    assert said["names in the list of private chats"] == 'add to "symbols": dm_row_render'
+    assert said["names with an effect"] == 'add to "symbols": display_name_paint, display_name_paint_40, display_name_glyphs'
+    assert said["the painting of text"] == f'add to "symbols": {PAINT}'
+    assert "names in the list of private chats" not in still_in(tmp_path, "ForceOwnerCrown")      # servers only
+
+
+def test_a_plugin_with_hooks_of_its_own_can_leave_shared_ones_in(tmp_path):
+    said = still_in(tmp_path, "PinDMs", "dm_sort_key")
+    assert said["pop-up windows"] == 'add to "symbols": workspace_lookup' and "dm_row_render" in said["the space above private chats"]
+    assert still_in(tmp_path, "CharacterCounter") == {"the making of short texts": "Cinder needs that one, only an update can help"}
+    text = run("show", draft(tmp_path, {**ENTRY, "plugins": ["PinDMs"]}))[1]
+    assert "PinDMs's own hooks go out, but these stay in" in text
+    assert still_in(tmp_path, "ReplyTimestamp") == {}
+
+
+@pytest.mark.parametrize("plugin_until, symbols_until, told", [
+    ("0.57.0", "0.56.0", True), ("0.57.0", "0.57.0", False), ("0.9.0", "0.10.0", False), ("0.57.0", None, False), (None, "0.57.0", True), (None, None, False),
+])
+def test_symbols_that_come_back_earlier_dont_count(tmp_path, plugin_until, symbols_until, told):
+    def entry(until, **names):
+        e = {"platform": "windows", "build": "2.0.101321", "why": "Moved", **names}
+        return {**e, "fixed_in": until} if until else e
+    code, text = run("show", draft(tmp_path, entry(plugin_until, plugins=["LoadingQuotes"]), entry(symbols_until, symbols=["loading_tip_text"])))
+    assert code == 0 and ("CAREFUL: LoadingQuotes" in text) == told
+
+
+def test_a_plugin_without_a_known_shared_hook_is_said(tmp_path):
+    for plugin in ("NoF1", "GifPaste", "ReplyTimestamp"):
+        code, text = run("show", draft(tmp_path, {**ENTRY, "plugins": [plugin], "symbols": []}))
+        assert code == 0 and f"no shared hook known for {plugin}, check by hand" in text and "CAREFUL" not in text
+    assert "check by hand" not in run("show", draft(tmp_path, {**ENTRY, "plugins": ["LoadingQuotes"], "symbols": ["loading_tip_text"]}))[1]
+
+
+def test_the_table_of_shared_hooks_is_right():
     # every symbol in the table exists, and somewhere in the runtime
     for what, _, symbols in mapimpact.HOOKS:
         assert all(cinder_symbols.is_declared(s) for s in symbols), what
