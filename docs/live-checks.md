@@ -69,6 +69,24 @@ Windows, 2.0.101989. In the test server, with messages from both test accounts, 
 8. Plugin off: Discord's colours again.
 The log has `header: author name of <id> coloured`.
 
+## RevealAllSpoilers
+Passed in a Windows Sandbox test build (0.67.13, `5f30fca5`): steps 1, 2 and 4, 5 with nothing left open, and
+the double click in 7. Not tried: 3, 6 and 8. Needs a patch map with `spoiler_is_open`, else it stays off.
+
+Windows, 2.0.101989. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
+several lines, one with a spoiler in an embed, and an image marked as spoiler.
+1. Plugin on, Ctrl+click on the message with 3: all three open at once, no other message changes.
+2. Ctrl+Shift+click: the text spoilers of the channel's last 100 messages open (as many as Cinder keeps),
+   and those of the clicked message, also when it is older. The image stays hidden.
+3. Message menu on one that is still closed: "Reveal Spoilers" opens it. The item is missing on open
+   ones and on messages without a spoiler.
+4. A plain click on a closed spoiler opens only that one, as before.
+5. Open another channel and come back: only the ones opened by a plain click may still be open.
+6. Rows keep the right height, scrolling a long channel stays smooth.
+7. With MessageClickActions on: double-click still edits or replies, Ctrl+click does not.
+8. Plugin off: the ones it opened are hidden again, Ctrl+click does nothing.
+The log has `spoilers: hook MH_OK`.
+
 ## StickerPaste
 Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.

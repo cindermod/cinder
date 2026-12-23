@@ -602,6 +602,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
     { extern bool channel_list_install(); channel_list_install(); }
+    // Opened spoilers: only on the builds it lists itself.
+    { extern bool spoilers_install(); spoilers_install(); }
     // Clicks on channel rows: only on the builds it lists itself.
     { extern bool channel_click_install(); channel_click_install(); }
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,

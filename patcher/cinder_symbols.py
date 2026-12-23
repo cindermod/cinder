@@ -183,6 +183,9 @@ GROUPS = [
         ("click_msg_reply_handler", "w", ""),
         ("chat_pane_type_id", "w", ""),
     ]),
+    ("Opened spoilers (ui/spoilers.cpp)", [
+        ("spoiler_is_open", "w", ""),
+    ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
         ("msg_text_build", "wm", ""),
         ("ui_node_new_node", "wm", ""),
