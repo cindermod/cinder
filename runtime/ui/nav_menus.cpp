@@ -146,7 +146,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
     std::vector<std::pair<std::string, NavMenuPatch>> native;
     { std::lock_guard<std::mutex> lk(g_native_mu); native = g_native; }
     for (const auto& [plugin, patch] : native) {
-        if (!cinder_plugin_enabled(plugin.c_str(), true)) continue;
+        if (!cinder_plugin_enabled(plugin.c_str(), false)) continue;
         std::vector<MenuItem> add;
         try { patch(c.nav, c.a, c.b, add); }
         catch (...) { vp_log("menus: patch of %s threw", plugin.c_str()); continue; }

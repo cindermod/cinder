@@ -92,6 +92,21 @@ int main() {
     }
     check(true, "native helpers registered and portable (macOS can call them)");
 
+    // ---- Off until somebody turns it on ---------------------------------------------------------
+    {
+        const char* CREATE = R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"101","channel_id":"909","content":"first","author":{"id":"42","username":"alice"}}})J";
+        const char* EDIT = R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"101","channel_id":"909","content":"second","edited_timestamp":"2026-12-14T01:01:00Z","author":{"id":"42","username":"alice"}}})J";
+        const char* DEL = R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"101","channel_id":"909"}})J";
+        check(!PluginDef{}.enabledByDefault, "a plugin that says nothing is off");
+        feed("MESSAGE_CREATE", CREATE);
+        feed("MESSAGE_UPDATE", EDIT);
+        check(entry("909", "101").is_null() && feed("MESSAGE_DELETE", DEL).empty(), "nobody chose: nothing is kept");
+        settings("");
+        feed("MESSAGE_CREATE", CREATE);
+        feed("MESSAGE_UPDATE", EDIT);
+        check(!entry("909", "101").is_null() && !feed("MESSAGE_DELETE", DEL).empty(), "turned on: edits and deletes are kept");
+    }
+
     // ---- Other people's messages ----------------------------------------------------------------
     check(feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","s":5,"op":0,"d":{"id":"111","channel_id":"900","guild_id":"800","content":"hello there","timestamp":"2026-12-14T01:00:00Z","author":{"id":"42","username":"alice","global_name":"Alice"},"attachments":[{"id":"1","filename":"cat.png","url":"https://cdn/cat.png","size":123}],"embeds":[],"mentions":[{"id":"7"}]}})J").empty(), "create passes through");
     feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"112","channel_id":"901","content":"dm text","author":{"id":"43","username":"bob"}}})J");

@@ -672,7 +672,7 @@ std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
     // READY and the channel events are read even while the plugin is off: the user's id decides
     // which messages are their own once it is turned on (their own edits are never rewritten), and
     // the channels' parents which are ignored.
-    if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", true)) return {};
+    if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", false)) return {};
     // GUILD_CREATE can be megabytes (copying 1.6 MB costs ~0.5 ms here): only while ignoreChannels
     // lists something. Servers in READY and the small channel events are always read.
     if (t == "GUILD_CREATE" && !ignores_channels()) return {};
