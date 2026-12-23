@@ -8,13 +8,13 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named'
+$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
 }
 $DryRun = $false
-$lists = 'CinderDirs', 'CinderFiles', 'CinderData', 'CinderApps', 'CinderAppFiles'
+$lists = 'CinderDirs', 'CinderFiles', 'CinderData', 'CinderLeft', 'CinderApps', 'CinderAppFiles'
 foreach ($name in $lists) {
     $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true)
     . ([scriptblock]::Create($a.Extent.Text))
@@ -44,6 +44,7 @@ function Run([string]$Side, [bool]$All) {
     $script:CinderHome = Join-Path $top "Cinder$(if ($Side -ne 'stable') { "\$Side" })"
     $script:ProgramsDir = Join-Path $top 'programs'; $script:DesktopDir = Join-Path $top 'desktop'
     $script:RunKey = "$reg\Run"; $script:RunOnceKey = "$reg\RunOnce"; $script:UninstallKey = "$reg\Uninstall\Cinder$(if ($Side -ne 'stable') { "-$Side" })"
+    Start-Remover   # (as Do-Uninstall: the folder can be a new one)
     foreach ($f in $ours + $users + $(if ($Side -eq 'stable') { $never })) {
         $p = Join-Path $script:CinderHome $f
         New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x')

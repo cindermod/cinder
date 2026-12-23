@@ -11,7 +11,7 @@ foreach ($name in 'Lock-Held', 'App-Leftovers') {
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
 }
-$script:logged = @()
+$script:logged = @(); $script:Away = $null
 function Log([string]$Text) { $script:logged += $Text }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { $script:logged += "+ $What"; & $Do }
 
@@ -53,6 +53,11 @@ Remove-Item -LiteralPath $h -Recurse -Force
 # an app.old without Cinder.exe is not a Cinder: app.prev is used
 $h = New-Home @('app.prev'); New-Item -ItemType Directory -Force -Path "$h\app.old" | Out-Null; App-Leftovers
 Check 'an app.old without Cinder.exe is skipped' ((App-Is 'app.prev') -and (Test-Path -LiteralPath "$h\app.old"))
+Remove-Item -LiteralPath $h -Recurse -Force
+
+# Cinder's folder is a link to somebody else's (Linked-Elsewhere): nothing in there moves
+$h = New-Home @('app.old'); $script:Away = 'D:\theirs'; App-Leftovers; $script:Away = $null
+Check 'somebody else''s folder: nothing moves' ((Test-Path -LiteralPath "$h\app.old") -and -not (Test-Path -LiteralPath "$h\app"))
 Remove-Item -LiteralPath $h -Recurse -Force
 
 # app there: nothing moves
