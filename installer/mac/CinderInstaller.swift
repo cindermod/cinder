@@ -393,7 +393,9 @@ func doInstall(dock: Bool, takeover: Bool?, map: ChosenMap? = nil, direct: Bool 
     }
 
     if map != nil {
-        if let done = prepare(["--map-file", chosenMapPath, "--map-sha256", map!.sha256], direct: direct, r) { return done }
+        if prepare(["--map-file", chosenMapPath, "--map-sha256", map!.sha256], direct: direct, r) != nil {
+            return "!Cinder is installed, but macOS could not start it, so your patch map was not used. Click Repair / Update to try again." + takeoverNote
+        }
         if readResult()?.0 == "ok" {
             guard ownMap()?.sha256 == map!.sha256 else {   // the launcher compares it too
                 let after = doNormalMap(direct: direct, r)
@@ -404,7 +406,7 @@ func doInstall(dock: Bool, takeover: Bool?, map: ChosenMap? = nil, direct: Bool 
         }
         if ["mapfile", "failed"].contains(readResult()?.0) {
             let why = readResult()!.1
-            if let done = prepare([], direct: direct, r) { return done }
+            if let done = prepare([], direct: direct, r) { return "!Your patch map was not used: \(why). " + String(done.dropFirst()) + takeoverNote }
             return "!Your patch map was not used: \(why). " + String(firstBuildOutcome(dock: dock).dropFirst()) + ownMapNote() + takeoverNote
         }
         return firstBuildOutcome(dock: dock) + takeoverNote   // blocked, or it did not finish
@@ -413,16 +415,26 @@ func doInstall(dock: Bool, takeover: Bool?, map: ChosenMap? = nil, direct: Bool 
     return firstBuildOutcome(dock: dock) + ownMapNote() + takeoverNote
 }
 
+/// The own map a build was made with (its build.json). The launcher can refuse the kept one and fail to delete
+/// it: then own-map.json is still there, but the build doesn't use it.
+func builtWith(_ build: String) -> String? {
+    guard let d = try? Data(contentsOf: URL(fileURLWithPath: "\(buildsDir)/\(build)/build.json")),
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+    return o["own_map"] as? String
+}
+
 /// After Install or Repair without a new file: the map chosen before stays, and the user should know.
 func ownMapNote() -> String {
-    guard readResult()?.0 == "ok", let own = ownMap() else { return "" }
+    guard let (code, build) = readResult(), code == "ok", let own = ownMap(), builtWith(build) == own.sha256 else { return "" }
     return " It still uses your own patch map \(own.sha256.prefix(8)) until Discord updates. To take it out: Advanced, \"Use the normal map again\"."
 }
 
 /// "Use the normal map again": only a new build of the installed Cinder.
 func doNormalMap(direct: Bool = false, _ r: Reporter) -> String {
     guard exists(cinderExe) else { return "!Cinder is not installed." }
-    if let done = prepare(["--no-map-file"], direct: direct, r) { return done }
+    if prepare(["--no-map-file"], direct: direct, r) != nil {
+        return "!macOS could not start Cinder. Your own patch map is " + (exists(ownMapPath) ? "still there." : "out.")
+    }
     switch readResult() {
     case ("ok", _)?: return "+Cinder uses the normal patch map again."
     case ("mapfile", let why)?: return "!Nothing was changed: \(why)."
@@ -434,7 +446,8 @@ func doNormalMap(direct: Bool = false, _ r: Reporter) -> String {
     return String(outcome.prefix(1)) + gone + String(outcome.dropFirst())
 }
 
-/// `Cinder --build-only` with these arguments more. How it ended is in readResult(). Non-nil: the final text.
+/// `Cinder --build-only` with these arguments more. How it ended is in readResult(). Non-nil: macOS could not
+/// start it, with the text for a normal install.
 func prepare(_ extra: [String], direct: Bool, _ r: Reporter) -> String? {
     r.status("Preparing Discord (first start): starting...")
     try? fm.removeItem(atPath: progressPath)

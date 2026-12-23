@@ -405,6 +405,6 @@ def test_the_installer_and_the_launcher_agree():
     with open(os.path.join(cm.REPO, "installer", "mac", "CinderInstaller.swift"), encoding="utf-8") as f:
         swift = f.read()
     for text in ('"/own-map.json"', '["--map-file", chosenMapPath, "--map-sha256", map!.sha256]', "ownMap()?.sha256 == map!.sha256", '["--no-map-file"]', '"map_sha256"', '"mapfile"',
-                 "16 << 20"):
+                 "16 << 20", 'o["own_map"] as? String', "builtWith(build) == own.sha256"):
         assert text in swift, text
     assert mapapply.MAX_MAP_BYTES == 16 << 20 and os.path.basename(cm.OWN_MAP_PATH) == "own-map.json"
