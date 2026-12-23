@@ -85,6 +85,11 @@ int wmain(int argc, wchar_t** argv) {
         fwprintf(stdout, L"%ls%ls\n", enabled(kUninstall) ? L"on" : L"off", say.c_str());
         return 0;
     }
+    if (std::wstring(argv[1]) == L"aside") {   // what an install does with an old copy of app
+        bool done = set_aside(OpenFolder(cinder_home()), L"app.old");
+        fwprintf(stdout, L"%ls%ls\n", done ? L"done" : L"stays", kept_files.empty() ? L"" : L", kept");
+        return 0;
+    }
     // (this harness has no Cinder in it to unpack: an install gets as far as that, or is refused before)
     std::wstring said = std::wstring(argv[1]) == L"install" ? do_install(false) : std::wstring(argv[1]) == L"--uninstall" ? uninstall(GetEnvironmentVariableW(L"T_PURGE", purge, 8) != 0) : L"links" + give_back();
     fwprintf(stdout, L"%ls%ls\n", said.c_str(), held_said.empty() ? L"" : (L" [" + held_said + L"]").c_str());
@@ -739,6 +744,36 @@ def test_an_install_keeps_what_is_not_cinders_in_app(pc, listed):
         assert files(os.path.join(kept, d)) == ["_internal/mine.txt", *([] if listed else ["_internal/old.dll"]), "notes/a.txt"]
     assert {Path(kept, d, "notes", "a.txt").read_text() for d in os.listdir(kept)} == {"app/notes/a.txt", "app.prev/notes/a.txt"}
     assert [n for n in files(pc.home) if not n.startswith("kept-files/")] == ["app/Cinder.exe", "app/_internal/a.dll", "app/version.txt", "app/vpcore.dll", "install.ps1"]
+
+
+@pytest.mark.parametrize("script", [False, True])
+@pytest.mark.parametrize("what, said, kept", [
+    ("listed", "done", ["_internal/mine.txt"]), ("no list", "done", ["_internal/mine.txt", "_internal/old.dll"]), ("only Cinder's", "done", None),
+    ("not readable", "done", ["Cinder.exe", "_internal/mine.txt", "_internal/old.dll", "cinder-files.txt/x"]), ("in use", "stays", None), ("a Discord", "stays", None)])
+def test_an_old_copy_of_app_makes_room(pc, what, said, kept, script):
+    """CinderInstaller.exe and install.ps1 the same: Cinder's files go, the rest is in kept-files afterwards, or stays where it was."""
+    for n in ("Cinder.exe", "_internal/old.dll", *(["_internal/mine.txt"] if what != "only Cinder's" else [])):
+        pc.put("app.old/" + n)
+    if what == "not readable":
+        pc.put("app.old/cinder-files.txt/x")   # (a folder of that name)
+    elif what != "no list":
+        pc.put("app.old/cinder-files.txt", "Cinder.exe\n_internal/old.dll\n")
+    if what == "a Discord":
+        tree(os.path.join(pc.home, "app.old", "mine"), "phoenix-2.0.9/Discord.exe", ".cinder-phoenix")
+    before = files(pc.home)
+    with open(os.path.join(pc.home, "app.old", "Cinder.exe")) if what == "in use" else contextlib.nullcontext():
+        got = pc.steps("Set-Aside \"$script:CinderHome\\app.old\"") if script else pc.start(f'"{pc.exe}" aside')
+    assert got.startswith("done") if said == "done" else got.startswith("stopped: " if script else "stays"), got
+    if what == "a Discord":
+        assert files(pc.home) == before
+    elif said == "stays":
+        assert os.path.exists(os.path.join(pc.home, "app.old", "_internal", "mine.txt")) and not os.path.exists(os.path.join(pc.home, "kept-files"))
+    elif kept is None:
+        assert files(pc.home) == [] and not os.path.exists(os.path.join(pc.home, "app.old"))
+    else:
+        day, = os.listdir(os.path.join(pc.home, "kept-files"))
+        assert re.fullmatch(r"\d{4}-\d\d-\d\d", day) and files(os.path.join(pc.home, "kept-files", day)) == kept
+        assert not os.path.exists(os.path.join(pc.home, "app.old"))
 
 
 def test_an_install_into_somebody_elses_folder_stops_first(pc):

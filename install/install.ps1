@@ -2930,7 +2930,10 @@ function Set-Aside([string]$Folder) {
     if (-not (Is-There $Folder)) { return }
     if (-not (Is-Link $Folder) -and (Has-Phoenix $Folder)) { throw "$Folder is still there: a copy of Discord's app is, or may be, in it. Move that somewhere else, then try again" }
     $known = $true
-    try { [void](App-Names $Folder) } catch { $known = $false; Log "the whole of $Folder is kept: $_" }
+    try {
+        if ([IO.Directory]::Exists((Raw-Path "$Folder\cinder-files.txt"))) { throw 'cinder-files.txt is a folder' }
+        [void](App-Names $Folder)
+    } catch { $known = $false; Log "the whole of $Folder is kept: $_" }
     if ($known) { Remove-App $Folder }
     if (-not (Is-There $Folder)) { return }
     if ([CinderRemover2]::Halted) { throw "$Folder was changed by something else at the same time" }

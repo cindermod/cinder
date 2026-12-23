@@ -1297,7 +1297,7 @@ std::wstring install_app(bool desktop) {
     if (!set_aside(home, L"app.old")) {
         clear(L"app.setup");
         watch_again();
-        return L"!Nothing was changed: " + old + L" is an old copy of Cinder and can't be moved out of the way. Close programs that use it, then try again.";
+        return L"!Cinder was not changed: " + old + L" is left from an earlier install and can't be moved out of the way. Close programs that use it, then try again.";
     }
     // This program can be the one in app: out of there first, as a running program can be moved but not deleted.
     const std::wstring exe_in_app = app + L"\\CinderInstaller.exe", moved = cinder_home() + L"\\CinderInstaller.removing.exe";
@@ -1585,12 +1585,12 @@ bool set_aside(const OpenFolder& home, const std::wstring& name) {
     const std::wstring from = home.path + L"\\" + name, in = home.path + L"\\kept-files";
     std::vector<std::wstring> names;
     std::wstring stayed, discords;
-    if (home.find(name).link() || app_names(from, &names)) {
-        if (!remove_app(home, name, L"", &stayed, &discords).empty() || !discords.empty()) return false;
-    } else {
-        OpenFolder dir(home, home.find(name), false);
-        if (!dir.open() || has_phoenix(dir)) return false;
+    const Entry e = home.find(name);
+    if (e.folder() && !e.link()) {
+        OpenFolder dir(home, e, false);
+        if (!dir.open() || has_phoenix(dir)) return dir.gone();
     }
+    if ((e.link() || app_names(from, &names)) && (!remove_app(home, name, L"", &stayed, &discords).empty() || !discords.empty())) return false;
     if (!halted.empty()) return false;
     if (home.find(name).name.empty()) return true;
     if (!make_dirs(in)) return false;
