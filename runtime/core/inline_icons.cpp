@@ -876,7 +876,7 @@ void start_downloads() {
                 g_wake_set = true;
                 const auto wait = g_downloads.minute_full_for() + std::chrono::milliseconds(50);
                 std::thread([wait] {
-                    std::this_thread::sleep_for(wait);
+                    image_policy::wait(wait);
                     { std::lock_guard<std::mutex> again(g_mu); g_wake_set = false; }
                     start_downloads();
                 }).detach();

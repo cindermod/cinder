@@ -9,7 +9,7 @@ import unittest
 import build
 import build_coverage as coverage
 import handbook
-from check_export import PreviewCheck
+from check_export import PreviewCheck, check_names
 
 
 class SiteTests(unittest.TestCase):
@@ -19,6 +19,24 @@ class SiteTests(unittest.TestCase):
         page.feed('<style>.defaultChecked { color: green }</style><!-- defaultChecked -->')
         with self.assertRaisesRegex(ValueError, 'Visible defaultChecked'):
             page.feed('<p>Leave <strong>this option</strong> defaultChecked.</p>')
+
+    def test_author_ids(self):
+        # Saved settings refer to these. Another rule would drop every hidden or renamed author.
+        self.assertEqual(build.author_id('Alice'), '3bc51062973c')
+        self.assertNotEqual(build.author_id('Alice'), build.author_id('alice'))
+
+    def test_exported_author_names(self):
+        names = {'Alice', 'Aria'}
+        check_names('library.html', '<nav aria-label="Primary">Malice</nav>', names)
+        for leak in ('<a>Alice</a>', '{"name":"Alice"}', r'\"Alice\"', '<span>Alice</span>', '<p>By Alice, Bob</p>'):
+            with self.assertRaisesRegex(ValueError, 'author name'):
+                check_names('library.html', leak, names)
+        for leak in ('<dd>Alice’s work</dd>', "<p>Thanks to Alice's plugin</p>", '<p>Alice&#x27;s</p>', '{"a":"Alice’s work"}'):
+            with self.assertRaisesRegex(ValueError, 'author name'):
+                check_names('builds.html', leak, names)
+        with self.assertRaisesRegex(ValueError, 'author name'):
+            check_names('project.html', '<p>Based on work by <b>x</b> and Alice.</p>', names)
+        check_names('project.html', '<p aria-label="x">Malice’s</p><script>Alice.x()</script>', names)
 
     def test_public_ratings(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -34,7 +52,11 @@ class SiteTests(unittest.TestCase):
         plugins = build.catalog()
         self.assertGreaterEqual(len(plugins), 100)
         self.assertEqual(len(plugins), len(set(name for name, *_ in plugins)))
-        self.assertIn('Zerebos', build.plugin_authors(plugins)['authors'])
+        authors, credited = build.plugin_authors(plugins)
+        self.assertIn('Zerebos', authors.values())
+        self.assertEqual(set(credited), {name for name, *_ in plugins})
+        self.assertTrue(all(credited.values()))
+        self.assertEqual({i for ids in credited.values() for i in ids}, set(authors))
         self.assertIn('mailto:contact@inimi.dev', build.team())
 
     def test_plugin_name_differs_from_folder(self):
@@ -43,7 +65,7 @@ class SiteTests(unittest.TestCase):
         names = [name for name, *_ in plugins]
         self.assertEqual(names.count('SecretRingToneEnabler'), 1)
         self.assertNotIn('secretRingTone', names)
-        self.assertIn('href="/library#SecretRingToneEnabler"', build.plugin_authors(plugins)['authors'])
+        self.assertIn('SecretRingToneEnabler', build.plugin_authors(plugins)[1])
 
     def test_guide_examples(self):
         # Listings must show exactly what check_examples.py compiles, even after highlighting.

@@ -453,9 +453,9 @@ void load_all() {
     std::vector<ThemeInfo> themes;
     std::vector<Compiled> compiled;
     std::wstring dir = themes_dir();
-    CreateDirectoryW(dir.c_str(), nullptr);
+    if (!dir.empty()) CreateDirectoryW(dir.c_str(), nullptr);
     WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    HANDLE h = dir.empty() ? INVALID_HANDLE_VALUE : FindFirstFileW((dir + L"\\*").c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
@@ -598,7 +598,10 @@ bool repaint(void* app) {
 
 }  // namespace
 
-std::wstring themes_dir() { return native_page_cinder_dir() + L"\\themes"; }
+std::wstring themes_dir() {
+    std::wstring base = native_page_cinder_dir();
+    return base.empty() ? base : base + L"\\themes";
+}
 
 bool themes_init(uint8_t* /*exe*/) {
     for (int i = 0; i < T_COUNT; i++) {
