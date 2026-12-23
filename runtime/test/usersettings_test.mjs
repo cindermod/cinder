@@ -56,6 +56,27 @@ await saved;
 check("a login in between: nothing is sent for it", [failed, rest.filter(r => r.method === "PATCH").length], ["other", 1]);
 check("... and without a word of Discord's it is the default", now(), ["online", true, false, false]);
 
+// Two changes at once in one group: the second reads what the first left, or it would undo it.
+login("4", ALL);
+const count = rest.length, both = [status.updateSetting("idle"), game.updateSetting(true)];
+await settle();
+check("two changes at once: the second waits", rest.slice(count).map(r => r.method), ["GET"]);
+await answer({ settings: ALL });
+const kept = JSON.parse(rest.at(-1).body).settings;
+await answer({});
+await answer({ settings: kept });
+check("... and keeps the first one", bytes(rest.at(-1)), [0x5a, 17, 0x12, 3, 0x0a, 1, 0x78, 0x0a, 6, 0x0a, 4, 0x69, 0x64, 0x6c, 0x65, 0x1a, 2, 8, 1]);
+await answer({});
+await Promise.all(both);
+check("... both are known", now().slice(0, 2), ["idle", true]);
+
+// A login whose settings weren't seen, then a change of one group: the others are still asked for.
+login("5", undefined);
+flux("USER_SETTINGS_PROTO_UPDATE", { settings: { type: 1, proto: b64(0x32, 5, 0x8a, 1, 2, 8, 0) }, partial: true });
+const asked = [now(), rest.at(-1).method];
+await answer({ settings: ALL });
+check("one group alone isn't taken for all of them", [asked, now()], [[[null, null, null, null], "GET"], ["dnd", false, true, true]]);
+
 const unknown = getUserSettingLazy("made", "up");
 await settle();
 check("a setting Cinder has no place for", [unknown.getSetting() ?? null, await unknown.updateSetting(1).catch(() => "failed"), logs.filter(l => l.includes("made.up: not available")).length], [null, "failed", 1]);

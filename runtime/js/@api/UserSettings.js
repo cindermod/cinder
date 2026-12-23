@@ -66,7 +66,9 @@ function message(b, no) {
 let login = null, values = {};      // of this login
 let asked = null;                   // the login that a question is out for
 const listeners = new Set();
+const tell = () => { for (const fn of [...listeners]) try { C.callOwned(fn); } catch (e) { C.report("user settings", e); } };
 function take(proto, partial) {
+    if (login !== currentLogin() && partial) return;   // (one part alone would count as all of them: know() asks)
     if (login !== currentLogin()) { login = currentLogin(); values = {}; }
     try {
         const b = bytesOf(proto);
@@ -76,7 +78,7 @@ function take(proto, partial) {
             if (v !== undefined) values[name] = as.read(v); else if (!partial || g) values[name] = none;
         }
     } catch (e) { return C.report("your Discord settings", e); }
-    for (const fn of [...listeners]) try { C.callOwned(fn); } catch (e) { C.report("user settings", e); }
+    tell();
 }
 FluxDispatcher.subscribe("READY", C.unowned(e => { if (typeof e?.userSettingsProto === "string") take(e.userSettingsProto, false); }));
 FluxDispatcher.subscribe("USER_SETTINGS_PROTO_UPDATE", C.unowned(e => { if (e?.settings?.type === 1 && typeof e.settings.proto === "string") take(e.settings.proto, !!e.partial); }));
@@ -92,6 +94,25 @@ const know = C.unowned(() => {
     asked = mine;   // a plugin turned on later missed READY: Discord is asked once
     fetchAll().then(proto => take(proto, false)).catch(e => C.report("your Discord settings", e));
 });
+
+// A change sends its whole group, so one waits for the one before: each reads what that left.
+let changing = Promise.resolve();
+async function change(id, value, mine, owner) {
+    const { at: [groupNo, no], as, default: none } = SETTINGS[id];
+    const same = () => { if (!mine || mine !== currentLogin()) throw new Error("another account is logged in"); };
+    same();
+    // The group is sent as it is now with this one changed, so that the others in it stay.
+    const g = message(bytesOf(await fetchAll()), groupNo) ?? [], old = as.find(g, no);
+    same();
+    const next = typeof value === "function" ? C.runAs(owner, value, undefined, old !== undefined ? as.read(old) : none) : value;
+    const rest = [...fields(g)].filter(f => f[0] !== no).flatMap(([, , , start, end]) => g.slice(start, end));
+    const settings = btoa(String.fromCharCode(...field(groupNo, [...rest, ...as.write(no, next)])));
+    same();
+    await RestAPI.patch({ url: SETTINGS_URL, body: { settings } });
+    if (mine !== currentLogin()) return;
+    know();
+    if (login === mine) { values[id] = next; tell(); }
+}
 
 function definition(group, name) {
     const id = `${group}.${name}`, known = SETTINGS[id];
@@ -109,15 +130,10 @@ function definition(group, name) {
         },
         async updateSetting(value) {
             if (!known) { notHere(`the Discord setting ${id}`); throw new Error("Cinder can't change this Discord setting"); }
-            // The group is sent as it is now with this one changed, so that the others in it stay.
-            const mine = currentLogin(), { at: [groupNo, no], as, default: none } = known;
-            const g = message(bytesOf(await fetchAll()), groupNo) ?? [], old = as.find(g, no);
-            const next = typeof value === "function" ? value(old !== undefined ? as.read(old) : none) : value;
-            const rest = [...fields(g)].filter(f => f[0] !== no).flatMap(([, , , start, end]) => g.slice(start, end));
-            const settings = btoa(String.fromCharCode(...field(groupNo, [...rest, ...as.write(no, next)])));
-            if (mine !== currentLogin()) throw new Error("another account is logged in");
-            await RestAPI.patch({ url: SETTINGS_URL, body: { settings } });
-            if (mine === currentLogin()) { know(); if (login === mine) values[id] = next; }
+            const mine = currentLogin(), owner = C.currentOwner();
+            const changed = changing.then(() => change(id, value, mine, owner));
+            changing = changed.catch(() => { });
+            return changed;
         },
     };
 }
