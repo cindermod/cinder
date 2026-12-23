@@ -49,7 +49,7 @@ ended() {
 # ---- starting: Cinder's thread runs before main(), as soon as the library is loaded
 for display in "" wayland-test; do
   what="X11"; [ -z "$display" ] || what="Wayland"
-  seq "$runs" | WAYLAND_DISPLAY=$display xargs -P 8 -I N "$dir/start" "start$display.N" "$([ -z "$display" ] && echo loaded || echo keyboard)"
+  seq "$runs" | WAYLAND_DISPLAY=$display xargs -P 8 -I {} "$dir/start" "start$display.{}" "$([ -z "$display" ] && echo loaded || echo keyboard)"
   rc=0; ended "start$display" || rc=1
   check $rc "$what: $runs starts, none crashed"
   n=$(grep -lE 'js: [0-9]+ plugin\(s\) loaded, 0 failed' "$dir/start$display".*/data/vpcore.log | wc -l)
@@ -79,7 +79,7 @@ EOF
 check $rc "Cinder's start is the last initialiser of the library"
 
 # ---- quitting: exit() at any moment, with Cinder's threads at work. A user plugin keeps saving a setting and says so.
-seq "$runs" | xargs -P 8 -I N sh -c '"$0/start" quit.N exit $(( N * 4 ))' "$dir"
+seq "$runs" | xargs -P 8 -I {} sh -c '"$0/start" quit.{} exit $(( {} * 4 ))' "$dir"
 rc=0; ended quit || rc=1
 check $rc "$runs exits while Cinder starts, none crashed"
 for i in $(seq "$runs"); do
@@ -97,7 +97,7 @@ export default definePlugin({ name: "Busy", description: "saves", authors: [{ na
     } });
 EOF
 done
-seq "$runs" | xargs -P 8 -I N "$dir/start" busy.N saved 5
+seq "$runs" | xargs -P 8 -I {} "$dir/start" busy.{} saved 5
 rc=0; ended busy || rc=1
 check $rc "$runs exits while a plugin reads and saves settings, none crashed"
 python3 - "$dir" "$runs" <<'EOF' && rc=0 || rc=1
@@ -135,7 +135,7 @@ for how in "null 139" "null-handler 139" "null-once 139" "overflow 139" "threads
   check $rc "a crash ($how) is in the log, and goes on to who else handles it"
 done
 # When several threads crash at once, none may end the process while another still writes.
-seq "$runs" | xargs -P 8 -I N "$dir/start" several.N crash threads
+seq "$runs" | xargs -P 8 -I {} "$dir/start" several.{} crash threads
 n=$(cat "$dir"/several.*/data/vpcore.log | grep -c 'crash:   called from')
 rc=0; [ "$n" = "$runs" ] || rc=1
 check $rc "four threads that crash at once leave one whole report ($n of $runs)"
