@@ -326,7 +326,9 @@ void recover(bool preserved) {
     if (warning == g_warning) return;
     g_warning = warning;
     ++g_generation;
-    vp_log("settings: %s", warning.c_str());
+    // (the notice has paths, and the log goes to others: a folder can have a name in it that core/log_clean.h can't know)
+    vp_log("settings: %s%s", using_now, preserved ? "settings.json could not be read, a copy of it was kept."
+                                                  : "Saving is paused: settings.json can't be read, or there is no room for a copy of it.");
 }
 
 // At a write boundary, include outside edits under pending values even if the
@@ -409,14 +411,14 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
     if (ok) {
         g_disk = std::move(text);
         g_mtime = mtime;   // our own write is already in the cache; don't re-read it
-        if (g_failures) vp_log("settings: %s written again, after %u failed write(s)", utf8(path).c_str(), g_failures);
+        if (g_failures) vp_log("settings: settings.json written again, after %u failed write(s)", g_failures);
         g_failures = 0;
     } else {
         g_dirty = true;   // still not on disk: the writer tries again
         merge_under(g_pending, g_inflight);
         if (g_failures++ == 0)
-            vp_log("settings: cannot write %s; changes are kept and written when it works again (tried again "
-                   "after 1 s, then less often, up to every 60 s)", utf8(path).c_str());
+            vp_log("settings: cannot write settings.json; changes are kept and written when it works again (tried again "
+                   "after 1 s, then less often, up to every 60 s)");
     }
     g_inflight = json::object();
     g_cv->notify_all();
