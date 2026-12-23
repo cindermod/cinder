@@ -9,6 +9,8 @@
 #include "plugins/messageLogger/logger.h"
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <unistd.h>
@@ -38,10 +40,33 @@ static double rss_mb() {
 static const std::string kPage = "res:GET /channels/:id/messages";
 static std::string page(const std::string& body) { return cinder_js_http(kPage, "/channels/7/messages?limit=50", 200, body); }
 
+bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);   // core/js.cpp
+
+// A plugin of the test's own in the place of a built-in one (CINDER_JS_DIR), and its next version.
+static void plugin(const std::filesystem::path& dir, const std::string& fields, bool reload = true) {
+    std::filesystem::create_directories(dir / "out/gen/plugins/iLoveSpam");
+    std::ofstream(dir / "out/gen/plugins/iLoveSpam/index.js") << R"(import definePlugin from "@utils/types";
+        let seen = "";
+        export default definePlugin({ name: "iLoveSpam", description: "", authors: [], messageAuthorName: () => seen, )" << fields << " });";
+    static int times = 0;
+    const auto list = dir / "out/gen/.reload";
+    if (!reload) return;
+    std::ofstream(list) << "iLoveSpam\n";
+    std::filesystem::last_write_time(list, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5 * ++times));
+}
+// Whether fn says yes within ten seconds.
+template <class Fn>
+static bool soon(Fn&& fn) {
+    for (int i = 0; i < 20000; i++) { if (fn()) return true; usleep(500); }
+    return false;
+}
+
 int main(int, char** argv) {
     const std::filesystem::path dir = argv[1];
-    std::ofstream(dir / "settings.json") << R"({"plugins":{"MessageLogger":{"enabled":true},"FakeNitro":{"enabled":true},"Translate":{"enabled":true}}})";
+    std::ofstream(dir / "settings.json") << R"({"plugins":{"MessageLogger":{"enabled":true},"FakeNitro":{"enabled":true},"Translate":{"enabled":true},"iLoveSpam":{"enabled":true}}})";
     cinder_settings_init(dir / "settings.json");
+    setenv("CINDER_JS_DIR", argv[1], 1);
+    plugin(dir, R"(httpWatch: { "GET /channels/:id/messages"(b) { if (b[0].id === "5001") seen += "page "; } }, flux: { MESSAGE_CREATE() { seen += "event "; } })", false);
     msglog_open(dir / "msglog.jsonl");
     if (!cinder_js_init(dir / "userplugins")) { printf("FAIL: JavaScript did not start\n"); return 1; }
     cinder_js_start();
@@ -81,6 +106,20 @@ int main(int, char** argv) {
     ok("the memory READY was read with is given back", more <= 12, std::to_string(more) + " MB more");
     printf("     %.1f MB more than before a READY of %.1f MB\n", more, (double)ready.size() / 1e6);
 #endif
+
+    // Phoenix draws a page while JavaScript is busy with READY and has a message of the gateway's to come: the page
+    // doesn't wait for all of that, and its author is asked about once it is known ("\x01": not known).
+    std::string again = swap(ready, "\"s\":1", "\"s\":3"), name;
+    const size_t guild = again.find("{\"id\":\"5\""), first = again.find("},{\"id\":\"5\"") + 2 - guild;
+    std::string more_guilds;
+    while (more_guilds.size() < 9000000) more_guilds.append(again, guild, first);
+    again.insert(guild, more_guilds);
+    frame(again);
+    frame(R"({"t":"MESSAGE_CREATE","s":4,"op":0,"d":)" + message(5000, "x") + "}");
+    page("[" + message(5001, "x") + "]");
+    ok("the author of a message just loaded is known when a plugin is asked",
+       soon([&] { return cinder_js_message_author_name(5001, "alice", name); }) && name.find("page") != std::string::npos, name);
+    ok("... and it didn't wait for all of READY", soon([&] { return cinder_js_message_author_name(5001, "alice", name) && name.find("event") != std::string::npos; }) && name == "page event ", name);
     printf("%d/%d passed\n", total - fails, total);
     fflush(stdout);
     _exit(fails ? 1 : 0);   // (the JS thread runs on: no destructors)

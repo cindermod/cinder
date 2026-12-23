@@ -1351,6 +1351,9 @@ struct HttpWatch {
 };
 std::mutex g_http_watch_mu;
 std::deque<HttpWatch> g_http_watches;
+PaintGate g_paint_gate;
+// The JS lock for what Phoenix asks about a message while it draws it. True: taken, the caller lets it go.
+bool paint_lock() { return g_paint_gate.open(native_page_request_redraw) && g_mu.try_lock(); }
 // With the JS lock held.
 void run_http_watches() {
     for (;;) {
@@ -1361,8 +1364,11 @@ void run_http_watches() {
             w = std::move(g_http_watches.front());
             g_http_watches.pop_front();
         }
-        JsScope js(150);
-        call_cinder("httpWatched", {w.key, w.path, w.status, *w.body, w.asked});
+        {
+            JsScope js(150);
+            call_cinder("httpWatched", {w.key, w.path, w.status, *w.body, w.asked});
+        }
+        g_paint_gate.seen(native_page_request_redraw);
     }
 }
 
@@ -2033,13 +2039,12 @@ uint32_t cinder_deco_gen() {
 // Text plugins add after the time in a message's header (ui/message_header.cpp). Called while
 // Phoenix draws, so it never waits: false when the JS runtime is busy (keep the last answer).
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+    if (!g_ctx || !paint_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
     JsScope js(20);
-    run_http_watches();
     out = call_cinder("messageDecoration", {message.dump()});
     return true;
 }
@@ -2206,7 +2211,7 @@ bool cinder_js_user_color_texts(std::string& out) {
 // The author name of a message header, from Phoenix's UI thread (ui/message_header.cpp). Like
 // cinder_js_message_decoration: never waits for JS; false when it is busy.
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+    if (!g_ctx || !paint_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
@@ -2219,7 +2224,7 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
 // The colour of that name: plugins' userColor("author", { guildId, userId, name, colored }), colored:
 // Phoenix has a role colour for it. As above. rgb: 0xRRGGBB, -1 to keep Phoenix's, -2 author not known yet.
 bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+    if (!g_ctx || !paint_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
@@ -2397,7 +2402,10 @@ void cinder_js_gateway_event(const std::string& type, GatewayText& frame) {
             JsScope js(5000);
             return call_cinder(fn, args);
         };
-        auto between = [&] { yields += js_yield_between(); };
+        auto between = [&] {
+            yields += js_yield_between();
+            run_http_watches();   // (a page's messages don't wait for all of READY)
+        };
         if (!flux_in_slices(type, *text, call, between)) call_cinder("flux", {type, *text});
         unsigned n = ++n_sliced;
         if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
@@ -2448,6 +2456,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     if (logged) msglog_on_http(status, text);
     if (!watched) return out;
     {
+        g_paint_gate.expect();
         std::lock_guard<std::mutex> lk(g_http_watch_mu);
         g_http_watches.push_back({key, path, std::to_string(status), asked, std::move(text)});
     }

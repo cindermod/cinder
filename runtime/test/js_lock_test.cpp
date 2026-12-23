@@ -743,6 +743,37 @@ int main() {
         lock.unlock();
     }
 
+    // PaintGate: closed until every answer has been looked at, then drawn again once if it was asked meanwhile.
+    {
+        PaintGate gate;
+        int redraws = 0;
+        auto redraw = [&] { redraws++; };
+        CHECK(gate.open(redraw));
+        gate.expect();
+        gate.seen(redraw);
+        CHECK(redraws == 0);
+        gate.expect();
+        gate.expect();
+        CHECK(!gate.open(redraw) && !gate.open(redraw));
+        gate.seen(redraw);
+        CHECK(!gate.open(redraw) && redraws == 0);
+        gate.seen(redraw);
+        CHECK(redraws == 1 && gate.open(redraw));
+        // Whoever was turned away is drawn again, whichever thread is first.
+        std::atomic<int> drawn{0};
+        bool lost = false;
+        for (int i = 0; i < 20000; i++) {
+            drawn = 0;
+            gate.expect();
+            std::thread js;
+            if (i < 200) js = std::thread([&] { gate.seen([&] { drawn++; }); });
+            const bool away = !gate.open([&] { drawn++; });
+            if (i < 200) js.join(); else gate.seen([&] { drawn++; });
+            lost = lost || drawn != (away ? 1 : 0);
+        }
+        CHECK(!lost);
+    }
+
     // The lock stays recursive: a thread that holds it gets it again at once.
     {
         JsLock lock;

@@ -129,6 +129,27 @@ private:
     std::condition_variable yield_cv_;
 };
 
+// What Phoenix asks about a message while it draws it (its author's name, a decoration) never waits for JS. While JS
+// has yet to look at an answer Phoenix has already (core/js.cpp run_http_watches), nothing is asked: the message
+// may be from it, and JS would not know it. Phoenix draws again (redraw) once JS has looked.
+class PaintGate {
+public:
+    void expect() { waiting_.fetch_add(1); }
+    template <class Redraw>
+    void seen(Redraw&& redraw) { if (waiting_.fetch_sub(1) == 1 && missed_.exchange(false)) redraw(); }
+    template <class Redraw>
+    bool open(Redraw&& redraw) {
+        if (waiting_.load() == 0) return true;
+        missed_.store(true);
+        if (waiting_.load() == 0 && missed_.exchange(false)) redraw();   // (seen meanwhile, before it could know)
+        return false;
+    }
+
+private:
+    std::atomic<int> waiting_{0};
+    std::atomic<bool> missed_{false};
+};
+
 // One job of the JS thread: seq numbers the jobs in the order they were queued. gateway: a gateway
 // event handed to the stores and the plugins (core/js.cpp cinder_js_gateway_event); those run in the
 // order they came, on the JS thread only (js_take_io). feed: for a gateway event small enough, its
