@@ -340,7 +340,8 @@ on Windows, in the System V calling convention:
   (`xcb_poll_for_event` and the two like it, hooked the same way). A press that a plugin asked for goes to that plugin,
   and neither it nor its release goes to Phoenix; everything else passes unchanged. The modifiers are the event's own
   (on Wayland the compositor's last `modifiers`), and a letter is looked up in the user's layout: the keymap the
-  compositor sent, read with libxkbcommon, or the X server's keyboard mapping. A Wayland client repeats a held key
+  compositor sent, read with libxkbcommon, or the X server's keyboard mapping. Of a layout changed with `setxkbmap`
+  the X server tells Cinder's own connection only: one that uses XKB, as Phoenix's does, gets no `MappingNotify`. A Wayland client repeats a held key
   itself, so Cinder does it for a key Phoenix never saw, at the rate of `repeat_info`. If Phoenix reads its X11 events
   some other way, no key is ever seen there and keybinds do nothing; `vpcore.log` has a line `keys: Phoenix gets its X11
   keys from ...` when it does. Not checked in a real Discord yet.

@@ -388,5 +388,6 @@ Once on Wayland and once on X11 (a session without `WAYLAND_DISPLAY`). `vpcore.l
 3. QuickReply off: Ctrl+Up does what it does without Cinder.
 4. A notification of a plugin (ValidReply's, ReviewDB's) is a toast in Discord while Discord is in front, and a desktop
    notification while another window is.
-5. OpenInApp on, click a Spotify link: `vpcore.log` has `links: opening one` only if Discord started xdg-open for it.
+5. X11, with a plugin that has a letter in a keybind: after `setxkbmap de`, Ctrl+Z is the key right of T.
+6. OpenInApp on, click a Spotify link: `vpcore.log` has `links: opening one` only if Discord started xdg-open for it.
    On a desktop with a portal (GNOME, KDE) it probably asks the portal instead, and the plugin does nothing.
