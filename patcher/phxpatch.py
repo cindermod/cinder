@@ -2556,8 +2556,17 @@ def _win_widget_fields():
         "ui_select_size": lambda img: _win_select(img)["size"],
         "ui_select_slot": lambda img: _win_select(img)["slot"],
         "ui_select_option_size": lambda img: _win_select(img)["option_size"],
-        "ui_text_input_size": lambda img: _win_text_input(img)["size"],
-    }.items()}
+    }.items()} | {"ui_text_input_size": _win_text_input_size}
+
+
+def _win_text_input_size(img):
+    """Field ui_text_input_size: _win_text_input's size, or 0 when it is not proven on this build. Never
+    left out: a map without the field is one made before this finder, which the runtime reads as 0x310;
+    0 turns the text fields off (and tools/mapneeds.py names it missing)."""
+    try:
+        return _win_text_input(img)["size"]
+    except PatchError:
+        return 0
 
 
 def _str_id_ctors(img):
@@ -3321,10 +3330,13 @@ def sym_ui_field_state_new(img):
     returns Entity<FieldState> (native text fields, modal backing entities). Every App::new::<FieldState>
     calls one small helper naming "mana_gpui::field_state::FieldState" (the most-called function that
     names it: 230 callers on 2.0.101321, 218 on 2.0.101652). Its standalone callers are copies of a
-    few closures; the plain FieldState::new one makes the fewest calls (the others add an initial
-    value), and of its copies the one with the most callers is taken (copies are identical). Calls
-    are counted direct and indirect: canary 2.0.102155 has a closure that makes one of its 11 calls
-    through a pointer (`call [rip + x]`), which counting direct calls only took for the plain one."""
+    few closures; those of the plain FieldState::new make the fewest calls (the others add an initial
+    value). Calls are counted direct and indirect: canary 2.0.102155 has closures that make one of
+    their 11 calls through a pointer, which counting direct calls only took for the plain one.
+    Of the closures with the fewest calls (30 on 2.0.102155, 28 on 2.0.102154) each calls one
+    constructor that the others don't all call: FieldState::new is the one most called of these, at
+    least 3 times the next (152 callers against 43 on 2.0.102155, 158 against 45 on 2.0.102154), else
+    the build is refused. Its closures must be one code, and of them the most called copy is taken."""
     name = "mana_gpui::field_state::FieldState"
     named = set()
     for s in img.strings(name):
@@ -3341,14 +3353,33 @@ def sym_ui_field_state_new(img):
     for c in _call_sites(img, helper):
         b, e = img.func_of(c)
         if 0x150 <= e - b <= 0x400 and b not in copies:
-            copies[b] = sum(1 for x in img.disasm(b, e) if x.mnemonic == "call")
+            calls = [x for x in img.disasm(b, e) if x.mnemonic == "call"]
+            copies[b] = (len(calls), [int(x.op_str, 16) for x in calls if x.op_str.startswith("0x")])
     if not copies:
         raise PatchError("field_state_new: no App::new::<FieldState> copies")
-    fewest = min(copies.values())
-    ranked = sorted(((len(_call_sites(img, b)), b) for b, n in copies.items() if n == fewest), reverse=True)
-    if ranked[0][0] < 3 or _stack_args(img, ranked[0][1]) != 4:
-        raise PatchError(f"field_state_new: best copy has {ranked[0][0]} callers")
-    return ranked[0][1]
+    fewest = min(n for n, _ in copies.values())
+    tied = {b: t for b, (n, t) in copies.items() if n == fewest}
+    common = set.intersection(*(set(t) for t in tied.values()))
+    by_new = {}
+    for b, t in tied.items():
+        own = set(t) - common
+        if len(own) > 1:
+            raise PatchError(f"field_state_new: closure {b:#x} calls {len(own)} functions the others don't")
+        if own:                       # none: its constructor is called through a pointer, not FieldState::new
+            by_new.setdefault(own.pop(), []).append(b)
+    ranked = sorted(((len(_call_sites(img, f)), f) for f in by_new), reverse=True)
+    if len(ranked) > 1 and ranked[0][0] < 3 * ranked[1][0]:
+        raise PatchError(f"field_state_new: no clear FieldState::new: constructors with {ranked[0][0]} and "
+                         f"{ranked[1][0]} callers")
+    # all of them calling the same functions: one constructor, which same_code below has to confirm
+    closures = by_new[ranked[0][1]] if ranked else list(tied)
+    if len(closures) > 1 and not same_code(img, closures):
+        raise PatchError(f"field_state_new: the {len(closures)} closures calling FieldState::new are different code")
+    best = max(closures, key=lambda b: (len(_call_sites(img, b)), b))
+    n = len(_call_sites(img, best))
+    if n < 3 or _stack_args(img, best) != 4:
+        raise PatchError(f"field_state_new: best copy has {n} callers")
+    return best
 
 
 _RICH_TEXT_STATE = "mana_gpui::components::rich_text::state::RichTextState"

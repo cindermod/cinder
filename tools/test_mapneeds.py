@@ -139,7 +139,7 @@ def test_the_values_are_the_runtimes_own():
     buffers = {n: int(size, 16) for n, size in re.findall(r"struct alignas\(16\) (\w+Buf) \{ uint8_t b\[(0x\w+)\]", text)}
     dims = re.findall(r'\{"(ui_\w+)", &\w+, (?:sizeof\((\w+)\)|(0x\w+))\}', text.split("bool win_dims()")[1].split("for (const Dim& d : dims)")[0])
     assert len(dims) == 8 and {n: range(1, (buffers[b] if b else int(most, 16)) + 1) for n, b, most in dims} == \
-        {n: r for n, r in takes.items() if n.startswith("ui_") and n != "ui_style_box"}
+        {n: r for n, r in takes.items() if n.startswith("ui_") and n not in ("ui_style_box", "ui_text_input_size")}
     assert "if (box < 0x100 || box >= 0x1000 || box % 8)" in text and takes["ui_style_box"] == range(0x100, 0x1000, 8)
     assert "if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton || kSelectSlot + 16 > kSelect)" in text
     with open(os.path.join(RUNTIME, "core", "inline_icons.cpp"), encoding="utf-8") as src:
@@ -172,7 +172,8 @@ def test_a_new_lookup_cant_hide():
 
 # as on 2.0.101989
 SIZES = {"ui_style_box": 0x448, "ui_switch_size": 0x260, "ui_switch_inner": 0x1f0, "ui_switch_slot": 0x248, "ui_button_size": 0x360, "ui_button_slot": 0x2e8,
-         "ui_select_size": 0x478, "ui_select_slot": 0x3a0, "ui_select_option_size": 0x138, "text_run_size": 0x40, "rest_opts_size": 0x2b8}
+         "ui_select_size": 0x478, "ui_select_slot": 0x3a0, "ui_select_option_size": 0x138, "text_run_size": 0x40, "rest_opts_size": 0x2b8,
+         "ui_text_input_size": 0x310}
 
 
 def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000", status="verified-static"):
@@ -275,6 +276,15 @@ def test_the_first_cinder_with_canarys_request_options(allow):
     assert mn.missing(m) == {} and mn.why_not(m) is None
 
 
+def test_the_first_cinder_with_canarys_text_input(allow):
+    # an older Cinder ignores the field and takes 0x310 bytes for a TextInput of 0x328
+    m = a_map(channel="canary")
+    m["fields"]["ui_text_input_size"], m["cinder_min"] = 0x328, "0.95.9"
+    assert set(mn.missing(m)) == {"plugins"} and "only Cinder 0.96.0 and later take 0x328, and the map's cinder_min is 0.95.9" in mn.why_not(m)
+    m["cinder_min"] = "0.96.0"
+    assert mn.missing(m) == {} and mn.why_not(m) is None
+
+
 def test_each_new_value_is_one_the_runtime_takes():
     for system, values in mn.SINCE.items():
         for (field, value), since in values.items():
@@ -294,6 +304,15 @@ def test_a_value_the_runtime_refuses_is_missing(allow, field, value, said):
     m["fields"][field] = value
     assert set(mn.missing(m)) == ({"text"} if field == "text_run_size" else {"pages", "version"} if field == "ui_style_box" else {"pages", "plugins"})
     assert said in mn.why_not(m)
+
+
+@pytest.mark.parametrize("value", [0, 0x320, 0x340])
+def test_a_text_input_the_finder_couldnt_prove(allow, value):
+    # 0 is what the patcher writes when it can't prove TextInput's size: only the text fields are lost
+    m = a_map()
+    m["fields"]["ui_text_input_size"] = value
+    assert set(mn.missing(m)) == {"plugins"}
+    assert "it knows 0x310 and 0x328" in mn.why_not(m)
 
 
 def test_the_tag_is_only_needed_with_its_hook(allow):
