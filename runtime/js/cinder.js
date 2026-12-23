@@ -2555,6 +2555,21 @@
             return "";
         },
 
+        // Whose the two names in such a text are, for their colours: the plugin's typingSeveralNames(text) answer,
+        // [{ name, color }, { name, color }] in the text's order, as "bytes,colour,bytes,colour". "" when unknown.
+        typingSeveralNames(text) {
+            const bytes = s => { let n = 0; for (const c of s) { const p = c.codePointAt(0); n += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4; } return n; };
+            for (const p of plugins) {
+                if (!p.started || typeof p.typingSeveralNames !== "function") continue;
+                try {
+                    const names = runAs(p.name, p.typingSeveralNames, p, text);
+                    if (Array.isArray(names) && names.length === 2)
+                        return names.map(n => `${bytes(String(n.name))},${/^#[0-9a-f]{6}$/i.test(n.color) ? parseInt(n.color.slice(1), 16) : -1}`).join(",");
+                } catch (e) { report(`${p.name} typingSeveralNames`, e); }
+            }
+            return "";
+        },
+
         // A string of the typing bar with avatars before the names (plugins/typingTweaks/native.cpp):
         // the first started plugin's typingDecorate(text) answer; "" keeps Phoenix's.
         typingDecorate(text) {
