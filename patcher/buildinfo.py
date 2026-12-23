@@ -437,6 +437,18 @@ def app_exe(folder):
     return next((n for n in CHANNEL_EXES.values() if os.path.isfile(os.path.join(folder, n))), guess)
 
 
+def is_arm64(folder):
+    """Whether the Discord in a phoenix-<ver> folder is the one for Windows on ARM, which has the same version numbers. Its
+    program decides, not the PC: the x64 one works there too. False when it can't be told (installer/pe.h, install.ps1 Pe-Arch)."""
+    try:
+        with open(os.path.join(folder, app_exe(folder)), "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return False
+    at = int.from_bytes(head[0x3c:0x40], "little")
+    return len(head) >= 0x40 and head[:2] == b"MZ" and head[at:at + 6] == b"PE\0\0\x64\xaa"
+
+
 def folder_name(version):
     """Accept 'phoenix-2.0.1' or '2.0.1'; return the folder name."""
     return version if version.startswith("phoenix-") else f"phoenix-{version}"

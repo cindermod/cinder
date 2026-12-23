@@ -235,7 +235,7 @@ void get() {
     O.cancel = false;
     O.fetching = true;
     O.want = shown();
-    SetTimer(S.wnd, kAnimTimer, 30, nullptr);
+    SetTimer(S.wnd, kAnimTimer, kAnimEvery, nullptr);
     HANDLE t = CreateThread(nullptr, 0, fetch_thread, new Ask{O.want, S.version, S.installed}, 0, nullptr);
     if (t) CloseHandle(t);
     else PostMessageW(S.wnd, kMsgNewest, kFailed, (LPARAM) new std::wstring(L"Windows could not start it"));

@@ -53,6 +53,11 @@ foreach ($Purge in $false, $true) {
     $script:Record = @{ phoenix_owned = "$h\phoenix\" }
     Put "$h\app\Cinder.exe" 'x'; Put "$h\builds\phoenix-2.0.7\Discord.exe" 'x'
     foreach ($d in 'builds\mine', 'phoenix') { Put "$h\$d\.cinder-phoenix" 'x'; Put "$h\$d\phoenix-2.0.9\Discord.exe" 'x' }
+    # On a fast PC all of them are made in the same moment. Only the recorded folder itself is the recorded one: a build in it that
+    # got a .cinder-keep would stay for good, also when somebody wants that Discord gone, and app would stay too
+    $moment = [DateTime]::UtcNow
+    foreach ($d in 'app', 'builds\mine\phoenix-2.0.9', 'phoenix\phoenix-2.0.9', 'phoenix') {
+        [IO.Directory]::SetCreationTimeUtc("$h\$d", $moment); [IO.Directory]::SetLastWriteTimeUtc("$h\$d", $moment) }
     Start-Remover
     Remove-Cinder
     $there = @(Get-ChildItem -LiteralPath $h -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($h.Length + 1) } | Sort-Object) -join ' '
@@ -61,6 +66,42 @@ foreach ($Purge in $false, $true) {
     $named = @($script:KeptPhoenix) + $script:NotOurs + ($script:StayedBehind -split ', ' | Where-Object { $_ })
     Check "each one that stays is named once$with" (($named -join '|') -eq $(if ($Purge) { "$h\builds\mine|$h\phoenix" } else { "$h\builds\mine" }))
 }
+# Without its marker, which only the record knows then: it is marked, itself and nothing else, however the record writes its path
+foreach ($Purge in $false, $true) {
+    $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome; $with = if ($Purge) { ', with -Purge' } else { '' }
+    $script:AppDir = Join-Path $h 'app'; $script:BuildsDir = Join-Path $h 'builds'; $script:StayedBehind = ''
+    $script:Record = @{ phoenix_owned = "$($h.ToUpper())/updates\MINE\" }
+    Put "$h\app\Cinder.exe" 'x'; Put "$h\updates\mine\files\Discord.exe" 'x'
+    foreach ($d in 'app', 'updates\mine\files', 'updates\mine') { [IO.Directory]::SetCreationTimeUtc("$h\$d", $moment); [IO.Directory]::SetLastWriteTimeUtc("$h\$d", $moment) }
+    Start-Remover
+    # (a second try has no record)
+    foreach ($try in 1, 2) {
+        Remove-Cinder; $script:Record = @{}
+        $there = @(Get-ChildItem -LiteralPath $h -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($h.Length + 1) } | Sort-Object) -join ' '
+        Check "a Discord that only the record knows gets one mark and stays$with, try $try" ($there -eq 'updates\mine\.cinder-keep updates\mine\files\Discord.exe')
+    }
+}
+# Windows says of only one of the two folders where it really is (each time another one), and then of nothing when it was made: in
+# doubt the Discord stays
+${function:Real-Path2} = ${function:Real-Path}; ${function:Folder-Times2} = ${function:Folder-Times}
+foreach ($case in 'only the folder', 'only the record', 'neither', 'nothing at all') {
+    $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome; $Purge = $true
+    $script:AppDir = Join-Path $h 'app'; $script:BuildsDir = Join-Path $h 'builds'; $script:StayedBehind = ''; $script:Case1 = $case
+    $script:Record = @{ phoenix_owned = "$h\themes\mine" }
+    Put "$h\themes\mine\files\Discord.exe" 'x'; Put "$h\themes\own\a.css" 'x'
+    [IO.Directory]::SetCreationTimeUtc("$h\themes\own", [DateTime]::UtcNow.AddDays(-1))
+    # (Is-Recorded asks for its folder with \\?\ in front, and for the record without)
+    function Real-Path([string]$Path) {
+        if ($script:Case1 -in 'neither', 'nothing at all' -or $Path.StartsWith('\\?\') -ne ($script:Case1 -eq 'only the folder')) { return '' }
+        return (Real-Path2 $Path)
+    }
+    function Folder-Times([string]$Path) { if ($script:Case1 -eq 'nothing at all') { return '' }; return (Folder-Times2 $Path) }
+    Start-Remover
+    Remove-Cinder
+    Check "Windows says where they are: $case. The recorded Discord stays" (Test-Path -LiteralPath "$h\themes\mine\files\Discord.exe")
+    if ($case -ne 'nothing at all') { Check 'and what is not one goes' (-not (Test-Path -LiteralPath "$h\themes\own")) }
+}
+${function:Real-Path} = ${function:Real-Path2}; ${function:Folder-Times} = ${function:Folder-Times2}; $script:Record = @{}
 # the same in app and app.prev: both stay and are named, and what is left of app is no installed Cinder
 foreach ($Purge in $false, $true) {
     $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome; $with = if ($Purge) { ', with -Purge' } else { '' }

@@ -9,11 +9,15 @@ if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'githu
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
+. (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($name in 'First-Build', 'Watcher-Runs') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
 }
+# the setup that takes longer than any limit still ends the wait only by ending
+$loop = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.WhileStatementAst] -and $n.Condition.Extent.Text -like '*$p.HasExited*' }, $true))
+if (@($loop | Where-Object { $_.Condition.Extent.Text -eq '-not $p.HasExited' }).Count -ne $loop.Count -or -not $loop.Count) { "FAIL: First-Build stops looking at a setup that still runs"; exit 1 }
 function Log($Text) { $script:Logged += $Text }
 function Tick { }
 function Scan-Begin { }

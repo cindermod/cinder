@@ -245,6 +245,22 @@ int wmain() {
               std::wstring(as_is ? L"whole" : L"not whole") + (ok ? L", saved" : L", not saved") + (big ? L", too big" : L"") + (kept ? L", the original kept" : L"") + (untouched ? L", untouched" : L""),
               i == 0 ? L"whole, not saved, too big, untouched" : L"not whole, not saved, too big, untouched");
     }
+    // the Discord for Windows on ARM: each channel's own counts, and what is no program is not one
+    {
+        std::string arm(4096, '\0');
+        arm.replace(0, 2, "MZ");
+        arm[0x3c] = '\x80';
+        arm.replace(0x80, 6, std::string("PE\0\0\x64\xaa", 6));
+        pc("2.0.9", nullptr, nullptr);
+        std::wstring stable = std::wstring(kDiscordDir[0]) + L"\\phoenix-2.0.9\\" + kDiscordExe[0];
+        put(std::wstring(kDiscordDir[1]) + L"\\phoenix-2.0.9\\" + kDiscordExe[1]);
+        auto said = [] { return std::wstring(discord_is_arm(0) ? L"arm" : L"no") + (discord_is_arm(1) ? L", arm" : L", no") + (discord_is_arm(2) ? L", arm" : L", no"); };
+        check("no real program: not known as the ARM version", said(), L"no, no, no");
+        put(stable, arm);
+        check("the ARM version, and PTB is another one", said(), L"arm, no, no");
+        put(std::wstring(kDiscordDir[0]) + L"\\phoenix-2.0.10\\" + kDiscordExe[0]);
+        check("only the build that would be used counts", said(), L"no, no, no");
+    }
     // the same for one with settings in it, also when Discord is where it says
     std::string long_cfg = "{\"updates\": \"auto\", \"app_access\": true" + std::string(kReadMax, ' ') + "}";
     pc("2.0.9", nullptr, &long_cfg);

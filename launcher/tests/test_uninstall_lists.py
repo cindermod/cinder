@@ -91,7 +91,7 @@ def test_a_discord_without_its_marker_is_known_by_its_build():
     named = re.findall(r"-(?:not)?match '(\\Aphoenix-[^']+)'", PS)
     assert len(named) == 3 and len(set(named)) == 1
     ps, cpp = PS[PS.index("function Is-Phoenix("):], CPP[CPP.rindex("bool is_phoenix("):]
-    assert "-ne (Join-Path $script:CinderHome 'builds')" in ps[:ps.index("\n}\n")]
+    assert "-notin (Join-Path $script:CinderHome 'builds'), " in ps[:ps.index("\n}\n")]
     assert "builds_dir()" in cpp[:cpp.index("\n}\n")] and "is_build_name(" in cpp[:cpp.index("\n}\n")]
 
 
@@ -171,7 +171,7 @@ def test_what_was_checked_is_what_is_emptied():
     """Both hold Cinder's folder while they look at it, and nothing is deleted in another one that has its path later."""
     install, uninstall = body(CPP, "std::wstring install_app(bool desktop) {"), body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {")
     assert install.index("OpenFolder home(cinder_home());") < install.index("check_home(true, home, &elsewhere)") < install.index("auto clear")
-    assert install.index("final_path(cinder_home()) != home.real") < install.index("MoveFileExW(")
+    assert install.index("final_path(cinder_home()) != home.real") < min(install.index("MoveFileExW("), install.index("rename_in(home"))
     assert uninstall.index('OpenFolder held(home_known() ? cinder_home() : L"");') < uninstall.index("check_home(false, held, &elsewhere)")
     assert "OpenFolder held" not in uninstall.split("check_home(", 1)[1] and "if (!own) held.close();" in uninstall
     assert "final_path(home) != held.real" in uninstall[uninstall.index("auto back_in_app"):][:300]
@@ -191,7 +191,34 @@ def test_the_installer_looks_for_discord_again_before_it_replaces_anything():
     cpp = body(CPP, "std::wstring install_app(bool desktop) {")
     assert "if (!dir.gone() && (!dir.open() || has_phoenix(dir)))" in cpp and cpp.count("wrong = discord_in_app();") == 2
     first, again = (m.start() for m in re.finditer(re.escape("wrong = discord_in_app();"), cpp))
-    assert first < cpp.index('clear(L"app.setup");') < cpp.index("remember_phoenix(&big))") < again < cpp.index('L"app.old"', again) < cpp.index("MoveFileExW(exe_in_app")
+    assert first < cpp.index('clear(L"app.setup");') < cpp.index("remember_phoenix(&big))") < again < cpp.index("set_aside(home, away)") < cpp.index("MoveFileExW(exe_in_app")
+
+
+def test_an_install_stops_at_a_discord_for_arm_before_it_asks_or_closes_anything():
+    """The window's. (install.ps1 stops too: a release without files for it says so. Which programs are for ARM: installer/tests/pe_test.cpp.)"""
+    does = body(CPP, "void start(bool install) {")
+    stop = does.index("if (install && discord_is_arm(S.channel)) {")
+    assert does.index("if (install && S.phoenix.empty()) {") < stop < min(does.index(x) for x in ("MessageBoxW(", "close_cinder_discord()", "S.busy = true", "CreateThread("))
+    said = does[stop:does.index("\n    }\n", stop)]
+    assert "Nothing was changed." in said and "S.status_error = true;" in said and said.rstrip().endswith("return;")
+
+
+def test_a_new_start_forgets_a_running_setup_only_once_it_was_stopped():
+    """A setup that an install left in the background starts the watcher when it ends. A Repair or Uninstall that ends before it
+    stopped anything must not take that away."""
+    assert "S.setup[S.channel] = 0" not in body(CPP, "void start(bool install) {")
+    assert "setup_stopped = false;" in body(CPP, "DWORD WINAPI worker(LPVOID p) {").split("do_install(")[0]
+    stop = body(CPP, "bool stop_cinder_watcher() {")
+    assert stop.index("stop_cinder_processes()") < stop.index('setup_stopped = !lock_held(L"launcher.lock");')
+    proc = body(CPP, "LRESULT CALLBACK wnd_proc(")
+    done, ended = proc[proc.index("case kMsgDone: {"):proc.index("case kMsgSetup: {")], proc[proc.index("case kMsgSetup: {"):]
+    assert done.index("if (wp || setup_stopped) S.setup[S.channel] = (int)wp;") < done.index("PostMessageW(w, kMsgSetup, 1, e)")
+    assert ended.index("ended_meanwhile.push_back(lp);") < ended.index("start_watcher(")
+    # only what ends with kMsgDone, which empties that list: "Get Cinder X" makes the window busy too
+    assert "if (S.busy && !newest::O.fetching && ((Setup*)lp)->channel == S.channel) {" in ended
+    # one that ended by itself just before is forgotten too: where nothing was replaced, its watcher starts
+    does = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert does.index("bool watched = stop_cinder_watcher() || S.setup[S.channel];") < does.index("auto watch_again = [&] { if (watched ")
 
 
 def test_a_discord_in_builds_is_named_before_anything_is_changed():
@@ -279,13 +306,22 @@ def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
 def test_an_install_moves_nothing_into_a_folder_that_stayed():
     """Remove-Ours keeps a copy of Discord's app. Moved to a folder that is there, the new one would end up in it."""
     for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Set-Aside $old",
-                                                "Move-Item -LiteralPath $script:AppDir $old", "Move-Item -LiteralPath $new $script:AppDir", "Set-Aside $f"]),
-                         ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Move-Item -LiteralPath $un $dest", "Remove-OldBuilds $target "])):
+                                                "Move-Whole $script:AppDir $old", "Move-Whole $new $script:AppDir", "Set-Aside $f"]),
+                         ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Remove-Whole $part $target",
+                                                       "[IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix')", "Move-Item -LiteralPath $un $part", "Move-Whole $part $dest", "Remove-OldBuilds $target "])):
         at = [body(PS, start).index(x) for x in order]
         assert at == sorted(at), start
     assert "Remove-Unused $old $Target" in body(PS, "function Remove-OldBuilds(")
     assert "if (Is-There $Path) { throw " in body(PS, "function Remove-Whole(")
     assert "if ([CinderRemover2]::Halted) { throw }" in body(PS, "function Remove-Unused(")   # (what changed meanwhile is never passed over)
+
+
+def test_a_folder_gets_its_new_name_in_one_step():
+    """Move-Item goes on file by file when a file in the folder is open, and stops halfway. It is only for single files, and for
+    a download that comes from another drive."""
+    assert sorted(re.findall(r"Move-Item (-.+?)(?: -Force)?(?:;|\n)", PS)) == ["-LiteralPath $new $To", "-LiteralPath $un $part", "-LiteralPath ($Path + '.new') $Path"]
+    move = body(PS, "function Move-Whole(")
+    assert move.index("Split-Path $From") < move.index("Is-There $To") < move.index("[IO.Directory]::Move(")
 
 
 def test_both_know_a_link_by_the_list_and_look_at_nothing_behind_it():
@@ -341,7 +377,7 @@ def test_only_cinders_names_go_in_its_own_folders():
     ps = ps[:ps.index("\n}\n")]
     cpp = CPP[CPP.index("bool is_ours_in("):]
     cpp = cpp[:cpp.index("\n}\n")]
-    release = [re.search(r"-cmatch '([^']+)'", ps)[1].replace(r"\z", r"\Z"), re.search(r'LR"\((.+)\)"\)', cpp)[1]]
+    release = [re.search(r"-cmatch '([^']+)'", ps[ps.index("$In -eq 'updates'"):])[1].replace(r"\z", r"\Z"), re.search(r'LR"\((.+)\)"\)', cpp[cpp.index('in == L"updates"'):])[1]]
     for rule in release:
         ours = re.compile(rule, re.A).fullmatch
         assert [n for n in ("0.15.0", "0.15.0+abc.1", "1.2.3-rc.1", ".new-0.15.0", ".old-0.15.0", "0.15.0.new", "0.15.0.old") if not ours(n)] == [], rule
@@ -349,6 +385,55 @@ def test_only_cinders_names_go_in_its_own_folders():
     names = [set(re.findall(r"'([^']+)'", ps[ps.index("if ($Folder)"):])), set(re.findall(r'L"([^"]+)"', cpp[cpp.index("folders = "):]))]
     assert names[0] == names[1] == {"_internal", "licenses", "Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", "LICENSE",
                                     "THIRD_PARTY_NOTICES.md", "cinder-files.txt"}
+
+
+def test_what_the_patcher_keeps_beside_the_builds_goes():
+    """The cache of a scan and the patch maps from the server, each only at its place, as a file with exactly that name."""
+    sys.path.insert(0, str(ROOT / "patcher"))
+    import mapapply
+    sources = {f: (ROOT / f).read_text(encoding="utf-8") for f in ("patcher/update.py", "launcher/cinder.py")}
+    names = {n for s in sources.values() for n in re.findall(r'join\((?:a\.)?(?:out|DEFAULT_OUT), "([^"]+)"', s)}
+    assert names == {"symbols-cache.json", "maps", "gate"}   # a new one belongs into both uninstallers
+    assert 'tmp = f"{path}.{os.getpid()}.tmp"' in sources["patcher/update.py"] and "os.path.join(cache_dir, map_name(" in Path(mapapply.__file__).read_text(encoding="utf-8")
+    assert "tempfile.mkstemp(dir=os.path.dirname(path) or \".\")" in Path(mapapply.__file__).read_text(encoding="utf-8")
+    ps, cpp = body(PS, "function Is-OursIn("), body(CPP, "bool is_ours_in(")
+    for pattern, ours, theirs in (
+            ("symbols-cache", ["symbols-cache.json", "symbols-cache.json.7.tmp", "symbols-cache.json.4294967295.tmp"],
+             ["symbols-cache.json.bak", "symbols-cache.json.tmp", "symbols-cache.json.0.tmp", "symbols-cache.json.mine.tmp", "my symbols-cache.json", "symbols-cache", "symbols-cacheXjson"]),
+            ("(stable|ptb|canary)", [mapapply.map_name({"channel": c, "platform": "win", "arch": "x64", "build": "2.0.9"}) for c in ("stable", "ptb", "canary")] + ["tmpab_12xyz"],
+             ["index.json", "notes.json", "stable-win-x64-2.0.9.json.bak", "stable-win-x64-mine.json", "my-win-x64-2.0.9.json", "stable-win-x64-2.0.9", "stable-linux-x64-2.0.9.json", "tmp", "tmp-notes.txt", "tmpab_12xyz.txt"])):
+        rules = [re.search(r"-cmatch '\\A(" + re.escape(pattern) + r".+?)\\z'", ps)[1].replace(r"\z|\A", "|"), re.search(r'LR"\((' + re.escape(pattern) + r'.+?)\)"\)', cpp)[1]]
+        assert rules[0] == rules[1]
+        assert [n for n in ours if not re.fullmatch(rules[0], n, re.A)] == [] and [n for n in theirs if re.fullmatch(rules[0], n, re.A)] == []
+    # only files, and maps and gate are never deleted as a whole; the builds in gate make no Discord of it
+    assert "if (-not $Folder) { return $Name -cmatch '\\Asymbols" in ps and "if ($In -in 'builds\\maps', 'builds\\gate\\maps') { return -not $Folder -and " in ps
+    assert ": std::regex_match(name, cache);" in cpp and "return !folder && std::regex_match(name, map);" in cpp
+    assert 'one.name == L"maps" || one.name == L"gate" ? remove_named(dir, one.name, kept, theirs) : remove_ours(dir, one, kept)' in body(CPP, "bool remove_named(")
+    named = body(PS, "function Remove-Named(")
+    assert named.index("$e.Name -in 'maps', 'gate') { Remove-Named") < named.index("{ Remove-Tree $path }")
+    assert "-notin (Join-Path $script:CinderHome 'builds'), (Join-Path $script:CinderHome 'builds\\gate') -and" in body(PS, "function Is-Phoenix(")
+    assert 'same_name(dir.path, builds_dir() + L"\\\\gate")' in body(CPP, "bool is_phoenix(const OpenFolder& dir) {")
+
+
+def test_a_file_the_script_was_still_writing_is_removed():
+    assert "[IO.File]::WriteAllText($Path + '.new'" in body(PS, "function Save-Json(")
+    paths = set(re.findall(r"(?<!function )Save-Json (\(Join-Path \$script:CinderHome '[^']+'\)|\S+)", PS))
+    names = {"$script:LauncherCfg": "launcher.json", "$script:RecordPath": "install.json"}
+    names = {names.get(p) or re.search(r"'([^']+)'", p)[1] for p in paths}
+    assert names == {"launcher.json", "install.json", "update-request.json"} and all(gone(n + ".new") for n in names)
+
+
+def test_a_test_that_copies_functions_of_the_script_notices_a_missing_one():
+    """install/tests/copied.ps1. Not needed where all of them are copied."""
+    took = {}
+    for f in [*(ROOT / "install/tests").glob("*.ps1"), *(ROOT / f"launcher/tests/test_uninstall_{n}.py" for n in ("app", "matching"))]:
+        text = f.read_text(encoding="utf-8-sig")
+        if re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
+            took[f.name] = text
+    assert len(took) == 13
+    for name, text in took.items():
+        at = text.find("copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))")
+        assert 0 < at < text.index("FunctionDefinitionAst]"), name
 
 
 def test_a_recorded_download_is_marked_before_anything_goes():
@@ -365,7 +450,7 @@ def test_the_exe_writes_the_settings_when_nothing_else_does():
     cpp = CPP[CPP.index("std::wstring install_app(bool desktop) {"):]
     cpp = cpp[:cpp.index("\n}\n")]
     steps = ["remember_phoenix(&big, true)", "find_phoenix(S.channel, cfg)", "unpack(fresh", "stop_cinder_watcher()", "remember_phoenix(&big))",
-             'set_aside(home, L"app.old")', "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
+             "set_aside(home, away)", 'rename_in(home, L"app", away)', 'rename_in(home, L"app.setup", L"app")', 'old_copy_goes(home, L"app.old")', "end_pause()", "--build-only"]
     at = [cpp.index(s) for s in steps]
     assert at == sorted(at), dict(zip(steps, at))
 
@@ -469,7 +554,7 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
     for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder", "swap_recovery", "failed_download", "map_permission", "running_discord"):
         text = (ROOT / f"install/tests/test_{n}.ps1").read_text(encoding="utf-8-sig")
         assert guard in text and all(x.startswith("#") for x in text[:text.index(guard)].splitlines()), n
-    for n in ("kept", "newest", "phoenix"):
+    for n in ("kept", "newest", "pe", "phoenix", "wait"):
         text = (ROOT / f"installer/tests/{n}_test.cmd").read_text(encoding="utf-8")
         first = [x for x in text.splitlines() if not x.startswith("rem ")][:3]
         assert first == ["@echo off", "setlocal", 'call "%~dp0only_vm.cmd" || exit /b 2'], n

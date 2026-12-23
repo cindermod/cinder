@@ -50,6 +50,7 @@ BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, nev
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
 EXIT_IN_USE = 8      # --build-only (buildinfo.IN_USE): Discord ran from the old build, so the new one could not take its place; try again
 OS_ARCH = ("windows", "x86_64")
+ARM = ("windows", "aarch64")   # as install/make_manifest.py names it
 MODES = ("notify", "auto", "off")   # the first is the default
 USER_AGENT = "cinder-updater"
 
@@ -65,6 +66,13 @@ def _warn(msg, *args):
 
 
 class Paths:
+    arm = False   # not a path: the Discord there is now is the one for Windows on ARM (cinder.updater_paths)
+
+    @property
+    def os_arch(self):
+        """Whose files and list of a release count: those for the Discord there is, not for this Cinder or the PC."""
+        return ARM if self.arm else OS_ARCH
+
     def __init__(self, home):
         self.home = home
         self.app = os.path.join(home, "app")
@@ -428,6 +436,17 @@ def supports(m, discord_build, os_arch=OS_ARCH):
     return d.get("unlisted") == "try"
 
 
+def is_for_arm(m):
+    """Whether a release has all its files and a list for Windows on ARM. An odd entry is none."""
+    key = "-".join(ARM)
+    try:
+        d = m["discord"][key]
+        return key not in (m.get("missing") or ()) and all(isinstance(f["url"], str) and f["url"] for f in assets(m, ARM).values()) \
+            and all(isinstance(b, dict) for b in (d.get("builds") or {}).values())
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def good_builds(d):
     """The Discord builds a manifest's "discord" entry lists, without the ones known not to work."""
     return sorted(v for v, b in (d.get("builds") or {}).items() if (b or {}).get("status") != "bad")
@@ -448,12 +467,18 @@ def known_bad(paths, cfg, record, opener=open_url):
     have = parse_version(installed_build(paths))
     if have and parse_version(m["version"]) < have:
         return []
-    return bad_builds((m.get("discord") or {}).get("-".join(OS_ARCH)) or {})
+    if paths.arm and not is_for_arm(m):
+        return []
+    return bad_builds((m.get("discord") or {}).get("-".join(paths.os_arch)) or {})
 
 
 def staged_supports(paths, s, discord_build):
     """supports() and runs_from_map() for a downloaded release, by its staged.json."""
-    if not discord_build or discord_build in s["discord_builds"]:
+    if not discord_build:
+        return True
+    if s.get("arch", OS_ARCH[1]) != paths.os_arch[1]:   # (Discord's versions have the same numbers for both)
+        return False
+    if discord_build in s["discord_builds"]:
         return True
     if discord_build in (s.get("discord_bad") or ()):
         return False
@@ -463,13 +488,15 @@ def staged_supports(paths, s, discord_build):
 def runs_from_map(paths, m, discord_build):
     """Whether Cinder already runs on this Discord build because a signed patch map fits it, and the
     release doesn't say that the build is bad: then it needs no entry in the release's list."""
-    d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
+    d = (m.get("discord") or {}).get("-".join(paths.os_arch)) or {}
     if not discord_build or discord_build in (d.get("builds") or {}):
         return False
     return built_from_map(paths, discord_build)
 
 
 def built_from_map(paths, discord_build):
+    if paths.arm:   # (a build that is there is one of the x64 Discord with that number: this Cinder makes none for ARM)
+        return False
     info = read_json(os.path.join(paths.builds, buildinfo.folder_name(discord_build), "build.json"))
     return isinstance(info, dict) and info.get("status") == "ok" and bool(info.get("patch_map"))
 
@@ -834,7 +861,9 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st["state"] = "idle"
     elif given_up(st, latest, discord_build):
         st.update(state="idle", error=f"Cinder {latest} did not work with Discord {discord_build or ''}. Cinder rolled back to the previous version and will wait for an update to either app.")
-    elif not supports(m, discord_build) and not runs_from_map(paths, m, discord_build):
+    elif paths.arm and not is_for_arm(m):
+        st.update(state="available", error=f"Cinder {latest} does not support Windows on ARM yet.")
+    elif not supports(m, discord_build, paths.os_arch) and not runs_from_map(paths, m, discord_build):
         st.update(state="available", error=f"Cinder {latest} does not yet list Discord {discord_build} as supported.")
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"To update to Cinder {latest}, download the latest Cinder installer and select Repair / Update.")
@@ -979,14 +1008,14 @@ def stage(paths, m, fbase, opener=open_url):
     version = m["version"]
     if parse_version(m.get("build") or version) != parse_version(version):
         raise ValueError("the build does not match the release version")
-    files = assets(m)
+    files = assets(m, paths.os_arch)
     with new_stage(paths, version, receipt=True) as dest:
-        _stage_windows(m, files, fbase, opener, dest)
+        _stage_windows(m, files, fbase, opener, dest, paths.os_arch)
     _log("Cinder %s is staged in %s", version, paths.stage(version))
     return version
 
 
-def _stage_windows(m, files, fbase, opener, dest):
+def _stage_windows(m, files, fbase, opener, dest, os_arch=OS_ARCH):
     version = m["version"]
     dl = os.path.join(dest, "files")
     for role in ("app", "runtime", "script"):
@@ -1007,9 +1036,10 @@ def _stage_windows(m, files, fbase, opener, dest):
     with open(os.path.join(app, "version.txt"), "w", encoding="utf-8") as f:
         f.write(m.get("build") or version)
     shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.ps1"))
-    d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
+    d = (m.get("discord") or {}).get("-".join(os_arch)) or {}
     d = {**d, "builds": good_builds(d), "bad": bad_builds(d)}
     write_json(os.path.join(dest, "staged.json"), {"trust": RELEASE_KEY, "version": version, "build": m.get("build") or version,
+                                                    "arch": os_arch[1],
                                                     "staged": now_iso(), "discord_builds": sorted(d.get("builds") or {}),
                                                     "discord_bad": d["bad"],
                                                     "unlisted": d.get("unlisted"),

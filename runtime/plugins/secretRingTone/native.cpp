@@ -27,6 +27,7 @@
 #include <mutex>
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/compared_builds.h"
 #include "core/symbols.h"
 
 #include "core/log.h"
@@ -136,15 +137,6 @@ nlohmann::json set_ring_helper(const nlohmann::json& args) {
     return set_ring(args[0].get<bool>(), args[1].get<bool>());
 }
 
-// The builds the roll was compared on (phxpatch._ringtone_secret_roll, test_build_scans.py).
-constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
-
-bool checked_build(const char* build) {
-    for (const char* b : kCheckedBuilds)
-        if (strcmp(build, b) == 0) return true;
-    return false;
-}
-
 void start() {
     {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -155,7 +147,7 @@ void start() {
         g_roll = nullptr;   // set again below only when this build's roll is found and right
     }
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("SecretRingToneEnabler: off, the ring's roll was not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_build_compared()) { vp_log("SecretRingToneEnabler: off, the ring's roll was not compared on %s", *build ? build : "this build"); return; }
     uint8_t* roll = cinder_symbol_opt("ringtone_secret_roll");
     if (!roll) { vp_log("SecretRingToneEnabler: the ring's roll was not found on this build"); return; }
     const Roll* is = nullptr;
@@ -179,6 +171,6 @@ void start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build, but start() only acts on the builds
-// in kCheckedBuilds. The helper only uses what start() found (nothing elsewhere).
+// in core/compared_builds.h. The helper only uses what start() found (nothing elsewhere).
 static NativePatch reg{"SecretRingToneEnabler", start, true};
 static NativeHelper ring{"SecretRingToneEnabler", "setRing", set_ring_helper, true};

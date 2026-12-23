@@ -39,7 +39,9 @@ VM = {
     T + "settings_test": "writes and deletes many settings files",
     I + "kept_test": "makes and deletes folders in the temporary folder",
     I + "newest_test": "makes and deletes folders in the temporary folder",
+    I + "pe_test": "makes and deletes a folder in the temporary folder",
     I + "phoenix_test": "makes and deletes folders and a registry key",
+    I + "wait_test": "makes and deletes a folder in the temporary folder",
 }
 # Built, and not run without --vm (LOGGER) or at all (SETTINGS_UI).
 LOGGER, SETTINGS_UI = L + "logger_test", T + "settings_ui_test"
@@ -53,7 +55,7 @@ PROGRAMS = {
     LOGGER: L + "logger_test.exe", SETTINGS_UI: T + "settings_ui_test.exe",
     T + "broken_test": "runtime/out/broken_test_*/broken_test.exe",
     T + "minhook_detours_test": "runtime/out/mhd/minhook_detours_test.exe",
-    I + "kept_test": None, I + "newest_test": None, I + "phoenix_test": None,
+    I + "kept_test": None, I + "newest_test": None, I + "pe_test": None, I + "phoenix_test": None, I + "wait_test": None,
 }
 # No Windows script: NAME.sh runs them on Linux (CI: every runtime/test/*.sh) or, fetch_mac_test, on a Mac.
 ELSEWHERE = {T + n for n in """

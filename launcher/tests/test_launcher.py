@@ -5,7 +5,7 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import ast, contextlib, hashlib, json, os, re, sys, threading, time, unittest
+import ast, contextlib, hashlib, inspect, json, os, re, sys, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1322,6 +1322,164 @@ def test_watch_looks_for_a_refreshed_map_only_when_the_build_is_current(tmp_path
             assert _watch(tmp_path, [], 2) == [] and len(seen) == 2 and seen[0].startswith("phoenix-")
 
 
+@contextlib.contextmanager
+def _reads(during=lambda path: None):
+    """The Discord.exe files that are read in full. during: called when one was read, before its hash is used."""
+    read, real = [], buildinfo.sha256_file
+
+    def counted(path):
+        got = real(path)
+        if os.path.basename(path) == "Discord.exe":
+            read.append(path)
+            during(path)
+        return got
+    with mock.patch.object(buildinfo, "sha256_file", counted):
+        yield read
+
+
+def _remembered(tmp_path):
+    """A current build whose Discord.exe the watcher has read: (a look at it, what the watcher remembers, its path)"""
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    look = lambda **kw: cinder.check_build(build, src_dir, runtime=runtime, app_access=False, patcher_hash=PHASH, **kw)
+    seen = {}
+    with _reads() as read:
+        assert look(seen=seen) is None and look(seen=seen) is None
+    assert len(read) == 1 and len(seen) == 1
+    return look, seen, read[0]
+
+
+def test_watch_reads_an_unchanged_discord_once(tmp_path):
+    """Both looks of a round, with the installer's check on, and every round after it."""
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime, phash=buildinfo.patcher_hash())
+    exe, rounds, script = os.path.join(src_dir, "Discord.exe"), [], write(str(tmp_path / "install.ps1"))
+
+    def after(a, name):     # (each round with a current build ends with this)
+        rounds.append(len(read))
+        if len(rounds) == 3:
+            os.utime(exe, ns=(10**18, 10**18))
+        if len(rounds) == 5:
+            write(exe, "exe 2.0.7 hotfix")
+    with mock.patch.object(cinder, "refresh_map", after), _reads() as read:
+        calls = _watch(tmp_path, [0, 0], 6, cfg={"check_update": script})
+    assert rounds == [1, 1, 1, 2, 2], rounds
+    assert len(calls) == 2 and "--build-only" in calls[1]      # the changed one: the installer's check, then a build
+
+
+def test_a_changed_discord_is_read_again(tmp_path):
+    look, seen, exe = _remembered(tmp_path)
+    data, st = open(exe, "rb").read(), os.stat(exe)
+
+    def later():
+        os.utime(exe, ns=(st.st_atime_ns, st.st_mtime_ns + 1000))
+
+    def replaced():         # the same bytes and times, but another file
+        write(exe + ".new", data)
+        os.utime(exe + ".new", ns=(st.st_atime_ns, st.st_mtime_ns + 1000))
+        os.replace(exe + ".new", exe)
+
+    def longer():           # with the time it had
+        write(exe, data + b"!")
+        os.utime(exe, ns=(st.st_atime_ns, st.st_mtime_ns + 1000))
+    for change, why in ((later, None), (replaced, None), (longer, "official Discord.exe changed")):
+        change()
+        with _reads() as read:
+            assert look(seen=seen) == why, change.__name__
+        assert read == [exe], change.__name__
+
+
+def test_a_discord_that_changes_while_it_is_read_is_not_remembered(tmp_path):
+    look, _, exe = _remembered(tmp_path)
+    seen = {}
+    with _reads(during=lambda path: write(path, "half of the next one")) as read:
+        look(seen=seen)
+    assert read == [exe] and seen == {}
+    assert look(seen=seen) == "official Discord.exe changed"
+
+
+def test_a_discord_that_differs_from_the_build_is_not_remembered(tmp_path):
+    look, _, exe = _remembered(tmp_path)
+    write(exe, "exe 2.0.7 hotfix")
+    seen = {}
+    with _reads() as read:
+        for _ in range(2):
+            assert look(seen=seen) == "official Discord.exe changed" and seen == {}
+    assert read == [exe, exe]
+
+
+def test_a_remembered_discord_is_read_again_when_the_build_is_of_another(tmp_path):
+    """The same Discord.exe, but build.json has another hash by now: what was remembered was about the build before."""
+    look, seen, exe = _remembered(tmp_path)
+    manifest = str(tmp_path / "builds" / "phoenix-2.0.7" / "build.json")
+    with open(manifest, encoding="utf-8") as f:
+        info = json.load(f)
+    write(manifest, json.dumps({**info, "sources": {"Discord.exe": sha(b"another one")}}))
+    with _reads() as read:
+        assert look(seen=seen) == "official Discord.exe changed"
+    assert read == [exe]
+
+
+def test_a_discord_without_a_readable_id_is_read_every_time(tmp_path):
+    look, _, exe = _remembered(tmp_path)
+    real = os.stat
+
+    def no_id(path, *a, **kw):
+        st = real(path, *a, **kw)
+        if path != exe:
+            return st
+        return mock.Mock(st_size=st.st_size, st_mtime_ns=st.st_mtime_ns, st_ctime_ns=st.st_ctime_ns, st_ino=0, st_dev=st.st_dev, st_mode=st.st_mode)
+
+    def refused(path, *a, **kw):
+        if path == exe:
+            raise PermissionError(13, "refused")
+        return real(path, *a, **kw)
+    for stat in (no_id, refused):
+        seen = {}
+        with mock.patch.object(os, "stat", stat):
+            assert cinder.file_key(exe) is None
+            with _reads() as read:
+                assert look(seen=seen) is None and look(seen=seen) is None
+        assert read == [exe, exe] and seen == {}, stat.__name__
+
+
+def test_only_the_watcher_remembers(tmp_path):
+    """check_build without seen: what the watcher remembers doesn't count, and nothing is added to it."""
+    look, seen, exe = _remembered(tmp_path)
+    before = dict(seen)
+    with _reads() as read:
+        assert look() is None and look() is None
+    assert read == [exe, exe] and seen == before
+
+
+def test_a_change_that_the_watcher_cannot_see_is_found_without_its_memory(tmp_path):
+    windows_only("elsewhere st_ctime is the time of the last change, which can't be put back, so the watcher sees this too")
+    look, seen, exe = _remembered(tmp_path)
+    before = dict(seen)
+    st = os.stat(exe)
+    write(exe, open(exe, "rb").read().upper())      # the same file and size
+    os.utime(exe, ns=(st.st_atime_ns, st.st_mtime_ns))
+    with _reads() as read:
+        assert look(seen=seen) is None and read == []
+        for _ in range(2):
+            assert look() == "official Discord.exe changed"
+    assert read == [exe, exe] and seen == before
+
+
+def test_every_start_reads_discord_in_full(tmp_path):
+    """Also right after the watcher has read it; --build-only is the same way in."""
+    e = Env(tmp_path)
+    make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())
+    exe = os.path.join(e.src_dir, "Discord.exe")
+    seen = {}
+    assert cinder.check_build(e.build, e.src_dir, runtime=e.runtime, app_access=False, patcher_hash=buildinfo.patcher_hash(), seen=seen) is None and seen
+    for more in ((), (), ("--build-only",), ("--build-only",)):
+        with _reads() as read:
+            assert e.run(*more) == 0
+        assert read == [exe], more
+    assert e.patcher_calls == []
+
+
 def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
     calls = _watch(tmp_path, [1, 1, 1], 3)
     assert len(calls) == 1
@@ -1415,6 +1573,26 @@ def test_every_result_has_a_number_of_its_own():
         assert f"if (code == {cinder.EXIT_PAUSED})   // launcher/cinder.py EXIT_PAUSED" in text
         assert f"if (code == {buildinfo.IN_USE})   // launcher/updater.py EXIT_IN_USE" in text
         assert f"start_watcher(exe, app, code == {buildinfo.IN_USE} ? 5000 : 0)" in text
+
+
+def test_only_a_setup_that_has_ended_can_have_failed():
+    """Both installers wait for --build-only. A process that still runs has an exit code too (259), so a limit on that wait must
+    never lead to it. (How long, and what is said meanwhile: installer/wait.h and its own test.)"""
+    with open(os.path.join(REPO, "installer", "installer.cpp"), encoding="utf-8") as f:
+        cpp = f.read()
+    does = cpp[cpp.index("std::wstring install_app(bool desktop) {"):]
+    does = does[does.index("--build-only"):does.index("\n}\n")]
+    assert re.findall(r"[^\n;]*GetExitCodeProcess\([^;]*", does) == ["        if (ended && !GetExitCodeProcess(pi.hProcess, &code)) code = 1"]
+    assert "TerminateProcess" not in does and does.index("Now::kBackground") < does.index("start_watcher(")
+    # --build-only may wait that long for another Cinder without a word: it gets to end by itself first
+    with open(os.path.join(REPO, "installer", "wait.h"), encoding="utf-8") as f:
+        minutes = int(re.search(r"kSilence = (\d+) \* 60 \* 1000;", f.read())[1])
+    assert minutes * 60 >= inspect.signature(cinder.single_instance).parameters["timeout"].default + 120
+    with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
+        text = f.read()
+    does = text[text.index("function First-Build {"):]
+    does = does[:does.index("\n}\n")]
+    assert re.findall(r"while \((.*)\) \{", does) == ["-not $p.HasExited"] and does.index("$p.WaitForExit()") < does.index("$p.ExitCode")
 
 
 def test_discord_in_the_way_never_pauses_cinder(tmp_path):

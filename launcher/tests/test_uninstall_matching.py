@@ -21,12 +21,43 @@ THEIRS = ["sett\u0130ngs.json", "sett\u0131ngs.json", "\u017fettings.json", "wat
 RUN_PS = r"""
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
+. (Join-Path (Split-Path $env:T_SCRIPT) 'tests\copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($n in '$CinderFiles', '$CinderData') {
     . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -eq $n }, $true).Extent.Text))
 }
 . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Is-CinderName' }, $true).Extent.Text))
 $i = 0
 foreach ($n in [IO.File]::ReadAllLines($env:T_NAMES)) { if (Is-CinderName $n ($CinderFiles + $CinderData)) { "$i" }; $i++ }
+"""
+RECORDED = r"""
+$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
+. (Join-Path (Split-Path $env:T_SCRIPT) 'tests\copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
+foreach ($n in 'Is-Recorded', 'Folder-Times', 'Raw-Path', 'Real-Path', 'Load-Remover') {
+    . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text))
+}
+${function:Real-Path2} = ${function:Real-Path}; ${function:Folder-Times2} = ${function:Folder-Times}
+# What there is an answer for: P the record's path, F the folder's (asked with \\?\ in front), p and f their times. X: it breaks.
+# N: the record's path without a drive letter
+function Real-Path([string]$Path) {
+    if ($script:Known -clike '*X*') { throw 'made up' }
+    if ($Path.StartsWith('\\?\')) { if ($script:Known -clike '*F*') { return (Real-Path2 $Path) }; return '' }
+    if ($script:Known -clike '*N*') { return '\\?\GLOBALROOT\Device\HarddiskVolume3' + (Real-Path2 $Path).Substring(6) }
+    if ($script:Known -clike '*P*') { return (Real-Path2 $Path) }; return ''
+}
+function Folder-Times([string]$Path) { if ($script:Known -clike $(if ($Path.StartsWith('\\?\')) { '*f*' } else { '*p*' })) { return (Folder-Times2 $Path) }; return '' }
+$t = $env:T_TOP; $same = [DateTime]::UtcNow
+foreach ($d in 'rec', 'twin', 'other') { [void][IO.Directory]::CreateDirectory("$t\$d") }
+foreach ($d in 'rec', 'twin') { [IO.Directory]::SetCreationTimeUtc("$t\$d", $same); [IO.Directory]::SetLastWriteTimeUtc("$t\$d", $same) }
+[IO.Directory]::SetCreationTimeUtc("$t\other", $same.AddDays(-1))
+New-Item -ItemType Junction -Path "$t\link" -Value "$t\rec" | Out-Null
+$script:PhxOwned = $script:Phx = $null
+foreach ($rec in 'rec', 'link', 'gone') { foreach ($script:Known in 'PFpf', 'Fpf', 'Ppf', 'pf', 'NFpf', 'Pf', 'Fp', 'p', 'f', '', 'X') {
+    $script:Record = @{ phoenix_owned = "$t\$rec" }
+    "$rec '$script:Known' " + (@('rec', 'twin', 'other' | Where-Object { Is-Recorded "$t\$_" }) -join ' ')
+} }
+"none: '$(Folder-Times2 "$t\gone")' '$(Folder-Times2 "$t\link")'"
+[IO.Directory]::Delete("$t\link")   # (the link only)
 """
 RUN_CPP = r"""
 int wmain(int argc, wchar_t** argv) {
@@ -61,6 +92,20 @@ def test_the_script_takes_only_cinders_names(names, tmp_path):
     r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tmp_path / "run.ps1")], capture_output=True, text=True,
                        env={**os.environ, "T_SCRIPT": str(ROOT / "install/install.ps1"), "T_NAMES": str(names)})
     assert r.returncode == 0 and taken(r.stdout) == OURS, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_in_doubt_a_folder_is_the_recorded_one(tmp_path):
+    """The Discord that the record names. Both paths known: only those count. Else the times do, and without them every folder is kept."""
+    (tmp_path / "run.ps1").write_text(RECORDED, encoding="ascii")
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tmp_path / "run.ps1")], capture_output=True, text=True,
+                       env={**os.environ, "T_SCRIPT": str(ROOT / "install/install.ps1"), "T_TOP": str(tmp_path)})
+    every, times = "rec twin other", "rec twin"
+    known = ("PFpf", "Fpf", "Ppf", "pf", "NFpf", "Pf", "Fp", "p", "f", "", "X")
+    want = [f"rec '{k}' {'rec' if k == 'PFpf' else times if k in known[1:5] else every}" for k in known]
+    want += [f"link '{k}' {'rec' if k == 'PFpf' else every}" for k in known]   # (a link's own times say nothing about where it leads)
+    want += [f"gone '{k}' " for k in known] + ["none: '' ''"]
+    assert r.returncode == 0 and r.stdout.splitlines() == want, r.stdout + r.stderr
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")

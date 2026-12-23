@@ -21,6 +21,7 @@
 #include "MinHook.h"
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/compared_builds.h"
 #include "core/symbols.h"
 
 #include "core/log.h"
@@ -68,20 +69,9 @@ u64 __fastcall sort_hook(u64 store, u64 channel, u64 a3, u64 a4) {
     return g_sort.load(std::memory_order_relaxed);
 }
 
-// The builds the getters were compared on (phxpatch._forum_defaults, test_build_scans.py). The
-// hooks only take their arguments and return values, but a build not compared here could pass
-// the finder's shape checks with something else: they stay off there.
-constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
-
-bool checked_build(const char* build) {
-    for (const char* b : kCheckedBuilds)
-        if (strcmp(build, b) == 0) return true;
-    return false;
-}
-
 void start() {
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_build_compared()) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return; }
     uint8_t* layout = cinder_symbol_opt("forum_default_layout");
     uint8_t* sort = cinder_symbol_opt("forum_default_sort");
     if (!layout || !sort || layout == sort) { vp_log("OverrideForumDefaults: forum default getters not found on this build"); return; }
@@ -103,6 +93,6 @@ void start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build (2.0.101321, where Cinder's fixed
-// offsets were checked), but start() itself only hooks on the builds in kCheckedBuilds: it reads
+// offsets were checked), but start() itself only hooks on the builds in core/compared_builds.h: it reads
 // no struct offsets, and those are the builds its two getters were compared on.
 static NativePatch reg{"OverrideForumDefaults", start, true};

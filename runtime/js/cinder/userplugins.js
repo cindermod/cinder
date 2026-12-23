@@ -3,8 +3,8 @@
 // no answer: the plugin stays off, and Cinder asks at the next start or when it is switched on.
 import { FluxDispatcher, showToast, Toasts } from "@webpack/common";
 import { Button } from "@components/Button";
-import { hasModalOpen, ModalRoot, ModalHeader, ModalContent, ModalFooter, openModal } from "@utils/modal";
-import { NoticeColors, showNotice } from "@api/Notices";
+import { hasModalOpen, isModalWaiting, ModalRoot, ModalHeader, ModalContent, ModalFooter, openModalWhenReady } from "@utils/modal";
+import { NoticeColors, noticesQueue, showNotice } from "@api/Notices";
 import { showNotification } from "@api/Notifications";
 import { setTimeout } from "cinder/timers";
 
@@ -76,7 +76,7 @@ function next() {
     const q = questions().find(x => !shown.has(idOf(x)));
     if (!q) return;
     // The first start's welcome goes first.
-    if (hasModalOpen("cinder-welcome")) { setTimeout(next, 1000); return; }
+    if (hasModalOpen("cinder-welcome") || isModalWaiting("cinder-welcome")) { setTimeout(next, 1000); return; }
     shown.add(idOf(q));
     if (PROBLEMS[q.problem]) {
         showNotice({ message: PROBLEMS[q.problem](q), color: NoticeColors.WARNING });
@@ -86,15 +86,22 @@ function next() {
     showing = true;
     const done = () => { showing = false; setTimeout(next, 300); };
     let replied = false;   // a double click is one answer
-    const mayAllow = shownLongEnough();
-    const key = openModal(props => h(Question, { q, reply(yes) {
+    let mayAllow = () => false;
+    openModalWhenReady(props => h(Question, { q, reply(yes) {
         if (replied || (yes && !mayAllow())) return;
         replied = true;
         answer(q, yes);
         props.onClose();
-    } }), { modalKey: "cinder-user-plugin", onCloseCallback: done });
-    if (hasModalOpen(key)) return;
+    } }), {
+        modalKey: "cinder-user-plugin",
+        onOpen() { mayAllow = shownLongEnough(); },
+        onCloseCallback: done,
+        onUnavailable() { askWithoutWindow(q); done(); },
+    });
+}
 
+function askWithoutWindow(q) {
+    let replied = false;
     // The second notification below. A click uses a notification up, so one that came too early shows it again.
     const confirm = () => {
         const mayAllow = shownLongEnough();
@@ -110,9 +117,28 @@ function next() {
             },
         });
     };
-    // macOS and builds without the modal layer: the notice bar, whose Dismiss is no answer. It can wait behind
-    // another notice, so its time starts when it is shown.
-    let barMayAllow = () => false;
+    // macOS and builds without the modal layer: the notice bar, whose Dismiss is no answer. Cinder isn't told when the bar
+    // is on the screen, so its button is no yes yet either: the click says that the bar is there, and brings a second
+    // notice right away, whose time starts then.
+    function confirmInBar({ dismiss }) {
+        if (replied) return;
+        replied = true;
+        let mayAllow = () => false, allowed = false;
+        showNotice({
+            message: `Allow ${q.name}? ${TRUST}`,
+            color: NoticeColors.BRAND,
+            onShown() { mayAllow = shownLongEnough(); },
+            buttonText: "Allow",
+            callback: ({ dismiss }) => {
+                if (allowed || !mayAllow()) return;
+                allowed = true;
+                dismiss();
+                answer(q, true);
+            },
+        });
+        noticesQueue.unshift(noticesQueue.pop());   // before the other questions
+        dismiss();
+    }
     showNotice({
         message: `${texts(q).title} Plugins from outside Cinder can read your messages and act in your name.`,
         color: NoticeColors.BRAND,
@@ -120,16 +146,9 @@ function next() {
         // yes yet: it brings a second one that says what the next click does.
         notificationButton: "Decide",
         onNotificationClick: confirm,
-        onShown() { barMayAllow = shownLongEnough(); },
-        buttonText: "Allow",
-        callback: ({ dismiss }) => {
-            if (replied || !barMayAllow()) return;
-            replied = true;
-            dismiss();
-            answer(q, true);
-        },
+        buttonText: "Decide",
+        callback: confirmInBar,
     });
-    done();
 }
 
 // READY can come before Cinder's hooks (core/ready_watch.h). Then there is no CONNECTION_OPEN until the next session,

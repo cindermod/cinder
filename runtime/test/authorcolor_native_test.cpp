@@ -111,6 +111,11 @@ int main() {
     g_name_fn[0x34] = 0x4c;
     CHECK(message_header_install() && draw(none) && g_js_calls == 0);
     g_name_fn[0x34] = 0x4d;
+    g_build = "phoenix-2.0.102170";                     // compared as well
+    CHECK(message_header_install() && !draw(none) && g_js_calls == 1);
+    g_js_calls = 0;
+    g_gen++;
+    g_build = "phoenix-2.0.101989";
     CHECK(message_header_install());
 
     CHECK(!draw(none) && g_js_calls == 1 && !g_js_colored);
