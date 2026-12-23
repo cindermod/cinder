@@ -77,8 +77,9 @@ export function planImport(text) {
             if (!same(from, value)) plan.options.push({ plugin: name, key, from, to: value });
         }
         if (typeof enabled !== "boolean" || p.required) continue;
-        // (the saved switch: a plugin that can't run on this system keeps its own)
-        if (N.pluginEnabled(name, !!p.enabledByDefault) !== enabled) plan[enabled ? "on" : "off"].push(name);
+        // The saved switch: a plugin that can't run on this system, or that this version of Discord broke
+        // (N.pluginEnabled says off for it, core/broken.h), keeps its own.
+        if ((stored(name, "enabled") ?? !!p.enabledByDefault) !== enabled) plan[enabled ? "on" : "off"].push(name);
     }
     const parts = { themes: "themes", enabledThemes: "themes", themeLinks: "themes", quickCss: "QuickCSS", notifications: "notification style", cloud: "cloud settings", uiElements: "hidden buttons" };
     const given = v => v != null && v !== "" && !(typeof v === "object" && !Object.keys(v).length);

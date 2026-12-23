@@ -5,19 +5,20 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const textOf = t => nodes(t).map(x => x.s ?? "").join("\n");
 
+const broken = new Set();   // plugins this version of Discord broke (core/broken.h): never on
 const stored = new Map(), slots = new Map(), sets = [], backups = [], notices = [], sent = [];
 let backupWorks = true;
 const C = bootCinder({
     now: () => 1000,
     settingGet: (p, k) => stored.get(`${p}.${k}`),
     settingSet: (p, k, v) => { sets.push([p, k, v]); stored.set(`${p}.${k}`, v); return true; },
-    pluginEnabled: (p, def) => stored.has(`${p}.enabled`) ? stored.get(`${p}.enabled`) === "true" : !!def,
+    pluginEnabled: (p, def) => broken.has(p) ? false : stored.has(`${p}.enabled`) ? stored.get(`${p}.enabled`) === "true" : !!def,
     settingsBackup: () => { backups.push(new Map(stored)); return backupWorks ? "C:/made up/Cinder/before.json" : false; },
     uiSet: (slot, json) => slots.set(slot, json),
     noticeShow: (_id, message) => { notices.push(message); return true; },
     rest: (...a) => { sent.push(a); return true; }, fetch: (...a) => { sent.push(a); return true; },
 });
-const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro"].map(n => `plugins/${n}`);
+const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro", "editUsers"].map(n => `plugins/${n}`);
 const [{ planImport }] = await bundle(["cinder/vencordImport", ...real, { ts: `
     import { definePluginSettings } from "@api/Settings";
     import definePlugin, { OptionType } from "@utils/types";
@@ -67,6 +68,13 @@ check("options that differ, from and to", plan.options, [
     { plugin: "Alpha", key: "flag", from: false, to: true }, { plugin: "Alpha", key: "name", from: "mine", to: "theirs" },
     { plugin: "Alpha", key: "apiKey", from: "", to: "sk-made-up-123" }, { plugin: "Alpha", key: "mode", from: 1, to: 2 }, { plugin: "Alpha", key: "list", from: [], to: [1, 2] }]);
 check("what Cinder doesn't have", [plan.unknownOn, plan.unknownOff, plan.unknownOptions], [["NotHere"], ["NotHereOff"], [{ plugin: "Alpha", key: "newer", why: "not in Cinder" }]]);
+broken.add("Gamma").add("Beta");
+stored.set("Beta.enabled", "true");
+check("a plugin this version of Discord broke is compared by its saved switch", (({ on, off }) => [on, off])(planImport(file({ Beta: { enabled: true }, Gamma: { enabled: false } }))), [[], ["Gamma"]]);
+broken.clear();
+stored.delete("Beta.enabled");
+const people = { 1: { nick: "Bob" } };
+check("EditUsers' people come along", planImport(file({ EditUsers: { users: people } })).options.map(o => [o.key, o.to]), [["users", people]]);
 const bad = planImport(file({ Alpha: { flag: "yes", size: -1, mode: 9, list: "x", name: 4 } }));
 check("values of the wrong kind, out of range or not a choice", [bad.options, bad.unknownOptions.map(o => o.key)], [[], ["flag", "size", "mode", "list", "name"]]);
 check("names of JavaScript's own are only names", planImport(file({ constructor: { enabled: true }, Alpha: { toString: 1 } })),
