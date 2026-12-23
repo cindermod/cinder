@@ -27,6 +27,15 @@ check("none is on by default", plugins.filter(p => p.enabledByDefault).map(p => 
 check("nobody chose: only the required ones run", plugins.filter(p => C.isEnabled(p)).map(p => p.name).sort(), REQUIRED);
 check("the page of the plugins says the same", JSON.parse(C.describe()).filter(p => p.enabledByDefault).map(p => p.name).sort(), REQUIRED);
 
+// The message menu asks the C++ side whether a plugin is on, and that goes by the default describe() gives: with
+// another one there than JavaScript's, a plugin that runs would have no entries.
+{
+    const said = new Map(JSON.parse(C.describe()).map(p => [p.name, p.enabledByDefault]));
+    const menus = plugins.filter(p => p.contextMenus?.message);
+    check("message menus: on for C++ exactly when it is on for JavaScript", menus.filter(p => said.get(p.name) !== !!C.isEnabled(p)).map(p => p.name), []);
+    ok(`... of ${menus.length} plugins`, menus.length > 15);
+}
+
 // A choice that was saved stays, both ways.
 const logger = plugins.find(p => p.name === "MessageLogger");
 saved.set("MessageLogger", true);
@@ -36,8 +45,6 @@ check("turned off stays off", C.isEnabled(logger), false);
 
 const sources = ["core", "ui", "platform", "plugins"].flatMap(d => fs.readdirSync(path.join(R, d), { recursive: true }).map(f => path.join(d, f)))
     .filter(f => /\.(cpp|h|mm)$/.test(f)).map(f => [f.replaceAll("\\", "/"), fs.readFileSync(path.join(R, f), "utf8").replace(/\/\*[^]*?\*\/|(?<=^|\s)\/\/.*$/gm, "")]);
-// Asks the plugin's JS side next, which knows (messageMenu in js/cinder.js).
-const ASKS_JS = ["core/context_menu.cpp: p.plugin.c_str()"];
 const on = [];
 let reads = 0;
 for (const [file, text] of sources)
@@ -46,7 +53,7 @@ for (const [file, text] of sources)
         if (byDefault === "true") on.push(`${file}: ${name.trim()}`);
     }
 ok(`${reads} places in C++ read a plugin's switch`, reads > 20);
-check("none of them takes a plugin for on that nobody turned on", on, ASKS_JS);
+check("none of them takes a plugin for on that nobody turned on", on, []);
 const def = sources.find(([f]) => f === "core/plugins.h")[1];
 ok("a plugin that says nothing about it is off", /bool enabledByDefault = false;/.test(def));
 check("nothing in C++ turns one on by default", sources.filter(([, t]) => /enabledByDefault\s*=\s*true/.test(t)).map(([f]) => f), []);

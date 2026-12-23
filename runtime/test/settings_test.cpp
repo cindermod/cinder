@@ -22,6 +22,7 @@
 #ifdef _WIN32
 #include <share.h>
 #endif
+#include "core/plugins.h"
 #include "core/settings.h"
 
 nlohmann::json cinder_default_settings() {   // core/plugins.cpp: the registry's defaults
@@ -652,11 +653,99 @@ static bool step_folder(const std::filesystem::path& dir) {
     return !ec && fs::is_directory(fs::symlink_status(dir, ec)) && fs::is_regular_file(fs::symlink_status(mark, ec));
 }
 
+// A saved value that can't be the option's, read by native code: the cases js/cinder.js has too.
+static void odd(const std::filesystem::path& path) {
+    using nlohmann::json;
+    std::ifstream in("test/odd_settings.json");
+    const json cases = json::parse(in)["cases"];
+    auto save = [&](const char* plugin, const char* key, const json& v) {
+        cinder_setting_set(plugin, key, v);
+        CHECK(cinder_setting_raw(plugin, key) == v);
+    };
+    cinder_settings_init(path);
+
+    // before the plugins are known: as it is saved, and the reader's own default for "enabled"
+    save("Late", "o", "text");
+    save("Late", "enabled", "yes");
+    CHECK(cinder_setting("Late", "o") == "text");
+    CHECK(cinder_plugin_enabled("Late", true) && !cinder_plugin_enabled("Late", false));
+
+    int kinds = 0;
+    for (const json& c : cases) {
+        OptionType type;
+        switch (c["type"].get<int>()) {
+        case 0: type = OptionType::String; break;
+        case 1: case 5: type = OptionType::Number; break;
+        case 3: type = OptionType::Boolean; break;
+        case 4: type = OptionType::Select; break;
+        default: continue;   // (never registered: the plugin's own to check)
+        }
+        kinds++;
+        PluginDef p{};
+        p.name = "Kind";
+        p.enabledByDefault = false;
+        p.options = {{"o", type, "", "the default"}, {"safe", type, "", "the default"}, {"none", type, "", "the default"}};
+        p.options[1].unreadable = json("the safe side");
+        p.options[2].unreadable = json(nullptr);
+        if (c.contains("options"))
+            for (PluginOption& o : p.options)
+                for (const json& v : c["options"]) o.choices.push_back({"", v});
+        const unsigned gen = cinder_settings_generation();
+        cinder_settings_know(p);   // (again under the same name: replaces the one before)
+        CHECK(cinder_settings_generation() != gen);
+        for (const json& v : c["fits"]) {
+            for (const char* key : {"o", "safe", "none"}) { save("Kind", key, v); CHECK(cinder_setting("Kind", key) == v); }
+        }
+        for (const json& v : c["odd"]) {
+            for (const char* key : {"o", "safe", "none", "other"}) save("Kind", key, v);
+            CHECK(cinder_setting("Kind", "o") == "the default");
+            CHECK(cinder_setting("Kind", "safe") == "the safe side");
+            CHECK(cinder_setting("Kind", "none").is_null());
+            CHECK(cinder_setting("Kind", "other") == v);   // not one of its options
+            CHECK(cinder_plugin_settings("Kind")["o"] == v);
+        }
+        save("Kind", "o", nullptr);
+        CHECK(cinder_setting("Kind", "o").is_null());   // as if never set
+    }
+    CHECK(kinds == 8);
+
+    // a switch read with a default of the reader's: the option's counts
+    PluginDef sw{};
+    sw.name = "Switch";
+    sw.options = {{"on", OptionType::Boolean, "", true}, {"hide", OptionType::Boolean, "", false}};
+    sw.options[1].unreadable = json(true);
+    sw.enabledByDefault = false;
+    cinder_settings_know(sw);
+    save("Switch", "on", "false");
+    save("Switch", "hide", 0);
+    CHECK(cinder_setting_bool("Switch", "on", false) && cinder_setting_bool("Switch", "hide", false));
+
+    // "enabled": anything but true and false is the plugin's own default, whatever the reader names
+    PluginDef on{};
+    on.name = "On";
+    on.enabledByDefault = true;
+    cinder_settings_know(on);
+    CHECK(!cinder_plugin_enabled("Switch", true) && cinder_plugin_enabled("On", false));   // never set
+    for (const json& v : {json("true"), json("yes"), json("false"), json(1), json(0), json::array(), json::object(), json(nullptr)}) {
+        save("Switch", "enabled", v);
+        save("On", "enabled", v);
+        CHECK(!cinder_plugin_enabled("Switch", true));
+        CHECK(cinder_plugin_enabled("On", false));
+    }
+    for (bool v : {true, false}) {
+        save("Switch", "enabled", v);
+        save("On", "enabled", v);
+        CHECK(cinder_plugin_enabled("Switch", !v) == v && cinder_plugin_enabled("On", !v) == v);
+    }
+    CHECK(cinder_settings_flush());
+    CHECK(file_json(path)["plugins"]["Switch"]["on"] == "false");   // the file keeps what it had
+}
+
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc == 3) {
         const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "snapshot", "broken",
-                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "held flush", "held import", "dismissed", "named", "named again", "truncated", "again",
+                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "held flush", "held import", "dismissed", "named", "named again", "truncated", "again", "odd",
 #ifndef _WIN32
                                      "short", "blocked",   // (a full disk and a read-only folder can't be made up on Windows)
 #endif
@@ -678,6 +767,7 @@ int main(int argc, char** argv) {
             CHECK(cinder_settings_warning().empty());
             CHECK(file_json(path) == file_json(dir / "backup.json")["settings"]);
         } else if (std::string(argv[2]) == "backups") backups(path);
+        else if (std::string(argv[2]) == "odd") odd(path);
         else if (std::string mode = argv[2]; mode == "mixed" || mode == "missing" ||
                  mode == "linked" || mode == "hardlink" || mode == "collision" || mode == "stays") compatible(path, mode);
         else if (std::string mode = argv[2]; mode == "snapshot" || mode == "broken" ||

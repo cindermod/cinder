@@ -33,7 +33,7 @@ done
 "$out" "$dir/held" held
 "$out" "$dir/held-flush" "held flush"
 "$out" "$dir/held-import" "held import"
-for mode in mixed missing linked hardlink collision stays unsafe guard short; do
+for mode in mixed missing linked hardlink collision stays unsafe guard short odd; do
     "$out" "$dir/$mode" "$mode"
 done
 "$out" "$dir/named" named

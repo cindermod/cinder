@@ -5,6 +5,7 @@
 // settings.json under plugins.<name>.<key>; "enabled" is the plugin toggle.
 // Each plugin lives in plugins/<name>/ with its definition in index.ts(x), as in Vencord; native
 // hooks go in native.cpp next to it (NativePatch below). JS plugins register here at startup.
+#include <optional>
 #include <string>
 #include <vector>
 #include "json.hpp"
@@ -25,7 +26,24 @@ struct PluginOption {
     bool multiline = false;                 // String only: edited in a multi-line box (Vencord's STRING multiline)
     std::vector<double> markers = {};       // Number from a SLIDER: -/+ step between these (sorted); empty = step 1
     bool unavailable = false;               // of Vencord's, but not on Cinder: always disabled, and its page says so
+    // What counts for a saved value that can't be this option's, where the default would show or send more than somebody
+    // may have wanted (definePluginSettings' ifUnreadable). Not set: the default.
+    std::optional<nlohmann::json> unreadable = {};
 };
+
+// Whether a saved value can be the option's. js/cinder.js (optionFits) says the same of what a plugin's own store
+// reads; test/odd_settings.json has the cases for both.
+inline bool option_fits(const PluginOption& o, const nlohmann::json& v) {
+    switch (o.type) {
+    case OptionType::Boolean: return v.is_boolean();
+    case OptionType::Number: return v.is_number();
+    case OptionType::String: return v.is_string();
+    case OptionType::Select:
+        for (const SelectChoice& c : o.choices) if (c.value == v) return true;
+        return o.choices.empty();
+    }
+    return true;
+}
 
 struct PluginDef {
     const char* name;

@@ -9,13 +9,26 @@
 #include <windows.h>
 #include <algorithm>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <future>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include "core/log.h"
-void vp_log(const char*, ...) {}
+static std::mutex g_said_mu;
+static std::vector<std::string> g_said;   // the lines about settings
+void vp_log(const char* fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    std::lock_guard<std::mutex> lk(g_said_mu);
+    if (strstr(buf, "can't be read")) g_said.push_back(buf);
+}
 using json = nlohmann::json;
 static int fails = 0;
 static std::string feed(const char* t, const std::string& frame) {
@@ -426,6 +439,65 @@ int main() {
         check(!wrong, "20,000 random changes: the same histories as from asking about every message");
     }
 
+    // ---- A saved ignore setting of the wrong type: nobody knows who should be ignored, so everyone is
+    // (before the plugin is known to the settings, and after, when they would give the option's default)
+    feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"41"}}})J");
+    for (bool known : {false, true}) {
+        if (known) {
+            PluginDef p{};
+            p.name = "MessageLogger";
+            for (const char* key : {"ignoreUsers", "ignoreChannels", "ignoreGuilds"}) p.options.push_back({key, OptionType::String, "", ""});
+            p.options.push_back({"ignoreSelf", OptionType::Boolean, "", false});
+            p.options.push_back({"ignoreBots", OptionType::Boolean, "", true});
+            cinder_settings_know(p);
+        }
+        int id = known ? 16100 : 16000;
+        auto logged = [&](const char* opts, const char* author, bool bot = false) {
+            settings(opts);
+            const std::string m = std::to_string(++id);
+            create(m.c_str(), author, "one", bot);
+            edit(m.c_str(), author, "two", bot);
+            cinder_defer_drain();
+            return !entry("900", m.c_str()).is_null();
+        };
+        for (const char* odd : {"0", "7", "false", "[]", R"(["99"])", "{}"}) {
+            for (const char* key : {"ignoreUsers", "ignoreChannels"}) {
+                const std::string opts = std::string("\"") + key + "\":" + odd;
+                check(!logged(opts.c_str(), "44"), ("unreadable list, nothing is logged: " + opts).c_str());
+            }
+        }
+        // a server: only its messages, not a direct message (which has none)
+        settings(R"("ignoreGuilds":["800"])");
+        for (const char* guild : {R"("guild_id":"801",)", ""}) {
+            const std::string m = std::to_string(++id), g = guild;
+            feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":")J" + m + R"J(",)J" + g + R"J("channel_id":"900","content":"one","author":{"id":"44","username":"u"}}})J");
+            feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":")J" + m + R"J(",)J" + g + R"J("channel_id":"900","content":"two","edited_timestamp":"2026-12-14T02:00:00Z","author":{"id":"44","username":"u"}}})J");
+            cinder_defer_drain();
+            check(entry("900", m.c_str()).is_null() == !g.empty(), g.empty() ? "unreadable servers: a direct message is logged" : "unreadable servers: a message in one isn't");
+        }
+        for (const char* odd : {"1", R"("false")", R"("true")", "[]", "{}"}) {
+            const std::string opts = std::string("\"ignoreSelf\":") + odd;
+            check(!logged(opts.c_str(), "41"), ("unreadable, your own messages aren't logged: " + opts).c_str());
+            check(logged(opts.c_str(), "44"), ("others' are: " + opts).c_str());
+        }
+        check(!logged(R"("ignoreBots":"false")", "44", true), "ignoreBots, unreadable: bots stay ignored");
+        // readable ones, and null (as if never set), are what they were
+        check(logged(R"("ignoreUsers":null,"ignoreChannels":null,"ignoreGuilds":null,"ignoreSelf":null)", "41"), "null: the defaults");
+        check(logged(R"("ignoreUsers":"","ignoreSelf":false)", "41") && !logged(R"("ignoreSelf":true)", "41"), "readable ones count as saved");
+    }
+
+    // The log names each of them once, not at every message, and never what was saved.
+    {
+        std::lock_guard<std::mutex> lk(g_said_mu);
+        for (const char* key : {"ignoreUsers", "ignoreChannels", "ignoreGuilds", "ignoreSelf"}) {
+            int n = 0;
+            for (const std::string& l : g_said) n += l.find(key) != std::string::npos;
+            check(n == 1, (std::string("the log says once that it can't be read: ") + key).c_str());
+        }
+        bool value = false;
+        for (const std::string& l : g_said) value |= l.find("99") != std::string::npos || l.find("800") != std::string::npos;
+        check(g_said.size() == 4 && !value, "... and nothing of what is in it");
+    }
     settings(R"("logToFile":true)");
     create("995", "44", "before");
     edit("995", "44", "after");

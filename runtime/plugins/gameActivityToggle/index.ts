@@ -21,11 +21,13 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Show the game you are playing on your status (turn off to hide game activity)",
         default: true,
+        ifUnreadable: false,
     },
     showSpotify: {
         type: OptionType.BOOLEAN,
         description: "Show Spotify / listening activity on your status",
         default: true,
+        ifUnreadable: false,
     },
 });
 
