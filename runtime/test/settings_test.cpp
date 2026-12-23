@@ -56,9 +56,14 @@ static int g_checks = 0, g_failed = 0;
 
 static std::string file_bytes(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
-    std::stringstream s;
-    s << f.rdbuf();
-    return s.str();
+    // (Windows can refuse to open a file for a moment after it was replaced)
+    std::error_code ec;
+    for (int i = 0; !f.is_open() && i < 100 && std::filesystem::is_regular_file(p, ec); i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        f.clear();
+        f.open(p, std::ios::binary);
+    }
+    return {std::istreambuf_iterator<char>(f), {}};
 }
 static nlohmann::json file_json(const std::filesystem::path& p) {
     return nlohmann::json::parse(file_bytes(p), nullptr, false);
