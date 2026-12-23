@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -41,6 +42,7 @@ bool g_pass = false;
 std::atomic<bool> g_response_on{false}, g_request_on{false};   // really on (core/js.cpp's hostInfo)
 uint32_t g_state_off = 0;   // generator state byte of the request future (0 = not yet polled)
 uint32_t g_future_size = 0;
+std::atomic<bool> g_drop_in{false};   // rest_future_drop hooked: it forgets a future's entry (passthru may lack it)
 const void* g_static_vtable = nullptr;
 
 struct Req { std::string method, path, route; bool blocked = false; };
@@ -128,6 +130,14 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
         if (it != g_reqs.end()) req = &it->second;
     }
     uint8_t state = 1;
+    // Without the drop hook (passthru: each hook on its own) an entry stays when its future is dropped
+    // unfinished, and a new future may later sit at the same address: one that was never polled
+    // (state 0) is that new one.
+    if (req && !g_drop_in && arm64_safe_read(&state, self + g_state_off, 1) && state == 0) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_reqs.erase(self);
+        req = nullptr;
+    }
     if (!req && arm64_safe_read(&state, self + g_state_off, 1) && state == 0) {
         Req r;
         if (read_req(self, &r)) {
@@ -239,8 +249,13 @@ void http_arm64_install() {
         return;
     }
     {
-        HookUnit unit;   // a future polled through the hook is dropped through the hook: both or neither
-        if (!cinder_hook("rest_future_drop", (void*)&hook_drop, (void**)&g_drop)) return;
+        // a future polled through the hook is dropped through the hook: both or neither. Passthru: each
+        // on its own, so each reports for itself (hook_poll copes without the drop hook).
+        std::optional<HookUnit> unit;
+        if (!g_pass) unit.emplace();
+        g_drop_in = cinder_hook("rest_future_drop", (void*)&hook_drop, (void**)&g_drop);
+        if (!g_drop_in && !g_pass) return;
+        if (g_drop_in) cinder_hooks_when_out(cinder_symbol("rest_future_drop"), [] { g_drop_in = false; });
         if (!arm64_hook_sret("rest_future_poll", (void*)&hook_poll, (void**)&g_poll)) return;
     }
     bool encode = arm64_hook_sret("rest_encode_body", (void*)&hook_encode, (void**)&g_encode);

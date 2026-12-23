@@ -31,6 +31,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "core/log.h"
@@ -384,7 +385,10 @@ void gateway_arm64_install() {
     vp_log("gateway: Windows ARM64 hooks, %s", g_pass ? "passthru (forward and count only)" : "on");
     bool a = false, b = false;
     {
-        HookUnit unit;   // each event passes one or the other: both or neither
+        // each event passes one or the other: both or neither. Passthru only forwards and counts, so
+        // each hook goes in on its own there and reports for itself (the first runs on a device).
+        std::optional<HookUnit> unit;
+        if (!g_pass) unit.emplace();
         a = arm64_hook_sret("gateway_parse_a", (void*)&parse_a_c, (void**)&g_parse_a_orig);
         b = arm64_hook_sret("gateway_parse_b", (void*)&parse_b_c, (void**)&g_parse_b_orig);
     }
