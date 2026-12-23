@@ -448,7 +448,9 @@ runs `install.sh --check-update --gui` once the installed Discord or Cinder has 
 for a build Discord only offers; macOS: `cinder_mac.py` before building a new build), or by
 hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
 
-- Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`).
+- Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`; on
+  Windows also a build that isn't listed when a [signed patch map](patch-maps.md#installing-from-a-map)
+  fits it exactly. While Cinder is paused for a build, the watcher looks for such a map every 6 hours).
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
   On Linux and macOS, `install.sh` asks for confirmation with `[y/N]` in a terminal or **Update**
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.
@@ -470,6 +472,9 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
      Discord-managed installs on Windows `launcher.json` `"pin"` keeps the last built folder while
      Discord keeps it; on Linux/macOS it is only remembered (`skipped`), see below.
   3. **Update Discord and uninstall Cinder**.
+  4. Windows only: **Update Discord and try it with Cinder**. Cinder scans the build by itself. `install.json`
+     `"tried"` remembers the answer, so it asks once. Not offered for a build the manifest calls `bad`: such a
+     build is never patched, also when a map fits it.
 
 State: `install.conf` and `paused` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
 check again with the same state does nothing new.

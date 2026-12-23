@@ -32,6 +32,7 @@ import contextlib, hashlib, json, os, re, shutil, sys, tempfile, time, urllib.er
 
 if not getattr(sys, "frozen", False):
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
+import buildinfo  # noqa: E402
 import net  # noqa: E402  (every https request)
 
 SCHEMA = 1
@@ -336,13 +337,29 @@ def assets(m, os_arch=OS_ARCH):
 
 
 def supports(m, discord_build, os_arch=OS_ARCH):
-    """True when the release lists this Discord build (a.b.c) or lets unlisted builds run."""
+    """True when the release lists this Discord build (a.b.c) or lets unlisted builds run. False for one
+    it lists as bad (install/compat.json)."""
     if not discord_build:
         return True
     d = (m.get("discord") or {}).get("-".join(os_arch)) or {}
     if discord_build in (d.get("builds") or {}):
-        return True
+        return discord_build in good_builds(d)
     return d.get("unlisted") == "try"
+
+
+def good_builds(d):
+    """The Discord builds a manifest's "discord" entry lists, without the ones known not to work."""
+    return sorted(v for v, b in (d.get("builds") or {}).items() if (b or {}).get("status") != "bad")
+
+
+def runs_from_map(paths, m, discord_build):
+    """Whether Cinder already runs on this Discord build because a signed patch map fits it, and the
+    release doesn't say that the build is bad: then it needs no entry in the release's list."""
+    d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
+    if not discord_build or discord_build in (d.get("builds") or {}):
+        return False
+    info = read_json(os.path.join(paths.builds, buildinfo.folder_name(discord_build), "build.json"))
+    return isinstance(info, dict) and info.get("status") == "ok" and bool(info.get("patch_map"))
 
 
 def download(url, dest, size, sha, opener=open_url, progress=None):
@@ -540,7 +557,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st["state"] = "idle"
     elif given_up(st, latest, discord_build):
         st.update(state="idle", error=f"Cinder {latest} did not work with Discord {discord_build or ''}. Cinder rolled back to the previous version and will wait for an update to either app.")
-    elif not supports(m, discord_build):
+    elif not supports(m, discord_build) and not runs_from_map(paths, m, discord_build):
         st.update(state="available", error=f"Cinder {latest} does not yet list Discord {discord_build} as supported.")
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"To update to Cinder {latest}, download the latest Cinder installer and select Repair / Update.")
@@ -586,6 +603,7 @@ def stage(paths, m, fbase, opener=open_url):
         f.write(m.get("build") or version)
     shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.ps1"))
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
+    d = {**d, "builds": good_builds(d)}
     write_json(os.path.join(dest, "staged.json"), {"version": version, "build": m.get("build") or version,
                                                     "staged": now_iso(), "discord_builds": sorted(d.get("builds") or {}),
                                                     "unlisted": d.get("unlisted")})

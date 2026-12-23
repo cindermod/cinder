@@ -886,6 +886,39 @@ def test_watch_skips_a_paused_build(tmp_path):
     assert calls == []
 
 
+def test_watch_asks_again_for_a_paused_build_once_a_map_fits(tmp_path):
+    script = write(str(tmp_path / "install.ps1"), "#")
+    cfg = {"paused": "2.0.7", "check_update": script}
+    # the check for a build it hasn't seen, then the look for a map, which finds none: nothing more for 6 hours
+    calls = _watch(tmp_path, [0, 1], 3, cfg=cfg)
+    assert ["-CheckUpdate" in c for c in calls] == [True, False]
+    look = calls[1]
+    assert look[look.index("--map-check") + 1] == "2.0.7" and "--source" in look and "--out" in look
+    with mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "launcher-state.json")):
+        cinder.update_state(lambda st: st["paused_checked"].update(at=st["paused_checked"]["at"] - 7 * 3600))
+    calls = _watch(tmp_path, [0, 0, 0], 3, cfg=cfg)     # a map fits: install.ps1 decides, as the list may say no
+    assert ["-CheckUpdate" in c for c in calls] == [True, False, True]
+
+
+def test_map_check_says_yes_only_when_a_map_fits(tmp_path):
+    import types
+    asked = []
+
+    def fake(answer):
+        def map_fits(source, out, name):
+            asked.append((source, out, name))
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return mock.patch.dict(sys.modules, {"update": types.SimpleNamespace(map_fits=map_fits)})
+    for answer, rc in ((True, 0), (False, 1), (OSError("gone"), 1)):
+        with fake(answer):
+            assert cinder.map_check("S", "O", "2.0.7") == rc
+    assert asked == [("S", "O", "phoenix-2.0.7")] * 3
+    with fake(True):
+        assert cinder.map_check("S", "O", "..\\x") == 1 and len(asked) == 3   # not a version
+
+
 # ---------------------------------------------------------------- discord:// (Replace mode)
 
 def _url(cfg, reg, home=r"C:\Users\u\AppData\Local\Cinder"):

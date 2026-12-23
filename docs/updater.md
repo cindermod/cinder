@@ -21,6 +21,7 @@ What works on main:
 - For an unlisted Discord build, the installer follows the platform’s compatibility policy.
   It can try the build or offer [three choices](install.md#after-a-discord-update) when the
   build is unsupported. You can pause Cinder, skip the Discord update or uninstall Cinder.
+  On Windows a signed patch map that fits the build is enough, and you can also try it without one.
 - A build the patcher cannot finish is not started: Windows asks whether to start stock Discord;
   Linux (#86) starts Discord without Cinder and says so with a notification; macOS asks.
 - On a build Cinder has not checked, subsystems whose struct offsets are not verified stay off

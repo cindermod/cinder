@@ -57,7 +57,7 @@ def test_page_shows_the_release(tmp_path):
     assert win.index(GUI) < win.index("cinder-windows-x86_64.zip")      # what people download comes first
     assert "irm https://cinder.inimi.dev/dl/install.ps1 | iex" in win
     pin = m["discord"]["windows-x86_64"]["pin"]
-    assert pin in win and "stays off until" in win
+    assert pin in win and "needs a patch map for it" in win
     for title in ("Linux", "macOS"):
         assert "Not available yet." in section(text, title) and "<code>" not in section(text, title)
     assert "Older versions" not in text and "<script" not in text

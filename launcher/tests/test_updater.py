@@ -119,6 +119,27 @@ def test_supports():
     assert updater.supports(Web(discord=[], unlisted="try").manifest, "2.0.8")
 
 
+def test_a_discord_that_is_known_not_to_work_is_not_supported():
+    m = Web(discord=["2.0.7", "2.0.8"], unlisted="try").manifest
+    d = m["discord"]["windows-x86_64"]
+    d["builds"]["2.0.8"] = {"status": "bad"}
+    assert updater.supports(m, "2.0.7") and not updater.supports(m, "2.0.8") and updater.supports(m, "2.0.9")
+    assert updater.good_builds(d) == ["2.0.7"]
+
+
+def test_a_discord_that_runs_from_a_map_needs_no_entry_in_the_list(tmp_path):
+    m = Web(discord=["2.0.7"]).manifest
+    m["discord"]["windows-x86_64"]["builds"]["2.0.9"] = {"status": "bad"}
+    paths = updater.Paths(str(tmp_path))
+    for v, info, want in (("2.0.8", {"status": "ok", "patch_map": {"made": 1}}, True), ("2.0.8", {"status": "ok"}, False),
+                          ("2.0.8", {"status": "failed", "patch_map": {"made": 1}}, False),
+                          ("2.0.9", {"status": "ok", "patch_map": {"made": 1}}, False), (None, {}, False)):
+        if v:
+            updater.write_json(os.path.join(paths.builds, f"phoenix-{v}", "build.json"), info)
+        assert updater.runs_from_map(paths, m, v) is want
+    assert not updater.runs_from_map(paths, m, "2.0.10")
+
+
 def test_files_come_from_where_the_manifest_was_served():
     assert updater.files_base(TAG + "/manifest.json") == TAG
     assert updater.join(TAG, "a.zip") == TAG + "/a.zip"

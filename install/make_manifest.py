@@ -118,6 +118,12 @@ def check_compat(compat):
         for v, b in builds.items():
             if not VERSION_RE.fullmatch(v):
                 raise ValueError(f"compat.json {key}: {v} is not a Discord build number (a.b.c)")
+            if b.get("status") == "bad":     # known not to work: wins over a signed patch map
+                if not key.startswith("windows-"):
+                    raise ValueError(f"compat.json {key} {v}: only the Windows installer knows the status bad")
+                if v == entry.get("pin") or "url" in b or "cinder" in b:
+                    raise ValueError(f"compat.json {key} {v}: a bad build has no url or cinder, and isn't the pin")
+                continue
             if b.get("status") not in ("ok", "partial"):
                 raise ValueError(f"compat.json {key} {v}: status must be ok or partial")
             if not VERSION_RE.fullmatch(str(b.get("cinder", ""))):
@@ -304,7 +310,7 @@ def manifest_text(m):
     for key, entry in m["discord"].items():
         rows.append(("unlisted", key, entry.get("unlisted", "pause")))
         for v, b in entry.get("builds", {}).items():
-            rows.append(("compat", key, v, b["status"], b["cinder"], 1 if b.get("gate") else 0))
+            rows.append(("compat", key, v, b["status"], b.get("cinder", "-"), 1 if b.get("gate") else 0))
             if "url" in b:
                 rows.append(("phoenix", key, v, b["size"], b["sha256"], b["url"], 1 if v == entry.get("pin") else 0))
     for r in rows:
