@@ -171,7 +171,7 @@ def test_what_was_checked_is_what_is_emptied():
     """Both hold Cinder's folder while they look at it, and nothing is deleted in another one that has its path later."""
     install, uninstall = body(CPP, "std::wstring install_app(bool desktop) {"), body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {")
     assert install.index("OpenFolder home(cinder_home());") < install.index("check_home(true, home, &elsewhere)") < install.index("auto clear")
-    assert install.index("final_path(cinder_home()) != home.real") < install.index("MoveFileExW(")
+    assert install.index("final_path(cinder_home()) != home.real") < min(install.index("MoveFileExW("), install.index("rename_in(home"))
     assert uninstall.index('OpenFolder held(home_known() ? cinder_home() : L"");') < uninstall.index("check_home(false, held, &elsewhere)")
     assert "OpenFolder held" not in uninstall.split("check_home(", 1)[1] and "if (!own) held.close();" in uninstall
     assert "final_path(home) != held.real" in uninstall[uninstall.index("auto back_in_app"):][:300]
@@ -191,7 +191,7 @@ def test_the_installer_looks_for_discord_again_before_it_replaces_anything():
     cpp = body(CPP, "std::wstring install_app(bool desktop) {")
     assert "if (!dir.gone() && (!dir.open() || has_phoenix(dir)))" in cpp and cpp.count("wrong = discord_in_app();") == 2
     first, again = (m.start() for m in re.finditer(re.escape("wrong = discord_in_app();"), cpp))
-    assert first < cpp.index('clear(L"app.setup");') < cpp.index("remember_phoenix(&big))") < again < cpp.index('L"app.old"', again) < cpp.index("MoveFileExW(exe_in_app")
+    assert first < cpp.index('clear(L"app.setup");') < cpp.index("remember_phoenix(&big))") < again < cpp.index("set_aside(home, away)") < cpp.index("MoveFileExW(exe_in_app")
 
 
 def test_an_install_stops_at_a_discord_for_arm_before_it_asks_or_closes_anything():
@@ -306,13 +306,22 @@ def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
 def test_an_install_moves_nothing_into_a_folder_that_stayed():
     """Remove-Ours keeps a copy of Discord's app. Moved to a folder that is there, the new one would end up in it."""
     for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Set-Aside $old",
-                                                "Move-Item -LiteralPath $script:AppDir $old", "Move-Item -LiteralPath $new $script:AppDir", "Set-Aside $f"]),
-                         ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Move-Item -LiteralPath $un $dest", "Remove-OldBuilds $target "])):
+                                                "Move-Whole $script:AppDir $old", "Move-Whole $new $script:AppDir", "Set-Aside $f"]),
+                         ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Remove-Whole $part $target",
+                                                       "[IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix')", "Move-Item -LiteralPath $un $part", "Move-Whole $part $dest", "Remove-OldBuilds $target "])):
         at = [body(PS, start).index(x) for x in order]
         assert at == sorted(at), start
     assert "Remove-Unused $old $Target" in body(PS, "function Remove-OldBuilds(")
     assert "if (Is-There $Path) { throw " in body(PS, "function Remove-Whole(")
     assert "if ([CinderRemover2]::Halted) { throw }" in body(PS, "function Remove-Unused(")   # (what changed meanwhile is never passed over)
+
+
+def test_a_folder_gets_its_new_name_in_one_step():
+    """Move-Item goes on file by file when a file in the folder is open, and stops halfway. It is only for single files, and for
+    a download that comes from another drive."""
+    assert sorted(re.findall(r"Move-Item (-.+?)(?: -Force)?(?:;|\n)", PS)) == ["-LiteralPath $new $To", "-LiteralPath $un $part", "-LiteralPath ($Path + '.new') $Path"]
+    move = body(PS, "function Move-Whole(")
+    assert move.index("Split-Path $From") < move.index("Is-There $To") < move.index("[IO.Directory]::Move(")
 
 
 def test_both_know_a_link_by_the_list_and_look_at_nothing_behind_it():
@@ -441,7 +450,7 @@ def test_the_exe_writes_the_settings_when_nothing_else_does():
     cpp = CPP[CPP.index("std::wstring install_app(bool desktop) {"):]
     cpp = cpp[:cpp.index("\n}\n")]
     steps = ["remember_phoenix(&big, true)", "find_phoenix(S.channel, cfg)", "unpack(fresh", "stop_cinder_watcher()", "remember_phoenix(&big))",
-             'set_aside(home, L"app.old")', "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
+             "set_aside(home, away)", 'rename_in(home, L"app", away)', 'rename_in(home, L"app.setup", L"app")', 'old_copy_goes(home, L"app.old")', "end_pause()", "--build-only"]
     at = [cpp.index(s) for s in steps]
     assert at == sorted(at), dict(zip(steps, at))
 

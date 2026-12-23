@@ -1,0 +1,190 @@
+"""install.ps1 swaps Cinder's app folder by giving folders other names, each in one step: with a file in one of them open, everything
+is as it was. And what an older install.ps1 left half moved becomes one folder again. All in the test's own folder. What deletes is
+replaced here (test_uninstall_last.py and test_swap_recovery.ps1 have the real ones), so this is fine on any PC."""
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import os, shutil, subprocess, sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+RUN = r"""
+$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
+. (Join-Path (Split-Path $env:T_SCRIPT) 'tests\copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
+foreach ($n in 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'App-Leftovers', 'Join-Halves', 'Only-In', 'Lock-Held', 'Put-App') {
+    . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text))
+}
+function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
+function Log([string]$Text) { "log: $Text" | Out-Host }
+function Start-Sleep { }   # (it tries as often, only faster)
+function Remove-Hollow([string]$Folder) { }
+function Remove-Unused([string]$Path) { "goes: $(Split-Path -Leaf $Path)" | Out-Host }
+function Remove-Whole([string]$Path) { if (Is-There $Path) { throw "$Path is still there" } }
+function Set-Aside([string]$Folder) { if ($env:T_HOLD -and $Folder.EndsWith('.old') -and -not $script:Held) { $script:Held = [IO.File]::Open("$env:T_HOLD", 'Open', 'Read', 'Read') } }
+function Assert-NoDiscord { }
+function Linked-Elsewhere([switch]$Install) { }
+function Stage-App([string]$Zip) { return "$env:T_TOP\stage" }
+$CinderAppDll = 'cindercore.dll'; $script:ReleaseBuild = '9.9.9'; $script:Held = $null
+$script:Away = $null; $script:CinderHome = "$env:T_TOP\Cinder"; $script:AppDir = "$env:T_TOP\Cinder\app"
+try { . ([scriptblock]::Create($env:T_DO)); 'done' } catch { "stopped: $_" }
+"""
+
+
+@pytest.fixture(params=["powershell.exe", "pwsh.exe"])
+def run(request, tmp_path):
+    shell = shutil.which(request.param)
+    if not shell:
+        pytest.skip("not here")
+    (tmp_path / "run.ps1").write_text(RUN, encoding="ascii")
+
+    def do(what, **env):
+        r = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tmp_path / "run.ps1")], capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "T_SCRIPT": str(ROOT / "install/install.ps1"), "T_TOP": str(tmp_path), "T_DO": what, **env})
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r.stdout
+    return do
+
+
+def put(folder, *names):
+    for n in names:
+        p = Path(folder, n)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{Path(folder).name}: {n}")
+
+
+def tree(folder):
+    """{path: text}, a folder with nothing in it as None."""
+    out = {}
+    for d, dirs, names in os.walk(folder):
+        at = os.path.relpath(d, folder).replace("\\", "/")
+        out.update({f"{at}/{n}".removeprefix("./"): Path(d, n).read_text() for n in names})
+        if not dirs and not names:
+            out[at] = None
+    return out
+
+
+APP = ("Cinder.exe", "_internal/a.dll", "_internal/b.dll", "cinder-files.txt", "mine.txt", "zz.txt")
+
+
+@pytest.mark.parametrize("name", ["Cinder.exe", "mine.txt", "_internal/b.dll"])
+def test_a_folder_with_an_open_file_stays_as_it_is(run, tmp_path, name):
+    home = tmp_path / "Cinder"
+    put(home / "app", *APP)
+    before = tree(home)
+    with open(home / "app" / name):
+        said = run('Move-Whole "$script:AppDir" "$script:AppDir.old"')
+        assert f"stopped: a program has {home / 'app' / name.replace('/', os.sep)} open" in said, said
+        assert tree(home) == before
+    assert "done" in run('Move-Whole "$script:AppDir" "$script:AppDir.old"')
+    assert tree(home / "app.old") == tree_of(before) and os.listdir(home) == ["app.old"]
+
+
+def tree_of(before):
+    return {n.split("/", 1)[1]: t for n, t in before.items()}
+
+
+def test_never_into_or_over_a_folder_that_is_there(run, tmp_path):
+    home = tmp_path / "Cinder"
+    put(home / "app", "a.txt")
+    (home / "app.old").mkdir()
+    before = tree(home)
+    assert "is already there" in run('Move-Whole "$script:AppDir" "$script:AppDir.old"')
+    assert "is not in the same folder as" in run('Move-Whole "$script:AppDir" "$env:T_TOP\\app"')
+    assert "stopped: " in run('Move-Whole "$script:AppDir.none" "$script:AppDir.new"')
+    assert tree(home) == before and not (tmp_path / "app").exists()
+
+
+def test_of_a_link_only_the_link_gets_the_name(run, tmp_path):
+    import _winapi
+    home, theirs = tmp_path / "Cinder", tmp_path / "theirs"
+    put(theirs, "a.txt", "deep/b.txt")
+    home.mkdir()
+    before = tree(theirs)
+    _winapi.CreateJunction(str(theirs), str(home / "app"))
+    assert "done" in run('Move-Whole "$script:AppDir" "$script:AppDir.old"')
+    assert os.listdir(home) == ["app.old"] and os.path.samefile(home / "app.old", theirs) and tree(theirs) == before
+    os.rmdir(home / "app.old")   # (the link)
+    assert tree(theirs) == before
+
+
+@pytest.mark.parametrize("held", ["app", "app.new"])
+def test_an_install_that_cannot_swap_leaves_the_old_cinder(run, tmp_path, held):
+    """A file open in the installed Cinder, or (a virus scanner) in the new one."""
+    home = tmp_path / "Cinder"
+    put(home / "app", *APP)
+    put(tmp_path / "stage", "Cinder.exe", "_internal/a.dll")
+    put(tmp_path, "new.dll", "new.ps1")
+    before = tree(home)
+    said = run("Put-App 'x' \"$env:T_TOP\\new.dll\" \"$env:T_TOP\\new.ps1\"", T_HOLD=str(home / held / "_internal" / "a.dll"))
+    assert "stopped: " in said and f"a program has {home / held / '_internal' / 'a.dll'} open" in said and "goes: app.new" in said, said
+    assert ("so Cinder was not changed" if held == "app" else "so nothing was changed") in said
+    assert {n: t for n, t in tree(home).items() if not n.startswith("app.new/")} == before and not (home / "app.old").exists()
+
+
+def test_a_move_that_stopped_halfway_is_put_together(run, tmp_path):
+    """The real thing: what Move-Item leaves when it meets an open file."""
+    home = tmp_path / "Cinder"
+    put(home / "app", *APP)
+    before = tree(home)
+    with open(home / "app" / "mine.txt"):
+        assert "stopped: " in run('Move-Item -LiteralPath "$script:AppDir" "$script:AppDir.old"')
+    if (home / "app" / "Cinder.exe").exists():
+        pytest.skip("this PowerShell moves nothing then")
+    assert tree(home) != before and (home / "app.old" / "Cinder.exe").exists()
+    said = run("App-Leftovers")
+    assert "a move was cut short" in said and "done" in said
+    assert {n: t for n, t in tree(home).items() if t is not None} == before
+
+
+def test_two_halves_with_folders_in_both(run, tmp_path):
+    home = tmp_path / "Cinder"
+    put(home / "app.old", "Cinder.exe", "_internal/a.dll", "_internal/x/1", "notes/a.txt")
+    put(home / "app", "_internal/b.dll", "_internal/x/2", "mine.txt")
+    both = {**tree(home / "app.old"), **tree(home / "app")}
+    run("App-Leftovers")
+    assert tree(home / "app") == both and [t for t in tree(home / "app.old").values() if t is not None] == []
+
+
+@pytest.mark.parametrize("what", ["the same file", "Cinder.exe in app", "none in app.old", "a link", "a file and a folder", "an update runs"])
+def test_what_is_not_two_halves_stays(run, tmp_path, what):
+    import _winapi
+    home = tmp_path / "Cinder"
+    put(home / "app.old", *([] if what == "none in app.old" else ["Cinder.exe"]), "_internal/a.dll", "z.txt")
+    put(home / "app", "_internal/b.dll", *{"the same file": ["z.txt"], "Cinder.exe in app": ["Cinder.exe"], "a file and a folder": ["z.txt/x"]}.get(what, []))
+    if what == "a link":
+        put(tmp_path / "theirs", "a.txt")
+        put(home / "app.old", "linked/x")
+        _winapi.CreateJunction(str(tmp_path / "theirs"), str(home / "app" / "linked"))
+    before = tree(home)
+    lock = "$l = [IO.File]::Open(\"$script:CinderHome\\update.lock\", 'OpenOrCreate', 'ReadWrite', 'ReadWrite, Delete'); $l.Lock(0, 1); " if what == "an update runs" else ""
+    assert "done" in run(lock + "App-Leftovers")
+    (home / "update.lock").unlink(missing_ok=True)
+    assert tree(home) == before
+    if what == "a link":
+        os.rmdir(home / "app" / "linked")
+
+
+PHOENIX = r"""
+function Expand-Brotli { }; function Remove-OldBuilds { }; function App-Exe { 'Discord.exe' }; function Discord-Runs { $false }
+function Start-Process { }; function Get-Place { New-Object IO.MemoryStream }
+function Wait-Process-Ticking { [IO.File]::WriteAllText("$env:T_TOP\work\phoenix-unpacked\Discord.exe", 'new') }
+$DryRun = $false; $script:Work = "$env:T_TOP\work"; $script:OwnDir = "$env:T_TOP\Discord"; $script:PickPhx = @{ Version = '2.0.9'; Channel = 'stable' }
+. ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Install-Phoenix' }, $true).Extent.Text))
+function Remove-Whole([string]$Path) { if (Is-There $Path) { [IO.Directory]::Move($Path, "$env:T_TOP\gone") } }
+"""
+
+
+def test_a_first_download_that_was_cut_off_is_no_reason_to_stop(run, tmp_path):
+    """Without the marker, what it left counts as somebody's, and every next run stops at it."""
+    said = run(PHOENIX + "function Move-Whole { [Environment]::Exit(0) }; Install-Phoenix x")   # (as when the power goes)
+    assert "done" not in said and sorted(os.listdir(tmp_path / "Discord")) == [".cinder-phoenix", "phoenix-2.0.9.partial"], said
+    said = run(PHOENIX + "Install-Phoenix x")
+    assert "done" in said, said
+    assert tree(tmp_path / "Discord") == {".cinder-phoenix": "2.0.9\nstable\n", "install-state/phoenix.toml": 'next = "2.0.9"\n', "phoenix-2.0.9/Discord.exe": "new"}
+
+
+def test_a_folder_with_other_files_gets_no_download(run, tmp_path):
+    put(tmp_path / "Discord", "mine.txt")
+    assert "contains other files" in run(PHOENIX + "Install-Phoenix x") and tree(tmp_path / "Discord") == {"mine.txt": "Discord: mine.txt"}
