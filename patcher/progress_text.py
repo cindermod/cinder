@@ -182,6 +182,7 @@ DESCRIPTIONS = {
     "text_align_x": "the text alignment",
     "paint_image": "the image painter",
     "display_name_paint": "the styled name painter",
+    "display_name_paint_40": "the styled name painter",
     "display_name_glyphs": "the styled name's letters",
     "paint_glyph": "the letter painter",
     "paint_glyph_plain": "the plain letter painter",
@@ -224,6 +225,7 @@ DESCRIPTIONS = {
     "tray_icon_load": "the tray icon",
     "jump_rejection_for_message": "the unblock-to-jump check",
     "experiment_eval_bool": "the experiment check",
+    "idle_timer_poll": "the idle timer",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus
@@ -293,15 +295,15 @@ DESCRIPTIONS = {
     "spotify_auto_pause_poll": "the Spotify auto-pause check",
     "forum_default_layout": "the forum default layout",
     "forum_default_sort": "the forum default sort order",
-    # Detections
-    "client_mods_false": "the client mods flag",
+    # Checks only
+    "client_mods_false": "a request setting",
 }
 
 # The binary patches (phxpatch.PATCHES and OPTIONAL_PATCHES), plus the loader update.py adds.
 PATCHES = {
     "crash-reports-off": "turn off crash reports",
     "krisp-host-check": "keep noise suppression working",
-    "app-access": "unlock the new app for test accounts",
+    "app-access": "open Discord's access gate",
     "entry-loader": "let Cinder load",
 }
 
@@ -361,6 +363,7 @@ GROUPS = [
     ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
     ("voice", ("ringtone_", "voice_", "rtc_", "volume_", "spotify_", "sound_")),
+    ("status", ("idle_",)),
 ]
 OTHER = "helpers"
 

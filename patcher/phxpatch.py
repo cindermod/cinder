@@ -434,7 +434,6 @@ def sym_gateway_peek(img):
     references the literal "\"READY\"". Called on each inflated text frame
     before the real parse, so hooking it sees every event as plain JSON.
     """
-    fns = funcs_referencing(img, '"READY"')
     exact = set()
     for s in img.strings('"READY"'):
         for site in img.refs(s):
@@ -691,26 +690,6 @@ def canon_src_path(path):
     for old, new in SRC_RENAMES:
         path = path.replace(new, old)
     return path
-
-
-def _location_funcs(img, path, line):
-    """Functions that reference a panic Location {file: &str, line: u32, col: u32} for path:line."""
-    out = set()
-    for path, srva in [(p, s) for p in src_path_variants(path) for s in img.strings(p)]:
-        want = np.uint64(img.base + srva)
-        for sec_rva, q in _qwords(img):
-            for i in np.nonzero(q == want)[0]:
-                slot = sec_rva + int(i) * 8
-                if i + 2 >= len(q) or int(q[i + 1]) != len(path):
-                    continue
-                if int(q[i + 2]) & 0xFFFFFFFF != line:
-                    continue
-                for site in img.refs(slot):
-                    try:
-                        out.add(img.func_of(site))
-                    except PatchError:
-                        pass
-    return out
 
 
 GPUI_TEXT_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
@@ -2365,7 +2344,6 @@ def _win_select(img):
 
 
 def _win_select_find(img):
-    import re, bisect
     into_any, size = _win_type_into_any(img, "leyline::hosted::select::Select", "ui_select")
     ctors = [f for f in _str_id_ctors(img) if any(r.endswith("hosted\\select.rs") for r in func_refs(img, f))]
     if not ctors:
@@ -2558,7 +2536,6 @@ def sym_ui_child_text_input(img):
     """fn(out: *mut Div, parent: *mut Div, input: *mut TextInput) -> out: `call into_any::<
     TextInput>` (it moves the 0x310-byte TextInput), push, move the 0x88-byte Div. Leyline's
     Div::child copies sit together: it is within 0x1000 bytes of the one the Switch row calls last."""
-    import bisect
     row = sym_ui_switch_row(img)
     anchor = _calls_in(img, row, img.func_of(row)[1])[-1]
     if img._funcs is None:
@@ -2760,37 +2737,65 @@ def sym_dm_list_heights(img):
 # line, from three branches); the painter hands each layer of the effect to a glyph loop that walks
 # 0x38-byte glyphs and calls Window::paint_glyph. Line numbers differ between builds (1601 on
 # 2.0.101652, 1592 on 2.0.101321), so these go by shape. Checked on both builds.
+# 2.0.101989 (2.0.102086 and 2.0.102113 alike) moved what names display_name.rs out of the canvas into
+# the functions it calls, and its glyphs are 0x40 bytes: a {dx, dy} at +0x10 is new, the rest moved up
+# by 8. There the painter has a name of its own in the map, display_name_paint_40: a Cinder that knows
+# only 0x38-byte glyphs must not hook it.
 _DISPLAY_NAME_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
                     "discord-desktop-base/src\\features_ui\\display_name.rs")
 
 
 def _display_name_paint(img):
-    """{canvas, painter, glyphs}: the display_name.rs function that calls one large function (the
-    painter, >= 0x1000 bytes) exactly three times and reads the canvas state's text at +0x70; and
-    the painter's glyph loop: a small callee that reads run+0x14/+0x18 (origin) and walks the run's
-    glyphs in 0x38-byte steps (imul [rcx + 8], 0x38)."""
+    """{canvas, painter, glyphs, glyph_size}: the display_name.rs function (or, where none fits, the
+    caller of one) that calls one large function (the painter, >= 0x1000 bytes) exactly three times
+    and reads the canvas state's text at +0x70; and the painter's glyph loop: a small callee that
+    reads run+0x14/+0x18 (origin) and walks the run's glyphs in 0x38-byte steps (imul [rcx + 8],
+    0x38) or 0x40-byte ones (shl 6). Once the painter is found, everything else has to be as the runtime
+    knows it (_check_glyphs), or the build is Refused: no anchor rule may stand in."""
     cache = img.__dict__.setdefault("_display_name_cache", {})
     if "v" in cache:
         return cache["v"]
-    hits = []
-    for b in _location_funcs_any(img, _DISPLAY_NAME_RS):
-        e = img.func_of(b)[1]
-        body = img.disasm(b, e)
-        if not any(x.op_str.endswith("[rcx + 0x70]") for x in body[:60]):
-            continue
-        calls = {}
-        for x in body:
-            if x.mnemonic == "call" and x.op_str.startswith("0x"):
-                t = int(x.op_str, 16)
-                calls[t] = calls.get(t, 0) + 1
-        for t, n in calls.items():
-            try:
-                fb, fe = img.func_of(t)
-            except PatchError:
+    def canvases(funcs):
+        hits = []
+        for b in sorted(funcs):
+            e = img.func_of(b)[1]
+            body = img.disasm(b, e)
+            if not any(x.op_str.endswith("[rcx + 0x70]") for x in body[:60]):
                 continue
-            if n == 3 and fb == t and fe - fb >= 0x1000:
-                hits.append((b, t))
+            calls = {}
+            for x in body:
+                if x.mnemonic == "call" and x.op_str.startswith("0x"):
+                    t = int(x.op_str, 16)
+                    calls[t] = calls.get(t, 0) + 1
+            for t, n in calls.items():
+                try:
+                    fb, fe = img.func_of(t)
+                except PatchError:
+                    continue
+                if n == 3 and fb == t and fe - fb >= 0x1000:
+                    hits.append((b, t))
+        return hits
+    named = _location_funcs_any(img, _DISPLAY_NAME_RS)
+    hits = canvases(named)
+    if not hits:
+        callers = set()
+        for f in named:
+            for c in _call_sites(img, f):
+                try:
+                    callers.add(img.func_of(c)[0])
+                except PatchError:
+                    pass
+        hits = canvases(callers - named)
     canvas, painter = _one(hits, "display name canvas paint and effect painter")
+    try:
+        cache["v"] = _display_name_glyphs(img, canvas, painter)
+    except PatchError as e:
+        raise Refused(str(e)) from None
+    return cache["v"]
+
+
+def _display_name_glyphs(img, canvas, painter):
+    """_display_name_paint's result, from its canvas and painter."""
     loops = set()
     for x in img.disasm(*img.func_of(painter)):
         if x.mnemonic != "call" or not x.op_str.startswith("0x"):
@@ -2803,15 +2808,23 @@ def _display_name_paint(img):
         if fb != t or fe - fb > 0x200:
             continue
         ops = [f"{y.mnemonic} {y.op_str}" for y in img.disasm(fb, fe)]
-        if any(o.startswith("imul") and o.endswith("qword ptr [rcx + 8], 0x38") for o in ops) and \
-           any(o.endswith("dword ptr [rcx + 0x14]") for o in ops) and \
-           any(o.endswith("dword ptr [rcx + 0x18]") for o in ops) and \
-           any(o.endswith("dword ptr [rcx + 0x10]") for o in ops):
-            loops.add(t)
-    glyphs = _one(loops, "display name glyph loop")
+        if not (any(o.endswith("dword ptr [rcx + 0x14]") for o in ops) and
+                any(o.endswith("dword ptr [rcx + 0x18]") for o in ops) and
+                any(o.endswith("dword ptr [rcx + 0x10]") for o in ops)):
+            continue
+        if any(o.startswith("imul") and o.endswith("qword ptr [rcx + 8], 0x38") for o in ops):
+            loops.add((t, 0x38))
+        elif any(o.endswith("qword ptr [rcx + 8]") for o in ops) and \
+                any(o.startswith("shl ") and o.endswith(", 6") for o in ops) and \
+                all(any(o.endswith(f"dword ptr [rbx + r15 + {w:#x}]") for o in ops) for w in (0x10, 0x14, 0x28, 0x2c, 0x34)):
+            loops.add((t, 0x40))
+    glyphs, size = _one(loops, "display name glyph loop")
+    _check_glyphs(img, canvas, painter, size)
+    glyph_id = "[r8 + 0x2c]" if size == 0x38 else "[r8 + 0x34]"
     # gpui's glyph paints, which every effect ends in: the glyph loop's (window in rsi: mov rcx, rsi;
     # call), without a colour argument; and the one with a colour argument (stack +0x38), called by
-    # the painter's single-glyph helper (a small callee reading glyph +0x2c: mov rcx, rdx; call).
+    # the painter's single-glyph helper (a small callee reading the glyph id, +0x2c or +0x34: mov rcx,
+    # rdx; call).
     gl = img.disasm(*img.func_of(glyphs))
     plain = {int(x.op_str, 16) for k, x in enumerate(gl) if k and x.mnemonic == "call" and x.op_str.startswith("0x")
              and gl[k - 1].mnemonic == "mov" and gl[k - 1].op_str == "rcx, rsi"}
@@ -2827,15 +2840,111 @@ def _display_name_paint(img):
         if fb != t or fe - fb > 0x80:
             continue
         ins = img.disasm(fb, fe)
-        if not any(y.op_str.endswith("[r8 + 0x2c]") for y in ins):
+        if not any(y.op_str.endswith(glyph_id) for y in ins):
             continue
         for k, y in enumerate(ins):
             if k and y.mnemonic == "call" and y.op_str.startswith("0x") and ins[k - 1].op_str == "rcx, rdx":
                 colour.add(int(y.op_str, 16))
-    cache["v"] = {"canvas": canvas, "painter": painter, "glyphs": glyphs,
-                  "paint_glyph_plain": _one(plain, "glyph paint without colour"),
-                  "paint_glyph": _one(colour, "glyph paint with colour")}
-    return cache["v"]
+    return {"canvas": canvas, "painter": painter, "glyphs": glyphs, "glyph_size": size,
+            "paint_glyph_plain": _one(plain, "glyph paint without colour"),
+            "paint_glyph": _one(colour, "glyph paint with colour")}
+
+
+# Where display_name.cpp reads a glyph, by its size: font id, byte index, x, glyph id and pass (each with the
+# size of its store), and where its room ends (the next glyph's x).
+_GLYPH_FIELDS = {0x38: (("qword", 0x10), ("qword", 0x18), ("dword", 0x20), ("dword", 0x2c), ("byte", 0x34)),
+                 0x40: (("qword", 0x18), ("qword", 0x20), ("dword", 0x28), ("dword", 0x34), ("byte", 0x3c))}
+_GLYPH_ROOM = {0x38: 0x28, 0x40: 0x30}
+
+
+def _check_glyphs(img, canvas, painter, size):
+    """Raises unless the code shows what display_name.cpp reads of a `size`-byte glyph: where the glyphs are
+    made (from the canvas, at most four calls down) one function stores all of _GLYPH_FIELDS, and one gives
+    every glyph the next one's x as its room's end; the painter reads the font size at state+0xa4; and the
+    canvas hands it &bounds, the window and the app on the stack each time."""
+    import re
+    x_at = _GLYPH_FIELDS[size][2][1]
+    seen, level, makers, rooms = {canvas, painter}, {canvas}, set(), set()
+    for _ in range(4):
+        below = set()
+        for f in level:
+            for t in _calls_in(img, *img.func_of(f)):
+                try:
+                    b, e = img.func_of(t)
+                except PatchError:
+                    continue
+                if b != t or t in seen or e - b > 0x1000:
+                    continue
+                seen.add(t)
+                below.add(t)
+                ins = img.disasm(b, e)
+                if e - b <= 0x300:
+                    stores = {}                      # {register the glyph is in: the fields stored through it}
+                    for y in ins:
+                        m = re.match(r"(\w+) ptr \[(\w+) \+ (0x[0-9a-f]+)\], ", y.op_str) if y.mnemonic in ("mov", "movss") else None
+                        if m and m[2] not in ("rbp", "rsp"):
+                            stores.setdefault(m[2], set()).add((m[1], int(m[3], 16)))
+                    if any(set(_GLYPH_FIELDS[size]) <= s for s in stores.values()):
+                        makers.add(t)
+                # The next glyph's x, copied: lea R, [glyphs + L]; for each: movss V, [R + a]; movss [R + b], V;
+                # add R, size, where L + a is the next one's x (L + b: this one's room's end).
+                for k, y in enumerate(ins):
+                    m = re.fullmatch(r"(\w+), \[\w+ \+ (0x[0-9a-f]+)\]", y.op_str) if y.mnemonic == "lea" else None
+                    if not m:
+                        continue
+                    near = [f"{z.mnemonic} {z.op_str}" for z in ins[k + 1:k + 16]]
+                    if f"add {m[1]}, {size:#x}" not in near:
+                        continue
+                    at = rf"\[{m[1]}(?: ([+-]) (\w+))?\]"
+                    for load, store in zip(near, near[1:]):
+                        a = re.fullmatch(rf"movss (xmm\d+), dword ptr {at}", load)
+                        s = re.fullmatch(rf"movss dword ptr {at}, {a[1]}", store) if a else None
+                        if s and int(m[2], 16) + int((a[2] or "") + (a[3] or "0"), 0) == size + x_at:
+                            rooms.add(int(m[2], 16) + int((s[1] or "") + (s[2] or "0"), 0))
+        level = below
+    _one(makers, "display name glyph maker")
+    if rooms != {_GLYPH_ROOM[size]}:
+        raise PatchError(f"display name glyphs: their room ends at {[hex(r) for r in sorted(rooms)]}, not at {_GLYPH_ROOM[size]:#x}")
+    if not any(y.op_str.endswith(" + 0xa4]") and y.mnemonic == "movss" for y in img.disasm(*img.func_of(painter))[:60]):
+        raise PatchError("display name painter: no font size at +0xa4")
+    body = img.disasm(*img.func_of(canvas))
+    sites = [k for k, y in enumerate(body) if y.mnemonic == "call" and y.op_str == hex(painter)]
+    for k in sites:
+        stores = [y.op_str for y in body[max(0, k - 16):k] if y.mnemonic == "mov"]
+        if not all(any(o.startswith(f"qword ptr [rsp + {at:#x}], ") for o in stores) for at in (0x28, 0x40, 0x48)):
+            raise PatchError("display name painter: its bounds, window and app are not where they were")
+
+
+def _display_name_part(part, size=None):
+    """Finder for one of _display_name_paint's functions, only on builds with `size`-byte glyphs if given
+    (else refused: the runtime takes the layout from the painter's name, so no anchor rule may guess it)."""
+    def find(img):
+        found = _display_name_paint(img)
+        if size and found["glyph_size"] != size:
+            raise Refused(f"this build's styled names have {found['glyph_size']:#x}-byte glyphs, not {size:#x}")
+        return found[part]
+    return find
+
+
+def _window_content_masks(img):
+    """gpui Window: offset of its content mask stack's pointer (Vec<Bounds<Pixels>>: capacity 8 before, length
+    8 after it), as the styled name painter pushes one: `mov I, [W + len]; cmp I, [W + cap]`, then the
+    pointer loaded and the index scaled by 16. 0x2cd0 on 2.0.101321 and 2.0.101652, 0x2e68 on 2.0.101989."""
+    import re
+    ins = img.disasm(*img.func_of(_display_name_paint(img)["painter"]))
+    found = set()
+    for k, x in enumerate(ins[:-1]):
+        a = re.fullmatch(r"(\w+), qword ptr \[(\w+) \+ (0x[0-9a-f]+)\]", x.op_str) if x.mnemonic == "mov" else None
+        if not a or ins[k + 1].mnemonic != "cmp":
+            continue
+        length = int(a[3], 16)
+        if length < 0x1000 or ins[k + 1].op_str != f"{a[1]}, qword ptr [{a[2]} + {length - 0x10:#x}]":
+            continue
+        after = ins[k + 2:k + 14]
+        if any(y.mnemonic == "mov" and y.op_str.endswith(f" + {length - 8:#x}]") for y in after) and \
+                any(y.mnemonic == "shl" and y.op_str.endswith(", 4") for y in after):
+            found.add(length - 8)
+    return _one(found, "content mask stack")
 
 
 # Elements above a message's text (runtime/ui/message_top.cpp). Phoenix builds a message's content
@@ -4115,12 +4224,89 @@ def sym_menu_guild_click(img):
 #     item_new(&item, id, len, &label); [r8] = {5, icon}; icon(&tmp, &item, r8);
 #     wrapper(&item, &tmp, ...) (sets the click, through set_click); push(&next, &menu, &item)
 
+# The emoji picker menu's own labels and action ids (not the sticker ones, not the analytics name
+# "expression-picker" that only some builders log): a builder of that menu has some of both groups.
+# The message menu's reaction items have one group each (Copy ... in one function, Favorite ... in another).
+_EMOJI_FAVORITE = ("Favorite Emoji", "Unfavorite Emoji", "FAVORITE_EMOJI", "UNFAVORITE_EMOJI")
+_EMOJI_COPY = ("Copy Emoji ID", "Copy Emoji Image Link", "COPY_ID_EMOJI", "COPY_EMOJI_IMAGE_LINK")
+
+
+def _emoji_menu_builders(img):
+    """Functions that build an emoji picker menu: at least two of each group of its labels and ids,
+    and called (or jumped to) from somewhere."""
+    def funcs(texts):
+        got = {}
+        for t in texts:
+            fs = set()
+            for at in img.strings(t)[:64]:
+                for site in img.refs(at):
+                    try:
+                        fs.add(img.func_of(site)[0])
+                    except PatchError:
+                        pass
+            for f in fs:
+                got[f] = got.get(f, 0) + 1
+        return got
+    fav, copy = funcs(_EMOJI_FAVORITE), funcs(_EMOJI_COPY)
+    both = sorted(f for f in fav if fav[f] >= 2 and copy.get(f, 0) >= 2)
+    return [f for f in both if _call_sites(img, f) or _jmp_sites(img, f)]
+
+
+def _emoji_build(img):
+    """menu_emoji_build: the one emoji menu builder of this build (its pattern where that fits, else
+    _emoji_menu_builders). 2.0.101989 has two: the old chain builder (still called) and a new one
+    making the server menu's kind of record, which Cinder can't fill yet. Which one a picker uses
+    can't be told from the code, so with two (or none) it is refused: the chain symbols, found from
+    it, go with it."""
+    cache = img.__dict__.setdefault("_chain_cache", {})
+    if "build" not in cache:
+        try:
+            cache["build"] = _emoji_build_uncached(img)
+        except PatchError as e:
+            cache["build"] = e
+    if isinstance(cache["build"], PatchError):
+        raise cache["build"]
+    return cache["build"]
+
+
+def _emoji_build_uncached(img):
+    builders = _emoji_menu_builders(img)
+    try:
+        at = pattern_copies(img, "menu_emoji_build")[0]
+    except PatchError:
+        at = None
+    if len(builders) != 1 or (at is not None and at != builders[0]):
+        raise Refused(f"menu_emoji_build: the emoji menu is built by {len(builders)} functions "
+                      f"({', '.join(hex(b) for b in builders) or 'none'})"
+                      + (f", its pattern fits {at:#x}" if at is not None else "")
+                      + ": which one the picker uses is not known")
+    return builders[0]
+
+
+def sym_menu_emoji_build(img):
+    """The emoji picker menu's builder (_emoji_build), only if it builds the chain the runtime fills
+    (_chain_fns): a builder that doesn't is refused, so no anchor rule stands in for it."""
+    f = _emoji_build(img)
+    try:
+        _chain_fns(img)
+    except Refused:
+        raise
+    except PatchError as e:
+        raise Refused(str(e))
+    return f
+
+
+def _check_emoji_menu_build(img, f):
+    if sym_menu_emoji_build(img) != f:
+        raise Refused(f"menu_emoji_build: its pattern fits {f:#x}, not the emoji menu builder")
+
+
 def _chain_fns(img):
     """{item_new, icon, push, set_click} of the emoji picker menu's builder chain."""
     cache = img.__dict__.setdefault("_chain_cache", {})
-    if cache:
+    if "item_new" in cache:
         return cache
-    f = _menu_fn(img, "menu_emoji_build")
+    f = _emoji_build(img)
     ins = _menu_ins(img, f)
 
     def call_at(k):
@@ -4190,8 +4376,36 @@ def _chain_fns(img):
         clicks |= set_click_in(s[2], 1)
     if len(clicks) != 1:
         raise PatchError(f"menu_chain_set_click: expected 1, found {[hex(c) for c in clicks]}")
+    _check_set_click(img, min(clicks))
     cache.update(item_new=item_new, icon=icon, push=push, set_click=clicks.pop())
     return cache
+
+
+def _check_set_click(img, f):
+    """Refuses set_click(out, slot, rc, vtable) unless it writes exactly the 0x38 bytes of an item's slot to out,
+    which is what append_chain gives it. Its writes are only to out (one register, kept from rcx), to its own
+    stack frame and to the element's click (+0x100, +0x108), and out goes to nobody else."""
+    import re
+    b, e = img.func_of(f)
+    ins = [(y.mnemonic, y.op_str) for y in img.disasm(b, e)]
+    kept = [o.split(", ")[0] for m, o in ins[:12] if m == "mov" and o.endswith(", rcx") and "[" not in o]
+    if b != f or len(kept) != 1:
+        raise Refused(f"menu_chain_set_click: {f:#x} does not keep its result's address")
+    out, size, wrote = kept[0], {"xmmword": 16, "qword": 8, "dword": 4, "word": 2, "byte": 1}, set()
+    for k, (m, o) in enumerate(ins):
+        if m == "call" and not any(x in ("lea", "mov") and y.startswith("rcx, ") for x, y in ins[max(0, k - 3):k]):
+            raise Refused("menu_chain_set_click: its result's address may still be in rcx at a call")
+        to = re.match(r"(\w+) ptr \[(\w+)(?: \+ (0x[0-9a-f]+|\d+))?\], ", o) if m.startswith("mov") else None
+        if to and to[2] == out:
+            at = int(to[3] or "0", 0)
+            wrote.update(range(at, at + size.get(to[1], 0x1000)))
+        elif to and int(to[3] or "0", 0) not in (0x100, 0x108):
+            if to[2] not in ("rbp", "rsp"):
+                raise Refused(f"menu_chain_set_click: an unknown write, {m} {o}")
+        elif re.search(rf"\b{out}\b", o) and (m, o) not in (("mov", f"{out}, rcx"), ("mov", f"rax, {out}"), ("push", out), ("pop", out)):
+            raise Refused(f"menu_chain_set_click: its result's address goes elsewhere, {m} {o}")
+    if wrote != set(range(0x38)):
+        raise Refused(f"menu_chain_set_click: writes {len(wrote):#x} bytes to its result, not 0x38")
 
 
 def _role_fns(img):
@@ -5234,7 +5448,6 @@ def sym_emoji_search(img):
     (0xe4b8b58 on 2.0.101321, 0xef8f2e0 on 2.0.101652, 0xfbc5341 on 2.0.101989), its only caller;
     the rows it leaves there are what emoji_query returns. Hooked instead of emoji_query so both
     plugins can be on."""
-    import re
     q = _symbol_any(img, "emoji_query")
     beg, end = img.func_of(q)
     ins = list(img.disasm(beg, end))
@@ -6577,6 +6790,274 @@ def sym_user_panels_child_call(img):
     return calls[0].address
 
 
+_GPR = {}
+for _r, _subs in {"rax": "eax ax al ah", "rbx": "ebx bx bl bh", "rcx": "ecx cx cl ch", "rdx": "edx dx dl dh",
+                  "rsi": "esi si sil", "rdi": "edi di dil", "rbp": "ebp bp bpl", "rsp": "esp sp spl"}.items():
+    for _n in [_r] + _subs.split():
+        _GPR[_n] = _r
+for _i in range(8, 16):
+    for _n in (f"r{_i}", f"r{_i}d", f"r{_i}w", f"r{_i}b"):
+        _GPR[_n] = f"r{_i}"
+_VOLATILE = ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11")
+_NO_WRITE = {"cmp", "test", "push", "bt", "jmp", "call", "ret", "nop", "ucomiss", "ucomisd", "comiss", "comisd"}
+_IMPLICIT = {"mul": ("rax", "rdx"), "div": ("rax", "rdx"), "idiv": ("rax", "rdx"), "cqo": ("rdx",), "cdq": ("rdx",),
+             "cdqe": ("rax",), "cpuid": ("rax", "rbx", "rcx", "rdx"), "rdtsc": ("rax", "rdx"),
+             "rep movsb": ("rcx", "rsi", "rdi"), "rep stosb": ("rcx", "rdi"), "rep movsq": ("rcx", "rsi", "rdi"),
+             "rep stosq": ("rcx", "rdi"), "syscall": ("rax", "rcx", "r11")}
+
+
+def _reg_writes(m, o):
+    """The 64-bit registers an instruction writes (its register destination, implicit ones, a call's
+    volatile registers); conservative where it does not know."""
+    ops = o.split(", ") if o else []
+    out = set(_IMPLICIT.get(m, ()))
+    if m == "call":
+        out |= set(_VOLATILE)
+    if m in ("imul", "mul") and len(ops) == 1:
+        out |= {"rax", "rdx"}
+    base = m.split()[-1] if m else m   # without a lock / rep prefix
+    if base in ("xchg", "xadd"):
+        out |= {_GPR[x] for x in ops if x in _GPR}
+    if base.startswith("cmpxchg"):
+        out |= {_GPR[x] for x in ops if x in _GPR} | {"rax"}
+    if m == "pop" and ops and ops[0] in _GPR:
+        out.add(_GPR[ops[0]])
+    if ops and ops[0] in _GPR and m not in _NO_WRITE and not m.startswith("j") and not m.startswith("lock "):
+        out.add(_GPR[ops[0]])
+    return out
+
+
+def _value_flow(img, beg, end, seeds):
+    """Must-dataflow over the instructions of [beg, end): where tagged values sit (registers and
+    [rbp +- X] slots), moved by plain 64-bit movs, lost on any other write (a call loses the volatile
+    registers). seeds: {location: tag} at the entry, plus {(address, register): tag} for a value
+    produced by the instruction at that address. Branches follow direct targets and a `jmp reg`
+    through a `lea r, [rip + T]` jump table of i32 offsets to T. Returns ([(address, mnemonic,
+    op_str)], {address: state before it}) with states as frozensets of (location, tag)."""
+    import re
+    ins = [(i.address, i.size, i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+    at = {a: k for k, (a, *_) in enumerate(ins)}
+
+    def slot(x):
+        mm = re.fullmatch(r"qword ptr \[rbp ([+-]) (0x[0-9a-f]+)\]", x)
+        return (f"[rbp{mm.group(1)}{mm.group(2)}]") if mm else None
+
+    def succ(k):
+        a, sz, m, o = ins[k]
+        out = []
+        if m not in ("jmp", "ret", "ud2", "int3") and k + 1 < len(ins):
+            out.append(k + 1)
+        if (m == "jmp" or (m.startswith("j") and m != "jmp")) and o.startswith("0x"):
+            t = int(o, 16)
+            if t in at:
+                out.append(at[t])
+        if m == "jmp" and o in _GPR:
+            # Only the shape of a jump table: lea t, [rip + T]; movsxd o, dword ptr [t + i*4]; add o, t.
+            for j in range(max(0, k - 6), k - 2):
+                mt = re.fullmatch(r"(r\w+), \[rip \+ (0x[0-9a-f]+)\]", ins[j][3])
+                if not (ins[j][2] == "lea" and mt and ins[j + 1][2] == "movsxd"
+                        and re.fullmatch(rf"{o}, dword ptr \[{mt.group(1)} \+ r\w+\*4\]", ins[j + 1][3])
+                        and (ins[j + 2][2], ins[j + 2][3]) == ("add", f"{o}, {mt.group(1)}")):
+                    continue
+                tbl = ins[j][0] + ins[j][1] + int(mt.group(2), 16)
+                for e in range(64):
+                    try:
+                        (d,) = struct.unpack_from("<i", img.data, img.rva_to_off(tbl + 4 * e))
+                    except Exception:
+                        break
+                    if tbl + d not in at:
+                        break
+                    out.append(at[tbl + d])
+                break
+            else:
+                # Where it goes is not known: the states after it can't be trusted.
+                raise PatchError(f"value flow: the indirect jump at {a:#x} is not a jump table")
+        return out
+
+    def step(k, st):
+        a, sz, m, o = ins[k]
+        d = dict(st)
+        ops = o.split(", ") if o else []
+        moved = None
+        if m == "mov" and len(ops) == 2:
+            src = ops[1] if ops[1] in _GPR and _GPR[ops[1]] == ops[1] else slot(ops[1])
+            if ops[0] in _GPR and _GPR[ops[0]] == ops[0]:
+                moved = (ops[0], d.get(src))
+            elif slot(ops[0]):
+                d.pop(slot(ops[0]), None)
+                if src in _GPR and src in d:
+                    d[slot(ops[0])] = d[src]
+        elif ops and "[rbp" in ops[0] and m not in _NO_WRITE:
+            # A store of another size: the slots it overlaps are lost (any slot when it can't tell).
+            mw = re.fullmatch(r"(byte|word|dword|qword|xmmword|ymmword) ptr \[rbp(?: ([+-]) (0x[0-9a-f]+))?\]", ops[0])
+            size = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "xmmword": 16, "ymmword": 32}
+            lo = (int(mw.group(3) or "0", 16) * (-1 if mw.group(2) == "-" else 1)) if mw else None
+            for key in [x for x in d if x.startswith("[rbp")]:
+                k0 = int(key[4:-1].replace("+", ""), 16) if "+" in key else -int(key[5:-1], 16)
+                if lo is None or (k0 < lo + size[mw.group(1)] and lo < k0 + 8):
+                    d.pop(key, None)
+        for r in _reg_writes(m, o):
+            d.pop(r, None)
+        if moved and moved[1] is not None:
+            d[moved[0]] = moved[1]
+        for key, tag in seeds.items():
+            if isinstance(key, tuple) and key[0] == a:
+                d[key[1]] = tag
+        return frozenset(d.items())
+
+    entry = frozenset((k, v) for k, v in seeds.items() if isinstance(k, str))
+    before = {0: entry}
+    work = [0]
+    while work:
+        k = work.pop()
+        out = step(k, before[k])
+        for n in succ(k):
+            new = out if n not in before else before[n] & out
+            if n not in before or new != before[n]:
+                before[n] = new
+                work.append(n)
+    return [(a, m, o) for a, _, m, o in ins], {ins[k][0]: st for k, st in before.items()}
+
+
+def _idle_timer(img):
+    """CustomIdle: Phoenix's idle timer (libdiscord client ops/presence.rs). The presence update
+    spawns a timer future holding the idle timeout in milliseconds, a fixed 10 minutes (600000;
+    10000 under a debug flag on 2.0.101989). Each time it is polled it reads that field, compares the
+    time since the last input with it (idle or not, the state behind status "idle") and sleeps until
+    the earlier of the idle and AFK deadlines. threshold() (min(AFK timeout * 1000, 10 min), the
+    one presence.rs function with `imul rcx, .., 1000`, the 600000 cap and `cmovb rax, rcx`) is
+    the AFK side and is left alone; the timer's poll calls it, which ties the poll to presence.rs.
+
+    The spawn: the 600000 goes into the future's field on the stack (inline, `mov qword ptr
+    [rbp - X], 0x927c0`, on 2.0.101321 and 2.0.101652; in a spawn helper called with it in rdx,
+    `mov qword ptr [rbp - X], rdx`, on 2.0.101989), the future is copied (`lea rdx, [rbp - Y];
+    mov r8d, N`) into a box and spawned with its dyn vtable (`lea r9, [rip + V]`: {drop, N, 8,
+    poll}). The field's offset is Y - X (0 on 321 and 652, 0x20 on 989); in a helper, rdx must still
+    be its argument at the store. Every reference to the vtable must be such a spawn, all with the
+    same field, and the poll must call threshold(), load the field through self and compare the
+    time since the last input with that value (`cmp elapsed, timeout; adc state, 1`: 1 idle, 2
+    active). Returns {"poll", "off"}: the poll (0xb37be20 / 0xc484720 / 0xc4f03e0 on
+    2.0.101321 / 101652 / 101989) and the field's offset."""
+    import re
+    cache = img.__dict__.setdefault("_idle_timer", {})
+    if "v" in cache:
+        return cache["v"]
+    path = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/client/src\\ops\\presence.rs"
+    funcs = sorted({img.func_of(f)[0] for f in _location_funcs_any(img, path)})
+    if not funcs:
+        raise PatchError("idle_timer: no presence.rs functions")
+    code = {}
+
+    def ops_of(f):
+        if f not in code:
+            beg, end = img.func_of(f)
+            code[f] = [(i.address, i.size, i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+        return code[f]
+
+    def cap(ops):
+        return any(m in ("mov", "cmp") and o.endswith(", 0x927c0") for _, _, m, o in ops)
+
+    def is_threshold(ops):
+        imuls = [k for k, (_, _, m, o) in enumerate(ops) if m == "imul" and o.endswith(", 0x3e8")]
+        if len(imuls) != 1 or not ops[imuls[0]][3].startswith("rcx, ") or not cap(ops):
+            return False
+        rets = [k for k, (_, _, m, _) in enumerate(ops) if m == "ret" and k > imuls[0]]
+        if not rets:
+            return False
+        return any((m, o) == ("cmovb", "rax, rcx") for _, _, m, o in ops[imuls[0]:rets[0]])
+
+    thr = _one([f for f in funcs if is_threshold(ops_of(f))], "idle_timer: threshold() (afk * 1000, capped at 10 min)")
+
+    def rbp_slot(o):
+        m = re.fullmatch(r"qword ptr \[rbp - (0x[0-9a-f]+)\], (\S+)", o)
+        return (-int(m.group(1), 16), m.group(2)) if m else None
+
+    def spawns(ops, value):
+        """(site, vtable, poll, size, field offset) of each boxed spawn in ops whose future holds
+        `value` (the 0x927c0 immediate, or rdx) in a stack slot stored before its copy."""
+        out = []
+        for k, (a, sz, m, o) in enumerate(ops):
+            mv = re.fullmatch(r"r9, \[rip \+ (0x[0-9a-f]+)\]", o)
+            if m != "lea" or not mv:
+                continue
+            vt = a + sz + int(mv.group(1), 16)
+            try:
+                drop, n, align, poll = struct.unpack_from("<4Q", img.data, img.rva_to_off(vt))
+            except Exception:
+                continue
+            if align != 8 or not 0x20 <= n <= 0x1000:
+                continue
+            copy = None
+            for j in range(max(0, k - 16), k):
+                ml = re.fullmatch(r"rdx, \[rbp - (0x[0-9a-f]+)\]", ops[j][3])
+                if ops[j][2] == "lea" and ml and any(x[3] == f"r8d, {n:#x}" for x in ops[j + 1:j + 3]):
+                    copy = (j, -int(ml.group(1), 16))
+            if copy is None:
+                continue
+            stores = [k2 for k2, x in enumerate(ops[:copy[0]]) if x[2] == "mov" and rbp_slot(x[3]) and rbp_slot(x[3])[1] == value]
+            if value == "rdx":
+                # The helper's argument: rdx untouched from the entry to the store.
+                stores = [k2 for k2 in stores if not any("rdx" in _reg_writes(x[2], x[3]) for x in ops[:k2])]
+            slots = {rbp_slot(ops[k2][3])[0] for k2 in stores}
+            offs = {sl - copy[1] for sl in slots if 0 <= sl - copy[1] < n and (sl - copy[1]) % 8 == 0}
+            if not offs:
+                continue   # another future: nothing of `value` in it
+            if len(offs) > 1:
+                raise PatchError(f"idle_timer: the spawn at {a:#x} holds {value} at {sorted(offs)}")
+            out.append((a, vt, poll - img.base, n, offs.pop()))
+        return out
+
+    found = []
+    for f in funcs:
+        if f == thr or not cap(ops_of(f)):
+            continue
+        found += spawns(ops_of(f), "0x927c0")
+        for a, sz, m, o in ops_of(f):
+            if m == "call" and o.startswith("0x") and int(o, 16) != thr:
+                try:
+                    g = img.func_of(int(o, 16))[0]
+                except PatchError:
+                    continue
+                if g == int(o, 16) and len(ops_of(g)) < 400:
+                    found += spawns(ops_of(g), "rdx")
+    kinds = {(vt, poll, n, off) for _, vt, poll, n, off in found}
+    if len(kinds) != 1:
+        raise PatchError(f"idle_timer: expected one timer future, found {[(hex(v), hex(p), off) for v, p, _, off in kinds]}")
+    vt, poll, n, off = kinds.pop()
+    sites = {a for a, *_ in found}
+    refs = set(img.refs(vt))
+    spawn_refs = {img.func_of(r)[0] for r in refs}
+    if len(refs) != len(sites) or spawn_refs != {img.func_of(a)[0] for a in sites}:
+        raise PatchError(f"idle_timer: the timer's vtable {vt:#x} is used at {[hex(r) for r in sorted(refs)]}, "
+                         f"the spawns found are at {[hex(a) for a in sorted(sites)]}")
+    pops = ops_of(poll)
+    if not any(m == "call" and o == hex(thr) for _, _, m, o in pops):
+        raise PatchError(f"idle_timer: the timer's poll {poll:#x} does not call threshold() {thr:#x}")
+    # The field must be read through self (rcx at the entry, wherever the poll keeps it) and that
+    # value compared with the time since the last input: `cmp elapsed, timeout; adc state, 1`
+    # (state 1 idle, 2 active).
+    pb, pe = img.func_of(poll)
+    mem = r"qword ptr \[(r\w+)\]" if off == 0 else rf"qword ptr \[(r\w+) \+ {off:#x}\]"
+    ins, st = _value_flow(img, pb, pe, {"rcx": "self"})
+    reads = {}
+    for a, m, o in ins:
+        mr = re.fullmatch(rf"(r\w+), {mem}", o)
+        if m == "mov" and mr and a in st and (mr.group(2), "self") in st[a] and _GPR.get(mr.group(1)) == mr.group(1):
+            reads[(a, mr.group(1))] = "timeout"
+    if not reads:
+        raise PatchError(f"idle_timer: the timer's poll {poll:#x} never reads the field at {off:#x} through self")
+    ins, st = _value_flow(img, pb, pe, {"rcx": "self", **reads})
+    cmps = [a for k, (a, m, o) in enumerate(ins[:-1])
+            if m == "cmp" and a in st and len(o.split(", ")) == 2 and (o.split(", ")[1], "timeout") in st[a]
+            and o.split(", ")[0] in _GPR and (o.split(", ")[0], "timeout") not in st[a]
+            and ins[k + 1][1] == "adc" and re.fullmatch(r"\w+, 1", ins[k + 1][2])]
+    if not cmps:
+        raise PatchError(f"idle_timer: the timer's poll {poll:#x} reads the field at {off:#x} "
+                         f"({[hex(a) for a, _ in reads]}) but never compares the elapsed time with it")
+    cache["v"] = {"poll": poll, "off": off}
+    return cache["v"]
+
+
 def sym_volume_slider_call_ret(img):
     """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
     the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
@@ -6719,8 +7200,8 @@ def sym_click_hitbox_is_hovered(img):
 
 def sym_paint_svg(img):
     """Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) -> Result: the
-    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x4xxx]`). 2.0.101989's
-    gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
+    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x43b4]` on
+    2.0.101989, 0x57b4 from canary 2.0.102086 on). 2.0.101989's gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
     -1, `cmp dword [r + 8], -1`); there the 8-argument wrapper that passes None is taken (the
     small caller that stores the -1), so the runtime's call is the same on every build."""
     import re, collections
@@ -6737,7 +7218,7 @@ def sym_paint_svg(img):
         if b != t:
             continue
         ins = img.disasm(b, e)
-        if any(re.search(r"\[rcx \+ 0x4[0-9a-f]{3}\]", x.op_str) for x in ins[:40]):
+        if any(re.search(r"\[rcx \+ 0x[4-7][0-9a-f]{3}\]", x.op_str) for x in ins[:40]):
             inner.add(b)
     inner = _one(inner, "paint_svg")
     ins = img.disasm(*img.func_of(inner))
@@ -7019,7 +7500,9 @@ DERIVED_FIELDS.update({
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
     "listeners_mouse_move": _listener_mouse_move,
     "window_modifiers": _window_modifiers,
+    "window_content_masks": _window_content_masks,
     "spotify_poll_state": lambda img: _spotify_poll(img)[1],
+    "idle_timer_ms": lambda img: _idle_timer(img)["off"],
     "text_run_size": _text_run_size,
     "text_paint_app": _text_paint_app,
     "render_image_shift": lambda img: _render_image_shift(img),   # defined with paint_image's check
@@ -7178,6 +7661,7 @@ NATIVE_FALLBACKS = {
     "shown_notice_dismiss_click": sym_shown_notice_dismiss_click,
     "channel_list_item": sym_channel_list_item,
     "voice_name_leaf": sym_voice_name_leaf,
+    "menu_emoji_build": sym_menu_emoji_build,
     "member_row_a": lambda img: _member_rows(img)["a"],
     "member_row_b": lambda img: _member_rows(img)["b"],
     "member_row_c": lambda img: _member_rows(img)["c"],
@@ -7243,13 +7727,128 @@ NATIVE_FALLBACKS = {
 }
 
 
+# A user's profile as Phoenix's request (its kind 2), what ui/nav_menus.cpp's ProfileRequest is: {field: offset}.
+# The request is an enum of 0x68 bytes; the kinds with more in them use the rest.
+_PROFILE_FIELDS = {"server?": 8, "server": 0x10, "channel?": 0x18, "channel": 0x20, "from": 0x28, "from len": 0x30,
+                   "user": 0x38, "flag": 0x40}
+
+
+def _switch_of_kinds(img, ins):
+    """(index of `sub R, 2`, the address its jump table has for kind 2) of a function that switches on a
+    request's kind (kinds from 2; anything below is number 10), or None."""
+    import re
+    import struct
+    for i, y in enumerate(ins):
+        r = re.fullmatch(r"(\w+), 2", y.op_str) if y.mnemonic == "sub" else None
+        near = ins[i + 1:i + 12] if r else []
+        if not any(z.mnemonic == "cmovae" for z in near[:4]) or not any(z.op_str.endswith((", 0xa", "0xa")) for z in near[:2]):
+            continue
+        for k, z in enumerate(near):
+            m = re.fullmatch(r"\w+, dword ptr \[(\w+) \+ \w+\*4\]", z.op_str) if z.mnemonic == "movsxd" else None
+            lea = [x for x in near[:k] if m and x.mnemonic == "lea" and x.op_str.startswith(m[1] + ", [rip ")]
+            if lea:
+                at = re.search(r"rip ([+-]) (\w+)", lea[-1].op_str)
+                table = lea[-1].address + lea[-1].size + int(at[1] + at[2], 0)
+                off = img.rva_to_off(table)
+                return i, table + struct.unpack("<i", bytes(img.data[off:off + 4]))[0]
+    return None
+
+
+def _check_profile_request(img, f):
+    """Refuses user_profile_open unless Phoenix's own code shows the request Cinder makes: f copies 0x68 bytes;
+    the one caller that copies any kind copies kind 2 as _PROFILE_FIELDS; and the one function that reads the
+    kinds hands on (app, user, server?, server, channel?, channel, from, from len) from those fields, after a
+    look at the flag."""
+    import re
+    F, at = _PROFILE_FIELDS, {v: k for k, v in _PROFILE_FIELDS.items()}
+
+    def code(a):
+        return list(img.disasm(*img.func_of(a)))
+
+    own = [f"{y.mnemonic} {y.op_str}" for y in code(f)]
+    words = any(a == "mov ecx, 0xd" for a in own) and any(a.startswith("rep movsq ") for a in own)
+    octets = any(a in ("push 0x68", "mov ecx, 0x68") for a in own) and any(a.startswith("rep movsb ") for a in own)
+    if words == octets:
+        raise Refused("user_profile_open: its request isn't 0x68 bytes")
+
+    def kind_2(ins, start):
+        k = next((k for k, y in enumerate(ins) if y.address == start), None)
+        return ins[k:k + 40] if k is not None else []
+
+    copies = set()
+    for c in {img.func_of(s)[0] for s in _call_sites(img, f)}:
+        ins = code(c)
+        sw = _switch_of_kinds(img, ins)
+        if not sw:
+            continue
+        tag = [m[1] for y in ins[:sw[0]] if (m := re.fullmatch(r"\w+, qword ptr \[(\w+)\]", y.op_str)) and y.mnemonic == "mov"]
+        read, two = set(), False
+        for y in kind_2(ins, sw[1]):
+            if y.mnemonic == "jmp":
+                break
+            m = re.fullmatch(r"\w+, (\w+) ptr \[(\w+) \+ (\w+)\]", y.op_str)
+            # the one the kind was read from, or a copy of its address
+            if m and y.mnemonic in ("mov", "movups") and m[2] not in ("rbp", "rsp"):
+                read.add((m[1], int(m[3], 0)))
+            two = two or (y.mnemonic == "mov" and re.fullmatch(r"qword ptr \[.*\], 2", y.op_str) is not None)
+        want = {("qword", F[n]) for n in F if n not in ("from", "from len", "flag")} | {("xmmword", F["from"]), ("byte", F["flag"])}
+        if not tag or not two or read != want:
+            raise Refused(f"user_profile_open: a user's profile request is copied as {sorted(read)}")
+        copies.add(c)
+    if len(copies) != 1:
+        raise Refused(f"user_profile_open: {len(copies)} callers copy any kind of request, not 1")
+
+    readers = 0
+    ten = rb"(?:[\xb8-\xbf]\x0a\x00\x00\x00|\x6a\x0a[\x58-\x5f])"
+    for m in re.finditer(rb"\x48\x83[\xe8-\xef]\x02" + ten + rb"[\x48-\x4d]\x0f\x43", _text_bytes(img)):
+        try:
+            c = img.func_of(img.text_rva + m.start())[0]
+        except PatchError:
+            continue
+        ins = code(c)
+        sw = _switch_of_kinds(img, ins)
+        base = [int(x[1], 0) for y in ins[:sw[0]] if (x := re.fullmatch(r"\w+, qword ptr \[rbp \+ (\w+)\]", y.op_str))] if sw else []
+        if c in copies or not base:
+            continue                                 # drops and copies take the kind from the request's address
+        reg, stack, flag = {}, {}, False
+        for y in kind_2(ins, sw[1]):
+            if y.mnemonic == "call":
+                break
+            load = re.fullmatch(r"(\w+), qword ptr \[rbp \+ (\w+)\]", y.op_str)
+            store = re.fullmatch(r"qword ptr \[rsp \+ (\w+)\], (\w+)", y.op_str)
+            move = re.fullmatch(r"(\w+), (\w+)", y.op_str)
+            if y.mnemonic == "cmp":
+                flag = y.op_str == f"byte ptr [rbp + {base[-1] + F['flag']:#x}], 0"
+            elif y.mnemonic == "mov" and load:
+                reg[load[1]] = at.get(int(load[2], 0) - base[-1])
+            elif y.mnemonic == "mov" and store:
+                stack[int(store[1], 0)] = reg.get(store[2])
+            elif y.mnemonic == "mov" and move:
+                reg[move[1]] = reg.get(move[2])
+        said = [reg.get(r) for r in ("rdx", "r8", "r9")] + [stack.get(o) for o in (0x20, 0x28, 0x30, 0x38)]
+        if not flag or said != ["user", "server?", "server", "channel?", "channel", "from", "from len"]:
+            raise Refused(f"user_profile_open: a user's profile request is read as {said}")
+        readers += 1
+    if readers != 1:
+        raise Refused(f"user_profile_open: {readers} functions read the request, not 1")
+
+
+# {symbol found by pattern: a check of its code that refuses it}
+NATIVE_CHECKS = {"user_profile_open": _check_profile_request, "menu_emoji_build": _check_emoji_menu_build}
+
+
 def _native_symbols():
     """Phoenix functions used by the native settings pages and themes, found by pattern, else by
     their scan in NATIVE_FALLBACKS."""
     def locate(name):
         def find(img):
             try:
-                return pattern_copies(img, name)[0]
+                at = pattern_copies(img, name)[0]
+                if name in NATIVE_CHECKS:
+                    NATIVE_CHECKS[name](img, at)
+                return at
+            except Refused:
+                raise
             except PatchError as e:
                 if name not in NATIVE_FALLBACKS:
                     raise
@@ -7358,10 +7957,11 @@ SYMBOLS.append(("gif_tab_load_favorites", lambda img: _gif_tab(img)["load"], "di
 # DisableCallIdle: the call idle handler's `cmp rax, 1` on the camp-in-dm answer (an instruction)
 SYMBOLS.append(("voice_call_idle_check", lambda img: _call_idle_check(img), "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
-SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
-SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
-SYMBOLS.append(("paint_glyph", lambda img: _display_name_paint(img)["paint_glyph"], "discord.exe"))
-SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint_glyph_plain"], "discord.exe"))
+SYMBOLS.append(("display_name_paint", _display_name_part("painter", 0x38), "discord.exe"))
+SYMBOLS.append(("display_name_paint_40", _display_name_part("painter", 0x40), "discord.exe"))
+SYMBOLS.append(("display_name_glyphs", _display_name_part("glyphs"), "discord.exe"))
+SYMBOLS.append(("paint_glyph", _display_name_part("paint_glyph"), "discord.exe"))
+SYMBOLS.append(("paint_glyph_plain", _display_name_part("paint_glyph_plain"), "discord.exe"))
 # NoPendingCount: the friend request badge count, the friends + message requests total, and the
 # message request count (called, not hooked)
 SYMBOLS.append(("pending_friends_row", lambda img: _pending_counts(img)["row"], "discord.exe"))
@@ -7511,6 +8111,8 @@ def sym_experiment_eval_bool(img):
 
 
 SYMBOLS.append(("experiment_eval_bool", sym_experiment_eval_bool, "discord.exe"))
+# CustomIdle: the idle timer future's poll (its timeout field is DERIVED_FIELDS["idle_timer_ms"])
+SYMBOLS.append(("idle_timer_poll", lambda img: _idle_timer(img)["poll"], "discord.exe"))
 
 
 def _workspace_hooks(img):
@@ -8612,7 +9214,7 @@ def _linux_themes(img):
       theme_resolve          the common callee that calls a palette.rs function
       theme_rebuild_derived  two calls before the redraw (after set_global)
       app_refresh_windows    the redraw's only callee with a single caller
-      theme_builtin          builtin(id) -> &ThemeDef: `imul r, r, 0xc28` without the +0x60
+      theme_builtin          builtin(id) -> &ThemeDef: `imul r, r, <its size>` without the +0x60
       theme_tokens_json      the built-in theme file (same as Windows)"""
     cache = img.__dict__.setdefault("_linux_themes", {})
     if "_error" in cache:
@@ -8655,16 +9257,54 @@ def _linux_themes(img):
             fe = _lx_fn(img, t)
             if not fe or fe[1] - fe[0] > 0x40:
                 continue
-            ops = [x.op_str for x in img.disasm(*fe)]
-            if any(re.match(r"^r\w+, r\w+, 0xc28$", o) for o in ops) and not any(o.endswith(", 0x60") for o in ops):
-                builtin.append(t)
+            size = _lx_theme_def_size(img.disasm(*fe))
+            if size:
+                builtin.append((t, size))
+        builtin, size = _one(builtin, "theme_builtin")
         cache.update({"theme_current": current, "theme_resolve": resolve, "theme_rebuild_derived": rebuild,
-                      "app_refresh_windows": refresh, "theme_builtin": _one(builtin, "theme_builtin"),
-                      "theme_tokens_json": _theme_tokens_json(img)})
+                      "app_refresh_windows": refresh, "theme_builtin": builtin,
+                      "theme_tokens_json": _theme_tokens_json(img), "_def_size": size, "_setters": setters})
         return cache
     except PatchError as e:
         cache["_error"] = str(e)
         raise
+
+
+def _lx_theme_def_size(ins):
+    """The size of a ThemeDef in theme_builtin: `imul r, r, SIZE` without the +0x60 of the function that
+    gives the colour table. 0xc28, and 0xc58 with 12 more colours. None in another function."""
+    import re
+    if any(x.op_str.endswith(", 0x60") for x in ins):
+        return None
+    m = next((re.match(r"^r\w+, r\w+, (0x[0-9a-f]+)$", x.op_str) for x in ins if x.mnemonic == "imul"), None)
+    return int(m[1], 16) if m and 0x800 <= int(m[1], 16) < 0x4000 else None
+
+
+def _lx_theme_def_id(img):
+    """Where a ThemeDef has its built-in id (dark, light, ..). It is behind the colour table, so it moves
+    with every colour Discord adds (0xc24, then 0xc54 with 12 more). Every setter reads it from the theme
+    it starts from when there is none yet, as on Windows (_win_themes)."""
+    t = _linux_themes(img)
+    return _lx_def_id([_lx_body(img, f) for f in t["_setters"]],
+                      lambda x: _lx_direct(img, [x]) == [t["theme_builtin"]], t["_def_size"])
+
+
+def _lx_def_id(setters, is_builtin, size):
+    """`call theme_builtin; mov r, rax; add r, 0x60; movzx e, byte ptr [rax + ID]` in every setter: 0x60 is
+    the colour table, ID the last thing in the theme's `size` bytes. All have to agree."""
+    import re
+    at = set()
+    for ins in setters:
+        here = set()
+        for k, x in enumerate(ins):
+            if x.mnemonic != "call" or not is_builtin(x):
+                continue
+            after = ins[k + 1:k + 6]
+            table = any(y.mnemonic == "add" and re.match(r"^r\w+, 0x60$", y.op_str) for y in after)
+            here |= {int(m[1], 16) for y in after if table and y.mnemonic == "movzx"
+                     and (m := re.match(r"^e\w+, byte ptr \[rax \+ (0x[0-9a-f]+)\]$", y.op_str))}
+        at.add(_one({o for o in here if size - 0x10 <= o < size}, "theme_def_id: a setter's default theme"))
+    return _one(at, "theme_def_id: the setters")
 
 
 def _lx_location_funcs(img, path):
@@ -9220,8 +9860,8 @@ def _lx_paint_svg(img):
     """gpui Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) on Linux, the
     8 arguments of the Windows one: Discord's gpui added a 9th, an Option (None: dword +8 = -1) that
     this wrapper passes as None. The callee is the function svg.rs calls with the window's scale
-    factor read from rdi (`[rdi + 0x4xxx]`) and the option checked (`cmp dword [r + 8], -1`); the
-    wrapper is its small caller that stores that -1."""
+    factor read from rdi (`[rdi + 0x43d4]`; 0x57d4 on canary 2.0.102113) and the option checked
+    (`cmp dword [r + 8], -1`); the wrapper is its small caller that stores that -1."""
     import re, collections
     calls = collections.Counter()
     for f in _location_funcs_any(img, _LX_GPUI + "elements/svg.rs"):
@@ -9236,7 +9876,7 @@ def _lx_paint_svg(img):
         except PatchError:
             continue
         ins = img.disasm(b, e)
-        if (any(re.search(r"\[rdi \+ 0x4[0-9a-f]{3}\]", x.op_str) for x in ins[:40]) and
+        if (any(re.search(r"\[rdi \+ 0x[4-7][0-9a-f]{3}\]", x.op_str) for x in ins[:40]) and
                 any(x.mnemonic == "cmp" and re.match(r"^dword ptr \[\w+ \+ 8\], -1$", x.op_str) for x in ins)):
             inner.add(b)
     inner = _one(inner, "paint_svg (9 arguments)")
@@ -9393,7 +10033,8 @@ def _lx_scroll_handle(img):
     bounds (+0x50) and max_offset (+0x60) of a handle it gives its own scrolling box."""
     import re
     offs = set()
-    for f in _lx_scan(img, rb"\xc6[\x40-\x47]\x6a\x00", max_into=0x100):
+    # `[r + 0x6a]`; r12, which canary 2.0.102113 uses, takes one byte more (0x24)
+    for f in _lx_scan(img, rb"\xc6(?:[\x40-\x43\x45-\x47]|\x44\x24)\x6a\x00", max_into=0x100):
         loads = {}
         bounds = clear = None
         for x in _lx_body(img, f, 0x100):
@@ -9435,7 +10076,8 @@ def linux_fields(img):
     for fn in (lambda: _linux_settings(img)["fields"], lambda: _linux_native(img)["fields"],
                lambda: _lx_element_id(img), lambda: _lx_viewport(img),
                lambda: _lx_scroll_handle(img), lambda: _lx_rail_items(img),
-               lambda: _lx_footer_text(img)["fields"], lambda: _lx_listener_fields(img),
+               lambda: _lx_footer_text(img)["fields"], lambda: {"theme_def_id": _lx_theme_def_id(img)},
+               lambda: _lx_listener_fields(img),
                lambda: _lx_request_frame_force(img),
                lambda: {"text_run_size": _lx_text_align(img)[1]},
                lambda: {"rest_future_size": _rest_future(img)["size"]}):
@@ -9464,7 +10106,6 @@ def file_key(img):
 
 def symbol_names(img):
     """The symbols symbols(img) looks for, in order."""
-    import os
     if img.is_elf:
         return [name for name, _ in LINUX_SYMBOLS]
     here = file_key(img)
@@ -9474,7 +10115,6 @@ def symbol_names(img):
 def symbols(img, progress=None, found=None):
     """progress(done, total, name), if given, is called before each symbol is looked up;
     found(name, rva) after each one that is found (also those found late, through callers)."""
-    import os
     if img.is_elf:
         out, errors = {}, []
         for i, (name, fn) in enumerate(LINUX_SYMBOLS):
@@ -9862,7 +10502,6 @@ OPTIONAL_PATCHES = {
 
 def plan(img, optional=()):
     out, errors = [], []
-    import os
     here = file_key(img)
     for name, fn, files in PATCHES + [OPTIONAL_PATCHES[o] for o in optional]:
         if here not in files:

@@ -12,7 +12,7 @@ const C = bootCinder({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     dataLoad: () => "{}", dataSave: () => { },
     inject: frame => { injected.push(JSON.parse(frame)); return true; },
-}, { allowErrors: /Failed to dearrow embed Error: offline/ });   // the lookup the test makes fail
+}, { allowErrors: /Failed to dearrow embed Error\n/ });   // the lookup the test makes fail
 
 // DeArrow's branding API, faked: video id -> response.
 const api = {
