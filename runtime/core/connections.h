@@ -63,10 +63,23 @@ public:
     // How many accounts are connected. A connection nobody knows the account of counts as one of its own.
     int accounts() {
         std::lock_guard<std::mutex> lk(mu_);
-        std::vector<uint64_t> ids;
-        for (const One& c : all_) ids.push_back(c.account);
-        std::sort(ids.begin(), ids.end());
-        return (int)(std::unique(ids.begin(), ids.end()) - ids.begin());
+        return (int)ids_.size();
+    }
+    // Whether a change may go out now: 0 for no, else a number that is another one once the accounts changed. Not while two
+    // are connected, and after one left not before Phoenix asked for something itself: until then the REST client that
+    // Cinder has may still be the one of the account that left.
+    uint64_t may_change() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return left_ || ids_.size() > 1 ? 0 : epoch_;
+    }
+    // Phoenix sends a request of its own, and Cinder has its REST client now. since: epoch() from before it looked.
+    uint64_t epoch() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return epoch_;
+    }
+    void client_seen(uint64_t since) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (since == epoch_) left_ = false;
     }
     // Whether account id is connected, or may be: a connection's account isn't known.
     bool maybe(uint64_t id) {
@@ -96,6 +109,14 @@ private:
     }
     void prune() {
         all_.erase(std::remove_if(all_.begin(), all_.end(), [this](const One& c) { return clock_ - c.last >= kSilentMs; }), all_.end());
+        std::vector<uint64_t> ids;
+        for (const One& c : all_) ids.push_back(c.account);
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        if (ids == ids_) return;
+        epoch_++;
+        if (!std::includes(ids.begin(), ids.end(), ids_.begin(), ids_.end())) left_ = true;
+        ids_ = std::move(ids);
     }
     uint64_t unknown() { return kNoId | ++seq_; }
 
@@ -142,6 +163,9 @@ private:
     static constexpr uint64_t kNoId = 1ull << 63;   // no account's id is this large
     std::mutex mu_;
     std::vector<One> all_;
+    std::vector<uint64_t> ids_;   // the accounts in all_, each once, in order
+    bool left_ = false;           // one is gone, and no REST client was seen since
+    uint64_t epoch_ = 1;          // goes up each time ids_ changes
     uint64_t now_ = 0, seq_ = 0;
     int64_t clock_ = 0;   // as now_, without the time nobody sent anything
 };

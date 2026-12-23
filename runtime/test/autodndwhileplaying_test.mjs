@@ -15,7 +15,7 @@ let enabled = true, remote = null;   // remote: the status GET settings-proto/1 
 let accounts = 1, gone = null, bar = true;   // connected accounts, one that isn't any more, and whether there is a notice bar
 const notices = [], toasts = [];
 const C = bootCinder({
-    accountsConnected: () => accounts, accountConnected: id => id !== gone,
+    changesHeld: () => accounts > 1, accountConnected: id => id !== gone,
     noticeShow: (id, text) => bar && !!notices.push(text), noticeClear: () => { }, toast: text => !!toasts.push(text),
     now: () => now, pluginEnabled: () => enabled, log: (level, msg) => logs.push(String(msg)),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),

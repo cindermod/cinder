@@ -10,7 +10,7 @@ let accounts = 2, bar = true, canToast = true;
 const notices = [], cleared = [], toasts = [], logs = [], asked = [];
 const C = bootCinder({
     pluginEnabled: () => true, log: (level, text) => logs.push(`${level} ${text}`),
-    accountsConnected: () => accounts,
+    changesHeld: () => accounts > 1,
     noticeShow: (id, text) => bar && !!notices.push([id, text]), noticeClear: id => cleared.push(id),
     toast: text => canToast && !!toasts.push(text), notify: (title, body) => toasts.push(`notify ${body}`),
     rest: (id, method, url) => {
@@ -27,12 +27,12 @@ const as = (plugin, method, more) => C.runAs(plugin, () => RestAPI[method]({ url
 const texts = () => notices.map(n => n[1]);
 const fresh = async () => { accounts = 1; C.accountsChanged(); await popNotice(); accounts = 2; C.accountsChanged(); for (const l of [notices, cleared, toasts, logs]) l.length = 0; };
 
-ok("the core gives the reason that rest.js knows", fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").includes(`call_cinder("restDone", {id, "0", "", "${REASON}"})`));
+ok("the core gives the reason that rest.js knows", fs.readFileSync(path.join(R, "core/rest.h"), "utf8").includes(`kRestHeld[] = "${REASON}"`));
 check("two accounts", twoAccounts(), true);
 check("reading goes on, and nothing is said", [await as("A", "get"), notices.length], ["sent", 0]);
 const e = await as("A", "post");
 check("a change: refused, and the plugin can tell why", [e.twoAccounts, e.ok, e.status], [true, false, 0]);
-check("... said with the plugin's name", [notices.length, texts()[0].startsWith("A couldn't make a change: two accounts are connected")], [1, true]);
+check("... said with the plugin's name", [notices.length, texts()[0].startsWith("A couldn't make a change: two accounts are connected or just were")], [1, true]);
 await as("A", "patch"); await as("A", "del"); await as("A", "put");
 check("... once, not per try", [notices.length, toasts.length], [1, 0]);
 await as("B", "post");

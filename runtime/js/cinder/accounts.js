@@ -1,15 +1,16 @@
 // Two accounts connected at once (Discord can keep one connected while another is shown). Phoenix's REST client is for one
 // of them, and Cinder can't tell yet which one is shown: a change a plugin asks for could happen as the other account. So
-// the core refuses every request but a GET then (core/js.cpp n_rest), and what isn't done is said here: once per plugin and
-// text, until only one account is connected again. The log has no word about the accounts.
+// the core refuses every request but a GET then (core/js.cpp n_rest). When one has left, it goes on refusing until Phoenix
+// sent a request of its own, which shows Cinder the REST client of the one that is left (core/connections.h). And what isn't done is said here: once per plugin and
+// text, until changes go out again. The log has no word about the accounts.
 import { currentNotice, NoticeColors, noticesQueue, popNotice, showNotice } from "@api/Notices";
 
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 const told = new Set(), listeners = new Set();
 
-// Whether changes are refused now.
-export const twoAccounts = () => N.accountsConnected?.() > 1;
+// Whether changes are refused now: two accounts are connected, or one of them just left.
+export const twoAccounts = () => N.changesHeld?.() === true;
 
 // Whether account `id` is connected, as far as Cinder knows (yes when it doesn't know).
 export const isConnected = id => N.accountConnected?.(String(id)) !== false;
@@ -24,7 +25,7 @@ export function onAccountsChange(fn) {
 // Says that plugin `who` (null: not known) couldn't do something. text: in its own words, else a general one.
 // In the notice bar, or as a toast where there is none, or while another notice is in it.
 export function tellRefused(who, text) {
-    text ??= `${who ?? "A plugin"} couldn't make a change: two accounts are connected, and Cinder can't tell yet for which one it would be. It works again when only one is connected.`;
+    text ??= `${who ?? "A plugin"} couldn't make a change: two accounts are connected or just were, and Cinder can't tell yet for which one it would be. It works again soon after only one is left.`;
     const key = `${who}\n${text}`;
     if (told.has(key)) return;
     told.add(key);

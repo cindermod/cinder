@@ -95,8 +95,8 @@ function ready() {
 const NAMES: Record<string, string> = { online: "Online", idle: "Idle", dnd: "Do Not Disturb", invisible: "Invisible" };
 const nameOf = (status: string) => NAMES[status] ?? status;
 function sorry(target: string, back: boolean) {
-    const why = "two accounts are connected, and Cinder can't tell yet which one's status it would change";
-    if (back) return `AutoDNDWhilePlaying couldn't put your status back to ${nameOf(target)}: ${why}. It does when only one is connected.`;
+    const why = "two accounts are connected or just were, and Cinder can't tell yet which one's status it would change";
+    if (back) return `AutoDNDWhilePlaying couldn't put your status back to ${nameOf(target)}: ${why}. It does soon after only one is left.`;
     if (target === "invisible") return `You are still visible to others: AutoDNDWhilePlaying couldn't set you to Invisible, as ${why}.`;
     return `Your status is still the one from before the game: AutoDNDWhilePlaying couldn't set ${nameOf(target)}, as ${why}.`;
 }
@@ -321,7 +321,7 @@ async function apply() {
 // The plugin is switched off while it holds the status: put back, unless you pick one meanwhile. Its own
 // handlers no longer run then, so this listens for itself.
 async function putBack(status: string, ours: string | null, id?: string) {
-    const refused = `AutoDNDWhilePlaying is off, but your status is still ${nameOf(ours ?? "")}: two accounts are connected, so it couldn't put it back to ${nameOf(status)}. Please change it yourself.`;
+    const refused = `AutoDNDWhilePlaying is off, but your status is still ${nameOf(ours ?? "")}: two accounts are connected or just were, so it couldn't put it back to ${nameOf(status)}. Please change it yourself.`;
     if (twoAccounts()) return tellRefused("AutoDNDWhilePlaying", refused);
     const account = gen;
     let picked = false;

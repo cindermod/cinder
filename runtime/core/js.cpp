@@ -832,8 +832,9 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 Connections g_connections;   // Discord's gateway connections, fed by the outgoing hooks (cinder_js_gateway_sent, below)
 
-// accountsConnected(): how many accounts are connected at once. __cinder.accountsChanged() when it changes.
-JSValue n_accounts_connected(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewInt32(ctx, g_connections.accounts()); }
+// changesHeld(): whether rest() refuses changes, as two accounts are connected or one just left (core/connections.h).
+// __cinder.accountsChanged() when that or the accounts change.
+JSValue n_changes_held(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, !g_connections.may_change()); }
 
 // accountConnected(id): whether that account is; true as well when a connection's account isn't known.
 JSValue n_account_connected(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -858,8 +859,9 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     }
     // A change would go out as whichever account Phoenix's REST client is for, and Cinder can't tell which one is shown.
     // Reading goes on. js/cinder/rest.js says it.
-    if (method != "GET" && g_connections.accounts() > 1) {
-        post([id] { call_cinder("restDone", {id, "0", "", "two accounts are connected"}); });
+    const uint64_t may_change = method == "GET" ? 0 : g_connections.may_change();
+    if (method != "GET" && !may_change) {
+        post([id] { call_cinder("restDone", {id, "0", "", kRestHeld}); });
         return JS_TRUE;
     }
     const bool account = token_guard::route_is_account(method, path);
@@ -868,7 +870,7 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         post([id, status, body = std::move(body), error = std::move(error)] {
             call_cinder("restDone", {id, std::to_string(status), body, error});
         });
-    }, content_type);
+    }, content_type, may_change);
     return JS_TRUE;
 }
 
@@ -1031,7 +1033,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"accountsConnected", n_accounts_connected, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"channelListRows", n_channel_list_rows, 0},
@@ -1957,10 +1959,18 @@ static bool guarded_locked(const std::string& type) {
 // Every command that leaves, and a websocket that is closed (the outgoing hooks): core/connections.h.
 static void accounts_changed() {
     static std::atomic<int> last{0};
-    const int n = g_connections.accounts(), was = last.exchange(n);
-    if (n == was) return;
-    if (n > 1 || was > 1) vp_log("gateway: %d accounts connected%s", n, n > 1 ? ", plugins can read but not change anything" : "");
+    const bool held = !g_connections.may_change();
+    const int n = g_connections.accounts(), now = n * 2 + held, was = last.exchange(now);
+    if (now == was) return;
+    if (held || (was & 1)) vp_log("gateway: %d accounts connected, plugins %s", n, !held ? "can change things" : n > 1 ? "can read but not change anything"
+                                  : "can read but not change anything until Discord's next own request");
     post([] { call_cinder("accountsChanged", {}); });
+}
+uint64_t cinder_js_may_change() { return g_connections.may_change(); }
+uint64_t cinder_js_accounts_epoch() { return g_connections.epoch(); }
+void cinder_js_rest_client_seen(uint64_t since) {
+    g_connections.client_seen(since);
+    accounts_changed();
 }
 void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t len) {
     g_connections.sent(ws, op, (const char*)text, len, plat::now_ms());

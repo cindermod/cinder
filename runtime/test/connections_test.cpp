@@ -106,6 +106,33 @@ int main() {
         n.login(1, "made-up");
         check("is this account connected: yes, no, and yes when one isn't known", known && n.c.maybe(100000000000000002ull));
     }
+    {   // ---- whether a change may go out
+        Net n;
+        n.login(0, ONE);
+        const uint64_t first = n.c.may_change();
+        n.resume(1, ONE); n.beats({1}, 400);
+        check("one account, over a new websocket too: yes, and nothing changed", first && n.c.may_change() == first);
+        const uint64_t before = n.c.epoch();
+        n.login(2, TWO);
+        check("two: no", !n.c.may_change());
+        n.c.client_seen(n.c.epoch());
+        check("... whatever Phoenix asks for", !n.c.may_change());
+        n.c.closed(n.at + 1, n.now); n.beats({2}, 80);
+        check("one left: not yet", n.c.accounts() == 1 && !n.c.may_change());
+        n.beats({2}, 400);
+        check("... time alone doesn't help", !n.c.may_change());
+        n.c.client_seen(before);
+        check("... nor a request that began before", !n.c.may_change());
+        n.c.client_seen(n.c.epoch());
+        check("... Phoenix's next request does, and what waited since before is told by its number", n.c.may_change() && n.c.may_change() != first);
+        n.login(2, ONE);
+        check("another account over the same websocket: the old one left, so no", n.c.accounts() == 1 && !n.c.may_change());
+        n.c.client_seen(n.c.epoch());
+        check("... until the next request", n.c.may_change() != 0);
+        n.login(3, TWO); n.login(4, "other.x.y"); n.c.closed(n.at + 3, n.now); n.beats({2, 4}, 80); n.c.client_seen(n.c.epoch());
+        n.c.closed(n.at + 4, n.now); n.beats({2}, 80);
+        check("three, two, one: a request between doesn't count for the last one that left", n.c.accounts() == 1 && !n.c.may_change());
+    }
     {   // ---- the check of what Phoenix's notice bar is kept by (core/account_check.h)
         Net n;
         const uint64_t one = 100000000000000001ull, two = 100000000000000002ull;
