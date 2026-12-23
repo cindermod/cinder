@@ -5,7 +5,7 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, hashlib, json, os, sys, threading, time, unittest
+import ast, contextlib, hashlib, json, os, re, sys, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1265,13 +1265,15 @@ class _Stop(Exception):
 
 def _watch(tmp_path, rcs, rounds, cfg=None, bad=OSError("no network in a test"), passes=0):
     """Runs watch() for `rounds` looks at the folder; each child (a build, a check) exits with the next of rcs,
-    or with what it returns when that is a function. bad: the versions the release's list calls bad.
+    or with what it returns when that is a function. rcs can also be one function, called with each command. bad: the versions the release's list calls bad.
     passes: seconds between two looks, while the PC's clock runs backwards."""
     src_dir, runtime, build = _setup(tmp_path)
     calls, left, passed = [], [rounds], [1000]
 
     def fake_call(cmd, **kw):
         calls.append(cmd)
+        if callable(rcs):
+            return rcs(cmd)
         rc = rcs[len(calls) - 1]
         return rc(config) if callable(rc) else rc
 
@@ -1326,6 +1328,115 @@ def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
 
 
 # ---------------------------------------------------------------- launcher.json (install.ps1)
+
+def test_watch_waits_for_discord_and_then_builds(tmp_path):
+    """Discord runs from the build that is out of date: that isn't a failure to remember."""
+    answers = ["Discord.exe", "Discord.exe", None]
+    with mock.patch.object(cinder.buildinfo, "running_from", lambda d, unsure=False: answers.pop(0)), mock.patch.object(cinder.log, "info") as info:
+        calls = _watch(tmp_path, [0], 3)
+    assert len(calls) == 1 and "--build-only" in calls[0] and answers == []
+    assert len([c for c in info.call_args_list if "waiting until it is closed" in c.args[0]]) == 1      # not every two minutes
+
+
+def test_watch_builds_again_when_discord_was_started_meanwhile(tmp_path):
+    """Discord starts after the look and before the swap: the child ends with 1, and that isn't remembered either. A failure of
+    the build itself is, also when Discord runs by then."""
+    reported = cinder.updater.EXIT_REPORTED
+    for n, (answers, exits, builds) in enumerate((([None, "Discord.exe", "Discord.exe", None], [1, 0], 2),
+                                                  ([None, None], [1], 1), ([None], [reported], 1))):
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        with mock.patch.object(cinder.buildinfo, "running_from", lambda d, unsure=False: answers.pop(0)):
+            assert len(_watch(folder, exits, 3)) == builds and answers == [], n
+
+
+def test_watch_builds_again_when_discord_came_and_went_during_the_build(tmp_path):
+    """Discord blocks the swap but is closed again before the watcher looks: only the child knows it. The next round builds with
+    the same inputs. The child here is the real launch() and run_patcher(); the process list is made up."""
+    looks = [None, None, "Discord.exe", None, None, None]     # the watcher, the build's two looks; then nobody
+    rcs = []
+
+    def build(source, out, version, runtime, **k):
+        dst = os.path.join(out, version)
+        for _ in range(2):      # as update.build: before the work and right before the swap
+            running = buildinfo.running_from(dst)
+            if running:
+                print(f"[swap] FAILED: the previous build {dst} could not be moved aside, {running} runs from it: close Discord first")
+                return buildinfo.IN_USE
+        make_build(dst, os.path.join(source, version), runtime, phash=buildinfo.patcher_hash())
+        return 0
+
+    def child(cmd):
+        rcs.append(cinder.launch(cinder.parse_args(cmd[cmd.index("--build-only"):])))
+        return rcs[-1]
+
+    with mock.patch.dict(sys.modules, {"update": mock.Mock(build=build)}), mock.patch.object(cinder, "report_progress", lambda *a: None), \
+            mock.patch.object(cinder.buildinfo, "running_from", lambda d, unsure=False: looks.pop(0)), \
+            mock.patch.object(cinder, "refresh_map", lambda a, name: None):
+        assert len(_watch(tmp_path, child, 3)) == 2
+    assert rcs == [cinder.updater.EXIT_IN_USE, 0] and looks == []
+
+
+def test_a_build_that_discord_stopped_has_an_exit_code_of_its_own(tmp_path):
+    """Also when the old build's own record says it failed: that isn't what stopped this one."""
+    e = Env(tmp_path)
+    for e.patch_record in (False, True):
+        e.patch_result = (False, cinder.InUse("Discord.exe runs from it"))
+        assert e.run("--build-only", "--force") == cinder.updater.EXIT_IN_USE
+    assert cinder.updater.EXIT_IN_USE not in (0, 1, cinder.updater.EXIT_REPORTED)
+
+
+def test_every_result_has_a_number_of_its_own():
+    """A build's result, --build-only's exit code and that of install.ps1 -CheckUpdate are read in the same few places. "Discord
+    is running" was once the same number as "no signed map fits", which pauses Cinder. (patcher/linux.py and patcher/check.py
+    are programs of their own: nothing here reads their exit codes.)"""
+    found = {}
+    for folder, name in (("launcher", "cinder.py"), ("launcher", "updater.py"), ("patcher", "update.py"), ("patcher", "buildinfo.py")):
+        with open(os.path.join(REPO, folder, name), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and type(node.value.value) is int:
+                for x in node.targets:
+                    if re.fullmatch(r"EXIT_\w+|SWAP_\w+|NO_MAP|IN_USE|CHECK_ASKED|CHECK_FAILED", x.id):
+                        found[f"{name} {x.id}"] = node.value.value
+    # one meaning, on both sides of the process: the launcher turns the first into the second
+    assert found.pop("updater.py EXIT_IN_USE") == found["buildinfo.py IN_USE"] == cinder.updater.EXIT_IN_USE == buildinfo.IN_USE
+    assert set(found) == {"cinder.py EXIT_PAUSED", "cinder.py CHECK_ASKED", "cinder.py CHECK_FAILED", "updater.py EXIT_REPORTED",
+                          "update.py NO_MAP", "update.py SWAP_IN_USE", "update.py SWAP_FAILED", "buildinfo.py IN_USE"}
+    assert len({0, 1, *found.values()}) == len(found) + 2, found      # (0: it worked, 1: anything else)
+    # and what the installers read, in their own languages
+    with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
+        assert f"if ($p.ExitCode -eq {cinder.EXIT_PAUSED}) {{   # (launcher/cinder.py EXIT_PAUSED)" in f.read()
+    with open(os.path.join(REPO, "installer", "installer.cpp"), encoding="utf-8") as f:
+        assert f"if (code == {cinder.EXIT_PAUSED})   // launcher/cinder.py EXIT_PAUSED" in f.read()
+
+
+def test_discord_in_the_way_never_pauses_cinder(tmp_path):
+    """Also for a build that needs a signed map: update.build's two results mean different things there."""
+    for rc, want in ((buildinfo.IN_USE, "in use"), (99, cinder.NO_MAP)):
+        def build(**k):
+            print("[swap] FAILED: in use")
+            return rc
+        with mock.patch.dict(sys.modules, {"update": mock.Mock(build=build, NO_MAP=99)}), mock.patch.object(cinder, "report_progress", lambda *a: None):
+            ok, why = cinder.run_patcher("s", "o", "phoenix-2.0.7", "r", False, maps_only=True)
+        assert not ok and want in why and isinstance(why, cinder.InUse) == (rc == buildinfo.IN_USE)
+    e = Env(tmp_path)
+    e.configure(check_update="install.ps1", allowed={"2.0.7": "map"})
+    e.fake_patcher = lambda *a, **k: (False, cinder.InUse("Discord.exe runs from it"))
+    assert e.run("--build-only") == cinder.updater.EXIT_IN_USE and "paused" not in _json(e.config)
+
+
+def test_the_reason_of_a_failed_build_is_the_real_one():
+    no_map = "no signed patch map applies to phoenix-2.0.7: scanning Discord locally (experimental)"
+    held = "[swap] FAILED: the previous build X could not be moved aside, Discord.exe runs from it: close Discord first"
+    for lines, want in (([no_map, "[scan] found a", held], held), ([held], held), ([no_map, "[a] FAILED: 1", "[b] FAILED: 2"], "[a] FAILED: 1\n[b] FAILED: 2"),
+                        (["no phoenix-* install under Y"], "no phoenix-* install under Y"), ([no_map], "patcher exited with 1")):
+        def build(**k):
+            print("\n".join(lines))
+            return 1
+        with mock.patch.dict(sys.modules, {"update": mock.Mock(build=build)}), mock.patch.object(cinder, "report_progress", lambda *a: None):
+            assert cinder.run_patcher("s", "o", "phoenix-2.0.7", "r", False) == (False, want)
+
 
 def test_config_missing_means_old_behaviour(tmp_path):
     e = Env(tmp_path)
@@ -1648,14 +1759,35 @@ def test_the_order_of_a_start(tmp_path):
                 mock.patch.object(cinder, "launch", lambda a: did.append("launch") or setattr(a, "started", None) or 0), \
                 mock.patch.object(cinder, "message_box", lambda text, *flags, **k: did.append(text)), \
                 mock.patch.object(cinder, "single_instance", lock), mock.patch.object(cinder, "setup_logging", lambda: None), \
-                mock.patch.object(cinder, "pass_on_links", lambda a: None), mock.patch.object(cinder, "discord_exe", lambda a: None), \
+                mock.patch.object(cinder, "pass_on_links", lambda a: did.append("links")), mock.patch.object(cinder, "discord_exe", lambda a: None), \
                 mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state):
             assert cinder.main(["--source", e.source, "--out", e.out, "--runtime", e.runtime]) == 0
         return did
-    assert start() == ["look", "check", "look", "launcher.lock", "launch", "free"]
+    assert start() == ["look", "check", "look", "launcher.lock", "launch", "free", "links"]
     assert start(installs=[True]) == ["look"]
-    assert start(installs=[False, True]) == ["look", "check", "look"]
+    assert start(installs=[False, True]) == ["look", "check", "look", "links"]      # those that others left during the check
     assert start(over=True) == ["look", "check"]                   # Discord was opened meanwhile
+
+
+def test_the_check_windows_timer_sends_no_link(tmp_path):
+    """Sending one can wait for seconds: the window would stand still, and an error would end its timer."""
+    script = write(str(tmp_path / "install.ps1"), "#")
+    e, did = Env(tmp_path), []
+    e.configure(check_update=script)
+
+    def window(title, text, fn, stock, opened, quiet, then):
+        did.append(opened())
+        did.append(opened())
+        did.append("closed")
+        return fn()
+    with mock.patch.object(cinder, "with_progress", window), mock.patch.object(cinder, "opened_meanwhile", lambda a: True), \
+            mock.patch.object(cinder, "send_own_link", lambda a: did.append("own link")), \
+            mock.patch.object(cinder, "pass_on_links", lambda a: did.append("links")), \
+            mock.patch.object(cinder, "check_update", lambda path, opens: 0), mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), \
+            mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state), \
+            mock.patch.object(cinder.updater, "lock_held", lambda p: False):
+        assert cinder.check_before_start(e.args()) is True
+    assert did == [True, True, "closed", "own link", "links"]
 
 
 def test_the_script_opens_discord_only_for_a_click(tmp_path):

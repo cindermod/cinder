@@ -168,12 +168,13 @@ check("... nothing is left over for a request: it asks them all again, and the c
 // ---- "/..." that isn't Cinder's: a command of Discord or a bot, or sent as a message -------------
 reset();
 check("\"/...\" at Enter: not cancelled", C.preSend("/gif teh secret", "1"), "");
-check("... as a command it is stopped: the protecting listener would change it, and a command is never changed", C.http("req:POST /interactions", "/interactions", 0, JSON.stringify({ type: 2, channel_id: "1", data: { name: "gif", options: [{ name: "query", value: "teh secret" }] } })), "{}");
+check("... as a command it is stopped: the protecting listener would change it, and a command is never changed", C.http("req:POST /interactions", "/interactions", 0, JSON.stringify({ type: 2, channel_id: "1", data: { name: "gif", options: [{ type: 3, name: "query", value: "teh secret" }] } })), "{}");
+check("... the note says why, and not to try the same text again", toasts, ["Command not sent: Guard (protects secrets) would change what was typed into the command (it goes to the bot as typed). Change the text."]);
 check("... sent as a message, it has what the plugins changed", rest("/gif teh secret").content, "/gif the *****");
 for (const text of ["/gif cat once", " \n\u3000/gif cat once"]) {
     reset();
     check(`${JSON.stringify(text)} at Enter: only the protecting listeners are asked`, [C.preSend(text, "1"), calls], ["", ["Guard"]]);
-    C.http("req:POST /interactions", "/interactions", 0, JSON.stringify({ type: 2, channel_id: "1", data: { name: "gif", options: [{ name: "query", value: "cat once" }] } }));
+    C.http("req:POST /interactions", "/interactions", 0, JSON.stringify({ type: 2, channel_id: "1", data: { name: "gif", options: [{ type: 3, name: "query", value: "cat once" }] } }));
     check("... it was a command: a one-time switch is still there", globalThis.dc.once, true);
 }
 check("... the next message uses it", [C.preSend("cat once", "1"), rest("cat once").content, globalThis.dc.once], ["", "cat once [once]", false]);

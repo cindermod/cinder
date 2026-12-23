@@ -362,18 +362,19 @@ def test_the_check_goes_on_after_discord_without_cinder(w):
 
 def test_more_clicks_during_a_check_get_the_same_choice(w):
     w.unchecked()
-    p = w.waiting()
+    p = w.waiting("--", LINK)
     other, third = "discord://-/channels/9/9", "discord://-/channels/3/3"
     window = w.waiting("--", other, press="stock", when="press")
     w.done(w.start("--", third))
     assert w.notes("windows") == ["progress", "waiting"] and "Cinder" in w.notes("front") and cinder.WAIT_TITLE in w.notes("front")
     w.go("press")
     assert w.done(window) == 0 and p.poll() is None
-    assert w.settled(2) == [("open", w.stock, other), ("handed", w.stock, third)]
-    w.until("closed", 2)    # the first one's window goes too
+    links = sorted([("open", w.stock, other), ("handed", w.stock, third), ("handed", w.stock, LINK)])
+    w.until("closed", 2)    # the first one's window goes too, and its link is sent then, not only when the check is through
+    assert sorted(w.settled(3)) == links and p.poll() is None
     w.go("checked")
     w.done(p)
-    assert len(w.settled(2)) == 2 and w.notes("checks") == [True] and not w.notes("busy")
+    assert sorted(w.settled(3)) == links and w.notes("checks") == [True] and not w.notes("busy")    # only once
 
 
 def test_a_second_click_goes_on_when_the_check_is_through(w):

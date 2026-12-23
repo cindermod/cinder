@@ -106,7 +106,7 @@ check("... ordinary listeners aren't asked (as in Vencord), and nothing is chang
 reset();
 check("a protecting listener would change an option's text: the command is refused, not changed", command([text("text", "my secret")]), "{}");
 check("... with a note that names it and says why",
-    toasts, ["Command not sent: Guard (protects secrets) would change what was typed into the command (it goes to the bot as typed). Try again."]);
+    toasts, ["Command not sent: Guard (protects secrets) would change what was typed into the command (it goes to the bot as typed). Change the text."]);
 reset();
 check("a protecting listener cancels a command: refused", command([text("a", "fine"), text("b", "veto")]), "{}");
 check("... each text option was asked in turn", [pt.seen.map(s => s.content), toasts], [["fine", "veto"], ["Command not sent: Guard cancelled it. Try again."]]);

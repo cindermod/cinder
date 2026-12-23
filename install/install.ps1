@@ -1642,7 +1642,7 @@ function Install-Phoenix([string]$Package) {
     $dest = Join-Path $target "phoenix-$($o.Version)"
     Act "create $target and move the unpacked Phoenix to $dest" {
         New-Item -ItemType Directory -Force -Path $target | Out-Null
-        if (Discord-Runs $dest) { throw "Discord is open from $dest. Close it, then try again" }
+        if ((Is-There $dest) -and (Discord-Runs $dest) -ne $false) { throw "Discord is open, and it runs from $dest or may do so. Close it, then try again" }
         Remove-Whole $dest $target
         Move-Item -LiteralPath $un $dest
         [IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix'), "$($o.Version)`n$($o.Channel)`n")
@@ -1651,26 +1651,43 @@ function Install-Phoenix([string]$Package) {
         New-Item -ItemType Directory -Force -Path (Join-Path $target 'install-state') | Out-Null
         Set-Content -LiteralPath (Join-Path $target 'install-state\phoenix.toml') -Value "next = `"$($o.Version)`"" -Encoding ASCII
         # older builds this script installed (Cinder's launcher keeps its own copies)
-        foreach ($old in Old-Builds $target $o.Version) { Remove-Unused $old $target }
+        Remove-OldBuilds $target $o.Version
     }
     $script:Phx = $target; $script:PhxOwned = $target; $script:PhxVersion = $o.Version; $script:PhxChannel = $o.Channel
 }
-# The builds in there that can go now that $New is in. Not one that runs. A check (-CheckUpdate) also keeps the one
-# before this: the user can open that at any moment ("Open Discord without Cinder now"). It goes with the next version.
-function Old-Builds([string]$Target, [string]$New) {
+# Removes the builds in there that are not needed now that $New is in. Not one that runs. A check (-CheckUpdate) also keeps
+# the one before this: the user can open that at any moment ("Open Discord without Cinder now"). It goes with the next version.
+function Remove-OldBuilds([string]$Target, [string]$New) {
     foreach ($b in Phoenix-Builds $Target) {
+        if ($b.Version -eq $New -or ($CheckUpdate -and $b.Version -eq $script:PhxVersion)) { continue }
         $old = "$($Target.TrimEnd('\'))\$($b.Name)"
-        if ($b.Version -eq $New -or ($CheckUpdate -and $b.Version -eq $script:PhxVersion) -or (Discord-Runs $old)) { continue }
-        $old
+        # Asked before each one: deleting takes a while, and Discord can be opened meanwhile
+        $any = Discord-Runs $Target; $it = Discord-Runs $old
+        if ($null -eq $any -or $null -eq $it) { Log "older builds of Discord stay: one is open, and it is not clear from which folder"; return }
+        if (-not $it) { Remove-Unused $old $Target }
     }
 }
-# Whether a Discord runs from this folder.
+# Whether a Discord runs from this folder. $null: can't tell, as Windows doesn't say where one runs from (it was started
+# as administrator, for example), or one is in this folder but was started through a link.
 function Discord-Runs([string]$Folder) {
+    $top = $Folder.TrimEnd('\'); $runs = $false; $unsure = $false
     foreach ($p in Get-Process -Name Discord, DiscordPTB, DiscordCanary -ErrorAction SilentlyContinue) {
         $path = $null; try { $path = $p.Path } catch { }
-        if ($path -and $path.StartsWith($Folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if (-not $path) {
+            $ended = $false; try { $ended = $p.HasExited } catch { }
+            if (-not $ended) { $unsure = $true }
+            continue
+        }
+        if ($path.StartsWith("$top\", [StringComparison]::OrdinalIgnoreCase)) { $runs = $true; continue }
+        $real = Real-Path $path; $in = Real-Path $top
+        if (-not $real -or -not $in -or $real.StartsWith("$in\", [StringComparison]::OrdinalIgnoreCase)) { $unsure = $true }
     }
-    return $false
+    if ($unsure) { return $null }
+    return $runs
+}
+# Where a path really is, with every link on the way resolved. Empty: can't tell, or it isn't there.
+function Real-Path([string]$Path) {
+    try { Load-Remover; return [CinderRemover2]::Final($Path).TrimEnd('\') } catch { return '' }
 }
 
 # ===================================================================== install

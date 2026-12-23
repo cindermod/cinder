@@ -492,12 +492,14 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   On Windows the answer goes into `launcher.json` as `"allowed": {"<build>": "list" | "map" | "try" | "install"}`, and the launcher patches a new build only once it is there (`may_build`), or when Cinder ran on that
   build before. So when the check fails (no connection), Discord starts without Cinder and the watcher tries
   again every round. The installers allow the build they set up (`Cinder.exe --build-only --allow-build`); exit
-  code 3 says that Cinder paused itself instead, as the patch map it needs didn't fit. A
+  code 3 says that Cinder paused itself instead, as the patch map it needs didn't fit, and 8 that Discord was still
+  running from the old build: nothing is paused then, and the watcher builds it once Discord is closed. A
   Discord that the check itself downloaded gets a check of its own in the next round, and a pause for the one before
   it stays until the new one is there. When the user answered the question and the download then failed, the watcher
   checks and asks again after an hour; when a download or the unpacking failed without a question, after 5 minutes,
   then 15, then every hour. A check by hand does it at once. Only one check runs at a time (`check.lock`). It never
-  removes a Discord that runs, and keeps the build before the new one until the next update. When the check began with a
+  removes a Discord that runs, and keeps the build before the new one until the next update. When it can't tell from which
+  folder a Discord runs (one started as administrator, or through a link), all older builds stay. When the check began with a
   click on Discord and the user chooses to uninstall Cinder in its question, the script opens Discord afterwards. When the
   server offers a release older than the installed one, its list doesn't count: a new Discord then needs a map that fits.
   A version that is already paused stays paused as long as the server offers that older release, even when a signed map fits it.

@@ -160,6 +160,7 @@
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
         ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
+        ["spoilers.reveal", "revealSpoilers", "Show the spoilers in a message’s text as opened"],
         ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
         ["files.pick", "openFile", "Let the user choose a file"],
@@ -930,10 +931,11 @@
             if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
         }
         byName.set(p.name, p);
-        checkProtects(p);
-        if (protects(p.name) && !sendHandler(p, "send:2") !== !sendHandler(p, "send:3"))
-            console.warn(`plugin ${p.name} protects a presence in ${sendHandler(p, "send:2") ? "IDENTIFY, but not in PRESENCE_UPDATE" : "PRESENCE_UPDATE, but not in IDENTIFY"}: the other one goes out unchecked`);
-        colorPlugins = plugins.filter(x => typeof x.userColor === "function");
+        try { checkProtects(p); } catch { console.error(`plugin ${p.name}: protects can't be read`); }
+        const sends = type => handlerOf(p, "gatewaySend", type);
+        if (protects(p.name) && !sends("send:2") !== !sends("send:3"))
+            console.warn(`plugin ${p.name} protects a presence in ${sends("send:2") ? "IDENTIFY, but not in PRESENCE_UPDATE" : "PRESENCE_UPDATE, but not in IDENTIFY"}: the other one goes out unchecked`);
+        colorPlugins = plugins.filter(x => { try { return typeof x.userColor === "function"; } catch { return false; } });
         hidden.set(p.name, hides);
         reloading?.push(p.name);
         try { noteGuarded(); } catch { }   // (the core's default holds from its registration on, before its start)
@@ -946,7 +948,7 @@
         const route = key.slice(6);
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
         let fns = [];
-        for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
+        for (const p of plugins) { const fn = p.started && handlerOf(p, "httpBlock", key); if (fn) fns.push([p.name, fn, p, p.name]); }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
         // A protecting plugin that is on but not running (its start failed or was cut off): blocked.
         const out = down(route, "httpBlock", null, info);
@@ -1002,7 +1004,7 @@
         const route = key.slice(4), method = route.slice(0, route.indexOf(" "));
         if (method !== "GET") return "";
         const fns = [];
-        for (const p of plugins) { const fn = p.started && p.httpUrl?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
+        for (const p of plugins) { const fn = p.started && handlerOf(p, "httpUrl", key); if (fn) fns.push([p.name, fn, p, p.name]); }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
         let url = path;
         for (const [who, fn, self, o] of fns) {
@@ -1047,9 +1049,11 @@
     const pluginHooks = new Set();
     // Off where the host can't run it (host.usable), whatever its saved setting says.
     const wantsOn = p => !!(p.enabledByDefault || p.required);
+    // (a plugin whose fields can't be read is on as its switch says: it doesn't start, but what it protects is held back)
+    const says = f => { try { return !!f(); } catch { return false; } };
     // What a plugin from the user plugins folder says about itself doesn't count.
-    const requiredOf = p => !!p.required && !fromUser.has(p.name), onByDefault = p => !!p.enabledByDefault && !fromUser.has(p.name);
-    const isEnabled = p => requiredOf(p) || (N.pluginEnabled(p.name, onByDefault(p)) && hostUsable(p));
+    const requiredOf = p => !fromUser.has(p.name) && says(() => p.required), onByDefault = p => !fromUser.has(p.name) && says(() => p.enabledByDefault);
+    const isEnabled = p => requiredOf(p) || (N.pluginEnabled(p.name, onByDefault(p)) && !says(() => !hostUsable(p)));
 
     // A promise a plugin hook returned: its rejection is reported under the plugin's name.
     const reportAsync = (r, where) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e)); };
@@ -1069,14 +1073,14 @@
     // A protecting plugin that is on but not running: a notice that stays until it is switched off
     // (and the line on its page, hostNotes). Others only log it, as before. Without the bar (noticeShow
     // says false) there is only that line. cinderDownNotice: the id of its notice that is shown, 0 for none.
-    function downNotice(p, why) {
+    function downNotice(p, why, then = "Switch it off and on to try again.") {
         if (!protects(p.name)) return;
         p.cinderDown = why;
         try {
             if (realFn("noticeShow")) {
                 if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
                 const id = noticeId();
-                p.cinderDownNotice = N.noticeShow(id, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). Switch it off and on to try again.`, "", 4) ? id : 0;
+                p.cinderDownNotice = N.noticeShow(id, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`, "", 4) ? id : 0;
             }
         } catch { }
         noteGuarded();
@@ -1337,7 +1341,7 @@
         return plain(d) && typeof d.token === typeof JSON.parse(came).token && (ok(d.presence) || !ok(JSON.parse(came).presence));
     }
     const PRESENCE_SENDS = new Set(["send:2", "send:3"]);
-    const guardsSend = (p, type) => !!protects(p.name) && !!sendHandler(p, type) && isEnabled(p);
+    const guardsSend = (p, type) => !!protects(p.name) && isEnabled(p) && !!handlerOf(p, "gatewaySend", type);
     let heldTold = false;
     const BIG_FRAME = 1 << 19;   // characters
     // A payload as text. Throws for one that has none: a circle, a BigInt, a function.
@@ -1350,6 +1354,29 @@
         if (!p.gatewaySend) return undefined;
         for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
     };
+    // A plugin's fields are its own code: reading one can throw. handlerOf() then says it in the log, once, and gives a
+    // protecting plugin a handler that fails for what the field may be about (heldKeys), so that is held back like after any
+    // failure and names the plugin. Of another plugin's field nothing is left.
+    const unreadTold = new Set();
+    const unreadable = () => { throw mistake("its handlers can't be read"); };
+    // key: "req:POST /route", "block:POST /route", "url:GET /route", "send:3"
+    function handlerOf(p, field, key) {
+        try { return field === "gatewaySend" ? sendHandler(p, key) : p[field]?.[key.slice(key.indexOf(":") + 1)]; } catch (e) {
+            const id = `${p.name} ${field}`;
+            if (!unreadTold.has(id)) { unreadTold.add(id); report(`${p.name}: its ${field} can't be read`, e); }
+            return protects(p.name) && heldKeys(p, field).includes(key) ? unreadable : undefined;
+        }
+    }
+    const refusables = p => { try { return Array.isArray(p.httpRefusable) ? p.httpRefusable.map(r => "req:" + r) : []; } catch { return []; } };
+    // What a protecting plugin holds back when a field can't be read: what a user writes, their files' names, and what others
+    // see of them. Not everything: Discord wouldn't work without the rest.
+    const heldKeys = (p, field) => field === "gatewaySend" ? [...PRESENCE_SENDS] : field === "httpRequest" ? [...STOPPABLE, SLOT_KEY, ...refusables(p)]
+        : field === "httpBlock" ? ["block:POST /channels/:id/typing", "block:POST /science"] : [];
+    // The keys of a field with handlers, as the core knows them.
+    const FIELD_KEYS = { gateway: k => k, gatewaySend: sendKey, httpRequest: k => "req:" + k, httpResponse: k => "res:" + k, httpBlock: k => "block:" + k, httpUrl: k => "url:" + k };
+    function keysOf(p, field) {
+        try { return Object.keys(p[field] ?? {}).map(FIELD_KEYS[field]).filter(k => k !== "send:undefined"); } catch { return heldKeys(p, field); }
+    }
 
     // ---- context menus ----------------------------------------------------------------------------
     const MENU_ITEM = Symbol("MenuItem");
@@ -1968,7 +1995,7 @@
         tracking: "your activity from Discord's analytics", activities: "what you play or listen to" };
     const protectText = v => v === undefined || v === null || v === false ? ""
         : (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : w).join(", ") || "something";
-    const protects = o => o ? protectText(byName.get(o)?.protects) : "";
+    const protects = o => { try { return o ? protectText(byName.get(o)?.protects) : ""; } catch { return "something"; } };
     function checkProtects({ name, protects: v }) {   // (the log says what is wrong, not what the plugin wrote)
         const known = Object.keys(PROTECTS).map(w => `"${w}"`).join(", ");
         const wrong = !protectText(v) ? "" : !Array.isArray(v) ? typeof v !== "string" ? "is neither a list nor a text" : v ? "" : "is an empty text"
@@ -1983,9 +2010,10 @@
     // AnonymiseFileNames). For that body it protects nothing: failing or cut off, the request isn't
     // held back for it. Anything but false (or a guard that fails) counts as something to protect.
     function light(p, route, body, info) {
-        const g = p?.httpGuards?.[route];
-        if (typeof g !== "function") return false;
-        try { return runAs(p.name, g, p, body, info) === false; } catch (e) { report(`${p.name} httpGuards ${route}`, e); return false; }
+        try {
+            const g = p?.httpGuards?.[route];
+            return typeof g === "function" && runAs(p.name, g, p, body, info) === false;
+        } catch (e) { report(`${p.name} httpGuards ${route}`, e); return false; }
     }
     // Handler f protects something in this body (f[6]: its plugin's guard said no).
     const due = f => guards(f) && !f[6];
@@ -1999,7 +2027,7 @@
     // (a send listener checks forum posts and slash commands too: MessageEvents)
     const LISTENS = { "POST /channels/:id/messages": "onBeforeMessageSend", "PATCH /channels/:id/messages/:id": "onBeforeMessageEdit",
         "POST /channels/:id/threads": "onBeforeMessageSend", "POST /interactions": "onBeforeMessageSend" };
-    const handles = (p, route, field) => !!(p[field]?.[route] || (field === "httpRequest" && typeof p[LISTENS[route]] === "function"));
+    const listens = (p, route) => { try { return typeof p[LISTENS[route]] === "function"; } catch { return true; } };
     // (a listener's route counts only for a body its checks look at: MessageEvents' cinderChecks; a
     // button, a bot's form or a thread without a message isn't held back for it)
     const listenerChecks = (route, body) => {
@@ -2009,7 +2037,7 @@
     function down(route, field, body, info) {
         for (const p of plugins)
             if (!p.started && protects(p.name) && isEnabled(p)
-                && (p[field]?.[route] || (field === "httpRequest" && typeof p[LISTENS[route]] === "function" && listenerChecks(route, body)))
+                && (handlerOf(p, field, `${field === "httpBlock" ? "block" : "req"}:${route}`) || (field === "httpRequest" && listens(p, route) && listenerChecks(route, body)))
                 && !(field === "httpRequest" && light(p, route, body, info))) return p.name;
         return null;
     }
@@ -2047,18 +2075,19 @@
     // A protecting plugin failed or ran out of time on a request. True when the request must not be
     // sent (a host that can stop it: the message stays where the user typed it); else it is logged
     // and the request goes on without that plugin's changes, as before.
-    function protectFailed(o, key, why) {
+    // then: what the note tells the user to do.
+    function protectFailed(o, key, why, then) {
         const what = protects(o) || "something";
         if (hostFull() && !key.startsWith("res:")) {
             console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
             // A toast for what the user wrote only (a message stays in the box, to send again); a
             // typing or tracking request that is dropped says nothing on screen.
-            if (STOPPABLE.has(key)) stopToast(key, `${o} (protects ${what}) ${why}`);
+            if (STOPPABLE.has(key)) stopToast(key, `${o} (protects ${what}) ${why}`, then);
             return true;
         }
         if (refusable(key)) {
             console.warn(`[${o}] http ${key}: ${why}; refused (an empty body, which Discord turns down), as ${o} protects ${what}`);
-            stopToast(key, `${o} (protects ${what}) ${why}`);
+            stopToast(key, `${o} (protects ${what}) ${why}`, then);
             return true;
         }
         console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
@@ -2076,17 +2105,16 @@
     const refusable = key => !hostFull() && (STOPPABLE.has(key) || refusedFor(key));
     // A route a protecting plugin that is on (running or not) lets be sent as "{}" when it can't do
     // its work on it: failing, cut off, or not running. Quietly: no note, nobody sent it by hand.
-    const refusedFor = key => key.startsWith("req:") && plugins.some(p => Array.isArray(p.httpRefusable)
-        && p.httpRefusable.includes(key.slice(4)) && protects(p.name) && (p.started || isEnabled(p)));
+    const refusedFor = key => key.startsWith("req:") && plugins.some(p => protects(p.name) && refusables(p).includes(key) && (p.started || isEnabled(p)));
     const REFUSED = "{}";
     // What the host gets for a request that must not go: "CANCEL" where it can stop it, else REFUSED.
     const stopped = () => hostFull() ? "CANCEL" : REFUSED;
-    function stopToast(key, text) {
+    function stopToast(key, text, then = "Try again.") {
         if (!STOPPABLE.has(key) && refusedFor(key)) return;
         const what = key === "req:PATCH /channels/:id/messages/:id" ? "Edit not saved"
             : key === THREAD_KEY ? "Post not made" : key === COMMAND_KEY ? "Command not sent" : "Not sent";
         try {
-            if (realFn("toast")) N.toast(`${what}: ${text}. Try again.`, "failure");
+            if (realFn("toast")) N.toast(`${what}: ${text}. ${then}`, "failure");
         } catch { }
     }
 
@@ -2095,13 +2123,13 @@
         const route = key.slice(4);
         let fns = [];
         for (const p of plugins) {
-            const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
+            const fn = p.started && handlerOf(p, res ? "httpResponse" : "httpRequest", key);
             if (fn) fns.push([p.name, fn, p, p.name, 0]);   // (its start: when it is called)
         }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn), 0]);
         fns = protectFirst(fns);
         const queued = laterQueues.get(queueOf(key))?.length > 0;
-        const downs = !res && plugins.some(p => !p.started && protects(p.name) && handles(p, route, "httpRequest"));
+        const downs = !res && plugins.some(p => !p.started && protects(p.name) && isEnabled(p) && (listens(p, route) || handlerOf(p, "httpRequest", key)));
         if (!fns.length && !queued && !downs) return "";
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
@@ -2341,9 +2369,8 @@
         // too in that moment, the rare cut before the first line of JavaScript)
         const mark = key => { out[key] = key.startsWith("block:") ? "block" : !key.startsWith("req:") ? "none" : refusable(key) ? "refuse" : key === SLOT_KEY ? "names" : "none"; };
         for (const p of plugins) if (protects(p.name) && (p.started || isEnabled(p))) {
-            for (const r of Object.keys(p.httpRequest ?? {})) mark("req:" + r);
-            for (const r of Object.keys(p.httpBlock ?? {})) mark("block:" + r);
-            for (const [r, field] of Object.entries(LISTENS)) if (typeof p[field] === "function") mark("req:" + r);
+            for (const key of [...keysOf(p, "httpRequest"), ...keysOf(p, "httpBlock")]) mark(key);
+            for (const r of Object.keys(LISTENS)) if (listens(p, r)) mark("req:" + r);
         }
         for (const [key, list] of httpInterceptors) for (const fn of list) if (typeof fn?.cinderProtects === "function" && fn.cinderProtects()) mark(key);
         for (const k of Object.keys(out)) if (out[k] === "none") delete out[k];
@@ -2532,10 +2559,12 @@
                 try { const t = text(describeOne(p)); unread.delete(name); return t; } catch (e) {
                     unread.add(name);
                     report(`${name}: can't be described, not started`, e);
-                    const says = f => { try { return !!f(); } catch { return false; } }, flag = k => says(() => p[k]);
+                    const flag = k => says(() => p[k]), guards = !!protects(name);
                     return text({
                         name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
-                        enabledByDefault: !fromUser.has(name) && (flag("enabledByDefault") || flag("required")), required: !fromUser.has(name) && flag("required"), protects: says(() => protects(name)), hidden: false, menus: [], flux: [], gateway: [], options: [],
+                        enabledByDefault: !fromUser.has(name) && (flag("enabledByDefault") || flag("required")), required: requiredOf(p), protects: guards, hidden: false, menus: [], flux: [], options: [],
+                        // (it doesn't run, but what it protects still comes here and is held back while it is on: down(), guardsSend)
+                        gateway: guards ? Object.keys(FIELD_KEYS).flatMap(f => keysOf(p, f)) : [],
                     });
                 }
             }).join(",")}]`;
@@ -2572,7 +2601,11 @@
             if (p.cinderStarting) return;
             // Its hooks aren't known and its fields may throw: nothing of it runs, not even stop(). (One that runs already can be
             // switched off.)
-            if (unread.has(name) && !p.started) return;
+            if (unread.has(name) && !p.started) {
+                if (!isEnabled(p)) downCleared(p);
+                else if (!p.cinderDown) downNotice(p, "can't be read", "It needs an update. Switch it off to go on without it.");
+                return noteGuarded();
+            }
             if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; downCleared(p); if (!p.started) noteGuarded(); return stopPlugin(p); }
             if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;
@@ -2612,7 +2645,7 @@
             const outgoing = type.startsWith("send:");
             for (const p of plugins) {
                 if (!p.started) continue;
-                const fn = outgoing ? sendHandler(p, type) : p.gateway?.[type];
+                const fn = outgoing ? handlerOf(p, "gatewaySend", type) : (() => { try { return p.gateway?.[type]; } catch { return undefined; } })();
                 if (fn) fns.push([p.name, fn, p, p.name]);
             }
             for (const fn of gatewayInterceptors.get(type) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);

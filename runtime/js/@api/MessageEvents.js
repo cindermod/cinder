@@ -807,7 +807,8 @@ function guardCommand(body, info) {
     const from = j => j > last ? false : thenDo(one(j), stop => stop || changed ? true : from(j + 1));
     return thenDo(from(0), stop => {
         if (!stop || isAnswered?.()) return undefined;
-        if (changed && !C.protectFailed(changed, COMMAND_KEY, "would change what was typed into the command (it goes to the bot as typed)")) return undefined;
+        if (changed && !C.protectFailed(changed, COMMAND_KEY, "would change what was typed into the command (it goes to the bot as typed)",
+            "Change the text.")) return undefined;
         return C.CANCEL;
     });
 }
