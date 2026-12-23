@@ -13,6 +13,7 @@
 #include <thread>
 
 extern "C" LPVOID AllocateBuffer(LPVOID pOrigin);   // platform/win_arm64/minhook_detours.cpp
+extern "C" unsigned long long cinder_hook_layer_stops();   // the same: how often the threads were stopped
 
 static int g_fail = 0;
 
@@ -151,6 +152,44 @@ int main() {
     t.join();
     CHECK(bad == 0 && calls > 0);
 
+    // a batch: created hooks leave their targets as they are and stop nobody; MH_ApplyQueued writes
+    // all of them under one stop (kMaxBatch = 128 a stop: 40 is one)
+    {
+        constexpr int kB = 40;
+        uint8_t* targets = make_targets(kB, 5000);
+        CHECK(targets != nullptr);
+        if (targets) {
+            using G = int (*)();
+            uint8_t before[kB * 32];
+            memcpy(before, targets, sizeof before);
+            const unsigned long long s0 = cinder_hook_layer_stops();
+            int made = 0;
+            for (int i = 0; i < kB; i++)
+                if (MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr) == MH_OK) made++;
+            CHECK(made == kB);
+            CHECK(cinder_hook_layer_stops() == s0);                       // create: nothing stopped
+            CHECK(memcmp(before, targets, sizeof before) == 0);           // nor written
+            CHECK(MH_RemoveHook(targets + 3 * 32) == MH_OK);              // never enabled: nothing to put back
+            CHECK(cinder_hook_layer_stops() == s0 && memcmp(before, targets, sizeof before) == 0);
+            for (int i = 0; i < kB; i++)
+                if (i != 3) CHECK(MH_QueueEnableHook(targets + i * 32) == MH_OK);
+            CHECK(((G)(targets + 1 * 32))() == 5001);                     // nothing until applied
+            CHECK(MH_ApplyQueued() == MH_OK);
+            CHECK(cinder_hook_layer_stops() == s0 + 1);                   // one stop for the batch
+            int hooked = 0;
+            for (int i = 0; i < kB; i++) if (i != 3 && ((G)(targets + i * 32))() == -1) hooked++;
+            CHECK(hooked == kB - 1);
+            CHECK(((G)(targets + 3 * 32))() == 5003);
+            CHECK(MH_QueueDisableHook(MH_ALL_HOOKS) == MH_OK && MH_ApplyQueued() == MH_OK);
+            CHECK(cinder_hook_layer_stops() == s0 + 1);                   // disabling stops nobody
+            CHECK(((G)(targets + 1 * 32))() == 5001);
+            CHECK(MH_EnableHook(MH_ALL_HOOKS) == MH_OK);                  // all written already
+            CHECK(cinder_hook_layer_stops() == s0 + 1 && ((G)(targets + 1 * 32))() == -1);
+            CHECK(MH_DisableHook(MH_ALL_HOOKS) == MH_OK);
+            CHECK(g_call_add1(1) == 2 && g_call_twice(3) == 6);
+        }
+    }
+
     // hooks made while another thread runs through an older gate of the same page: the gate page
     // must stay executable the whole time (a fault here ends the test with an access violation)
     {
@@ -169,8 +208,10 @@ int main() {
         while (calls2 == 0) std::this_thread::yield();
         int made = 0;
         const ULONGLONG t0 = GetTickCount64();
-        for (int i = 0; targets && i < kNew && !past(t0); i++)
-            if (MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr) == MH_OK) made++;
+        for (int i = 0; targets && i < kNew && !past(t0); i++)   // each written on its own (one stop each)
+            if (MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr) == MH_OK &&
+                MH_EnableHook(targets + i * 32) == MH_OK && MH_DisableHook(targets + i * 32) == MH_OK)
+                made++;
         stop2 = true;
         caller.join();
         CHECK(!past(t0));
@@ -222,6 +263,8 @@ int main() {
         MH_STATUS last = MH_OK;
         for (int i = 0; targets && i < kNew && !past(t0); i++) {
             MH_STATUS st = MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr);
+            if (st == MH_OK) st = MH_EnableHook(targets + i * 32);       // the write: the threads stopped
+            if (st == MH_OK) st = MH_DisableHook(targets + i * 32);
             if (st == MH_OK) { made++; if (spawning) during++; } else { failed++; last = st; }
         }
         stop3 = true;

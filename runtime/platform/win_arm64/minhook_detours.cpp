@@ -1,12 +1,16 @@
 // MinHook's API (include/MinHook.h) for Windows on ARM64, where MinHook does not run. The x64 build
 // keeps MinHook; this file also builds for x64, only to test it on an x64 host (x64-detours).
 //
-// MinHook's model is create (trampoline ready, target patched but behaving as before), then
-// enable/disable as often as needed. Each hook has a gate: two instructions that jump through a
-// pointer cell. The target's first instruction (ARM64; the first 5 bytes on x64) becomes a branch
-// to the gate. The cell holds the trampoline while the hook is disabled (the target behaves as
-// before) and the detour while it is enabled; enable and disable are one atomic pointer store, so
-// no thread is stopped for them. MH_RemoveHook (and MH_Uninitialize) writes the original bytes back;
+// MinHook's model is create (trampoline ready, target unchanged), then enable/disable as often as
+// needed. Each hook has a gate: two instructions that jump through a pointer cell. The target's
+// first instruction (ARM64; the first 5 bytes on x64) becomes a branch to the gate when the hook is
+// first enabled, as MinHook writes on enable too. The cell holds the trampoline while the hook is
+// disabled (the target behaves as before) and the detour while it is enabled; after that first
+// write, enable and disable are one atomic pointer store, so no thread is stopped for them.
+// Writing the branch stops every other thread (patch(), below). MH_ApplyQueued and
+// MH_EnableHook(MH_ALL_HOOKS) write all the branches they need under ONE stop (at most kMaxBatch
+// per stop), so a batch of hooks (core/hook_batch.h) lists and stops the threads once, not once per
+// hook. MH_RemoveHook (and MH_Uninitialize) writes the original bytes back;
 // the gate then leads to the target, and gates and trampolines are never freed, so a thread still in
 // one can't land on freed memory.
 //
@@ -39,7 +43,8 @@ constexpr size_t kPage = 0x1000;
 constexpr size_t kBlockSize = 0x10000;                       // one allocation granule
 constexpr size_t kHookPages = kBlockSize / kPage - 1;         // page 0: the cells
 constexpr size_t kMaxThreads = 4096;                          // more: the hook fails, nothing stopped
-constexpr ULONGLONG kBudgetMs = 2000;                         // list and stop, per hook (see patch())
+constexpr ULONGLONG kBudgetMs = 2000;                         // list and stop, per stop (see patch())
+constexpr int kMaxBatch = 128;                                // targets written under one stop
 #if defined(_M_ARM64)
 constexpr size_t kPatch = 4;                                  // one instruction: b gate
 constexpr int64_t kReach = (128ll << 20) - (int64_t)kBlockSize;
@@ -62,6 +67,8 @@ struct Hook {
     void* volatile* cell = nullptr;
     void* gate = nullptr;
     uint8_t saved[kPatch] = {};                   // the target's bytes the patch replaced
+    uint8_t branch[kPatch] = {};                  // the patch: a branch to the gate
+    bool patched = false;                         // the branch is in the target (first enable)
     bool enabled = false;
     bool queued = false, queue_enable = false;
 };
@@ -73,6 +80,13 @@ std::unordered_map<void*, Hook> g_hooks;
 // The other threads, for patch(): fixed arrays, so nothing is allocated while they are stopped.
 HANDLE g_threads[kMaxThreads];
 HANDLE g_held[kMaxThreads];
+unsigned long long g_stops = 0;                   // times the other threads were stopped (the test)
+
+// One target and the bytes to write over it, for patch().
+struct Write {
+    uint8_t* target;
+    const uint8_t* bytes;
+};
 
 bool executable(void* p) {
     MEMORY_BASIC_INFORMATION mbi{};
@@ -243,11 +257,12 @@ int open_threads(ULONGLONG start, ListError* err) {
     return n;
 }
 
-// Writes `bytes` (kPatch of them) over the target, the other threads stopped. Three phases:
+// Writes each of n writes (kPatch bytes over its target, n <= kMaxBatch), the other threads stopped
+// once for all of them: all are written, or none. Three phases:
 //
 // A. Everything that may allocate, take a lock or wait runs while every thread runs: the thread
-//    list (fixed array, at most kMaxThreads), and making the target's page writable while it stays
-//    executable (its other code keeps running). Writing the page's own bytes back to it makes the
+//    list (fixed array, at most kMaxThreads), and making the targets' pages writable while they stay
+//    executable (their other code keeps running). Writing a target's own bytes back to it makes the
 //    private copy of an image page now, not in phase B. The list must be complete, or the hook
 //    fails with nothing stopped: no snapshot, a snapshot that can't be read to its end, a live
 //    thread that can't be opened, or more than kMaxThreads (open_threads()).
@@ -266,13 +281,13 @@ int open_threads(ULONGLONG start, ListError* err) {
 //    instruction isn't). When a context can't be read, the thread must have ended (its handle is
 //    signalled); otherwise it isn't proven stopped, so nothing is written, all are resumed and the
 //    round counts as failed.
-//    On ARM64 the patch is one aligned instruction (MH_CreateHook refuses a target that isn't
+//    On ARM64 each patch is one aligned instruction (MH_CreateHook refuses a target that isn't
 //    4-byte aligned), so no stopped thread can be halfway through it: nothing is moved. On x64
-//    (test host only) a thread whose RIP is inside the 5 bytes makes the round end without
+//    (test host only) a thread whose RIP is inside any target's 5 bytes makes the round end without
 //    writing; it is tried again, at most kRounds times.
-// C. The page's protection is set back and checked, the handles closed.
+// C. The pages' protection is set back and checked, the handles closed.
 //
-// Time: kBudgetMs counts from the start of the hook, for making the list and for stopping the
+// Time: kBudgetMs counts from the start of the stop, for making the list and for stopping the
 // threads; it is looked at before each thread is opened, stopped or read. Past it, every thread
 // already stopped is resumed and the hook fails with nothing written. A single system call that
 // waits (the snapshot itself, one GetThreadContext) can't be cut short from here.
@@ -301,21 +316,33 @@ int open_threads(ULONGLONG start, ListError* err) {
 // targets. Where the process forbids writable code (Arbitrary Code Guard), VirtualProtect fails
 // and the hook fails with MH_ERROR_MEMORY_PROTECT, with nothing changed.
 //
-// *written tells whether the bytes are in. The result is MH_OK, or, with *written, the
-// protection couldn't be set back (logged; MH_ERROR_MEMORY_PROTECT), or, without, why not.
-MH_STATUS patch(uint8_t* target, const uint8_t* bytes, bool* written) {
+// *written tells whether the bytes are in (all of them). The result is MH_OK, or, with *written,
+// a page's protection couldn't be set back (logged; MH_ERROR_MEMORY_PROTECT), or, without, why not.
+MH_STATUS patch(const Write* w, int n, bool* written) {
     constexpr int kRounds = 3;
     *written = false;
+    if (n <= 0 || n > kMaxBatch) return MH_UNKNOWN;
     const ULONGLONG start = GetTickCount64();
-    uint8_t* page = (uint8_t*)((uintptr_t)target & ~(uintptr_t)(kPage - 1));
-    const int pages = (size_t)(target + kPatch - page) > kPage ? 2 : 1;           // x64: may cross a page
-    DWORD old[2] = {};
-    for (int p = 0; p < pages; p++)
-        if (!VirtualProtect(page + p * kPage, kPage, PAGE_EXECUTE_READWRITE, &old[p])) {
-            if (p) { DWORD was; VirtualProtect(page, kPage, old[0], &was); }
+    // every page a target touches, once (x64: 5 bytes may cross into the next page)
+    uint8_t* pages[2 * kMaxBatch];
+    DWORD old[2 * kMaxBatch] = {};
+    int np = 0;
+    auto add_page = [&](uint8_t* pg) {
+        for (int k = 0; k < np; k++) if (pages[k] == pg) return;
+        pages[np++] = pg;
+    };
+    for (int j = 0; j < n; j++) {
+        uint8_t* first = (uint8_t*)((uintptr_t)w[j].target & ~(uintptr_t)(kPage - 1));
+        add_page(first);
+        if ((size_t)(w[j].target + kPatch - first) > kPage) add_page(first + kPage);
+    }
+    for (int k = 0; k < np; k++)
+        if (!VirtualProtect(pages[k], kPage, PAGE_EXECUTE_READWRITE, &old[k])) {
+            for (int b = k - 1; b >= 0; b--) { DWORD was; VirtualProtect(pages[b], kPage, old[b], &was); }
             return MH_ERROR_MEMORY_PROTECT;
         }
-    for (size_t i = 0; i < kPatch; i++) ((volatile uint8_t*)target)[i] = target[i];   // private copy now
+    for (int j = 0; j < n; j++)
+        for (size_t i = 0; i < kPatch; i++) ((volatile uint8_t*)w[j].target)[i] = w[j].target[i];   // private copy now
     MH_STATUS st = MH_UNKNOWN;
     ListError why = ListError::none;
     bool inside = false;
@@ -325,6 +352,7 @@ MH_STATUS patch(uint8_t* target, const uint8_t* bytes, bool* written) {
         int n = open_threads(start, &why);                                        // phase A
         if (n < 0) { st = why == ListError::too_many ? MH_ERROR_MEMORY_ALLOC : MH_UNKNOWN; break; }
         int held = 0;                                                              // phase B
+        g_stops++;
         for (int i = 0; i < n && why == ListError::none; i++) {
             if (GetTickCount64() - start > kBudgetMs) { why = ListError::over_budget; break; }
             if (SuspendThread(g_threads[i]) != (DWORD)-1) g_held[held++] = g_threads[i];   // else: it has ended
@@ -340,18 +368,21 @@ MH_STATUS patch(uint8_t* target, const uint8_t* bytes, bool* written) {
                 break;
             }
 #if defined(_M_X64)
-            if (ctx.Rip > (DWORD64)target && ctx.Rip < (DWORD64)target + kPatch) inside = true;
+            for (int j = 0; j < n; j++)
+                if (ctx.Rip > (DWORD64)w[j].target && ctx.Rip < (DWORD64)w[j].target + kPatch) inside = true;
 #endif
         }
         if (why == ListError::none && !inside) {
+            for (int j = 0; j < n; j++) {
 #if defined(_M_ARM64)
-            uint32_t insn;
-            memcpy(&insn, bytes, 4);
-            InterlockedExchange((volatile LONG*)target, (LONG)insn);   // one aligned store
+                uint32_t insn;
+                memcpy(&insn, w[j].bytes, 4);
+                InterlockedExchange((volatile LONG*)w[j].target, (LONG)insn);   // one aligned store
 #else
-            memcpy(target, bytes, kPatch);
+                memcpy(w[j].target, w[j].bytes, kPatch);
 #endif
-            FlushInstructionCache(GetCurrentProcess(), target, kPatch);
+                FlushInstructionCache(GetCurrentProcess(), w[j].target, kPatch);
+            }
             *written = true;
             st = MH_OK;
         }
@@ -360,19 +391,44 @@ MH_STATUS patch(uint8_t* target, const uint8_t* bytes, bool* written) {
         if (why == ListError::over_budget) break;
         if (!*written) Sleep(1);                                                   // let it leave, or end
     }
-    for (int p = 0; p < pages; p++) {
+    for (int k = np - 1; k >= 0; k--) {
         DWORD was = 0;
-        if (!VirtualProtect(page + p * kPage, kPage, old[p], &was)) {
+        if (!VirtualProtect(pages[k], kPage, old[k], &was)) {
             vp_log("hook layer: the protection of the page at %p could not be set back (error %lu): it stays "
-                   "writable and executable", (void*)(page + p * kPage), GetLastError());
+                   "writable and executable", (void*)pages[k], GetLastError());
             if (*written) st = MH_ERROR_MEMORY_PROTECT;
         }
     }
     if (!*written)
-        vp_log("hook layer: %p not patched: %s", (void*)target,
+        vp_log("hook layer: %p%s not patched: %s", (void*)w[0].target, n > 1 ? " and the others of its stop" : "",
                why != ListError::none ? list_error_text(why) : inside ? "a thread stayed inside the bytes to patch"
                                                                       : "failed");
     return st;
+}
+
+MH_STATUS patch_one(uint8_t* target, const uint8_t* bytes, bool* written) {
+    const Write w{target, bytes};
+    return patch(&w, 1, written);
+}
+
+// Writes the branch of every hook in hs that isn't patched yet, kMaxBatch under one stop. MH_OK when
+// all are in; else the status of the first stop that failed (the hooks it held stay unpatched, those
+// of earlier stops are in).
+MH_STATUS patch_hooks(Hook** hs, size_t n) {
+    std::vector<Write> w;
+    std::vector<Hook*> of;
+    for (size_t i = 0; i < n; i++)
+        if (!hs[i]->patched) { w.push_back({(uint8_t*)hs[i]->target, hs[i]->branch}); of.push_back(hs[i]); }
+    MH_STATUS last = MH_OK;
+    for (size_t at = 0; at < w.size(); at += kMaxBatch) {
+        const int k = (int)(w.size() - at < (size_t)kMaxBatch ? w.size() - at : (size_t)kMaxBatch);
+        bool written = false;
+        MH_STATUS st = patch(w.data() + at, k, &written);
+        if (!written) return st;
+        for (int j = 0; j < k; j++) of[at + j]->patched = true;
+        if (st != MH_OK) last = st;
+    }
+    return last;
 }
 
 void set_cell(void* volatile* cell, void* to) {
@@ -395,27 +451,41 @@ MH_STATUS prepare(Hook& h) {
     h.cell = cell;
     h.real = tramp;
     memcpy(h.saved, h.target, kPatch);
+    patch_bytes(h.branch, (uint8_t*)h.target, (uint8_t*)h.gate);
     return MH_OK;
 }
 
 MH_STATUS set_enabled(void* target, bool on) {
     if (!g_init) return MH_ERROR_NOT_INITIALIZED;
     if (target == MH_ALL_HOOKS) {
+        MH_STATUS st = MH_OK;
+        if (on) {   // every branch still to write, under as few stops as possible
+            std::vector<Hook*> todo;
+            for (auto& [_, h] : g_hooks) if (!h.enabled && !h.patched) todo.push_back(&h);
+            st = patch_hooks(todo.data(), todo.size());
+        }
         for (auto& [_, h] : g_hooks) {
-            if (h.enabled != on) {
+            if (h.enabled != on && (!on || h.patched)) {
                 set_cell(h.cell, on ? h.detour : h.real);
                 h.enabled = on;
             }
         }
-        return MH_OK;
+        return st;
     }
     auto it = g_hooks.find(target);
     if (it == g_hooks.end()) return MH_ERROR_NOT_CREATED;
     Hook& h = it->second;
     if (h.enabled == on) return on ? MH_ERROR_ENABLED : MH_ERROR_DISABLED;
+    MH_STATUS st = MH_OK;
+    if (on && !h.patched) {
+        bool written = false;
+        st = patch_one((uint8_t*)h.target, h.branch, &written);
+        if (!written) return st;                  // the target unchanged, the hook stays disabled
+        h.patched = true;
+    }
     set_cell(h.cell, on ? h.detour : h.real);
     h.enabled = on;
-    return MH_OK;
+    return st;                                    // MH_OK, or the page's protection not set back
 }
 
 MH_STATUS queue(void* target, bool on) {
@@ -437,8 +507,12 @@ MH_STATUS remove_locked(void* target) {
     Hook& h = it->second;
     set_cell(h.cell, h.real);                     // calls still in flight go to the trampoline
     h.enabled = false;                            // so it is, also if the bytes can't go back now
+    if (!h.patched) {                             // never enabled: the target is as it was
+        g_hooks.erase(it);
+        return MH_OK;
+    }
     bool written = false;
-    MH_STATUS st = patch((uint8_t*)h.target, h.saved, &written);   // the original bytes back
+    MH_STATUS st = patch_one((uint8_t*)h.target, h.saved, &written);   // the original bytes back
     if (!written) return st;
     set_cell(h.cell, h.target);                   // the gate (never freed) now reaches the target
     g_hooks.erase(it);
@@ -483,14 +557,9 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID* ppOrigina
     h.detour = pDetour;
     MH_STATUS st = prepare(h);                    // gate and trampoline, the cell at the trampoline
     if (st != MH_OK) return st;
-    uint8_t bytes[kPatch];
-    patch_bytes(bytes, (uint8_t*)pTarget, (uint8_t*)h.gate);
-    bool written = false;
-    st = patch((uint8_t*)pTarget, bytes, &written);
-    if (!written) return st;                      // the target unchanged; its page stays unused
     if (ppOriginal) *ppOriginal = h.real;
-    g_hooks.emplace(pTarget, h);                  // in, disabled: MH_RemoveHook can take it out again
-    return st;                                    // MH_OK, or the page's protection not set back
+    g_hooks.emplace(pTarget, h);                  // made, the target unchanged until the first enable
+    return MH_OK;
 }
 
 MH_STATUS WINAPI MH_CreateHookApiEx(LPCWSTR pszModule, LPCSTR pszProcName, LPVOID pDetour, LPVOID* ppOriginal,
@@ -536,6 +605,13 @@ MH_STATUS WINAPI MH_QueueDisableHook(LPVOID pTarget) {
 MH_STATUS WINAPI MH_ApplyQueued(VOID) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_init) return MH_ERROR_NOT_INITIALIZED;
+    // The branches the queue needs, under one stop (kMaxBatch a stop). When a stop fails, nothing of
+    // the queue changes (hooks of an earlier stop are written but stay disabled), as MinHook leaves
+    // its queue when a write fails: core/hook_batch.h then enables each hook on its own.
+    std::vector<Hook*> todo;
+    for (auto& [_, h] : g_hooks) if (h.queued && h.queue_enable && !h.enabled && !h.patched) todo.push_back(&h);
+    MH_STATUS st = patch_hooks(todo.data(), todo.size());
+    for (Hook* h : todo) if (!h->patched) return st;
     for (auto& [_, h] : g_hooks) {
         if (!h.queued) continue;
         h.queued = false;
@@ -544,7 +620,13 @@ MH_STATUS WINAPI MH_ApplyQueued(VOID) {
             h.enabled = h.queue_enable;
         }
     }
-    return MH_OK;
+    return st;                                    // MH_OK, or a page's protection not set back
+}
+
+// For test/minhook_detours_test.cpp: how often the other threads have been stopped.
+unsigned long long cinder_hook_layer_stops() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_stops;
 }
 
 const char* WINAPI MH_StatusToString(MH_STATUS status) {

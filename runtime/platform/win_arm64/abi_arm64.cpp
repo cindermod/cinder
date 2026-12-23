@@ -1,6 +1,7 @@
 // Windows on ARM64: thunk slots, the SEH guard and the image range (abi_arm64.h).
 #if defined(_M_ARM64)
 #include "platform/win_arm64/abi_arm64.h"
+#include "core/hook_batch.h"
 #include "core/symbols.h"
 #include <windows.h>
 #include <MinHook.h>
@@ -69,14 +70,16 @@ void* arm64_sret_entry(void* c_fn) {
 bool arm64_hook_sret(const char* name, void* c_fn, void** orig) {
     uint8_t* target = cinder_symbol(name);
     void* entry = target ? arm64_sret_entry(c_fn) : nullptr;
-    if (!entry) return false;
+    if (!entry) { cinder_hooks_unit_fail(); return false; }   // (in a unit: its partners don't go in alone)
     void* tramp = nullptr;
     MH_STATUS st = MH_CreateHook(target, entry, &tramp);
     if (st == MH_OK) {
         *orig = arm64_sret_thunk(tramp);
-        st = *orig ? MH_EnableHook(target) : MH_ERROR_MEMORY_ALLOC;
+        // queued while a batch is open (core/hook_batch.h: one stop of the other threads for all)
+        st = *orig ? cinder_enable_hook(target, name) : MH_ERROR_MEMORY_ALLOC;
         if (st != MH_OK) MH_RemoveHook(target);
     }
+    if (st != MH_OK) cinder_hooks_unit_fail();
     vp_log("hook %s @ +%#llx: %s", name, (unsigned long long)(target - cinder_exe_base()), MH_StatusToString(st));
     if (st != MH_OK) *orig = nullptr;
     return st == MH_OK;

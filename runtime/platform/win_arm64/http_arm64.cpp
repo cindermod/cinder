@@ -15,6 +15,7 @@
 // and rewrite bodies.
 #if defined(_M_ARM64)
 #include "platform/win_arm64/abi_arm64.h"
+#include "core/hook_batch.h"
 #include "core/js.h"
 #include "core/symbols.h"
 #include <MinHook.h>
@@ -237,11 +238,17 @@ void http_arm64_install() {
                !g_state_off ? "request future state (map field rest_future_size and the code's offset)" : "bytes STATIC_VTABLE");
         return;
     }
-    if (!cinder_hook("rest_future_drop", (void*)&hook_drop, (void**)&g_drop)) return;
-    if (!arm64_hook_sret("rest_future_poll", (void*)&hook_poll, (void**)&g_poll)) return;
+    {
+        HookUnit unit;   // a future polled through the hook is dropped through the hook: both or neither
+        if (!cinder_hook("rest_future_drop", (void*)&hook_drop, (void**)&g_drop)) return;
+        if (!arm64_hook_sret("rest_future_poll", (void*)&hook_poll, (void**)&g_poll)) return;
+    }
     bool encode = arm64_hook_sret("rest_encode_body", (void*)&hook_encode, (void**)&g_encode);
     g_response_on = !g_pass;
     g_request_on = !g_pass && encode;
+    // queued and then not written: off again (hostInfo is read again after the batch, core/js.cpp)
+    cinder_hooks_when_out(cinder_symbol("rest_future_poll"), [] { g_response_on = false; g_request_on = false; });
+    if (encode) cinder_hooks_when_out(cinder_symbol("rest_encode_body"), [] { g_request_on = false; });
     vp_log("http: REST hooks %s (future %#x bytes, state at +%#x)", g_pass ? "in passthru" : "on", g_future_size, g_state_off);
 }
 #endif

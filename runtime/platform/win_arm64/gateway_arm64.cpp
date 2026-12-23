@@ -19,6 +19,7 @@
 #include "platform/win_arm64/abi_arm64.h"
 #include "core/gateway.h"
 #include "core/gateway_events.h"
+#include "core/hook_batch.h"
 #include "core/js.h"
 #include "core/symbols.h"
 #include "json.hpp"
@@ -42,6 +43,7 @@ bool g_pass = false;
 // Which parts really run (on, not passthru): for core/js.cpp's hostInfo, so a plugin that needs one
 // shows as not available instead of looking as if it worked.
 std::atomic<bool> g_events_on{false}, g_send_on{false};
+std::atomic<int> g_send_in{0};   // send paths hooked (install_out)
 
 // ---- passthru: what each hook saw, logged at 1..5, then 10, 100, 1000, ...
 enum Count { kParseA, kParseB, kSend, kOnMessage, kWsNext, kCounts };
@@ -330,6 +332,8 @@ void install_inject() {
         vp_log("inject: on_message not hooked, injection off");
         return;
     }
+    // queued and then not written: injection off again, or injected events would pile up
+    cinder_hooks_when_out(cinder_symbol("gateway_on_message"), [] { g_decode_text = nullptr; });
     g_ws_message = cinder_field_opt("ws_message_tag", kNoField);
     const bool range = arm64_exe_range(&g_exe_lo, &g_exe_hi);
     if (!cinder_symbol_opt("gateway_ws_next") || (!g_pass && (g_ws_message == kNoField || !range))) {
@@ -353,7 +357,12 @@ void install_out() {
         if (arm64_hook_sret(names[i], fns[i], (void**)&g_bf_orig[i])) n++;
     }
     vp_log("gateway out: %d of 2 websocket send paths hooked", n);
+    g_send_in = n;
     g_send_on = !g_pass && g_static_vtable && n > 0;
+    // a send path queued and then not written: on only while one is in
+    auto out = [] { if (--g_send_in <= 0) g_send_on = false; };
+    for (int i = 0; i < 2; i++)
+        if (g_bf_orig[i]) cinder_hooks_when_out(cinder_symbol(names[i]), out);
 }
 }  // namespace
 
@@ -372,9 +381,15 @@ void gateway_arm64_install() {
     if (mode == Arm64Hooks::off) return;
     g_pass = mode == Arm64Hooks::passthru;
     vp_log("gateway: Windows ARM64 hooks, %s", g_pass ? "passthru (forward and count only)" : "on");
-    bool a = arm64_hook_sret("gateway_parse_a", (void*)&parse_a_c, (void**)&g_parse_a_orig);
-    bool b = arm64_hook_sret("gateway_parse_b", (void*)&parse_b_c, (void**)&g_parse_b_orig);
+    bool a = false, b = false;
+    {
+        HookUnit unit;   // each event passes one or the other: both or neither
+        a = arm64_hook_sret("gateway_parse_a", (void*)&parse_a_c, (void**)&g_parse_a_orig);
+        b = arm64_hook_sret("gateway_parse_b", (void*)&parse_b_c, (void**)&g_parse_b_orig);
+    }
     g_events_on = !g_pass && a && b;   // events come through both parse paths
+    // queued and then not written (with its partner): events off again
+    if (a && b) cinder_hooks_when_out(cinder_symbol("gateway_parse_a"), [] { g_events_on = false; });
     install_out();
     install_inject();
 }

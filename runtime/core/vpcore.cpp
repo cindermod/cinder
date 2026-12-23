@@ -650,9 +650,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // "not available" until then. Plugins' native.cpp (patches and helpers) stays off entirely.
     vp_log("vpcore: Windows ARM64: Phoenix hooks are not ported yet; settings, the settings window and JS plugins start");
     cinder_log_native_patches_skipped("not ported to Windows ARM64 yet");
-    // Ported parts (platform/win_arm64): off unless CINDER_ARM64_HOOKS is passthru or on.
+    // Ported parts (platform/win_arm64): off unless CINDER_ARM64_HOOKS is passthru or on. One batch:
+    // the other threads are listed and stopped once for all of their hooks.
+    cinder_hooks_begin("arm64");
     { extern void gateway_arm64_install(); gateway_arm64_install(); }
     { extern void http_arm64_install(); http_arm64_install(); }
+    cinder_hooks_apply();
     cinder_js_start();
     return 0;
 #endif
