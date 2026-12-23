@@ -42,8 +42,11 @@ bool ui_inject_box_text(const void*, void*, std::string*) { return false; }
 // Phoenix's own: what it was given is what would be sent.
 static std::string g_sent;
 static int g_sends = 0;
-static void* __fastcall submit_orig(void* out, void*, uint64_t, const char* text, size_t len) {
+static uint64_t g_extra[2];
+static void* __fastcall submit_orig(void* out, void*, uint64_t, const char* text, size_t len, uint64_t a6, uint64_t a7) {
     g_sends++;
+    g_extra[0] = a6;
+    g_extra[1] = a7;
     g_sent.assign(text, len);
     *(uint64_t*)out = 0;
     return out;
@@ -60,14 +63,15 @@ const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 void cinder_hooks_when_out(void*, void (*)()) {}
 
-using submit_t = void*(__fastcall*)(void*, void*, uint64_t, const char*, size_t);
+using submit_t = void*(__fastcall*)(void*, void*, uint64_t, const char*, size_t, uint64_t, uint64_t);   // (two more than Phoenix has now)
 // Presses Enter with this text. True: it stays in the box; else Phoenix got it, unchanged.
 static bool stays(const std::string& text) {
     uint64_t out[0x48 / 8];
     memset(out, 0xff, sizeof out);
     int before = g_sends;
-    ((submit_t)g_hooks.at(g_submit))(out, nullptr, 100000000000000001ull, text.data(), text.size());
+    ((submit_t)g_hooks.at(g_submit))(out, nullptr, 100000000000000001ull, text.data(), text.size(), 6, 7);
     bool sent = g_sends > before;
+    CHECK(!sent || (g_extra[0] == 6 && g_extra[1] == 7));
     CHECK(sent ? g_sent == text : out[0] == 3);
     return !sent;
 }
@@ -127,7 +131,7 @@ int main() {
     const std::string search = "/tenor " + long_kana.substr(0, 3 * 3993);
     uint64_t out[0x48 / 8];
     int before_run = g_sends;
-    ((submit_t)g_hooks.at(g_submit))(out, nullptr, 100000000000000001ull, search.data(), search.size());
+    ((submit_t)g_hooks.at(g_submit))(out, nullptr, 100000000000000001ull, search.data(), search.size(), 6, 7);
     CHECK(out[0] == 4 && g_sends == before_run && g_ran == std::vector<std::string>{search});
     CHECK(stays(search + "\xE3\x81\x82") && g_ran.size() == 1);
     // "/..." that isn't Cinder's, short or long: the plugins are asked once, with all of it, and Phoenix
@@ -148,7 +152,7 @@ int main() {
     g_ran.clear();
     g_pre = 1;
     before_run = g_sends;
-    ((submit_t)g_hooks.at(g_submit))(out, nullptr, 100000000000000001ull, "/tenor cat", 10);
+    ((submit_t)g_hooks.at(g_submit))(out, nullptr, 100000000000000001ull, "/tenor cat", 10, 6, 7);
     CHECK(out[0] == 4 && g_sends == before_run && g_ran == std::vector<std::string>{"/tenor cat"});
     CHECK(stays("/tenor " + tail) && g_pre_asked.empty());
     g_pre = 0;

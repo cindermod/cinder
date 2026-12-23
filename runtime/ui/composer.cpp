@@ -36,7 +36,8 @@ constexpr uint64_t kOutcomeNothing = 4;   // nothing to send: Phoenix clears the
 constexpr uint64_t kOutcomeKeep = 3;      // nothing, the box left as it is
 constexpr size_t kOutcomeSize = 0x48;
 
-using Classify = void* (__fastcall*)(void* out, void* client, uint64_t channel, const char* text, size_t len);
+// It takes 5 arguments; a6 and a7 are passed on in case a new Discord adds some.
+using Classify = void* (__fastcall*)(void* out, void* client, uint64_t channel, const char* text, size_t len, uint64_t a6, uint64_t a7);
 Classify g_orig = nullptr;
 
 bool read_text(const char* t, size_t n, std::string* out) {
@@ -54,7 +55,7 @@ void* keep(void* out) {
     return out;
 }
 
-void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const char* text, size_t len) {
+void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const char* text, size_t len, uint64_t a6, uint64_t a7) {
     std::string all;
     // All of it, whatever its length: the plugins' checks below hold for a long message too.
     bool have = out && text && channel && len > 0 && read_text(text, len, &all);
@@ -68,7 +69,7 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
     // goes on as it was typed (a plugin's changes are for the message request), so a command stays as it is.
     auto to_phoenix = [&]() -> void* {
         int kept = have ? cinder_js_pre_send(all, channel) : 0;
-        if (!kept) return g_orig(out, client, channel, text, len);
+        if (!kept) return g_orig(out, client, channel, text, len, a6, a7);
         static std::atomic<int> logged_kept{0};
         if (logged_kept.fetch_add(1) < 10)
             vp_log(kept == 2 ? "composer: held for a slow check at Enter (%zu bytes), kept in the box"

@@ -26,15 +26,16 @@
 
 namespace {
 
-using masked_t = void*(__fastcall*)(void* out, const char* sel, size_t sel_len, const char* pasted, size_t pasted_len);
+// It takes 5 arguments; a6 and a7 are passed on in case a new Discord adds some.
+using masked_t = void*(__fastcall*)(void* out, const char* sel, size_t sel_len, const char* pasted, size_t pasted_len, uint64_t a6, uint64_t a7);
 masked_t g_masked = nullptr;
 
-void* __fastcall masked_hook(void* out, const char* sel, size_t sel_len, const char* pasted, size_t pasted_len) {
+void* __fastcall masked_hook(void* out, const char* sel, size_t sel_len, const char* pasted, size_t pasted_len, uint64_t a6, uint64_t a7) {
     if (cinder_plugin_enabled("NoMaskedUrlPaste", false)) {
         *(int64_t*)out = -1;   // None: "not a link", the editor pastes the text as it is
         return out;
     }
-    return g_masked(out, sel, sel_len, pasted, pasted_len);
+    return g_masked(out, sel, sel_len, pasted, pasted_len, a6, a7);
 }
 
 void start() {
