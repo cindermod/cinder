@@ -755,12 +755,29 @@ def test_draft_against_fake_github(tmp_path):
         assert [n for n, _ in st["assets"]] == [n for n in NAMES + ["SHA256SUMS"] if n != "cinder-linux-x86_64.tar.gz"]
 
 
-def test_draft_takes_the_signed_folder(tmp_path, monkeypatch):
+def test_draft_takes_the_signed_folder(tmp_path):
     """--signed: only the tested folder with Cinder's signature, and only when the release made again is that one.
     Its manifests and signatures become assets, which is where CinderInstaller.exe looks. A made-up key."""
-    import pytest
+    saved = make_manifest.HERE, release.REPO
+    try:
+        _draft_takes_the_signed_folder(tmp_path)
+    finally:
+        make_manifest.HERE, release.REPO = saved
+
+
+def _draft_takes_the_signed_folder(tmp_path):
     from pathlib import Path
     S = release.sign_release
+
+    @contextlib.contextmanager
+    def refused(words):
+        try:
+            yield
+        except ValueError as e:
+            assert words in str(e), e
+        else:
+            raise AssertionError("no error: " + words)
+
     root, seed = tmp_path / "checkout", b"a made-up key for these tests 01"
     key = "ssh-ed25519 " + base64.b64encode(S.updater._ssh_string(b"ssh-ed25519")
                                             + S.updater._ssh_string(S.ed25519.public_key(seed))).decode()
@@ -768,24 +785,23 @@ def test_draft_takes_the_signed_folder(tmp_path, monkeypatch):
     (root / "launcher").mkdir()
     shutil.copyfile(os.path.join(REPO, "launcher", "updater.py"), root / "launcher" / "updater.py")
     S.pins(root, key)
-    monkeypatch.setattr(make_manifest, "HERE", str(root / "install"))
-    monkeypatch.setattr(release, "REPO", str(root))
+    make_manifest.HERE, release.REPO = str(root / "install"), str(root)
     (tmp_path / "first").mkdir()
     plan, args = _plan(str(tmp_path / "first"), names=NAMES[:3])
     signed = tmp_path / "signed"
     shutil.copytree(plan["dl"], signed)
     args.signed, args.tested, args.released, args.min_updater = str(signed), S.look(root, signed), None, None
 
-    with pytest.raises(ValueError, match="not signed"):
+    with refused("not signed"):
         release.use_signed_options(args)
     S.write_signatures(signed, seed, key)
     release.use_signed_options(args)
     assert args.released == RELEASED          # the tested release's own time, without typing it again
     args.released = "2027-01-01T00:00:00Z"
-    with pytest.raises(ValueError, match="--released is not what"):
+    with refused("--released is not what"):
         release.use_signed_options(args)
     args.released, args.tested = RELEASED, "0" * 64
-    with pytest.raises(ValueError, match="not the one that was tested"):
+    with refused("not the one that was tested"):
         release.use_signed_options(args)
 
     args.out = str(tmp_path / "again")
@@ -801,7 +817,7 @@ def test_draft_takes_the_signed_folder(tmp_path, monkeypatch):
     # another file, or another commit: not what was signed
     (Path(args.dist) / NAMES[1]).write_bytes(b"MZ built again" + qjs_mark(QJS))
     args.out = str(tmp_path / "other")
-    with pytest.raises(ValueError, match="not the signed one"):
+    with refused("not the signed one"):
         release.add_signed(release.build(args), args.signed)
 
 
