@@ -33,6 +33,8 @@ nlohmann::json cinder_plugin_settings(const char* plugin);
 // is no settings file, saving is paused, the plugin's entry isn't an object or the last write failed.
 // While saving is paused the change counts and is written later, except when settings.json is a link: those are only read.
 bool cinder_setting_set(const char* plugin, const char* key, const nlohmann::json& value);
+// Removes plugins.<plugin> with everything in it.
+void cinder_plugin_settings_drop(const char* plugin);
 // Waits until every change set so far is in settings.json (also run at exit); false if the write failed.
 bool cinder_settings_flush();
 inline bool cinder_setting_set_bool(const char* plugin, const char* key, bool value) {

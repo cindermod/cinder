@@ -223,6 +223,19 @@ error has its kind, a reason if it is a known one, and the line: `user plugin 3 
 Discord: after you add or remove a file, an older log counts differently. A plugin that didn't load is
 also the one that is missing on the Plugins page.
 
+**Cinder asks before a user plugin runs**, once for each new file and again whenever the file or one it
+imports has changed. A yes counts from the next start of Discord. The answers are in `user-plugins.json`
+next to `settings.json`; if that file is missing or damaged, Cinder asks about every file again. A user plugin:
+- is on only when the user switched it on: `enabledByDefault`, `required` and `hidden` do nothing;
+- is not loaded at all while it is off. Switching it on loads it, switching it off stops it, and its
+  code is gone after a restart;
+- can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
+  (`import("./" + name)`) is refused, because nobody was asked about that file;
+- can't use the name of a built-in plugin.
+
+With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
+you can change your plugin and just restart.
+
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins
 are loaded as-is, so they must be JavaScript (no JSX: call `Menu.MenuItem({ id, label, action })`).
 When a plugin needs native hooks (drawing into Phoenix's UI every frame, work on every keystroke),
