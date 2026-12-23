@@ -112,6 +112,11 @@ has macos-no-phoenix "Cinder works with this version of Discord"
 run linux-stock-discord   linux x86_64  home-linux-stock      0 --yes
 has linux-stock-discord "be its own app in your menu; your regular Discord stays as it is"
 has linux-stock-discord "Open Cinder from your app menu."
+# Replace beside it: Cinder doesn't touch that Discord's entry, so the menu has two, and the installer says which is which.
+run linux-replace-stock   linux x86_64  home-linux-stock      0 --yes --mode replace
+has linux-replace-stock "add a second Discord to your app menu, which opens with Cinder"
+has linux-replace-stock "Your app menu has two Discords now."
+lacks linux-replace-stock "as always"
 # Discord's new app already installed by the user: the gate note still shows, Discord opens with Cinder.
 run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes
 has linux-has-phoenix "Discord shows \"No Access\" after you log in"

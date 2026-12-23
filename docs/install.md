@@ -38,7 +38,10 @@ open at the end. See [Modes](#modes) to override that choice.
 ### What you need
 
 - A 64-bit Intel or AMD computer (x86-64) and glibc 2.35 or newer, for example Ubuntu 22.04, Debian 12,
-  Fedora 36 or an up-to-date Arch. `ldd --version` shows your glibc.
+  Fedora 36 or an up-to-date Arch. `ldd --version` shows your glibc. The installer looks at it first, and
+  stops before it downloads anything on an older system or one with musl (Alpine).
+- On NixOS, [nix-ld](https://github.com/nix-community/nix-ld) (`programs.nix-ld.enable = true;`) or an FHS environment
+  such as `steam-run`, since NixOS doesn't start other systems' programs by itself. Cinder has not been tested there.
 - About 1.4 GB free in your home folder if Cinder has to download Discord's new app. Afterwards it takes about 1 GB.
 - `curl` or `wget`, `tar` and Python 3.9 or newer. The installer looks for Python and `tar` itself. When one is missing, it
   shows the command and asks before it runs it with `sudo`. To install them yourself first:
@@ -54,6 +57,9 @@ open at the end. See [Modes](#modes) to override that choice.
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
 
+Some plugins use small programs that most desktops have: `notify-send`, `xdg-open`, `wl-copy` or `xclip`, and `zenity` or `kdialog`.
+The installer names the ones that are missing at the end, with the command that adds them.
+
 ### Install
 
 1. Run the command from the top of this page as your normal user, without `sudo`. Without `curl`:
@@ -67,11 +73,12 @@ Which one it is depends on the Discord you have:
 | Your Discord | What the installer does |
 |---|---|
 | From Discord's `.deb`, your distribution, Flatpak or Snap | Leaves it alone. It downloads Discord's new app to `~/.local/opt/cinder-phoenix` and adds **Cinder** to your app menu (Alongside). |
-| Discord's new app (Phoenix), in [a folder it searches](#what-each-system-gets-today), also beside another Discord | Uses that copy. **Discord** in your app menu opens it with Cinder (Replace). |
+| Discord's new app (Phoenix), in [a folder it searches](#what-each-system-gets-today), also beside another Discord | Uses that copy. **Discord** in your app menu opens it with Cinder (Replace). Beside another Discord your menu then has two: the one with the note "Discord with Cinder" is this one. |
 | None | Downloads Discord's new app. **Discord** in your app menu opens it with Cinder (Replace). |
 
 Cinder can't be loaded into the Flatpak or Snap Discord, or into the regular Discord from a package. They
-stay as they are, and `discord://` links keep opening them.
+stay as they are. Beside one of them, `discord://` links may open Discord's new app without Cinder: that app registers itself for
+them. To choose, run `xdg-mime default discord.desktop x-scheme-handler/discord` with the name of your Discord's menu entry.
 
 ### If the terminal can't find `cinder`
 
@@ -334,7 +341,8 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     path in single quotes, so a home folder with a quote, `$` or backtick in it works.
   - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
 - **Install alongside**: Cinder is its own app (Windows: "Cinder" in the Start Menu; Linux:
-  `dev.inimi.Cinder.desktop`; macOS: Cinder.app in the Dock), stock Discord stays as it is.
+  `dev.inimi.Cinder.desktop` with an icon in `~/.local/share/icons`; macOS: Cinder.app in the Dock), stock Discord stays
+  as it is.
 
 Stock Discord files are never modified in either mode. Everything a mode changes is recorded
 (Windows `install.json` `takeover`, Linux `installer-undo`) and undone on `--uninstall` and before a

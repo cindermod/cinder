@@ -104,6 +104,54 @@ def test_the_check_comes_before_the_release_list(tmp_path):
     assert r.returncode == 1 and "has glibc 2.31" in r.stderr and "asked" not in r.stderr, r.stdout + r.stderr
 
 
+def test_missing_helpers_are_named_with_one_command(tmp_path):
+    note = "os=linux action=install; helpers_note"
+    nothing = tools(tmp_path / "none", apt_get="")
+    for env, features in (({}, ["notify", "x11-clip", "dialog", "open"]),
+                          ({"WAYLAND_DISPLAY": "wayland-0"}, ["notify", "wayland-clip", "dialog", "open"])):
+        out = functions(nothing, note, **env).stdout
+        assert "(notifications, copying, choosing files, opening links)" in " ".join(out.split())
+        os.environ["PATH"], saved = nothing, os.environ["PATH"]
+        try:
+            assert linux.install_hint(features) in out, out
+        finally:
+            os.environ["PATH"] = saved
+    all_there = tools(tmp_path / "all", notify_send="", xsel="", kdialog="", xdg_open="")
+    assert functions(all_there, note).stdout == ""
+    assert functions(nothing, "os=linux action=update; helpers_note").stdout == ""
+
+
+@pytest.mark.parametrize("pm", linux.PKGS)
+def test_the_helpers_packages_are_linux_pys(pm):
+    names = functions(os.environ["PATH"], f"for f in notify wayland-clip x11-clip dialog open; do pkg_names {pm} $f; echo; done").stdout
+    assert names.split() == [linux.PKGS[pm][f] for f in ("notify", "wayland-clip", "x11-clip", "dialog", "open")]
+
+
+def test_a_note_finds_another_way_without_notify_send(tmp_path):
+    seen = tmp_path / "seen"
+    note = f'''os=linux dry_run=; gui_note "It's here"; cat "{seen}"'''
+    say = 'echo "$(basename "$0") $*" >>"' + str(seen) + '"'
+    first = functions(tools(tmp_path / "a", notify_send=say, gdbus=say), note).stdout
+    assert first.startswith("notify-send ") and "gdbus" not in first
+    seen.unlink()
+    second = functions(tools(tmp_path / "b", notify_send=say + "; exit 1", gdbus=say), note).stdout
+    assert "gdbus call --session" in second and "Notifications.Notify Cinder 0  Cinder It's here [] {} " in second
+    assert functions(tools(tmp_path / "c"), "os=linux dry_run=; gui_note x; echo $?").stdout == "0\n"
+
+
+def test_the_box_fits_the_terminal():
+    long = "Run ~/.local/bin/cinder --update to update Cinder or ~/.local/bin/cinder --uninstall to remove it."
+    script = f'''cols_cache=60 b_h=- b_v="|" b_tl=+ b_tr=+ b_bl=+ b_br=+ c_ember= c_reset=
+box "Cinder is ready" "{long}" "" "/a/folder/whose/name/is/longer/than/the/terminal/is/wide/and/stays/whole"'''
+    lines = functions(os.environ["PATH"], script).stdout.splitlines()
+    assert len({len(line) for line in lines}) == 1 and len(lines) == 6, lines       # no line for an empty one
+    assert " ".join(line[2:-2].strip() for line in lines[2:4]) == long
+    lines = functions(os.environ["PATH"], script.replace("/a/folder/whose", "")).stdout.splitlines()
+    assert "/stays/whole" in lines[-2]
+    lines = functions(os.environ["PATH"], script.replace("/a/folder/whose/name/is/longer/than", "")).stdout.splitlines()
+    assert all(len(line) <= 60 for line in lines), lines
+
+
 def mode(tmp_path, script="", bundle=True, home=None):
     """linux_mode for real in a made-up home. Returns (home, the result)."""
     home = home or tmp_path / "home"

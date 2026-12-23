@@ -369,8 +369,22 @@ fact() {
 # A section of facts: its heading only shows when they do.
 dsection() { printf '\n%s\n' "$*" >>"$log"; [ -n "$verbose" ] && section "$*"; return 0; }
 
-# A box around lines (one argument per line) for the summary.
+# wrap WIDTH: each line in at most WIDTH characters where it has spaces, without empty ones. A word is never cut, so a path or
+# command stays whole. (An awk that counts bytes wraps a line with other letters a little earlier.)
+wrap() {
+   awk -v w="$1" '$0 == "" { next } length($0) <= w { print; next }
+      { n = split($0, word, " "); line = word[1]
+        for (i = 2; i <= n; i++) if (length(line) + 1 + length(word[i]) > w) { print line; line = word[i] } else line = line " " word[i]
+        print line }'
+}
+
+# A box around lines (one argument per line, wrapped to the terminal) for the summary.
 box() {
+   box_in=$(printf '%s\n' "$@" | wrap $(($(cols) - 4)))
+   set --
+   while IFS= read -r l; do set -- "$@" "$l"; done <<EOF
+$box_in
+EOF
    w=0
    for l in "$@"; do n=$(printf '%s' "$l" | wc -m | tr -d ' '); [ "$n" -gt "$w" ] && w=$n; done
    w=$((w + 2))
@@ -2173,12 +2187,16 @@ stock_discord() {
    return 1
 }
 
+# two_discords: Replace mode beside a regular Discord, whose own menu entry Cinder doesn't touch.
+two_discords() { [ "$os" = linux ] && [ "$mode" = replace ] && stock_discord; }
+
 # What will happen, in a few plain lines, before the one question.
 plain_plan() {
    section "Cinder will"
    win_plan=
    [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app${pick_version:+ ($pick_version)} from Discord ($(human "${pick_size:-0}"))"
-   if [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
+   if two_discords; then plan_line "add a second Discord to your app menu, which opens with Cinder; your regular Discord stays as it is"
+   elif [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
    else plan_line "be its own app in your menu; your regular Discord stays as it is"; fi
    [ -n "$want_phoenix" ] && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
@@ -2222,6 +2240,12 @@ pkg_names() {
          apt:venv) pn_p=python3-venv ;;
          *:tar) pn_p=tar ;;
          *:dialog) pn_p=zenity ;;
+         *:open) pn_p=xdg-utils ;;
+         *:wayland-clip) pn_p=wl-clipboard ;;
+         *:x11-clip) pn_p=xclip ;;
+         apt:notify) pn_p=libnotify-bin ;;
+         zypper:notify) pn_p=libnotify-tools ;;
+         *:notify) pn_p=libnotify ;;
          *:brotli) pn_p=brotli ;;
          *) pn_p= ;;
       esac
@@ -2337,6 +2361,25 @@ pf_missing() {
       miss="$miss python3-venv"
    fi
    need tar || miss="$miss tar"
+}
+
+# helpers_missing: of the programs plugins use while Discord runs, what this system lacks: oh_what in words and
+# oh_f as package hints. The same as linux.py's doctor_helpers. Nothing needs them, so nothing asks.
+helpers_missing() {
+   oh_f='' oh_what=''
+   need notify-send || { oh_f="$oh_f notify"; oh_what="$oh_what, notifications"; }
+   if [ -n "${WAYLAND_DISPLAY:-}" ]; then need wl-copy || { oh_f="$oh_f wayland-clip"; oh_what="$oh_what, copying"; }
+   else need xclip || need xsel || { oh_f="$oh_f x11-clip"; oh_what="$oh_what, copying"; }; fi
+   need zenity || need kdialog || { oh_f="$oh_f dialog"; oh_what="$oh_what, choosing files"; }
+   need xdg-open || { oh_f="$oh_f open"; oh_what="$oh_what, opening links"; }
+   oh_what=${oh_what#, }
+   [ -n "$oh_f" ]
+}
+helpers_note() {
+   [ "$os" = linux ] && [ "$action" = install ] && helpers_missing || return 0
+   say "Some plugins need programs that this system doesn't have ($oh_what)." | wrap $(($(cols) - 2)) | sed 's/^/  /'
+   # shellcheck disable=SC2086  # feature names, one word each
+   say "  To add them: $(pkg_hint $oh_f)"
 }
 
 source_fallback() {
@@ -2667,7 +2710,8 @@ save_record() {
 summary_install() {
    section "Done"
    if [ "$os" = linux ]; then
-      if [ "$mode" = replace ]; then open_line="Open Discord from your app menu, as always."
+      if two_discords; then open_line="Your app menu has two Discords now. The one with the note \"Discord with Cinder\" opens Cinder, and so does $(cinder_cmd)."
+      elif [ "$mode" = replace ]; then open_line="Open Discord from your app menu, as always."
       else open_line="Open Cinder from your app menu."; fi
    elif [ "$mode" = replace ]; then open_line="Open Discord, as always."
    else open_line="Open Cinder from Applications or the Dock."; fi
@@ -2692,12 +2736,14 @@ summary_install() {
       [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then later="Run $(cinder_cmd) --update to update Cinder or $(cinder_cmd) --uninstall to remove it."
+   later2=''
+   if [ "$os" = linux ]; then later="To update Cinder: $(cinder_cmd) --update" later2="To remove it: $(cinder_cmd) --uninstall"
    else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
       ${login_line:+"$login_line"} \
-      "$later"
+      "$later" "$later2"
+   helpers_note
    [ -n "$win" ] && win_done
    return 0
 }
@@ -3145,8 +3191,12 @@ Uninstall: remove Cinder.\" with title \"Cinder\" buttons {\"$c\", \"$b\", \"$a\
 gui_note() {
    if [ "$os" = macos ] && need osascript && [ -z "$dry_run" ]; then
       osascript -e "display notification \"$1\" with title \"Cinder\"" >/dev/null 2>&1
-   elif need notify-send && [ -z "$dry_run" ]; then
-      notify-send -a Cinder "Cinder" "$1" >/dev/null 2>&1
+   elif [ -z "$dry_run" ]; then
+      { need notify-send && notify-send -a Cinder "Cinder" "$1"; } >/dev/null 2>&1 ||
+         { need gdbus && gdbus call --session --timeout 5 --dest org.freedesktop.Notifications \
+              --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify \
+              Cinder 0 "" Cinder "$1" "[]" "{}" 10000; } >/dev/null 2>&1 ||
+         { need kdialog && kdialog --title Cinder --passivepopup "$1" 10; } >/dev/null 2>&1
    fi
    return 0
 }
