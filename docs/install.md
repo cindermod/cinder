@@ -580,6 +580,9 @@ the draft and the `/dl` upload are published by hand.
      in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
      installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
      uncommitted changes has to be built again;
+   - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
+     ([before a release](patch-maps.md#before-a-release)). Stop when one is behind: it has to be signed and published
+     before the release;
    - the notes read well (edit them on the draft if needed);
    - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
      (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
@@ -592,7 +595,7 @@ the draft and the `/dl` upload are published by hand.
    set -- $(python -c 'import json, sys
    m = json.load(open("../rel/dl/manifest.json"))
    sys.stdout.write("--released " + m["released"] + (" --min-updater " + m["min_updater"] if m.get("min_updater") else ""))')
-   [ $# -ge 2 ] && echo "$@" && GITHUB_TOKEN=... python tools/release.py "$@" --dist ../rel/dist --out ../rel/draft --draft
+   [ $# -ge 2 ] && echo "$@" && GITHUB_TOKEN=... python tools/release.py "$@" --new-maps ../rel/maps --dist ../rel/dist --out ../rel/draft --draft
    cmp ../rel/dl/manifest.json ../rel/draft/dl/manifest.json && cmp ../rel/dl/manifest.txt ../rel/draft/dl/manifest.txt
    ```
 
@@ -612,7 +615,9 @@ the draft and the `/dl` upload are published by hand.
      github.com/cindermod/cinder;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
-   - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
+   - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings;
+   - a published patch map is behind this commit's finders. Add `--new-maps DIR` with the maps made again from this
+     commit ([before a release](patch-maps.md#before-a-release)).
 
    Then it creates a DRAFT
    release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
