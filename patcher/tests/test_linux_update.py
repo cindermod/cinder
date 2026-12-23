@@ -60,7 +60,7 @@ class Web:
         self.asked = []
 
     def open(self, url, timeout=60):
-        if url == BASE + "/manifest.json.sig":
+        if url == BASE + "/manifest.json.sig" and self.seed:
             return io.BytesIO(sign_release.signature(self.seed, json.dumps(self.manifest).encode(), b"cinder-release-json")), url
         self.asked.append(url)
         if url == BASE + "/manifest.json":
@@ -598,12 +598,14 @@ class Racing(Web):
 
 
 def test_a_release_signed_with_another_key_is_not_offered():
-    for seed in (bytes(32), None):   # another key, no signature
+    for seed in (bytes(32), None):   # another key, no signature on the server
         h, w = Home("auto"), Web()
         w.seed = seed
         h.tick(w, now=1000)
         st = h.state()
-        assert st["state"] == "failed" and "latest" not in st and w.asked == [BASE + "/manifest.json"], st
+        assert st["state"] == "failed" and "latest" not in st, st
+        assert w.asked == [BASE + "/manifest.json"] + ([] if seed else [BASE + "/manifest.json.sig"])
+        assert ("404" in st["error"]) == (seed is None), st
 
 
 def test_an_install_clicked_during_a_check_is_for_the_offer_on_screen():

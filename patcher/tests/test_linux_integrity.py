@@ -20,7 +20,16 @@ def test_changed_stage_never_runs_the_installer(file):
     assert h.read("app", "VERSION").strip() == T.OLD
 
 
-def test_a_stage_checked_with_another_key_is_downloaded_again(monkeypatch):
+def test_a_download_older_than_a_cinder_installed_by_hand_meanwhile_does_not_go_in():
+    h = T.staged_home()
+    with open(os.path.join(h.root, "app", "VERSION"), "w") as f:
+        f.write("0.16.0+xyz")
+    assert h.apply(now=2000) == 0 and not h.runs
+    st = h.state()
+    assert st["state"] == "idle" and st["current"] == "0.16.0+xyz" and not st.get("wanted")
+
+
+def test_a_stage_checked_with_another_key_is_never_installed(monkeypatch):
     h = T.staged_home()
     assert T.LU.staged_latest(h.paths, h.state())
     monkeypatch.setattr(T.U, "RELEASE_KEY", "ssh-ed25519 another")
