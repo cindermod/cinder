@@ -128,6 +128,28 @@ int main() {
     ((submit_t)g_hooks.at(g_submit))(out, nullptr, 100000000000000001ull, search.data(), search.size());
     CHECK(out[0] == 4 && g_sends == before_run && g_ran == std::vector<std::string>{search});
     CHECK(stays(search + "\xE3\x81\x82") && g_ran.size() == 1);
+    // "/..." that isn't Cinder's, short or long: the plugins are asked once, with all of it, and Phoenix
+    // gets it as it was typed (it may be a command of Discord or a bot)
+    g_ran.clear();
+    for (const std::string& t : {std::string("/gif cat"), std::string("  /gif cat"), std::string("/"), "/gif " + tail, "/gif " + long_kana}) {
+        g_pre_asked.clear();
+        CHECK(!stays(t));
+        CHECK(g_pre_asked == std::vector<std::string>{t});
+        for (int answer : {1, 2}) {
+            g_pre = answer;
+            CHECK(stays(t));
+        }
+        g_pre = 0;
+    }
+    // Cinder's own never leave as a message: not asked, and a plugin that cancels doesn't stop them
+    g_pre_asked.clear();
+    g_ran.clear();
+    g_pre = 1;
+    before_run = g_sends;
+    ((submit_t)g_hooks.at(g_submit))(out, nullptr, 100000000000000001ull, "/tenor cat", 10);
+    CHECK(out[0] == 4 && g_sends == before_run && g_ran == std::vector<std::string>{"/tenor cat"});
+    CHECK(stays("/tenor " + tail) && g_pre_asked.empty());
+    g_pre = 0;
     printf("composer_native: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

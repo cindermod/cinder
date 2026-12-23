@@ -148,6 +148,12 @@ calls.length = 0;
 check("... nothing is left over for a request: it asks them all again, and the cancel refuses it", [C.http(SEND, "/channels/1/messages", 0, body("please veto this")), calls], ["{}", ["Guard", "Replace", "Veto"]]);
 // (no Enter run matched: that request ran all of them, as one that never passed Enter would)
 
+// ---- "/..." that isn't Cinder's: a command of Discord or a bot, or sent as a message -------------
+reset();
+check("\"/...\" at Enter: not cancelled", C.preSend("/gif teh secret", "1"), "");
+check("... as a command it leaves as it was typed", C.http("req:POST /interactions", "/interactions", 0, JSON.stringify({ type: 2, channel_id: "1", data: { name: "gif", options: [{ name: "query", value: "teh secret" }] } })), "");
+check("... sent as a message, it has what the plugins changed", rest("/gif teh secret").content, "/gif the *****");
+
 // ---- not cancelled: one run, the request gets what Enter changed ----------------------------------
 reset();
 check("nothing cancels: sent", C.preSend("teh secret shh reply", "1"), "");
