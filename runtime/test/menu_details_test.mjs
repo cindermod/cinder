@@ -9,7 +9,7 @@ const marks = { iconMarker: (path, svg) => path || svg ? `<${path || "svg"}>` : 
 // info: what hostInfo answers; undefined: a core without the function.
 async function start(info, native = marks) {
     // Without hostInfo in it, fakeNative has every function of the core (js.cpp), so nothing is missing.
-    bootCinder({ now: () => 1000, pluginEnabled: () => true, hostInfo: () => info && JSON.stringify(info), ...native }, { allowErrors: /^menu item:/ });
+    bootCinder({ now: () => 1000, pluginEnabled: () => true, hostInfo: () => info && JSON.stringify(info), ...native }, { allowErrors: /^menu item:|^Odd context menu:/ });
     const ui = await bundle("cinder/ui");
     return { C: globalThis.__cinder, ui };
 }
@@ -70,6 +70,16 @@ for (const [name, info] of CORES) {
     check("switches, choices, and what a tap does nothing on", [by.sw, by.ra, by.info, by.plain].map(i => [i.type, i.checked, i.plain]), [["check", true, undefined], ["radio", false, undefined], [undefined, undefined, true], [undefined, undefined, undefined]]);
     check("icons a plugin draws, from an element and a component", [by.own.svg, by.component.svg, by.plain.svg],
         ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000" d="M0 0h24v24z"></path></svg>', '<svg xmlns="http://www.w3.org/2000/svg" width="24" viewBox="0 0 24 24"></svg>', undefined]);
+}
+
+// ---- the message menu of all plugins, in one call ----
+{
+    const { C } = await start(undefined), odd = Object.create(null);   // (an id that can't be made a text)
+    for (const [name, id] of [["First", "first"], ["Odd", odd], ["Last", "last"]])
+        C.definePlugin({ name, description: "", authors: [], start() { }, contextMenus: { message(children) { children.push(C.h("MenuItem", { id, label: name })); } } });
+    C.sync();
+    const made = () => JSON.parse(C.messageMenus(JSON.stringify({ id: "1", channel_id: "2", content: "x" }))).add.map(i => [i.plugin, i.id]);
+    check("a plugin whose items can't be read only loses its own", made(), [["First", "first"], ["Last", "last"]]);
 }
 
 // ---- hiding Discord's own rows ----

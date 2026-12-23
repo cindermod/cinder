@@ -1758,7 +1758,8 @@
         while (menuRun?.left.length) {
             const p = menuRun.left.shift(), entries = messageEntries(p);
             if (!entries.length || !isEnabled(p)) continue;   // (switched off just now: its stop() is still to come)
-            const made = messageMenuOf(p.name, entries, menuMessage(menuRun.messageJson));
+            let made;
+            try { made = messageMenuOf(p.name, entries, menuMessage(menuRun.messageJson)); } catch (e) { report(`${p.name} context menu`, e); continue; }
             menuRun.hide.push(...made.hide);
             for (const it of made.add) menuRun.add.push({ plugin: p.name, ...it });
         }
