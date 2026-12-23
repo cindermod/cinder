@@ -58,6 +58,12 @@ export default definePlugin({ name: "Zlast", description: "", authors: [],
     {"Guard.js", R"(import definePlugin from "@utils/types";
 export default definePlugin({ name: "Guard", description: "", authors: [], protects: ["your messages"],
     httpRequest: { "POST /channels/:id/messages": b => ({ ...b, content: "checked" }) } });)"},
+    // Its start() needs longer than it gets at first (3 s), and more than a second when it is tried again.
+    {"Slow.js", R"(import definePlugin from "@utils/types";
+let starts = 0;
+export default definePlugin({ name: "Slow", description: "", authors: [], protects: ["typing"],
+    start() { const again = ++starts > 1, t = Date.now(); while (!again || Date.now() - t < 1500); },
+    contextMenus: { "guild-context": c => { c.push({ type: "MenuItem", props: { id: "slow", label: "Slow" } }); } } });)"},
     // Leaves work behind each time Discord asks it something while it paints.
     {"Painter.js", R"(import definePlugin from "@utils/types";
 const later = () => { Promise.resolve().then(() => { const t = Date.now(); while (Date.now() - t < 15); }); };
@@ -74,14 +80,18 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(dir / "empty");
     for (const auto& [file, text] : kPlugins) std::ofstream(dir / "userplugins" / file) << text;
     std::ofstream(dir / "settings.json") << R"({"plugins":{"First":{"enabled":true},"Stuck":{"enabled":true},"Zlast":{"enabled":true},
-        "Guard":{"enabled":true},"Painter":{"enabled":true},"MessageLogger":{"enabled":true}}})";
+        "Guard":{"enabled":true},"Slow":{"enabled":true},"Painter":{"enabled":true},"MessageLogger":{"enabled":true}}})";
     setenv("CINDER_JS_DIR", (dir / "empty").c_str(), 1);   // development: user plugins run without being asked about
     cinder_settings_init(dir / "settings.json");
     msglog_open(dir / "msglog.jsonl");
     CHECK(cinder_js_init(dir / "userplugins"));
     CHECK(context_menu_message_items(1).empty());   // (before the plugins have started)
     cinder_js_start();
-    usleep(300000);
+
+    // ---- a protecting plugin's second start has its whole time, though Discord waits meanwhile
+    bool busy = false;
+    for (int i = 0; i < 20; i++) { cinder_js_channel_click(1, 1); usleep(100000); }
+    CHECK(cinder_js_nav_menu("guild-context", 1, 0, &busy).find("\"slow\"") != std::string::npos);
 
     // ---- the message menu
     CHECK(items(2) == "first stuck last");
@@ -108,7 +118,7 @@ int main(int argc, char** argv) {
     cinder_js_menu_action("Stuck", "stuck");
     usleep(100000);
     std::vector<double> waits;
-    bool prevented = true, busy = false;
+    bool prevented = true;
     waits.push_back(wall([&] { prevented = cinder_js_channel_click(1, 1); }));
     CHECK(!prevented);
     waits.push_back(wall([&] { CHECK(items(3).empty()); }));

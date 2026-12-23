@@ -1101,6 +1101,8 @@
             try { if (realFn("toast")) N.toast(`${name} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
         } else console.warn(`plugin ${name}: its start was cut off by the time budget; started again`);
         p.cinderRedo = addTimer(() => {
+            // (all the time a start has, also while Discord waits: cut off now, it stays off)
+            if (realFn("wholeBudget")) N.wholeBudget();
             busy.add(name);
             if (p.started) { stopPlugin(p); busy.add(name); }
             else {   // (start() itself was cut: its timers go too, as on a start that threw)
