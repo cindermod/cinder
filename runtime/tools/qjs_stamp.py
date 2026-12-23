@@ -23,7 +23,7 @@ CC is the compiler command (cl, clang, gcc): its path and version line go into t
 build.sh has its own rebuild rules (dependency files, out/obj/flags) and only uses `header`.
 Run from runtime/. Standard library only.
 """
-import argparse, hashlib, os, shutil, subprocess, sys
+import argparse, hashlib, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNTIME = os.path.dirname(HERE)
@@ -224,15 +224,20 @@ def cached_revision(objdir, src, *, ext):
 
 def header_text(src=QJ, revision=None):
     return ("// Written by tools/qjs_stamp.py header: the QuickJS commit this build compiled.\n"
-            f"#define CINDER_QJS_COMMIT \"{revision or commit(src)}\"\n")
+            f"#define CINDER_QJS_COMMIT \"{revision or commit(src)}\"\n"
+            "// The hash of its sources: bytecode (tools/js_bytecode.cpp) only fits the engine that made it.\n"
+            f"#define CINDER_QJS_SOURCES \"{sources_hash(src)}\"\n")
 
 
 def write_header(path, src=QJ, revision=None):
     """Rewrites the header only when it changed (so nothing that includes it rebuilds for nothing).
-    Without git (the Linux release container's copy) a header already written outside is kept."""
-    text = header_text(src, revision)
+    Without git (the Linux release container's copy) the commit in a header already written outside is kept."""
     old = read(path)
-    if old == text or (revision is None and old is not None and commit(src) == "unknown"):
+    if revision is None and old is not None and commit(src) == "unknown":
+        known = re.search(r'CINDER_QJS_COMMIT "([^"]*)"', old)
+        revision = known.group(1) if known else None
+    text = header_text(src, revision)
+    if old == text:
         return False
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:

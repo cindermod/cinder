@@ -106,6 +106,7 @@ next_t g_collect_orig = nullptr;   // same signature, `out` is a Vec
 struct Patch { std::string plugin; std::string source; MessageMenuPatch fn; };
 std::mutex g_patches_mu;
 std::vector<Patch> g_patches;
+MessageMenuPatch g_js_patch;   // the JS plugins' (context_menu_set_js_patch), under g_patches_mu
 
 // kind = position in Phoenix's item-id list + 1 (kind 0 is the quick reaction row). Used for kinds whose
 // items cannot be read (submenus such as reminder/apps); trusted only while every id learned from a
@@ -298,14 +299,19 @@ const MenuCache& menu_for(uint64_t message) {
     t_menu.at = now;
     t_menu.menu.message_id = message;
     std::vector<Patch> patches;
-    { std::lock_guard<std::mutex> lk(g_patches_mu); patches = g_patches; }
+    MessageMenuPatch js;
+    { std::lock_guard<std::mutex> lk(g_patches_mu); patches = g_patches; js = g_js_patch; }
     for (const Patch& p : patches) {
-        // True: a plugin without a saved choice is asked too. Its JS side knows whether it runs (messageMenu in
-        // js/cinder.js), also for the required ones, which have no switch.
+        // True: native code registers its patch once its plugin runs.
         if (!cinder_plugin_enabled(p.plugin.c_str(), true)) continue;
         try { p.fn(t_menu.menu); }
         catch (...) { vp_log("menu: patch of %s threw", p.plugin.c_str()); }
     }
+    if (js) {
+        try { js(t_menu.menu); }
+        catch (...) { vp_log("menu: the plugins' patches threw"); }
+    }
+    if (t_menu.menu.busy) t_menu.message = 0;   // not the plugins' answer: not kept
     t_menu.hide.insert(t_menu.menu.hide.begin(), t_menu.menu.hide.end());
     return t_menu;
 }
@@ -719,7 +725,7 @@ uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
         if (message != last) {
             last = message;
             size_t np;
-            { std::lock_guard<std::mutex> lk(g_patches_mu); np = g_patches.size(); }
+            { std::lock_guard<std::mutex> lk(g_patches_mu); np = g_patches.size() + (g_js_patch != nullptr); }
             vp_log("menu: collect pairs=%zu mains=%d layout=%d ctx=%p message=%llu patches=%zu extra=%zu",
                    n, mains, (int)g_layout_ok, ctx, (unsigned long long)message, np, extra);
         }
@@ -817,6 +823,11 @@ void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, 
     for (auto& e : g_patches)
         if (e.plugin == plugin && e.source == source) { e.fn = std::move(patch); return; }
     g_patches.push_back({plugin, source, std::move(patch)});
+}
+
+void context_menu_set_js_patch(MessageMenuPatch patch) {
+    std::lock_guard<std::mutex> lk(g_patches_mu);
+    g_js_patch = std::move(patch);
 }
 
 #ifdef __APPLE__

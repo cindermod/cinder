@@ -63,6 +63,7 @@ public:
         if (wait_ms == kNoLimit) mu_.lock();
         else got = mu_.try_lock_until(t0 + std::chrono::milliseconds(wait_ms));
         if (got) taken();
+        else missed_.fetch_add(1, std::memory_order_seq_cst);
         if (waiting_.fetch_sub(1, std::memory_order_seq_cst) == 1) {
             std::lock_guard<std::mutex> lk(yield_mu_);   // (pairs with the predicate check in yield)
             yield_cv_.notify_all();
@@ -100,6 +101,8 @@ public:
     bool suspended() const { return suspended_.load(std::memory_order_relaxed); }
 
     int waiting() const { return waiting_.load(std::memory_order_relaxed); }
+    // How many waits ended without the lock.
+    unsigned missed() const { return missed_.load(std::memory_order_relaxed); }
 
 private:
     void taken() {   // by this thread, which holds mu_
@@ -112,8 +115,44 @@ private:
     int depth_ = 0;   // how many times the owner holds mu_ (only the owner touches it)
     std::atomic<bool> suspended_{false};
     std::atomic<int> waiting_{0};
+    std::atomic<unsigned> missed_{0};
     std::mutex yield_mu_;
     std::condition_variable yield_cv_;
+};
+
+// How long Phoenix's UI thread waits for the JS lock for something that can do without the plugins (a menu's
+// items, a click): Discord's window stands still meanwhile. After a wait that got nothing it doesn't wait again
+// for a while, so one stuck plugin costs one wait, not one for each row of a menu. Not for a check of a
+// protecting plugin: those have waits of their own (core/js.cpp enter_lock, cinder_js_http).
+class UiWait {
+public:
+    static constexpr uint32_t kLimitMs = 150;
+    static constexpr uint64_t kPauseMs = 1000;
+    bool lock(JsLock& mu, uint64_t now) {
+        const bool got = mu.lock_for(gave_up_ && now - gave_up_ < kPauseMs ? 0 : kLimitMs);
+        if (got) gave_up_ = 0;
+        else if (!gave_up_ || now - gave_up_ >= kPauseMs) gave_up_ = now ? now : 1;
+        return got;
+    }
+
+private:
+    uint64_t gave_up_ = 0;
+};
+
+// When a job of the JS thread is cut off before its budget is used up: it has run for kAfterMs, and a thread
+// of Discord's waits for the lock, or waited in vain since the job began. Nothing of Cinder's takes that long;
+// a plugin in an endless loop would keep Discord's requests waiting for the whole budget.
+class JsSoon {
+public:
+    static constexpr uint64_t kAfterMs = 1000;
+    void begin(uint64_t now, const JsLock& mu) { at_ = now + kAfterMs; missed_ = mu.missed(); }
+    void off() { at_ = 0; }
+    void later(uint64_t ms) { if (at_) at_ += ms; }   // (the job itself waited, or let another thread in)
+    bool due(uint64_t now, const JsLock& mu) const { return at_ && now > at_ && (mu.waiting() > 0 || mu.missed() != missed_); }
+
+private:
+    uint64_t at_ = 0;
+    unsigned missed_ = 0;
 };
 
 // One job of the JS thread: seq numbers the jobs in the order they were queued. gateway: a gateway

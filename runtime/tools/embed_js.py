@@ -5,6 +5,7 @@ modules such as js/@utils/types.js for `import ... from "@utils/types"`) and eve
 plugin under out/gen/plugins/<name>/index.js (made by tools/build_plugins.mjs from
 plugins/<name>/index.ts(x)), stored as "js/..." and "plugins/<name>/index.js".
 """
+import hashlib
 import os
 import sys
 
@@ -47,6 +48,10 @@ for i, (path, data) in enumerate(files):
     lines.append(f'    {{"{path}", (const char*)f{i}, {len(data)}}},')
 lines.append("    {nullptr, nullptr, 0},")
 lines.append("};")
+bundle = hashlib.sha256()
+for path, data in files:
+    bundle.update(f"{path}\0{len(data)}\0".encode() + data)
+lines.append(f'const char cinder_js_bundle_id[] = "{bundle.hexdigest()}";')
 text = "\n".join(lines) + "\n"
 # Rewritten only when it changes, so an incremental build (build.sh) does not recompile it.
 target = os.path.join(out, "js_bundle.cpp")

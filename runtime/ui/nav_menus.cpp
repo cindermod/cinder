@@ -48,7 +48,7 @@
 void* modal_key_new();   // ui/modal.cpp
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
-std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b);   // core/js.cpp
+std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b, bool* busy);   // core/js.cpp
 void cinder_js_menu_action(const std::string& plugin, const std::string& id);
 
 namespace {
@@ -142,7 +142,8 @@ const std::vector<Item>& items_for(const Ctx& c) {
     t_cache = Cache{key, now, {}};
     // A value of the wrong type reads as missing (core/menu_items.h); a phoenixAction that can't do
     // anything greys its item out, and the items around it stay as they are.
-    for (MenuJsonItem& m : menu_json_nav_items(cinder_js_nav_menu(c.nav, c.a, c.b))) {
+    bool busy = false;
+    for (MenuJsonItem& m : menu_json_nav_items(cinder_js_nav_menu(c.nav, c.a, c.b, &busy))) {
         Item item;
         item.plugin = std::move(m.plugin);
         item.id = std::move(m.id);
@@ -154,6 +155,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
         if (!item.phoenix.empty() && !item.disabled && !profile_request_fits()) item.disabled = true;
         t_cache.items.push_back(std::move(item));
     }
+    if (busy) t_cache.key.clear();   // not the plugins' answer: not kept
     std::vector<std::pair<std::string, NavMenuPatch>> native;
     { std::lock_guard<std::mutex> lk(g_native_mu); native = g_native; }
     for (const auto& [plugin, patch] : native) {

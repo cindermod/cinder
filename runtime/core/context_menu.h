@@ -29,6 +29,7 @@ struct MessageMenu {
     uint64_t message_id = 0;
     std::vector<std::string> hide;   // built-in item ids to remove
     std::vector<MenuItem> add;       // appended after the built-in items
+    bool busy = false;               // a patch had no answer yet: asked again when the menu is next built
 };
 
 using MessageMenuPatch = std::function<void(MessageMenu&)>;
@@ -37,6 +38,8 @@ using MessageMenuPatch = std::function<void(MessageMenu&)>;
 // source replaces the earlier patch (start() runs on every re-enable); a plugin's JS side and its
 // native.cpp register under different sources, so both run.
 void context_menu_add_message_patch(const char* plugin, MessageMenuPatch patch, const char* source = "native");
+// The JS plugins' patches, all of them in one (core/js.cpp): it asks only those that are on.
+void context_menu_set_js_patch(MessageMenuPatch patch);
 
 // Hooks the message menu builder (message_menu_item, or message_menu_entry_item on 2.0.101989) and
 // message_menu_next or message_menu_collect. Returns false (menus stay stock) when this build's

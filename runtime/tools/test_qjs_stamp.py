@@ -126,8 +126,15 @@ def test_header(tmp_path):
     nogit.mkdir()
     (nogit / "quickjs.c").write_text("int js;\n")
     before = h.read_text()
+    for f in src.glob("*.[ch]"):
+        (nogit / f.name).write_text(f.read_text())
     assert not qjs_stamp.write_header(str(h), str(nogit))
     assert h.read_text() == before
+    # the hash of the sources, which bytecode depends on, is always of these sources
+    (nogit / "quickjs.c").write_text("int js;\n")
+    assert qjs_stamp.write_header(str(h), str(nogit))
+    assert f'"{head(src)}-dirty"' in h.read_text()
+    assert f'#define CINDER_QJS_SOURCES "{qjs_stamp.sources_hash(str(nogit))}"' in h.read_text()
     assert head(src) not in qjs_stamp.header_text(src, "unknown")
     fresh = tmp_path / "gen2" / "qjs_commit.h"
     assert qjs_stamp.write_header(str(fresh), str(nogit))
