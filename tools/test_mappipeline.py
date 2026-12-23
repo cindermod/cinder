@@ -349,6 +349,28 @@ def test_macho_sections(tmp_path):
         mpl.macho_sections(str(p))
 
 
+def test_the_log_says_where_the_two_mac_finders_disagree(monkeypatch, capsys):
+    """Which one is taken doesn't change: mac_symbols' answer, as before."""
+    import mac_symbols
+    import mac_ui_symbols
+    import mapplatforms as mpl
+    first = {"same": 0x10, "other": 0x20, "refused": 0x30}
+    monkeypatch.setattr(mac_symbols, "build_map_image", lambda img, version: (
+        {"symbols": {n: {"rva": rva} for n, rva in first.items()}, "fields": {}}, ["gone: no unique match"]))
+
+    def build(img, problems):
+        problems += ["refused: expected 1, found 2", "gone: not here"]
+        return {"same": 0x10, "other": 0x21, "own": 0x40}
+    monkeypatch.setattr(mac_ui_symbols, "build", build)
+    monkeypatch.setattr(mac_ui_symbols, "fields", lambda img: {})
+    syms, _, problems, _ = mpl.PLATFORMS["osx"].find(None)
+    assert syms == first | {"own": 0x40}
+    assert problems == ["gone: no unique match", "refused: expected 1, found 2", "gone: not here"]
+    assert capsys.readouterr().err.splitlines() == [
+        "note: other: 0x20 is taken, its own Mac finder says 0x21",
+        "note: refused: 0x30 is taken, its own Mac finder refuses: expected 1, found 2"]
+
+
 @pytest.mark.parametrize("platform", ["ios", "osx"])
 def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
     """ios and osx maps: the mac finders' symbols, no edits, the binary's patched hash its stock one,

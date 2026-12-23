@@ -242,7 +242,8 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
 - **Unpack:** the linux-x64 `.distro` is a brotli tar like Windows'. Only `files/bin/discord-phoenix` is written, matched exactly (so a case variant never lands on it on a case-insensitive host). Links are skipped and never followed: a binary that is a symlink or hardlink in the tar leaves no binary, and the scan says so. Absolute paths, `..`, empty parts and drive letters are never written.
 - **Scan:** `cinder-scan scan bin/discord-phoenix --out … --errors … --sha256 … --progress` when the host has it, else `patcher/phxpatch.py`'s Linux finders in this Python, as `linux.py` runs them (they need numpy, capstone and pefile: `patcher/requirements-scan.txt`). The two write the same map for a build (`scanner/tests/golden.sh`).
   - `cinder-scan` is looked for in `$CINDER_SCAN`, then on `PATH` (`cinder-scan`, or `cinder-scan.exe` on Windows), then in `scanner/target/release`. As in `linux.py`, a `$CINDER_SCAN` that isn't a file is passed over; `checks.scanner` shows what ran.
-  - `checks.scanner` says which one ran: `cinder-scan sha256:<the helper's sha256>` (it has no `--version`), or `python phxpatch patcher:<hash of patcher/*.py>`, the hash `linux.py` keys its scan cache by.
+  - A `cinder-scan` that was built from other source than this checkout's is passed over too, because it has other finders. The program carries a checksum of its source (`cinder-scan --version`; `scanner/build.rs`), and one from before it did counts as other source. `allmaps.py doctor` says so, and `doctor --install` builds it again.
+  - `checks.scanner` says which one ran: `cinder-scan sha256:<the helper's sha256>`, or `python phxpatch patcher:<hash of patcher/*.py>`, the hash `linux.py` keys its scan cache by.
   - A required symbol (`cinder_symbols.required("l")`) that isn't found, or a field finder that fails, fails the scan and makes no map, as a required symbol does on Windows. An optional symbol that isn't found goes into `missing`.
 - **Static gate:** the binary's stock sha256, and each symbol's `head` at its RVA in the binary as the scanners read it: each PT_LOAD at its address, and `.rela.dyn`'s `R_X86_64_RELATIVE` relocations applied for a load base of 0 (`mapplatforms.LoadedElf`, plain Python). Without the relocations, a head in the GOT (such as `gateway_utf8_got`) would read as zeros.
 - The stock folder is named `phoenix-<build>` as on Windows: the binary doesn't name its build.
@@ -318,11 +319,29 @@ A map is a snapshot of what the finders knew when it was made. When a later Cind
 - **An older map never replaces a newer one.** `mapapply.supersedes`: a map takes another's place only if its `made` isn't earlier, it doesn't lack a symbol the other's finders looked for, and it is better in one of the two. Without `made` in either map, the one whose finders looked for more wins.
 - **What this doesn't see:**
   - A **field** finder that is new. Maps don't record the fields that weren't found, so a missing field can't be told from an unknown one. When a release adds a field for a plugin and no symbol, rebuild the maps by hand.
-  - A **better finder** for a symbol in `missing`. The map isn't stale, so nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update.
+  - A **better finder** for a symbol in `missing`. The map isn't stale, so nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update. The check [before a release](#before-a-release) does see it, and a new field too.
 
 To see which published maps to rebuild, run `mappipeline.py stale <tree>`; the job writes the same list to `last-run.json`. How to rebuild one is in [map-schedule.md](map-schedule.md#rebuilding-stale-maps).
 
-Tests: `patcher/tests/test_stale_maps.py`.
+### Before a release
+
+A release must not go out while its maps are behind its finders: its new features would stay off for everybody. `tools/release.py --draft` therefore reads the published maps and stops when one is behind (`tools/mapbehind.py`). Both ways to be behind count: a symbol the map's finders never looked for, and finders that got better, which only a new scan shows.
+
+1. Make the maps again from the release's commit, for the builds below: `python tools/allmaps.py --root <a new folder>`, which puts them into `maps/` there, or `mappipeline.py build` or `fetch`. `finders.txt` beside the maps says which finders made each map. Maps made by another commit's finders don't count, unless the finders are the same. A map with an AI's fix in it ([ai-maps.md](ai-maps.md)) doesn't count either: the fix has to be in the release's finders first.
+2. `python tools/release.py --dist DIST --maps https://cinder.inimi.dev/maps --new-maps <the folder with the maps>` compares them with the published ones. This is a dry run that reads the maps from that server. It says what would stop a draft, and ends with exit code 0 also then. `--maps` can name another address or a folder to try something out. `--draft` doesn't take it: a draft always looks at the maps users get.
+3. A map that says the same stays as it is, with its signature. Each one that differs is signed and published first, then the release.
+
+| Map | Behind, or not there |
+| --- | --- |
+| The newest stable build, for every system the release has a file for | no draft |
+| The newest PTB build of those systems | no draft, unless `--allow-ptb-behind` is given |
+| Canary, and systems the release has no file for | only a note |
+
+On Linux, stable can be the same program as an earlier PTB and use its map. Without a map of its own, the newest PTB map up to the stable build of the other systems counts as stable's. The check knows only builds that have a map. It can't tell that Discord has released a newer one since.
+
+Any change to a finder file asks for a new scan, also one that changes nothing in the maps. If a map can't be read from the server, there is no draft either.
+
+Tests: `patcher/tests/test_stale_maps.py`, `tools/test_mapbehind.py`.
 
 ## Hosted maps
 

@@ -6,7 +6,7 @@ Making maps and signing them are two programs, run by two users:
 
 | | Maker: `tools/mapjob.py` | Signer: the maintainer, or `tools/mapsign.py` |
 | --- | --- | --- |
-| Reads | Discord's feed (`updates.discord.com`) and packages (`*.dl2.discordapp.net`) | only small JSON files the maker left. The automatic one also asks the feed which build is the newest |
+| Reads | Discord's feed (`updates.discord.com`) and packages (`*.dl2.discordapp.net`, `dl.discordapp.net`) | only small JSON files the maker left. The automatic one also asks the feed which build is the newest |
 | Has | nothing: no key, no login | the signing key |
 | Leaves | unsigned maps in a folder | signed maps in a folder of its own |
 | Runs | on a schedule, if a maintainer sets one up | by hand. The automatic one is **switched off** |
