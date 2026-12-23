@@ -37,6 +37,11 @@ static double rss_mb() {
     std::ifstream("/proc/self/statm") >> pages >> resident;
     return (double)resident * (double)sysconf(_SC_PAGESIZE) / 1e6;
 }
+#ifdef __SANITIZE_ADDRESS__
+static constexpr size_t kMoreReady = 1000000;   // (many times slower)
+#else
+static constexpr size_t kMoreReady = 9000000;
+#endif
 static const std::string kPage = "res:GET /channels/:id/messages";
 static std::string page(const std::string& body) { return cinder_js_http(kPage, "/channels/7/messages?limit=50", 200, body); }
 
@@ -78,7 +83,7 @@ int main(int, char** argv) {
 #ifdef __GLIBC__
     malloc_trim(0);
 #endif
-    const double before = rss_mb();
+    [[maybe_unused]] const double before = rss_mb();
     std::string got = frame(ready);
     ok("READY: FakeNitro's one field, and the rest byte for byte", got == swap(ready, "\"premium_type\":0", "\"premium_type\":2"), got);
 
@@ -112,7 +117,7 @@ int main(int, char** argv) {
     std::string again = swap(ready, "\"s\":1", "\"s\":3"), name;
     const size_t guild = again.find("{\"id\":\"5\""), first = again.find("},{\"id\":\"5\"") + 2 - guild;
     std::string more_guilds;
-    while (more_guilds.size() < 9000000) more_guilds.append(again, guild, first);
+    while (more_guilds.size() < kMoreReady) more_guilds.append(again, guild, first);
     again.insert(guild, more_guilds);
     frame(again);
     frame(R"({"t":"MESSAGE_CREATE","s":4,"op":0,"d":)" + message(5000, "x") + "}");
