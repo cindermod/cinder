@@ -2726,12 +2726,13 @@
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
         // null: not known yet, ask again. Discord paints meanwhile, so a plugin only looks the answer up.
         // Returns the colour as a decimal 0xRRGGBB, "" to keep Phoenix's, or "?" for not known yet.
-        userColor(kind, guildId, userId, name) {
+        // channelId and colored (Phoenix has a role colour for the name) only for "author".
+        userColor(kind, guildId, userId, name, colored, channelId) {
             let unknown = false;
             for (const p of colorPlugins) {
                 if (!p.started) continue;
                 try {
-                    const c = runAs(p.name, p.userColor, p, kind, { guildId: guildId || undefined, userId: userId || undefined, name });
+                    const c = runAs(p.name, p.userColor, p, kind, { guildId: guildId || undefined, userId: userId || undefined, name, colored, channelId });
                     const n = typeof c === "number" ? c : typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : -1;
                     if (n > 0 && n <= 0xffffff) return String(n);
                     if (c === null) unknown = true;
@@ -2884,6 +2885,16 @@
                 } catch (e) { report(`${p.name} messageReplyName`, e); }
             }
             return "";
+        },
+
+        // The colour of that name (ui/message_header.cpp): plugins' userColor("author", ..). As userColor's
+        // answer, or "\x01" = author not known yet.
+        authorColor(messageJson, name, colored) {
+            if (!plugins.some(p => p.started && typeof p.userColor === "function")) return "";
+            let raw = JSON.parse(messageJson);
+            if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
+            if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
+            return this.userColor("author", raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id), raw.author.id, name, colored === "1", raw.channel_id);
         },
 
         // ForceOwnerCrown: the guild's owner id, "" when the guild isn't known.

@@ -72,7 +72,7 @@ On Windows and Linux, try [a small JSON theme](docs/themes.md) and switch it on
 in **Cinder Settings → Themes**. On Windows, themes don’t work yet on Phoenix 2.0.101989.
 
 The [progress table](PROGRESS.md) covers 197 plugins and features. It counts 82 as done,
-9 built into Cinder and 48 with partial support. These ratings refer to Windows unless a row says otherwise.
+9 built into Cinder and 49 with partial support. These ratings refer to Windows unless a row says otherwise.
 Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 
 ## Keep regular Discord handy
