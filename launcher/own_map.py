@@ -4,7 +4,8 @@ the installer; docs/patch-maps.md, "A map of your own").
 This is the only place in Cinder that takes a map without a valid signature. Everything else that looks for
 maps goes through mapapply.check_map, which has no way around the signature. A map gets here only through
 `Cinder --build-only --map-file FILE`, which the installer runs for the file the user picked in its window:
-never from an address, a link, the settings, the environment or a folder.
+never from an address, a link, the settings, the environment or a map file lying in a folder. What was chosen is
+kept in Cinder's folder, which Cinder trusts like its other files there.
 
 Everything but the signature is checked, and more than for a signed map, as nobody looked at this one:
 its shape (tools/mapshape.py, what a map must look like before it gets signed), the system, the exact
@@ -56,6 +57,13 @@ def read(path):
         raise Refused(f"the file can't be read ({e})") from None
     if len(raw) > mapapply.MAX_MAP_BYTES:
         raise Refused("the file is too large for a patch map")
+    return raw
+
+
+def same(raw, sha256):
+    """raw, or Refused unless these are the bytes the installer read: sha256 is what it worked out (None: not said)."""
+    if sha256 is not None and hashlib.sha256(raw).hexdigest() != sha256:
+        raise Refused("it changed after you chose it")
     return raw
 
 

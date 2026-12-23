@@ -311,11 +311,12 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
 
 For trying a map out, the Mac installer has "Advanced", closed at first, with "Use a patch map from a file (experimental)". Only use a map from somebody you trust: it decides what Cinder changes in Discord.
 
-- `launcher/own_map.py` is the only code that takes a map without a valid signature, and it gets one only from `Cinder --build-only --map-file FILE`, which the installer runs for the file picked in its window. An address, a link, the settings, the environment and a file lying in some folder are not ways in. `mapapply.check_map`, which everything else uses, has no switch that leaves the signature out.
-- The installer reads the picked file once and copies it to Cinder's folder. That copy is what gets checked, hashed and used.
+- `launcher/own_map.py` is the only code that takes a map without a valid signature, and it gets one only from `Cinder --build-only --map-file FILE`, which the installer runs for the file picked in its window. An address, a link, the settings, the environment and a map file lying in some folder are not ways in. `mapapply.check_map`, which everything else uses, has no switch that leaves the signature out.
+- The installer reads the picked file once and copies it to Cinder's folder. That copy is what gets checked, hashed and used, and the launcher refuses it when its SHA-256 isn't the one the installer worked out from what it read.
 - Everything but the signature is checked: what `check_map` checks, the shape a map needs before it gets signed (`tools/mapshape.py`), the exact Discord version, the SHA-256 of Discord's program, and that every address is inside that program at the bytes the map gives. A Mac map with `edits` is refused. It must have the symbols Cinder can't start without; others may be missing, and the finders it came from don't matter. One that doesn't fit is refused with the reason, and the build and the choice from before stay.
 - With a map of your own there is no scan and no signed map. `launcher.log` says at every start which one is in use, with its SHA-256, and the version line in Cinder's settings shows the start of it.
-- It is kept in `own-map.json` in Cinder's folder, for exactly this Discord version and program. When either changes, or a new Cinder no longer accepts the map, Cinder goes back to normal by itself. "Use the normal map again" does it at once.
+- It is kept in `own-map.json` in Cinder's folder, for exactly this Discord version and program. When either changes, or a new Cinder no longer accepts the map, Cinder goes back to normal by itself. "Use the normal map again" takes it out first and then builds, so it is out also when Cinder is paused for this version or that build fails. Install or Repair without a new file keeps it, and says so.
+- Cinder trusts its own folder, so this file is only as safe as the user's account: a program that already runs as the same user can change what is in there, as it can with Cinder's other files.
 - When there is a signed map for this version too, the installer says that yours is used instead.
 
 ## Stale maps

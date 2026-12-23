@@ -78,10 +78,12 @@ If anything below is not true, that is a vulnerability: please report it.
   and revoked payloads. Ship revocations in patcher/mapapply.py as SHA-256 hashes of the canonical
   signed payload without the signature. Clients need the updated policy to learn of a revocation.
 - **A map of your own (Mac):** somebody can choose an unsigned map from a file in the installer's window,
-  for that one Discord version. It is the only way in: `launcher/own_map.py` takes it from
+  for that one Discord version. It is the only way in Cinder offers: `launcher/own_map.py` takes it from
   `--build-only --map-file` and checks everything but the signature. A way to get an unsigned map used without
-  that choice, such as through a link, the environment, the server, the settings or a file placed in a
-  folder, is in scope. What a map somebody chose there does is not.
+  that choice, such as through a link, the environment, the server or the settings, is in scope. What a
+  map somebody chose there does is not. The choice is kept in Cinder's own folder, and Cinder trusts what is
+  in there: this is no protection from a program that already runs as the same user and can change
+  those files.
 - **Patch maps on a Mac** change no file: they only say where Discord's functions are. A map with
   edits is refused, and so is one that wasn't made by exactly the finders this Cinder has.
 - **Hosted patch maps:** when no local map fits a new Discord build, the installer and the

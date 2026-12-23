@@ -218,6 +218,78 @@ def test_the_normal_map_again_is_one_step(mac):
     assert mac.cinder("--build-only", "--no-map-file")[1] == "ok" and mac.scans == 1      # nothing left to do
 
 
+def test_the_normal_map_again_while_cinder_is_paused(mac, monkeypatch):
+    mac.take()
+    with monkeypatch.context() as paused:
+        paused.setattr(cm, "is_paused", lambda name: True)
+        assert mac.cinder("--build-only", "--no-map-file")[1] == "paused" and not os.path.exists(cm.OWN_MAP_PATH)
+    assert mac.cinder("--build-only")[1] == "ok" and mac.scans == 1 and "own_map" not in mac.built()
+
+
+def test_the_normal_map_again_when_its_build_fails(mac, monkeypatch):
+    mac.take()
+    with monkeypatch.context() as broken:
+        broken.setattr(cm, "scan_symbols", lambda app: 1 / 0)
+        assert mac.cinder("--build-only", "--no-map-file")[1] == "failed" and not os.path.exists(cm.OWN_MAP_PATH)
+        assert mac.cinder()[1] == "failed" and mac.started == []         # the old build with the map isn't used
+    assert mac.cinder() == (0, "ok", NAME) and "own_map" not in mac.built() and len(mac.started) == 1
+
+
+def stuck(monkeypatch):
+    real = os.remove
+
+    def remove(path, *a, **k):
+        if path == cm.OWN_MAP_PATH:
+            raise PermissionError(13, "made up")
+        real(path, *a, **k)
+    monkeypatch.setattr(cm.os, "remove", remove)
+
+
+def test_the_normal_map_again_says_when_the_map_cannot_be_removed(mac, monkeypatch):
+    digest, _ = mac.take()
+    before = mac.state()
+    stuck(monkeypatch)
+    rc, code, text = mac.cinder("--build-only", "--no-map-file")
+    assert (rc, code) == (1, "mapfile") and "stays in use" in text and mac.state() == before
+    assert mac.cinder("--build-only")[1] == "ok" and mac.built()["own_map"] == digest
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+def test_a_map_that_cannot_be_removed_does_not_stop_a_start(mac, monkeypatch, revoked):
+    mac.take()
+    if revoked:
+        monkeypatch.setattr(mapapply, "REVOKED_MAPS", frozenset({sha(mapapply.signing_bytes(own()))}))
+        monkeypatch.setattr(cm, "rules_hash", lambda: "changed")
+    else:
+        mac.discord(program(b"\0" * 16))
+    stuck(monkeypatch)
+    for _ in range(2):                          # nor is Cinder built again at every start
+        assert mac.cinder() == (0, "ok", NAME) and mac.scans == 1 and "own_map" not in mac.built()
+    assert len(mac.started) == 2 and "can't be removed" in mac.caplog.text
+
+
+def test_only_the_bytes_the_installer_read(mac):
+    """The copy in Cinder's folder may be swapped between picking and Install."""
+    picked = mac.choose(own())
+    assert mac.cinder("--build-only")[1] == "ok"
+    before = mac.state()
+    args = ("--build-only", "--map-file", mac.file, "--map-sha256", picked)
+    mac.choose(own(made=5))
+    assert mac.cinder(*args) == (1, "mapfile", "it changed after you chose it") and mac.state() == before
+    mac.choose(own())
+    assert mac.cinder(*args)[1] == "ok" and kept()["map_sha256"] == picked
+
+
+def test_cinder_trusts_its_own_folder(mac):
+    """A complete own-map.json counts as the user's choice, whoever wrote it. That takes a program that runs as the
+    same user already, which could change Cinder itself; SECURITY.md says so. It is checked like any other."""
+    digest = mac.choose(own())
+    assert mac.cinder("--build-only")[1] == "ok"
+    with open(mac.file, "rb") as f:
+        own_map.save(cm.OWN_MAP_PATH, own_map.Own(f.read(), digest, "2.0.7", sha(BIN)))
+    assert mac.cinder("--build-only")[1] == "ok" and mac.built()["own_map"] == digest
+
+
 def test_discord_changes_and_cinder_goes_back_to_normal(mac):
     mac.take()
     mac.discord(program(b"\0" * 16))           # the same version, another program
@@ -265,13 +337,14 @@ def test_the_user_hears_of_the_signed_map_it_replaces(mac):
 # --- no other way in
 
 @pytest.mark.parametrize("argv", [
+    ["--build-only", "--map-sha256", "00"], ["--build-only", "--no-map-file", "--map-sha256", "00"],
     ["--map-file", "x.json"], ["--no-map-file"],                                              # a normal start
     ["--build-only", "--map-file", "x.json", "discord://-/x"], ["discord://-/x", "--map-file=x.json"],
     ["--build-only", "--map-file", "x.json", "--no-map-file"], ["--build-only", "--map-file", "x.json", "--", "y"]])
 def test_only_a_build_by_the_installer_takes_a_file(argv, capsys):
     with pytest.raises(SystemExit):
         cm.parse_args(argv)
-    assert "--map-file" in capsys.readouterr().err
+    assert "--map-" in capsys.readouterr().err
 
 
 def test_a_link_is_never_an_option():
@@ -331,7 +404,7 @@ def test_the_app_has_the_list_of_fields(tmp_path, monkeypatch):
 def test_the_installer_and_the_launcher_agree():
     with open(os.path.join(cm.REPO, "installer", "mac", "CinderInstaller.swift"), encoding="utf-8") as f:
         swift = f.read()
-    for text in ('"/own-map.json"', '["--map-file", chosenMapPath]', '["--no-map-file"]', '"map_sha256"', '"mapfile"',
+    for text in ('"/own-map.json"', '["--map-file", chosenMapPath, "--map-sha256", map!.sha256]', "ownMap()?.sha256 == map!.sha256", '["--no-map-file"]', '"map_sha256"', '"mapfile"',
                  "16 << 20"):
         assert text in swift, text
     assert mapapply.MAX_MAP_BYTES == 16 << 20 and os.path.basename(cm.OWN_MAP_PATH) == "own-map.json"

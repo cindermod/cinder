@@ -606,20 +606,31 @@ def own_symbols(own):
             {"own_map": own.sha256, "map_rules_sha256": rules_hash()})
 
 
+def drop_own_map():
+    """Takes the kept patch map of the user's own out. Returns whether it is gone; a fault never stops a start."""
+    try:
+        os.remove(OWN_MAP_PATH)
+        log.info("your own patch map was taken out")
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log.error("%s can't be removed: %s", OWN_MAP_PATH, e)
+        return False
+    return True
+
+
 def choose_own_map(a, name, src_app):
     """(the user's own patch map to use, or None for normal; whether the kept one is to go). --map-file: the
     chosen file, which raises own_map.Refused when it can't be used. Otherwise the one that was kept."""
     version, program = name.split("-", 1)[1], os.path.join(src_app, BINARY)
     if a.map_file:
         report_progress(1, "Checking your patch map")
-        own = own_map.check(own_map.read(a.map_file), version, buildinfo.sha256_file(program), program, REQUIRED)
+        own = own_map.check(own_map.same(own_map.read(a.map_file), a.map_sha256), version, buildinfo.sha256_file(program), program, REQUIRED)
         log.info("your own patch map fits: %s, sha256 %s (experimental, not signed)", a.map_file, own.sha256)
         _, where, sha = signed_map(name, own.program_sha256)
         if where:
             log.info("it is used instead of the signed patch map %s, sha256 %s", where, sha)
         return own._replace(replaces=where), False
-    if a.no_map_file:
-        return None, os.path.lexists(OWN_MAP_PATH)
     try:
         return own_map.kept(OWN_MAP_PATH, version, lambda: buildinfo.sha256_file(program)), False
     except own_map.Refused as e:
@@ -825,6 +836,10 @@ def wait_blocked(a, argv):
 
 def launch_checked(a):
     gui = not a.build_only
+    # Before everything that can end this early or fail: whatever comes of the build, the map is out.
+    if a.no_map_file and not drop_own_map():
+        report_result("mapfile", f"{OWN_MAP_PATH} can't be removed, so your own patch map stays in use")
+        return 1
     if gui and (a.stock or takeover.option_key_held()):
         log.info("stock Discord asked for (%s)", "--stock" if a.stock else "Option key held")
         start_stock(a.urls)
@@ -867,6 +882,7 @@ def launch_checked(a):
             except own_map.Refused as e:
                 log.warning("your own patch map isn't used any more, Cinder goes back to normal: %s", e)
                 own, forget = None, True
+                reason = current()
     except own_map.Refused as e:
         log.error("your patch map isn't used: %s. Nothing was changed", e)
         report_result("mapfile", str(e))
@@ -899,7 +915,7 @@ def launch_checked(a):
     if a.map_file:
         own_map.save(OWN_MAP_PATH, own)
     elif forget:
-        os.remove(OWN_MAP_PATH)
+        drop_own_map()       # when that fails, the next start refuses it again
     log.info("symbols in use: from %s", symbols_from(dst))
     report_result("ok", name)
     if a.build_only:
@@ -982,6 +998,7 @@ def parse_args(argv):
     ap.add_argument("--build-only", action="store_true", help="build if needed, do not start Discord, no dialogs")
     ap.add_argument("--map-file", metavar="FILE", help="with --build-only: use this patch map for this Discord version "
                     "(experimental, not signed: only one from somebody you trust)")
+    ap.add_argument("--map-sha256", metavar="HEX", help="with --map-file: refuse the file when it has another SHA-256")
     ap.add_argument("--no-map-file", action="store_true", help="with --build-only: use the normal patch map again")
     ap.add_argument("--stock", action="store_true", help="start stock Discord (also: hold Option while starting Cinder)")
     ap.add_argument("--takeover", choices=("on", "off", "status"),
@@ -996,6 +1013,8 @@ def parse_args(argv):
         a = ap.parse_args(argv)
         # Only the installer's window and tests choose a map. A start by a link, the Dock or the login item is
         # never --build-only, so nothing that comes with one can.
+        if a.map_sha256 is not None and not a.map_file:
+            ap.error("--map-sha256 goes with --map-file")
         if (a.map_file or a.no_map_file) and (not a.build_only or urls or extra or a.map_file and a.no_map_file):
             ap.error("--map-file and --no-map-file go with --build-only, one at a time, and not with a link")
         a.doctor = a.share = False

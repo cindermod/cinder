@@ -393,28 +393,45 @@ func doInstall(dock: Bool, takeover: Bool?, map: ChosenMap? = nil, direct: Bool 
     }
 
     if map != nil {
-        if let done = prepare(["--map-file", chosenMapPath], direct: direct, r) { return done }
+        if let done = prepare(["--map-file", chosenMapPath, "--map-sha256", map!.sha256], direct: direct, r) { return done }
         if readResult()?.0 == "ok" {
+            guard ownMap()?.sha256 == map!.sha256 else {   // the launcher compares it too
+                let after = doNormalMap(direct: direct, r)
+                return "!Stopped: Cinder used another patch map than the file you chose. " + String(after.dropFirst()) + takeoverNote
+            }
             let more = ownMap()?.replaces == true ? " There is a signed patch map for this version too: yours is used instead." : ""
             return firstBuildOutcome(dock: dock) + " It uses your own patch map \(map!.sha256.prefix(8)) until Discord updates." + more + takeoverNote
         }
         if ["mapfile", "failed"].contains(readResult()?.0) {
             let why = readResult()!.1
             if let done = prepare([], direct: direct, r) { return done }
-            return "!Your patch map was not used: \(why). " + String(firstBuildOutcome(dock: dock).dropFirst()) + takeoverNote
+            return "!Your patch map was not used: \(why). " + String(firstBuildOutcome(dock: dock).dropFirst()) + ownMapNote() + takeoverNote
         }
         return firstBuildOutcome(dock: dock) + takeoverNote   // blocked, or it did not finish
     }
     if let done = prepare([], direct: direct, r) { return done }
-    return firstBuildOutcome(dock: dock) + takeoverNote
+    return firstBuildOutcome(dock: dock) + ownMapNote() + takeoverNote
+}
+
+/// After Install or Repair without a new file: the map chosen before stays, and the user should know.
+func ownMapNote() -> String {
+    guard readResult()?.0 == "ok", let own = ownMap() else { return "" }
+    return " It still uses your own patch map \(own.sha256.prefix(8)) until Discord updates. To take it out: Advanced, \"Use the normal map again\"."
 }
 
 /// "Use the normal map again": only a new build of the installed Cinder.
 func doNormalMap(direct: Bool = false, _ r: Reporter) -> String {
     guard exists(cinderExe) else { return "!Cinder is not installed." }
     if let done = prepare(["--no-map-file"], direct: direct, r) { return done }
+    switch readResult() {
+    case ("ok", _)?: return "+Cinder uses the normal patch map again."
+    case ("mapfile", let why)?: return "!Nothing was changed: \(why)."
+    default: break
+    }
+    // The launcher takes the map out first, whatever comes of the build after it.
     let outcome = firstBuildOutcome(dock: false)
-    return outcome.hasPrefix("+") ? "+Cinder uses the normal patch map again." : outcome
+    let gone = exists(ownMapPath) ? "Your own patch map is still there. " : "Your own patch map is out. "
+    return String(outcome.prefix(1)) + gone + String(outcome.dropFirst())
 }
 
 /// `Cinder --build-only` with these arguments more. How it ended is in readResult(). Non-nil: the final text.
