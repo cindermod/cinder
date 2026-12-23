@@ -2184,7 +2184,7 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
 bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     std::string r = call_cinder("authorColor", {message_text(message_id), name, colored ? "1" : ""});
     *rgb = r.empty() ? -1 : r == "\x01" || r == "?" ? -2 : (int32_t)strtol(r.c_str(), nullptr, 10);
     return true;
@@ -2225,7 +2225,7 @@ bool cinder_js_typing_several(std::string& out) {
 bool cinder_js_typing_several_names(const std::string& text, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    JsScope js(10);
+    JsScope js(10, JsWork::paint);
     out = call_cinder("typingSeveralNames", {text});
     return true;
 }
