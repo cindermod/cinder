@@ -4,7 +4,7 @@ Fake assets (shaped like install/tests/make_fixtures.py's), a real run of releas
 --dl-out, and --draft against a fake GitHub on 127.0.0.1. No network, no token needed."""
 import testguard
 testguard.start_alone()   # before the code under test works out its paths
-import contextlib, filecmp, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
+import base64, contextlib, filecmp, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
 import plistlib, tempfile, threading, types, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -613,6 +613,9 @@ def test_draft_needs_token(tmp_path):
     # a draft takes its version from the commit titles: overrides stop it before any network
     r = run_release("--dist", dist, "--compat", compat, "--version", VERSION, "--draft", token=TOKEN)
     assert r.returncode == 1 and "--version / --build are for dry runs" in r.stderr, r.stderr
+    # and it goes out signed, or not at all
+    r = run_release("--dist", dist, "--compat", compat, "--draft", token=TOKEN)
+    assert r.returncode == 2 and "--draft needs --signed" in r.stderr, r.stderr
     assert TOKEN not in r.stdout + r.stderr
 
 
@@ -750,6 +753,56 @@ def test_draft_against_fake_github(tmp_path):
         rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
         assert bad == ["cinder-linux-x86_64.tar.gz: POST /uploads/repos/o/r/releases/1/assets: HTTP 500 Server Error"], bad
         assert [n for n, _ in st["assets"]] == [n for n in NAMES + ["SHA256SUMS"] if n != "cinder-linux-x86_64.tar.gz"]
+
+
+def test_draft_takes_the_signed_folder(tmp_path, monkeypatch):
+    """--signed: only the tested folder with Cinder's signature, and only when the release made again is that one.
+    Its manifests and signatures become assets, which is where CinderInstaller.exe looks. A made-up key."""
+    import pytest
+    from pathlib import Path
+    S = release.sign_release
+    root, seed = tmp_path / "checkout", b"a made-up key for these tests 01"
+    key = "ssh-ed25519 " + base64.b64encode(S.updater._ssh_string(b"ssh-ed25519")
+                                            + S.updater._ssh_string(S.ed25519.public_key(seed))).decode()
+    shutil.copytree(os.path.join(REPO, "install"), root / "install", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    (root / "launcher").mkdir()
+    shutil.copyfile(os.path.join(REPO, "launcher", "updater.py"), root / "launcher" / "updater.py")
+    S.pins(root, key)
+    monkeypatch.setattr(make_manifest, "HERE", str(root / "install"))
+    monkeypatch.setattr(release, "REPO", str(root))
+    (tmp_path / "first").mkdir()
+    plan, args = _plan(str(tmp_path / "first"), names=NAMES[:3])
+    signed = tmp_path / "signed"
+    shutil.copytree(plan["dl"], signed)
+    args.signed, args.tested, args.released, args.min_updater = str(signed), S.look(root, signed), None, None
+
+    with pytest.raises(ValueError, match="not signed"):
+        release.use_signed_options(args)
+    S.write_signatures(signed, seed, key)
+    release.use_signed_options(args)
+    assert args.released == RELEASED          # the tested release's own time, without typing it again
+    args.released = "2027-01-01T00:00:00Z"
+    with pytest.raises(ValueError, match="--released is not what"):
+        release.use_signed_options(args)
+    args.released, args.tested = RELEASED, "0" * 64
+    with pytest.raises(ValueError, match="not the one that was tested"):
+        release.use_signed_options(args)
+
+    args.out = str(tmp_path / "again")
+    again = release.build(args)
+    release.add_signed(again, args.signed)
+    names = ["manifest.json", "manifest.json.sig", "manifest.txt", "manifest.txt.sig"]
+    assert [r["name"] for r in again["assets"]] == NAMES[:3] + ["SHA256SUMS"] + names
+    with fake_github(head="a" * 40) as (st, api):
+        rel, bad = release.make_draft(dict(again, head="a" * 40), args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
+        assert bad == [] and [n for n, _ in st["assets"]][-4:] == names
+        assert all(data == (signed / n).read_bytes() for n, data in st["assets"][-4:])   # the same list as /dl's
+
+    # another file, or another commit: not what was signed
+    (Path(args.dist) / NAMES[1]).write_bytes(b"MZ built again" + qjs_mark(QJS))
+    args.out = str(tmp_path / "other")
+    with pytest.raises(ValueError, match="not the signed one"):
+        release.add_signed(release.build(args), args.signed)
 
 
 @contextlib.contextmanager
