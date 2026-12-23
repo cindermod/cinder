@@ -4,7 +4,9 @@ import { usePathname } from 'next/navigation';
 import Announcement from './Announcement';
 import { defaults, publishedSettings } from '../admin/settings.mjs';
 
-const SiteContext = createContext(defaults);
+// `authors` says if the owner's choices about plugin authors are known: loading, ready or failed.
+const initial = { ...defaults, authors: 'loading' };
+const SiteContext = createContext(initial);
 export function useSite() {
   return useContext(SiteContext);
 }
@@ -18,7 +20,7 @@ function current(path) {
 }
 
 export function Site({ children }) {
-  const [site, set] = useState(defaults);
+  const [site, set] = useState(initial);
   const admin = current(usePathname()) === 'admin';
   useEffect(() => {
     if (admin) return;
@@ -27,11 +29,14 @@ export function Site({ children }) {
       if (document.hidden) return;
       try {
         const r = await fetch('/api/site', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
-        if (!r.ok) return;
-        const result = await r.json();
-        if (active && result.settings) set(publishedSettings(result.settings));
+        if (!r.ok) throw Error();
+        const { settings } = await r.json();
+        // An older service doesn't know about authors. Then nobody can tell who wants to be left out.
+        const authors = settings.pluginAuthors && settings.pluginCredits ? 'ready' : 'failed';
+        if (active) set({ ...publishedSettings(settings), authors });
       } catch {
-        /* Keep the last published settings if the service is unreachable. */
+        // Keep the last published settings if the service is unreachable.
+        if (active) set((last) => ({ ...last, authors: last.authors === 'ready' ? 'ready' : 'failed' }));
       }
     }
     refresh();
