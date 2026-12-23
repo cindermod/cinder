@@ -69,9 +69,10 @@ const seen = (p, key, activities = all) => {
     const r = p.gatewaySend[key](d) ?? d;
     return (key === "IDENTIFY" ? r.presence : r).activities.map(a => a.name);
 };
+const tried = f => { try { return f(); } catch (e) { return `throws ${e.message}`; } };
 const shows = (label, p, values, want) => {
     saved(p.name, values);
-    for (const key of ["IDENTIFY", "PRESENCE_UPDATE"]) check(`${p.name} ${label} ${show(values)} ${key}`, seen(p, key), want);
+    for (const key of ["IDENTIFY", "PRESENCE_UPDATE"]) check(`${p.name} ${label} ${show(values)} ${key}`, tried(() => seen(p, key)), want);
 };
 const NO_BOOL = [0, 1, "", "true", "false", "off", [], {}], NO_TEXT = [0, 7, true, false, [], ["111"], {}];
 
@@ -87,7 +88,7 @@ for (const v of NO_BOOL) {
 }
 for (const [key, type] of [["ignoreStreaming", 1], ["ignoreWatching", 3], ["ignoreCompeting", 5]]) {
     saved("IgnoreActivities", { [key]: "true" });
-    check(`IgnoreActivities ${key}`, seen(Ignore, "PRESENCE_UPDATE", [{ type, name: "x" }]), []);
+    check(`IgnoreActivities ${key}`, tried(() => seen(Ignore, "PRESENCE_UPDATE", [{ type, name: "x" }])), []);
 }
 for (const v of NO_TEXT) {
     // the names: every activity with one could be on the list

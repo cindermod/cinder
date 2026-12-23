@@ -376,6 +376,15 @@ int main() {
                 check(!logged(opts.c_str(), "44"), ("unreadable list, nothing is logged: " + opts).c_str());
             }
         }
+        // a server: only its messages, not a direct message (which has none)
+        settings(R"("ignoreGuilds":["800"])");
+        for (const char* guild : {R"("guild_id":"801",)", ""}) {
+            const std::string m = std::to_string(++id), g = guild;
+            feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":")J" + m + R"J(",)J" + g + R"J("channel_id":"900","content":"one","author":{"id":"44","username":"u"}}})J");
+            feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":")J" + m + R"J(",)J" + g + R"J("channel_id":"900","content":"two","edited_timestamp":"2026-12-14T02:00:00Z","author":{"id":"44","username":"u"}}})J");
+            cinder_defer_drain();
+            check(entry("900", m.c_str()).is_null() == !g.empty(), g.empty() ? "unreadable servers: a direct message is logged" : "unreadable servers: a message in one isn't");
+        }
         for (const char* odd : {"1", R"("false")", R"("true")", "[]", "{}"}) {
             const std::string opts = std::string("\"ignoreSelf\":") + odd;
             check(!logged(opts.c_str(), "41"), ("unreadable, your own messages aren't logged: " + opts).c_str());

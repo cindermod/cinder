@@ -90,8 +90,9 @@ export function isRead(key, code, u, native) {
 }
 
 // ---- unavailable: "why" --------------------------------------------------------------------------------------------
-const stored = new Map(), states = new Map();
+const stored = new Map(), states = new Map(), logged = [];
 const C = bootCinder({
+    log: (level, text) => logged.push(String(text)),
     now: () => 1000, pluginEnabled: () => false, optionState: (plugin, state) => states.set(plugin, JSON.parse(state)),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     nativeHelpers: plugin => JSON.stringify(NATIVE_HELPERS[plugin] ?? []),
@@ -126,6 +127,19 @@ const settings = new Set();
 const before = C.plugins.length;
 await bundle(entries);
 check("each defines one plugin", C.plugins.length - before, entries.length);
+// An option whose own default is of another type: once that is saved, the store would call it unreadable.
+{
+    let read = 0;
+    for (const p of C.plugins.slice(before)) for (const o of JSON.parse(C.describe()).find(d => d.name === p.name).options) {
+        if (o.default === null || o.unavailable) continue;
+        stored.set(`${p.name}.${o.key}`, JSON.stringify(o.default));
+        void p.settings.store[o.key];
+        read++;
+    }
+    check("every default is of its option's type", logged.filter(l => l.includes("can't be read")), []);
+    ok("... of many", read > 200, read);
+    stored.clear();
+}
 for (const [i, entry] of entries.entries()) {
     const p = C.plugins[before + i], def = p.settings?.def ?? {};
     const { outputFiles: [{ text: code }] } = await build({ ...pluginBuildOptions(R, path.join(R, entry), path.join(R, "out/unused.js")), write: false });
