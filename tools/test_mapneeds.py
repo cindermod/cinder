@@ -20,8 +20,9 @@ from mapapply import FINDERS  # noqa: E402
 SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "core/inline_icons.cpp")
 MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
-    "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp"),
-    "linux": SHARED,
+    "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
+                     "core/smolstr.cpp", "ui/modal.cpp"),
+    "linux": SHARED + ("ui/modal.cpp",),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -111,7 +112,7 @@ def runtime_asks(platform):
 
 
 def names(needs):
-    return set(re.split(r"[\s|+?]+", re.sub(r"=\S+", "", needs).strip()))
+    return set(re.split(r"[\s|+?]+", needs.strip()))
 
 
 NICE = set().union(*map(names, mn.NICE))
@@ -119,21 +120,41 @@ NICE = set().union(*map(names, mn.NICE))
 
 @pytest.mark.parametrize("system", mn.NEEDS)
 def test_everything_the_runtime_asks_for_is_in_the_list(system):
-    must, asks = set().union(*map(names, mn.NEEDS[system].values())), runtime_asks(system[0])
+    must, asks = set().union(*(names(v) for f, v in mn.NEEDS[system].items() if f != "base")), runtime_asks(system[0])
     new = asks - must - NICE
     assert not new, f"the runtime asks for {sorted(new)}: put them into NEEDS (people lose a feature without them) or NICE in tools/mapneeds.py"
-    ahead = names(mn.AHEAD.get(system, "")) - {""}
-    assert must - asks == ahead, "the list needs what the runtime doesn't ask for, or AHEAD can go"
+    # AHEAD may stay when the runtime asks for them at last: that must stop no release of another system
+    assert must - asks <= names(mn.AHEAD.get(system, "")), "the list needs what the runtime doesn't ask for"
+
+
+def test_what_the_patcher_requires_is_asked_again_at_signing():
+    assert names(mn.NEEDS["win", "x64"]["base"]) == set(cinder_symbols.required("w"))
+
+
+def test_the_values_are_the_runtimes_own():
+    """win_dims() in ui/native_page.cpp and inline_icons_init(): a buffer that changes there has to change here."""
+    with open(os.path.join(RUNTIME, "ui", "native_page.cpp"), encoding="utf-8") as src:
+        text = src.read()
+    takes = mn.TAKES["win", "x64"]
+    buffers = {n: int(size, 16) for n, size in re.findall(r"struct alignas\(16\) (\w+Buf) \{ uint8_t b\[(0x\w+)\]", text)}
+    dims = re.findall(r'\{"(ui_\w+)", &\w+, (?:sizeof\((\w+)\)|(0x\w+))\}', text.split("bool win_dims()")[1].split("for (const Dim& d : dims)")[0])
+    assert len(dims) == 8 and {n: range(1, (buffers[b] if b else int(most, 16)) + 1) for n, b, most in dims} == \
+        {n: r for n, r in takes.items() if n.startswith("ui_") and n != "ui_style_box"}
+    assert "if (box < 0x100 || box >= 0x1000 || box % 8)" in text and takes["ui_style_box"] == range(0x100, 0x1000, 8)
+    assert "if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton || kSelectSlot + 16 > kSelect)" in text
+    with open(os.path.join(RUNTIME, "core", "inline_icons.cpp"), encoding="utf-8") as src:
+        assert "if (rs < 0x20 || rs > 0x80 || rs % 8)" in src.read() and takes["text_run_size"] == range(0x20, 0x81, 8)
 
 
 def test_the_list_is_in_order():
     for system, features in mn.NEEDS.items():
+        features = {f: v for f, v in features.items() if f != "base"}
         declared = set(cinder_symbols.declared(FINDERS[system[0]]))
         for feature, needs in features.items():
             strange = {n for n in names(needs) if not n.startswith("#")} - declared
             assert not strange, f"{system} {feature}: no finder looks for {strange}"
         later = mn.NOT_YET.get(system, {})
-        assert set(features) | set(later) == set(mn.LOSES) and not set(features) & set(later)
+        assert set(features) | set(later) == set(mn.LOSES) - {"base"} and not set(features) & set(later)
         assert not set(later.values()) & declared, "there is a finder now: move the feature into NEEDS"
     assert NICE <= set().union(*(runtime_asks(p) for p, _ in mn.NEEDS)), "NICE has names nothing asks for"
 
@@ -149,6 +170,11 @@ def test_a_new_lookup_cant_hide():
 
 # --- maps
 
+# as on 2.0.101989
+SIZES = {"ui_style_box": 0x448, "ui_switch_size": 0x260, "ui_switch_inner": 0x1f0, "ui_switch_slot": 0x248, "ui_button_size": 0x360, "ui_button_slot": 0x2e8,
+         "ui_select_size": 0x478, "ui_select_slot": 0x3a0, "ui_select_option_size": 0x138, "text_run_size": 0x40, "rest_opts_size": 0x2b8}
+
+
 def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000", status="verified-static"):
     """A map with every must-have: of alternatives the last one."""
     m = {"format": 1, "status": status, "discord": {"build": build, "platform": system[0], "arch": system[1], "channel": channel},
@@ -157,10 +183,9 @@ def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000
     for needs in mn.NEEDS[system].values():
         for need in needs.split():
             for n in need.replace("?", "+").split("|")[-1].split("+"):
-                n, _, known = n.partition("=")
                 if n not in without:
                     m["fields" if n[0] == "#" else "symbols"][n.lstrip("#")] = \
-                        int(known.split("/")[0] or "8", 0) if n[0] == "#" else {"rva": "0x1000", "head": "00" * 16}
+                        SIZES.get(n[1:], 8) if n[0] == "#" else {"rva": "0x1000", "head": "00" * 16}
     return m
 
 
@@ -170,15 +195,17 @@ def allow(tmp_path, monkeypatch):
         path = tmp_path / "map_exceptions.json"
         path.write_text(what if isinstance(what, str) else json.dumps(what))
         monkeypatch.setattr(mn, "EXCEPTIONS", str(path))
-        mn.exceptions.cache_clear()
+        mn._all_exceptions.cache_clear()
     write({})
     yield write
-    mn.exceptions.cache_clear()
+    mn._all_exceptions.cache_clear()
 
 
 def test_the_exceptions_in_the_repository_are_right():
-    mn.exceptions.cache_clear()
-    assert isinstance(mn.exceptions(), dict)
+    mn._all_exceptions.cache_clear()
+    said, wrong = mn._all_exceptions()
+    assert wrong is None and [w for name in said for w in mn.exceptions(name)[1]] == []
+    assert all(any(f"-{p}-{a}-" in name for p, a in mn.NEEDS) for name in said)
 
 
 @pytest.mark.parametrize("system", mn.NEEDS)
@@ -213,19 +240,34 @@ def test_the_values_of_a_request(allow):
         for size in (0x2a0, 0x2b8):
             m["fields"]["rest_opts_size"] = size
             assert mn.missing(m) == {}
-        for size, said in ((0x2c8, "not 0x2c8"), ("0x2b8", "not this"), ([], "not this")):
+        for size, said in ((0x2c8, "doesn't take 0x2c8, it knows 0x2a0 and 0x2b8"), ("0x2b8", "doesn't take '0x2b8'"), ([], "doesn't take []")):
             m["fields"]["rest_opts_size"] = size
             assert set(mn.missing(m)) == {"requests"} and said in mn.why_not(m)
     with open(os.path.join(RUNTIME, "core", "rest.cpp"), encoding="utf-8") as f:
         known = re.search(r"kOptsOld = (0x\w+), kOptsNew = (0x\w+);", f.read())
-    assert f"#rest_opts_size={known[1]}/{known[2]}" in mn.REQUESTS, "the runtime knows other sizes now"
+    assert mn.REQUEST_SIZES["rest_opts_size"] == (int(known[1], 16), int(known[2], 16)), "the runtime knows other sizes now"
+
+
+@pytest.mark.parametrize("field, value, said", [
+    ("ui_button_size", 0x368, "0x368 is more than the 0x360 the runtime has room for, so the runtime has to change"), ("ui_switch_size", 0x281, "more than the 0x280"),
+    ("ui_select_size", 0x4a8, "more than the 0x4a0"), ("ui_switch_inner", 0x201, "more than the 0x200"), ("ui_select_option_size", 0x1008, "more than the 0x1000"),
+    ("ui_style_box", 0x1000, "more than the 0xff8"), ("ui_style_box", 0x44c, "doesn't take 0x44c"), ("ui_style_box", 0xf8, "doesn't take 0xf8"),
+    ("text_run_size", 0x18, "doesn't take 0x18"), ("text_run_size", 0x44, "doesn't take 0x44"), ("text_run_size", 0x88, "more than the 0x80"),
+    ("ui_switch_slot", 0x251, "0x251 doesn't fit into ui_switch_size, 0x260"), ("ui_button_slot", 0x351, "doesn't fit into ui_button_size"),
+    ("ui_select_slot", 0x470, "doesn't fit into ui_select_size"), ("ui_switch_size", 0x1e0, "doesn't fit into ui_switch_size, 0x1e0"),
+    ("ui_button_size", 0, "doesn't take 0x0"), ("ui_button_size", -8, "doesn't take -0x8"), ("ui_button_size", True, "doesn't take True"), ("ui_button_size", "0x360", "doesn't take '0x360'")])
+def test_a_value_the_runtime_refuses_is_missing(allow, field, value, said):
+    m = a_map()
+    m["fields"][field] = value
+    assert set(mn.missing(m)) == ({"text"} if field == "text_run_size" else {"pages", "version"} if field == "ui_style_box" else {"pages", "plugins"})
+    assert said in mn.why_not(m)
 
 
 def test_the_tag_is_only_needed_with_its_hook(allow):
     m = a_map(without={"#ws_message_tag"})
     assert set(mn.missing(m)) == {"events"}
     del m["symbols"]["gateway_ws_next"]
-    assert mn.missing(m) == {}
+    assert set(mn.missing(m)) == {"base"}      # required by the patcher, but the tag isn't asked for
 
 
 def test_the_list_can_move():
@@ -248,10 +290,15 @@ def test_an_exception_is_for_one_map_and_one_feature(allow):
     assert "EXCEPTION" in mn.excepted(m)[0] and "a made-up reason" in mn.excepted(m)[0]
     assert mn.why_not(a_map(without={"toast_show"}, build="2.0.200001")) and mn.why_not(a_map(without={"toast_show", "string_clone"}))
     assert "isn't needed any more" in mn.excepted(a_map())[0]
-    for bad in ({name: {"toasts": ""}}, {name: {"toast": "a made-up reason"}}, {name: "all of it"}, {"*.json": {"toasts": "a made-up reason"}}, [], {name: {}}):
+    for bad in ({name: {"toasts": ""}}, {name: {"toast": "a made-up reason"}}, {name: "all of it"}, {"*.json": {"toasts": "a made-up reason"}}, [], {name: {}}, "{"):
         allow(bad)
-        with pytest.raises(ValueError):
-            mn.why_not(m)
+        assert "a must-have" not in str(mn.why_not(m)) and mn.why_not(m) and mn.why_not(a_map()) is None
+        assert ("*.json" in bad) or "allows nothing" in mn.excepted(m)[0]
+
+
+def test_a_wrong_exception_stops_no_other_map(allow):
+    allow({"stable-osx-arm64-2.0.200000.json": {"no such thing": 1}, "stable-win-x64-2.0.200000.json": {"toasts": "a made-up reason for this test"}})
+    assert mn.why_not(a_map(without={"toast_show"})) is None and mn.excepted(a_map(("osx", "arm64")))
 
 
 def test_no_flag_signs_a_map_without_a_must_have(allow, tmp_path, monkeypatch):
@@ -387,13 +434,41 @@ def test_a_damaged_map_stops_no_run(allow, tmp_path, monkeypatch, damage):
 # --- startcheck.py
 
 def a_log(platform, without=(), more=()):
-    lines = ["12:00:00.001 cinder: crash reports off (gate patched)"]
+    lines = [f"12:00:00.001 {x}5 ms" for x in ([startcheck.START[platform]] if platform != "win" else startcheck.START["win"])]
     for needed, _ in startcheck.LINES[platform].values():
         for piece in needed:
             piece = piece.split("|")[0]
             if piece not in without:
-                lines.append("12:00:00.002 " + (f"{piece} @ +0x10: MH_OK" if piece.startswith("hook ") else f"{piece}MH_OK" if piece in startcheck.STATUS else piece))
+                lines.append("12:00:00.002 " + (f"{piece} @ +0x10: MH_OK (queued)" if piece.startswith("hook ") else f"{piece}MH_OK" if piece in startcheck.STATUS else
+                                                f"{piece}9 of 9 in at once in 1.0 ms (MH_ApplyQueued: MH_OK)" if piece.startswith("hooks: ") else piece))
     return "\n".join(lines + [f"12:00:01.000 {x}" for x in more]) + "\n"
+
+
+@pytest.mark.parametrize("said, off", [
+    ("NOT in: text_paint @ +0x10: MH_ERROR_NOT_EXECUTABLE", {"hooks", "text"}), ("NOT in: +0x10: MH_ERROR_NOT_EXECUTABLE", {"hooks"}),
+    ("on their own after it: text_paint @ +0x10", set()),
+    ("NOT in: gateway_parse_b @ +0x20: MH_ERROR_MEMORY_PROTECT; off again with them: gateway_parse_a @ +0x10", {"hooks", "gateway"})])
+def test_startcheck_a_hook_that_didnt_go_in(said, off):
+    group = "hooks: batch Cinder: "
+    log = a_log("win", {group}, (f"{group}8 of 9 in at once in 1.0 ms (MH_ApplyQueued: MH_OK); {said}",))
+    assert {f for f, (state, _) in startcheck.check(log, "win").items() if state == "off"} == off
+    assert all(state in ("ready", "off") for state, _ in startcheck.check(log, "win").values())
+
+
+def test_startcheck_takes_only_the_last_start():
+    bad = "12:00:02.000 js: runtime failed to start, JS plugins off\n"
+    for first in startcheck.START["win"]:
+        log = a_log("win") + bad + "\n".join(x for x in a_log("win").splitlines() if first in x or not any(s in x for s in startcheck.START["win"]))
+        assert {state for state, _ in startcheck.check(log, "win").values()} == {"ready"}
+    # one that ended at once isn't covered by the good one before it
+    assert startcheck.check(a_log("win") + "12:00:03.000 start: Cinder 1.0.0\n", "win")["hooks"][0] == "no word"
+
+
+def test_startcheck_the_plugins_code():
+    for said in ("js: runtime failed to start, JS plugins off", "js: cinder.js failed, JS plugins off; context freed"):
+        assert startcheck.check(a_log("win", more=(said,)), "win")["plugincode"] == ("off", said)
+    for gone, feature in (("js: plugins started in ", "plugincode"), ("hooks: batch rest: ", "hooks"), ("modal: ready", "modals"), ("hook gateway_ws_next", "gateway")):
+        assert startcheck.check(a_log("win", {gone}), "win")[feature][0] == "no word"
 
 
 @pytest.mark.parametrize("platform", startcheck.LINES)
@@ -420,6 +495,10 @@ def test_startcheck_says_what_is_off(tmp_path, capsys):
     assert failed == ("off", "toast: hook MH_ERROR_NOT_EXECUTABLE")
 
 
+# written by changes to the runtime that aren't in main yet
+SOON = ("own requests off", "hooks: batch ", "vpcore: crash log on in ", "start: Cinder ")
+
+
 def test_startcheck_knows_the_runtimes_lines():
     text = {p: "" for p in startcheck.LINES}
     for folder, folders, files in os.walk(RUNTIME):
@@ -433,13 +512,16 @@ def test_startcheck_knows_the_runtimes_lines():
     for platform, features in startcheck.LINES.items():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
-        assert set(features) == set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events"} and set(features) <= set(startcheck.NAMES)
+        listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway"} if platform == "win" else set()) and set(features) <= set(startcheck.NAMES)
+        starts = startcheck.START[platform]
+        assert all(s in SOON or s in logged for s in ([starts] if isinstance(starts, str) else starts))
         for needed, off in features.values():
             for piece in (w for x in needed for w in x.split("|")):
                 if piece.startswith("hook "):
                     assert f'"{piece[5:]}"' in text[platform] or piece[5:].removeprefix("ui_site_") in logged, piece
                 else:
-                    assert piece in logged or re.sub("(found|ready)$", "%s", piece) in logged, piece
+                    assert piece.startswith(SOON) or piece in logged or re.sub("(found|ready)$", "%s", piece) in logged, piece
             for piece in off:
-                if piece not in ("site settings_footer", "own requests off"):   # "ui: site %s not found on this build"; the Mac says it soon
+                if piece != "site settings_footer" and piece not in SOON:   # "ui: site %s not found on this build"; the Mac says it soon
                     assert piece in logged, f"{platform}: nothing logs {piece!r}"

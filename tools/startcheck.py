@@ -14,7 +14,10 @@ import argparse
 import re
 import sys
 
-START = "cinder: crash reports "               # the first line of every start, on every system
+# What a start begins with. Windows logs its hooks before "vpcore loaded", so that line is too late; "start: Cinder " is
+# the first line of all, and builds without it have the other one, still before the hooks.
+START = {"win": ("start: Cinder ", "vpcore: crash log on in "), "linux": "cinder: crash reports ", "osx": "cinder: crash reports "}
+BATCHES = ("gateway", "rest", "Cinder")       # Windows puts its hooks in in these groups, each with a line that says which didn't go in
 PAGES_OFF = ("native pages off", "Cinder pages stay empty")
 # core/rest.cpp and rest_mac.cpp: the log has "ready" once Discord has made its first request itself
 REQUESTS = (("rest: ready",), ("RestAPI off", "REST off", "REST hooks off", "own requests off", "no tokio runtime"))
@@ -30,6 +33,11 @@ def hooks(*names):
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
 LINES = {
     "win": {
+        "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
+        "plugincode": (("js: plugins started in ",), ("js: runtime failed to start", "js: cinder.js failed", "js: stores failed to load")),
+        "gateway": (hooks("gateway_parse_a", "gateway_parse_b", "gateway_on_message", "gateway_ws_next", "ws_buffer_frame_a", "ws_buffer_frame_b"),
+                    ("injection off", "outgoing rewrites off", "no instant delivery", "instant delivery off")),
+        "modals": (("modal: ready",), ("modals off",)),
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
         "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF + ("settings pages and plugin modals off",)),
         "plugins": (("native page: ready",), PAGES_OFF + ("settings pages and plugin modals off",) + ("no text fields", "text options read-only")),
@@ -47,6 +55,7 @@ LINES = {
         "plugins": (("native page: ready",), PAGES_OFF + ("no text fields", "text options read-only")),
         "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
         "text": (("inline icons: paint_line hook ",), ("icons in text are left blank",)),
+        "modals": (("modal: ready",), ("modals off",)),
     },
     "osx": {
         "settings": (ENTRY + ("settings entry: pages ",), ("no Cinder category",)),
@@ -61,9 +70,9 @@ LINES = {
         "requests": REQUESTS,
     },
 }
-NAMES = {"settings": "Cinder in Discord's settings", "pages": "Cinder's settings pages", "plugins": "Plugin list and its settings",
+NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "Discord's live connection", "settings": "Cinder in Discord's settings", "pages": "Cinder's settings pages", "plugins": "Plugin list and its settings",
          "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
-         "toasts": "Toasts", "notices": "Notice bar",
+         "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
          "requests": "Cinder's own web requests"}
 STATUS = {"toast: hook ", "inline icons: paint_line hook "}
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
@@ -72,10 +81,10 @@ LOOK = """The log can't show how it looks. Open these before you call this build
   3. A server with PlatformIndicators on: are there icons, not words, next to the names?"""
 
 
-def last_start(text):
+def last_start(text, platform):
     """The lines of the last start, without their times; [] when there is none."""
     lines = [re.sub(r"^\d\d:\d\d:\d\d[.,]\d+ ", "", x) for x in text.splitlines()]
-    starts = [i for i, x in enumerate(lines) if x.startswith(START)]
+    starts = [i for i, x in enumerate(lines) if x.startswith(START[platform])]
     return lines[starts[-1]:] if starts else []
 
 
@@ -91,19 +100,29 @@ def there(piece, lines):
     return False, None
 
 
+def not_in(lines):
+    """[(the line of a group of hooks, what it says didn't go in)]. A hook without a name stands there as its address."""
+    found = [(x, re.findall(r"; (?:NOT in|off again with them): ([^;]*)", x)) for x in lines if x.startswith("hooks: batch ")]
+    return [(x, " ".join(out)) for x, out in found if out]
+
+
 def check(text, platform):
     """{feature: ("ready" | "off" | "no word", why)} of the last start, or None when there is no start in it."""
-    lines = last_start(text)
+    lines = last_start(text, platform)
     if not lines:
         return None
-    out = {}
+    out, failed = {}, not_in(lines)
     for feature, (needed, off) in LINES[platform].items():
         said = next((x for x in lines if any(o in x for o in off)), None)
+        if feature == "hooks" and failed:
+            said = said or failed[0][0]
         silent = []
         for piece in needed:
             ways = [there(way, lines) for way in piece.split("|")]
-            if not any(ok for ok, _ in ways):
-                said = said or next((x for _, x in ways if x), None)
+            # "hook X: MH_OK (queued)" was written before its group went in: the group's line has the last word
+            late = [next((x for x, gone in failed if way.startswith("hook ") and re.search(rf"\b{way[5:]}\b", gone)), None) for way in piece.split("|")]
+            if not any(ok and not gone for (ok, _), gone in zip(ways, late)):
+                said = said or next((x for x in late if x), None) or next((x for _, x in ways if x), None)
                 silent.append(piece.strip())
         out[feature] = ("off", said) if said else ("no word", f"the log doesn't say: {', '.join(silent)}") if silent else ("ready", "")
     return out
@@ -120,7 +139,7 @@ def main(argv=None):
         print("There is no start of Cinder in this log.")
         return 2
     for feature, name in NAMES.items():
-        state, why = found.get(feature, ("not on this system yet", ""))
+        state, why = found.get(feature, ("not checked on this system", ""))
         print(f"{name + ':':<38} {state}" + (f" ({why})" if why else ""))
     print("\n" + LOOK)
     return 0 if all(state == "ready" for state, _ in found.values()) else 1

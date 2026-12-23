@@ -26,6 +26,7 @@ Missing = collections.namedtuple("Missing", "loses names reason")      # reason:
 
 # {feature: what people would lose, as the rest of "On Mac ..."}
 LOSES = {
+    "base": "Cinder's core would lack parts it can't do without",
     "settings": "Cinder would be missing in Discord's settings",
     "pages": "Cinder's settings pages would be empty",
     "plugins": "the plugin list would lack switches, dropdowns, the search box or text settings",
@@ -33,13 +34,13 @@ LOSES = {
     "text": "icons and colours in text would be missing, so PlatformIndicators and others show words or nothing",
     "menu": "plugins would have no entries in the message menu",
     "toasts": "Cinder's short messages (toasts) would be missing",
-    "notices": "Cinder's notice bar would be missing",
+    "notices": "Cinder's notice bar would be missing, or have no button",
+    "modals": "Cinder's windows inside Discord (plugin settings, questions) would not open",
     "requests": "Cinder's own web requests would not work, or be wrong",
-    "events": "what Cinder sends into Discord's live connection could break it",
+    "events": "what Cinder puts into Discord's live connection could break it",
 }
 
 # One need per word: a symbol, or #field. a|b: one of the two is enough. a+b: both together. a?b: b, when the map has a.
-# #field=1/2: the field, and with a value the runtime knows.
 # Elements: ui/native_page.cpp native_page_init, what turns "native pages off" everywhere
 ELEMENTS = "ui_div ui_gap ui_items_center ui_child_div ui_child_str ui_child_any ui_div_into_any"
 WIDGETS = "ui_switch_new ui_switch_row ui_button_new ui_child_button ui_select_new ui_select_label ui_select_options ui_select_value ui_select_into_any"
@@ -50,7 +51,8 @@ TEXT_FIELDS = ("ui_field_state_new ui_field_state_text ui_text_input_new ui_text
 ENTRY = "settings_page_title settings_page_visible settings_category_header settings_page_icons settings_page_dispatch"
 # core/rest.cpp and platform/mac/rest_mac.cpp build a request's options themselves, for these two layouts
 REQUESTS = ("rest_request rest_future_poll rest_future_drop bytes_static_clone tokio_try_current tokio_enter rust_dealloc "
-            "#rest_opts_size=0x2a0/0x2b8")
+            "#rest_opts_size")
+MODALS = "modal_open modal_close modal_opts_vtable_lea workspace_lookup smol_str_new"
 EVENTS = "gateway_ws_next?#ws_message_tag"
 NOTICES = "shown_notice_get shown_notice_set shown_notice_clear shown_notice_render_ret"
 
@@ -64,14 +66,19 @@ MAC_WIDGETS = f"{WIDGETS} ui_switch_inner_label ui_switch_inner_description ui_s
 # {(platform, arch): {feature: needs}}: the systems that have a Cinder. No map of another one is looked at.
 NEEDS = {
     ("win", "x64"): {
+        # what patcher/cinder_symbols.py calls required: the patcher refuses a build without them, so signing does too
+        "base": "gateway_peek gateway_parse_a gateway_parse_b gateway_decode gateway_on_message gateway_decode_text gateway_poll "
+                "gateway_ws_next ws_buffer_frame_a ws_buffer_frame_b bytes_static_clone rest_request rest_encode_body rest_future_poll "
+                "rest_future_drop text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs icon_names",
         "settings": f"{ENTRY} settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page",
         "pages": f"{WIN} {WIN_WIDGETS}",
         "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS}",
         "version": f"ui_site_settings_footer {WIN}",
         "text": "text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs paint_svg #text_run_size",
         "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
-        "toasts": "toast_show theme_current",
-        "notices": f"{NOTICES} shown_notice_dismiss_click string_clone",
+        "toasts": "toast_show theme_current smolstr_new",
+        "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new smolstr_new",      # the last two: its button
+        "modals": MODALS,
         "requests": REQUESTS,
         "events": EVENTS,
     },
@@ -81,6 +88,7 @@ NEEDS = {
         "plugins": f"{LINUX_WIDGETS} {TEXT_FIELDS} #ui_field_set_value_vtable #ui_text_input_size",
         "version": f"ui_site_settings_footer {LINUX}",
         "text": "paint_line paint_svg #text_run_size",
+        "modals": f"{MODALS} window_request_frame",
     },
     ("osx", "arm64"): {
         "settings": f"{ENTRY} settings_set_page settings_category_table settings_page_dispatch_table #settings_page_off",
@@ -97,7 +105,23 @@ NEEDS = {
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
 NOT_YET = {("linux", "x64"): {"menu": "message_menu_item", "toasts": "toast_show", "notices": "shown_notice_get",
-                               "requests": "rest_request", "events": "gateway_ws_next"}}
+                               "requests": "rest_request", "events": "gateway_ws_next"},
+           ("osx", "arm64"): {"modals": "modal_open"}}
+# A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
+# limits of the sizes are the runtime's own buffers (win_dims in ui/native_page.cpp).
+REQUEST_SIZES = {"rest_opts_size": (0x2a0, 0x2b8)}
+TAKES = {
+    ("win", "x64"): REQUEST_SIZES | {
+        "ui_style_box": range(0x100, 0x1000, 8), "text_run_size": range(0x20, 0x81, 8),
+        "ui_switch_size": range(1, 0x281), "ui_switch_inner": range(1, 0x201), "ui_switch_slot": range(1, 0x281),
+        "ui_button_size": range(1, 0x361), "ui_button_slot": range(1, 0x361),
+        "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
+    },
+    ("osx", "arm64"): REQUEST_SIZES,
+}
+# (part, bytes, whole): the part and that many bytes have to fit into the whole
+FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
+                         ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}
 # Needed, although the runtime doesn't ask for them yet: it uses fixed values on the Mac, which are wrong since 2.0.101989.
 AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES} #text_run_size #rest_opts_size #ws_message_tag"}
 
@@ -121,7 +145,9 @@ NICE = {
     "text_align_x": "icons in text that isn't left-aligned",
     "paint_image #render_image_shift": "pictures in text",
     "#text_paint_app": "nothing: the runtime has another way",
-    "message_notice_new": "the notice bar's colour and button",
+    "message_notice_new": "the notice bar's colour and button, on the Mac",
+    "app_refresh_windows": "a setting changed in a window shows late",
+    "#request_frame_force": "pages redraw a little late on Linux",
     # other parts of Cinder in the same files, each off by itself
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",
@@ -139,15 +165,34 @@ NICE = {
 }
 
 
+def _value(m, field):
+    fields = m.get("fields")
+    return fields.get(field) if isinstance(fields, dict) else None
+
+
+def _hex(value):
+    return hex(value) if type(value) is int else repr(value)[:40]
+
+
 def _wrong(m, name):
-    """None when m has the name, else how to say what is wrong with it."""
-    field, (name, _, known) = name.startswith("#"), name.lstrip("#").partition("=")
-    part = m.get("fields" if field else "symbols")
-    value = part.get(name) if isinstance(part, dict) else None
+    """None when m has the name, and a value the runtime takes; else how to say what is wrong with it."""
+    if not name.startswith("#"):
+        part = m.get("symbols")
+        return None if isinstance(part, dict) and part.get(name) is not None else name
+    name = name[1:]
+    value, system = _value(m, name), _where(m)[0]
     if value is None:
-        return f"{name} (a field)" if field else name
-    if known and value not in [int(k, 0) for k in known.split("/")]:
-        return f"{name} (a field: the runtime knows {known.replace('/', ' and ')}, not {hex(value) if isinstance(value, int) else 'this'})"
+        return f"{name} (a field)"
+    takes = TAKES.get(system, {}).get(name)
+    if takes is not None and (type(value) is not int or value not in takes):
+        if isinstance(takes, range) and type(value) is int and value >= takes.stop:
+            return f"{name} (a field: {_hex(value)} is more than the {_hex(takes[-1])} the runtime has room for, so the runtime has to change)"
+        return f"{name} (a field: the runtime doesn't take {_hex(value)}" + ("" if isinstance(takes, range) else
+                                                                           f", it knows {' and '.join(map(hex, takes))}") + ")"
+    for part, more, whole in FITS.get(system, ()):
+        size = _value(m, whole)
+        if part == name and type(size) is int and value + more > size:
+            return f"{name} (a field: {_hex(value)} doesn't fit into {whole}, {_hex(size)})"
     return None
 
 
@@ -164,22 +209,27 @@ def lacks(m, needs):
 
 
 @functools.lru_cache(maxsize=1)
-def exceptions():
-    """map_exceptions.json: {map name: {feature: reason}}. One that isn't right raises ValueError: it is read before
-    a signature, so nothing is guessed."""
-    with open(EXCEPTIONS, encoding="utf-8") as f:
-        said = json.load(f)
-    if not isinstance(said, dict):
-        raise ValueError("map_exceptions.json isn't a list of maps")
-    systems = {f"{p}-{a}": NEEDS[p, a] for p, a in NEEDS}
-    for name, features in said.items():
-        system = next((s for s in systems if f"-{s}-" in name and name.endswith(".json")), None)
-        if not system or not isinstance(features, dict) or not features:
-            raise ValueError(f"map_exceptions.json: {name!r} isn't the name of a map with features")
-        for feature, why in features.items():
-            if feature not in systems[system] or not isinstance(why, str) or len(why.split()) < 3:
-                raise ValueError(f"map_exceptions.json: {name}: {feature!r} isn't a feature there, or has no reason")
-    return said
+def _all_exceptions():
+    try:
+        with open(EXCEPTIONS, encoding="utf-8") as f:
+            said = json.load(f)
+    except (OSError, ValueError) as e:
+        return {}, f"map_exceptions.json can't be read, so it allows nothing: {type(e).__name__}"
+    return (said, None) if isinstance(said, dict) else ({}, "map_exceptions.json isn't a list of maps, so it allows nothing")
+
+
+def exceptions(name):
+    """({feature: reason}, [what is wrong]) of map_exceptions.json for the map of this name. An entry that isn't right
+    allows nothing, and it stops no other map."""
+    said, wrong = _all_exceptions()
+    if wrong or name not in said:
+        return {}, [wrong] if wrong else []
+    features = said[name]
+    system = next((NEEDS[p, a] for p, a in NEEDS if f"-{p}-{a}-" in name and name.endswith(".json")), {})
+    if not isinstance(features, dict) or not features:
+        return {}, [f"The entry of {name} in map_exceptions.json has no features, so it allows nothing"]
+    good = {f: why for f, why in features.items() if f in system and isinstance(why, str) and len(why.split()) >= 3}
+    return good, [f"{f!r} in map_exceptions.json isn't a feature of {name}, or has no reason, so it allows nothing" for f in features if f not in good]
 
 
 def _where(m):
@@ -197,9 +247,10 @@ def missing(m):
     """{feature: Missing(what people would lose, the names of what is missing, the reason of the exception or None)}
     of what the map m lacks; {} when it has everything, or for a system without a Cinder."""
     system, name = _where(m)
-    allowed = exceptions().get(name, {})
-    out = {}
-    for feature, needs in NEEDS.get(system, {}).items():
+    if system not in NEEDS:
+        return {}
+    (allowed, _), out = exceptions(name), {}
+    for feature, needs in NEEDS[system].items():
         gone = lacks(m, needs)
         if gone:
             out[feature] = Missing(LOSES[feature], gone, allowed.get(feature))
@@ -229,10 +280,13 @@ def why_not(m):
 
 
 def excepted(m):
-    """The exceptions of the map m as sentences: those it uses, and those it doesn't need any more."""
+    """The exceptions of the map m as sentences: those it uses, those it doesn't need any more, and what is wrong with them."""
+    if not known(m):
+        return []
     gone, (_, name) = missing(m), _where(m)
-    return [f"EXCEPTION, {_sentence(m, [gone[f]])}. Allowed because: {why}" if f in gone else
-            f"The exception for {f!r} isn't needed any more: take it out of tools/map_exceptions.json" for f, why in exceptions().get(name, {}).items()]
+    allowed, wrong = exceptions(name)
+    return wrong + [f"EXCEPTION, {_sentence(m, [gone[f]])}. Allowed because: {why}" if f in gone else
+            f"The exception for {f!r} isn't needed any more: take it out of tools/map_exceptions.json" for f, why in allowed.items()]
 
 
 def main(argv=None):

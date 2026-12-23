@@ -190,10 +190,10 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 
 ### Must-haves
 
-A map can pass every check of its bytes and still leave Cinder's settings pages empty. `tools/mapneeds.py` lists, by feature and system, the symbols and fields that must be there. Some fields must also have a value that the runtime knows. Without one of them the map is `experimental`, and no command signs it, `--unchecked` or not. Maps that are signed already stay as they are.
+A map can pass every check of its bytes and still leave Cinder's settings pages empty. `tools/mapneeds.py` lists, by feature and system, the symbols and fields that must be there. Some fields must also have a value that the runtime takes: a widget of Discord that got larger than the runtime's buffer for it stops the map, and the message says that the runtime has to change. Without one of them the map is `experimental`, and no command signs it, `--unchecked` or not. Maps that are signed already stay as they are.
 
 - **See what is missing:** `python tools/mapneeds.py MAP.json`.
-- **An exception** is an entry in `tools/map_exceptions.json`, for one map and one feature, with the reason: `{"<channel>-<platform>-<arch>-<build>.json": {"toasts": "why this map may go without them"}}`. Every report shows it.
+- **An exception** is an entry in `tools/map_exceptions.json`, for one map and one feature, with the reason: `{"<channel>-<platform>-<arch>-<build>.json": {"toasts": "why this map may go without them"}}`. Every report shows it. An entry that isn't right allows nothing, and stops no other map.
 - **When the runtime asks for a new symbol or field** in one of these features, `tools/test_mapneeds.py` fails until it is in the list.
 - **After a start on a real machine:** `python3 tools/startcheck.py LOG` says for each feature whether it came up (`LOG`: `vpcore.log` in Cinder's folder, `cinder.log` on a Mac). Make it the last step of every test build: it exits 1 when a feature is off. It is one file, so it can be copied to a Mac or a VM. Then look at the three things it names: a log can't show how it looks.
 
