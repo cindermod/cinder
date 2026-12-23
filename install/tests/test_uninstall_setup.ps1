@@ -90,6 +90,7 @@ foreach ($case in 'only the folder', 'only the record', 'neither', 'nothing at a
     $script:Record = @{ phoenix_owned = "$h\themes\mine" }
     Put "$h\themes\mine\files\Discord.exe" 'x'; Put "$h\themes\own\a.css" 'x'
     [IO.Directory]::SetCreationTimeUtc("$h\themes\own", [DateTime]::UtcNow.AddDays(-1))
+    [IO.Directory]::SetCreationTimeUtc("$h\themes", [DateTime]::UtcNow.AddDays(-1))   # (made in the same moment as mine, it would count as that one)
     # (Is-Recorded asks for its folder with \\?\ in front, and for the record without)
     function Real-Path([string]$Path) {
         if ($script:Case1 -in 'neither', 'nothing at all' -or $Path.StartsWith('\\?\') -ne ($script:Case1 -eq 'only the folder')) { return '' }
