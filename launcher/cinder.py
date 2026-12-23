@@ -326,9 +326,24 @@ log = logging.getLogger("cinder")
 
 # ---------------------------------------------------------------- decisions (unit tested)
 
-def check_build(build_dir, src_dir, *, runtime, app_access, patcher_hash, with_runtime=True):
+# What tells the watcher that Discord.exe is still the file it has read: reading its 500 MB again at every
+# look is steady work for nothing. It misses a file that was written in place, at the same size, and got its
+# old times back. That is fine: only the watcher goes by it. The next start of Cinder, every build and
+# --doctor read the whole file, so that start finds the change and builds then.
+def file_key(path):
+    """The file's size, times and id, or None when they can't be read or the drive has no file ids."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino, st.st_dev) if st.st_ino else None
+
+
+def check_build(build_dir, src_dir, *, runtime, app_access, patcher_hash, with_runtime=True, seen=None):
     """None if build_dir is a usable, current build of src_dir; else why it must be rebuilt.
-    with_runtime=False checks a --gate-only build (patches only, no cindercore.dll)."""
+    with_runtime=False checks a --gate-only build (patches only, no cindercore.dll).
+    seen: a dict that the watcher keeps, so an unchanged Discord.exe is read only once. Only a file
+    that is the one in build.json is remembered, never one that differs or changed while it was read."""
     manifest = os.path.join(build_dir, "build.json")
     if not os.path.isfile(manifest):
         return "not built yet"
@@ -360,8 +375,14 @@ def check_build(build_dir, src_dir, *, runtime, app_access, patcher_hash, with_r
     if with_runtime and os.path.isfile(runtime) and info["runtime_sha256"] != buildinfo.sha256_file(runtime):
         return f"{buildinfo.RUNTIME_DLL} changed"
     recorded = (info.get("sources") or {}).get(exe)
-    if not recorded or recorded != buildinfo.sha256_file(os.path.join(src_dir, exe)):
+    path = os.path.join(src_dir, exe)
+    key = file_key(path) if seen is not None else None
+    if recorded and key and seen.get(path) == (key, recorded):
+        return None
+    if not recorded or recorded != buildinfo.sha256_file(path):
         return f"official {exe} changed"
+    if key and key == file_key(path):
+        seen[path] = (key, recorded)
     return None
 
 
@@ -1654,6 +1675,7 @@ def watch(a):
     asked = set()  # builds install.ps1 -CheckUpdate already ran for, without an error
     next_at = {}   # build name -> when it is checked again after CHECK_ASKED or CHECK_FAILED (monotonic: a changed clock doesn't matter)
     downloads = {}  # build name -> how often its check ended with CHECK_FAILED
+    seen = {}      # Discord.exe files that were read and are the ones of their builds (check_build)
     if buildinfo.FROZEN:
         with contextlib.suppress(OSError):
             paths = updater.Paths(CINDER_HOME)
@@ -1678,7 +1700,7 @@ def watch(a):
             waits = time.monotonic() < next_at.get(name, 0)
             if name and name not in asked and not waits and cfg.get("check_update") and \
                     check_build(os.path.join(a.out, name), os.path.join(a.source, name), runtime=a.runtime,
-                                app_access=config_app_access(cfg), patcher_hash=buildinfo.patcher_hash()):
+                                app_access=config_app_access(cfg), patcher_hash=buildinfo.patcher_hash(), seen=seen):
                 # A Discord build Cinder has not built yet: let the installer check that a Cinder
                 # release supports it, and ask what to do when none does (it may pause Cinder).
                 checked = name
@@ -1713,7 +1735,7 @@ def watch(a):
                 src, dst = os.path.join(a.source, name), os.path.join(a.out, name)
                 phash = buildinfo.patcher_hash()
                 key = (phash, os.path.getmtime(a.runtime) if os.path.isfile(a.runtime) else 0)
-                reason = check_build(dst, src, runtime=a.runtime, app_access=config_app_access(cfg), patcher_hash=phash)
+                reason = check_build(dst, src, runtime=a.runtime, app_access=config_app_access(cfg), patcher_hash=phash, seen=seen)
                 running = reason and failed.get(name) != key and may_build(cfg, name, dst) and buildinfo.running_from(dst)
                 if reason and not may_build(cfg, name, dst):
                     log.info("watch: %s is not patched yet: no check has said that Cinder may run on it", name)
