@@ -386,7 +386,8 @@ Discord the user starts keeps the handler.
 
 - **Launcher** (`launcher/cinder.py`, frozen as `Cinder.exe`): crash detection and the failed-build
   memo; fallback as above. The progress window has an "Open Discord without Cinder now" button
-  (patching goes on in the background and is used at the next start). A second start that finds
+  (patching goes on in the background and is used at the next start). The check of a new Discord version
+  that a start does itself when no watcher runs has the same window. A second start that finds
   another one busy says at once that Cinder is already getting Discord ready, in one waiting window
   with the same button; further starts bring that window to the front, leave their link with it and
   end. Every start of Discord goes through `open_discord`: one at a time (`open.lock`), and none when

@@ -65,6 +65,12 @@ def child(c):
         shutil.copy(c["exe"], os.path.join(out, name, "Discord.exe"))
         return c["ok"], "" if c["ok"] else "boom"
 
+    def check(script, opens=False):
+        note("checks", opens)
+        wait_for("checked")
+        T.write(cinder.CONFIG_PATH, json.dumps({"check_update": script, "allowed": {"2.0.7": "list"}}))
+        return 0
+
     def box(text, flags, timeout=None):
         note("boxes", text)
         if c.get("slow_answer"):
@@ -83,6 +89,7 @@ def child(c):
     cinder.show_window = lambda title: note("front", title) or 1
     cinder.retry_shortcut = lambda on: None
     cinder.run_patcher = patch
+    cinder.check_update = check
     cinder.message_box = box
     import tkinter as tk
 
@@ -154,6 +161,10 @@ class World:
         if "--build-only" not in args and not c.get("no_windows"):
             self.until("windows")
         return p
+
+    def unchecked(self):
+        """No check has said yet that Cinder may run on this Discord, and no watcher is there to do it."""
+        T.write(os.path.join(self.dir, "Cinder", "launcher.json"), json.dumps({"check_update": "install.ps1"}))
 
     def waiting(self, *args, **c):
         n = len(self.notes("windows"))
@@ -313,6 +324,68 @@ def test_a_start_that_waits_can_patch_when_the_first_was_killed(w):
     w.go()
     w.done(second)
     assert w.settled() == [("open", w.cinder, "")]
+
+
+def test_a_long_check_has_a_window_and_discord_opens_after_it(w):
+    w.unchecked()
+    p = w.waiting()
+    assert w.notes("windows") == ["progress"] and w.notes("checks") == [True] and not w.discord()
+    w.go()
+    w.go("checked")
+    w.done(p)
+    assert w.settled() == [("open", w.cinder, "")] and not w.notes("boxes")
+    w.quit()
+    w.done(w.start())       # nothing to check any more
+    assert len(w.notes("checks")) == 1 and w.notes("windows") == ["progress"] * 2      # (the second: the patcher's)
+
+
+def test_a_quick_check_has_no_window(w):
+    w.unchecked()
+    w.go("checked")
+    p = w.first()
+    assert w.notes("checks") == [True] and w.notes("windows") == ["progress"]      # (the patcher's)
+    w.go()
+    w.done(p)
+
+
+def test_the_check_goes_on_after_discord_without_cinder(w):
+    w.unchecked()
+    p = w.waiting("--", LINK, press="stock")
+    w.until("discord")
+    assert p.poll() is None and w.discord() == [("open", w.stock, LINK)]
+    w.settled()
+    w.quit()                # closed again before the check is through: it doesn't come back by itself
+    w.go("checked")
+    assert w.done(p) == 0
+    assert w.settled() == [("open", w.stock, LINK)] and not w.notes("busy") and not w.notes("boxes")
+
+
+def test_more_clicks_during_a_check_get_the_same_choice(w):
+    w.unchecked()
+    p = w.waiting()
+    other, third = "discord://-/channels/9/9", "discord://-/channels/3/3"
+    window = w.waiting("--", other, press="stock", when="press")
+    w.done(w.start("--", third))
+    assert w.notes("windows") == ["progress", "waiting"] and "Cinder" in w.notes("front") and cinder.WAIT_TITLE in w.notes("front")
+    w.go("press")
+    assert w.done(window) == 0 and p.poll() is None
+    assert w.settled(2) == [("open", w.stock, other), ("handed", w.stock, third)]
+    w.until("closed", 2)    # the first one's window goes too
+    w.go("checked")
+    w.done(p)
+    assert len(w.settled(2)) == 2 and w.notes("checks") == [True] and not w.notes("busy")
+
+
+def test_a_second_click_goes_on_when_the_check_is_through(w):
+    w.unchecked()
+    p = w.waiting()
+    window = w.waiting("--", LINK)
+    w.go()
+    w.go("checked")
+    w.done(p, window)
+    rows = w.settled()
+    assert [r[:2] for r in rows if r[0] == "open"] == [("open", w.cinder)] and LINK in [r[2] for r in rows]
+    assert w.notes("checks") == [True] and len(w.notes("busy")) == 1 and not w.notes("boxes")
 
 
 @pytest.mark.parametrize("state", ["applying", "rollback-pending"])

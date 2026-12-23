@@ -1595,10 +1595,16 @@ def test_opening_discord_before_the_check(tmp_path):
     assert e.run("--build-only") == 0 and e.patcher_calls == [] and len(e.started) == 1
     checks = []
     for watcher, args, count in ((True, (), 0), (False, ("--stock",), 0), (False, ("--build-only",), 0), (False, (), 1)):
-        with mock.patch.object(cinder, "check_update", checks.append), mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+        with mock.patch.object(cinder, "check_update", lambda path, opens: checks.append((path, opens))), mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), \
+                mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state), \
+                mock.patch.object(cinder, "with_progress", lambda title, text, fn, **kw: fn()), \
                 mock.patch.object(cinder.updater, "lock_held", lambda p: watcher and p.endswith("watch.lock")):
-            cinder.check_before_start(e.args(*args))             # the watcher does it, when there is one
-        assert checks == [script] * count
+            assert cinder.check_before_start(e.args(*args)) is False     # the watcher does it, when there is one
+            if count:                                                    # a click while Discord is open is for that one
+                a = e.args(*args)
+                a.was_open = True
+                assert cinder.check_before_start(a) is False
+        assert checks == [(script, True)] * count
     assert e.run("--build-only", "--allow-build") == 0 and len(e.patcher_calls) == 1                 # an installer
     assert _json(e.config)["allowed"] == {"2.0.7": "install"}
 
@@ -1623,6 +1629,45 @@ def test_a_build_allowed_by_a_map_never_scans(tmp_path):
     assert asked == [{"maps_only": True}] * 3 and _json(e.config)["paused"] == "2.0.7"
 
 
+def test_the_order_of_a_start(tmp_path):
+    """An update that goes in is looked for before the check and again after it, as the check can take minutes. And the
+    check never has launcher.lock: the watcher's builds and an update would wait for it."""
+    e, did = Env(tmp_path), []
+
+    @cinder.contextlib.contextmanager
+    def lock(path, timeout=900):
+        did.append(os.path.basename(path))
+        yield
+        did.append("free")
+
+    def start(installs=(), over=False):
+        del did[:]
+        looks = list(installs)
+        with mock.patch.object(cinder, "installing_now", lambda a: did.append("look") or bool(looks and looks.pop(0))), \
+                mock.patch.object(cinder, "check_before_start", lambda a: did.append("check") or over), \
+                mock.patch.object(cinder, "launch", lambda a: did.append("launch") or setattr(a, "started", None) or 0), \
+                mock.patch.object(cinder, "message_box", lambda text, *flags, **k: did.append(text)), \
+                mock.patch.object(cinder, "single_instance", lock), mock.patch.object(cinder, "setup_logging", lambda: None), \
+                mock.patch.object(cinder, "pass_on_links", lambda a: None), mock.patch.object(cinder, "discord_exe", lambda a: None), \
+                mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state):
+            assert cinder.main(["--source", e.source, "--out", e.out, "--runtime", e.runtime]) == 0
+        return did
+    assert start() == ["look", "check", "look", "launcher.lock", "launch", "free"]
+    assert start(installs=[True]) == ["look"]
+    assert start(installs=[False, True]) == ["look", "check", "look"]
+    assert start(over=True) == ["look", "check"]                   # Discord was opened meanwhile
+
+
+def test_the_script_opens_discord_only_for_a_click(tmp_path):
+    """An uninstall chosen in its question ends the start that waits. The watcher's check opens nothing."""
+    script, envs = write(str(tmp_path / "install.ps1"), "#"), []
+    with mock.patch.object(cinder.subprocess, "call", lambda cmd, env=None, **k: envs.append(env) or 0):
+        assert cinder.check_update(script) == 0 and cinder.check_update(script, opens=True) == 0
+    assert envs[0] is None and envs[1] == {**os.environ, "CINDER_OPENS_DISCORD": "1"}
+    with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
+        assert "if (-not $env:CINDER_OPENS_DISCORD " in f.read()
+
+
 def test_two_quick_starts_check_once(tmp_path):
     """The second one waits for the first one's answer, whatever it is, and never asks the user again."""
     windows_only("the lock is Windows' own")
@@ -1638,7 +1683,7 @@ def test_a_lock_that_cannot_be_opened_stops_no_check(tmp_path):
     with mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)):
         with mock.patch.object(cinder, "check_update", lambda path: asked.append(path) or 0):
             assert cinder.run_check_update(script) == 0 and asked == [script]
-            assert cinder.run_check_update(lambda: script, wait=5) == 0 and asked == [script] * 2
+            assert cinder.run_check_update(lambda: script, busy="busy") == 0 and asked == [script] * 2
 
         def broken(path):                                  # the check's own errors are not taken for the lock's
             asked.append(path)
@@ -1667,24 +1712,32 @@ def _two_starts(tmp_path, answer):
     asked, waited = [], []
 
     def second():
-        cinder.check_before_start(e.args())
+        assert cinder.check_before_start(e.args()) is False
         waited.append(len(asked))
 
-    def check(path):
+    def window(text, button, look):      # the waiting window, with the way out
+        windows.append(button)
+        while not look():
+            time.sleep(0.02)
+        return "turn"
+
+    def check(path, opens):
         asked.append(path)
         assert cinder.run_check_update(script) is None          # the watcher doesn't wait: it comes back next round
         t = cinder.threading.Thread(target=second)
         t.start()
         t.join(1)
-        assert t.is_alive() and not waited
+        assert t.is_alive() and not waited and windows == [True]
         if answer:
             e.configure(check_update=script, allowed={"2.0.7": answer})
         threads.append(t)
         return 0
-    threads = []
+    threads, windows = [], []
     with mock.patch.object(cinder, "check_update", check), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+            mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "with_progress", lambda title, text, fn, **kw: fn()), \
+            mock.patch.object(cinder, "wait_window", window), mock.patch.object(cinder, "show_window", lambda title: 1), \
             mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), mock.patch.object(cinder.updater, "lock_held", lambda p: False):
-        cinder.check_before_start(e.args())
+        assert cinder.check_before_start(e.args()) is False
         threads[0].join(10)
         assert asked == [script] and waited == [1]
         assert cinder.run_check_update(lambda: None) is None and asked == [script]     # nothing to check any more

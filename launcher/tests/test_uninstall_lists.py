@@ -457,7 +457,7 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
         monkeypatch.setenv(n, v)
     guard = ("if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:USERNAME -eq 'runneradmin') -and\n"
              "    ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {\n")
-    for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder", "swap_recovery", "failed_download", "map_permission"):
+    for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder", "swap_recovery", "failed_download", "map_permission", "running_discord"):
         text = (ROOT / f"install/tests/test_{n}.ps1").read_text(encoding="utf-8-sig")
         assert guard in text and all(x.startswith("#") for x in text[:text.index(guard)].splitlines()), n
     for n in ("kept", "newest", "phoenix"):

@@ -496,7 +496,9 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   Discord that the check itself downloaded gets a check of its own in the next round, and a pause for the one before
   it stays until the new one is there. When the user answered the question and the download then failed, the watcher
   checks and asks again after an hour; when a download or the unpacking failed without a question, after 5 minutes,
-  then 15, then every hour. A check by hand does it at once. Only one check runs at a time (`check.lock`). When the
+  then 15, then every hour. A check by hand does it at once. Only one check runs at a time (`check.lock`). It never
+  removes a Discord that runs, and keeps the build before the new one until the next update. When the check began with a
+  click on Discord and the user chooses to uninstall Cinder in its question, the script opens Discord afterwards. When the
   server offers a release older than the installed one, its list doesn't count: a new Discord then needs a map that fits.
   A version that is already paused stays paused as long as the server offers that older release, even when a signed map fits it.
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
@@ -732,6 +734,7 @@ powershell -File install/tests/test_restore_shortcuts.ps1                       
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does
 powershell -File install/tests/test_failed_download.ps1                                 # a failed download leaves nothing, one that can't fit doesn't start
+powershell -File install/tests/test_running_discord.ps1                                 # a check never removes a Discord that runs or can be opened; Discord opens after an uninstall
 ```
 
 The tests that really install, uninstall or delete refuse to start unless it is one of GitHub's own runners, or a virtual machine made
