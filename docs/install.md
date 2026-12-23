@@ -451,6 +451,11 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
 - Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`; on
   Windows also a build that isn't listed when a [signed patch map](patch-maps.md#installing-from-a-map)
   fits it exactly. While Cinder is paused for a build, the watcher looks for such a map every 6 hours).
+  On Windows the answer goes into `launcher.json` as `"allowed": {"<build>": "list" | "map" | "try" | "install" |
+  "release"}`, and the launcher patches a new build only once it is there (`may_build`), or when Cinder ran on that
+  build before. So when the check fails (no connection), Discord starts without Cinder and the watcher tries
+  again every round. The installers allow the build they set up (`Cinder.exe --build-only --allow-build`). A
+  Discord that the check itself downloaded gets a check of its own in the next round.
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
   On Linux and macOS, `install.sh` asks for confirmation with `[y/N]` in a terminal or **Update**
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.
@@ -459,6 +464,9 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   [Windows update setting](updater.md). In the default notification mode, it asks in a
   window while Cinder is paused. Automatic mode installs when Discord with Cinder closes.
   With updates off, use the installer to update manually.
+- Known not to work (Windows, `"status": "bad"` in the list): never patched, and that goes before a fitting map, an
+  earlier "try it" and an earlier skip. The watcher reads the list every 6 hours for the build in use too: when it
+  is bad by now, Cinder is paused for it and says so in a window. No Cinder update ends that pause while its list calls the build bad.
 - Not supported: asks (window with `--gui`: osascript, zenity/kdialog, WinForms; default first):
   1. **Update Discord, pause Cinder until it supports it** (default). Windows `launcher.json`
      `"paused": "<build>"`, Linux/macOS the `paused` file in the Cinder data folder (line 1 the
@@ -677,6 +685,7 @@ pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]  
 sh install/tests/test_uninstall_keeps.sh                                                # what stays when something cannot be put back
 sh installer/mac/tests/uninstall_keeps.sh                                              # the same for Cinder Installer.app (macOS)
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back
+powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does
 ```
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).

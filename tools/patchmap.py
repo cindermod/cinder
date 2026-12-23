@@ -124,9 +124,10 @@ def _in_folder(folder, rel):
     return os.path.join(folder, *rel.replace("\\", "/").split("/"))
 
 
-def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None):
+def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None, removed=()):
     """A map (with "signature": null) from a patcher output folder (build.json, vp-symbols.json and
-    the patched files)."""
+    the patched files). removed: symbols and fields that are wrong: they are left out, and builds that
+    have them from an older map or a scan lose them."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {STATUSES}")
     with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
@@ -168,6 +169,12 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
 
     missing = sorted(w["patch"].split(":", 1)[1] for w in info.get("warnings", [])
                      if w.get("patch", "").startswith("symbol:"))
+    fields = dict(vp.get("fields", {}))
+    for name in removed:
+        if symbols.pop(name, None):
+            missing = sorted({*missing, name})
+        elif fields.pop(name, None) is None and name not in missing:
+            raise ValueError(f"{name!r} can't be removed: the build has no such symbol or field")
     m = {
         "format": FORMAT,
         "status": status,
@@ -176,8 +183,9 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
         "files": files,
         "edits": edits,
         "symbols": symbols,
-        "fields": vp.get("fields", {}),
+        "fields": fields,
         "missing": missing,
+        **({"removed": sorted(set(removed))} if removed else {}),
         # when the finders ran. Signed: it says which of two maps for a build is newer (mapapply.supersedes)
         "made": int(os.path.getmtime(os.path.join(folder, "build.json"))),
         "checks": checks or {},
@@ -440,6 +448,8 @@ def main(argv=None):
     b.add_argument("--status", default="experimental", choices=tuple(x for x in STATUSES if x != "verified"),
                    help="'supported' only once the verification gate passed (docs/patch-maps.md)")
     b.add_argument("--checks", help="JSON object of the checks that ran, e.g. '{\"scans\": \"65/65\"}'")
+    b.add_argument("--removed", action="append", default=[], metavar="NAME",
+                   help="leave out this symbol or field, and take it away from builds that have it: it is wrong")
     b.add_argument("-o", "--out", help="write here instead of stdout")
     v = sub.add_parser("verify", help="check a map against an installed build")
     v.add_argument("map")
@@ -500,7 +510,7 @@ def main(argv=None):
         return 0
     if a.cmd == "build":
         m = build_map(a.folder, a.platform, a.arch, a.channel, a.cinder_min, a.status,
-                      json.loads(a.checks) if a.checks else None)
+                      json.loads(a.checks) if a.checks else None, a.removed)
         text = json.dumps(m, indent=1) + "\n"
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:

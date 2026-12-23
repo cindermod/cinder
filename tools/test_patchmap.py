@@ -120,6 +120,15 @@ def test_build_map():
         m = pm.build_map(d, "win", "x64", "canary", "0.36.0", "supported", {"scans": "65/65"})
         assert m["status"] == "supported" and m["checks"] == {"scans": "65/65"}
         json.loads(pm.canonical_json(m))          # it is plain JSON
+        assert "removed" not in m
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0", removed=["gateway_peek", "row_message_id", "menu_user_kind_build"])
+        assert m["symbols"] == {} and m["fields"] == {} and m["missing"] == ["gateway_peek", "menu_user_kind_build"]
+        assert m["removed"] == ["gateway_peek", "menu_user_kind_build", "row_message_id"]
+        try:
+            pm.build_map(d, "win", "x64", "stable", "0.36.0", removed=["not_there"])
+            assert False, "only what is there can be removed"
+        except ValueError as e:
+            assert "not_there" in str(e)
         info = json.load(open(os.path.join(d, "build.json")))
         write(os.path.join(d, "build.json"), json.dumps({**info, "status": "failed"}).encode())
         try:

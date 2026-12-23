@@ -140,6 +140,26 @@ def test_a_discord_that_runs_from_a_map_needs_no_entry_in_the_list(tmp_path):
     assert not updater.runs_from_map(paths, m, "2.0.10")
 
 
+def test_a_release_ends_no_pause_for_a_discord_it_calls_bad(tmp_path):
+    paths = updater.Paths(str(tmp_path))
+    for s, want in (({"discord_builds": [], "discord_bad": ["2.0.8"], "unlisted": "try"}, {"paused": "2.0.8"}),
+                    ({"discord_builds": ["2.0.8"], "discord_bad": [], "unlisted": "pause"}, {"allowed": {"2.0.8": "list"}}),
+                    ({"discord_builds": [], "discord_bad": [], "unlisted": "try"}, {})):
+        updater.write_json(paths.config, {"paused": "2.0.8"})
+        assert bool(updater.unpause(paths, s)) == ("paused" not in want)
+        assert updater.read_json(paths.config) == want
+
+
+def test_which_discord_versions_are_known_bad(tmp_path):
+    paths = updater.Paths(str(tmp_path))
+    m = Web(discord=["2.0.7", "2.0.8"]).manifest
+    m["discord"]["windows-x86_64"]["builds"]["2.0.8"] = {"status": "bad"}
+    with mock.patch.object(updater, "read_manifest", lambda base, opener: (m, base)):
+        for installed, want in (("0.14.0", ["2.0.8"]), (m["version"], ["2.0.8"]), ("9.0.0", [])):     # an older release's list doesn't count
+            with mock.patch.object(updater, "installed_build", lambda p: installed):
+                assert updater.known_bad(paths, {}, {}) == want
+
+
 def test_files_come_from_where_the_manifest_was_served():
     assert updater.files_base(TAG + "/manifest.json") == TAG
     assert updater.join(TAG, "a.zip") == TAG + "/a.zip"
@@ -779,7 +799,7 @@ def test_a_paused_build_is_unpaused_by_a_release_that_supports_it():
     h, w = _staged_home()
     updater.write_json(h.paths.config, {"paused": "phoenix-2.0.7", "source": "x"})
     updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={})
-    assert updater.read_json(h.paths.config) == {"source": "x"}
+    assert updater.read_json(h.paths.config) == {"source": "x", "allowed": {"2.0.7": "list"}}
 
 
 def test_updates_default_to_notify_until_releases_are_signed():
@@ -877,7 +897,7 @@ def test_the_patch_runs_unpaused_and_a_rollback_pauses_again():
     seen = []
     updater.apply_update(h.paths, "0.15.0", run=lambda c: seen.append(updater.read_json(h.paths.config)) or 1,
                          start=h.start, procs={})
-    assert seen == [{"source": "x"}]                                 # --build-only patches, not "paused"
+    assert seen == [{"source": "x", "allowed": {"2.0.7": "list"}}]     # --build-only patches, not "paused"
     assert updater.read_json(h.paths.config) == {"paused": "phoenix-2.0.7", "source": "x"}
 
 

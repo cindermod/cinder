@@ -196,7 +196,7 @@ def as_scanned(build, symbols=("gateway_peek",), **over):
     del info["patch_map"]
     info["edits"] = [{**{k: v for k, v in e.items() if k != "offset" or "kind" in e}, "why": "made up"} for e in info["edits"]]
     info["warnings"] = [{"patch": "Discord.exe:app-access", "error": "not ported"}, {"patch": "symbol:brand_new", "error": "gone"}]
-    (build / "build.json").write_text(json.dumps({**info, "scan": {"found": 1}, **over}))
+    (build / "build.json").write_text(json.dumps({**info, "scan": {"found": 1}, "built": "1970-01-03T00:00:00", **over}))
     vp = {"version": build.name, "symbols": {n: {"rva": 1, "head": "00"} for n in symbols}, "fields": {"row_message_id": 1}}
     (build / "vp-symbols.json").write_text(json.dumps(vp))
 
@@ -233,7 +233,24 @@ REFUSED = {
     "other files": (dict(sources={"Discord.exe": "ab" * 32}), lambda: new_map(), "for other files"),
     "other edits": (dict(edits=[]), lambda: new_map(), "the next build uses it"),
     "needs a newer Cinder": ({}, lambda: new_map(cinder_min="99.0.0"), "newer Cinder"),
+    "much older than the scan": (dict(built="1970-01-10T00:00:00"), lambda: new_map(), "much older than"),
+    "nobody knows when it was scanned": (dict(built=None), lambda: new_map(), "much older than"),
 }
+
+
+def test_a_map_from_the_release_is_not_downloaded_again(built, tmp_path, monkeypatch):
+    """The server has the same file as Cinder's own maps folder, which the build is from."""
+    build, _ = built
+    (build.parent / "maps" / NAME).unlink()
+    tree(str(tmp_path / "srv"), [new_map()])
+    info = json.loads((build / "build.json").read_text())
+    with serve(str(tmp_path / "srv")) as (base, hits):
+        monkeypatch.setenv("CINDER_MAP_URL", base)
+        own = next(p for p in (tmp_path / "srv").rglob(NAME))
+        info["patch_map"].update({"from": str(own), "made": 2000, "not_looked_for": []})
+        (build / "build.json").write_text(json.dumps(info))
+        assert mapapply.refresh_build(str(build), str(build.parent / "maps"))[0] == []
+        assert hits == ["/maps/index.json"]
 
 
 @pytest.mark.parametrize("case", REFUSED)
@@ -270,6 +287,37 @@ def test_a_newer_map_never_takes_anything_away(built, tmp_path, monkeypatch, off
     before, kept = files_of(build), cached(build.parent / "maps")
     gained, said = refresh(build, tmp_path, monkeypatch, offered())
     assert gained == [] and why in said and files_of(build) == before and cached(build.parent / "maps") == kept
+
+
+def test_a_map_takes_away_what_it_names(built, tmp_path, monkeypatch):
+    """A symbol or field that was wrong, whether an older map or a scan put it in; never one Cinder can't do without."""
+    build, _ = built
+    less = {"symbols": {"gateway_peek": FOUND["gateway_peek"]}, "missing": MISSING + ["brand_new"], "fields": {}}
+    assert refresh(build, tmp_path, monkeypatch, new_map())[0] == ["brand_new"]
+    for made, removed, lacks in ((3000, ["brand_new"], "row_message_id"), (3001, ["row_message_id"], "brand_new")):
+        before = files_of(build)
+        gained, said = refresh(build, tmp_path, monkeypatch, new_map(made=made, removed=removed, **less))
+        assert gained == [] and said.endswith(f"it lacks {lacks}, which this build has") and files_of(build) == before
+    gone = new_map(made=3002, removed=["brand_new", "row_message_id"], **less)
+    assert refresh(build, tmp_path, monkeypatch, gone) == ([], "")
+    vp = json.loads((build / "vp-symbols.json").read_text())
+    assert list(vp["symbols"]) == ["gateway_peek"] and vp["fields"] == {}
+    assert "no newer than" in refresh(build, tmp_path, monkeypatch, new_map())[1]        # the old one doesn't bring it back
+
+    (build.parent / "maps" / NAME).unlink()
+    as_scanned(build, symbols=("gateway_peek", "brand_new"))
+    assert refresh(build, tmp_path, monkeypatch, gone) == ([], "") and list(symbols(build)) == ["gateway_peek"]
+
+    (build.parent / "maps" / NAME).unlink()
+    as_scanned(build, symbols=("gateway_peek", "brand_new"))
+    monkeypatch.setattr(cinder_symbols, "required", lambda platform: ["brand_new"])
+    assert "it lacks brand_new" in refresh(build, tmp_path, monkeypatch, gone)[1]
+
+
+@pytest.mark.parametrize("removed", ["brand_new", [1], {}, None])
+def test_removals_have_their_form(removed):
+    with pytest.raises(mapapply.MapError, match="removals"):
+        mapapply.check_map(new_map(removed=removed), EXPECT)
 
 
 def test_a_build_that_changed_while_the_server_was_asked_stays(built, tmp_path, monkeypatch):

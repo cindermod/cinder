@@ -356,6 +356,31 @@ def _map_build(tmp_path, monkeypatch):
     return source, out, runtime, dst
 
 
+def test_allowed_by_a_map_means_never_a_scan(tmp_path, monkeypatch):
+    """The map goes away or no longer fits between the check and the build; and with the setting for the No Access
+    page, where a build can't come from a map."""
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    monkeypatch.setattr(mapapply, "hosted_maps", lambda *a, **k: [])
+
+    def build(**k):
+        return update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime), maps_only=True, **k)
+    before = read(dst / "Discord.exe")
+    for setting in ("auto", True):
+        assert build(app_access=setting) == update.NO_MAP and read(dst / "Discord.exe") == before
+    assert build() == 0 and json.loads((dst / "build.json").read_text())["patch_map"]
+    before = read(dst / "build.json")
+    the_map = out / "maps" / mapapply.map_name(EXPECT)
+    whole = the_map.read_text()
+    for left in (json.dumps({**json.loads(whole), "fields": {"row_message_id": 1}}), None):   # not what was signed; gone
+        the_map.write_text(left) if left else the_map.unlink()
+        assert build() == update.NO_MAP and read(dst / "build.json") == before
+    the_map.write_text(whole)
+    with open(source / f"phoenix-{BUILD}" / "Discord.exe", "ab") as f:
+        f.write(b"x")                                                  # Discord changed after the check
+    assert build() == update.NO_MAP and read(dst / "build.json") == before
+
+
 @pytest.mark.skipif(os.name != "nt", reason="a real Windows sharing violation")
 def test_a_real_sharing_violation_is_in_use(tmp_path, monkeypatch, capsys):
     """A file of the previous build held open with Windows' default sharing (as a running Discord

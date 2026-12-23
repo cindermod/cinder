@@ -112,7 +112,7 @@ def check(name, m, statuses=("verified-static",), ai=False):
         mapapply.check_plain(m)
     except (ValueError, RecursionError):
         raise No("it has something in it that maps don't have") from None
-    need(set(m) - {"made"} == KEYS, "it has other parts than a map")
+    need(set(m) - {"made", "removed"} == KEYS, "it has other parts than a map")
     need(type(m["format"]) is int and m["format"] == mapapply.FORMAT, "another format")
     d = m["discord"]
     parts(d, ("build", "platform", "arch", "channel") + (("app_build",) if isinstance(d, dict) and "app_build" in d else ()), "discord")
@@ -154,6 +154,12 @@ def check(name, m, statuses=("verified-static",), ai=False):
     for field, v in m["fields"].items():
         need(text(field, r"[a-z0-9_]{1,64}", "a field's name") in runtime_names(), f"this Cinder doesn't use the field {field}")
         need(type(v) is int and abs(v) < 1 << 40, f"the field {field} has a strange value")
+    if "removed" in m:                                 # wrong in an older map: builds that have it may lose it
+        gone, must = m["removed"], cinder_symbols.required(mapapply.FINDERS[d["platform"]])
+        need(isinstance(gone, list) and gone and all(isinstance(n, str) for n in gone) and len(set(gone)) == len(gone), "removed has a strange form")
+        for n in gone:
+            need(n not in must, f"Cinder can't do without {n}, so no map takes it away")
+            need(n in m["missing"] or n in runtime_names() and not known(n) and n not in m["fields"], f"{n} is removed, but still there or not in missing")
 
     need(isinstance(m["files"], dict) and isinstance(m["edits"], list), "files or edits have a strange form")
     for hashes in m["files"].values():

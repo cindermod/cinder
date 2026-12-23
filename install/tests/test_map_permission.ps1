@@ -2,22 +2,30 @@
 # used without a question, when it asks, and what each answer writes. Loads only these functions from the
 # script's syntax tree and replaces everything that would touch the PC, so nothing of the installer runs.
 #   powershell -NoProfile -File install/tests/test_map_permission.ps1
+# It runs a function that can install and uninstall, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual
+# machine made for this whose user is called "cinder".
+if ($env:GITHUB_ACTIONS -ne 'true' -and ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
+    'refused: only on GitHub Actions, or in a virtual machine for tests with the user "cinder"'; exit 2
+}
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
-foreach ($name in 'Version-Ge', 'Needs-NewCinder', 'Compat', 'Supported', 'Do-CheckUpdate') {
+foreach ($name in 'Version-Ge', 'Needs-NewCinder', 'Compat', 'Supported', 'To-Hash', 'Allowed-By', 'Allow', 'Pin-Works', 'Do-CheckUpdate') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
 }
 function Load-Manifest { }
 function Find-Phoenix { }
-function Phoenix-Builds($Dir) { @([pscustomobject]@{ Name = 'phoenix-2.0.8'; Version = '2.0.8' }) }
+function Phoenix-Builds($Dir) { foreach ($v in $script:There) { [pscustomobject]@{ Name = "phoenix-$v"; Version = $v } } }
+function Test-Path { return $true }   # (what Phoenix-Builds says is there)
 function Say($Text) { $script:Said += $Text }
 function Save-Json($Path, $Value) { }
-function Gui-Note($Text) { $script:Said += $Text }
+function Gui-Note($Text) { $script:Did += 'told' }
 function Do-Uninstall { $script:Did += 'uninstall' }
 function Do-Install { $script:Did += 'install' }
+function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = '2.0.8' } }
+function Update-OwnedPhoenix { $script:Did += 'download' }
 function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
 function Gui-Choice($Text, $Try) { $script:Did += "asked$(if ($Try) { ' with try' })"; return $script:Answer }
 
@@ -25,30 +33,59 @@ $Gui = $true
 $script:OsArch = 'windows-x86_64'; $script:Release = '1.0.0'; $script:ReleaseBuild = '1.0.0+a'; $script:InstalledVersion = '1.0.0+a'
 $script:PhxVersion = '2.0.8'; $script:PhxOwned = $false; $script:Phx = 'X'; $script:BuildsDir = 'X'
 $script:CinderHome = 'X'; $script:LauncherCfg = 'X'; $script:RecordPath = 'X'
+$script:PhxChannel = 'stable'; $script:ChannelNow = 'stable'; $script:PickPhx = $null; $Channel = 'stable'
 $script:Fails = 0
 
-function Check($What, $Listed, $Map, $Answer, $Cfg, $Record, $Did, $Paused, $Tried) {
-    $builds = if ($Listed) { @{ '2.0.8' = $Listed } } else { @{} }
+# What it is told: $Status in the release's list ('' = not listed), whether a map fits, and the answer to the question.
+# With: launcher.json (cfg), install.json (record), the Discord versions that are there and built (there), and who made the
+# install (by): 'script', or 'owned' (Cinder downloaded Discord itself: 2.0.7 is there and in the list, 2.0.8 is out).
+# Want: what it did, then launcher.json's paused, pin and allowed, and install.json's tried and skipped.
+function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
+    $by = $With['by']
+    $builds = @{ '2.0.7' = @{ status = 'ok'; cinder = '1.0.0' } }
+    if ($Status) { $builds['2.0.8'] = @{ status = $Status; cinder = $(if ($Status -eq 'bad') { $null } else { '1.0.0' }) } }
     $script:Man = @{ discord = @{ 'windows-x86_64' = @{ unlisted = 'pause'; builds = $builds } } } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
     $script:Map = $Map; $script:Answer = $Answer; $script:Did = @(); $script:Said = @()
-    $script:LCfg = @{} + $Cfg; $script:Record = @{ version = '1.0.0' } + $Record
+    $script:LCfg = @{}; $script:Record = @{}
+    if ($With['cfg']) { $script:LCfg = To-Hash ($With['cfg'] | ConvertTo-Json -Depth 6 | ConvertFrom-Json) }   # as it is read from the file
+    if ($With['record']) { $script:Record += $With['record'] }
+    $script:Record['version'] = '1.0.0'
+    $script:PhxOwned = $by -eq 'owned'; $script:PhxVersion = $(if ($script:PhxOwned) { '2.0.7' } else { '2.0.8' })
+    $script:There = $(if ($With['there']) { $With['there'] } else { @($script:PhxVersion) })
     Do-CheckUpdate | Out-Null
-    $got = "did [$($script:Did -join ', ')] paused [$($script:LCfg['paused'])] tried [$($script:Record['tried'])]"
-    $want = "did [$($Did -join ', ')] paused [$Paused] tried [$Tried]"
-    if ($got -eq $want) { "PASS: $What" } else { "FAIL: $What`n  got  $got`n  want $want`n  said $($script:Said -join ' | ')"; $script:Fails++ }
+    $a = $script:LCfg['allowed']; if ($a -isnot [hashtable]) { $a = To-Hash $a }
+    $got = @($script:Did -join ', ') + @(foreach ($k in 'paused', 'pin') { if ($script:LCfg[$k]) { "$k $($script:LCfg[$k])" } }) +
+        @(foreach ($k in @($a.Keys) | Sort-Object) { "$k by $($a[$k])" }) + @(foreach ($k in 'tried', 'skipped') { if ($script:Record[$k]) { "$k $($script:Record[$k])" } }) -join '; '
+    if ($got -eq $Want) { "PASS: $What" } else { "FAIL: $What`n  got  $got`n  want $Want`n  said $($script:Said -join ' | ')"; $script:Fails++ }
 }
-$ok = @{ status = 'ok'; cinder = '1.0.0' }; $bad = @{ status = 'bad' }; $on = @{ paused = '2.0.8' }
-Check 'a map fits: no question'                 $null $true  1 @{}  @{} @('map-check') '' ''
-Check 'a map fits: the pause goes'              $null $true  1 $on  @{} @('map-check') '' ''
-Check 'no map, pause'                           $null $false 1 @{}  @{} @('map-check', 'asked with try') '2.0.8' ''
-Check 'no map, uninstall'                       $null $false 3 @{}  @{} @('map-check', 'asked with try', 'uninstall') '' ''
-Check 'no map, try it'                          $null $false 4 @{}  @{} @('map-check', 'asked with try') '' '2.0.8'
-Check 'tried before: not asked again'           $null $false 1 @{}  @{ tried = '2.0.8' } @() '' '2.0.8'
-Check 'tried another version: asked'            $null $false 1 @{}  @{ tried = '2.0.7' } @('map-check', 'asked with try') '2.0.8' '2.0.7'
-Check 'paused and still no map: quiet'          $null $false 1 $on  @{} @('map-check') '2.0.8' ''
-Check 'skipped: nothing is looked for'          $null $true  1 @{}  @{ skipped = '2.0.8' } @() '' ''
-Check 'known bad wins over a map'               $bad  $true  1 @{}  @{} @('asked') '2.0.8' ''
-Check 'known bad stays paused with a map'       $bad  $true  1 $on  @{} @() '2.0.8' ''
-Check 'known bad after it was tried'            $bad  $true  1 @{}  @{ tried = '2.0.8' } @('asked') '2.0.8' '2.0.8'
-Check 'listed: no map needed'                   $ok   $false 1 $on  @{} @() '' ''
+$on = @{ paused = '2.0.8' }; $tried = @{ tried = '2.0.8' }; $both = '2.0.7', '2.0.8'
+Check 'a map fits: no question'                   ''    $true  1 'map-check; 2.0.8 by map'
+Check 'a map fits: the pause goes'                ''    $true  1 'map-check; 2.0.8 by map' @{ cfg = $on }
+Check 'no map, pause'                             ''    $false 1 'map-check, asked with try; paused 2.0.8'
+Check 'no map, uninstall'                         ''    $false 3 'map-check, asked with try, uninstall'
+Check 'no map, try it'                            ''    $false 4 'map-check, asked with try; 2.0.8 by try; tried 2.0.8'
+Check 'tried before: not asked again'             ''    $false 1 '; 2.0.8 by try; tried 2.0.8' @{ record = $tried }
+Check 'tried, then paused: a map ends the pause'  ''    $true  1 'map-check; 2.0.8 by map; tried 2.0.8' @{ record = $tried; cfg = $on }
+Check 'tried, then paused, no map: quiet'         ''    $false 1 'map-check; paused 2.0.8; tried 2.0.8' @{ record = $tried; cfg = $on }
+Check 'tried another version: asked'              ''    $false 1 'map-check, asked with try; paused 2.0.8; tried 2.0.7' @{ record = @{ tried = '2.0.7' } }
+Check 'paused and still no map: quiet'            ''    $false 1 'map-check; paused 2.0.8' @{ cfg = $on }
+Check 'other versions stay allowed'               ''    $true  1 'map-check; 2.0.6 by list; 2.0.8 by map' @{ cfg = @{ allowed = @{ '2.0.6' = 'list' } } }
+Check 'listed: no map needed'                     'ok'  $false 1 '; 2.0.8 by list' @{ cfg = $on }
+
+Check 'skip, with an earlier build'               ''    $false 2 'map-check, asked with try; pin phoenix-2.0.7; skipped 2.0.8' @{ there = $both }
+Check 'skip without one pauses, and says so'      ''    $false 2 'map-check, asked with try, told; paused 2.0.8'
+Check 'skipped: quiet while the earlier one runs' ''    $true  1 '; pin phoenix-2.0.7; skipped 2.0.8' @{ there = $both; cfg = @{ pin = 'phoenix-2.0.7' }; record = @{ skipped = '2.0.8' } }
+Check 'skipped, the earlier one is gone'          ''    $false 1 'map-check, asked with try; paused 2.0.8; skipped 2.0.8' @{ cfg = @{ pin = 'phoenix-2.0.7' }; record = @{ skipped = '2.0.8' } }
+
+Check 'known bad wins over a map'                 'bad' $true  1 'asked; paused 2.0.8'
+Check 'known bad stays paused with a map'         'bad' $true  1 '; paused 2.0.8' @{ cfg = $on }
+Check 'known bad after it was tried'              'bad' $true  1 'asked; paused 2.0.8; tried 2.0.8' @{ record = $tried }
+Check 'known bad wins over a skip without effect' 'bad' $true  1 'asked; paused 2.0.8; skipped 2.0.8' @{ record = @{ skipped = '2.0.8' } }
+Check 'known bad, skip, no earlier build'         'bad' $true  2 'asked, told; paused 2.0.8'
+
+# Discord 2.0.8 isn't there yet, so nothing allows it: it is looked at again once it is
+Check 'own Discord: a map fits, it comes'         ''    $true  1 'map-check, download; 2.0.7 by list' @{ by = 'owned' }
+Check 'own Discord: try it'                       ''    $false 4 'map-check, asked with try, download; 2.0.7 by list; tried 2.0.8' @{ by = 'owned' }
+Check 'own Discord: tried, but it did not come'   ''    $false 1 'download; 2.0.7 by list; tried 2.0.8' @{ by = 'owned'; record = $tried }
+Check 'own Discord: the pause of the old one'     'bad' $true  2 'asked; 2.0.7 by list; skipped 2.0.8' @{ by = 'owned'; cfg = @{ paused = '2.0.7' } }
 exit $script:Fails
