@@ -39,7 +39,7 @@ const fullLogs = () => logs.filter(l => /filtered \d+ from a full page/.test(l))
 check("history: a full page of 100 (not doubled) is filtered too, and that is logged (a short page may end scrolling up)",
     [page([...full, ...full], 100).length, fullLogs()], [90, ["[NoBlockedMessages] filtered 10 from a full page"]]);
 logs.length = 0;
-// Not doubled (Linux and macOS rewrite no URLs): a full page of 50 that comes back short is logged.
+// Not doubled (macOS rewrites no URLs): a full page of 50 that comes back short is logged.
 check("history: not doubled, a full 50 back short: logged", [page(full).length, fullLogs().length], [45, 1]);
 logs.length = 0;
 C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify(full));
