@@ -110,7 +110,9 @@ static void recovery(const std::filesystem::path& path, const std::string& which
     const auto warning = cinder_settings_warning();
     CHECK(!warning.empty());
     CHECK(warning.find("Using defaults") != std::string::npos);
-    CHECK(logged(warning.c_str()) == 1);
+    CHECK(logged("settings.json") == 1);   // said once, and without the paths that the notice has
+    CHECK(warning.find(dir.filename().string()) != std::string::npos);
+    CHECK(logged(dir.filename().string().c_str()) == 0);
     nlohmann::json unusable;
     CHECK(!cinder_settings_export(unusable));
     // Welcome can be the first write, before the user ever opens settings.
@@ -680,6 +682,7 @@ int main(int argc, char** argv) {
     CHECK(tries >= 2 && tries <= 4);   // at 0, 1 and 3 s (7 s is next); once a second would be 7
     CHECK(logged("cannot write") == 1);
     CHECK(logged("written again") == 1);
+    CHECK(logged(dir.filename().string().c_str()) == 0);   // no path: a folder can have a name in it
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);
     CHECK(file_json(path)["plugins"]["Test"]["name"] == "pending");
 
