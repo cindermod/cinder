@@ -30,8 +30,9 @@ export function start({ boot, plugins, choices = {} }) {
     const untried = (p, id) => !!link.trial?.[id] && !link.trial[id].includes(p.name);
     function status(p, states) {
         const lacks = id => states[id] !== "yes" && states[id] !== "starting" || untried(p, id);
-        // A list in needs: one of those is enough (needs.mjs).
-        const missing = p.needs.filter(n => [n].flat().every(lacks)).flat(), without = [...p.needs.flat(), ...p.also].filter(id => lacks(id) && !missing.includes(id));
+        // A list in needs: one of those is enough (needs.mjs). missing is flat, names only: when none of them is there,
+        // each is in it, and the page has a line for each. One that isn't there while another is, is in without.
+        const missing = [...new Set(p.needs.filter(n => [n].flat().every(lacks)).flat())], without = [...new Set([...p.needs.flat(), ...p.also])].filter(id => lacks(id) && !missing.includes(id));
         return { state: p.leftOut ? "never" : missing.length ? "no" : "yes", missing, without };
     }
     const states = () => JSON.parse(host.info()).features;
