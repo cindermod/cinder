@@ -148,12 +148,14 @@ def run(command, out):
         if not k.AssignProcessToJobObject(job, handle):
             p.kill()
             raise ctypes.WinError(ctypes.get_last_error())
-        ctypes.WinDLL("ntdll").NtResumeProcess(handle)
+        status = ctypes.WinDLL("ntdll").NtResumeProcess(handle)
+        if status:   # it still stands still: stopped below
+            raise OSError(f"NtResumeProcess said 0x{status & 0xFFFFFFFF:08X}")
         return p.wait(MINUTES * 60)
     except subprocess.TimeoutExpired:
         return None
     finally:
-        if p.poll() is None:   # too long, or Ctrl+C
+        if p.poll() is None:   # too long, not resumed, or Ctrl+C
             k.TerminateJobObject(job, 1)
             p.wait()
         k.CloseHandle(job)
@@ -166,7 +168,10 @@ def one(name, vm):
     command = ["cmd", "/c", str(ROOT / script(name))] + (["run"] if name == LOGGER and run_it else [])
     before = programs(name)
     with open(log, "wb") as f:
-        code = run(command, f)
+        try:
+            code = run(command, f)
+        except OSError as e:
+            return "RED", f"it could not be started: {e}", ""
     text = log.read_text(encoding="utf-8", errors="replace").strip()
     # A new program, or else exit code 0 would say nothing; where it is gone by now, what the compiler said.
     built = programs(name) != before if before is not None else not re.search(r"\berror (C|D|LNK)\d+", text)
