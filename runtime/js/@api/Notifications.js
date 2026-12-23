@@ -5,10 +5,10 @@
  */
 
 // Vencord's showNotification. Like Vencord, Settings.notifications.useNative picks where it shows:
-// "not-focused" (default) a Windows notification when Discord isn't the foreground window and an
-// in-app one when it is, "always" Windows only, "never" in-app only. In-app notifications are
+// "not-focused" (default) a desktop notification when Discord isn't the foreground window and an
+// in-app one when it is, "always" desktop only, "never" in-app only. In-app notifications are
 // Phoenix's own toasts ("title: body"), which can't be clicked and go away on their own, so a
-// notification with onClick or permanent stays a Windows notification unless the style is "never".
+// notification with onClick or permanent stays a desktop notification unless the style is "never".
 import { Settings } from "@api/Settings";
 
 const C = globalThis.__cinder;
