@@ -6,7 +6,7 @@ LOG is vpcore.log in Cinder's folder, or cinder.log on a Mac.
 
 "Discord starts" is not a test: a build whose map lacks something starts fine, with Cinder's pages empty. This
 reads the last start in the log. It is one file for Python 3 alone, so it can be copied to a Mac or a VM.
-Exit codes: 0 every feature is ready; 1 one is off, or the log has no word about it; 2 no start in the log.
+Exit codes: 0 every feature is ready; 1 one is off, or the log has no word about it; 2 no start in the log, or one of a build too old for this check.
 
 The log only shows that Cinder got its hooks in, not that it looks right. What to look at is said at the end.
 """
@@ -14,9 +14,11 @@ import argparse
 import re
 import sys
 
-# What a start begins with. Windows logs its hooks before "vpcore loaded", so that line is too late; "start: Cinder " is
-# the first line of all, and builds without it have the other one, still before the hooks.
-START = {"win": ("start: Cinder ", "vpcore: crash log on in "), "linux": "cinder: crash reports ", "osx": "cinder: crash reports "}
+# The first line of a start.
+START = {"win": "start: Cinder ", "linux": "cinder: crash reports ", "osx": "cinder: crash reports "}
+# Lines that a start of any build on Windows has once. Builds that write no "start: Cinder " can't be checked: they don't
+# always say which hooks of a group didn't go in.
+ONCE = {"win": ("vpcore: crash log on in ", "vpcore loaded: ")}
 BATCHES = ("gateway", "rest", "Cinder")       # Windows puts its hooks in in these groups, each with a line that says which didn't go in
 PAGES_OFF = ("native pages off", "Cinder pages stay empty")
 # core/rest.cpp and rest_mac.cpp: the log has "ready" once Discord has made its first request itself
@@ -88,6 +90,15 @@ def last_start(text, platform):
     return lines[starts[-1]:] if starts else []
 
 
+def too_old(text, platform):
+    """Whether the last start in the log is one of a build that this check can't read."""
+    lines = last_start(text, platform)
+    known = bool(lines)
+    lines = lines or [re.sub(r"^\d\d:\d\d:\d\d[.,]\d+ ", "", x) for x in text.splitlines()]
+    # after a start that this check can read, a second one of these lines is from an older build that ran later
+    return any(sum(x.startswith(once) for x in lines) > known for once in ONCE.get(platform, ()))
+
+
 def there(piece, lines):
     """(whether the line this piece asks for is there, the line that says it went wrong or None)"""
     status = piece.startswith("hook ") or piece in STATUS
@@ -101,15 +112,15 @@ def there(piece, lines):
 
 
 def not_in(lines):
-    """[(the line of a group of hooks, what it says didn't go in)]. A hook without a name stands there as its address."""
+    """[(the line of a group of hooks, what it says didn't go in)]. Every hook has a name there; an address counts as wrong too."""
     found = [(x, re.findall(r"; (?:NOT in|off again with them): ([^;]*)", x)) for x in lines if x.startswith("hooks: batch ")]
     return [(x, " ".join(out)) for x, out in found if out]
 
 
 def check(text, platform):
-    """{feature: ("ready" | "off" | "no word", why)} of the last start, or None when there is no start in it."""
+    """{feature: ("ready" | "off" | "no word", why)} of the last start, or None when there is no start in it that can be checked."""
     lines = last_start(text, platform)
-    if not lines:
+    if not lines or too_old(text, platform):
         return None
     out, failed = {}, not_in(lines)
     for feature, (needed, off) in LINES[platform].items():
@@ -134,9 +145,11 @@ def main(argv=None):
     p.add_argument("--platform", choices=sorted(LINES), default={"win32": "win", "darwin": "osx"}.get(sys.platform, "linux"))
     a = p.parse_args(argv)
     with open(a.log, encoding="utf-8", errors="replace") as f:
-        found = check(f.read(), a.platform)
+        text = f.read()
+    found = check(text, a.platform)
     if found is None:
-        print("There is no start of Cinder in this log.")
+        print("The last start in this log is from a build of Cinder that is too old for this check: nothing was checked."
+              if too_old(text, a.platform) else "There is no start of Cinder in this log.")
         return 2
     for feature, name in NAMES.items():
         state, why = found.get(feature, ("not checked on this system", ""))

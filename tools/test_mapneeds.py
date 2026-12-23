@@ -434,7 +434,8 @@ def test_a_damaged_map_stops_no_run(allow, tmp_path, monkeypatch, damage):
 # --- startcheck.py
 
 def a_log(platform, without=(), more=()):
-    lines = [f"12:00:00.001 {x}5 ms" for x in ([startcheck.START[platform]] if platform != "win" else startcheck.START["win"])]
+    lines = [f"12:00:00.001 {startcheck.START[platform]}1.0.0 (1a2b3c4d), 2026-01-01"]
+    lines += [f"12:00:00.001 {once}5" for once in startcheck.ONCE.get(platform, ())]
     for needed, _ in startcheck.LINES[platform].values():
         for piece in needed:
             piece = piece.split("|")[0]
@@ -457,11 +458,24 @@ def test_startcheck_a_hook_that_didnt_go_in(said, off):
 
 def test_startcheck_takes_only_the_last_start():
     bad = "12:00:02.000 js: runtime failed to start, JS plugins off\n"
-    for first in startcheck.START["win"]:
-        log = a_log("win") + bad + "\n".join(x for x in a_log("win").splitlines() if first in x or not any(s in x for s in startcheck.START["win"]))
+    for first in ("1.0.0 (1a2b3c4d)", "1.0.0 (1a2b3c4d-dirty)", "1.0.0", "(unknown version)"):
+        log = a_log("win") + bad + a_log("win").replace("1.0.0 (1a2b3c4d)", first)
         assert {state for state, _ in startcheck.check(log, "win").values()} == {"ready"}
     # one that ended at once isn't covered by the good one before it
     assert startcheck.check(a_log("win") + "12:00:03.000 start: Cinder 1.0.0\n", "win")["hooks"][0] == "no word"
+
+
+def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
+    new = a_log("win")
+    old = "\n".join(x for x in new.splitlines() if "start: Cinder" not in x) + "\n"
+    older = "\n".join(x for x in old.splitlines() if "crash log on" not in x) + "\n"
+    path = tmp_path / "vpcore.log"
+    for log, said in ((old, "too old"), (older, "too old"), (new + old, "too old"), (new + older, "too old"), ("", "There is no start"), ("12:00:00.001 x\n", "There is no start")):
+        path.write_text(log, encoding="utf-8")
+        assert startcheck.check(log, "win") is None
+        assert startcheck.main([str(path), "--platform", "win"]) == 2 and said in capsys.readouterr().out
+    path.write_text(old + new, encoding="utf-8")
+    assert startcheck.main([str(path), "--platform", "win"]) == 0
 
 
 def test_startcheck_the_plugins_code():
@@ -496,7 +510,7 @@ def test_startcheck_says_what_is_off(tmp_path, capsys):
 
 
 # written by changes to the runtime that aren't in main yet
-SOON = ("own requests off", "hooks: batch ", "vpcore: crash log on in ", "start: Cinder ")
+SOON = ("own requests off", "hooks: batch ", "start: Cinder ")
 
 
 def test_startcheck_knows_the_runtimes_lines():
@@ -514,8 +528,7 @@ def test_startcheck_knows_the_runtimes_lines():
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
         assert set(features) == listed | ({"hooks", "plugincode", "gateway"} if platform == "win" else set()) and set(features) <= set(startcheck.NAMES)
-        starts = startcheck.START[platform]
-        assert all(s in SOON or s in logged for s in ([starts] if isinstance(starts, str) else starts))
+        assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for needed, off in features.values():
             for piece in (w for x in needed for w in x.split("|")):
                 if piece.startswith("hook "):
