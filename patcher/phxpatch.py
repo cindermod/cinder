@@ -4247,12 +4247,89 @@ def sym_menu_guild_click(img):
 #     item_new(&item, id, len, &label); [r8] = {5, icon}; icon(&tmp, &item, r8);
 #     wrapper(&item, &tmp, ...) (sets the click, through set_click); push(&next, &menu, &item)
 
+# The emoji picker menu's own labels and action ids (not the sticker ones, not the analytics name
+# "expression-picker" that only some builders log): a builder of that menu has some of both groups.
+# The message menu's reaction items have one group each (Copy ... in one function, Favorite ... in another).
+_EMOJI_FAVORITE = ("Favorite Emoji", "Unfavorite Emoji", "FAVORITE_EMOJI", "UNFAVORITE_EMOJI")
+_EMOJI_COPY = ("Copy Emoji ID", "Copy Emoji Image Link", "COPY_ID_EMOJI", "COPY_EMOJI_IMAGE_LINK")
+
+
+def _emoji_menu_builders(img):
+    """Functions that build an emoji picker menu: at least two of each group of its labels and ids,
+    and called (or jumped to) from somewhere."""
+    def funcs(texts):
+        got = {}
+        for t in texts:
+            fs = set()
+            for at in img.strings(t)[:64]:
+                for site in img.refs(at):
+                    try:
+                        fs.add(img.func_of(site)[0])
+                    except PatchError:
+                        pass
+            for f in fs:
+                got[f] = got.get(f, 0) + 1
+        return got
+    fav, copy = funcs(_EMOJI_FAVORITE), funcs(_EMOJI_COPY)
+    both = sorted(f for f in fav if fav[f] >= 2 and copy.get(f, 0) >= 2)
+    return [f for f in both if _call_sites(img, f) or _jmp_sites(img, f)]
+
+
+def _emoji_build(img):
+    """menu_emoji_build: the one emoji menu builder of this build (its pattern where that fits, else
+    _emoji_menu_builders). 2.0.101989 has two: the old chain builder (still called) and a new one
+    making the server menu's kind of record, which Cinder can't fill yet. Which one a picker uses
+    can't be told from the code, so with two (or none) it is refused: the chain symbols, found from
+    it, go with it."""
+    cache = img.__dict__.setdefault("_chain_cache", {})
+    if "build" not in cache:
+        try:
+            cache["build"] = _emoji_build_uncached(img)
+        except PatchError as e:
+            cache["build"] = e
+    if isinstance(cache["build"], PatchError):
+        raise cache["build"]
+    return cache["build"]
+
+
+def _emoji_build_uncached(img):
+    builders = _emoji_menu_builders(img)
+    try:
+        at = pattern_copies(img, "menu_emoji_build")[0]
+    except PatchError:
+        at = None
+    if len(builders) != 1 or (at is not None and at != builders[0]):
+        raise Refused(f"menu_emoji_build: the emoji menu is built by {len(builders)} functions "
+                      f"({', '.join(hex(b) for b in builders) or 'none'})"
+                      + (f", its pattern fits {at:#x}" if at is not None else "")
+                      + ": which one the picker uses is not known")
+    return builders[0]
+
+
+def sym_menu_emoji_build(img):
+    """The emoji picker menu's builder (_emoji_build), only if it builds the chain the runtime fills
+    (_chain_fns): a builder that doesn't is refused, so no anchor rule stands in for it."""
+    f = _emoji_build(img)
+    try:
+        _chain_fns(img)
+    except Refused:
+        raise
+    except PatchError as e:
+        raise Refused(str(e))
+    return f
+
+
+def _check_emoji_menu_build(img, f):
+    if sym_menu_emoji_build(img) != f:
+        raise Refused(f"menu_emoji_build: its pattern fits {f:#x}, not the emoji menu builder")
+
+
 def _chain_fns(img):
     """{item_new, icon, push, set_click} of the emoji picker menu's builder chain."""
     cache = img.__dict__.setdefault("_chain_cache", {})
-    if cache:
+    if "item_new" in cache:
         return cache
-    f = _menu_fn(img, "menu_emoji_build")
+    f = _emoji_build(img)
     ins = _menu_ins(img, f)
 
     def call_at(k):
@@ -7608,6 +7685,7 @@ NATIVE_FALLBACKS = {
     "shown_notice_dismiss_click": sym_shown_notice_dismiss_click,
     "channel_list_item": sym_channel_list_item,
     "voice_name_leaf": sym_voice_name_leaf,
+    "menu_emoji_build": sym_menu_emoji_build,
     "member_row_a": lambda img: _member_rows(img)["a"],
     "member_row_b": lambda img: _member_rows(img)["b"],
     "member_row_c": lambda img: _member_rows(img)["c"],
@@ -7780,7 +7858,7 @@ def _check_profile_request(img, f):
 
 
 # {symbol found by pattern: a check of its code that refuses it}
-NATIVE_CHECKS = {"user_profile_open": _check_profile_request}
+NATIVE_CHECKS = {"user_profile_open": _check_profile_request, "menu_emoji_build": _check_emoji_menu_build}
 
 
 def _native_symbols():
