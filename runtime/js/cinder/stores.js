@@ -24,6 +24,7 @@ const readStates = new Map();    // channelId -> last acked message id
 const lastMessageIds = new Map(); // channelId -> newest message id seen
 const sessions = new Map();      // sessionId -> Session (this account's logged-in clients)
 const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
+const voiceGuild = new Map();    // userId -> the one list of voiceStates that has them
 const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
 // Custom emoji and stickers by id, each { item, guild }: the servers' lists together have tens of thousands.
 const emojis = new Map(), stickers = new Map();
@@ -164,21 +165,55 @@ function trackMyVoice(uid, channelId, sessionId) {
     if (channelId !== myVoice.channelId) myVoice = { channelId, since: channelId ? N.now() : 0 };
 }
 
-function putVoiceState(v, guildId) {
+// connectedAt: when the user joined the channel, in seconds (Vencord's VoiceState). Discord's own time
+// where it sends one (connected_at). Else only what this client saw: `live` (an event about one
+// user) starts it at a join, a move or a new session, and keeps it otherwise. A list of who is there
+// (READY, a server sent again, a passive update) doesn't say who left and came back meanwhile, so it
+// makes the time unknown: null.
+const otherSession = (a, b) => !!a && !!b && a !== b;
+let initialGuildId = null;   // the INITIAL_GUILD of the connection that is starting, if it said who is in voice; until its READY
+function* forgetJoinTimes() {
+    let k = 0;
+    for (const [gid, list] of voiceStates) {
+        if (gid === initialGuildId) continue;   // it is this connection's own
+        for (const v of list.values()) { v.connectedAt = null; if (++k % STEP === 0) yield; }
+    }
+    initialGuildId = null;
+}
+function putVoiceState(v, guildId, live = false) {
     const uid = v?.user_id ?? v?.member?.user?.id;
     if (!uid) return;
-    trackMyVoice(uid, v.channel_id, v.session_id);
     const gid = v.guild_id ?? guildId ?? "@me";
+    const old = voiceStates.get(gid)?.get(uid);
+    const sameChannel = !!old && old.channelId === v.channel_id;
+    // An event can leave the session out: in the same channel it is still the one before.
+    const sessionId = v.session_id ?? (sameChannel ? old.sessionId : undefined);
+    trackMyVoice(uid, v.channel_id, sessionId);
     if (v.member) putMember(gid, v.member);
-    for (const [g, list] of voiceStates) if (g !== gid) list.delete(uid);
-    if (!v.channel_id) { voiceStates.get(gid)?.delete(uid); return; }
+    const stayed = sameChannel && !otherSession(old.sessionId, sessionId);
+    const connectedAt = Number(v.connected_at) || (!live ? null : stayed ? old.connectedAt : Date.now() / 1000) || null;
+    const before = voiceGuild.get(uid);
+    if (before !== gid) voiceStates.get(before)?.delete(uid);
+    if (!v.channel_id) { dropVoiceState(gid, uid); return; }
+    voiceGuild.set(uid, gid);
     if (!voiceStates.has(gid)) voiceStates.set(gid, new Map());
     voiceStates.get(gid).set(uid, {
-        userId: uid, channelId: v.channel_id, guildId: gid === "@me" ? null : gid, sessionId: v.session_id,
+        userId: uid, channelId: v.channel_id, guildId: gid === "@me" ? null : gid, sessionId,
         mute: !!v.mute, deaf: !!v.deaf, selfMute: !!v.self_mute, selfDeaf: !!v.self_deaf,
         selfVideo: !!v.self_video, selfStream: !!v.self_stream, suppress: !!v.suppress,
-        requestToSpeakTimestamp: v.request_to_speak_timestamp ?? null,
+        requestToSpeakTimestamp: v.request_to_speak_timestamp ?? null, connectedAt,
     });
+}
+
+const voiceStateOf = uid => voiceStates.get(voiceGuild.get(uid))?.get(uid);
+function dropVoiceState(gid, uid) {
+    voiceStates.get(gid)?.delete(uid);
+    if (!voiceStateOf(uid)) voiceGuild.delete(uid);
+}
+// A server's whole list: it is left, or sent again, and who isn't in the new one left without an event of their own.
+function dropVoiceStates(gid) {
+    for (const uid of voiceStates.get(gid)?.keys() ?? []) voiceGuild.delete(uid);
+    voiceStates.delete(gid);
 }
 
 // The loops over a big payload (READY, a big server's GUILD_CREATE) yield every STEP records:
@@ -209,8 +244,8 @@ function* putGuildSteps(g) {
     for (const m of g.members ?? []) { putMember(g.id, m); if (++k % STEP === 0) yield; }
     for (const p of g.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     if (Array.isArray(g.voice_states)) {
-        voiceStates.delete(g.id);
-        for (const v of g.voice_states) putVoiceState(v, g.id);
+        dropVoiceStates(g.id);
+        for (const v of g.voice_states) { putVoiceState(v, g.id); if (++k % STEP === 0) yield; }
     }
 }
 
@@ -590,6 +625,7 @@ const handlers = {
             sessionUsers.set(mySessionId, login.id);
         }
         if (switched) accountSwitched();
+        yield* forgetJoinTimes();
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
         let k = 0;
@@ -623,7 +659,7 @@ const handlers = {
         for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
-    GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, INITIAL_GUILD: putGuildSteps,
+    GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { initialGuildId = Array.isArray(g?.voice_states) ? g.id : null; yield* putGuildSteps(g); },
     GUILD_EMOJIS_UPDATE(d) {
         const g = guilds.get(d.guild_id);
         if (g) fileItems(emojis, g, g.emojis, g.emojis = d.emojis ?? []);
@@ -641,7 +677,8 @@ const handlers = {
             fileItems(stickers, g, g.stickers);
             namesVersion++;
         }
-        voiceStates.delete(d.id); onlineCounts.delete(d.id);
+        dropVoiceStates(d.id);
+        onlineCounts.delete(d.id);
     },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
     CHANNEL_DELETE: dropChannel, THREAD_DELETE: dropChannel,
@@ -680,7 +717,7 @@ const handlers = {
             if (it.member.presence) putPresence({ ...it.member.presence, user: it.member.user });
         }
     },
-    VOICE_STATE_UPDATE(d) { putVoiceState(d); },
+    VOICE_STATE_UPDATE(d) { putVoiceState(d, undefined, true); },
     // Guilds Phoenix is not subscribed to get their member/voice changes in batches.
     PASSIVE_UPDATE_V2(d) {
         const gid = d?.guild_id;
@@ -690,7 +727,7 @@ const handlers = {
         for (const v of d.updated_voice_states ?? []) putVoiceState(v, gid);
         for (const r of d.removed_voice_states ?? []) {
             const uid = typeof r === "string" ? r : r?.user_id;
-            voiceStates.get(gid)?.delete(uid);
+            dropVoiceState(gid, uid);
             trackMyVoice(uid, null);
         }
     },
@@ -892,13 +929,10 @@ export const VoiceStateStore = {
         return out;
     },
     getVoiceStateForChannel: (cid, uid = me?.id) => {
-        for (const m of voiceStates.values()) { const v = m.get(uid); if (v?.channelId === cid) return v; }
-        return undefined;
+        const v = voiceStateOf(uid);
+        return v?.channelId === cid ? v : undefined;
     },
-    getVoiceStateForUser: uid => {
-        for (const m of voiceStates.values()) { const v = m.get(uid); if (v) return v; }
-        return undefined;
-    },
+    getVoiceStateForUser: voiceStateOf,
     getUserVoiceChannelId: (gid, uid) => voiceStates.get(gid ?? "@me")?.get(uid)?.channelId,
     isInChannel: (cid, uid = me?.id) => VoiceStateStore.getVoiceStateForChannel(cid, uid) != null,
 };
@@ -910,10 +944,7 @@ const streamOf = (gid, uid, v) => v?.selfStream && v.channelId ? {
 } : null;
 export const ApplicationStreamingStore = {
     ...listeners(),
-    getAnyStreamForUser(uid) {
-        for (const [gid, m] of voiceStates) { const s = streamOf(gid, uid, m.get(uid)); if (s) return s; }
-        return null;
-    },
+    getAnyStreamForUser: uid => streamOf(voiceGuild.get(uid), uid, voiceStateOf(uid)),
     getStreamForUser(uid, gid) { return streamOf(gid ?? "@me", uid, voiceStates.get(gid ?? "@me")?.get(uid)); },
     getAllApplicationStreams() {
         const out = [];
@@ -1174,11 +1205,8 @@ export function addUpload(channelId, name, draftType, upload) {
 // client of the account, say the phone, can be in voice too); any session before READY says which.
 function myVoiceChannelId() {
     if (!me) return undefined;
-    for (const m of voiceStates.values()) {
-        const v = m.get(me.id);
-        if (v && (!mySessionId || !v.sessionId || v.sessionId === mySessionId)) return v.channelId;
-    }
-    return undefined;
+    const v = voiceStateOf(me.id);
+    return v && (!mySessionId || !v.sessionId || v.sessionId === mySessionId) ? v.channelId : undefined;
 }
 export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getVoiceChannelId: myVoiceChannelId, getLastSelectedChannelId: () => selectedChannelId };
 export const getSessionId = () => mySessionId ?? undefined;
@@ -1419,7 +1447,7 @@ function switchAccount(id) {
     accountId = id;
     accountGen++;
     for (const m of [guilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
-        sessions, voiceStates, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
+        sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
     readStatesPartial = true;
     mySessionId = null;
     selectedChannelId = selectedGuildId = undefined;
