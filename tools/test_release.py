@@ -21,6 +21,8 @@ MAC = "CinderInstaller-macos-arm64.zip"
 NAMES = ["cinder-windows-x86_64.zip", "vpcore-windows-x86_64.dll", "CinderInstaller-windows-x86_64.exe",
          "cinder-linux-x86_64.tar.gz", "libcinder-linux-x86_64.debug.gz", MAC]
 VERSION, BUILD, RELEASED = "0.9.0", "0.9.0+fake", "2026-12-18T00:00:00Z"
+PACKAGES = [f"cinder-setup_{VERSION}_all.deb", f"cinder-setup-{VERSION}-1.noarch.rpm"]   # made with a Linux build
+ASSETS = NAMES + PACKAGES + ["install.sh", "SHA256SUMS"]
 HEAD = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
 BUILT = f"{VERSION}+{HEAD[:7]}"   # what the fake assets say they are: this release, this commit
 
@@ -467,6 +469,34 @@ def test_group_commits():
     assert "https://cinder.inimi.dev/dl/install.sh" in notes and "\u2014" not in notes
 
 
+def test_install_notes_name_one_file_for_each_system():
+    notes = "\n".join(release.install_notes(ASSETS))
+    assert f"- Ubuntu, Debian: `{PACKAGES[0]}`\n- Fedora, openSUSE: `{PACKAGES[1]}`\n- macOS: `{MAC}`" in notes
+    assert "- Windows: `CinderInstaller-windows-x86_64.exe`" in notes
+    assert "debug.gz" not in notes and "vpcore" not in notes and "tar.gz" not in notes
+    # manifests are signed, the files are not: say who checks what
+    assert "not signed" not in notes and "check the release's signature" in notes and "`SHA256SUMS`" in notes
+    assert "Or download one file" not in "\n".join(release.install_notes(["vpcore-windows-x86_64.dll"]))
+
+
+def test_notes_written_by_a_person(tmp_path):
+    root = str(tmp_path)
+    dist, compat = fake_dist(root, names=NAMES[:3])
+    page, short, empty = (os.path.join(root, n) for n in ("page.md", "short.txt", "empty.txt"))
+    for path, text in ((page, "Cinder 1.0 is here.\n\n- One thing\n"), (short, "The first release.\n"), (empty, "\n")):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    base = ("--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD, "--out", os.path.join(root, "out"))
+    r = run_release(*base, "--notes-file", page, "--update-notes", short)
+    assert r.returncode == 0, r.stdout + r.stderr
+    notes = open(os.path.join(root, "out", "notes.md"), encoding="utf-8").read()
+    assert notes.startswith("Cinder 1.0 is here.\n\n- One thing\n\n### Install\n") and "### New" not in notes
+    assert json.load(open(os.path.join(root, "out", "dl", "manifest.json"), encoding="utf-8"))["notes"] == "The first release."
+    for bad in (empty, os.path.join(root, "missing.txt")):
+        r = run_release(*base[:-1], os.path.join(root, "bad"), "--notes-file", bad)
+        assert r.returncode != 0 and bad in r.stderr and "Traceback" not in r.stderr, r.stderr
+
+
 def test_update_notes():
     msgs = ["feat(installer): one-line installers", "plugin(NoTrack): block science", "fix: keep the map", "docs: x"]
     assert release.update_notes(msgs) == ("New:\n- One-line installers (installer)\n\nPlugins:\n- NoTrack: Block science"
@@ -513,23 +543,26 @@ def test_dry_run_and_dl_out(tmp_path):
     assert "Dry run: nothing was sent anywhere" in r.stdout and "MISSING" not in r.stdout
     assert "Warnings:" not in r.stdout, r.stdout
 
-    # the GitHub assets: exactly the docs names plus SHA256SUMS, same bytes as the inputs and dl/<version>/
+    # the GitHub assets: the docs names, same bytes as the inputs and dl/<version>/, what is at dl/ for Linux, SHA256SUMS
     assets = os.path.join(out, "assets")
-    assert sorted(os.listdir(assets)) == sorted(NAMES + ["SHA256SUMS"])
+    assert sorted(os.listdir(assets)) == sorted(ASSETS)
     sums = open(os.path.join(assets, "SHA256SUMS"), "rb").read()
     assert b"\r" not in sums
     lines = sums.decode().splitlines()
-    assert [ln.split("  ")[1] for ln in lines] == NAMES
+    assert [ln.split("  ")[1] for ln in lines] == ASSETS[:-1]
     for ln in lines:
         digest, name = ln.split("  ")
         data = open(os.path.join(assets, name), "rb").read()
         assert sha(data) == digest, name
+        if name not in NAMES:
+            assert data == open(os.path.join(out, "dl", name), "rb").read(), name
+            continue
         assert data == open(os.path.join(dist, name), "rb").read(), name
         assert data == open(os.path.join(out, "dl", VERSION, name), "rb").read(), name
 
     # the /dl tree: what make_manifest.py writes for the same inputs, and --dl-out is a copy of it
-    # (with a Linux bundle among the assets, make_manifest.py also writes the .deb: install/linux-pkg)
-    want = ["SHA256SUMS", "index.html", f"{VERSION}/manifest.json", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb", f"cinder-setup-{VERSION}-1.noarch.rpm"] + [f"{VERSION}/{n}" for n in NAMES]
+    # (with a Linux bundle among the assets, make_manifest.py also writes the packages: install/linux-pkg)
+    want = ["SHA256SUMS", "index.html", f"{VERSION}/manifest.json", "install.ps1", "install.sh", "manifest.json", "manifest.txt", *PACKAGES] + [f"{VERSION}/{n}" for n in NAMES]
     assert _tree(dl_out) == sorted(want), _tree(dl_out)
     ref = os.path.join(root, "ref")
     # release.py adds the changelog the updater shows (from the commits since the last tag)
@@ -551,6 +584,10 @@ def test_dry_run_and_dl_out(tmp_path):
     assert "CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl" in open(os.path.join(dl_out, "install.sh"), encoding="utf-8").read()
     notes = open(os.path.join(out, "notes.md"), encoding="utf-8").read()
     assert notes.startswith(f"Cinder {VERSION}.") and "SHA256SUMS" in notes
+    # for the AUR: this release's .deb
+    pkgbuild = open(os.path.join(out, "aur", "PKGBUILD"), encoding="utf-8").read()
+    assert f"pkgver={VERSION}\n" in pkgbuild and sha(open(os.path.join(dl_out, PACKAGES[0]), "rb").read()) in pkgbuild
+    assert "aur" not in os.listdir(dl_out) and os.path.join(out, "aur") in r.stdout
 
     # --older: a page that lists the versions which are online
     old = os.path.join(root, "online")
@@ -771,7 +808,7 @@ def test_draft_against_fake_github(tmp_path):
         assert bad == [], bad
         assert st["release"] == {"tag_name": "v0.9.0", "target_commitish": "a" * 40, "name": "Cinder 0.9.0",
                                  "body": plan["notes"], "draft": True, "prerelease": False}
-        assert [n for n, _ in st["assets"]] == NAMES + ["SHA256SUMS"]
+        assert [n for n, _ in st["assets"]] == ASSETS
         for (name, data), row in zip(st["assets"], plan["assets"]):
             assert data == open(row["path"], "rb").read(), name
         # the token goes to the API only, never to the storage the downloads redirect to
@@ -788,7 +825,7 @@ def test_draft_against_fake_github(tmp_path):
     with fake_github(head=plan["head"], fail_upload="cinder-linux-x86_64.tar.gz") as (st, api):
         rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
         assert bad == ["cinder-linux-x86_64.tar.gz: POST /uploads/repos/o/r/releases/1/assets: HTTP 500 Server Error"], bad
-        assert [n for n, _ in st["assets"]] == [n for n in NAMES + ["SHA256SUMS"] if n != "cinder-linux-x86_64.tar.gz"]
+        assert [n for n, _ in st["assets"]] == [n for n in ASSETS if n != "cinder-linux-x86_64.tar.gz"]
 
 
 @contextlib.contextmanager
@@ -831,6 +868,12 @@ def test_draft_refuses_locally(tmp_path):
         open(os.path.join(out, "notes.md"), "w").write("x")
         args.version = args.build = None
         clean = _clean_plan(plan, second, out)
+        first_ever = release.local_problems(clean, args)
+        assert len(first_ever) == 1 and "--update-notes FILE" in first_ever[0], first_ever
+        args.update_notes = "notes.txt"
+        assert release.local_problems(clean, args) == []
+        args.update_notes = None
+        clean["prev"] = "v0.8.0"
         assert release.local_problems(clean, args) == []
 
         def problems(**change):
