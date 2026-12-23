@@ -496,6 +496,7 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   Discord that the check itself downloaded gets a check of its own in the next round, and a pause for the one before
   it stays until the new one is there. Only one check runs at a time (`check.lock`). When the
   server offers a release older than the installed one, its list doesn't count: a new Discord then needs a map that fits.
+  A version that is already paused stays paused as long as the server offers that older release, even when a signed map fits it.
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
   On Linux and macOS, `install.sh` asks for confirmation with `[y/N]` in a terminal or **Update**
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.

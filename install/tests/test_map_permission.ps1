@@ -49,6 +49,7 @@ $script:Fails = 0
 # With: launcher.json (cfg), install.json (record), the Discord versions that are there and built (there), and who made the
 # install (by): 'script'; 'exe' (CinderInstaller.exe: no record, launcher.json names the script); 'owned' (Cinder
 # downloaded Discord itself: 2.0.7 is there and in the list, or bad there (old), 2.0.8 is out; its download fails: fails).
+# twice: a second check after it, which reads launcher.json again.
 # Want: what it did, then launcher.json's paused, pin and allowed, and install.json's tried and skipped.
 function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     $by = $With['by']
@@ -66,6 +67,10 @@ function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     $script:Release = $(if ($With['offers']) { $With['offers'] } else { '1.0.0' })
     $script:Meanwhile = $With['meanwhile']; $script:Held = $false; Save-Json 'L' $script:LCfg
     try { Do-CheckUpdate | Out-Null } catch { $script:Said += "$_" }
+    if ($With['twice']) {
+        $script:LCfg = To-Hash ($script:File | ConvertFrom-Json)
+        try { Do-CheckUpdate | Out-Null } catch { $script:Said += "$_" }
+    }
     $saved = To-Hash ($script:File | ConvertFrom-Json); $a = To-Hash $saved['allowed']
     $got = @($script:Did -join ', ') + @(foreach ($k in 'paused', 'pin', 'updates') { if ($saved[$k]) { "$k $($saved[$k])" } }) +
         @(foreach ($k in @($a.Keys) | Sort-Object) { "$k by $($a[$k])" }) + @(foreach ($k in 'tried', 'skipped') { if ($script:Record[$k]) { "$k $($script:Record[$k])" } }) -join '; '
@@ -106,6 +111,8 @@ Check 'exe: known bad wins over a map'            'bad' $true  1 'asked; paused 
 Check 'own Discord: a map fits, it comes'         ''    $true  1 'map-check, download; 2.0.7 by list' @{ by = 'owned' }
 Check 'own Discord: try it'                       ''    $false 4 'map-check, asked with try, download; 2.0.7 by list; tried 2.0.8' @{ by = 'owned' }
 Check 'own Discord: tried, but it did not come'   ''    $false 1 'download; 2.0.7 by list; tried 2.0.8' @{ by = 'owned'; record = $tried; fails = $true }
+Check 'own Discord: pause the new one, it comes'  ''    $false 1 'map-check, asked with try, download; paused 2.0.8; 2.0.7 by list' @{ by = 'owned' }
+Check 'the same, it fails: the next check gets it' ''   $false 1 'map-check, asked with try, download, map-check, asked with try, download; 2.0.7 by list' @{ by = 'owned'; fails = $true; twice = $true }
 Check 'own Discord: the pause of the old one'     'bad' $true  2 'asked; 2.0.7 by list; skipped 2.0.8' @{ by = 'owned'; cfg = @{ paused = '2.0.7' } }
 # The one that runs is paused: that pause stays until the new one is really there
 $old = @{ by = 'owned'; old = 'bad'; cfg = @{ paused = '2.0.7' } }; $fails = $old + @{ fails = $true }

@@ -3184,10 +3184,11 @@ function Do-CheckUpdate {
     $cfg = $script:LCfg
     switch ($choice) {
         1 {
-            if ($here) { $cfg.Remove('pin') }
-            if ($here -or $cfg['paused'] -ne $current) { $cfg['paused'] = $target; Save-Json $script:LauncherCfg $cfg }
-            if (-not $here) { Get-NewDiscord $target $target }
-            Say "Cinder is paused: Discord $target starts without it until a Cinder release supports it."
+            # (one that isn't there yet is paused once it is: with the pause before that, a failed download was never tried again)
+            if ($here) { $cfg.Remove('pin'); $cfg['paused'] = $target; Save-Json $script:LauncherCfg $cfg }
+            else { Get-NewDiscord $target $target }
+            if ($script:LCfg['paused'] -eq $target) { Say "Cinder is paused: Discord $target starts without it until a Cinder release supports it." }
+            else { Say "Cinder isn't paused for Discord $target yet. The next check looks again." }
         }
         2 {
             if ($here) {
