@@ -1,4 +1,4 @@
-// Static hints for the common single-file plugin shape. No imports from the plugin are evaluated.
+// Static hints about a plugin's code, its files in one piece (tools/plugin_bundle.mjs). Nothing of it is evaluated.
 import { transformSync } from "esbuild";
 
 // Let the same parser as the build remove comments, types and JSX. Lower template literals so
@@ -104,8 +104,9 @@ function startup(plugin, imports, warn) {
     }
 }
 
-function unused(options, name, all, warn) {
+function unused(options, name, all, warn, elsewhere) {
     const candidates = fields(options);
+    for (const id of elsewhere) candidates.delete(id);
     for (const list of all) for (let i = 0; i < list.length; i++) {
         if (list[i] === "Settings" && list[i + 2] === "plugins") return;
         if ((list[i] !== name && list[i] !== "settings") || ![".", "?."].includes(list[i + 1])) continue;
@@ -127,21 +128,22 @@ function unused(options, name, all, warn) {
         if (definition?.open !== "{" || typeof id !== "string" || !/^[\w$-]+$/.test(id)) continue;
         const options = fields(definition);
         if (!options.has("component") && !options.has("onChange") && !options.has("..."))
-            warn("unused-setting", 'Check whether "' + id + '" has an effect outside this file or add a handler here.');
+            warn("unused-setting", 'Check whether "' + id + '" has an effect: nothing in the plugin reads it.');
     }
 }
 
+// elsewhere: names of settings that something else reads (native.cpp).
 // An empty list means that nothing was found. When the hints could not be worked out, that is one itself.
 // Only a syntax error gives none: the build reports it. parse: for the test.
 const unavailable = why => [{ code: "hints-unavailable", message: "The hints are not available for this file: " + why }];
 const isSyntaxError = e => Array.isArray(e?.errors) && e.errors.some(x => x?.location);
 
-export function diagnose(source, loader, parse = transformSync) {
-    try { return hints(source, loader, parse); }
+export function diagnose(source, loader, parse = transformSync, elsewhere = []) {
+    try { return hints(source, loader, parse, elsewhere); }
     catch (e) { return isSyntaxError(e) ? [] : unavailable(String(e?.message ?? e).split("\n")[0]); }
 }
 
-function hints(source, loader, parse) {
+function hints(source, loader, parse, elsewhere) {
     let all;
     try { all = groups(source, loader ?? "tsx", parse); }
     catch (e) {
@@ -159,12 +161,12 @@ function hints(source, loader, parse) {
         if (/^@webpack\/find(?:Component)?ByCode(?:Lazy)?$/.test(imported)) patch();
         if (args[0]?.open !== "{") continue;
         if (word === "definePluginSettings" || imported === "@api/Settings/definePluginSettings") {
-            if (list[i - 1] === "=") unused(args[0], list[i - 2], all, warn);
+            if (list[i - 1] === "=") unused(args[0], list[i - 2], all, warn, elsewhere);
         } else if (word === "definePlugin") {
             const plugin = fields(args[0]), patches = plugin.get("patches")?.[0];
             if (plugin.has("patches") && !(patches?.open === "[" && !patches.length)) patch();
             const options = plugin.get("options")?.[0];
-            if (options?.open === "{") unused(options, "settings", all, warn);
+            if (options?.open === "{") unused(options, "settings", all, warn, elsewhere);
             startup(plugin, imports, warn);
         }
     }

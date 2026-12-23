@@ -1,12 +1,15 @@
-// node runtime/tools/check-plugin.mjs [--json] PATH
+// Checks a plugin without Discord: what it imports, hints about its code, and how it starts on simulated hosts.
+//   node runtime/tools/check-plugin.mjs [--json] PATH
+// PATH: the plugin's folder, or its file. cinder-plugin.mjs check does this and the types.
 import { spawnSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
-import { extname } from "node:path";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { NATIVE_NAMES } from "./core_facts.mjs";
-import { compile } from "./check-plugin/compile.mjs";
 import { diagnose } from "./check-plugin/diagnostics.mjs";
 import { profiles } from "./check-plugin/profiles.mjs";
+import { pluginAt, Problem, readPlugin, sourcePlace } from "./plugin_bundle.mjs";
 
 const usage = "Usage: node runtime/tools/check-plugin.mjs [--json] PATH";
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
@@ -14,7 +17,8 @@ const child = read("./check-plugin/child.cjs");
 const bootstrap = read("../test/quickjs_env.mjs") + "\n" + read("./check-plugin/probe.js");
 const core = read("../js/cinder.js");
 const labels = { starts: "Starts", limited: "Starts with less", off: "Stays off", error: "Error", skipped: "Skipped" };
-const clean = value => typeof value === "string" ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, 240) : "";
+// What a plugin says goes to a terminal: nothing in it may move the cursor or turn the text around.
+const clean = (value, most = 400) => typeof value === "string" ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, most) : "";
 const issues = {
     timeout: "The check timed out. Make startup and message handlers finish promptly.",
     unanswered: "A handler never answered. Resolve or reject its promise on every path.",
@@ -22,9 +26,22 @@ const issues = {
     probe: "The host check failed. Verify the plugin definition and its handlers.",
     worker: "The child stopped unexpectedly. Check memory use and run with Node 24 or newer.",
 };
-function failure(code) {
-    const message = issues[code];
+function failure(code, words = "") {
+    const message = issues[code] + words;
     return { status: "error", reason: message, diagnostics: [{ code, message }] };
+}
+
+// The errors in what the plugin said, each as " TypeError: x is not a function (index.ts:12)".
+function errorsIn(said, placeOf) {
+    if (typeof said !== "string" || !said) return "";
+    const found = new Set();
+    for (const text of said.split("\n\n")) {
+        const first = clean(text.split("\n")[0].replace(/^\[[^\]]*\] /, ""), 240).trim();
+        let at;
+        for (const [, line, column] of text.matchAll(/plugin\.js:(\d+):(\d+)/g)) if (at = placeOf(+line, +column)) break;
+        if (first) found.add(` ${first}${at ? ` (${clean(at)})` : ""}`);
+    }
+    return [...found].join(";");
 }
 
 // How long one simulated host may take. It needs well under a second, but on a slow or busy machine a
@@ -34,7 +51,7 @@ function failure(code) {
 const LIMIT_MS = Number(process.env.CINDER_CHECK_MS) || 15000;
 let limit = LIMIT_MS;
 
-function simulate(bundle, profile) {
+function simulate(bundle, profile, placeOf) {
     const result = spawnSync(process.execPath, [
         "--permission", "--no-addons", "--disable-proto=throw", "--disallow-code-generation-from-strings",
         "--max-old-space-size=64", "--max-semi-space-size=4", "--input-type=commonjs", "-e", child,
@@ -50,32 +67,64 @@ function simulate(bundle, profile) {
     if (result.status !== 0 || result.error) return failure("worker");
     try {
         const response = JSON.parse(result.stdout);
-        if (typeof response.failure === "string" && Object.hasOwn(issues, response.failure)) return failure(response.failure);
+        if (typeof response.failure === "string" && Object.hasOwn(issues, response.failure)) return failure(response.failure, errorsIn(response.said, placeOf));
         if (!["starts", "limited", "off", "error"].includes(response.status)) return failure("probe");
-        return { status: response.status, reason: clean(response.reason),
-            diagnostics: response.diagnostics.map(({ code, message }) => ({ code: clean(code), message: clean(message) })) };
+        const diagnostics = response.diagnostics.map(({ code, message, said }) => ({ code: clean(code), message: clean(message) + errorsIn(said, placeOf) }));
+        return { status: response.status, reason: response.status === "error" ? diagnostics[0].message : clean(response.reason), diagnostics };
     } catch {
         return failure("worker");
     }
 }
 
-function report(json, code, diagnostics, rows = []) {
-    const seen = new Set();
-    diagnostics = diagnostics.filter(d => {
-        const key = d.code + "\n" + d.message;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
+/**
+ * The whole check: { ok, diagnostics: [{ code, message, hosts? }], profiles }. hosts: only those it is about, when
+ * that isn't all of them. confine: tools/plugin_bundle.mjs readPlugin().
+ */
+export async function checkPlugin(plugin, options) {
+    const made = await readPlugin(plugin, options);
+    if (made.problems.length) return { ok: false, diagnostics: made.problems.map(p => ({ ...p, message: clean(p.message) })), profiles: [] };
+    // Settings that the plugin's C++ part reads by their names.
+    const native = readdirSync(plugin.root).filter(f => /\.(cpp|h)$/.test(f)).map(f => readFileSync(join(plugin.root, f), "utf8")).join("\n");
+    const diagnostics = diagnose(made.plain, "js", undefined, [...native.matchAll(/"([\w-]+)"/g)].map(m => m[1]));
+    const placeOf = sourcePlace(made.map, plugin.root);
+    const profilesRun = profiles.map(({ id, label, info, skip }) => {
+        if (skip) return { id, label, status: "skipped", reason: skip, details: [] };
+        const result = simulate(made.code, info, placeOf);
+        return { id, label, status: result.status, reason: result.reason, details: result.diagnostics };
     });
-    if (json) {
-        console.log(JSON.stringify({ ok: code === 0, diagnostics, profiles: rows }));
-    } else {
-        if (rows.length) {
-            console.log("Simulated host".padEnd(21) + "Result".padEnd(19) + "Reason");
-            for (const r of rows) console.log(r.label.padEnd(21) + labels[r.status].padEnd(19) + r.reason);
-        }
-        for (const d of diagnostics) console.log(`[${d.code}] ${d.message}`);
+    const failed = profilesRun.filter(r => r.status === "error"), asked = profilesRun.filter(r => r.status !== "skipped");
+    const known = new Map(diagnostics.map(d => [d.code + "\n" + d.message, d]));
+    for (const row of failed) for (const d of row.details) {
+        const key = d.code + "\n" + d.message;
+        if (!known.has(key)) known.set(key, { ...d, hosts: [] });
+        known.get(key).hosts?.push(row.label);
     }
+    for (const d of known.values()) if (d.hosts?.length === asked.length) delete d.hosts;
+    // Static hints cannot see a native settings reader or a working alternative to a patch, so they never fail a plugin.
+    const ok = !failed.length && asked.some(r => r.status === "starts" || r.status === "limited");
+    return { ok, diagnostics: [...known.values()], profiles: profilesRun };
+}
+
+/** The result as text: the hosts with the same result in one line. */
+export function reportText({ diagnostics, profiles: rows }) {
+    const lines = [], same = new Map();
+    for (const r of rows) {
+        const key = r.status + "\n" + r.reason;
+        if (!same.has(key)) same.set(key, { ...r, hosts: [] });
+        same.get(key).hosts.push(r.label);
+    }
+    const width = Math.max(14, ...[...same.values()].map(r => r.hosts.join(", ").length)) + 2;
+    if (rows.length) lines.push("Simulated host".padEnd(width) + "Result".padEnd(19) + "Reason");
+    for (const r of same.values()) {
+        const below = r.status === "error" ? "see below" : r.reason;   // (an error is in the list with its code)
+        lines.push(r.hosts.join(", ").padEnd(width) + labels[r.status].padEnd(19) + below);
+    }
+    for (const d of diagnostics) lines.push(`[${d.code}] ${d.message}${d.hosts ? ` (only on ${d.hosts.join(", ")})` : ""}`);
+    return lines.join("\n");
+}
+
+function report(json, code, result) {
+    console.log(json ? JSON.stringify({ ok: code === 0, diagnostics: result.diagnostics, profiles: result.profiles ?? [] }) : reportText({ profiles: [], ...result }));
     process.exitCode = code;
 }
 
@@ -84,49 +133,20 @@ async function main() {
     try {
         args = parseArgs({ options: { json: { type: "boolean" }, help: { type: "boolean", short: "h" } }, allowPositionals: true });
     } catch {
-        return report(process.argv.includes("--json"), 2, [{ code: "usage", message: usage }]);
+        return report(process.argv.includes("--json"), 2, { diagnostics: [{ code: "usage", message: usage }] });
     }
     const { json, help } = args.values;
     if (help) return console.log(usage);
-    const path = args.positionals[0];
-    const loader = extname(path ?? "").slice(1).toLowerCase();
-    if (args.positionals.length !== 1 || !["js", "ts", "jsx", "tsx"].includes(loader)) {
-        return report(json, 2, [{ code: "usage", message: usage + " (.js, .ts, .jsx or .tsx)" }]);
+    if (args.positionals.length !== 1) return report(json, 2, { diagnostics: [{ code: "usage", message: usage + " (a plugin's folder, or a .js, .ts, .jsx or .tsx file)" }] });
+    if (Number(process.versions.node.split(".")[0]) < 24)
+        return report(json, 2, { diagnostics: [{ code: "node", message: `Use Node 24 or newer, for restricted child processes. This is ${process.version}.` }] });
+    let plugin;
+    try { plugin = pluginAt(args.positionals[0]); } catch (e) {
+        if (!(e instanceof Problem)) throw e;
+        return report(json, 2, { diagnostics: [{ code: e.code, message: clean(e.message) }] });
     }
-    if (Number(process.versions.node.split(".")[0]) < 24) {
-        return report(json, 2, [{ code: "node", message: "Use Node 24 or newer for restricted child processes." }]);
-    }
-    let source;
-    try {
-        const info = statSync(path);
-        if (!info.isFile() || info.size > 256 * 1024) throw Error();
-        source = readFileSync(path, "utf8");
-    } catch {
-        return report(json, 2, [{ code: "input", message: "Choose a readable plugin file of at most 256 KiB." }]);
-    }
-    let bundle, diagnostics;
-    try {
-        bundle = await compile(source, loader);
-        diagnostics = diagnose(source, loader);
-    } catch (e) {
-        const error = e.errors?.[0];
-        const text = clean(error?.text);
-        const missing = /Unsupported import|No matching export/.test(text);
-        const hint = text.startsWith("Unsupported import") ? text
-            : missing ? text + ". Use an export listed in docs/writing-plugins.md."
-            : "Fix the plugin syntax" + (error?.location ? " at line " + error.location.line : "") + ". " + text;
-        return report(json, 1, [{ code: missing ? "import" : "compile", message: hint.trim() }]);
-    }
-    const rows = profiles.map(({ id, label, info, skip }) => {
-        if (skip) return { id, label, status: "skipped", reason: skip, details: [] };
-        const result = simulate(bundle, info);
-        if (result.status === "error") diagnostics.push(...result.diagnostics);
-        return { id, label, status: result.status, reason: result.reason, details: result.diagnostics };
-    });
-    const good = rows.some(r => r.status === "starts" || r.status === "limited");
-    // Static hints cannot see a native settings reader or a working alternative to a patch.
-    const failed = !good || rows.some(r => r.status === "error");
-    report(json, failed ? 1 : 0, diagnostics, rows);
+    const result = await checkPlugin(plugin, { confine: true });
+    report(json, result.ok ? 0 : 1, result);
 }
 
-await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) await main();
