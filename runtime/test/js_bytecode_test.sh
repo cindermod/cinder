@@ -39,6 +39,24 @@ $cxx -c "$tmp/other.cpp" -o "$tmp/other.o"
   echo '    {nullptr, nullptr, 0}};'; grep '^const char cinder_js_bundle_id' out/gen/js_bundle.cpp; } >"$tmp/empty.cpp"
 $cxx -c "$tmp/empty.cpp" -o "$tmp/empty.o"
 
+# A build with one plugin more, that says what String() gives of its empty start(): js/cinder.js reads it.
+cat >"$tmp/empty_start.js" <<'EOF'
+import definePlugin from "@utils/types";
+const p = { name: "EmptyStart", description: "", authors: [], start() {
+} };
+p.description = "start is " + /\)\s*\{\s*\}$/.test(String(p.start));
+export default definePlugin(p);
+EOF
+{ echo 'extern const char empty_start[];'
+  sed "s|^const EmbeddedJs cinder_js_files\[\] = {|&\n    {\"plugins/emptyStart/index.js\", empty_start, $(wc -c <"$tmp/empty_start.js")},|" out/gen/js_bundle.cpp
+  echo "const char empty_start[] = {$(od -An -v -tu1 "$tmp/empty_start.js" | tr -s ' \n' ',' | sed 's/^,//; s/,$//'),0};"; } >"$tmp/more.cpp"
+$cxx -O0 -c "$tmp/more.cpp" -o "$tmp/more.o"
+# shellcheck disable=SC2046
+$cxx -Ithird_party/quickjs tools/js_bytecode.cpp "$tmp/more.o" $(printf '%s\n' "$BUILT_OBJS" | grep '^out/qjs/') -ldl -lm -o "$tmp/tool"
+"$tmp/tool" "$tmp/more_code.cpp" >/dev/null
+$cxx -c "$tmp/more_code.cpp" -o "$tmp/more_code.o"
+
+run more "$tmp/more.o" "$tmp/more_code.o"
 run bytecode "$tmp/empty.o" "$code"
 run other "$bundle" "$tmp/other.o"
 none=0
@@ -48,5 +66,6 @@ what="the bytecode alone loads every plugin ($(wc -l <"$tmp/bytecode"))"; check 
 what="made by another engine: the source"; check cmp "$tmp/bytecode" "$tmp/other"
 what="made by another engine: never read"; check [ "$none" = 1 ]
 what="unreadable: the source"; check cmp "$tmp/bytecode" "$tmp/bad"
+what="an empty start() is seen as one"; check grep -q '^EmptyStart | start is true' "$tmp/more"
 what="the place of an error is there"; check grep -q '^Where | thrown at .*js/cinder\.js:[0-9]*:[0-9]*' "$tmp/bytecode"
 exit $failed
