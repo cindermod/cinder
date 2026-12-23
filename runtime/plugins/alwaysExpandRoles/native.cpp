@@ -51,18 +51,19 @@ u64 __fastcall section_hook(ARGS12) {
     return g_section_orig(PASS12);
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* count = cinder_symbol_opt("profile_roles_count");
     uint8_t* section = cinder_symbol_opt("profile_roles_section");
-    if (!count || !section) { vp_log("AlwaysExpandRoles: profile roles not found on this build"); return; }
+    if (!count || !section) { vp_log("AlwaysExpandRoles: profile roles not found on this build"); return false; }
     // The section hook first, so the helper never arms a flag nobody clears.
     MH_STATUS st = MH_CreateHook(section, (void*)&section_hook, (void**)&g_section_orig);
     if (st == MH_OK) st = MH_EnableHook(section);
     if (st == MH_OK) st = MH_CreateHook(count, (void*)&count_hook, (void**)&g_count_orig);
     if (st == MH_OK) st = MH_EnableHook(count);
     vp_log("AlwaysExpandRoles: hooks %s", MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

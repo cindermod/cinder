@@ -118,6 +118,10 @@ BrokenList cinder_broken_parse(const std::string& text, const std::string& platf
 const BrokenList& cinder_broken() { return current(); }
 
 void cinder_broken_apply(const std::filesystem::path& dir) {
+    if (cinder_safe_mode()) {   // no native.cpp of a plugin goes in either
+        cinder_native_patches_skip(cinder_plugin_blocked);
+        vp_log("safe mode (CINDER_SAFE=1): every optional plugin is off for this start");
+    }
     try {
         if (dir.empty()) return;
         std::ifstream f(dir / "blocked.json", std::ios::binary);

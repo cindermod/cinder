@@ -59,23 +59,24 @@ void __cdecl on_anim(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint
     *spec = (uintptr_t)t_spec;
 }
 
-void start() {
+bool start() {
 #if !defined(_WIN32) && !defined(__linux__)
     vp_log("NoTypingAnimation: off on this platform");
-    return;
+    return false;
 #endif
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* fn = cinder_symbol_opt("typing_dots_anim");
     uint8_t* ret = cinder_symbol_opt("typing_dots_anim_ret");
-    if (!fn || !ret) { vp_log("NoTypingAnimation: typing dots not found on this build (%d%d)", !!fn, !!ret); return; }
+    if (!fn || !ret) { vp_log("NoTypingAnimation: typing dots not found on this build (%d%d)", !!fn, !!ret); return false; }
     g_ret = ret;
     void* stub = make_prehook_stub((void*)&on_anim, 0, &g_tramp);
-    if (!stub) { vp_log("NoTypingAnimation: no pre-hook stub on this platform, off"); return; }
+    if (!stub) { vp_log("NoTypingAnimation: no pre-hook stub on this platform, off"); return false; }
     MH_STATUS st = MH_CreateHook(fn, stub, &g_tramp);
     if (st == MH_OK) st = MH_EnableHook(fn);
     vp_log("NoTypingAnimation: pre-hook @ +%#llx (dots' call returns to +%#llx): %s", (unsigned long long)(fn - exe),
            (unsigned long long)(ret - exe), MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

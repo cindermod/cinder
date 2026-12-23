@@ -124,19 +124,19 @@ bool hook(uint8_t* target, void* detour, void** orig) {
     return st == MH_OK;
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* state = cinder_symbol_opt("char_counter_state");
     uint8_t* props = state ? nullptr : cinder_symbol_opt("char_counter_props");
     uint8_t* render = cinder_symbol_opt("char_counter_render");
-    if ((!state && !props) || !render) { vp_log("CharacterCounter: composer counter not found on this build"); return; }
+    if ((!state && !props) || !render) { vp_log("CharacterCounter: composer counter not found on this build"); return false; }
     int64_t rem = cinder_field("char_counter_remaining", 8), max = cinder_field("char_counter_max", 0x30),
             count = cinder_field("char_counter_count", 0x38), flair = cinder_field("char_counter_flair", 0x40),
             upsell = cinder_field("char_counter_upsell", 0x28);
     if (rem == kNoField || max == kNoField || count == kNoField || flair == kNoField || upsell == kNoField) {
         vp_log("CharacterCounter: composer counter fields not found on this build");
-        return;
+        return false;
     }
     g_remaining = rem, g_max = max, g_count = count, g_flair = flair, g_upsell = upsell;
     bool ok = state ? hook(state, (void*)&state_hook, (void**)&g_state_orig)
@@ -144,6 +144,7 @@ void start() {
     // The text swap needs both hooks; without them the counter still shows Phoenix's own number.
     if (ok && cinder_smolstr_filter(smol_filter)) hook(render, (void*)&render_hook, (void**)&g_render_orig);
     vp_log("CharacterCounter: hooks %s%s", ok ? "on" : "failed", g_render_orig ? "" : " (no count/max text)");
+    return ok;
 }
 
 }  // namespace

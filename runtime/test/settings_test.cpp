@@ -275,6 +275,10 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
         json exported, known = input;
         known["plugins"].erase("New");      // an import refuses a backup with an entry like that
         CHECK(cinder_settings_export(exported) && exported["settings"] == known);
+        const fs::path copy = cinder_settings_copy_before_import(), second = cinder_settings_copy_before_import();
+        CHECK(!copy.empty() && !second.empty() && second != copy && copy.parent_path() == path.parent_path());
+        CHECK(cinder_settings_import(file_json(copy)));      // the way back that the import names
+        CHECK(file_json(path) == known);
         CHECK(cinder_settings_import(exported));
         CHECK(cinder_settings_warning().empty());
         return;
@@ -286,6 +290,9 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
     CHECK(cinder_setting("Test", "name") == "custom");
     CHECK(cinder_settings_warning().find("only reads") != std::string::npos);
     CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true));
+    CHECK(!cinder_settings_flush());
+    cinder_plugin_settings_drop("Test");
+    CHECK(cinder_setting("Test", "name") == "custom");
     CHECK(!cinder_settings_flush());
     json exported;      // reading is all a backup needs
     CHECK(cinder_settings_export(exported) && exported["settings"] == json::parse(original));

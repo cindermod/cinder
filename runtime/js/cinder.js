@@ -28,7 +28,7 @@
         [/^cannot read propert.* of (undefined|null)$|^cannot read properties of (undefined|null)/i, m => `cannot read property of ${m[1] ?? m[2]}`],
         [/^cannot set propert.* of (undefined|null)$|^cannot set properties of (undefined|null)/i, m => `cannot set property of ${m[1] ?? m[2]}`],
         // What core/js.cpp says about an import. One of Vencord's modules is named; anything else could be a path.
-        [/^Cinder has no module '(?:js\/)?([^']*?)(?:\.js)?'$/, m => VENCORD_ONLY.has(m[1]) ? `Cinder has no module ${m[1]}` : "it imports a module that Cinder doesn't have"],
+        [/^Cinder has no module '(?:js\/)?([^']*?)(?:\.js)?'$/, m => VENCORD_ONLY.has(m[1]) ? `Cinder has no module ${m[1]} (${GUIDE})` : `it imports a module that Cinder doesn't have (${GUIDE})`],
         [/^Cinder has no module /, () => "it imports a module that Cinder doesn't have"],
         [/^cannot read module /, () => "a file that it imports can't be read (Cinder only finds what is named in quotes, \"./x.js\")"],
         ...Object.entries({
@@ -73,9 +73,15 @@
     // The names of a user plugin's files (core/user_modules.h): numbers, whoever says them.
     const USER_FILE = /^(?:user plugin \d{1,5} of \d{1,5}|a user plugin)(?:, file \d{1,5})?$/;
     // loading: a file was being read, so what can't be parsed is code.
+    const GUIDE = "docs/writing-plugins.md lists what there is; tools/check-plugin.mjs names it";
+    // An import of something that a module of ours doesn't have. Only while a file is loaded: then no plugin wrote this text.
+    const noExport = text => {
+        const m = /^Could not find export '([\w$]{1,60})' in module '([^']*)'$/.exec(text), file = m && MODULES.has(m[2]) && FILES.get(m[2]);
+        return file ? `${file.slice(3, -3)} has no export ${m[1]} (${GUIDE})` : undefined;
+    };
     const errorWords = (e, loading) => {
         const name = read(e, "name"), text = read(e, "message"), status = read(e, "status"), code = read(e, "code") ?? read(read(e, "body") ?? {}, "code");
-        const reason = ours.get(e) ?? (loading && name === "SyntaxError" ? "not JavaScript, or an import of something that isn't there" : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined);
+        const reason = ours.get(e) ?? (loading && name === "SyntaxError" ? noExport(String(text)) ?? "not JavaScript, or an import of something that isn't there" : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined);
         const where = placesOf(read(e, "stack")).filter(m => FILES.has(m[1]) || USER_FILE.test(m[1])).map(m => `    at ${FILES.get(m[1]) ?? m[1]}:${m[2]}`);
         return [KINDS.has(name) ? name : "Error", ...reason ? [reason] : [], ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
             + (where.length ? `\n${where.join("\n")}` : "");
@@ -90,7 +96,14 @@
     // The last look, also for a plugin of the user's own: no ids, and of an address only the site. After that everything
     // goes until white space, or a character that no address has. A bracket and an apostrophe can be in one.
     const clean = s => s.replace(/(?<!\d)(?<!\d\.)\d{16,}/g, ":id").replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s\/?#"<>`]*@)?([\w.-]*(?::\d+)?)[^\s"<>`]*/gi, "$1$2");
+    // CINDER_DEV or CINDER_JS_DIR: the same lines with everything in them, and the plugin's name, in plugin-dev.log
+    // (core/dev_log.h). Only whoever writes a plugin has that file.
+    let dev = false, devOwner = () => null;
+    try { dev = N.devLog?.() === true; } catch { }
+    const inFull = (a, causes = 5) => isError(a) ? `${read(a, "name") ?? "Error"}: ${read(a, "message")}\n${read(a, "stack") ?? ""}`.trimEnd() + (read(a, "cause") === undefined || !causes ? "" : `\ncaused by ${inFull(read(a, "cause"), causes - 1)}`)
+        : typeof a === "string" ? a : json(a);
     const log = level => (...args) => {
+        if (dev) try { N.devLog(`${level}: ${devOwner() ? `[${devOwner()}] ` : ""}${args.map(a => inFull(a)).join(" ")}`); } catch { }
         let line;
         try { line = clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")); } catch { line = "(a line that can't be read)"; }
         N.log(level, line);
@@ -203,13 +216,16 @@
     // - without hostInfo, or a hostInfo without "features" (the desktop core, core/js.cpp): "yes"
     //   when all of the feature's functions are there, else "no". A feature without functions of its
     //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
-    //   and has every plugin's C++.
+    //   and has every plugin's C++;
+    // - then hostInfo().states ({ feature: state }, core/health.h cinder_feature): what the desktop core's
+    //   installs really came to on this Discord, once they ran (hostReady). "hook.<Plugin>": that
+    //   plugin's native.cpp. A feature not in it stays as above.
     // hostInfo().off: what this version of Discord broke, turned off until Cinder is updated
     // (core/broken.h): { plugins: { name: why }, features: { name: why } }. Those features are "missing".
     // hooksIn: the desktop core's hooks are in (hostReady), so it can say what works through them. Until
     // then that is "starting": describe() runs before, and what it says is off stays off for the session.
     let hooksIn = false;
-    let hostInfo = null, listedStates = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map();
+    let hostInfo = null, listedStates = null, installed = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map();
     const whyMap = v => new Map(v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v).filter(([, why]) => typeof why === "string") : []);
     function deepFreeze(v) {
         if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
@@ -230,6 +246,7 @@
         offFeatures = whyMap(info?.off?.features);
         featureState = {};
         for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
+        installed = !listedStates && info?.states && typeof info.states === "object" && !Array.isArray(info.states) ? info.states : null;
         // The desktop core stops a message at Enter (ui/composer.cpp) only where its hook is in.
         if (featureState["message.cancel"] === "yes") {
             let on = false;
@@ -237,11 +254,12 @@
             featureState["message.cancel"] = on ? "yes" : hooksIn ? "no" : "starting";
         }
         // And the menu of a server takes entries only where ui/nav_menus.cpp found it.
-        if (featureState["menu.guild"] === "yes") {
+        if (featureState["menu.guild"] === "yes" && !STATES.has(installed?.["menu.guild"])) {
             let on = false;
             try { on = N.serverMenus() === true; } catch (e) { report("serverMenus", e); }
             featureState["menu.guild"] = on ? "yes" : hooksIn ? "no" : "starting";
         }
+        for (const [f, s] of Object.entries(installed ?? {})) if (STATES.has(s) && featureState[f] !== "no") featureState[f] = s;
     }
     readHost();
     const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
@@ -293,7 +311,8 @@
     // What a plugin's fields need: each field is
     // something that starts it. Its own start() needs only core, which every host has. What it
     // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
-    // plugin can name more in requires: ["speech", "hook.linkTrust"].
+    // plugin can name more in requires: ["speech", "hook.linkTrust"]; a list in it, ["speech", ["text.dmRow",
+    // "text.memberRow"]], needs one of its features.
     const MENU_FEATURES = {
         "message": "menu.message", "message-actions": "menu.message", "search-result": "menu.message",
         "user-context": "menu.user", "user-profile-actions": "menu.user", "stream-context": "menu.user",
@@ -314,25 +333,34 @@
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
         choices: "choices",
     };
+    // A plugin's native.cpp, on the desktop core: a feature of its own, and one of the things that make the plugin work.
+    const ownHook = p => `hook.${p.name}`;
+    const nativeSide = p => !!installed && Object.hasOwn(installed, ownHook(p));
     function entryFeatures(p) {
         const out = new Set();
         for (const [field, f] of Object.entries(FIELD_FEATURES)) {
             const v = p[field];
+            if (field === "choices" && nativeSide(p)) continue;   // for phones: here the plugin's native side does it
             // a field with several features (userColor: lists, and message authors) needs one of them
             if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        if (nativeSide(p)) out.add(ownHook(p));
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
     const startsItself = p => typeof p.start === "function" && !/\)\s*\{\s*\}$/.test(String(p.start));
-    const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
+    // (its own native.cpp in requires counts for the desktop core: a phone has its own ways, see choices)
+    const requiredList = p => (Array.isArray(p.requires) ? p.requires : []).map(f => [f].flat().filter(x => typeof x === "string" && !(hostFull() && x === ownHook(p)))).filter(l => l.length);
+    const requiredFeatures = p => requiredList(p).flat();
+    // What it requires and the host lacks: of a list in requires, one is enough.
+    const requiredGone = p => requiredList(p).filter(l => !l.some(hostHas)).flat();
     // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
     function hostUsable(p) {
         if (offPlugins.has(p.name) && !p.required) return false;
-        if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        if (requiredGone(p).length) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
         return !entries.length || entries.some(hostHas);
@@ -345,21 +373,33 @@
         if (why === undefined) return undefined;
         return `Off in this version of Discord${why ? `: ${why.replace(/[.\s]+$/, "")}` : ""}. It comes back by itself.`;
     }
+    // Why the plugin can't do anything on this desktop, as its page says it in place of the switch; undefined when it can.
+    function absentLine(p) {
+        if (!installed || p.required || hostUsable(p)) return undefined;
+        const gone = requiredGone(p);
+        const parts = (gone.length ? gone : [...entryFeatures(p)]).filter(f => !f.startsWith("hook."));
+        if (!parts.length) return "Does nothing on this version of Discord";
+        return ["no", "missing"].map(state => [state, parts.filter(f => hostState(f) === state).map(featureWords).join("; ")])
+            .filter(([, words]) => words).map(([state, words]) => `${STATE_WORDS[state]}: ${words}`).join(". ");
+    }
     // The plugins that are off for that, though the user has them on: [{ name, protects }].
     const offWanted = () => plugins.filter(p => offLine(p) !== undefined && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
     function savedOn(p) {
         const v = N.settingGet(p.name, "enabled");
         return v === "true" || (v !== "false" && !!p.enabledByDefault);
     }
+    const stateLines = (p, features) => ["no", "missing"].flatMap(state => [...features].filter(f => hostState(f) === state)
+        .map(f => `${STATE_WORDS[state]}: ${f === ownHook(p) ? "its own change inside Discord" : featureWords(f)}`));
     // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
-    // nothing is missing (always on a desktop core).
+    // nothing is missing.
     function hostNotes(p) {
         const all = new Set([...requiredFeatures(p), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
-        const lines = [];
-        for (const state of ["no", "missing"]) {
-            for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
-        }
+        const lines = stateLines(p, all);
+        if (vencordOnly(p)) lines.push(`Does nothing on Cinder: it only has parts for Vencord (${vencordFields(p).join(", ")})`);
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
+        // (platform/linux/link_spawn.h)
+        if (typeof p.onOpenLink === "function" && hostPlatform() === "linux")
+            lines.push("On Linux only links that Discord opens with the system's opener (xdg-open): many desktops open them another way, past Cinder");
         // (what a message check doesn't reach, anywhere: #408)
         if (p.protects && (p.onBeforeMessageSend || p.onBeforeMessageEdit))
             lines.push("Not checked: forum posts, threads started with a message, and the text of slash commands");
@@ -368,7 +408,7 @@
     const host = {
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
-        usable: hostUsable, notes: hostNotes, offWanted,
+        usable: hostUsable, notes: hostNotes, offWanted, absent: absentLine,
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
@@ -403,6 +443,7 @@
     // code whose owner is not known runs as null, and shared modules (cinder/*, @api/*) never use
     // the global timers: their timers are unowned (__cinder.timers, cinder/timers).
     let owner = null;
+    devOwner = () => owner;
     const fnOwners = new WeakMap();   // a callback kept by a registry -> the owner it was added under
     // Runs fn(...args) with `this` = self under owner o (null: none), then restores the previous one.
     // Settings code (onChange, hidden(), disabled()) also runs while its plugin is off; it is the
@@ -921,6 +962,72 @@
             return Object.freeze([]);
         }
     }
+    // What a plugin may have, for whoever writes one or brings one over from Vencord. One list, for the log here and for
+    // tools/check-plugin (probe.js). A plugin can have fields and functions of its own, so another name is only reported
+    // when it is one of these with a slip in it.
+    const PLUGIN_FIELDS = [...Object.keys(FIELD_FEATURES), "name", "description", "authors", "tags", "searchTerms", "settings", "options",
+        "start", "stop", "contextMenus", "requires", "dependencies", "protects", "enabledByDefault", "required", "hidden",
+        "requiresRestart", "httpGuards", "httpRefusable", "hidesMenuItems", "roleHeaderNames", "typingSeveralNames", "keybindsNeedMessageClicks"];
+    const OPTION_FIELDS = ["type", "description", "displayName", "default", "options", "onChange", "component", "hidden", "disabled", "unavailable",
+        "isValid", "markers", "stickToMarkers", "min", "max", "multiline", "placeholder", "restartNeeded", "target", "componentProps"];
+    // Vencord's own that do nothing here: what to use instead, if there is something. ENTRY: the ones that make a plugin do things.
+    const VENCORD_FIELDS = {
+        patches: "Phoenix has no webpack modules to change; use Cinder's hooks", managedStyle: "Phoenix has no CSS; use themes",
+        renderMessagePopoverButton: "use contextMenus.message", messagePopoverButton: "use contextMenus.message", renderChatBarButton: "use chatBarButton",
+        headerBarButton: "", renderNicknameIcon: "", toolboxActions: "", userProfileBadge: "use addProfileBadge from @api/Badges",
+        userProfileBadges: "use addProfileBadge from @api/Badges", settingsAboutComponent: "", beforeSave: "use the setting's isValid", startAt: "plugins start when they are loaded",
+    };
+    const VENCORD_ENTRY = Object.keys(VENCORD_FIELDS).filter(f => !["settingsAboutComponent", "beforeSave", "startAt"].includes(f));
+    // The name in list that word was meant to be: other capitals, or a letter too many, missing, wrong or swapped (two in a long one).
+    function meant(word, list) {
+        if (word.length < 4 || word.length > 40) return undefined;
+        const w = word.toLowerCase();
+        let best, least = word.length < 8 ? 2 : 3;
+        for (const name of list) {
+            const n = name.toLowerCase();
+            if (Math.abs(n.length - w.length) >= least) continue;
+            const rows = [Array.from({ length: n.length + 1 }, (_, i) => i)];
+            for (let i = 1; i <= w.length; i++) {
+                rows.push([i]);
+                for (let j = 1; j <= n.length; j++) {
+                    const same = w[i - 1] === n[j - 1];
+                    rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + (same ? 0 : 1),
+                        i > 1 && j > 1 && w[i - 1] === n[j - 2] && w[i - 2] === n[j - 1] ? rows[i - 2][j - 2] + 1 : Infinity);
+                }
+            }
+            if (rows[w.length][n.length] < least) { least = rows[w.length][n.length]; best = name; }
+        }
+        return best;
+    }
+    // [{ code: "unknown-field" | "vencord-field", message }] for a plugin's own fields and those of its settings.
+    function fieldProblems(p) {
+        const out = [];
+        const look = (o, list, where) => {
+            for (const k of Object.keys(o)) {
+                if (list.includes(k) || (!where && Object.hasOwn(VENCORD_FIELDS, k))) continue;
+                const name = meant(k, list);
+                // (never one that has the right name too: that is a field of its own)
+                if (name && !Object.hasOwn(o, name)) out.push({ code: "unknown-field", message: `Cinder doesn't know ${where}${k}. Did you mean ${name}?` });
+            }
+        };
+        look(p, PLUGIN_FIELDS, "");
+        for (const [k, def] of Object.entries(p.settings?.def ?? {}))
+            if (def && typeof def === "object") look(def, OPTION_FIELDS, /^[\w-]{1,40}$/.test(k) ? `settings.${k}.` : "a setting's ");
+        const unused = vencordFields(p);
+        if (unused.length) out.push({ code: "vencord-field", message: `Cinder doesn't use ${unused.map(f => VENCORD_FIELDS[f] ? `${f} (${VENCORD_FIELDS[f]})` : f).join(", ")}.` });
+        return out;
+    }
+    const vencordFields = p => Object.keys(VENCORD_FIELDS).filter(f => p[f] !== undefined && !(Array.isArray(p[f]) && !p[f].length));
+    // A plugin brought over from Vencord that only works through what Cinder doesn't use: its page says so. Not sure enough
+    // to take its switch away: other files of it could do something.
+    const vencordOnly = p => vencordFields(p).some(f => VENCORD_ENTRY.includes(f)) && !startsItself(p) && !entryFeatures(p).size && !Object.keys(p.contextMenus ?? {}).length;
+    // Once for each plugin of the user's, and for one that is being worked on. Cinder's own were looked at before
+    // (test/plugin_fields_test.mjs), and all of them at every start would cost some 50 ms.
+    function tellFields(p) {
+        if (!fromUser.has(p.name) && !reloading) return;
+        for (const { message } of fieldProblems(p)) console.warn(`plugin ${p.name}: ${message}`);
+    }
+
     function definePlugin(p) {
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
@@ -949,6 +1056,7 @@
         colorPlugins = plugins.filter(x => typeof x.userColor === "function");
         hidden.set(p.name, hides);
         reloading?.push(p.name);
+        try { tellFields(p); } catch { }   // (a getter of the plugin's)
         try { noteGuarded(); } catch { }   // (the core's default holds from its registration on, before its start)
         return p;
     }
@@ -2151,7 +2259,32 @@
         } catch { }
     }
 
+    // A Cinder command typed on a desktop core without the Enter hook (Linux): Phoenix sends its text as a message,
+    // for everybody to read. It runs from that request, which is refused (REFUSED above), so Phoenix shows the text as
+    // not sent, to this user only. Never on a core with the hook: Enter had the text already.
+    // The same request again (its nonce: Phoenix tries once more, or the user presses Retry) runs nothing twice.
+    const SEND_KEY = "req:POST /channels/:id/messages";
+    const ranCommands = [];   // nonces
+    function commandSent(path, text) {
+        if (hostFull() || hostHas("message.cancel")) return false;
+        let body;
+        try { body = JSON.parse(text); } catch { return false; }
+        const typed = body?.content, C = globalThis.__cinder;
+        if (typeof typed !== "string" || !C.hasCommand(typed)) return false;
+        let say = "The command ran. Its text wasn't sent, only you see it.", kind = "success";
+        if (body.nonce !== undefined && ranCommands.includes(body.nonce)) say = "This command ran already. Type it again to run it again.", kind = "message";
+        else {
+            if (body.nonce !== undefined && ranCommands.push(body.nonce) > 50) ranCommands.shift();
+            let ran = false;
+            try { ran = C.runCommand(typed, /^\/channels\/(\d+)\//.exec(path)?.[1] ?? "0") === true; } catch (e) { report("a command from the message request", e); }
+            if (!ran) say = "The command couldn't be started, and its text wasn't sent. Try again.", kind = "failure";
+        }
+        try { if (realFn("toast")) N.toast(say, kind); } catch { }
+        return true;
+    }
+
     function httpBody(key, path, status, text, asked) {
+        if (key === SEND_KEY && commandSent(path, text)) return REFUSED;
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];
@@ -2525,7 +2658,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, defaultOf, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, httpWatchers, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+        refreshHidden, defaultOf, fieldProblems, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, httpWatchers, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
@@ -2544,9 +2677,18 @@
             addStandIns();
             globalThis.__cinder.sync();
         },
-        // The desktop core's hooks are in (core/js.cpp cinder_js_start): some of its answers come from
-        // them. It starts the plugins next.
-        hostReady() { hooksIn = true; readHost(); },
+        // The desktop core's hooks went in (or not), before the first sync: what the Plugins page says about each plugin
+        // that lacks something, [{ name, off, note }]. off: it can't do anything here, so it has no switch.
+        hostReady() {
+            hooksIn = true;
+            readHost();
+            const out = [];
+            for (const p of plugins) try {
+                const off = offLine(p) ?? absentLine(p), note = off ? "" : hostNotes(p).join("\n");
+                if (off || note) out.push({ name: p.name, off: off ?? "", note });
+            } catch (e) { report(`${p.name}: what it lacks here`, e); }
+            return JSON.stringify(out);
+        },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
@@ -2561,7 +2703,8 @@
         // Metadata for the native plugin registry and settings page. Where the host lacks something
         // a plugin uses, also notes (its settings page shows them, one line each) and, when it can't
         // run here at all, unusable: true (its switch is off and can't be used). Neither is there
-        // when nothing is missing. off: why this version of Discord has the plugin off (core/broken.h).
+        // when nothing is missing. off: why this version of Discord has the plugin off (core/broken.h), or
+        // that it can do nothing here (absentLine).
         // The types are the ones core/js.cpp reads, whatever the plugin has there. One plugin can't spoil
         // the list for the others: each becomes text by itself. One that can't be described at all is still
         // listed, so it can be switched off, but not started: its hooks aren't known.
@@ -2575,7 +2718,7 @@
                     const notes = hostNotes(p);
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
-                ...(offLine(p) ? { off: offLine(p) } : {}),
+                ...(offLine(p) ?? absentLine(p) ? { off: offLine(p) ?? absentLine(p) } : {}),
                 // Only for a host that draws the settings itself: which of Discord's rows it can hide.
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,

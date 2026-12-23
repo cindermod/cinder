@@ -35,6 +35,13 @@ public:
         return out.empty() ? cinder_js_error(field(ctx, e, "name"), field(ctx, e, "stack"), ours_) : out;
     }
 
+    // Everything the error says, for core/dev_log.h only: never for vpcore.log.
+    static std::string full(JSContext* ctx, JSValueConst e) {
+        if (!JS_IsObject(e)) return text(ctx, e);
+        const std::string name = field(ctx, e, "name"), stack = field(ctx, e, "stack");
+        return (name.empty() ? "Error" : name) + ": " + field(ctx, e, "message") + (stack.empty() ? "" : "\n" + stack.substr(0, stack.find_last_not_of('\n') + 1));
+    }
+
 private:
     static std::string text(JSContext* ctx, JSValueConst v) {
         std::string out;

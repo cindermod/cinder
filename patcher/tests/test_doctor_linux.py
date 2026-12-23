@@ -56,7 +56,7 @@ def test_reports_are_identical_and_read_only(home, monkeypatch, capsys):
     (home / "install.conf").write_text("discord_build=private\ndiscord_build=2.0.101989\n")
     (home / "health.json").write_text(json.dumps({"entries": [
         {"kind": "hook", "name": "private name", "ok": False, "why": "private failure"}]}))
-    for name in ("vpcore.log", "launcher.log", "symbols-cache.json"):
+    for name in ("vpcore.log", "plugin-dev.log", "launcher.log", "symbols-cache.json"):
         (home / name).write_text("private log")
     before = {p: p.read_bytes() for p in home.iterdir()}
     real_open = builtins.open

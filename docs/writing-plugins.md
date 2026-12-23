@@ -43,11 +43,15 @@ These are the steps behind those commands and how to try the result in Discord.
 5. **Turn it on.** Plugins start off: the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
    outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
-   before relying on message decorations or slash commands.
+   before relying on message decorations or keyboard shortcuts.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
-   An error is logged as its kind, a status number and the place in the code. Its text can have an address or a
+   To see everything, start Discord with `CINDER_DEV=1` (or [`CINDER_JS_DIR`](#trying-a-change-in-discord-without-a-runtime-build)):
+   `plugin-dev.log` next to it then has the full text of every error and line, with the plugin's name, from this start
+   on. With `CINDER_JS_DIR` the places are lines of your `index.tsx`. That file can have messages, names and
+   addresses in it, so it is yours alone: Cinder's reports never read it, and you shouldn't share it either.
+   In `vpcore.log` an error is logged as its kind, a status number and the place in the code. Its text can have an address or a
    piece of an answer in it, so only what the JavaScript engine itself says is there ("cannot read property of
    undefined"), without the name. The place in the code leads to that. The same goes for a thrown text or an object after the first
    text of `console.warn` and `console.error`. While you try something out, `console.log` shows objects whole.
@@ -206,6 +210,10 @@ done();
 
 Expect **4/4 passed**. For additional features the host cannot infer, declare the dependency
 on the plugin, for example `requires: ["clipboard", "toast"]` for a command that needs both.
+A list inside it needs only one of its features: `requires: [["text.memberRow", "text.dmRow"]]`.
+A plugin whose `start()` only serves its own `native.cpp` requires that: `requires: ["hook.MyPlugin"]`.
+Where Cinder's hooks don't go in (some never do on Linux), the plugin's page names what is missing,
+and a plugin that can do nothing without it has no switch.
 Check `p.status(name).missing` with one capability removed at a time. These tests exercise
 the JavaScript and host contract. Native UI, permissions and device behavior need a separate run.
 
@@ -712,7 +720,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   notifications don't come here. Windows only for now (2.0.101989). JS has a 100 ms budget for the
   answer; without one the click goes ahead.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
-  picker cannot list them, so they run when you send a message typed as `/name ...`: a command
+  picker cannot list them, so they run when you send a message typed as `/name ...` (on Linux Discord
+  then shows that text as not sent: nobody else sees it): a command
   whose only option is a string takes the rest of the line (`/track check this out`), others take
   `option:value` pairs (`/petpet user:@someone delay:30`, quotes for spaces). `execute` may be
   async. As on Discord, a `BUILT_IN_TEXT` command (like `/shrug`) sends the `{ content }` it
@@ -810,4 +819,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),
-`managedStyle`/CSS. See `docs/vencord-triage.md` for which Vencord plugins port.
+`managedStyle`/CSS, `messagePopoverButton`, `headerBarButton`, `renderNicknameIcon`, `toolboxActions` and
+`userProfileBadge` (`addProfileBadge` works). See `docs/vencord-triage.md` for which Vencord plugins port.
+`vpcore.log` says once per plugin of your own which of these it has, and also names a field with a slip in it
+("Cinder doesn't know onMesageClick. Did you mean onMessageClick?"). A plugin with nothing else says
+so on its page.

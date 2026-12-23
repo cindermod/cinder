@@ -23,7 +23,7 @@ check("native side registered (portable) under the plugin's name, its flag read 
         native.includes(`cinder_plugin_enabled("NoUnblockToJump", false)`)],
     [true, true, true]);
 check("jump_rejection_for_message: hooked when found, declared for the patcher (optional, Windows)",
-    [/if \(!cinder_symbol_opt\("jump_rejection_for_message"\)\) \{[\s\S]*?return;\s*\}\s*cinder_hook\("jump_rejection_for_message", /.test(native),
+    [/if \(!cinder_symbol_opt\("jump_rejection_for_message"\)\) \{[\s\S]*?return false;\s*\}\s*return cinder_hook\("jump_rejection_for_message", /.test(native),
         decls.includes(`("jump_rejection_for_message", "w", "")`)],
     [true, true]);
 // The hook gives check.h's answer, with the plugin's flag and Phoenix's check (what that answer does

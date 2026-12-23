@@ -48,7 +48,7 @@ int main() {
     check("Cinder's own words", thrown(own + "throw e; }").substr(0, 35), "Error, definePlugin: name required\n");
     check("... with another message", thrown(own + "e.message = 'alice wrote this'; throw e; }").substr(0, 35), "Error, definePlugin: name required\n");
     check("a module that Cinder doesn't have, by a name nobody knows", thrown("throw new ReferenceError(\"Cinder has no module 'js/@utils/alice.js'\")"),
-          "ReferenceError, it imports a module that Cinder doesn't have\n    at user plugin 1 of 2:1");
+          "ReferenceError, it imports a module that Cinder doesn't have (docs/writing-plugins.md lists what there is; tools/check-plugin.mjs names it)\n    at user plugin 1 of 2:1");
 
     const std::string error = "throw new TypeError('alice wrote this')", want = "TypeError\n    at user plugin 1 of 2:1";
     check("an error's text stays out", thrown(error), want);
@@ -59,6 +59,16 @@ int main() {
     check("a text that is thrown", thrown("throw 'alice wrote this'"), "(a text)");
     check("an error that throws when it is read",
           std::to_string(thrown("throw new Proxy(new Error('alice'), { get() { throw new Error('alice'); } })").find("alice") == std::string::npos), "1");
+
+    r = run("throw new TypeError('alice wrote this')", "plugins/x/index.js");   // for plugin-dev.log alone: all of it
+    JS_FreeValue(ctx, r);
+    JSValue whole = JS_GetException(ctx);
+    check("everything", ErrorLog::full(ctx, whole), "TypeError: alice wrote this\n    at <eval> (plugins/x/index.js:1:11)");
+    JS_FreeValue(ctx, whole);
+    r = run("throw 'alice'", "x");
+    whole = JS_GetException(ctx);
+    check("everything of a text", ErrorLog::full(ctx, whole), "alice");
+    JS_FreeValue(ctx, whole);
 
     ErrorLog none([](const std::string&) { return false; });   // cinder.js without errorText
     none.core_ran(ctx);

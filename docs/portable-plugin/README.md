@@ -54,7 +54,7 @@ Start with the behavior the user should see. For example, an outgoing message ch
 
 Open the [generated feature reference](features.md) and search for `message.send` and `menu.message`. Check the spelling carefully. When a host supplies no feature list, the desktop fallback can report `yes` for an unknown ID or a feature it cannot check.
 
-For example, `hostState("menu.message")` returns `"yes"` on the [Linux desktop](../../README.md#get-cinder) even though its UI lacks plugin menu items. The simulated Linux test calls the menu code directly. On Linux, use the switch in DraftPrefix settings.
+On a desktop the state also says whether Cinder's hook went into the running Discord. For example, `hostState("channel.click")` returns `"no"` on the [Linux desktop](../../README.md#get-cinder), where Cinder can't see clicks on channels yet. The simulated Linux profile gives the same answers.
 
 - **Required capabilities** go in `requires`. DraftPrefix needs `message.send` because changing outgoing text is its purpose. Requiring the optional menu as well would turn off a working plugin on clients that can send messages but lack that menu.
 - **Optional capabilities** can disappear. Cinder knows about standard hook and menu fields. For a manual feature check, import `hostHas` or `hostState` from `cinder/host`. A plugin with several entry points can keep working through the ones that remain. A `start()` function also counts as an entry point, so declare anything it depends on.
@@ -94,7 +94,7 @@ For a quick compatibility table, [check a single plugin file](checking.md). This
 node runtime/test/run_all.mjs portable_plugin host_test privacy_test later_test cancel_test
 ```
 
-The example checks the same file against five simulated profiles. Windows and Linux use x64. macOS, iOS and Android use ARM64. The phone profiles supply feature lists and the desktop profiles use the fallback. These choices exercise different host behaviors. Other CPU architectures and physical devices still need separate testing.
+The example checks the same file against five simulated profiles. Windows and Linux use x64. macOS, iOS and Android use ARM64. The phone profiles supply feature lists and the desktop profiles use the fallback. The Linux profile adds what Cinder can't do there yet. These choices exercise different host behaviors. Other CPU architectures and physical devices still need separate testing.
 
 When the checkout includes `runtime/test/phone.mjs`, the same command also runs [a fake phone](phone_test.mjs). It loads the example into a temporary in-memory plugin list, sends an invented draft through the phone bridge, removes the send feature and brings it back. Look for the changed text and the return of the saved preference. To see the individual assertions, add `-v` to the command. The neighboring suites check the host contract, failure handling and timing rules. For the full JavaScript suite run `node runtime/test/run_all.mjs`.
 
@@ -103,7 +103,7 @@ The feature table is generated from `runtime/host/contract.json`. On a checkout 
 | If you see this | Check first |
 |---|---|
 | The plugin appears disabled | Read the missing feature in settings and compare the exact ID with the reference. |
-| Settings work but the menu is absent | Try the settings switch. Check whether the client displays plugin menu items, especially on Linux. |
+| Settings work but the menu is absent | Try the settings switch. Check that the plugin's page doesn't name the menu as missing. |
 | A Node API is missing in Cinder | QuickJS lacks some Node APIs, including `Intl.DateTimeFormat`. Run the test through `run_all.mjs` to catch this early. |
 | Only the test copy changes | Confirm which file the test imports. A copied plugin is a separate file. |
 | The mock passes and a phone behaves differently | Record OS, architecture, client, build, hook and outcome. Leave account details and message content out of the report. |

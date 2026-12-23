@@ -85,8 +85,8 @@ const fails = report(fixture("Fails", 'start() { if (hostPlatform() === "linux")
 check("failure identifies the start hook", fails.diagnostics.map(d => d.code), ["start"]);
 check("a start error is isolated to one host", statuses(fails), { ...all, linux: "error" });
 
-const keys = report(fixture("Shortcuts", 'requires: ["keys"], start() {}'));
-check("unsupported hosts stay off", statuses(keys), { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
+const clicks = report(fixture("ChannelClicks", 'requires: ["channel.click"], start() {}'));
+check("unsupported hosts stay off", statuses(clicks), { ...all, linux: "off", "ios-react-native": "off", "ios-phoenix": "off" });
 
 // Older desktop cores lack the helper. Exercise the public API when it is present.
 if (NATIVE_NAMES.has("serverMenus")) {
@@ -103,6 +103,10 @@ if (NATIVE_NAMES.has("serverMenus")) {
 }
 
 const unknown = report(fixture("Typo", 'requires: ["message.sent"], start() {}'), 1);
+const misspelt = report(fixture("Misspelt", "onMesageClick() {}, start() {}"), 1);
+check("a misspelt field fails, with the right name", misspelt.diagnostics.map(d => [d.code, d.message]), [["unknown-field", "Cinder doesn't know onMesageClick. Did you mean onMessageClick?"]]);
+const ported = report(fixture("Ported", "managedStyle: 1, helper() {}, start() {}"));
+ok("a field that only Vencord has is a limit", ported.profiles.filter(p => p.status !== "skipped").every(p => p.status === "limited" && p.details.some(d => d.code === "vencord-field" && d.message.includes("managedStyle"))), JSON.stringify(ported.profiles));
 ok("unknown feature is named", unknown.diagnostics.some(d => d.code === "invalid-requires" && d.message.includes("message.sent")));
 check("a typo is an error even on desktop", unknown.profiles.map(p => p.status),
     ["error", "error", "error", "error", "error", "skipped"]);
@@ -158,9 +162,9 @@ report(fixture("ReadElsewhere", 'settings', `
 
 const syntax = report(fixture("Truncated", "start("), 1);
 check("syntax failure, no partial simulation", [syntax.diagnostics[0].code, syntax.profiles], ["compile", []]);
-const skipped = report(fixture("NeverAvailable", 'requires: ["keys"], start() { throw Error("not supported here"); }'), 1);
+const skipped = report(fixture("NeverAvailable", 'requires: ["channel.click"], start() { throw Error("not supported here"); }'), 1);
 check("off hosts cannot mask a startup failure", skipped.profiles.map(p => p.status),
-    ["error", "error", "error", "off", "off", "skipped"]);
+    ["error", "off", "error", "off", "off", "skipped"]);
 
 const isolated = report(fixture("Isolated", `
     start() {

@@ -394,6 +394,9 @@ void linux_keys_install() {
     }
 }
 
+// Whether Phoenix's keys can be seen at all: plugin keybinds (js/cinder.js's feature "keys").
+bool linux_keys_on() { return g_add || g_next[0] || g_next[1] || g_next[2]; }
+
 // The high bit of GetKeyState's result: held. Its low bit (a lock key's toggle) is not known here.
 short cinder_key_state(int vk) {
     EvdevKeys k = evdev_of_vk(vk);

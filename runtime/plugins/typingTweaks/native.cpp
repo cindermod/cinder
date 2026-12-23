@@ -66,9 +66,10 @@ bool filter(const char* ptr, size_t len, std::string& out) {
     return true;
 }
 
-void start() {
+bool start() {
     bool ok = cinder_smolstr_filter(filter);
     vp_log("TypingTweaks: several-users text %s", ok ? "on" : "off (SmolStr::new not found)");
+    return ok;
 }
 
 }  // namespace
@@ -91,4 +92,4 @@ bool typing_several_names(std::string_view text, typing_runs::Names* out) {
 
 // Portable: only Phoenix's own strings through SmolStr::new (identical on 2.0.101321 and 2.0.101652)
 // and ui_inject's site name; no struct offsets.
-static NativePatch reg{"TypingTweaks", start, true};
+static NativePatch reg{"TypingTweaks", start, true, "text.typing"};

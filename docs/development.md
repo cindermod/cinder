@@ -174,6 +174,11 @@ an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Ph
 reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
 update Phoenix first: `cinder --update-discord` for a copy the installer downloaded. The next launch checks the new build.
 
+To find out whether a plugin breaks Discord, quit it and run `CINDER_SAFE=1 cinder`. Every plugin that
+can be switched off is off for that start, and the files in your plugins folder aren't run. Their pages say so.
+Your choices stay as they are and count again at the next start without it. If Discord is fine then, switch
+off half of your plugins and start normally to narrow it down.
+
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
 before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
 
@@ -186,7 +191,9 @@ The doctor checks notification, clipboard, dialog, URL and network support.
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests,
 toasts, hover tips, clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites.
 Text takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names, code themes. Instant delivery,
-message decorations and slash commands are still missing. Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
+message decorations, keyboard shortcuts for plugins and most plugins' own native changes are still missing.
+A plugin that can do nothing without them has no switch, and its page says why. One that lost only a part says which.
+Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 
 ## macOS

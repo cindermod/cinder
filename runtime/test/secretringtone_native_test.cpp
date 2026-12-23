@@ -26,6 +26,7 @@ static bool g_enabled = true;
 static nlohmann::json g_snow = nullptr;
 static std::vector<std::string> g_logs;
 
+void cinder_feature(const char*, bool) {}
 void vp_log(const char* fmt, ...) {
     char buf[512];
     va_list ap;

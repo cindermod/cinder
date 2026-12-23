@@ -78,12 +78,12 @@ bool checked_build(const char* build) {
     return false;
 }
 
-void start() {
+bool start() {
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return; }
+    if (!checked_build(build)) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* layout = cinder_symbol_opt("forum_default_layout");
     uint8_t* sort = cinder_symbol_opt("forum_default_sort");
-    if (!layout || !sort || layout == sort) { vp_log("OverrideForumDefaults: forum default getters not found on this build"); return; }
+    if (!layout || !sort || layout == sort) { vp_log("OverrideForumDefaults: forum default getters not found on this build"); return false; }
     // Both hooks or none: one alone would answer only half the defaults.
     MH_STATUS st = MH_CreateHook(layout, (void*)&layout_hook, (void**)&g_layout_orig);
     bool made_layout = st == MH_OK, made_sort = false;
@@ -95,6 +95,7 @@ void start() {
         if (made_layout) MH_RemoveHook(layout);
     }
     vp_log("OverrideForumDefaults: hooks %s", MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

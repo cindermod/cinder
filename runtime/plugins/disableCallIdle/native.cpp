@@ -133,7 +133,7 @@ bool checked_build(const char* build) {
     return false;
 }
 
-void start() {
+bool start() {
     {
         std::lock_guard<std::mutex> lock(g_mu);
         // A protection still to give back belongs to the check found before: try it, then forget it.
@@ -143,18 +143,19 @@ void start() {
         g_check = nullptr;   // set again below only when this build's check is found and right
     }
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("DisableCallIdle: off, the call idle check was not compared on %s", *build ? build : "this build"); return; }
+    if (!checked_build(build)) { vp_log("DisableCallIdle: off, the call idle check was not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* check = cinder_symbol_opt("voice_call_idle_check");
-    if (!check) { vp_log("DisableCallIdle: call idle check not found on this build"); return; }
+    if (!check) { vp_log("DisableCallIdle: call idle check not found on this build"); return false; }
     if (!looks_right(check) || check[3] != kPhoenix) {
         vp_log("DisableCallIdle: the call idle check is not Phoenix's `cmp rax, 1; jne`, off");
-        return;
+        return false;
     }
     {
         std::lock_guard<std::mutex> lock(g_mu);
         g_check = check;
     }
     if (cinder_plugin_enabled(kPlugin, false)) set_camp(true);
+    return true;
 }
 
 }  // namespace

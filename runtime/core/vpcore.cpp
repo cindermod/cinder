@@ -48,6 +48,8 @@
 #include "core/js.h"
 #include "core/broken.h"
 #include "core/symbols.h"
+#include "core/health.h"
+#include "ui/ui_inject.h"
 #include "core/gateway_events.h"
 
 static FILE* g_log = nullptr;
@@ -345,6 +347,7 @@ static void* __fastcall on_message_hook(void* out, void* transport, void* r8, si
 #if !defined(_WIN32) && !defined(__APPLE__)
 static bool g_map_early = false, g_crash_off = false;
 void linux_keys_install();   // platform/linux/keys.cpp
+bool linux_keys_on();
 
 // Writes over Phoenix's code (constructor time: no other thread runs it yet).
 static bool patch_code(uint8_t* at, const uint8_t* bytes, size_t n) {
@@ -557,7 +560,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #endif
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
     // build; what comes after the check still uses fixed ones.
-    context_menu_install();
+    cinder_feature("menu.message", context_menu_install());
     // The settings entry decodes its offsets from the code it hooks; its native pages use only
     // GPUI builders found per build and fall back part by part (native_page_init).
     { extern void settings_entry_install(); settings_entry_install(); }
@@ -575,6 +578,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // state fields, RequestOpts) is decoded or compared per build; response reads are guarded.
     http_install();
     { extern void rest_install(); rest_install(); }
+    {
+        extern bool cinder_rest_hooks_on(); extern bool cinder_rest_bodies_on(); extern bool cinder_url_rewrites_on();   // core/http.cpp
+        for (const char* f : {"http.response", "http.block"}) cinder_feature(f, cinder_rest_hooks_on());
+        for (const char* f : {"http.request", "message.send"}) cinder_feature(f, cinder_rest_bodies_on());
+        cinder_feature("http.url", cinder_rest_hooks_on() && cinder_url_rewrites_on());
+    }
     if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') {
         g_diag = true;
         cinder_gateway_diag(true);
@@ -606,47 +615,68 @@ static DWORD WINAPI vp_main(LPVOID self) {
                     vp_log("inject: no instant delivery, injected events wait for the next gateway message");
             }
         } else vp_log("inject: gateway_decode_text missing or changed, injection off");
+        cinder_feature("gateway.inject", gateway_can_inject());
     }
     // Outgoing frames: tungstenite's Frame keeps its payload Bytes {vtable, ptr, len, data} at +0 on
     // both builds (2.0.101652 even drops it inline with those offsets). In already, if it could go in early.
     gateway_out_install();
+    { extern bool gateway_out_on(); cinder_feature("gateway.send", gateway_out_on()); }
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
+#ifdef __linux__   // (in since before Phoenix's main(): platform/linux/keys.cpp, relaunch.cpp; the others start early on Windows)
+    cinder_feature("keys", linux_keys_on());
+    cinder_feature("links.hook", true);
+    for (const char* f : {"loading.quotes", "assets"}) cinder_feature(f, false);
+#else
+    cinder_feature("loading.quotes", loading_quotes_active());
+    cinder_feature("assets", asset_overrides_active());
+#endif
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
     // 2.0.101321 and 2.0.101652; SmolStr::new is the patcher's dominant-copy pick.
-    { extern bool toast_install(uint8_t*); toast_install(exe); }
+    { extern bool toast_install(uint8_t*); cinder_feature("toast", toast_install(exe)); }
     // Message header: header_time_build keeps 20 arguments with the visible time String moved in as
     // argument 10, and the name producer takes (id, ArcInner*, len) on both builds (port_symbols
     // match, argument use compared). Both hooks check the values and turn themselves off otherwise.
-    { extern bool message_header_install(); message_header_install(); }
+    {
+        extern bool message_header_install(); extern bool message_author_names_on(); extern bool message_author_colors_on();
+        cinder_feature("text.messageHeader", message_header_install());
+        cinder_feature("text.authorName", message_author_names_on());
+        cinder_feature("message.authorColor", message_author_colors_on());
+    }
     // DM rows: the render (dms.rs) reads its row struct at +0x48/+0x58/+0x78 and its view at
     // +0x198/+0x1b8/+0x1c8 on both builds; the hook checks the ids it reads.
-    { extern bool dm_row_install(); dm_row_install(); }
+    { extern bool dm_row_install(); cinder_feature("text.dmRow", dm_row_install()); }
     // Member list rows: MemberRowProps has the same fields (+0x220..+0x2a5: name +0x240, user
     // +0x270, is_owner +0x29e) in all three builders on both builds; they take 5-6 arguments.
-    { extern bool member_row_install(); member_row_install(); }
+    { extern bool member_row_install(); cinder_feature("text.memberRow", member_row_install()); }
     // Voice name colours: the voice user row still takes 9 arguments with the user id at
     // *(a5 + 0x48), and its name leaf is still (out, in, env) styling a 0x88-byte Div.
-    { extern bool role_colors_install(); role_colors_install(); }
+    bool colors;
+    { extern bool role_colors_install(); colors = role_colors_install(); }
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
-    { extern bool channel_list_install(); channel_list_install(); }
+    { extern bool channel_list_install(); cinder_feature("text.channelRow", channel_list_install()); }
     // Opened spoilers: only on the builds it lists itself.
-    { extern bool spoilers_install(); spoilers_install(); }
+    { extern bool spoilers_install(); cinder_feature("spoilers.reveal", spoilers_install()); }
     // Clicks on channel rows: only on the builds it lists itself.
-    { extern bool channel_click_install(); channel_click_install(); }
+    { extern bool channel_click_install(); cinder_feature("channel.click", channel_click_install()); }
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
     // channel, text, len) and its send-path caller handles the outcome the same way.
-    { extern bool composer_install(); composer_install(); }
+    {
+        extern bool composer_install(); extern bool cinder_rest_bodies_on();
+        const bool at_enter = composer_install();
+        cinder_feature("composer.refuse", at_enter);
+        cinder_feature("commands", at_enter || cinder_rest_bodies_on());   // else out of the outgoing request (js/cinder.js httpBody)
+    }
     // A picked sticker, sent or put in the message box: only on the builds it lists itself.
-    { extern bool composer_sticker_install(); composer_sticker_install(); }
+    { extern bool composer_sticker_install(); cinder_feature("composer.stickerToDraft", composer_sticker_install()); }
     // Notices: shown_notice get/set/clear and String::clone are unchanged on 2.0.101652, and
     // MessageNotice keeps its layout (second button +0x58, handler +0x70/+0x78, colour +0x90).
     // The renderer's get return address is a per-build symbol.
-    { extern bool notice_install(uint8_t*); notice_install(exe); }
+    { extern bool notice_install(uint8_t*); cinder_feature("notice", notice_install(exe)); }
     // Paint-time hooks: text_paint, the shaped/wrapped line paints, rich_text_glyph_runs and
     // Window::paint_svg are gpui functions, identical on 2.0.101321 and 2.0.101652 but for
     // register allocation (same struct offsets; the patcher checks the 0x38/0x5c strides).
@@ -666,15 +696,16 @@ static DWORD WINAPI vp_main(LPVOID self) {
         }
         if (body) msglog_set_styled(true);   // Vencord look from here on
         else vp_log("render: message body paint hook missing, MessageLogger stays text-only");
-        (void)any;
+        colors |= any;
     }
 #endif
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
 #ifdef __linux__
     // The recolour runs where every line is painted (core/inline_icons.cpp's paint_line hook).
-    { extern bool inline_line_colours(); if (inline_line_colours()) msglog_set_styled(true);
+    { extern bool inline_line_colours(); if (inline_line_colours()) colors = true, msglog_set_styled(true);
       else vp_log("render: message body paint hook missing, MessageLogger stays text-only"); }
 #endif
+    cinder_feature("color.user", colors);
     // Styled display names paint their glyphs in a canvas while their effect runs (a hovered DM
     // row), past text_paint: their icons are drawn from the canvas's glyphs (ui/display_name.cpp).
     // Painter and glyph loop found per build by the patcher; without them the feature stays off.
@@ -683,11 +714,11 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #endif
     // Message clicks: handlers and the row's message id found per build (patcher, fields); where
     // Phoenix inlines gpui's listener push, Cinder pushes with Phoenix's allocator.
-    { extern bool click_actions_install(); click_actions_install(); }
+    { extern bool click_actions_install(); cinder_feature("message.click", click_actions_install()); }
     // Modals: the hooks are confirmed in Phoenix's hook table and the lookup, options vtable and
     // FieldState backing entity are found per build (patcher); App's entity slots are checked by
     // shape before use and replaced by the handle Phoenix's own lookup resolves.
-    { extern bool modal_install(); modal_install(); }
+    { extern bool modal_install(); cinder_feature("modal", modal_install()); }
     // Plugin element sites (chat bar, server list, account panel, typing row) and DraftStore: every
     // function comes from the symbol map and every struct offset from its fields (or the baseline),
     // each part turning itself off when one is missing.
@@ -696,12 +727,26 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // (2.0.101989 has no settings_set_page; native_page_init does nothing the second time).
     { extern bool native_page_init(uint8_t*); native_page_init(exe); }
 #endif
-    { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
+    {
+        extern bool ui_inject_install(uint8_t*); extern bool ui_inject_site_on(const char*);
+        ui_inject_install(exe);
+        cinder_feature("slot.chatbar", ui_inject_site_on("chatbar"));
+        cinder_feature("slot.serverList", ui_inject_site_on("rail_item"));
+        cinder_feature("slot.account", ui_inject_site_on("account_panel"));
+        cinder_feature("composer.text", ui_inject_can_write_draft());
+#if defined(__linux__)
+        cinder_feature("hook.BetterUploadButton", false);   // its native.cpp isn't built here (build.sh SKIP)
+#endif
+    }
 #if defined(_WIN32) || defined(__linux__)
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol
     // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp). Linux
     // is never the baseline, so there every item is read back before it is used.
-    { extern bool nav_menus_install(); nav_menus_install(); }
+    {
+        extern bool nav_menus_install(); extern bool nav_menus_has(const char*);
+        nav_menus_install();
+        for (const char* m : {"user", "channel", "guild", "role", "expression", "element"}) cinder_feature((std::string("menu.") + m).c_str(), nav_menus_has(m));
+    }
 #endif
     // Past here: what still reads fixed offsets of the baseline build. Every subsystem above starts
     // part by part on any build; below wait the plugins' native sides that are not portable yet

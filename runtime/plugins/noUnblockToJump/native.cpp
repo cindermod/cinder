@@ -60,16 +60,16 @@ void* __fastcall check_hook(void* out, void* store, void* message) {
     return nutj::answer(on, out, store, message, g_orig);
 }
 
-void start() {
-    if (!cinder_exe_base()) return;
+bool start() {
+    if (!cinder_exe_base()) return false;
     if (!cinder_symbol_opt("jump_rejection_for_message")) {
         vp_log("NoUnblockToJump: the jump rejection check is not found on this build; jumps keep Phoenix's dialog");
-        return;
+        return false;
     }
-    cinder_hook("jump_rejection_for_message", (void*)&check_hook, (void**)&g_orig);
+    return cinder_hook("jump_rejection_for_message", (void*)&check_hook, (void**)&g_orig);
 }
 #else
-void start() { vp_log("NoUnblockToJump: off on this platform"); }
+bool start() { vp_log("NoUnblockToJump: off on this platform"); return false; }
 #endif
 
 }  // namespace

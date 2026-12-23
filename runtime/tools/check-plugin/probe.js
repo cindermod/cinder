@@ -68,11 +68,11 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
     };
 
     function validate(C, p) {
-        const problems = [];
+        const problems = C.fieldProblems(p).filter(x => x.code === "unknown-field");
         const known = new Set(C.host.features());
         if (p.requires !== undefined && !Array.isArray(p.requires)) {
             problems.push({ code: "invalid-requires", message: 'Use an array of feature names, e.g. requires: ["message.send"].' });
-        } else for (const feature of p.requires ?? []) {
+        } else for (const feature of (p.requires ?? []).flat()) {
             // Plugin-specific native hooks have an open namespace in cinder.js.
             if (typeof feature === "string" && (known.has(feature) || /^hook\.[\w-]+(?:\.[\w-]+)*$/.test(feature))) continue;
             const what = typeof feature === "string" ? JSON.stringify(feature.slice(0, 80)) : "a non-string value";
@@ -166,11 +166,12 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
         const diagnostics = C.host.notes(p).map(message => ({ code: "feature", message }));
         if (p.started && Array.isArray(p.patches) && p.patches.length) diagnostics.push({ code: "webpack-patch", message:
             "Cinder ignores webpack source patches. Check that a supported hook provides the same behavior." });
+        diagnostics.push(...C.fieldProblems({ ...p, patches: undefined }).filter(x => x.code === "vencord-field"));
         for (const finder of placeholders) diagnostics.push({ code: "webpack-placeholder", message:
             finder + " returned a placeholder. Use a supported Cinder store or hook." });
         if (refusals) diagnostics.unshift({ code: "offline-fetch", message:
             "This check has no network access. Verify fetch and the code that uses its response separately." });
-        const absent = Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string" && !C.host.has(f)) : [];
+        const absent = Array.isArray(p.requires) ? p.requires.filter(f => ![f].flat().some(x => typeof x !== "string" || C.host.has(x))).map(f => [f].flat().join(" or ")) : [];
         if (absent.length) diagnostics.unshift({ code: "required-feature", message:
             "Requires " + absent.join(", ") + ". Choose a profile with support for these features." });
         if (!p.started) return { name, status: "off", reason: diagnostics[0]?.message ?? "No available entry point.", diagnostics };

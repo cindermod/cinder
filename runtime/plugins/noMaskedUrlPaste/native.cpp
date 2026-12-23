@@ -36,14 +36,15 @@ void* __fastcall masked_hook(void* out, const char* sel, size_t sel_len, const c
     return g_masked(out, sel, sel_len, pasted, pasted_len);
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* fn = cinder_symbol_opt("masked_link_paste");
-    if (!fn) { vp_log("NoMaskedUrlPaste: the paste-a-link hook not found on this build"); return; }
+    if (!fn) { vp_log("NoMaskedUrlPaste: the paste-a-link hook not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&masked_hook, (void**)&g_masked);
     if (st == MH_OK) st = MH_EnableHook(fn);
     vp_log("NoMaskedUrlPaste: hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

@@ -55,15 +55,16 @@ void __cdecl on_tray_load(uintptr_t, uintptr_t, uintptr_t state, uintptr_t, uint
     if (!g_logged_tray.exchange(true)) vp_log("NoSystemBadge: the tray's unread icon was drawn as the plain one (logged once)");
 }
 
-void hook_tray() {
+bool hook_tray() {
     uint8_t* exe = cinder_exe_base();
     uint8_t* fn = cinder_symbol_opt("tray_icon_load");
-    if (!exe || !fn) { vp_log("NoSystemBadge: tray icon loader not found on this build, the tray's unread icon stays"); return; }
+    if (!exe || !fn) { vp_log("NoSystemBadge: tray icon loader not found on this build, the tray's unread icon stays"); return false; }
     void* stub = make_prehook_stub((void*)&on_tray_load, 0, &g_tray_tramp);
-    if (!stub) { vp_log("NoSystemBadge: no pre-hook stub, the tray's unread icon stays"); return; }
+    if (!stub) { vp_log("NoSystemBadge: no pre-hook stub, the tray's unread icon stays"); return false; }
     MH_STATUS st = MH_CreateHook(fn, stub, &g_tray_tramp);
     if (st == MH_OK) st = MH_EnableHook(fn);
     vp_log("NoSystemBadge: tray icon loader pre-hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace
@@ -161,9 +162,10 @@ void run_taskbar(bool clear, DWORD wait_ms) {
     CloseHandle(t);
 }
 
-void install() {
+bool install() {
     hook_tray();
     if (cinder_plugin_enabled(kPlugin, false)) run_taskbar(false, kHookWaitMs);   // else when turned on
+    return true;
 }
 
 // index.ts start(): hooks SetOverlayIcon if that was not done yet, and clears the badges already
@@ -188,5 +190,5 @@ static NativeHelper clear{"NoSystemBadge", "clearOverlay", clear_overlay, true};
 static NativePatch reg{"NoSystemBadge", hook_tray, true};
 #else
 // macOS: nothing yet.
-static NativePatch reg{"NoSystemBadge", [] { vp_log("NoSystemBadge: off on this platform"); }, true};
+static NativePatch reg{"NoSystemBadge", [] { vp_log("NoSystemBadge: off on this platform"); return false; }, true};
 #endif

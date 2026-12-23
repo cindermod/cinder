@@ -84,15 +84,15 @@ bool checked_build(const char* build) {
     return false;
 }
 
-void start() {
+bool start() {
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("NoPendingCount: off, the badge counts were not compared on %s", *build ? build : "this build"); return; }
+    if (!checked_build(build)) { vp_log("NoPendingCount: off, the badge counts were not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* row = cinder_symbol_opt("pending_friends_row");
     uint8_t* total = cinder_symbol_opt("pending_home_total");
     uint8_t* requests = cinder_symbol_opt("message_requests_count");
     if (!row || !total || !requests || row == total || row == requests || total == requests) {
         vp_log("NoPendingCount: badge counts not found on this build");
-        return;
+        return false;
     }
     g_requests = (count_t)requests;
     // Both hooks or none: the total's hook calls the Friends row's original.
@@ -106,6 +106,7 @@ void start() {
         if (made_row) MH_RemoveHook(row);
     }
     vp_log("NoPendingCount: hooks %s", MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

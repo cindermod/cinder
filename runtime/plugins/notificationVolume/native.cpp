@@ -163,11 +163,11 @@ void start_calls() {
     vp_log("NotificationVolume: ring and call sound hooks %s", MH_StatusToString(st));
 }
 
-void start() {
+bool start() {
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("NotificationVolume: off, the sound player was not compared on %s", *build ? build : "this build"); return; }
+    if (!checked_build(build)) { vp_log("NotificationVolume: off, the sound player was not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* play = cinder_symbol_opt("sound_play");
-    if (!play) { vp_log("NotificationVolume: sound player not found on this build"); return; }
+    if (!play) { vp_log("NotificationVolume: sound player not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(play, (void*)&play_hook, (void**)&g_play_orig);
     bool made = st == MH_OK;
     if (st == MH_OK) st = MH_EnableHook(play);
@@ -176,6 +176,7 @@ void start() {
 #if !defined(__linux__) || defined(CINDER_WIN64_SLOTS)   // (the test has it on every system)
     if (st == MH_OK) start_calls();   // Linux keeps stack arguments elsewhere, and nothing finds these there
 #endif
+    return st == MH_OK;
 }
 
 }  // namespace

@@ -60,6 +60,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/js_budget.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
+#include "core/dev_log.h"
 #include "core/error_log.h"
 #include "core/user_modules.h"
 #include "core/flux_slices.h"
@@ -188,6 +189,7 @@ bool g_interrupted = false;
 
 bool is_our_file(const std::string& path) { return embedded(path) != nullptr; }
 ErrorLog g_error_log{is_our_file};   // what may be in the log of an error, under g_mu
+DevLog g_dev_log;                    // CINDER_DEV or CINDER_JS_DIR: plugin-dev.log, with all of it
 
 // A budget of its own for a call that follows one which may have used up its time. Under g_mu.
 struct OwnBudget {
@@ -204,6 +206,7 @@ void log_exception(const char* where, bool loading = false) {
     const bool interrupted = g_interrupted;
     const OwnBudget own(50);
     const std::string line = g_error_log.line(g_ctx, e, loading);
+    if (g_dev_log.on()) g_dev_log.write("error: " + std::string(where) + ": " + ErrorLog::full(g_ctx, e));
     g_interrupted = interrupted;
     vp_log("js: %s: %s", where, line.c_str());
     JS_FreeValue(g_ctx, e);
@@ -443,6 +446,11 @@ JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string text = argc > 1 ? arg_str(ctx, argv[1]) : "";
     vp_log("js %s: %s", level.c_str(), text.c_str());
     return JS_UNDEFINED;
+}
+// __native.devLog(line): a line for plugin-dev.log (core/dev_log.h), with everything in it. True when there is one.
+JSValue n_dev_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc > 0 && g_dev_log.on()) g_dev_log.write(arg_str(ctx, argv[0]));
+    return JS_NewBool(ctx, g_dev_log.on());
 }
 // __native.httpFallback(body): see cinder_js_http. Outside one, nothing. Per thread (JS runs on the
 // thread that holds the JS lock): each request's call has its own.
@@ -880,24 +888,9 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 // settingsBackup(): the settings as they are now, in a new file next to settings.json, in the form
 // Import Settings takes back. The file's path once it was read back whole, else false.
 JSValue n_settings_backup(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    const std::filesystem::path dir = g_user_dir.parent_path();
-    std::string text, copy;
-    if (!cinder_settings_flush() || !plat::read_file(dir / "settings.json", text)) {
-        vp_log("settings: no copy made, settings.json could not be saved or read");
-        return JS_FALSE;
-    }
-    json now = json::parse(text, nullptr, false);
-    if (!now.is_object()) { vp_log("settings: no copy made, settings.json is damaged"); return JS_FALSE; }
-    const std::string out = json{{"cinder", 1}, {"settings", now}}.dump(4);
-    const auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    std::filesystem::path file;
-    std::error_code ec;
-    for (int i = 0; i < 100; i++) {   // never over a copy made before
-        file = dir / ("cinder-settings-before-import-" + std::to_string(secs) + (i ? "-" + std::to_string(i) : "") + ".json");
-        if (!std::filesystem::exists(file, ec)) break;
-    }
-    if (ec || std::filesystem::exists(file, ec) || !plat::write_file_atomic(file, out) || !plat::read_file(file, copy) || copy != out) {
-        vp_log("settings: the copy could not be written");
+    const std::filesystem::path file = cinder_settings_copy_before_import();
+    if (file.empty()) {
+        vp_log("settings: no copy made before an import, settings.json could not be saved or read, or the copy not written");
         return JS_FALSE;
     }
     const std::string path = ustr(file);
@@ -1077,7 +1070,8 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
-// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. Nothing about the account or the user is in it.
+// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. "states": what the installs came to (core/health.h cinder_feature), once
+// they ran. Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
 // in): js/cinder.js's feature "message.cancel".
 std::atomic<bool> g_composer_at_enter{false};
@@ -1105,6 +1099,7 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
     const BrokenList& off = cinder_broken();
     if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
+    if (const std::string states = cinder_features_json(); !states.empty()) s += ", \"states\": " + states;
     s += "}";
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
@@ -1217,7 +1212,7 @@ void install_native() {
         {"loadingQuotes", n_loading_quotes, 1},
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
-        {"settingsBackup", n_settings_backup, 0},
+        {"settingsBackup", n_settings_backup, 0}, {"devLog", n_dev_log, 1},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
@@ -1617,7 +1612,9 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
     };
     if (!d.listed) vp_log("js: the user plugins folder could not be read to its end");
 
-    auto on = [](const std::string& name) { return cinder_plugin_enabled(name.c_str(), false); };
+    // (the saved switch, also in safe mode: the record remembers which were on)
+    const bool safe = cinder_safe_mode();
+    auto on = [safe](const std::string& name) { return safe ? cinder_setting_bool(name.c_str(), "enabled", false) : cinder_plugin_enabled(name.c_str(), false); };
     userplugins::Start s = userplugins::begin(d, on);
     g_user_record = std::move(s.record);
     g_user_problem = s.problem;
@@ -1628,6 +1625,7 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
     }
     for (auto& [files, what] : s.plugins) g_user_plugins.push_back({std::move(files), what});
     for (UserPlugin& u : g_user_plugins) {
+        if (safe && u.what == Load::Run) u.what = Load::Off;
         if (u.what == Load::Run) {
             JsScope one(3000);
             (run_user_plugin(u) ? loaded : failed)++;
@@ -1645,7 +1643,7 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
             g_user_by_name.emplace(name, &u - g_user_plugins.data());
             g_user_stubs.push_back(a);
         }
-        if (u.what == Load::Ask) {
+        if (u.what == Load::Ask && !safe) {   // (safe mode: at the next start without it)
             u.question.looked(any);   // asked now, so its switch being on is no second reason
             ask_user_plugin(u);
             if (u.files.hash.empty()) g_user_record.plugins[u.files.key] = {{"big", true}};
@@ -1744,6 +1742,7 @@ void register_plugins() {
             d.off = keep(p["off"].get<std::string>());
             cinder_plugin_block(d.name);
         }
+        if (cinder_safe_mode() && !p.value("required", false)) d.off = kCinderSafeOff;
         for (const json& o : p["options"]) {
             int t = o.value("type", -1);
             OptionType ot;
@@ -1966,6 +1965,13 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", g_dev_reload_mtime);
         vp_log("js: development mode, JS from the folder in CINDER_JS_DIR first");
     }
+    const char* dev_flag = getenv("CINDER_DEV");
+    if (!g_dev_dir.empty() || (dev_flag && !strcmp(dev_flag, "1"))) {
+        const bool on = g_dev_log.open(user_dir.parent_path() / "plugin-dev.log", g_dev_dir,
+            [](const std::string& name) { const std::string* p = g_user_modules.path(name); return p ? *p : std::string(); });
+        vp_log("js: %s", on ? "plugin errors are in full in plugin-dev.log, which has private things in it: don't share that one"
+                            : "plugin-dev.log can't be written");
+    }
     // Without cinder.js there is no __cinder to call: g_ctx is cleared again (after the scope, whose
     // promise jobs may still log through it), so every entry point sees JS plugins as off.
     bool core_ok = false;
@@ -2090,6 +2096,21 @@ static void message_menu(MessageMenu& m) {
     }
 }
 
+// The hooks have gone in or not, and cinder.js asked before that, when it was loaded: what each plugin lacks here goes on its page, and one that can do nothing is off for
+// as long as this Discord runs. Its saved choice stays.
+static void plugins_lack() {
+    JsScope js(3000);
+    const json list = json::parse(json_from_js(call_cinder("hostReady", {})), nullptr, false);
+    if (cinder_safe_mode()) return;   // the pages say that they are off for this start
+    int off = 0;
+    if (list.is_array()) for (const json& p : list) {
+        const std::string name = json_str(p, "name", ""), why = json_str(p, "off", ""), note = json_str(p, "note", "");
+        cinder_plugin_lacks(name, why.empty() ? nullptr : keep(why), note.empty() ? nullptr : keep(note));
+        if (!why.empty()) cinder_plugin_block(name), off++;
+    }
+    vp_log("js: %d plugin(s) can do nothing on this version of Discord, so they have no switch", off);
+}
+
 void cinder_js_start() {
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
         g_startup.end();
@@ -2107,11 +2128,8 @@ void cinder_js_start() {
     uint64_t t0 = plat::now_ms();
     vp_log("js: starting the plugins, %llu ms after they were loaded (Cinder's hooks went in meanwhile)",
            (unsigned long long)(t0 - g_loaded_ms));
+    plugins_lack();
     g_startup.begin();
-    {   // cinder.js asked what works while it was loaded, before Cinder's hooks went in
-        JsScope js(1000);
-        call_cinder("hostReady", {});
-    }
     sync_plugins();
     g_startup.end();
     vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));
@@ -2577,6 +2595,7 @@ static std::string http_in_js(const std::string& key, const std::string& path, i
     // (__native.httpFallback: refused while a protecting plugin is due, else what those left),
     // never the body as it came once a protecting plugin changed it. Under the JS lock.
     std::string fallback = http_guard_default(g_http_guarded, key, body);   // (until cinder.js says one)
+    if (fallback.empty() && !g_composer_at_enter.load()) fallback = http_command_default(key, body, names_command);
     std::string* outer = g_http_fallback;
     g_http_fallback = &fallback;
     bool threw = false;

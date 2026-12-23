@@ -58,14 +58,15 @@ Bucket* __fastcall bucket_hook(Bucket* out, double secs, uint64_t alt) {
     return set(out, 5, y, true);
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* p = cinder_symbol_opt("relative_time_bucket");
-    if (!p) { vp_log("DontRoundMyTimestamps: relative time not found on this build"); return; }
+    if (!p) { vp_log("DontRoundMyTimestamps: relative time not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(p, (void*)&bucket_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
     vp_log("DontRoundMyTimestamps: hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

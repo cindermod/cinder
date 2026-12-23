@@ -9,5 +9,11 @@
 // kind: "hook", "symbol", "field", "offsets" or "startup" (READY, INITIAL_GUILD and the plugins' start: those it
 // went on without; IDENTIFY: whether it went by the plugins). ok=false entries say why in `why`.
 void cinder_health(const char* kind, const char* name, bool ok, const std::string& why = std::string());
-// The current report as JSON: {"build", "entries": [{"kind","name","ok","why"}], "off": n}.
+// Whether a feature works on this Discord, from what putting it in really came to: an id of js/cinder.js's FEATURES,
+// or "hook.<Plugin>" for a plugin's own native side (core/plugins.h NativePatch). The last answer counts.
+void cinder_feature(const char* id, bool on);
+// {"<id>": "yes", "missing" (not found in this version of Discord) or "no" (Cinder has nothing for it on this
+// platform yet)}, "" before the first one. js/cinder.js gets it as hostInfo().states.
+std::string cinder_features_json();
+// The current report as JSON: {"build", "entries": [{"kind","name","ok","why"}], "off": n, "features": as above}.
 std::string cinder_health_json();

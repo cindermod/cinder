@@ -2163,7 +2163,7 @@ DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MIL
               "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
               "msglog.jsonl", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
               "errors.json", "import-vencord.json", "import-vencord.read.json", "import-vencord.imported.json", "blocked.json",
-              "vpcore.log", "vpcore.log.1", "launcher.log.1",
+              "vpcore.log", "vpcore.log.1", "plugin-dev.log", "launcher.log.1",
               "install.log", "install.log.1",
               # the settings kept before an import (core/js.cpp n_settings_backup; -1 to -99: more in the same second)
               *(f"{BEFORE_IMPORT}{more}.json{tmp}" for more in ("", "-[0-9]", "-[0-9][0-9]") for tmp in ("", f".tmp.{SIX}")),

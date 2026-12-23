@@ -25,6 +25,7 @@ static std::map<std::string, uint8_t*> g_symbols;
 static bool g_enabled = true;
 static std::vector<std::string> g_logs;
 
+void cinder_feature(const char*, bool) {}
 void vp_log(const char* fmt, ...) {
     char buf[512];
     va_list ap;
