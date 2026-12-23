@@ -89,7 +89,7 @@ Rename-Item -LiteralPath (Join-Path $op 'phoenix-2.0.101652') 'phoenix-2.0.10132
 # (the fixtures' path as given and as Windows spells it: make_fixtures.py wrote one of them)
 $froms = @((Join-Path $Fixtures 'home-windows-installed'), (Resolve-Path -LiteralPath (Join-Path $Fixtures 'home-windows-installed')).Path) |
     ForEach-Object { $_.Replace('/', '\').Replace('\', '\\') } | Select-Object -Unique
-$to = $oldHome.Replace('\', '\\')
+$to = (Resolve-Path -LiteralPath $oldHome).Path.Replace('\', '\\')
 foreach ($j in 'install.json', 'launcher.json') {
     $f = Join-Path $oldHome "AppData\Local\Cinder\$j"
     if (-not (Test-Path -LiteralPath $f)) { continue }
@@ -100,6 +100,12 @@ foreach ($j in 'install.json', 'launcher.json') {
 # win-swap-cut's home: home-windows-installed with its app\ moved aside as app.old
 $cutHome = Join-Path $Out 'home-windows-swapcut'
 Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') $cutHome -Recurse
+# The backup in this copy must belong to this copy's install.json too.
+$cutRecord = Join-Path $cutHome 'AppData\Local\Cinder\install.json'
+$t = [IO.File]::ReadAllText($cutRecord)
+$to = (Resolve-Path -LiteralPath $cutHome).Path.Replace('\', '\\')
+foreach ($from in $froms) { $t = $t.Replace($from, $to) }
+[IO.File]::WriteAllText($cutRecord, $t)
 Rename-Item -LiteralPath (Join-Path $cutHome 'AppData\Local\Cinder\app') 'app.old'
 $fail = 0
 foreach ($name in $runs.Keys) {
@@ -146,10 +152,11 @@ $works = "Cinder works with this version of Discord (found $($total - 2) of $tot
 # step titles, one line for the scan, a short end box. The rest is -Detailed (and in the log).
 $noAccess = 'If yours isn''t one of them yet, Discord shows "No Access" after you log in.'
 $cant = "On this version of Discord, Cinder can't change that."
+Has 'win-uninstall' @('Settings, plugins and themes stay in %LOCALAPPDATA%\Cinder')
 Has 'win-replace' @('Good to know', 'can put your account at risk', $noAccess, $cant, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
     'Cinder will', 'open whenever you open Discord or a Discord link',
     'Make Discord open with Cinder', 'Get Cinder ready for your Discord (about 2 minutes)', $works, 'verified)',
-    'Open Discord from the Start Menu or the taskbar, as always.', '-Update', 'To remove: Settings > Apps > Installed apps > Cinder',
+    'Open Discord from the Start Menu or the desktop, as always.', '-Update', 'To remove: Settings > Apps > Installed apps > Cinder',
     '(Windows 10: Settings > Apps > Apps & features > Cinder)')
 Lacks 'win-replace' @('can get past')
 # no regular Discord: the note ends with the "No Access" part, and Replace says only what it changes

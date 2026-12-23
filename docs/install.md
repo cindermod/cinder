@@ -410,6 +410,19 @@ default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a m
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
 it cannot be undone. `--keep-phoenix` always keeps it.
 
+**CinderInstaller.exe** downloads nothing and uses the Phoenix the installed launcher uses: the folder
+`launcher.json` names (`source`) while a Phoenix is in it, else Discord's own, else the copy
+install.ps1 downloaded into Cinder's folder (it has the marker). Its window says which: "installed by
+Discord", "Cinder's own copy" or "in <folder>". Only finished builds count: exactly `phoenix-<a.b.c>` with Discord's
+exe in it, the one `install-state\phoenix.toml` names first. When the launcher would look elsewhere (the
+folder `launcher.json` names is gone), the installer changes that one value.
+
+A broken `launcher.json` (cut off, or anything the launcher cannot read) is never edited. It is kept as
+`launcher.json.broken` (`.broken-1` and so on, never over an earlier copy), and a complete new one takes its
+place in one step, before anything else is changed. For an install.ps1 install,
+also when the file is missing, that has everything `Register-Cinder` wrote, by `install.json`; the update
+mode is the default again (ask first). When it cannot be saved, nothing is installed and the window says so.
+
 ## Discord's access gate
 
 Phoenix shows "No Access" to accounts Discord has not let in.
@@ -672,6 +685,8 @@ pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]  
 sh install/tests/test_uninstall_keeps.sh                                                # what stays when something cannot be put back
 sh installer/mac/tests/uninstall_keeps.sh                                              # the same for Cinder Installer.app (macOS)
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back
+powershell -File install/tests/test_restore_shortcuts.ps1                               # Discord's shortcuts back, also without a backup
+powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 ```
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
@@ -707,6 +722,10 @@ What several files need is kept in one place where they can share code:
   and `install-linux.sh` (`pkgs_for`) are standalone shell, so they keep their own
   copies, and `patcher/tests/test_pkg_hints.py` runs them with each package manager stubbed and
   compares the results.
+
+CinderInstaller.exe's choice of Phoenix, and what it writes to `launcher.json` and `discord://`:
+`installer\tests\phoenix_test.cmd` (Windows with Visual Studio's C++ tools; temp folders and a registry
+key of its own).
 
 ### A real install from local files (testing only)
 
@@ -759,11 +778,7 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    the launcher's `pin` only holds while the old folder exists. A real veto needs a hook in the
    updater path (vpcore on Windows: the function that applies an update / writes `phoenix.toml`,
    skipped while `launcher.json` has a `hold` build; the macOS equivalent in the mac runtime).
-5. **CinderInstaller.exe uninstall** (`installer/installer.cpp do_uninstall`) knows nothing about the
-   script's takeover. The script points Apps & Features at `install.ps1 -Uninstall`, but running the
-   GUI installer afterwards rewrites that entry; `do_uninstall` should run `install.ps1 -Uninstall`
-   when `%LOCALAPPDATA%\Cinder\install.json` exists.
-6. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
+5. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
    Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. The
    watcher takes discord:// back from a Cinder build and from stock Discord that Cinder started
    itself (paused or falling back), not from one the user started. On Linux Phoenix rewrites its

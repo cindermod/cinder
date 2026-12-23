@@ -1,0 +1,223 @@
+"""A self-update cut short between the two renames that swap app\\ (launcher/updater.py way_back):
+no app\\, so nothing Cinder registered starts. A RunOnce entry, there for that moment only, starts the
+downloaded copy at the next sign-in; a click on a shortcut can start the old release from app.prev.
+
+Temp folders only; the RunOnce key is a dict or, across processes, a file.
+Run with `python -m pytest launcher/tests`.
+"""
+import json, os, re, subprocess, sys
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_updater import _staged_home, updater  # noqa: E402
+
+KEY = "CinderUpdate"
+RUN_ONCE = {}
+
+
+@pytest.fixture(autouse=True)
+def the_key(monkeypatch):
+    RUN_ONCE.clear()
+    monkeypatch.setattr(updater, "set_run_once",
+                        lambda n, c: RUN_ONCE.pop(n, None) if c is None else RUN_ONCE.__setitem__(n, c))
+
+
+def applying(h, **k):
+    st = h.state()
+    st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": False}, **k)
+    updater.save_state(h.paths, st)
+
+
+def split(command):
+    exe, rest = re.fullmatch(r'"([^"]+)" (.+)', command).groups()
+    return exe, rest.split()
+
+
+def seen_at_each_rename(h, do):
+    """[(from, to, whether app\\ is there, the RunOnce entry)] just after each rename of do()."""
+    out, real = [], updater._rename
+
+    def rename(src, dst, tries=20):
+        real(src, dst, tries)
+        out.append((os.path.basename(src), os.path.basename(dst), os.path.isdir(h.paths.app), RUN_ONCE.get(KEY)))
+    with mock.patch.object(updater, "_rename", rename):
+        do()
+    return out
+
+
+def test_the_entry_is_there_exactly_while_app_is_missing():
+    h, _ = _staged_home()
+    applying(h)
+    order = []
+    real = updater.set_run_once
+    with mock.patch.object(updater, "set_run_once", lambda n, c: (order.append((c is not None, os.path.isdir(h.paths.app))), real(n, c))):
+        first, second = seen_at_each_rename(h, lambda: updater.swap_in(h.paths, "0.15.0"))
+    assert first[:3] == ("app", "app.prev", False) and second[:3] == ("app.new", "app", True)
+    exe, args = split(first[3])
+    assert exe == os.path.join(h.paths.stage("0.15.0"), "app", "Cinder.exe")
+    assert args == ["--apply-update", "0.15.0", "--roll-back", "--if-missing"]
+    assert order == [(True, True), (False, True)] and RUN_ONCE == {}   # set before the first, gone after the second
+
+
+def test_a_rollback_swaps_too_and_is_covered_too():
+    h, _ = _staged_home()
+    applying(h)
+    updater.swap_in(h.paths, "0.15.0")
+    first, second = seen_at_each_rename(h, lambda: updater.roll_back(h.paths))
+    assert first[:3] == ("app", "app.failed", False) and split(first[3])[1][-1] == "--if-missing"
+    assert second[:3] == ("app.prev", "app", True) and RUN_ONCE == {}
+
+
+@pytest.mark.parametrize("damage", ["app/Cinder.exe", "app/_internal/base_library.zip", "staged.json"])
+def test_a_damaged_download_is_never_named(damage):
+    h, _ = _staged_home()
+    applying(h)
+    with open(os.path.join(h.paths.stage("0.15.0"), *damage.split("/")), "ab") as f:
+        f.write(b" ")
+    first, _ = seen_at_each_rename(h, lambda: updater.swap_in(h.paths, "0.15.0"))
+    assert first[3] is None
+
+
+def test_no_entry_is_no_reason_not_to_update():
+    for why in (OSError("access denied"), ImportError("no winreg")):
+        h, _ = _staged_home()
+
+        def blocked(name, command):
+            raise why
+        with mock.patch.object(updater, "set_run_once", blocked):
+            assert updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}) == 0
+        assert h.read("app", "Cinder.exe") == b"MZ Cinder new"
+
+
+def test_a_command_windows_would_ignore_is_not_written():
+    h, _ = _staged_home()
+    applying(h)
+    with mock.patch.object(updater, "RUN_ONCE_MAX", 40):
+        first, _ = seen_at_each_rename(h, lambda: updater.swap_in(h.paths, "0.15.0"))
+    assert first[3] is None and h.read("app", "Cinder.exe") == b"MZ Cinder new"
+
+
+def test_a_failed_swap_leaves_no_entry():
+    h, _ = _staged_home()
+    applying(h)
+    real = updater._rename
+
+    def rename(src, dst, tries=20):
+        if src.endswith("app.new"):
+            raise OSError("in use")
+        real(src, dst, tries)
+    with mock.patch.object(updater, "_rename", rename), pytest.raises(OSError):
+        updater.swap_in(h.paths, "0.15.0")
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and RUN_ONCE == {}
+
+
+def test_each_channel_has_its_own_entry():
+    names = {c: updater.run_once_name(updater.Paths(os.path.join("x", "Cinder", *c))) for c in ((), ("ptb",), ("canary",))}
+    assert list(names.values()) == ["CinderUpdate", "CinderUpdate-ptb", "CinderUpdate-canary"]
+
+
+# A real process that dies right after the first rename: no finally, no except. The entry is a file.
+KILLED = """
+import os, sys, json
+sys.path[:0] = json.loads(sys.argv[1])
+import updater
+updater.set_display_version = lambda b: None
+updater.display_version = lambda: None
+paths, entry = updater.Paths(sys.argv[2]), os.path.join(sys.argv[2], "runonce")
+updater.set_run_once = lambda n, c: os.path.exists(entry) and os.remove(entry) if c is None else open(entry, "w").write(c)
+real = updater._rename
+def rename(src, dst, tries=20):
+    real(src, dst, tries)
+    if os.path.basename(src) == "app" and dst.endswith(sys.argv[3]):
+        os._exit(9)
+updater._rename = rename
+updater.apply_update(paths, "0.15.0", run=lambda c: 1, start=lambda e, a: None, procs={})
+"""
+
+
+@pytest.mark.parametrize("killed_after", ["app.prev", "app.failed"])
+def test_a_process_killed_between_the_renames(killed_after):
+    h, _ = _staged_home()
+    r = subprocess.run([sys.executable, "-c", KILLED, json.dumps(sys.path), h.dir, killed_after])
+    entry = Path(h.dir, "runonce")
+    assert r.returncode == 9 and not os.path.isdir(h.paths.app) and os.path.isdir(h.paths.prev)
+
+    exe, args = split(entry.read_text())                    # the next sign-in: Windows removes it, then runs it
+    entry.unlink()
+    assert os.path.isfile(exe) and args[2:] == ["--roll-back", "--if-missing"]
+    assert updater.put_back(h.paths, args[1], start=h.start) == 0
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and not os.path.exists(h.paths.prev)
+    assert h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
+    st = h.state()
+    assert st["state"] == "staged" and st["retry_after"] and "applying" not in st   # tried again later
+
+
+def test_an_entry_left_behind_changes_nothing():
+    """Weeks later: the update went in, or an installer put another Cinder there."""
+    for version in ("0.15.0+def", "0.16.0+x"):
+        h, _ = _staged_home()
+        updater.swap_in(h.paths, "0.15.0")
+        Path(h.paths.app, "version.txt").write_text(version)
+        applying(h)                                          # even with the record of an unfinished install
+        before = h.state()
+        assert updater.put_back(h.paths, "0.15.0", start=h.start) == 0
+        assert h.started == [] and h.state() == before
+        assert updater.installed_build(h.paths) == version and os.path.isdir(h.paths.prev)
+
+
+def test_put_back_without_a_readable_record():
+    """update.json lost with the power: the previous release goes back all the same."""
+    h, _ = _staged_home()
+    os.rename(h.paths.app, h.paths.prev)
+    Path(h.paths.state).write_text("")
+    assert updater.put_back(h.paths, "0.15.0", start=h.start) == 0
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and h.started[-1][1] == ["--watch"]
+
+
+def leave(h, *args, **k):
+    return updater.leave_prev(h.paths, h.start, 77, list(args), **k)
+
+
+def test_a_click_that_started_app_prev_repairs_app():
+    h, _ = _staged_home()
+    applying(h)
+    os.rename(h.paths.app, h.paths.prev)                     # killed between the renames, no sign-in since
+    assert leave(h)
+    exe, args = h.started.pop()
+    assert exe == os.path.join(h.paths.stage("0.15.0"), "app", "Cinder.exe")
+    assert args == updater.put_back_args("0.15.0") + ["--wait-pid", "77", "--restart"]
+    waited = []
+    assert updater.put_back(h.paths, "0.15.0", start=h.start, restart=True, wait=lambda: waited.append(1)) == 0
+    app = os.path.join(h.paths.app, "Cinder.exe")
+    assert waited and h.started == [(app, ["--watch"]), (app, [])]   # and Discord starts, as clicked
+
+
+def test_app_prev_hands_over_to_app_when_it_is_there():
+    h, _ = _staged_home()
+    updater.swap_in(h.paths, "0.15.0")
+    assert leave(h, "--retry") and h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--retry"])]
+
+
+def test_app_prev_waits_for_an_update_between_its_renames():
+    h, _ = _staged_home()
+    os.rename(h.paths.app, h.paths.prev)
+    looks = []
+
+    def held(path):
+        looks.append(1)
+        if len(looks) == 3:
+            os.rename(h.paths.prev, h.paths.app)
+        return True
+    with mock.patch.object(updater, "lock_held", held):
+        assert leave(h) and h.started == [(os.path.join(h.paths.app, "Cinder.exe"), [])]
+
+
+def test_app_prev_goes_on_by_itself_when_the_download_is_damaged():
+    h, _ = _staged_home()
+    applying(h)
+    os.rename(h.paths.app, h.paths.prev)
+    Path(h.paths.stage("0.15.0"), "app", "Cinder.exe").write_bytes(b"")
+    assert not leave(h) and h.started == []
