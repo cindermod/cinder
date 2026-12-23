@@ -58,6 +58,13 @@ int main() {
        R"({"op":2,"d":{"token":")" + T + R"(","a":"x\ufffd","b":"\ud83d\ude00","c":"\\ud83d","e":"\ufffd"}})");
     for (const char* bad : {R"({"op":2,"d":{"token":"t","a":nope}})", R"({"op":2,"d":{"token":"t"}} more)", R"({"op":2,"d":{"token":"t","a":[1,]}})"}) is("no whole answer", answered(2, bad), "refused");
 
+    // ---- a frame's text without a new token
+    std::vector<std::string_view> pieces;
+    ok("without its token", without_token(kReady, &pieces) && pieces.size() == 2 && std::string(pieces[0]) + "\"" + T + "\"" + std::string(pieces[1]) == kReady);
+    ok("... none in it: all of it", without_token(presence, &pieces) && pieces.size() == 1 && pieces[0] == presence);
+    ok("... twice", without_token(R"({"op":0,"d":{"auth_token":"a","x":1,"auth_token":"b"}})", &pieces) && pieces.size() == 3 && pieces[1] == R"(,"x":1,"auth_token":)" && pieces[2] == "}}");
+    ok("... not clear", !without_token(R"({"op":0,"d":{"auth_token":"a)", &pieces));
+
     // ---- READY
     text = kReady;
     ok("READY: a new token is found", hide_ready(&text, &secret) && secret == "\"" + T + "\"", secret);

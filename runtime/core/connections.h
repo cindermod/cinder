@@ -7,6 +7,9 @@
 // The parsers don't say which connection a READY came over. With one login waiting it is that one's. With more, all of
 // them wait until each had its READY: all for the same account, then they are that account's, else nobody knows whose.
 // A login that ended without its READY still counts there for a moment, as that READY may be on its way.
+// A READY that comes later than that can still give the next login the wrong name. It stays so until that login's own READY:
+// nobody waits for one then, so a name is wrong somewhere, and nobody knows any more whose the connections are.
+// If that login ends without a READY, nothing shows the mistake (test/connections_random_test.cpp counts how rare that is).
 // In doubt an account is one nobody knows: it counts as one more, so nothing is changed for the wrong one.
 // No system or Phoenix pieces, so test/connections_test.cpp runs it as it is.
 #include <algorithm>
@@ -31,7 +34,12 @@ public:
     // A login is open that long without a READY: it was missed, and none is waited for any more (Discord sends it within
     // seconds). Else every later login would have to wait for it too.
     static constexpr uint64_t kOwedMs = 300'000;
+    // So much of a time without a message counts for how long a READY was waited for: the computer slept during the rest.
+    static constexpr uint64_t kSleepMs = 60'000;
     // Phoenix's requests go out with another REST client, and nobody signed in: an account may be about to. So long at most.
+    // A limit that is known: when the new account's client asks before that account signs in and the one from before is just
+    // gone or silent, a change can go out with the wrong client. Only asking Discord (/users/@me) whose the new client is
+    // would tell.
     static constexpr uint64_t kOtherClientMs = 30'000;
 
     // A command (op) on its way over websocket ws.
@@ -45,6 +53,7 @@ public:
         } else if (op == 2 || op == 6) {
             if (s.find("\"token\"") == s.npos) return;   // (a voice websocket's)
             One c(ws, unknown(), clock_, now_ms, ++seq_, op == 2);
+            c.awake = awake_;
             if (op == 6) resumes(s, &c);
             else {
                 turn_++;
@@ -86,13 +95,15 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         prune();
         if (!owed()) {
+            const bool there = is.account && std::any_of(all_.begin(), all_.end(), [&](const One& c) { return c.account == is.account; });
+            nobody_knows();   // one READY too many: one of them may have a wrong name
             if (!late_.empty()) late_.erase(late_.begin());   // a login's that ended just now
-            else if (!is.account || std::none_of(all_.begin(), all_.end(), [&](const One& c) { return c.account == is.account; })) {
+            else if (!there) {
                 // Somebody's whose login wasn't seen: a connection of its own, until it sends something.
                 all_.push_back(One(nullptr, unknown(), clock_, now_, ++seq_, false));
                 all_.back().sessions.push_back(std::move(is));
-                prune();
             }
+            prune();
             return false;
         }
         for (One& c : all_) if (c.waits || c.owed) c.sessions.push_back(is);
@@ -203,7 +214,7 @@ private:
         const void* ws;   // nullptr: not known yet
         uint64_t account;
         int64_t last;
-        uint64_t began, seq;
+        uint64_t began, seq, awake = 0;   // awake: awake_ when it began
         bool waits;   // for its READY; not in ids_ until then
         bool owed = false;   // it waited for too long and counts as nobody's, but its READY may still come
         bool closed = false;
@@ -215,6 +226,7 @@ private:
 
     void step(uint64_t now) {
         if (now_ && now > now_) clock_ += std::min<int64_t>((int64_t)(now - now_), kStepMs);
+        if (now_ && now > now_) awake_ += std::min<uint64_t>(now - now_, kSleepMs);
         now_ = std::max(now_, now);
     }
     Held held_at(uint64_t now) {
@@ -238,6 +250,7 @@ private:
     uint64_t all_same() const {   // the account that every READY heard of names, else 0
         return !heard_.empty() && std::all_of(heard_.begin(), heard_.end(), [&](uint64_t id) { return id == heard_[0]; }) ? heard_[0] : 0;
     }
+    void nobody_knows() { for (One& c : all_) if (c.ws) c.account = unknown(); }
     // The logins that wait had their READY: account id, 0 when it isn't known whose.
     void settle(uint64_t id) {
         bool open = false;
@@ -248,6 +261,8 @@ private:
                 if (id) c.account = id;
             } else if (c.account == id && !c.closed) open = true;
         }
+        // They name several: one may be the READY of a login that has a name already.
+        if (std::any_of(heard_.begin(), heard_.end(), [&](uint64_t h) { return h != heard_[0]; })) nobody_knows();
         late_.clear();
         heard_.clear();
         turn_++;
@@ -304,7 +319,7 @@ private:
     // Whether the accounts are others now.
     bool prune() {
         for (At at = all_.begin(); at != all_.end();) at = clock_ - at->last >= kSilentMs ? take_out(at) : at + 1;
-        for (One& c : all_) if (c.owed && now_ - c.began >= kOwedMs) {
+        for (One& c : all_) if (c.owed && awake_ - c.awake >= kOwedMs) {
             c.owed = false;
             late_.push_back(clock_);   // (counts on while there are READYs heard that may have been its)
         }
@@ -313,7 +328,7 @@ private:
         if (heard_.empty()) late_.erase(std::remove_if(late_.begin(), late_.end(), [this](int64_t until) { return clock_ >= until; }), late_.end());
         // One that waits so long although it is open won't get its READY any more, or it wasn't seen, or can't be told from
         // another's.
-        for (One& c : all_) if (c.waits && now_ - c.began >= (uint64_t)kSilentMs) {
+        for (One& c : all_) if (c.waits && awake_ - c.awake >= (uint64_t)kSilentMs) {
             c.waits = false;
             c.owed = true;
             turn_++;
@@ -367,5 +382,6 @@ private:
     uint64_t other_until_ = 0;
     bool back_ = false;           // the one account signed in again, and no request was seen since
     uint64_t now_ = 0, seq_ = 0;
+    uint64_t awake_ = 0;   // as now_, with a long time in which nobody sent anything as kSleepMs
     int64_t clock_ = 0;   // as now_, without the time nobody sent anything
 };

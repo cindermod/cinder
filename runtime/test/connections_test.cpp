@@ -35,6 +35,7 @@ struct Net {
     bool waits() { return c.held(now) == Connections::Held::signs_in; }
     uint64_t may() { return c.may_change(now); }
     void asks(uint64_t since, int client = 0) { c.client_seen(since, clients + client, now); }   // Phoenix, for something of its own
+    void later(int ms) { now += ms; send(7, 4, "{}"); }   // one message of somebody else's
     void quiet(int seconds) { for (int s = 0; s < seconds; s += 20) { now += 20000; send(7, 4, "{}"); } }   // others send, none of these
     char clients[4]{};
     void beats(std::initializer_list<int> who, int seconds, int seq = 9) {   // heartbeats of these, for so long
@@ -232,6 +233,57 @@ int main() {
         check("an old READY and a new one name the same account, another one's login is open: held", !n.may() && n.c.accounts() > 1);
         n.c.closed(n.at + 1, n.now); n.beats({0, 2}, 80); n.asks(n.c.epoch(), 0);
         check("... also once only these two are there", !n.may() && n.c.accounts() == 2);
+    }
+    {   // ---- a READY that comes too late gives a login the wrong name, until that login's own READY
+        Net n;
+        n.login(0, ONE); n.asks(n.c.epoch(), 0); n.beats({0}, 80);
+        n.begin(1, ONE); n.c.closed(n.at + 1, n.now);
+        n.begin(2, TWO); n.later(6000); n.ready(ONE); n.ready(TWO); n.asks(n.c.epoch(), 0);
+        check("six seconds after its login was closed, then the other one's: held", !n.may() && n.c.accounts() > 1);
+        bool held = true;
+        for (int i = 0; i < 10; i++) { n.beats({0, 2}, 40); n.asks(n.c.epoch(), 0); held = held && !n.may(); }
+        check("... as long as both are connected", held && n.c.accounts() == 2);
+        n.c.closed(n.at, n.now); n.beats({2}, 200); n.asks(n.c.epoch(), 1);
+        const uint64_t turn = n.c.nameless();
+        check("... then the one that is left gets its name", turn && n.c.name(100000000000000002, turn) && n.may());
+    }
+    {
+        Net n;
+        n.begin(0, ONE); n.beats({0}, 400); n.asks(n.c.epoch(), 0);   // open for longer than a READY is waited for
+        const uint64_t turn = n.c.nameless();
+        check("a login without a READY gets its name from Discord", turn && n.c.name(100000000000000001, turn));
+        n.begin(1, TWO); n.ready(ONE); n.ready(TWO);
+        bool held = true;
+        for (int i = 0; i < 10; i++) { n.asks(n.c.epoch(), 0); held = held && !n.may(); n.beats({0, 1}, 40); }
+        check("minutes after a login that is still open: held as long as both are connected", held && n.c.accounts() == 2);
+    }
+    {
+        Net n;
+        n.login(0, TWO); n.login(1, ONE); n.beats({0, 1}, 80);
+        n.begin(2, ONE); n.c.closed(n.at + 2, n.now); n.later(6000); n.c.closed(n.at, n.now);
+        n.begin(3, TWO); n.ready(ONE); n.ready(TWO);   // (its connection from before still counts)
+        bool held = true;
+        for (int i = 0; i < 10; i++) { n.beats({1, 3}, 40); n.asks(n.c.epoch(), 0); held = held && !n.may(); }
+        check("... also when that account was there just before", held && n.c.accounts() == 2);
+    }
+    {
+        Net n;
+        n.login(0, ONE); n.asks(n.c.epoch(), 0); n.beats({0}, 80);
+        n.begin(1, ONE); n.c.closed(n.at + 1, n.now); n.begin(2, TWO); n.later(6000); n.ready(ONE);
+        n.begin(3, ONE); n.c.closed(n.at + 3, n.now); n.ready(TWO);   // (could be that login's)
+        bool held = true;
+        for (int i = 0; i < 10; i++) { n.beats({0, 2}, 40); n.asks(n.c.epoch(), 0); held = held && !n.may(); }
+        check("... also when another login was closed just before its READY", held && n.c.accounts() == 2);
+    }
+    {   // ---- the computer sleeps while a login waits for its READY
+        Net n;
+        n.begin(0, TWO); n.now += 21 * 60'000;
+        n.begin(1, ONE); n.ready(TWO); n.asks(n.c.epoch(), 1);
+        check("a sleep, another login, the first one's READY: not taken for the other's", n.waits() && n.c.accounts() == 2);
+        n.ready(ONE); n.asks(n.c.epoch(), 1);
+        bool held = true;
+        for (int i = 0; i < 5; i++) { n.beats({0, 1}, 40); held = held && !n.may(); }
+        check("... both there", held && n.c.accounts() == 2);
     }
     {   // ---- the orders in which a session once named the other account's connection
         Net n;

@@ -222,6 +222,16 @@ inline bool hide_ready(std::string* text, std::string* secret) {
     secret->clear();
     return detail::hide(text, "auth_token", secret) >= 0;
 }
+// A frame's text without a new token in it: the pieces before and after each. False when the frame isn't clear.
+inline bool without_token(std::string_view frame, std::vector<std::string_view>* pieces) {
+    std::vector<Member> v;
+    pieces->clear();
+    if (!in_d(frame, "auth_token", &v)) return false;
+    size_t from = 0;
+    for (const Member& m : v) { pieces->push_back(frame.substr(from, m.at - from)); from = m.end; }
+    pieces->push_back(frame.substr(from));
+    return true;
+}
 // An event as handlers changed it, on its way to Phoenix. A handler changes what is in an event, not
 // which one it is. `came`: as Discord sent it. False: Phoenix gets that one.
 // *shown: the same event for JavaScript, where that has to be another text than Phoenix's, else "".

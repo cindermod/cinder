@@ -17,7 +17,15 @@ static const std::string V = "made-up_VALUE.123";
 static std::string g_asked, g_event, g_type, g_put;   // what JavaScript got, the event's name, what a plugin changes
 static bool g_rewrites = false;
 
-void vp_log(const char*, ...) {}
+static std::string g_log;
+void vp_log(const char* format, ...) {
+    char line[2000];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    g_log += line;
+}
 void cinder_health(const char*, const char*, bool, const std::string&) {}
 uint64_t plat::now_ms() { return 1; }
 bool gateway_can_inject() { return false; }
@@ -98,6 +106,18 @@ int main() {
         each = each && run(ready("100000000000000001", (pad + "2").c_str()), true).find("abc" + pad + "2") != std::string::npos;
     }
     ok("only the session is another", each);
+    // A new login token isn't looked at: not in what frames are told apart by, however its name is written.
+    for (const char* key : {"auth_token", "auth\\u005ftoken"}) {
+        auto with = [key](const std::string& value, const char* session) { return std::string(R"({"t":"READY","s":1,"op":0,"d":{")") + key + "\":\"" + value + R"(","session_id":")" + session + "\"}}"; };
+        std::string value = V;
+        value.back() = '4';
+        run(with(V, "a"), false);
+        run(with(value, "a"), false);
+        ok("only the token is another: not told apart", g_event.empty(), g_event);
+        run(with(value, "b"), false);
+        ok("... the session after it is: told apart", !g_event.empty());
+    }
+    ok("the log has none of it", !g_log.empty() && g_log.find("made-up") == std::string::npos && g_log.find("VALUE") == std::string::npos, g_log);
 
     std::string big = R"({"t":"READY","op":0,"d":{"guilds":[)";
     while (big.size() < 5000000) big += R"({"id":"123456789012345678","name":"a \"name\"","n":[1,2,{"a":null}],"topic":"some words that go on for a while"},)";
