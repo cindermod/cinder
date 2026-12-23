@@ -150,6 +150,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
   - every stock hash and every symbol's `head` must match (the adapter's `verify`: `patchmap.verify`, or for linux the binary as loaded, below);
   - every byte edit's `old` bytes must be in the stock file;
   - the map applied to each stock file (`mapapply.apply_file`) must give its `patched_sha256`.
+  - no [must-have](#must-haves) may be missing.
   - If all of that passes, the status is `verified-static`. Otherwise it is `experimental`. `checks.static` says which, and why. `build` exits 1 when the gate fails.
 - **Output:** `<out>/<channel>-<platform>-<arch>-<build>.json` (unsigned), its `.debug.jsonc` and `<out>/index.json`. The index lists each map's name, discord, status, cinder_min, checks, whether it is signed, and its sha256. A signed map is never overwritten.
 - **`fetch`** asks Discord's manifest feed (`tools/discord_manifests.py`) for the latest build of every channel, platform and arch it serves. For each target an adapter can scan, and that has no map in `--out` yet, it:
@@ -186,6 +187,15 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
   - `osx`, `ios` and `android` arm64 are wired in, with the mac arm64 finders (below). osx x64 isn't, because `patcher/macho.py` and the runtime are arm64-only.
 - If `build.json` has a `scanner`, the map's `checks.scanner` records it (the linux adapter sets it), so the signed map says what found its symbols.
 - Tests: `tools/test_mappipeline.py`, with a fake scan, feed and download; `tools/test_maplinux.py` for the linux adapter.
+
+### Must-haves
+
+A map can pass every check of its bytes and still leave Cinder's settings pages empty. `tools/mapneeds.py` lists, by feature and system, the symbols and fields that must be there. Some fields must also have a value that the runtime takes: a widget of Discord that got larger than the runtime's buffer for it stops the map, and the message says that the runtime has to change. Without one of them the map is `experimental`, and no command signs it, `--unchecked` or not. Maps that are signed already stay as they are.
+
+- **See what is missing:** `python tools/mapneeds.py MAP.json`.
+- **An exception** is an entry in `tools/map_exceptions.json`, for one map and one feature, with the reason: `{"<channel>-<platform>-<arch>-<build>.json": {"toasts": "why this map may go without them"}}`. Every report shows it. An entry that isn't right allows nothing, and stops no other map.
+- **When the runtime asks for a new symbol or field** in one of these features, `tools/test_mapneeds.py` fails until it is in the list.
+- **After a start on a real machine:** `python3 tools/startcheck.py LOG` says for each feature whether it came up (`LOG`: `vpcore.log` in Cinder's folder, `cinder.log` on a Mac). Make it the last step of every test build: it exits 1 when a feature is off, and 2 when there is no start in the log or the build is too old for this check. It is one file, so it can be copied to a Mac or a VM. Then look at the three things it names: a log can't show how it looks.
 
 ### The osx and ios adapters
 

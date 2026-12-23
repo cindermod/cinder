@@ -50,6 +50,7 @@ import hostinfo  # noqa: E402
 import mapai  # noqa: E402
 import mapbehind  # noqa: E402
 import mapfix  # noqa: E402
+import mapneeds  # noqa: E402
 import mapimpact  # noqa: E402
 import maplook  # noqa: E402
 import mappipeline as mp  # noqa: E402
@@ -85,7 +86,7 @@ RESULTS = {
     "current": ("has its map", True),
     "same": ("checked again, same map", True),
     "todo": ("needs a map", False),
-    "experimental": ("the static check failed", False),
+    "experimental": ("not good enough", False),
     "waiting": ("waits for an AI's approval", False),
     "rejected": ("an AI rejected it", False),
     "failed": ("failed", False),
@@ -132,7 +133,7 @@ class Root(OwnFolder):
     """The one folder the tool keeps everything in:
 
         maps/          the maps, unsigned until the maintainer signs them there
-        experimental/  maps that failed the static check
+        experimental/  maps that failed the static check or lack a must-have (mapneeds.py)
         waiting/       with --ai: what no AI has answered yet; the next run with --ai goes on there
         rejected/      with --ai: maps an AI said no to
         finder-patches/  with --ai: changes to the finders, for a review and a pull request
@@ -234,12 +235,12 @@ PATCHED_MAC = ("an AI's finder patch made it, so Macs take this map only once th
 def _other_mac_finders(m):
     """Whether m is a Mac map that this checkout's Cinder passes over: other finders than its own made it, or it
     doesn't say which (buildinfo.map_finders)."""
-    return m["discord"]["platform"] == "osx" and buildinfo.map_finders(m) != buildinfo.mac_finders_hash(mapplatforms.PATCHER)
+    return m["discord"].get("platform") == "osx" and buildinfo.map_finders(m) != buildinfo.mac_finders_hash(mapplatforms.PATCHER)
 
 
 def _patched_mac(m):
     """Whether that is because of an AI's finder patch. Making the map again would give the same, on every run."""
-    said = m["checks"].get("ai")
+    said = m["checks"].get("ai") if isinstance(m.get("checks"), dict) else None
     return _other_mac_finders(m) and buildinfo.map_finders(m) is not None and isinstance(said, dict) \
         and "finder patch" in str(said.get("fix"))
 
@@ -257,6 +258,10 @@ def plan(targets, root, state, served=(), force=False, ai=False):
         t["new"] = have is None and name not in served
         if have:
             t["signed"] = _signed(have)
+            t["notes"] = mapneeds.excepted(have)
+        lacks = mapneeds.why_not(have) if have else None
+        if lacks and t["signed"]:                 # it stays as it is, but nobody should forget
+            t["notes"].append(f"This signed map isn't good enough: {lacks}.")
         foreign = bool(have and have.get("signature") and not t["signed"])
         patched = bool(have and _patched_mac(have))
         passed_over = bool(have and _other_mac_finders(have) and not patched)
@@ -279,14 +284,16 @@ def plan(targets, root, state, served=(), force=False, ai=False):
             waits, passed_over = {}, True
         if not force and waits.get("finders") == t["finders"] and waits.get("package") == package:
             t.update(result="todo" if ai else "waiting", why="waits for an AI's approval", waits=waits if ai else None)
-        elif have and unchanged and not foreign and not passed_over:
+        elif have and unchanged and not foreign and not passed_over and (t["signed"] or not lacks):
             t.update(result="current", why=PATCHED_MAC if patched else "")
-        elif unchanged and before.get("result") in STICKY and (before.get("ai") or not ai):
+        elif unchanged and before.get("result") in STICKY and (before.get("ai") or not ai) \
+                and (before["result"] != "experimental" or before.get("needs") == mapneeds.version()):
             t.update(result=before["result"], why=f"{before.get('why')} (nothing changed since: not tried again)")
         else:
             t.update(result="todo", why="other Mac finders made it" if passed_over and not force else
                      "new build" if not have else "asked for" if force else
                      "another key than this Cinder's signed it" if foreign and unchanged else
+                     "it lacks something Cinder must have" if lacks else
                      "Discord replaced this build" if before.get("package") not in (None, package) else
                      "it failed, and no AI has looked at it" if before.get("finders") == t["finders"] else
                      "the finders changed")
@@ -455,11 +462,14 @@ def make(t, root, run, args, download=dm.download, run_worker=hostinfo.run, unpa
 
 
 def previous(t, root, served=None, get=mapapply._get):
-    """(map, its name) to compare the target's new map with: the one it replaces, else the newest
-    older build's, here or signed in the public index. (None, "") when there is none."""
+    """(map, its name) to compare the target's new map with: the last good one. That is the one it replaces,
+    else the newest older build's of the same system, its own channel first, here or signed in the public
+    index, that has every must-have (mapneeds). Without a good one: the nearest of its own channel.
+    (None, "") when there is none."""
     old = _read_map(root.maps, t["name"])
-    if old:
-        return old, t["name"]
+    nearest = (old, t["name"]) if old else (None, "")
+    if old and not mapneeds.missing(old):
+        return nearest
     served, found = served or {}, {}
     for name, e in served.items():
         found[name] = (e["discord"], None)
@@ -467,10 +477,16 @@ def previous(t, root, served=None, get=mapapply._get):
         m = _read_map(root.maps, fn) if fn.endswith(".json") else None
         if m:
             found[fn] = (m["discord"], m)
-    older = [(_version(d["build"]), name, m) for name, (d, m) in found.items()
-             if all(d.get(k) == t[k] for k in ("channel", "platform", "arch")) and _version(d["build"]) < _version(t["build"])]
-    for _, name, m in sorted(older, key=lambda o: o[0], reverse=True):
+    older = [(d.get("channel") == t["channel"], _version(d.get("build")), name, m) for name, (d, m) in found.items()
+             if all(d.get(k) == t[k] for k in ("platform", "arch")) and name != t["name"]]
+    asked = 0
+    for own, build, name, m in sorted(older, key=lambda o: o[:2], reverse=True):
+        if build > _version(t["build"]) or own and build == _version(t["build"]):
+            continue
         if m is None:
+            asked += 1
+            if asked > 6:                                 # enough to know: each is a download
+                continue
             try:
                 url = f"{mapapply.map_source()[1]}/{name}"
                 m = json.loads(get(url, mapapply.MAX_MAP_BYTES, time.monotonic() + 20))
@@ -478,8 +494,11 @@ def previous(t, root, served=None, get=mapapply._get):
                     continue
             except Exception:                         # noqa: BLE001  (it is only to compare with)
                 continue
-        return m, name
-    return None, ""
+        if not mapneeds.missing(m) and (own or mapneeds.known(m)):
+            return m, name
+        if own and not nearest[0]:
+            nearest = m, name
+    return nearest
 
 
 def judge(t, answer, old=None, old_name="", plugin_index=None):
@@ -488,7 +507,7 @@ def judge(t, answer, old=None, old_name="", plugin_index=None):
     touches). This is the one result that whoever looks at a target gets."""
     t.update({k: answer.get(k) for k in ("seconds", "peak_mb", "phases")}, notes=[], again=bool(answer.get("again")))
     m = answer.get("found")
-    for k in ("change", "symbols", "fields", "missing"):       # from a try before this one
+    for k in ("change", "symbols", "fields", "missing", "lacks"):       # from a try before this one
         t.pop(k, None)
     if not m:
         t.update(result="failed", why=answer.get("error") or "no map")
@@ -502,11 +521,16 @@ def judge(t, answer, old=None, old_name="", plugin_index=None):
     good = m["status"] == "verified-static"
     t.update(result="made" if good else "experimental", why="" if good else m["checks"]["static"],
              symbols=len(m["symbols"]), fields=len(m["fields"]), missing=mapimpact.missing(m), signed=False)
+    t["lacks"] = {feature: x._asdict() for feature, x in mapneeds.missing(m).items()}
+    t["notes"] += mapneeds.excepted(m)
     if old:
         change = mapimpact.compare(m, old)
         touches = mapimpact.plugins(change["lost"] + change["fields_lost"], t["platform"], plugin_index)
         t["change"] = change | {"map": old_name, "touches": touches}
         t["notes"] += mapimpact.lines(change, touches)
+        both = {n for x in mapneeds.missing(old).values() for n in x.names} & {n for x in t["lacks"].values() for n in x["names"]}
+        if both:
+            t["notes"].append(f"There is no older map with every must-have to compare with. Missing in {old_name} too: {', '.join(sorted(both))}.")
     else:
         t["notes"].append(f"No older map to compare with. Not found: {', '.join(t['missing']) or 'nothing'}.")
     return t
@@ -529,7 +553,7 @@ def put_away(t, answer, root, run):
 def _put_away(t, answer, root, run):
     """The target's map into its place: a good one into maps/ (what it takes the place of moves to
     replaced/; one that says the same leaves the old one as it is, signature included), one that
-    failed the static check into experimental/. The map and its readable copy get there together or
+    failed the static check or lacks a must-have into experimental/. The map and its readable copy get there together or
     not at all; the index is made from what is there."""
     m, name = answer.get("found"), t["name"]
     if not m:
@@ -965,7 +989,7 @@ def run(args, log=_say, poll=dm.poll, download=dm.download, run_worker=hostinfo.
                 if not t.pop("again") and t["result"] != "waiting":
                     state["targets"][t["name"]] = {
                         "finders": t["finders"], "package": t["feed"]["package_sha256"], "result": t["result"], "ai": t.get("ai"),
-                        "scanner": t.get("scanner"),
+                        "scanner": t.get("scanner"), "needs": mapneeds.version(),
                         "why": t["why"], "seconds": t["seconds"], "peak_mb": t["peak_mb"], "when": int(time.time())}
                     root.save_state(state, folder)
                 log(f"{_short(t)}: {RESULTS[t['result']][0]}, {t['seconds']:.0f} s" + (f": {t['why']}" if t["why"] else ""))

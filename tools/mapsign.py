@@ -42,6 +42,7 @@ import discord_manifests as dm  # noqa: E402
 import ed25519  # noqa: E402
 import mapapply  # noqa: E402
 import mapkey  # noqa: E402
+import mapneeds  # noqa: E402
 import mapshape  # noqa: E402
 from mapshape import No, need  # noqa: E402
 from ownfolder import Lock, Locked, a_person_is_here, is_link, read_json, write_whole  # noqa: E402
@@ -84,6 +85,8 @@ def check(name, m):
     need(not isinstance(d, dict) or [d.get("platform"), d.get("arch")] in SYSTEMS, "not a system it signs for: the maintainer does that by hand")
     why = mapshape.why_not(name, m)                    # everything else: also when d is something odd
     need(why is None, why)
+    why = mapneeds.why_not(m)
+    need(why is None, f"{mapneeds.PREFIX}{why}")
 
 
 # --- signing

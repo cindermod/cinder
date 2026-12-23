@@ -466,6 +466,8 @@ def main(argv=None):
             m = json.load(f)
         why = None if a.unchecked else mapshape.why_not(
             os.path.basename(a.map), {**m, "signature": None} if isinstance(m, dict) else m, ("verified-static", "verified", "supported"))
+        import mapneeds
+        why = why or isinstance(m, dict) and mapneeds.why_not(m)       # --unchecked doesn't skip this one
         if why:
             print(mapshape.shown(f"{a.map}: {why}: nothing was written"), file=sys.stderr)
             return 1
