@@ -9,7 +9,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 dl=$(cd "${1:?usage: check_packages.sh DL}" && pwd)
 docker=${DOCKER:-docker}
 work=$(mktemp -d "${TMPDIR:-/tmp}/cinder-packages.XXXXXX")
-trap 'rm -rf "$work"' EXIT INT TERM
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM
 set -- "$dl"/cinder-setup_*_all.deb "$dl"/cinder-setup-*.noarch.rpm
 [ $# = 2 ] && [ -f "$1" ] && [ -f "$2" ] || { echo "$dl has not one .deb and one .rpm" >&2; exit 2; }
 cp "$1" "$2" "$work"
@@ -49,8 +50,9 @@ in_container deb "${DEBIAN:-debian:12}" '
   sh /p/installed.sh there /usr/share/doc/cinder-setup
   dpkg -P cinder-setup >/dev/null
   sh /p/installed.sh gone /usr/share/doc/cinder-setup'
+# (a "!" command never stops a script under set -e by itself)
 rpms='
-  ! rpm -K --nosignature /p/*.rpm | grep -v " digests OK"
+  if rpm -K --nosignature /p/*.rpm | grep -v " digests OK"; then exit 1; fi
   rpm -i --nodeps --nosignature /p/*.rpm
   rpm -V --nodeps cinder-setup
   sh /p/installed.sh there /usr/share/licenses/cinder-setup
