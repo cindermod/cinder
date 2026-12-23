@@ -1029,6 +1029,91 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
     }
 }
 
+# ---- the release's signature, for a Windows without ssh-keygen (it is an optional part). Ed25519 as in RFC 8032,
+# checking only: everything here is public. launcher/tests/test_installer_signature.py has the official test vectors.
+function Ed-Int([byte[]]$B) { return New-Object Numerics.BigInteger (, [byte[]]($B + [byte]0)) }   # little-endian, never negative
+function Ed-Mod($A) { $r = [Numerics.BigInteger]::Remainder($A, $EdP); if ($r.Sign -lt 0) { $r += $EdP }; return $r }
+function Ed-Inv($A) { return [Numerics.BigInteger]::ModPow($A, $EdP - 2, $EdP) }
+function Ed-Add($P, $Q) {
+    $a = ($P[1] - $P[0]) * ($Q[1] - $Q[0]) % $EdP; $b = ($P[1] + $P[0]) * ($Q[1] + $Q[0]) % $EdP
+    $c = 2 * $P[3] * $Q[3] % $EdP * $EdD % $EdP; $d = 2 * $P[2] * $Q[2] % $EdP
+    $e = $b - $a; $f = $d - $c; $g = $d + $c; $h = $b + $a
+    return , @(($e * $f % $EdP), ($g * $h % $EdP), ($f * $g % $EdP), ($e * $h % $EdP))
+}
+function Ed-Mul($S, $P) {
+    $q = @([Numerics.BigInteger]::Zero, [Numerics.BigInteger]::One, [Numerics.BigInteger]::One, [Numerics.BigInteger]::Zero)
+    while ($S.Sign -gt 0) { if (-not $S.IsEven) { $q = Ed-Add $q $P }; $P = Ed-Add $P $P; $S = [Numerics.BigInteger]::Divide($S, 2) }
+    return , $q
+}
+# The point of 32 bytes. $null when they are none, or not in the one form that is allowed.
+function Ed-Point([byte[]]$B) {
+    $c = [byte[]]$B.Clone(); $odd = $c[31] -shr 7; $c[31] = $c[31] -band 127; $y = Ed-Int $c
+    if ($y -ge $EdP) { return $null }
+    $x2 = Ed-Mod (($y * $y - 1) * (Ed-Inv (Ed-Mod ($EdD * $y * $y + 1))))
+    $x = [Numerics.BigInteger]::ModPow($x2, ($EdP + 3) / 8, $EdP)
+    if ((Ed-Mod ($x * $x - $x2)).Sign) { $x = $x * $EdI % $EdP }
+    if ((Ed-Mod ($x * $x - $x2)).Sign -or ($x.IsZero -and $odd)) { return $null }
+    if ([int](-not $x.IsEven) -ne $odd) { $x = $EdP - $x }
+    return , @($x, $y, [Numerics.BigInteger]::One, ($x * $y % $EdP))
+}
+function Test-Ed25519([byte[]]$Public, [byte[]]$Message, [byte[]]$Signature) {
+    if ($Public.Length -ne 32 -or $Signature.Length -ne 64) { return $false }
+    # (the functions above see these four: they are only called from here)
+    $EdP = [Numerics.BigInteger]::Pow(2, 255) - 19
+    $EdL = [Numerics.BigInteger]::Pow(2, 252) + [Numerics.BigInteger]::Parse('27742317777372353535851937790883648493')
+    $EdD = Ed-Mod (-121665 * (Ed-Inv ([Numerics.BigInteger]121666)))
+    $EdI = [Numerics.BigInteger]::ModPow(2, ($EdP - 1) / 4, $EdP)
+    $a = Ed-Point $Public; $r = Ed-Point $Signature[0..31]; $s = Ed-Int $Signature[32..63]
+    if ($null -eq $a -or $null -eq $r -or $s -ge $EdL) { return $false }
+    $sha = [Security.Cryptography.SHA512]::Create()
+    try { $k = [Numerics.BigInteger]::Remainder((Ed-Int $sha.ComputeHash([byte[]]($Signature[0..31] + $Public + $Message))), $EdL) }
+    finally { $sha.Dispose() }
+    $base = Ed-Point ([byte[]](@(0x58) + @(0x66) * 31))
+    $left = Ed-Mul $s $base; $right = Ed-Add $r (Ed-Mul $k $a)
+    return (Ed-Mod ($left[0] * $right[2] - $right[0] * $left[2])).IsZero -and (Ed-Mod ($left[1] * $right[2] - $right[1] * $left[2])).IsZero
+}
+
+# (PowerShell's own -ceq and -cne ignore NUL and some other characters in text)
+function Same-Bytes([byte[]]$A, [byte[]]$B) { return [string]::Equals([BitConverter]::ToString($A), [BitConverter]::ToString($B), [StringComparison]::Ordinal) }
+
+# $Count fields of an SSH signature, each with its length in front, and nothing after them.
+function Read-SshFields([byte[]]$B, [int]$Count) {
+    $all = New-Object Collections.ArrayList; $at = 0
+    for ($i = 0; $i -lt $Count; $i++) {
+        if ($B.Length - $at -lt 4) { throw 'cut short' }
+        $n = [long]$B[$at] * 16777216 + [long]$B[$at + 1] * 65536 + [long]$B[$at + 2] * 256 + $B[$at + 3]; $at += 4
+        if ($n -gt $B.Length - $at) { throw 'cut short' }
+        $part = New-Object byte[] $n; [Array]::Copy($B, $at, $part, 0, $n); [void]$all.Add($part); $at += $n
+    }
+    if ($at -ne $B.Length) { throw 'something after the end' }
+    return , $all
+}
+
+# Throws unless $Signature is what `ssh-keygen -Y sign -n $Space` makes of $Data with the key $Key
+# (OpenSSH's PROTOCOL.sshsig, the same checks as verify_manifest in launcher/updater.py).
+function Assert-SshSignature([byte[]]$Data, [byte[]]$Signature, [string]$Space, [string]$Key) {
+    $armor = '\A-----BEGIN SSH SIGNATURE-----\r?\n([A-Za-z0-9+/=\r\n]+)\n-----END SSH SIGNATURE-----\s*\z'
+    if ([Text.Encoding]::ASCII.GetString($Signature) -cnotmatch $armor) { throw 'not an SSH signature' }
+    $blob = [Convert]::FromBase64String($Matches[1])
+    if ($blob.Length -lt 11 -or -not (Same-Bytes $blob[0..9] ([byte[]](83, 83, 72, 83, 73, 71, 0, 0, 0, 1)))) { throw 'not a version 1 SSH signature' }
+    $f = Read-SshFields ([byte[]]$blob[10..($blob.Length - 1)]) 5   # key, purpose, reserved, hash, signature
+    # The signature names its own key, purpose and hash: none of them is taken on trust.
+    if (-not (Same-Bytes $f[0] ([Convert]::FromBase64String(($Key -split ' ')[1])))) { throw 'made with another key' }
+    $ascii = [Text.Encoding]::ASCII; $sha512 = Same-Bytes $f[3] $ascii.GetBytes('sha512')
+    if (-not (Same-Bytes $f[1] $ascii.GetBytes($Space)) -or $f[2].Length -or -not ($sha512 -or (Same-Bytes $f[3] $ascii.GetBytes('sha256')))) { throw 'made for something else' }
+    $public = Read-SshFields $f[0] 2; $raw = Read-SshFields $f[4] 2
+    foreach ($kind in $public[0], $raw[0]) { if (-not (Same-Bytes $kind $ascii.GetBytes('ssh-ed25519'))) { throw 'not an Ed25519 signature' } }
+    $sha = if ($sha512) { [Security.Cryptography.SHA512]::Create() } else { [Security.Cryptography.SHA256]::Create() }
+    try { $digest = $sha.ComputeHash($Data) } finally { $sha.Dispose() }
+    $signed = New-Object IO.MemoryStream
+    $signed.Write([Text.Encoding]::ASCII.GetBytes('SSHSIG'), 0, 6)
+    foreach ($part in $f[1], $f[2], $f[3], $digest) {
+        $n = [BitConverter]::GetBytes([int]$part.Length); [Array]::Reverse($n)
+        $signed.Write($n, 0, 4); $signed.Write($part, 0, $part.Length)
+    }
+    if (-not (Test-Ed25519 $public[1] $signed.ToArray() $raw[1])) { throw 'not made for this release' }
+}
+
 # ---- the release manifest
 
 # Windows' own ssh-keygen. A 32-bit PowerShell finds the real System32 under the name Sysnative.
@@ -1051,14 +1136,18 @@ function Get-VerifiedManifest {
     if ($CinderBaseUrl -notmatch '^https://') { return Get-Text (Join-Url 'manifest.json') }
     if (-not $ReleaseKey) { throw 'this script has no release key, so it can not check a release' }
     $verifier = Ssh-Keygen
-    if (-not (Can-SshVerify $verifier)) {
-        Fail 'Setup stopped because this Windows has no ssh-keygen that can check a release (OpenSSH 8.1 or newer). Add "OpenSSH Client" under Settings > System > Optional features and run setup again.'
-    }
     $allowed = Join-Path $script:Work 'release-allowed'
     $sig = Join-Path $script:Work 'manifest.json.sig'
     [IO.File]::WriteAllText($allowed, "cinder $ReleaseKey" + [char]10, [Text.Encoding]::ASCII)
     $bytes = Get-Bytes (Join-Url 'manifest.json') 4194304
-    [IO.File]::WriteAllBytes($sig, (Get-Bytes (Join-Url 'manifest.json.sig') 16384))
+    $sigBytes = Get-Bytes (Join-Url 'manifest.json.sig') 16384
+    if (-not (Can-SshVerify $verifier)) {
+        Log 'no ssh-keygen that can check signatures: checking the release signature here'
+        try { Assert-SshSignature $bytes $sigBytes 'cinder-release-json' $ReleaseKey }
+        catch { throw "Release signature verification failed: $($_.Exception.Message)" }
+        return [Text.Encoding]::UTF8.GetString($bytes)
+    }
+    [IO.File]::WriteAllBytes($sig, $sigBytes)
     # PowerShell pipelines recode strings. Feed the original manifest bytes directly to OpenSSH.
     # In a console set to UTF-8, .NET Framework would write a byte order mark before them.
     $proc = New-Object Diagnostics.Process

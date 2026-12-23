@@ -49,7 +49,7 @@ open at the end. See [Modes](#modes) to override that choice.
 | Fedora | `sudo dnf install curl python3 tar brotli openssh` |
 | Arch | `sudo pacman -S --needed curl python tar brotli openssh` |
 
-`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already.
+`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
