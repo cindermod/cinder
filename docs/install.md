@@ -486,7 +486,19 @@ runs `install.sh --check-update --gui` once the installed Discord or Cinder has 
 for a build Discord only offers; macOS: `cinder_mac.py` before building a new build), or by
 hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
 
-- Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`).
+- Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`; on
+  Windows also a build that isn't listed when a [signed patch map](patch-maps.md#installing-from-a-map)
+  fits it exactly. While Cinder is paused for a build, the watcher looks for such a map every 6 hours).
+  On Windows the answer goes into `launcher.json` as `"allowed": {"<build>": "list" | "map" | "try" | "install"}`, and the launcher patches a new build only once it is there (`may_build`), or when Cinder ran on that
+  build before. So when the check fails (no connection), Discord starts without Cinder and the watcher tries
+  again every round. The installers allow the build they set up (`Cinder.exe --build-only --allow-build`); exit
+  code 3 says that Cinder paused itself instead, as the patch map it needs didn't fit. A
+  Discord that the check itself downloaded gets a check of its own in the next round, and a pause for the one before
+  it stays until the new one is there. When the user answered the question and the download then failed, the watcher
+  checks and asks again after an hour; when a download or the unpacking failed without a question, after 5 minutes,
+  then 15, then every hour. A check by hand does it at once. Only one check runs at a time (`check.lock`). When the
+  server offers a release older than the installed one, its list doesn't count: a new Discord then needs a map that fits.
+  A version that is already paused stays paused as long as the server offers that older release, even when a signed map fits it.
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
   On Linux and macOS, `install.sh` asks for confirmation with `[y/N]` in a terminal or **Update**
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.
@@ -495,6 +507,9 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   [Windows update setting](updater.md). In the default notification mode, it asks in a
   window while Cinder is paused. Automatic mode installs when Discord with Cinder closes.
   With updates off, use the installer to update manually.
+- Known not to work (Windows, `"status": "bad"` in the list): never patched, and that goes before a fitting map, an
+  earlier "try it" and an earlier skip. The watcher reads the list every 6 hours for the build in use too: when it
+  is bad by now, Cinder is paused for it and says so in a window. No Cinder update ends that pause while its list calls the build bad.
 - Not supported: asks (window with `--gui`: osascript, zenity/kdialog, WinForms; default first):
   1. **Update Discord, pause Cinder until it supports it** (default). Windows `launcher.json`
      `"paused": "<build>"`, Linux/macOS the `paused` file in the Cinder data folder (line 1 the
@@ -508,6 +523,9 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
      Discord-managed installs on Windows `launcher.json` `"pin"` keeps the last built folder while
      Discord keeps it; on Linux/macOS it is only remembered (`skipped`), see below.
   3. **Update Discord and uninstall Cinder**.
+  4. Windows only: **Update Discord and try it with Cinder**. Cinder scans the build by itself. `install.json`
+     `"tried"` remembers the answer, so it asks once. Not offered for a build the manifest calls `bad`: such a
+     build is never patched, also when a map fits it.
 
 State: `install.conf` and `paused` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
 check again with the same state does nothing new.
@@ -712,6 +730,8 @@ pwsh -File install/tests/test_download_folder.ps1                               
 powershell -File install/tests/test_uninstall_setup.ps1                                      # an uninstall after a setup that was cut off
 powershell -File install/tests/test_restore_shortcuts.ps1                               # Discord's shortcuts back, also without a backup
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
+powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does
+powershell -File install/tests/test_failed_download.ps1                                 # a failed download leaves nothing, one that can't fit doesn't start
 ```
 
 The tests that really install, uninstall or delete refuse to start unless it is one of GitHub's own runners, or a virtual machine made

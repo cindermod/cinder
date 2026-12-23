@@ -1263,17 +1263,26 @@ class _Stop(Exception):
     pass
 
 
-def _watch(tmp_path, rcs, rounds, cfg=None):
-    """Runs watch() for `rounds` looks at the folder; each child build exits with the next of rcs."""
+def _watch(tmp_path, rcs, rounds, cfg=None, bad=OSError("no network in a test"), passes=0):
+    """Runs watch() for `rounds` looks at the folder; each child (a build, a check) exits with the next of rcs,
+    or with what it returns when that is a function. bad: the versions the release's list calls bad.
+    passes: seconds between two looks, while the PC's clock runs backwards."""
     src_dir, runtime, build = _setup(tmp_path)
-    calls, left = [], [rounds]
+    calls, left, passed = [], [rounds], [1000]
 
     def fake_call(cmd, **kw):
         calls.append(cmd)
-        return rcs[len(calls) - 1]
+        rc = rcs[len(calls) - 1]
+        return rc(config) if callable(rc) else rc
+
+    def fake_list(*a):
+        if isinstance(bad, Exception):
+            raise type(bad)(*bad.args)     # a new one: a kept traceback would keep the watcher's lock too
+        return bad
 
     def fake_sleep(_):
         left[0] -= 1
+        passed[0] += passes
         if left[0] <= 0:
             raise _Stop
 
@@ -1287,7 +1296,10 @@ def _watch(tmp_path, rcs, rounds, cfg=None):
             mock.patch.object(cinder, "CONFIG_PATH", config), \
             mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "launcher-state.json")), \
             mock.patch.object(cinder.subprocess, "call", fake_call), \
-            mock.patch.object(cinder, "idle", fake_sleep):
+            mock.patch.object(cinder.updater, "known_bad", fake_list), \
+            mock.patch.object(cinder, "idle", fake_sleep), \
+            mock.patch.object(cinder.time, "monotonic", (lambda: passed[0]) if passes else time.monotonic), \
+            mock.patch.object(cinder.time, "time", (lambda: 10**9 - passed[0]) if passes else time.time):
         try:
             cinder.watch(a)
         except _Stop:
@@ -1461,9 +1473,226 @@ def test_stock_flag(tmp_path):
     assert e.state_now().get("stock_started")
 
 
+def _json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def allows(why, version="2.0.7"):
+    """install.ps1 -CheckUpdate that says yes: it notes that in launcher.json and exits with 0."""
+    def check(config):
+        cfg = _json(config)
+        cfg.pop("paused", None)
+        write(config, json.dumps({**cfg, "allowed": {version: why}}))
+        return 0
+    return check
+
+
+def kinds(calls):
+    return ["check" if "-CheckUpdate" in c else "map" if "--map-check" in c else "build" for c in calls]
+
+
+def test_nothing_is_built_before_a_check_that_worked(tmp_path):
+    """Without a connection install.ps1 -CheckUpdate ends with an error: every round tries again, and builds nothing."""
+    script = write(str(tmp_path / "install.ps1"), "#")
+    calls = _watch(tmp_path, [1, 1, allows("list"), 0], 3, cfg={"check_update": script})
+    assert kinds(calls) == ["check", "check", "check", "build"]
+    calls = _watch(tmp_path, [0] * 9, 3, cfg={"check_update": script})      # it worked, but allowed nothing: not asked again
+    assert kinds(calls) == ["check"]
+    write(str(tmp_path / "builds" / "phoenix-2.0.7" / "build.json"), json.dumps({"status": "ok"}))
+    assert kinds(_watch(tmp_path, [1, 0], 1, cfg={"check_update": script})) == ["check", "build"]     # Cinder ran on it before
+
+
+def test_after_a_failed_download_the_question_waits_an_hour(tmp_path):
+    """The user chose, the download failed: not the same question every 2 minutes. Discord paused or not."""
+    script = write(str(tmp_path / "install.ps1"), "#")
+    for more in ({}, {"paused": "2.0.7"}):
+        for rounds, checks in ((1, 1), (3, 1), (4, 2), (6, 2), (7, 3)):       # one every 20 minutes
+            calls = _watch(tmp_path, [cinder.CHECK_ASKED] * 9, rounds, cfg={"check_update": script, **more}, passes=1200)
+            assert kinds(calls) == ["check"] * checks, (more, rounds)
+    with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
+        script = f.read()
+    assert f"$CheckUpdate -and $script:Asked) {{ $rc = {cinder.CHECK_ASKED} }}" in script
+    assert f"$CheckUpdate -and $script:Began) {{ $rc = {cinder.CHECK_FAILED} }}" in script
+
+
+def test_a_download_that_fails_is_tried_less_and_less_often(tmp_path):
+    """After 5 minutes, 15, then every hour. Without a connection it never began: every round, as before."""
+    script = write(str(tmp_path / "install.ps1"), "#")
+    bad = cinder.CHECK_FAILED
+
+    def looks(rcs, rounds, **more):
+        return len(_watch(tmp_path, rcs, rounds, cfg={"check_update": script, **more}, passes=300))      # one every 5 minutes
+    for more in ({}, {"paused": "2.0.7"}):
+        for rounds, checks in ((1, 1), (2, 2), (4, 2), (5, 3), (16, 3), (17, 4), (28, 4), (29, 5)):
+            assert looks([bad] * 9, rounds, **more) == checks, (more, rounds)
+    for rounds, checks in ((2, 2), (4, 4), (6, 4), (7, 5)):       # offline from the second to the third look, then it fails again
+        assert looks([bad, 1, 1, bad, bad], rounds) == checks, rounds
+    for error, rc in ((cinder.subprocess.TimeoutExpired("powershell", 3600), bad), (OSError("no powershell"), None)):
+        with mock.patch.object(cinder.subprocess, "call", mock.Mock(side_effect=error)):
+            assert cinder.check_update(script) == rc              # stopped after an hour: a download too slow to end
+
+    def another(config):                                          # Discord 2.0.8 is there: the waits start again
+        make_install(str(tmp_path / "Discord"), "2.0.8")
+        return bad
+    assert looks([bad, bad, another] + [bad] * 9, 7) == 5         # 0, 5 and 20 minutes; 2.0.8 at 25 and 30
+
+
+def test_a_discord_that_came_with_the_check_is_checked_too(tmp_path):
+    script = write(str(tmp_path / "install.ps1"), "#")
+
+    def download(config):
+        make_install(str(tmp_path / "Discord"), "2.0.8")
+        return allows("list")(config)                    # 2.0.7 may run; nobody has looked at 2.0.8's files
+    calls = _watch(tmp_path, [download], 1, cfg={"check_update": script})
+    assert kinds(calls) == ["check"]
+    calls = _watch(tmp_path, [allows("map", "2.0.8"), 0], 1, cfg={"check_update": script})
+    assert kinds(calls) == ["check", "build"]
+
+
+def test_a_discord_that_turns_out_bad_is_paused(tmp_path):
+    """Also one that is built and current. And never with an answer that is missing."""
+    script, said = write(str(tmp_path / "install.ps1"), "#"), []
+    cfg = {"check_update": script, "allowed": {"2.0.7": "map"}, "pin": "phoenix-2.0.7"}
+    read = lambda: json.loads((tmp_path / "launcher.json").read_text())   # noqa: E731
+    with mock.patch.object(cinder, "check_build", lambda *a, **k: None), \
+            mock.patch.object(cinder, "refresh_map", lambda a, name: said.append("refresh")), \
+            mock.patch.object(cinder, "message_box", lambda text, *a, **k: said.append(text)):
+        for good in (OSError("offline"), [], ["2.0.8"]):
+            _watch(tmp_path, [1] * 9, 2, cfg=cfg, bad=good)
+            assert read() == cfg and said == ["refresh"] * 2
+            del said[:]
+            (tmp_path / "launcher-state.json").unlink()
+        _watch(tmp_path, [1] * 9, 2, cfg=cfg, bad=["2.0.7"])
+        for t in cinder.threading.enumerate():
+            if t.name == "bad-version":
+                t.join(5)
+    assert read() == {"check_update": script, "allowed": {}, "paused": "2.0.7"}
+    assert len(said) == 1 and "2.0.7 does not work with Cinder yet" in said[0]
+
+
+def test_the_list_is_read_every_few_hours(tmp_path):
+    a = cinder.parse_args(["--watch"])
+    asked = []
+    with mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "state.json")), \
+            mock.patch.object(cinder, "CONFIG_PATH", str(tmp_path / "launcher.json")), \
+            mock.patch.object(cinder, "message_box", lambda *a, **k: None), \
+            mock.patch.object(cinder.updater, "known_bad", lambda *a: asked.append(1) or answers.pop(0)):
+        answers = [[], [], [], []]
+        for at, name, count in ((1000, "phoenix-2.0.7", 1), (1000 + 5 * 3600, "phoenix-2.0.7", 1), (1000 + 7 * 3600, "phoenix-2.0.7", 2),
+                                (1001 + 7 * 3600, "phoenix-2.0.8", 3), (500, "phoenix-2.0.8", 4)):       # the clock was set back
+            cinder.stop_when_bad(a, {}, name, now=at)
+            assert len(asked) == count, at
+
+
+def test_opening_discord_before_the_check(tmp_path):
+    """Discord starts without Cinder, and nothing is patched, until a check has allowed this version."""
+    stock = lambda e: [os.path.join(e.src_dir, "Discord.exe")]   # noqa: E731
+    script = write(str(tmp_path / "install.ps1"), "#")
+    e = Env(tmp_path)
+    e.configure(check_update=script)
+    assert e.run() == 0 and e.patcher_calls == [] and e.started == stock(e) and "has not checked yet" in e.boxes[0]
+    assert e.run("--build-only") == 0 and e.patcher_calls == [] and len(e.started) == 1
+    checks = []
+    for watcher, args, count in ((True, (), 0), (False, ("--stock",), 0), (False, ("--build-only",), 0), (False, (), 1)):
+        with mock.patch.object(cinder, "check_update", checks.append), mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+                mock.patch.object(cinder.updater, "lock_held", lambda p: watcher and p.endswith("watch.lock")):
+            cinder.check_before_start(e.args(*args))             # the watcher does it, when there is one
+        assert checks == [script] * count
+    assert e.run("--build-only", "--allow-build") == 0 and len(e.patcher_calls) == 1                 # an installer
+    assert _json(e.config)["allowed"] == {"2.0.7": "install"}
+
+
+def test_a_build_allowed_by_a_map_never_scans(tmp_path):
+    """The launcher asks the patcher for a build from a map alone, and pauses when none fits any more."""
+    e = Env(tmp_path)
+    e.configure(check_update="x", allowed={"2.0.7": "map"})
+    asked = []
+
+    def patcher(*a, **k):
+        asked.append(k)
+        return False, cinder.NO_MAP
+    e.fake_patcher = patcher
+    assert e.run() == 0
+    assert asked == [{"maps_only": True}] and e.started == [os.path.join(e.src_dir, "Discord.exe")]
+    assert _json(e.config) == {"check_update": "x", "allowed": {}, "paused": "2.0.7"}
+    e.configure(check_update="x", allowed={"2.0.7": "map"})
+    assert e.run("--build-only") == 0 and _json(e.config)["paused"] == "2.0.7"       # the watcher reads the pause
+    e.configure(check_update="x", allowed={"2.0.7": "map"})
+    assert e.run("--build-only", "--allow-build") == cinder.EXIT_PAUSED == 3         # an installer has to say it
+    assert asked == [{"maps_only": True}] * 3 and _json(e.config)["paused"] == "2.0.7"
+
+
+def test_two_quick_starts_check_once(tmp_path):
+    """The second one waits for the first one's answer, whatever it is, and never asks the user again."""
+    windows_only("the lock is Windows' own")
+    for answer in ("map", None):
+        _two_starts(tmp_path, answer)
+
+
+def test_a_lock_that_cannot_be_opened_stops_no_check(tmp_path):
+    windows_only("the lock is Windows' own")
+    script = write(str(tmp_path / "install.ps1"), "#")
+    (tmp_path / "check.lock").mkdir()
+    asked = []
+    with mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)):
+        with mock.patch.object(cinder, "check_update", lambda path: asked.append(path) or 0):
+            assert cinder.run_check_update(script) == 0 and asked == [script]
+            assert cinder.run_check_update(lambda: script, wait=5) == 0 and asked == [script] * 2
+
+        def broken(path):                                  # the check's own errors are not taken for the lock's
+            asked.append(path)
+            raise error("from the check")
+        with mock.patch.object(cinder, "check_update", broken):
+            for error in (OSError, TimeoutError):
+                for _ in range(2):                         # without the lock, then with it
+                    del asked[:]
+                    try:
+                        cinder.run_check_update(script)
+                        assert False, "the error is lost"
+                    except error as e:
+                        assert str(e) == "from the check" and asked == [script]
+                    if (tmp_path / "check.lock").is_dir():
+                        (tmp_path / "check.lock").rmdir()
+    # and the watcher goes on to its other work: it asks, then builds
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "check.lock").mkdir()
+    assert kinds(_watch(tmp_path, [allows("list"), 0], 1, cfg={"check_update": script})) == ["check", "build"]
+
+
+def _two_starts(tmp_path, answer):
+    script = write(str(tmp_path / "install.ps1"), "#")
+    e = Env(tmp_path)
+    e.configure(check_update=script)
+    asked, waited = [], []
+
+    def second():
+        cinder.check_before_start(e.args())
+        waited.append(len(asked))
+
+    def check(path):
+        asked.append(path)
+        assert cinder.run_check_update(script) is None          # the watcher doesn't wait: it comes back next round
+        t = cinder.threading.Thread(target=second)
+        t.start()
+        t.join(1)
+        assert t.is_alive() and not waited
+        if answer:
+            e.configure(check_update=script, allowed={"2.0.7": answer})
+        threads.append(t)
+        return 0
+    threads = []
+    with mock.patch.object(cinder, "check_update", check), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+            mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), mock.patch.object(cinder.updater, "lock_held", lambda p: False):
+        cinder.check_before_start(e.args())
+        threads[0].join(10)
+        assert asked == [script] and waited == [1]
+        assert cinder.run_check_update(lambda: None) is None and asked == [script]     # nothing to check any more
+
+
 def test_watch_runs_the_update_check_once_per_new_build(tmp_path):
     script = write(str(tmp_path / "install.ps1"), "#")
-    calls = _watch(tmp_path, [0] * 9, 3, cfg={"check_update": script})
+    calls = _watch(tmp_path, [allows("list")] + [0] * 9, 3, cfg={"check_update": script})
     checks = [c for c in calls if "-CheckUpdate" in c]
     assert len(checks) == 1 and checks[0][checks[0].index("-File") + 1] == script
     assert any("--build-only" in c for c in calls)
@@ -1472,6 +1701,39 @@ def test_watch_runs_the_update_check_once_per_new_build(tmp_path):
 def test_watch_skips_a_paused_build(tmp_path):
     calls = _watch(tmp_path, [0], 2, cfg={"paused": "2.0.7"})
     assert calls == []
+
+
+def test_watch_asks_again_for_a_paused_build_once_a_map_fits(tmp_path):
+    script = write(str(tmp_path / "install.ps1"), "#")
+    cfg = {"paused": "2.0.7", "check_update": script}
+    # the check for a build it hasn't seen, then the look for a map, which finds none: nothing more for 6 hours
+    calls = _watch(tmp_path, [0, 1], 3, cfg=cfg)
+    assert ["-CheckUpdate" in c for c in calls] == [True, False]
+    look = calls[1]
+    assert look[look.index("--map-check") + 1] == "2.0.7" and "--source" in look and "--out" in look
+    with mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "launcher-state.json")):
+        cinder.update_state(lambda st: st["paused_checked"].update(at=st["paused_checked"]["at"] - 7 * 3600))
+    calls = _watch(tmp_path, [0, 0, 0], 3, cfg=cfg)     # a map fits: install.ps1 decides, as the list may say no
+    assert ["-CheckUpdate" in c for c in calls] == [True, False, True]
+
+
+def test_map_check_says_yes_only_when_a_map_fits(tmp_path):
+    import types
+    asked = []
+
+    def fake(answer):
+        def map_fits(source, out, name):
+            asked.append((source, out, name))
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return mock.patch.dict(sys.modules, {"update": types.SimpleNamespace(map_fits=map_fits)})
+    for answer, rc in ((True, 0), (False, 1), (OSError("gone"), 1)):
+        with fake(answer):
+            assert cinder.map_check("S", "O", "2.0.7") == rc
+    assert asked == [("S", "O", "phoenix-2.0.7")] * 3
+    with fake(True):
+        assert cinder.map_check("S", "O", "..\\x") == 1 and len(asked) == 3   # not a version
 
 
 # ---------------------------------------------------------------- discord:// (Replace mode)

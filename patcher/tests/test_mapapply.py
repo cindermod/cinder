@@ -357,6 +357,35 @@ def test_a_map_and_the_access_switch(access_build, setting):
     assert go.check(False) is None and "requested" in go.check(setting)
 
 
+@pytest.mark.parametrize("setting", ["auto", True, False])
+def test_allowed_by_a_map_means_never_a_scan(access_build, monkeypatch, setting):
+    """What the default install ("auto") and the others do with a map, and what happens once none applies any more."""
+    import cinder
+    import update
+    go, dst, patched = access_build
+    monkeypatch.setattr(cinder, "DETAIL_PATH", None)
+    source, runtime = str(dst.parent.parent / "Discord"), str(dst.parent.parent / "vpcore.dll")
+    build = lambda **k: cinder.run_patcher(source, str(dst.parent), dst.name, runtime, setting, **k)   # noqa: E731
+    go(setting)                                                        # (and the made-up access patch is in place)
+    assert build(maps_only=True) == (True, "")
+    assert json.loads((dst / "build.json").read_text())["patch_map"]
+    whole, before = go.map.read_text(), read(dst / "build.json")
+    broken = json.loads(whole)
+    broken["fields"] = {"row_message_id": 1}                           # not what was signed
+    for left in (json.dumps(broken), None):
+        go.map.write_text(left) if left else go.map.unlink()
+        assert build(maps_only=True) == (False, cinder.NO_MAP) and read(dst / "build.json") == before
+        ok, why = build()                                              # any other permission: a scan
+        assert not ok and why.startswith("Scanned")
+    go.map.write_text(whole)
+    exe = os.path.join(source, dst.name, "Discord.exe")
+    with open(exe, "ab") as f:
+        f.write(b"x")                                                  # Discord changed after the check
+    assert build(maps_only=True) == (False, cinder.NO_MAP) and read(dst / "build.json") == before
+    monkeypatch.setattr(update, "try_map", lambda *a: 1 / 0)
+    assert not build(maps_only=True)[0]
+
+
 def test_a_map_and_the_access_switch_where_the_patch_is_not_ported(access_build, capsys):
     go, dst, patched = access_build
     assert go("auto", ported=False) == 0

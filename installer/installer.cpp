@@ -1354,7 +1354,7 @@ std::wstring install_app(bool desktop) {
     DeleteFileW((cinder_home() + L"\\progress-detail.txt").c_str());
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    std::wstring cmd = L"\"" + exe + L"\" --build-only --set-app-access " + (S.access ? L"on" : L"off");
+    std::wstring cmd = L"\"" + exe + L"\" --build-only --allow-build --set-app-access " + (S.access ? L"on" : L"off");
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
         return !awake ? paused : L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
@@ -1379,6 +1379,8 @@ std::wstring install_app(bool desktop) {
     set_watcher_autostart(exe);
     start_watcher(exe, app);
     if (!awake) return paused;
+    if (code == 3)   // launcher/cinder.py EXIT_PAUSED
+        return L"!Cinder is installed, but paused for Discord " + S.phoenix_version + L": the patch map it needs doesn't fit this Discord now. Until one fits or a Cinder update supports it, Discord opens without Cinder.";
     if (code != 0)
         return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();
@@ -1408,7 +1410,7 @@ constexpr const wchar_t* kOurDirs[] = {L"builds", L"updates", L"app.new", L"app.
 constexpr const wchar_t* kOurApps[] = {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new-2"};
 constexpr const wchar_t* kAppFiles[] = {L"Cinder.exe", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"cinder-files.txt"};
 constexpr const wchar_t* kOurFiles[] = {
-    L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock", L"open.lock", L"waiting.lock",
+    L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock", L"check.lock", L"open.lock", L"waiting.lock",
     L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
     L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico",
     // written beside a file and renamed over it: left behind when that was cut short

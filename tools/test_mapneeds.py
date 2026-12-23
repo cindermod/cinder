@@ -384,7 +384,7 @@ def test_make_map_calls_it_experimental(allow, tmp_path, monkeypatch):
             (tmp_path / "work" / "build.json").write_text("{}")
             return work
     monkeypatch.setattr(am.mp.mapplatforms, "adapter", lambda *a, **k: Plat())
-    monkeypatch.setattr(am.mp.pm, "build_map", lambda *a: a_map(without=lacks))
+    monkeypatch.setattr(am.mp.pm, "build_map", lambda *a, **k: a_map(without=lacks))
     monkeypatch.setattr(am.mp.pm, "write_debug", lambda *a: None)
     monkeypatch.setattr(am.mp, "static_gate", lambda *a: (True, "static gate passed: x"))
     _, m = am.mp.make_map(str(stock), "stable", "0.39.0", str(tmp_path / "out"), work=str(tmp_path / "work"))

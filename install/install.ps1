@@ -133,6 +133,7 @@ $script:Scan = $null
 $script:Work = $null
 $script:AppZip = $null; $script:AppStage = $null   # the release's Cinder zip, and where it is unpacked
 $script:LogPath = $null
+$script:Asked = $false; $script:Began = $false   # -CheckUpdate: whether it asked the user in a window, whether a download began
 $script:RunArgs = (@($Bound.Keys | Sort-Object | ForEach-Object { if ($Bound[$_] -is [switch] -or $Bound[$_] -is [bool]) { "-$_" } else { "-$_ $($Bound[$_])" } }) -join ' ')
 
 function Get-Width { try { $w = [Console]::WindowWidth; if ($w -gt 20) { return [Math]::Min($w, 120) } } catch { }; return 80 }
@@ -1073,6 +1074,8 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
             if (-not $Size -and $resp.ContentLength -gt 0) { $Size = $resp.ContentLength }
             $in = $resp.GetResponseStream()
         }
+        $script:Began = $true   # (no connection ends before this)
+        $whole = $false
         $out = [IO.File]::Create($Dest)
         $hasher = [Security.Cryptography.SHA256]::Create()
         $buf = New-Object byte[] 262144
@@ -1088,7 +1091,13 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
                 Tick (Bar $got $Size $speed)
             }
             [void]$hasher.TransformFinalBlock($buf, 0, 0)
-        } finally { $out.Dispose(); $in.Dispose(); if ($resp) { $resp.Close() } }
+            $out.Dispose()   # (writes the rest: a full disk can show only here)
+            $whole = $true
+        } finally {
+            try { $out.Dispose() } catch { }
+            $in.Dispose(); if ($resp) { $resp.Close() }
+            if (-not $whole) { Remove-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue }   # at once: the log needs room too
+        }
         $hex = ([BitConverter]::ToString($hasher.Hash) -replace '-', '').ToLower()
         if ($Size -and $got -ne $Size) { Remove-Item -LiteralPath $Dest -Force; throw "size: got $got bytes, expected $Size" }
         if ($hex -ne $Sha.ToLower()) { Remove-Item -LiteralPath $Dest -Force; throw "SHA-256 mismatch: got $hex, expected $Sha" }
@@ -1256,7 +1265,7 @@ function Asset([string]$Role, [string]$Os = 'windows', [string]$Arch = $script:A
 
 function Version-Ge([string]$A, [string]$B) { return ([version]$A) -ge ([version]$B) }
 
-# Compat BUILD: @{ status = ok|partial|unlisted; cinder; gate; unlisted = pause|try }
+# Compat BUILD: @{ status = ok|partial|bad|unlisted; cinder; gate; unlisted = pause|try }
 function Compat([string]$Build) {
     $r = @{ status = 'unlisted'; cinder = $null; gate = $null; unlisted = 'pause' }   # gate $null: not known
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
@@ -1286,7 +1295,67 @@ function Older-Release {
 function Supported([string]$Build) {
     $c = Compat $Build
     if ($c.status -eq 'ok' -or $c.status -eq 'partial') { return (Version-Ge $script:Release $c.cinder) }
-    return $c.unlisted -eq 'try'
+    return $c.status -ne 'bad' -and $c.unlisted -eq 'try'
+}
+
+# Why Cinder may patch this Discord build ('': it may not, or not yet). launcher.json "allowed" keeps the answer
+# for the launcher, which patches a new build only then (launcher/cinder.py may_build).
+function Allowed-By([string]$Build) {
+    $c = Compat $Build
+    if ($c.status -eq 'bad') { return '' }
+    if (Supported $Build) { return 'list' }
+    if ($c.status -ne 'unlisted') { return '' }
+    if ($Build -eq $script:Record['tried'] -and $Build -ne $script:LCfg['paused']) { return 'try' }   # (paused since: a map can end that)
+    if (Map-Fits $Build) { return 'map' }
+    return ''
+}
+function Allow([string]$Build, [string]$By) {
+    $a = $script:LCfg['allowed']
+    if ($a -isnot [hashtable]) { $a = To-Hash $a }
+    $a[$Build] = $By
+    $script:LCfg['allowed'] = $a
+}
+
+# Reads launcher.json again: it can have changed during a download or a question. $false: it can't be read now, or
+# is gone, and then nothing older may be written over it.
+function Reload-Settings {
+    for ($n = 0; $n -lt 4; $n++) {
+        if ($n) { Start-Sleep -Milliseconds 200 }
+        $now = Read-Json $script:LauncherCfg
+        if ($null -ne $now) { $script:LCfg = To-Hash $now; return $true }
+    }
+    return $false
+}
+
+# Downloads the Discord $Build that Cinder installs itself. The pause and the pin are for the one that runs now, so
+# they go only once $Build is there. $Pause: the build that Cinder is paused for then.
+function Get-NewDiscord([string]$Build, [string]$Pause) {
+    Update-OwnedPhoenix
+    if (-not (Phoenix-Builds $script:Phx | Where-Object { $_.Version -eq $Build })) { return }
+    if (-not (Reload-Settings)) { Say "Cinder's settings can't be read now, so they stay as they are."; return }
+    $script:LCfg.Remove('pin')
+    if ($Pause) { $script:LCfg['paused'] = $Pause } else { $script:LCfg.Remove('paused') }
+    Save-Json $script:LauncherCfg $script:LCfg
+}
+
+# launcher.json's pin names a Discord build that is still there: the launcher uses that one (pick_build).
+function Pin-Works([string]$Not) {
+    $pin = $script:LCfg['pin']
+    return [bool]($pin -and $pin -ne "phoenix-$Not" -and (Phoenix-Builds $script:Phx | Where-Object { $_.Name -eq $pin }))
+}
+
+# Whether a signed patch map fits this installed Discord build exactly. The installed Cinder.exe checks it
+# (signature, Discord's files, what Cinder can't do without). An older one doesn't know the option: no.
+function Map-Fits([string]$Build) {
+    $exe = Join-Path $script:AppDir 'Cinder.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { return $false }
+    try {
+        $global:LASTEXITCODE = 1
+        & $exe --map-check $Build --source $script:Phx | Out-Null
+        $fits = $LASTEXITCODE -eq 0
+    } catch { Log "looking for a patch map: $_"; $fits = $false }
+    Log "patch map for Discord ${Build}: $(if ($fits) { 'fits' } else { 'none that fits' })"
+    return $fits
 }
 
 # ===================================================================== Phoenix downloads
@@ -1317,7 +1386,7 @@ function Phoenix-Offers {
         $at = $url -replace '^https://[^/]+'   # the same package, whichever of the servers it is on
         if ($offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at }) { continue }
         $sup = Supported $v
-        $t = if ($sup) { "supported by Cinder $($script:Release)" } else { 'not tested with Cinder yet' }
+        $t = if ($sup) { "supported by Cinder $($script:Release)" } elseif ((Compat $v).status -eq 'bad') { "doesn't work with Cinder yet" } else { 'not tested with Cinder yet' }
         $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $j.full.package_sha256
             Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch }
     }
@@ -1721,7 +1790,7 @@ function Do-Install {
     Run-Step $sReg { Register-Cinder $mode $gate $desk }
     Run-Step $sBuild { First-Build }
     End-Plan
-    $how = Patch-Source
+    $how = if ($script:MapGone) { $null } else { Patch-Source }
     foreach ($line in $how) { Say $line }
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $sub = if ($script:Side -ne 'stable') { "\$($script:Side)" } else { '' }
@@ -1738,7 +1807,8 @@ function Do-Install {
             else { "`"$($script:LnkName)`" in the Start Menu" }
         Box @(
             "Cinder $($script:ReleaseBuild) installed$dr",
-            "Mode:       $mode",
+            "Mode:       $mode$(if ($script:MapGone) { ", but paused for Discord $($script:PhxVersion): the patch map it needs doesn't fit it now" }
+                elseif ($script:LCfg['paused']) { ", but off for Discord $($script:LCfg['paused']): it does not work with Cinder yet" })",
             "Phoenix:    $($script:PhxVersion) in $(Short $script:Phx)",
             "Where:      $(Short $script:AppDir)",
             "Start:      $start",
@@ -1746,7 +1816,9 @@ function Do-Install {
             "Uninstall:  Settings > Apps > Installed apps > $($script:LnkName), or the same with -Uninstall$(if ($script:Side -ne 'stable') { " -Channel $($script:Side)" })")
         return
     }
-    $lines = @("Cinder $($script:Release) is ready$dr")
+    $lines = @(if ($script:MapGone) { "Cinder $($script:Release) is installed, but paused for Discord $($script:PhxVersion)$dr" } else { "Cinder $($script:Release) is ready$dr" })
+    if ($script:MapGone) { $lines += "The patch map it needs doesn't fit this Discord now. Until one fits or a Cinder update supports it, Discord opens without Cinder." }
+    elseif ($script:LCfg['paused']) { $lines += "Discord $($script:LCfg['paused']) does not work with Cinder yet. Until it does, Discord opens without Cinder." }
 
     $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or '), as always." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
     if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app to finish setup." }
@@ -2184,6 +2256,7 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
     $cfg['app_access'] = ($Gate -eq 'Open')
     $cfg['check_update'] = $ps
     $cfg.Remove('paused'); $cfg.Remove('pin')
+    if ($script:PhxVersion -and (Compat $script:PhxVersion).status -eq 'bad') { $cfg['paused'] = $script:PhxVersion }   # known not to work
     # Replace: the watcher puts discord:// back when Discord re-registers it to Cinder's build
     $p = @($script:Takeover | Where-Object { $_.kind -eq 'protocol' }) | Select-Object -First 1
     if ($p) { $cfg['url_handler'] = $p.value; $cfg['url_icon'] = $p.icon } else { $cfg.Remove('url_handler'); $cfg.Remove('url_icon') }
@@ -2200,6 +2273,7 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
 
 # Cinder.exe --build-only, with the launcher's own progress (progress.txt: "<pct>\t<text>").
 function First-Build {
+    $script:MapGone = $false
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     $prog = Join-Path $script:CinderHome 'progress.txt'
     if ($DryRun) {
@@ -2210,7 +2284,7 @@ function First-Build {
     }
     Remove-Item -LiteralPath $prog -Force -ErrorAction SilentlyContinue
     Scan-Begin (Join-Path $script:CinderHome 'progress-detail.txt')
-    $p = Start-Process $exe -ArgumentList '--build-only' -WorkingDirectory $script:AppDir -WindowStyle Hidden -PassThru
+    $p = Start-Process $exe -ArgumentList '--build-only', '--allow-build' -WorkingDirectory $script:AppDir -WindowStyle Hidden -PassThru
     $null = $p.Handle   # Windows PowerShell only reports ExitCode for a process whose handle was opened
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while (-not $p.HasExited -and $sw.Elapsed.TotalMinutes -lt 15) {
@@ -2223,6 +2297,10 @@ function First-Build {
     $p.WaitForExit()
     Scan-End
     Start-Process $exe -ArgumentList '--watch' -WorkingDirectory $script:AppDir -WindowStyle Hidden | Out-Null
+    if ($p.ExitCode -eq 3) {   # (launcher/cinder.py EXIT_PAUSED) it paused itself: Do-Install says so at the end
+        $script:MapGone = $true; $script:LCfg = To-Hash (Read-Json $script:LauncherCfg)
+        return
+    }
     if ($p.ExitCode -ne 0) { throw "Cinder is installed, but setup for this version of Discord failed. See $($script:CinderHome)\launcher.log" }
 }
 
@@ -2823,7 +2901,7 @@ $CinderDirs = 'builds', 'updates', 'app.new', 'app.setup'
 # their list, which comes with every release (install/make_manifest.py), and these.
 $CinderApps = 'app', 'app.prev', 'app.old', 'app.failed', 'app.new-2'
 $CinderAppFiles = 'Cinder.exe', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'cinder-files.txt'
-$CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock', 'open.lock', 'waiting.lock',
+$CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock', 'check.lock', 'open.lock', 'waiting.lock',
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
     # written beside a file and renamed over it: left behind when that was cut short
@@ -3081,14 +3159,22 @@ function Remove-UninstallEntry {
 # ===================================================================== Discord update check
 
 # Is the Discord build installed (or, for a Phoenix Cinder installed, the one Discord offers)
-# supported by a Cinder release? Supported: update Cinder if needed and patch it. Not: ask
-# (pause Cinder / skip the update / uninstall). State: launcher.json (paused, pin), install.json.
+# supported by a Cinder release, or does a signed patch map fit it? Then: update Cinder if needed and
+# patch it. Not: ask (pause Cinder / skip the update / uninstall / try it with a scan). A build the
+# release lists as bad is never patched, whatever map there is. State: launcher.json (paused, pin),
+# install.json.
 function Do-CheckUpdate {
     if (-not $script:Record.Count -and -not (Test-Path -LiteralPath $script:RecordPath) -and -not $script:LCfg['check_update']) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
     Load-Manifest
     if (Older-Release) {   # what it says about Discord is older than this Cinder too: no reason to pause or ask
         Say "Cinder $($script:InstalledVersion) is installed. The download server offers an older one ($($script:Release)), so nothing changes."
+        Find-Phoenix
+        # A new Discord gets no permission from that alone: only from a map that fits, and what is noted already stays
+        $v = $script:PhxVersion
+        if ($v -and $v -ne $script:LCfg['paused'] -and -not (To-Hash $script:LCfg['allowed'])[$v] -and (Map-Fits $v)) {
+            Allow $v 'map'; Save-Json $script:LauncherCfg $script:LCfg
+        }
         return
     }
     Find-Phoenix
@@ -3107,10 +3193,21 @@ function Do-CheckUpdate {
     }
     $target = if ($offered) { $offered } else { $current }
     if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
-    if ($target -eq $script:Record['skipped']) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
-    # Before anything is saved, when this would download Discord or replace Cinder
-    $ok = Supported $target
-    if ((($script:PhxOwned -and $offered -ne $current) -and ($ok -or $target -ne $script:LCfg['paused'])) -or ($ok -and -not $Gui -and $script:InstalledVersion -ne $script:ReleaseBuild)) {
+    # Whether $target is the Discord that runs: Cinder's own is downloaded only below, and looked at again once it is there
+    $here = -not $script:PhxOwned -or -not $current -or $target -eq $current
+    if (-not $here) {
+        $by = Allowed-By $current
+        if ($by -and -not ($by -eq 'list' -and (Needs-NewCinder $script:InstalledVersion (Compat $current).cinder))) {
+            Allow $current $by
+            if ($current -eq $script:LCfg['paused']) { $script:LCfg.Remove('paused') }
+            Save-Json $script:LauncherCfg $script:LCfg
+        }
+    }
+    # A skipped version stays skipped only while another one runs instead of it
+    if ($target -eq $script:Record['skipped'] -and (-not $here -or (Pin-Works $target))) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
+    $by = Allowed-By $target
+    # Before anything is saved about $target, when this would download Discord or replace Cinder
+    if ((-not $here -and ($by -or $target -ne $script:LCfg['paused'])) -or ($by -and $by -ne 'try' -and -not $Gui -and $script:InstalledVersion -ne $script:ReleaseBuild)) {
         if (Discord-InTheWay) { return }
     }
     if (-not $Gui) {
@@ -3118,25 +3215,36 @@ function Do-CheckUpdate {
         Fact 'Installed' $current -Show; if ($offered -and $offered -ne $current) { Fact 'New build' $offered -Show }
         Fact 'Cinder' "$($script:InstalledVersion) (release $($script:ReleaseBuild))" -Show
     }
-    if (Supported $target) {
-        $c = Compat $target
-        Say "Discord $target is supported by Cinder $($script:Release) ($($c.status))."
+    $c = Compat $target
+    if ($by -eq 'try') {
+        if ($here) { Allow $target $by; Save-Json $script:LauncherCfg $script:LCfg }
+        # (that download can have failed, or stopped at a copy of Discord in Cinder's folder)
+        if (-not $here) { Get-NewDiscord $target }
+        else { Say "Discord ${target}: you chose to try it with Cinder; nothing to do." }
+        return
+    }
+    if ($by) {
+        if ($by -eq 'map') { Say "Discord $target has a signed patch map for Cinder." }
+        else { Say "Discord $target is supported by Cinder $($script:Release) ($($c.status))." }
         $cfg = $script:LCfg
         # -Gui never installs: if only the new release supports $target, Cinder stays paused for it and
         # the launcher's updater is asked to check; it asks the user before installing that release
         # even with a valid signature, and
         # unpauses once it is in.
-        if ($Gui -and (Needs-NewCinder $script:InstalledVersion $c.cinder)) {
-            if (-not $cfg['pin']) { $cfg['paused'] = $target }
+        $wait = $Gui -and (Needs-NewCinder $script:InstalledVersion $c.cinder)
+        if ($wait) {
+            if (-not $cfg['pin'] -and ($here -or $cfg['paused'] -ne $current)) { $cfg['paused'] = $target }
             Save-Json (Join-Path $script:CinderHome 'update-request.json') @{ action = 'check'; at = (Get-Date).ToUniversalTime().ToString('s') + 'Z' }
-        } else { $cfg.Remove('paused'); $cfg.Remove('pin') }
+        } elseif ($here) { $cfg.Remove('paused'); $cfg.Remove('pin'); Allow $target $by }
         Save-Json $script:LauncherCfg $cfg
         $script:Record['discord_build'] = $target; Save-Json $script:RecordPath $script:Record
-        if ($script:InstalledVersion -ne $script:ReleaseBuild -or ($script:PhxOwned -and $offered -ne $current)) {
+        if ($script:InstalledVersion -ne $script:ReleaseBuild -or -not $here) {
             # From the watcher (-Gui): never install here (no rollback, and it would race the
             # watcher's own updater, launcher/updater.py, which honours "updates" and rolls back).
             if ($Gui) {
-                if ($script:PhxOwned -and $offered -ne $current) { Update-OwnedPhoenix }   # a new folder; the watcher patches it
+                if (-not $here) {   # a new folder; the watcher patches it
+                    if ($wait -and $cfg['pin']) { Update-OwnedPhoenix } else { Get-NewDiscord $target $(if ($wait) { $target }) }
+                }
                 if ($script:InstalledVersion -ne $script:ReleaseBuild) {
                     if ($script:LCfg['updates'] -eq 'off') {
                         # the watcher runs this hidden: the reason Discord stays without Cinder goes in a window
@@ -3159,36 +3267,52 @@ function Do-CheckUpdate {
         return
     }
     if ($target -eq $script:LCfg['paused']) { Say "Discord ${target}: still waiting for a Cinder release that supports it (Cinder is paused)."; return }
-    $q = "Discord $target is not yet supported by Cinder $($script:Release)."
-    if ($Gui) { $choice = Gui-Choice $q } else {
+    $try = $c.status -eq 'unlisted'
+    $q = if ($try) { "Discord $target is not yet supported by Cinder $($script:Release)." }
+        else { "Discord $target does not work with Cinder yet." }
+    if ($Gui) { $choice = Gui-Choice $q $try; $script:Asked = $true } else {
         Say $q
-        $choice = Menu 'How should Cinder handle this update?' 1 @(
+        $choice = Menu 'How should Cinder handle this update?' 1 @(@(
             "Update Discord, pause Cinder until it supports $target (recommended)",
             "Skip this Discord update for now (keep Discord $current with Cinder)",
-            'Update Discord and uninstall Cinder')
+            'Update Discord and uninstall Cinder') + @(if ($try) { 'Update Discord and try it with Cinder (some plugins may not work)' }))
     }
+    # (the question can have been open for long)
+    if ($choice -ne 3 -and -not (Reload-Settings)) { Fail "Cinder's settings can't be read now, so your answer was not saved. Cinder asks again later." }
     $cfg = $script:LCfg
     switch ($choice) {
         1 {
-            $cfg['paused'] = $target; $cfg.Remove('pin'); Save-Json $script:LauncherCfg $cfg
-            if ($script:PhxOwned -and $offered -ne $current) { Update-OwnedPhoenix }
-            Say "Cinder is paused: Discord $target starts without it until a Cinder release supports it."
+            # (one that isn't there yet is paused once it is: with the pause before that, a failed download was never tried again)
+            if ($here) { $cfg.Remove('pin'); $cfg['paused'] = $target; Save-Json $script:LauncherCfg $cfg }
+            else { Get-NewDiscord $target $target }
+            if ($script:LCfg['paused'] -eq $target) { Say "Cinder is paused: Discord $target starts without it until a Cinder release supports it." }
+            else { Say "Cinder isn't paused for Discord $target yet. The next check looks again." }
         }
         2 {
-            $script:Record['skipped'] = $target; Save-Json $script:RecordPath $script:Record
-            if (-not $script:PhxOwned) {
-                $built = Phoenix-Builds $script:BuildsDir | Where-Object { Test-Path -LiteralPath (Join-Path $script:BuildsDir "$($_.Name)\build.json") } | Select-Object -Last 1
+            if ($here) {
+                $built = Phoenix-Builds $script:BuildsDir | Where-Object { $_.Version -ne $target -and (Test-Path -LiteralPath (Join-Path $script:BuildsDir "$($_.Name)\build.json")) } | Select-Object -Last 1
                 if ($built -and (Test-Path -LiteralPath (Join-Path $script:Phx $built.Name))) {
                     $cfg['pin'] = $built.Name; Save-Json $script:LauncherCfg $cfg
+                    $script:Record['skipped'] = $target; Save-Json $script:RecordPath $script:Record
                     Say "Skipped: Cinder keeps starting Discord $($built.Version) while Discord keeps that folder."
-                } else { Say 'The previous Discord version is missing. Cinder will try the new version. If that fails, Discord will open without Cinder.' }
-            } else { Say "Skipped: Discord's new app stays at $current, with Cinder." }
+                } else {   # nothing to go back to: the new one runs, without Cinder
+                    $cfg['paused'] = $target; $cfg.Remove('pin'); Save-Json $script:LauncherCfg $cfg
+                    $t = "The previous Discord version is missing, so Discord $target can't be skipped. Cinder is paused for it."
+                    Say $t; if ($Gui) { Gui-Note $t }
+                }
+            } else { $script:Record['skipped'] = $target; Save-Json $script:RecordPath $script:Record; Say "Skipped: Discord's new app stays at $current, with Cinder." }
         }
         3 {
-            if ($script:PhxOwned -and $offered -ne $current) { Update-OwnedPhoenix }
+            if (-not $here) { Update-OwnedPhoenix }
             Set-Variable -Name KeepPhoenix -Value ([switch]$true) -Scope Script
             $script:Interactive = $false
             Do-Uninstall
+        }
+        4 {
+            if ($here) { $cfg.Remove('paused'); $cfg.Remove('pin'); Allow $target 'try'; Save-Json $script:LauncherCfg $cfg }
+            $script:Record['tried'] = $target; $script:Record['discord_build'] = $target; Save-Json $script:RecordPath $script:Record
+            if (-not $here) { Get-NewDiscord $target }
+            Say "Cinder tries Discord ${target}: it looks for what it needs in it by itself, which takes a few minutes. If that fails, Discord can start without Cinder."
         }
     }
 }
@@ -3201,6 +3325,53 @@ function Discord-InTheWay {
     Log $why
     if ($Gui) { Gui-Note $why } else { Say $why }
     return $true
+}
+
+# The free space where this folder really is: Windows follows links and mounted folders to another disk.
+function Free-Space([string]$Folder) {
+    if (-not ('CinderInstall.Disk' -as [type])) {
+        Add-Type -Namespace CinderInstall -Name Disk -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+static extern bool GetDiskFreeSpaceExW(string folder, out ulong mine, out ulong total, out ulong free);
+public static long Free(string folder) {
+    ulong mine, total, free;
+    if (!GetDiskFreeSpaceExW(folder, out mine, out total, out free)) throw new System.ComponentModel.Win32Exception();
+    return (long)mine;
+}
+'@
+    }
+    return [CinderInstall.Disk]::Free($Folder.TrimEnd('\') + '\')
+}
+
+# Stops before a download of Discord that can't fit. The package, the tar in it and the files in that are in the temp
+# folder at the same time, and the last two are no smaller than the package: what is asked for here is the least it takes.
+function Need-Space([long]$Package, [long]$App) {
+    if ($Package -le 0 -or $DryRun) { return }
+    $need = 3 * $Package + [Math]::Max([long]0, $App)
+    try { $free = Free-Space $script:Work }
+    catch { Log "the free space can't be read: $($_.Exception.Message)"; return }
+    if ($free -ge $need) { return }
+    $script:Began = $true   # for the watcher the same as a download that failed
+    $t = "There is not enough free space to update Discord: $(Short (Split-Path $script:Work)) needs at least $(Human $need), and $(Human $free) is free there. Free up some space. Cinder tries again later."
+    if ($script:Asked) { Gui-Note $t }
+    Fail $t
+}
+
+# Downloads of runs that were ended from outside (a check that took over an hour) are still in the temp folder. Only
+# these two files, only in folders with the name Main gives them, and never one that another run may be using.
+function Clear-OldDownloads {
+    if ($DryRun) { return }
+    try {
+        foreach ($d in Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'cinder-install-*' -ErrorAction Stop) {
+            if ($d.Name -notmatch '^cinder-install-[0-9a-f]{8}\z' -or $d.FullName -eq $script:Work -or (Is-Link $d.FullName)) { continue }
+            foreach ($n in 'phoenix.distro', 'phoenix.tar') {
+                try {   # (one that can't be deleted keeps none of the others)
+                    $f = New-Object IO.FileInfo (Join-Path $d.FullName $n)
+                    if ($f.Exists -and -not (Is-Link $f.FullName) -and $f.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-3)) { Log "delete an old download: $($f.FullName)"; $f.Delete() }
+                } catch { Log "an old download stays: $($_.Exception.Message)" }
+            }
+        }
+    } catch { Log "old downloads: $($_.Exception.Message)" }
 }
 
 function Update-OwnedPhoenix {
@@ -3219,6 +3390,8 @@ function Update-OwnedPhoenix {
     $b = Step "Set up Discord's new app"
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
     Dry-Downloads @($app) $true
+    Clear-OldDownloads
+    Need-Space $script:PickPhx.Size $(if ($app) { $app.size } else { 0 })
     Draw-Plan "Updating Discord's new app"
     $pkg = Join-Path $script:Work 'phoenix.distro'
     Download-Step $a $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha
@@ -3237,20 +3410,20 @@ function Gui-Note([string]$Text) {
     try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($Text, 'Cinder') } catch { Log "could not show a window: $_" }
 }
 
-# Three buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
-function Gui-Choice([string]$Text) {
-    if ($DryRun) { Log "would ask in a window: $Text (Pause / Skip / Uninstall); taking Pause"; return 1 }
+# Three or, with $Try, four buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
+function Gui-Choice([string]$Text, [bool]$Try = $false) {
+    if ($DryRun) { Log "would ask in a window: $Text (Pause / Skip / Uninstall$(if ($Try) { ' / Try it' })); taking Pause"; return 1 }
     try {
         Add-Type -AssemblyName System.Windows.Forms
         $f = New-Object Windows.Forms.Form
-        $f.Text = 'Cinder'; $f.Width = 520; $f.Height = 210; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
+        $f.Text = 'Cinder'; $f.Width = $(if ($Try) { 682 } else { 520 }); $f.Height = 225; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
         $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
         $l = New-Object Windows.Forms.Label
-        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip: Cinder stays on. Discord can still update itself.`nUninstall Cinder and update Discord."
-        $l.SetBounds(14, 12, 480, 100); $f.Controls.Add($l)
+        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip: Cinder stays on. Discord can still update itself.`nUninstall Cinder and update Discord.$(if ($Try) { "`nTry it: use Cinder anyway. Some plugins may not work." })"
+        $l.SetBounds(14, 12, $f.Width - 40, 115); $f.Controls.Add($l)
         $i = 0; $picked = @{ n = 1 }   # a reference the button closures share
-        foreach ($t in 'Pause Cinder', 'Skip update', 'Uninstall Cinder') {
-            $i++; $btn = New-Object Windows.Forms.Button; $btn.Text = $t; $btn.SetBounds(14 + ($i - 1) * 162, 120, 150, 32)
+        foreach ($t in @('Pause Cinder', 'Skip update', 'Uninstall Cinder') + @(if ($Try) { 'Try it' })) {
+            $i++; $btn = New-Object Windows.Forms.Button; $btn.Text = $t; $btn.SetBounds(14 + ($i - 1) * 162, 135, 150, 32)
             $n = $i; $btn.Add_Click({ $picked.n = $n; $f.Close() }.GetNewClosure()); $f.Controls.Add($btn)
             if ($i -eq 1) { $f.AcceptButton = $btn }
         }
@@ -3323,6 +3496,10 @@ catch {
 }
 # for CinderInstaller.exe: Discord's shortcuts could not be put back, and nothing was deleted
 if ($rc -eq 1 -and $script:NotBack.Count -and $Uninstall) { $rc = 3 }
+# for the watcher (launcher/cinder.py CHECK_ASKED, CHECK_FAILED): it failed after the user answered, or in or after a
+# download, so it isn't tried again right away
+if ($rc -eq 1 -and $CheckUpdate -and $script:Asked) { $rc = 4 }
+if ($rc -eq 1 -and $CheckUpdate -and $script:Began) { $rc = 5 }
 $rc
 }
 $CinderInstallRc = @($CinderInstallRc)[-1]

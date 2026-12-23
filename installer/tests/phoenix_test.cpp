@@ -436,6 +436,7 @@ int wmain() {
         check("made by: no record", by(nullptr), L"exe");
         check("made by: only what the update check wrote", by("{\"discord_build\": \"2.0.9\"}"), L"exe");
         check("made by: a skipped version", by("{\"skipped\": \"2.0.9\"}"), L"exe");
+        check("made by: a version to try", by("{\"tried\": \"2.0.9\", \"discord_build\": \"2.0.9\"}"), L"exe");
         check("made by: install.ps1's record", by("{\"mode\": \"Alongside\", \"gate\": \"Open\"}"), L"script");
         check("made by: the same with a BOM", by("\xEF\xBB\xBF{\"mode\": \"Replace\"}"), L"script");
         check("made by: a record from before the mode was in it", by("{\"takeover\": []}"), L"script");

@@ -204,7 +204,8 @@ def test_a_discord_in_builds_is_named_before_anything_is_changed():
 
 def test_check_update_looks_for_discord_before_it_saves():
     does = body(PS, "function Do-CheckUpdate {")
-    assert does.index("if (Discord-InTheWay) { return }") < does.index("Save-Json")
+    here = does.index("if (Discord-InTheWay) { return }")   # (before it only the Discord that runs already gets its permission)
+    assert does.index("$by = Allowed-By $target") < here < min(does.index(x) for x in ("$cfg['paused'] = $target", "Allow $target", "Get-NewDiscord", "Do-Install"))
     assert "if ($Gui) { Gui-Note $why } else { Say $why }" in body(PS, "function Discord-InTheWay {")
 
 
@@ -456,7 +457,7 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
         monkeypatch.setenv(n, v)
     guard = ("if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:USERNAME -eq 'runneradmin') -and\n"
              "    ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {\n")
-    for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder", "swap_recovery"):
+    for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder", "swap_recovery", "failed_download", "map_permission"):
         text = (ROOT / f"install/tests/test_{n}.ps1").read_text(encoding="utf-8-sig")
         assert guard in text and all(x.startswith("#") for x in text[:text.index(guard)].splitlines()), n
     for n in ("kept", "newest", "phoenix"):
