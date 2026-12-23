@@ -1648,14 +1648,35 @@ def test_the_order_of_a_start(tmp_path):
                 mock.patch.object(cinder, "launch", lambda a: did.append("launch") or setattr(a, "started", None) or 0), \
                 mock.patch.object(cinder, "message_box", lambda text, *flags, **k: did.append(text)), \
                 mock.patch.object(cinder, "single_instance", lock), mock.patch.object(cinder, "setup_logging", lambda: None), \
-                mock.patch.object(cinder, "pass_on_links", lambda a: None), mock.patch.object(cinder, "discord_exe", lambda a: None), \
+                mock.patch.object(cinder, "pass_on_links", lambda a: did.append("links")), mock.patch.object(cinder, "discord_exe", lambda a: None), \
                 mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state):
             assert cinder.main(["--source", e.source, "--out", e.out, "--runtime", e.runtime]) == 0
         return did
-    assert start() == ["look", "check", "look", "launcher.lock", "launch", "free"]
+    assert start() == ["look", "check", "look", "launcher.lock", "launch", "free", "links"]
     assert start(installs=[True]) == ["look"]
-    assert start(installs=[False, True]) == ["look", "check", "look"]
+    assert start(installs=[False, True]) == ["look", "check", "look", "links"]      # those that others left during the check
     assert start(over=True) == ["look", "check"]                   # Discord was opened meanwhile
+
+
+def test_the_check_windows_timer_sends_no_link(tmp_path):
+    """Sending one can wait for seconds: the window would stand still, and an error would end its timer."""
+    script = write(str(tmp_path / "install.ps1"), "#")
+    e, did = Env(tmp_path), []
+    e.configure(check_update=script)
+
+    def window(title, text, fn, stock, opened, quiet, then):
+        did.append(opened())
+        did.append(opened())
+        did.append("closed")
+        return fn()
+    with mock.patch.object(cinder, "with_progress", window), mock.patch.object(cinder, "opened_meanwhile", lambda a: True), \
+            mock.patch.object(cinder, "send_own_link", lambda a: did.append("own link")), \
+            mock.patch.object(cinder, "pass_on_links", lambda a: did.append("links")), \
+            mock.patch.object(cinder, "check_update", lambda path, opens: 0), mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), \
+            mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state), \
+            mock.patch.object(cinder.updater, "lock_held", lambda p: False):
+        assert cinder.check_before_start(e.args()) is True
+    assert did == [True, True, "closed", "own link", "links"]
 
 
 def test_the_script_opens_discord_only_for_a_click(tmp_path):
