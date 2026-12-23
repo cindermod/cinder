@@ -519,19 +519,22 @@ def test_discord_opened_during_the_patch_is_not_a_try():
 
 
 def test_an_old_build_in_use_without_discord_waits_between_the_tries():
-    """Closed again by the time it is back, or something else has it open: every 30 minutes, each time in the log, never given up."""
+    """Closed again by the time it is back, or something else has it open: every 30 minutes, later every 6 hours, each time in the log, never given up."""
     h, w = _staged_home()
     now, said = 10 ** 10, []
     with mock.patch.object(updater, "_warn", lambda m, *a: said.append(m % a)):
-        for n in range(updater.APPLY_TRIES + 2):
+        for n in range(1, updater.IN_USE_TRIES + 3):
+            slow = n >= updater.IN_USE_TRIES
+            every = updater.IN_USE_EVERY if slow else updater.RETRY_EVERY
             assert h.tick(w, now=now) == "exit"
             with mock.patch.object(updater.time, "time", lambda: now):
                 assert updater.apply_update(h.paths, "0.15.0", run=lambda c: updater.EXIT_IN_USE, start=h.start, procs={}, discord_build="2.0.7") == 1
             st = h.state()
             assert st["state"] == "staged" and st["attempts"]["count"] == 0 and "try again later" in st["error"]
-            assert updater.held_off(st, "0.15.0", now + updater.RETRY_EVERY - 1) and h.tick(w, now=now + 60) is None
-            assert len(said) == n + 1 and "Discord was opened" in said[-1]
-            now += updater.RETRY_EVERY + 1
+            assert updater.held_off(st, "0.15.0", now + every - 1) and h.tick(w, now=now + 60) is None
+            assert len(said) == n + slow and "Discord was opened" in said[-1]
+            assert sum("every 6 hours" in s for s in said) == slow
+            now += every + 1
 
 
 def test_a_release_given_up_leaves_no_retry_window():

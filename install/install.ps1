@@ -2316,7 +2316,6 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
     }
 }
 
-# Cinder.exe --build-only, with the launcher's own progress (progress.txt: "<pct>\t<text>").
 # Whether a watcher is there for what First-Build left to do. Process: the one just started. It stops at once when another
 # one is there (watch.lock), so the lock is only looked at then: this look must not be what makes the new one stop.
 function Watcher-Runs($Process) {
@@ -2325,6 +2324,7 @@ function Watcher-Runs($Process) {
     return (Lock-Held (Join-Path $script:CinderHome 'watch.lock'))
 }
 
+# Cinder.exe --build-only, with the launcher's own progress (progress.txt: "<pct>\t<text>").
 function First-Build {
     $script:MapGone = $false; $script:InUse = $null
     $exe = Join-Path $script:AppDir 'Cinder.exe'
@@ -2358,7 +2358,7 @@ function First-Build {
     }
     if ($p.ExitCode -eq 8) {   # (launcher/updater.py EXIT_IN_USE) Discord runs from the build before this one: nothing is wrong, Do-Install says what to do
         $script:InUse = if (Watcher-Runs $watcher) { 'Close Discord completely. Cinder then finishes by itself in a few minutes.' }
-            else { 'Close Discord completely, then start Discord again.' }
+            else { "Close Discord completely, then open `"$($script:LnkName)`" from the Start Menu." }
         Log "not built: Discord was opened during setup. $($script:InUse)"
         return
     }

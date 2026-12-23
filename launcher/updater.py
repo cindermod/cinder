@@ -44,6 +44,8 @@ PLACEHOLDER_BASES = ("https://cinder.example/dl",)
 CHECK_EVERY = 6 * 3600
 RETRY_EVERY = 1800   # after a failed check or download, or a failed install (transient)
 APPLY_TRIES = 3      # installs of one release (hand-offs, transient patch failures) before it is given up
+IN_USE_TRIES = 5     # EXIT_IN_USE this often in a row without an open Discord: from then on only every IN_USE_EVERY
+IN_USE_EVERY = 6 * 3600
 BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, never half an hour)
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
 EXIT_IN_USE = 8      # --build-only (buildinfo.IN_USE): Discord ran from the old build, so the new one could not take its place; try again
@@ -593,11 +595,11 @@ def not_a_try(st, version):
     st.pop("retry_for", None)
 
 
-def hold_off(st, version, now=None):
-    """After a failed or cut-short install: this release not again before RETRY_EVERY. Scoped to
+def hold_off(st, version, now=None, every=RETRY_EVERY):
+    """After a failed or cut-short install: this release not again before every. Scoped to
     the release by "retry_for", so a newer one staged meanwhile goes in at once. "retry_after"
     stays a plain number: an older watcher (float(st["retry_after"])) still reads the state."""
-    st["retry_after"] = (time.time() if now is None else now) + RETRY_EVERY
+    st["retry_after"] = (time.time() if now is None else now) + every
     st["retry_for"] = version
 
 
@@ -1921,6 +1923,7 @@ def _apply(paths, version, run, procs, discord_build):
             _warn("could not save the new install.ps1: %s", e)
         last.update(result="ok", **_told(st))
         st.update(state="idle", current=s.get("build") or version, error=None, last=last, confirm=True)
+        st.pop("in_use", None)
         for k in ("attempts", "retry_after", "retry_for"):
             st.pop(k, None)
     else:
@@ -1934,17 +1937,19 @@ def _apply(paths, version, run, procs, discord_build):
         if rc == EXIT_IN_USE:
             not_a_try(st, version)
             opened = bool(busy(paths, procs))
+        if rc != EXIT_IN_USE or opened:
+            st.pop("in_use", None)
         if not back:
             # app\ still holds the new release: a later round finishes the rollback
             st.update(state="rollback-pending", error=f"Cinder {version} could not prepare Discord. Cinder has not yet restored the previous version.")
             st.pop("restart", None)
             save_state(paths, st)
             _warn("%s", st["error"])
-            return 1, False
+            return 1, opened
         if not paused:   # the record keeps the pause: a later round puts it back and settles the rest
             if st.get("kept") or st.get("left"):
                 save_state(paths, st)
-            return 1, False
+            return 1, opened
         last.update(_told(st))
         reported = rc == EXIT_REPORTED
         tries = attempts(st, version)
@@ -1962,7 +1967,13 @@ def _apply(paths, version, run, procs, discord_build):
             last.update(result="retry", why=why)
             st.update(state="staged", current=installed_build(paths), error=why, last=last)
             if not opened:   # closed again, or something else has it open: tick would come back at once, each time
-                hold_off(st, version)
+                seen = st.get("in_use")
+                n = 1 + (int(seen.get("count") or 0) if isinstance(seen, dict) and seen.get("version") == version else 0)
+                st["in_use"] = {"version": version, "count": n}
+                hold_off(st, version, every=RETRY_EVERY if n < IN_USE_TRIES else IN_USE_EVERY)
+                if n == IN_USE_TRIES:
+                    _warn("the old build was in use %d times in a row without an open Discord: from now on Cinder %s is tried every %d hours",
+                          n, version, IN_USE_EVERY // 3600)
         else:
             final = False
             why = f"Cinder {version} could not prepare Discord this time (exit {rc}). Cinder will try again later."

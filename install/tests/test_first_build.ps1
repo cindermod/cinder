@@ -40,7 +40,8 @@ $script:AppDir = 'X:\cinder-is-not-there\app'; $script:CinderHome = 'X:\cinder-i
 # (Join-Path wants a drive that is there)
 $null = New-PSDrive -Name X -PSProvider FileSystem -Root $env:SystemDrive\ -ErrorAction SilentlyContinue
 $waits = 'Close Discord completely. Cinder then finishes by itself in a few minutes.'
-$again = 'Close Discord completely, then start Discord again.'
+$script:LnkName = 'Cinder Canary'
+$again = 'Close Discord completely, then open "Cinder Canary" from the Start Menu.'
 $fails = 0; $n = 0
 function Check($What, $Code, $Watcher, $Held, $Want) {
     $script:Code = $Code; $script:Watcher = $Watcher; $script:Held = $Held; $script:Logged = @(); $script:Asked = @()

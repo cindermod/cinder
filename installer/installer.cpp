@@ -1394,8 +1394,8 @@ std::wstring install_app(bool desktop) {
         return L"!Cinder is installed, but paused for Discord " + S.phoenix_version + L": the patch map it needs doesn't fit this Discord now. Until one fits or a Cinder update supports it, Discord opens without Cinder.";
     if (code == 8)   // launcher/updater.py EXIT_IN_USE: Discord runs from the build before this one, nothing is wrong
         return std::wstring(L"Cinder is installed, but Discord was opened during setup. ") +
-               (watcher ? L"Close Discord completely. Cinder then finishes by itself in a few minutes."
-                        : L"Close Discord completely, then start Discord again.");
+               (watcher ? std::wstring(L"Close Discord completely. Cinder then finishes by itself in a few minutes.")
+                        : L"Close Discord completely, then open \"" + lnk_name() + L"\" from the Start Menu.");
     if (code != 0)
         return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();
