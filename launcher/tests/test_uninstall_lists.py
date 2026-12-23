@@ -306,13 +306,21 @@ def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
 def test_an_install_moves_nothing_into_a_folder_that_stayed():
     """Remove-Ours keeps a copy of Discord's app. Moved to a folder that is there, the new one would end up in it."""
     for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Set-Aside $old",
-                                                "Move-Item -LiteralPath $script:AppDir $old", "Move-Item -LiteralPath $new $script:AppDir", "Set-Aside $f"]),
-                         ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Move-Item -LiteralPath $un $dest", "Remove-OldBuilds $target "])):
+                                                "Move-Whole $script:AppDir $old", "Move-Whole $new $script:AppDir", "Set-Aside $f"]),
+                         ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Remove-Whole $part $target", "Move-Item -LiteralPath $un $part", "Move-Whole $part $dest", "Remove-OldBuilds $target "])):
         at = [body(PS, start).index(x) for x in order]
         assert at == sorted(at), start
     assert "Remove-Unused $old $Target" in body(PS, "function Remove-OldBuilds(")
     assert "if (Is-There $Path) { throw " in body(PS, "function Remove-Whole(")
     assert "if ([CinderRemover2]::Halted) { throw }" in body(PS, "function Remove-Unused(")   # (what changed meanwhile is never passed over)
+
+
+def test_a_folder_gets_its_new_name_in_one_step():
+    """Move-Item goes on file by file when a file in the folder is open, and stops halfway. It is only for single files, and for
+    a download that comes from another drive."""
+    assert sorted(re.findall(r"Move-Item (-.+?)(?: -Force)?(?:;|\n)", PS)) == ["-LiteralPath $new $To", "-LiteralPath $un $part", "-LiteralPath ($Path + '.new') $Path"]
+    move = body(PS, "function Move-Whole(")
+    assert move.index("Split-Path $From") < move.index("Is-There $To") < move.index("[IO.Directory]::Move(")
 
 
 def test_both_know_a_link_by_the_list_and_look_at_nothing_behind_it():

@@ -744,14 +744,78 @@ function Lock-Held([string]$Path) {
 # by itself.
 function App-Leftovers {
     if ($script:Away) { return }   # (Main: somebody else's folder)
-    if (Test-Path -LiteralPath $script:AppDir) { return }
+    if (Test-Path -LiteralPath $script:AppDir) { Join-Halves; return }
     foreach ($aside in "$($script:AppDir).old", "$($script:AppDir).prev") {
         if (-not (Test-Path -LiteralPath (Join-Path $aside 'Cinder.exe'))) { continue }
         if (Lock-Held (Join-Path $script:CinderHome 'update.lock')) { Log "no $($script:AppDir), but a self-update is running: left to it"; return }
         Log "no $($script:AppDir): a swap was cut short; the previous Cinder is in $aside"
-        Act "move $aside back to $($script:AppDir)" { Move-Item -LiteralPath $aside $script:AppDir } $aside
+        Act "move $aside back to $($script:AppDir)" { Move-Whole $aside $script:AppDir } $aside
         return
     }
+}
+
+# Gives a folder of Cinder's another name in the same folder, in one step: all of it has the new name afterwards, or nothing has
+# changed. (When a file in it is open, Move-Item goes on file by file and stops halfway, and it puts a folder into one that is
+# there.) Of a link only the link gets the name. It tries for a few seconds, as a virus scanner looks at new files.
+function Move-Whole([string]$From, [string]$To) {
+    if ((Split-Path $From) -ne (Split-Path $To)) { throw "$To is not in the same folder as $From" }
+    for ($i = 1; ; $i++) {
+        if (Is-There $To) { throw "$To is already there" }
+        try { [IO.Directory]::Move((Raw-Path $From), (Raw-Path $To)); return }
+        catch {
+            $why = $_.Exception.GetBaseException()
+            if ($i -ge 20 -or $why -is [IO.DirectoryNotFoundException]) {
+                $file = Held-File $From
+                throw $(if ($file) { "a program has $file open" } else { $why.Message })
+            }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+# A file in that folder that a program has open. '' when Windows doesn't say: it can also be a folder in there, or a right that is missing.
+function Held-File([string]$Folder) {
+    if (Is-Link $Folder) { return '' }
+    try {
+        foreach ($n in Files-In $Folder) {
+            if (Is-Link "$Folder\$n") { continue }
+            try { [IO.File]::Open((Raw-Path "$Folder\$n"), 'Open', 'Read', 'None').Dispose() }
+            catch { if (($_.Exception.GetBaseException().HResult -band 0xffff) -in 32, 33) { return "$Folder\$n" } }   # (a sharing violation, a lock)
+        }
+    } catch { }
+    return ''
+}
+# An install.ps1 before 0.96 could stop halfway between app and app.old, with some of Cinder's files in each and Cinder.exe in
+# app.old. Everything that app doesn't have goes back into it. Not when both have the same file: then these are two Cinders.
+function Join-Halves {
+    $app = $script:AppDir; $old = "$app.old"
+    if ((Is-There "$app\Cinder.exe") -or -not [IO.File]::Exists((Raw-Path "$old\Cinder.exe")) -or (Is-Link $app) -or (Is-Link $old)) { return }
+    if (Lock-Held (Join-Path $script:CinderHome 'update.lock')) { return }
+    try { $back = @(Only-In $old $app) } catch { Log "$app has no Cinder.exe, and $old is not the rest of it: $_"; return }
+    Log "$app has no Cinder.exe: a move was cut short; the rest of that Cinder is in $old"
+    Act "move what is in $old back to $app" {
+        try {
+            # (Cinder.exe last: until then the next run goes on with this)
+            foreach ($n in $back | Sort-Object { $_ -eq '\Cinder.exe' }) {
+                $from = Raw-Path "$old$n"; $to = Raw-Path "$app$n"
+                if ([IO.Directory]::Exists($from)) { [IO.Directory]::Move($from, $to) } else { [IO.File]::Move($from, $to) }
+            }
+            Remove-Hollow $old
+        } catch { Log "some of it is still in ${old}: $_" }
+    } $old
+}
+# What $From has and $To doesn't, as paths in both ("\_internal\a.dll"). Throws when both have the same file, or a link of one name.
+function Only-In([string]$From, [string]$To, [string]$In = '') {
+    foreach ($e in [IO.Directory]::GetFileSystemEntries((Raw-Path "$From$In"))) {
+        $n = "$In\$([IO.Path]::GetFileName($e))"
+        if (-not (Is-There "$To$n")) { $n; continue }
+        foreach ($d in $From, $To) { if ((Is-Link "$d$n") -or -not [IO.Directory]::Exists((Raw-Path "$d$n"))) { throw "$n is in both" } }
+        Only-In $From $To $n
+    }
+}
+# Removes a folder that has nothing in it but empty folders.
+function Remove-Hollow([string]$Folder) {
+    foreach ($d in [IO.Directory]::GetDirectories((Raw-Path $Folder))) { $sub = "$Folder\$([IO.Path]::GetFileName($d))"; if (-not (Is-Link $sub)) { Remove-Hollow $sub } }
+    try { [IO.Directory]::Delete((Raw-Path $Folder), $false) } catch { }
 }
 
 # Registry reads. A dry run with -TestHome reads <TestHome>\registry.json instead (path -> value).
@@ -1640,12 +1704,14 @@ function Install-Phoenix([string]$Package) {
         (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
         throw "$target contains other files. Setup left them untouched. Use -Dir to choose an empty folder."
     }
-    $dest = Join-Path $target "phoenix-$($o.Version)"
+    $dest = Join-Path $target "phoenix-$($o.Version)"; $part = "$dest.partial"
     Act "create $target and move the unpacked Phoenix to $dest" {
         New-Item -ItemType Directory -Force -Path $target | Out-Null
         if ((Is-There $dest) -and (Discord-Runs $dest) -ne $false) { throw "Discord is open, and it runs from $dest or may do so. Close it, then try again" }
         Remove-Whole $dest $target
-        Move-Item -LiteralPath $un $dest
+        Remove-Whole $part $target
+        # (it can come from another drive, file by file: only a whole one gets the name that counts)
+        try { Move-Item -LiteralPath $un $part; Move-Whole $part $dest } catch { $why = $_; Remove-Unused $part $target; throw $why }
         [IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix'), "$($o.Version)`n$($o.Channel)`n")
     }
     Act "point $target\install-state\phoenix.toml at $($o.Version)" {
@@ -2014,11 +2080,19 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
         Copy-Item -LiteralPath $stage $new -Recurse
         Set-Aside $old
         if (Test-Path -LiteralPath $script:AppDir) {
-            try { Move-Item -LiteralPath $script:AppDir $old }
-            catch { throw "$($script:AppDir) could not be moved aside. Close programs that use a file in it, then try again ($_)" }
+            try { Move-Whole $script:AppDir $old }
+            catch { $why = "$_"; Remove-Unused $new; throw "$($script:AppDir) could not be moved aside, so Cinder was not changed. Close programs that use a file in it, then try again ($why)" }
         }
-        try { Move-Item -LiteralPath $new $script:AppDir }
-        catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
+        try { Move-Whole $new $script:AppDir }
+        catch {
+            $why = "$_"
+            if (Is-There $old) {
+                try { Move-Whole $old $script:AppDir }
+                catch { throw "Cinder's new files could not take their place ($why). The Cinder from before is in $old and could not go back ($_). Close programs that use a file in there, then run this again" }
+            }
+            Remove-Unused $new
+            throw "Cinder's new files could not take their place, so nothing was changed. Close programs that use a file in $($script:CinderHome), then try again ($why)"
+        }
         # a fresh app: no self-update state to roll back either (a folder called update.json is somebody else's)
         foreach ($f in $old, "$($script:AppDir).prev", "$new-2") { try { Set-Aside $f } catch { if ([CinderRemover2]::Halted) { throw }; Log "left behind: $_"; if (Others-In $f) { $script:KeptStill += $f } } }
         $state = Join-Path $script:CinderHome 'update.json'
