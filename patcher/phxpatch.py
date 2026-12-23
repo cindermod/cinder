@@ -5783,6 +5783,64 @@ def sym_dm_order_update(img):
     return hits[0]
 
 
+def _roles_count_shape(img, f):
+    """True when f reads its 5th argument as a float and its 6th as a byte right after its prologue, as
+    the role-count helper (out, roles, total, visible, f32, u8 expanded) does: `push`es, `sub rsp, S`,
+    then `mov al, byte ptr [rsp + E + 0x30]` and `movss xmm0, dword ptr [rsp + E + 0x28]`, E being
+    S + 8 per push (the frame up to the return address). runtime/plugins/alwaysExpandRoles flips that
+    byte."""
+    import re
+    ins = list(img.disasm(f, f + 0x60))[:16]
+    pushes, k = 0, 0
+    while k < len(ins) and ins[k].mnemonic == "push":
+        pushes, k = pushes + 1, k + 1
+    if k >= len(ins) or ins[k].mnemonic != "sub" or not re.fullmatch(r"rsp, 0x[0-9a-f]+", ins[k].op_str):
+        return False
+    e = int(ins[k].op_str[5:], 16) + 8 * pushes
+    byte = float_ = False
+    for x in ins[k + 1:k + 9]:
+        m = re.fullmatch(r"\w+, (byte|dword) ptr \[rsp \+ (0x[0-9a-f]+)\]", x.op_str)
+        if not m:
+            continue
+        at = int(m.group(2), 16) - e
+        byte |= x.mnemonic in ("mov", "movzx") and m.group(1) == "byte" and at == 0x30
+        float_ |= x.mnemonic == "movss" and m.group(1) == "dword" and at == 0x28
+    return byte and float_
+
+
+def sym_profile_roles_count(img):
+    """AlwaysExpandRoles: the role-count helper, when its pattern no longer fits (2.0.102113 on). The
+    other way round from sym_profile_roles_section: the roles section is the function keying its rows
+    "pb-roles-last-{}-{}"; at each of its callers the direct call right before it (within 0x200 bytes,
+    no `ret` or jump through a register between) is taken when it has the helper's shape
+    (_roles_count_shape). Callers of the section without the helper (2.0.102155 has one that passes 2,
+    "no button") name nothing. Two different helpers, or none, is refused, never guessed. 0xcb11fce on
+    2.0.101321, 0x8f7e51d on 2.0.101989, 0x91861eb on 2.0.102155."""
+    sections = {b for b, _ in funcs_referencing(img, "pb-roles-last-")}
+    if not sections:
+        raise Refused("profile_roles_count: no function keys its rows pb-roles-last-")
+    found = {}
+    for sec in sorted(sections):
+        for site in _call_sites(img, sec):
+            try:
+                b, _ = img.func_of(site)
+            except PatchError:
+                continue
+            prev = None   # from the caller's start, so the instructions line up
+            for x in img.disasm(b, site):
+                if x.mnemonic == "ret" or (x.mnemonic == "jmp" and not x.op_str.startswith("0x")):
+                    prev = None
+                elif x.mnemonic == "call":
+                    prev = (x.address, int(x.op_str, 16)) if x.op_str.startswith("0x") else None
+            if prev is not None and site - prev[0] <= 0x200 and _roles_count_shape(img, prev[1]):
+                prev = prev[1]
+                found.setdefault(prev, []).append(site)
+    if len(found) != 1:
+        raise Refused(f"profile_roles_count: the callers of the roles section name "
+                      f"{len(found)} count helpers {[hex(f) for f in sorted(found)]}, want 1")
+    return next(iter(found))
+
+
 def sym_profile_roles_section(img):
     """AlwaysExpandRoles: the profile card's roles section, when its pattern no longer fits
     (2.0.101989: frame 0x6f8 -> 0x4c8). The card calls the role-count helper and right after it
@@ -8430,6 +8488,7 @@ NATIVE_FALLBACKS = {
     "hover_bar_render": sym_hover_bar_render,
     "char_counter_render": sym_char_counter_render,
     "dm_order_update": sym_dm_order_update,
+    "profile_roles_count": sym_profile_roles_count,
     "profile_roles_section": sym_profile_roles_section,
     "spotify_auto_pause_poll": lambda img: _spotify_poll(img)[0],
     "dm_order_rebuild": lambda img: _dm_order(img)["rebuild"],
