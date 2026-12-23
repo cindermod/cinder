@@ -1435,10 +1435,9 @@ def check_before_start(a):
         if stock_now(os.path.join(a.source, pick_build(a.source, load_config()) or name), a):
             over.append(1)
 
-    def opened():
+    def opened():       # (the window's timer asks: it only notes it, as sending a link can wait for seconds)
         if opened_meanwhile(a):
             over.append(1)
-            send_own_link(a)        # (not only when the check is through)
         return bool(over)
     said = with_progress("Cinder", CHECK_TEXT, lambda: run_check_update(script, busy=busy, opens=True),
                          stock=stock, opened=opened, quiet=CHECK_QUIET)
@@ -1453,6 +1452,7 @@ def check_before_start(a):
                     return False
             return not wait_for_turn(a, take)
     if opened():        # also when that Discord was closed again since: this click has had its Discord
+        send_own_link(a)
         pass_on_links(a)
         return True
     return False
@@ -2153,6 +2153,7 @@ def main(argv=None):
         if check_before_start(a):
             return 0
         if not a.build_only and installing_now(a):   # (that check can take minutes)
+            pass_on_links(a)
             return 0
         with contextlib.ExitStack() as held:
             def take(timeout=0):

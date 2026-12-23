@@ -362,7 +362,7 @@ def test_the_check_goes_on_after_discord_without_cinder(w):
 
 def test_more_clicks_during_a_check_get_the_same_choice(w):
     w.unchecked()
-    p = w.waiting()
+    p = w.waiting("--", LINK)
     other, third = "discord://-/channels/9/9", "discord://-/channels/3/3"
     window = w.waiting("--", other, press="stock", when="press")
     w.done(w.start("--", third))
@@ -373,7 +373,7 @@ def test_more_clicks_during_a_check_get_the_same_choice(w):
     w.until("closed", 2)    # the first one's window goes too
     w.go("checked")
     w.done(p)
-    assert len(w.settled(2)) == 2 and w.notes("checks") == [True] and not w.notes("busy")
+    assert w.settled(3)[2:] == [("handed", w.stock, LINK)] and w.notes("checks") == [True] and not w.notes("busy")
 
 
 def test_a_second_click_goes_on_when_the_check_is_through(w):
