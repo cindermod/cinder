@@ -12,6 +12,11 @@ itself the first time) and python3. `JOBS=n` sets the parallel compiles (default
 `CINDER_SKIP_JS=1` takes the JS bundle already in `out/gen` (the release build,
 `runtime/tools/build_linux_release.sh`, bundles on the host and compiles in an Ubuntu 22.04 container).
 
+The library shows the process only what `platform/linux/exports.map` lists: it is preloaded, so everything else would come
+before Discord's own libraries. `runtime/tools/check_linux_abi.py` fails for another list, for a release that needs a newer
+system than Phoenix does, and for one over 8 MB. A release has no debug information. `runtime/tools/strip_lib.sh` puts it into
+`libcinder.so.debug` beside it.
+
 The build is incremental, and a rebuild gives the same `libcinder.so` as a clean build:
 
 - **JS.** `tools/build_plugins.mjs` rebundles a plugin only when something its bundle came from
@@ -31,7 +36,8 @@ The build is incremental, and a rebuild gives the same `libcinder.so` as a clean
   differ, everything is rebuilt. Switching `CINDER_SANITIZE` on or off is such a change.
 - **Linking.** Only the objects of the current source list are linked, in the order the build
   always used (static initialisers run in link order), so the object of a deleted source is never
-  linked. The link is skipped when no object is newer than `libcinder.so` and the link command is
+  linked. `platform/linux/init_last.cpp` is linked last: it starts Cinder, once the globals of every
+  other file exist (`runtime/test/preload_test.sh` checks the order). The link is skipped when no object is newer than `libcinder.so` and the link command is
   the same.
 
 On a 4-core machine a clean build takes about a minute, a rebuild with nothing changed a quarter of a
@@ -140,6 +146,9 @@ goes into all four, and the number in the first line of a log goes up with it (`
 That first line says what isn't in the log. Whichever of Cinder's programs starts first empties every log that begins with
 another line, with the older half beside it (`.log.1`), so the line is true for all of it.
 
+On Linux and macOS a log of 2 MB or more becomes the older half at the next start. On Windows and Linux one run writes at most
+5 MB into `vpcore.log`, and then one line that says so. Only a crash is still written after that.
+
 Only a plain file with one name is a log. A link, a second name of another file (a hard link), a folder or something that can't
 be written stays exactly as it is, and that log isn't written: whatever went into it would change somebody's own file. There is
 no other file instead, because nobody would look for it, and it would need the same care everywhere. The other logs, the log
@@ -149,6 +158,12 @@ belongs to the user. A channel's folder in it (`ptb`, `canary`) may not: behind 
 and never in another way: they open it without following a link, look at the open file, and use that same handle for everything.
 The two installers can't do that in their languages. They write a new file and give it the log's name, which never follows a link.
 
+A crash of Discord on Linux leaves lines that begin with `crash:` in `vpcore.log` (`runtime/platform/linux/crash_log.cpp`): the
+signal, the thread, and where it was and what called it as offsets (`Phoenix+0x1234`, `libcinder.so+0x56`). Nothing from memory
+is in them. Some of the callers can be left from earlier calls. They are written in the signal handler, so only system calls are
+allowed there, and then the crash goes on to whoever else handles it. With the `libcinder.so.debug` of the same build,
+`addr2line -Cfe libcinder.so.debug 0x56` says which function an offset into Cinder is.
+
 To see ids while debugging, make an empty file `log-ids.txt` in Cinder's folder, beside the log, and restart Discord. The first
 line then says not to share it.
 
@@ -157,7 +172,7 @@ line then says not to share it.
 | What | Command |
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
-| C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
+| C++ tests (Linux; `qjs_smoke`, `preload_test` and `release_lib_test` after a build) | `sh runtime/test/<name>.sh`, each |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 

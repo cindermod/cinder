@@ -185,13 +185,12 @@ def collect(dist):
     so = os.path.join(REPO, "runtime", "out", "libcinder.so")
     if os.path.isfile(so):
         # A lib built on a newer distro than Phoenix's floor does not load on older systems, and
-        # then Discord does not start: build it with runtime/tools/build_linux_release.sh.
+        # then Discord does not start: build it with runtime/tools/build_linux_release.sh, which also
+        # takes out the debug information (over ten times the size).
         sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
         import check_linux_abi
-        bad = check_linux_abi.too_new(so)
-        if bad:
-            raise SystemExit(f"{so} needs {', '.join(bad)}, newer than Phoenix's floor; "
-                             "build it with runtime/tools/build_linux_release.sh")
+        if why := check_linux_abi.problem(so):
+            raise SystemExit(why)
         # The scanner ships static (musl), so it runs on any distribution: scanner/build_release.sh.
         scan = os.path.join(REPO, "scanner", "out", "cinder-scan")
         if not os.path.isfile(scan):

@@ -163,6 +163,27 @@ int main(int argc, char** argv) {
         fs::create_symlink(d / "behind", d / "link.lock");
         check("no lock through a link", {std::to_string(cinder_take_lock(d / "link.lock") == CinderLock::failed), std::to_string(fs::exists(d / "behind"))}, "1|0");
     }
+    {   // a long log becomes the older half
+        const std::string many(2 << 20, 'x'), was = NOTE + "12:00:01.250 " + many + "\n", older = NOTE + "the one before\n";
+        auto sizes = [](const fs::path& p) { return std::to_string(text(p).size()); };
+        fs::path d = folder();
+        put(d / "vpcore.log", NOTE + "short\n");
+        check("a short log goes on", {run(d), text(d / "vpcore.log"), std::to_string(fs::exists(d / "vpcore.log.1"))}, "written|" + NOTE + "short\nline\n|0");
+        put(d / "vpcore.log", was);
+        check("a long one gets the older name", {run(d), text(d / "vpcore.log"), std::to_string(text(d / "vpcore.log.1") == was)}, "written|" + NOTE + "line\n|1");
+        put(d / "vpcore.log", was); put(d / "vpcore.log.1", older);
+        check("in place of the older one before it", {run(d), text(d / "vpcore.log"), std::to_string(text(d / "vpcore.log.1") == was)}, "written|" + NOTE + "line\n|1");
+        put(d / "vpcore.log", was); put(d / "vpcore.log.1", older);
+        check("not beside another Cinder", {run(d, false, CinderLogUse::beside), sizes(d / "vpcore.log"), text(d / "vpcore.log.1")}, "written|" + std::to_string(was.size() + 5) + "|" + older);
+        put(d / "vpcore.log", was); put(d / "vpcore.log.1", MINE);
+        check("somebody's own file with the older name stays", {run(d), text(d / "vpcore.log"), text(d / "vpcore.log.1")}, "written vpcore.log.1|" + NOTE + "line\n|" + MINE);
+        fs::remove(d / "vpcore.log.1"); put(d / "letter.txt", MINE); fs::create_symlink(d / "letter.txt", d / "vpcore.log.1"); put(d / "vpcore.log", was);
+        check("a link as well", {run(d), text(d / "vpcore.log"), text(d / "letter.txt"), std::to_string(fs::is_symlink(d / "vpcore.log.1"))}, "written vpcore.log.1|" + NOTE + "line\n|" + MINE + "|1");
+        fs::path e = folder();
+        put(e / "vpcore.log", NOTE + many + "\n");
+        run(e, true);
+        check("the first line of the new one says that it shows ids", {text(e / "vpcore.log")}, std::string(cinder_log_note(true)) + "\nline\n");
+    }
     {   // a pipe, which would hold up the start, and somebody else's folder
         fs::path d = folder();
         mkfifo((d / "vpcore.log").c_str(), 0600);
@@ -171,6 +192,13 @@ int main(int argc, char** argv) {
         if (geteuid() != 0) check("somebody else's folder", {std::to_string(cinder_log_open_fd("/etc", "vpcore.log", true, &got)), std::to_string(got == CinderLogGot::refused), std::to_string(fs::exists("/etc/vpcore.log"))}, "-1|1|0");
     }
 #endif
+    {   // what one run writes
+        CinderLogLimit l;
+        auto pass = [&](const char* fmt) { const char* p = l.pass(fmt); return std::string(p == fmt ? "as it is" : !p ? "nothing" : p == CinderLogLimit::kLast ? "the last line" : p); };
+        check("up to the limit", {pass("%s")}, "as it is");
+        l.bytes = CinderLogLimit::kBytes + 1;
+        check("a crash is written after it, also on Windows", {pass("crash? exception %08lx"), pass("%s"), pass("%s"), pass("crash?   stack[%d] %s")}, "as it is|the last line|nothing|as it is");
+    }
     printf("%d/%d\n", total - bad, total);
     return bad != 0;
 }

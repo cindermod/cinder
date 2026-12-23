@@ -1,0 +1,8 @@
+/* All that libcinder.so shows to the rest of the process: the functions it stands in front of
+   (platform/linux/win32.cpp, relaunch.cpp). It is preloaded, so whatever it exports comes first for every
+   library Discord loads, and one with the same QuickJS or C++ template in it would get Cinder's.
+   tools/check_linux_abi.py knows the list too. */
+{
+  global: sigaction; signal; posix_spawnp; execvp;
+  local: *;
+};

@@ -1009,7 +1009,7 @@ def test_the_bundle_carries_the_shared_updater():
             write(os.path.join(t, rel), data)
         saved = make_manifest.REPO, make_manifest.cinder_version, sys.modules.get("check_linux_abi")
         make_manifest.REPO, make_manifest.cinder_version = t, (lambda: ("0.9.0", "0.9.0+test"))
-        sys.modules["check_linux_abi"] = types.SimpleNamespace(too_new=lambda so: [])
+        sys.modules["check_linux_abi"] = types.SimpleNamespace(problem=lambda so: None)
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 make_manifest.collect(os.path.join(t, "dist"))

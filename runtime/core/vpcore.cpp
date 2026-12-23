@@ -14,6 +14,7 @@
 #include <shlobj.h>
 #include <intrin.h>
 #else
+#include "platform/linux/crash_log.h"
 #include <dlfcn.h>
 #include <sys/file.h>
 #include <sys/mman.h>
@@ -67,9 +68,13 @@ static void open_log(const std::wstring& dir, CinderLogUse use) {
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
+static CinderLogLimit g_log_limit;
+
 void vp_log(const char* fmt, ...) {
     if (!g_log) return;
     std::lock_guard<std::mutex> lk(g_log_mu);
+    fmt = g_log_limit.pass(fmt);
+    if (!fmt) return;
     static char line[16384];   // not on the stack: a crash is logged with what is left of it
     va_list ap; va_start(ap, fmt); int n = vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
     if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
@@ -78,6 +83,7 @@ void vp_log(const char* fmt, ...) {
     fprintf(g_log, "%02d:%02d:%02d.%03d ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
     fwrite(line, 1, len, g_log);
     fputc('\n', g_log); fflush(g_log);
+    g_log_limit.bytes += len;
 }
 
 #ifdef _WIN32
@@ -337,6 +343,7 @@ static void* __fastcall on_message_hook(void* out, void* transport, void* r8, si
 
 #if !defined(_WIN32) && !defined(__APPLE__)
 static bool g_map_early = false, g_crash_off = false;
+void linux_keys_install();   // platform/linux/keys.cpp
 
 // Writes over Phoenix's code (constructor time: no other thread runs it yet).
 static bool patch_code(uint8_t* at, const uint8_t* bytes, size_t n) {
@@ -395,6 +402,15 @@ static void load_map_early() {
 // Set when early_hooks (Windows) already loaded the map / started MinHook.
 [[maybe_unused]] static bool g_map_loaded = false;
 static bool g_mh_ready = false;
+
+// Starts MinHook, whoever comes first (Linux: platform/linux/keys.cpp may have done it already).
+static bool hooks_ready() {
+    if (!g_mh_ready) {
+        const MH_STATUS st = MH_Initialize();
+        g_mh_ready = st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED;
+    }
+    return g_mh_ready;
+}
 #ifdef _WIN32
 
 static bool read_map(const std::wstring& path, std::string* json) {
@@ -414,8 +430,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     cinder_symbols_load(std::move(json), exe);
     cinder_broken_apply(g_dir);
     g_map_loaded = true;
-    if (MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return;
-    g_mh_ready = true;
+    if (!hooks_ready()) return;
 #if !defined(_M_ARM64)   // x64 hooks (see vp_main)
     gateway_out_install();   // a login that isn't seen isn't filtered (core/js.cpp cinder_js_gateway_send)
     loading_quotes_install();
@@ -498,7 +513,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_broken_apply(dir);   // (the constructor loaded the map)
 #ifndef __APPLE__
         // What Discord sends: a login that isn't seen isn't filtered. (The conditions are those for every hook, below.)
-        if (g_map_early && g_crash_off && MH_Initialize() == MH_OK) { g_mh_ready = true; gateway_out_install(); }
+        if (g_map_early && g_crash_off && hooks_ready()) gateway_out_install();
 #endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
@@ -524,10 +539,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_broken_apply(g_dir);
     }
 #endif
-    if (!g_mh_ready) {   // Linux: platform/linux/keys.cpp may have done it already
-        MH_STATUS st = MH_Initialize();
-        if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) { vp_log("MH_Initialize failed"); return 0; }
-    }
+    if (!hooks_ready()) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
 #if defined(_M_ARM64)
@@ -742,7 +754,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
 // media helpers, xdg-open for links): only Phoenix itself, the program the launcher named in
 // CINDER_TARGET, gets the runtime, and LD_PRELOAD is taken out of the environment so the
 // processes Phoenix starts never load it.
-__attribute__((constructor)) static void cinder_linux_init() {
+// Called by the library's last initialiser (platform/linux/init_last.cpp): the thread started below
+// uses globals of every other file at once, and only then have they been constructed.
+extern "C" void cinder_linux_init() {
     const char* target = getenv("CINDER_TARGET");
     char exe[4096] = {};
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -781,8 +795,10 @@ __attribute__((constructor)) static void cinder_linux_init() {
     }
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
+    if (g_log) cinder_crash_log_install(fileno(g_log));
     if (second) return;
-    { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
+    // Before Phoenix makes its keyboard. Like every hook, only when crash reports are off (vp_main).
+    if (g_crash_off) linux_keys_install();
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }

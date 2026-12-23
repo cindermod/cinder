@@ -54,16 +54,18 @@ QJ=third_party/quickjs
 CXX=${CXX:-g++}
 CC=${CC:-gcc}
 JOBS=${JOBS:-$(nproc)}
-# Win32 sources the Linux build replaces (platform/linux/*.cpp has their counterparts).
-SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp plugins/betterUploadButton/native.cpp"
+# Win32 sources the Linux build replaces (platform/linux/*.cpp has their counterparts), and init_last.cpp (below).
+SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp plugins/betterUploadButton/native.cpp platform/linux/init_last.cpp"
 # -fno-optimize-sibling-calls: hooks forward more stack arguments than some functions take (ARGS20),
 # and those extra slots are the caller's own locals. A tail call writes the saved copies back there,
 # which undoes a change the hook made to a local it was given (a menu's Vec, regrown: Phoenix then
 # read the freed one). A plain call only reads them. test/hook_stack_args_test.sh
 CXXFLAGS="-O2 -fno-optimize-sibling-calls -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/linux/include -I$MH/include -Ithird_party/json -I$QJ \
   -Wall -Wextra -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"
-CFLAGS="-O2 -fPIC -std=gnu11 -w -D_GNU_SOURCE"
-LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now"
+# QuickJS: -O3, and hidden, so that its calls to itself go straight and can be inlined.
+CFLAGS="-O3 -fPIC -fvisibility=hidden -std=gnu11 -w -D_GNU_SOURCE"
+EXPORTS=platform/linux/exports.map
+LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now -Wl,--version-script=$EXPORTS"
 SANITIZE=${CINDER_SANITIZE:-}
 case ",$SANITIZE," in
   ,,) ;;
@@ -114,6 +116,9 @@ for s in $(ls core/*.cpp ui/*.cpp plugins/*/*.cpp platform/linux/*.cpp) out/gen/
 done
 jobs="$jobs mh $MH/src/trampoline.c out/obj/mh_trampoline.o mh $MH/src/hde/hde64.c out/obj/mh_hde64.o"
 objs="$objs out/obj/mh_trampoline.o out/obj/mh_hde64.o"
+# Linked last: its constructor starts Cinder once every other file's globals exist.
+last=out/obj/platform_linux_init_last.cpp.o
+jobs="$jobs cxx platform/linux/init_last.cpp $last"
 qjs=""
 for f in dtoa libregexp libunicode quickjs; do
   jobs="$jobs c $QJ/$f.c out/qjs/$f.o"
@@ -136,17 +141,18 @@ link=""
 for o in out/obj/*.o; do
   case " $objs " in *" $o "*) link="$link $o" ;; esac
 done
-link="$link $qjs"
+link="$link $qjs $last"
 cmd="$CXX -shared -o out/libcinder.so$link $LDFLAGS"
 relink=""
 [ -f out/libcinder.so ] && [ "$cmd" = "$(cat out/obj/link 2>/dev/null)" ] || relink=1
 if [ -z "$relink" ]; then
-  for o in $link; do [ "$o" -nt out/libcinder.so ] && { relink=1; break; }; done
+  for o in $link $EXPORTS; do [ "$o" -nt out/libcinder.so ] && { relink=1; break; }; done
 fi
 if [ -n "$relink" ]; then
   # shellcheck disable=SC2086
   $CXX -shared -o out/libcinder.so.tmp$link $LDFLAGS
   mv out/libcinder.so.tmp out/libcinder.so
+  rm -f out/libcinder.so.debug   # of an earlier release build (tools/strip_lib.sh)
   printf '%s\n' "$cmd" >out/obj/link
   echo "built out/libcinder.so${SANITIZE:+ (sanitize: $SANITIZE)}"
 else

@@ -36,11 +36,11 @@ def checkout(t, scanner, mode=0o755):
     os.chmod(os.path.join(t, "scanner/out/cinder-scan"), mode)
 
 
-def collect(t):
+def collect(t, problem=None):
     saved = make_manifest.REPO, make_manifest.cinder_version, sys.modules.get("check_linux_abi")
     make_manifest.REPO = t
     make_manifest.cinder_version = lambda: ("0.9.0", "0.9.0+test")
-    sys.modules["check_linux_abi"] = types.SimpleNamespace(too_new=lambda so: [])
+    sys.modules["check_linux_abi"] = types.SimpleNamespace(problem=lambda so: problem)
     try:
         make_manifest.collect(os.path.join(t, "dist"))
     finally:
@@ -52,9 +52,9 @@ def collect(t):
     return os.path.join(t, "dist", "cinder-linux-x86_64.tar.gz")
 
 
-def refused(t):
+def refused(t, problem=None):
     try:
-        collect(t)
+        collect(t, problem)
     except SystemExit as e:
         return str(e.code)
     raise AssertionError("collected")
@@ -77,6 +77,12 @@ def test_only_a_static_x86_64_scanner_goes_in():
     with tempfile.TemporaryDirectory() as t:
         checkout(t, b"#!/bin/sh\n")
         assert "not a 64-bit ELF" in refused(t)
+
+
+def test_a_library_that_is_no_release_build_does_not_go_in():
+    with tempfile.TemporaryDirectory() as t:
+        checkout(t, elf())
+        assert refused(t, "too big") == "too big"   # runtime/tools/check_linux_abi.py, runtime/test/release_lib_test.sh
 
 
 if __name__ == "__main__":

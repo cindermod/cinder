@@ -1,5 +1,6 @@
 // Linux implementations behind platform/linux/include/windows.h.
 #include <windows.h>
+#include "platform/linux/crash_log.h"
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -28,8 +29,10 @@ CinderFaultGuard::~CinderFaultGuard() { t_guard = prev; }
 
 // Handlers others install for the fault signals (Rust's stack-overflow handler, the crash
 // reporter) are kept here and run when a fault is not inside a __try: sigaction() below is the
-// one every library in the process calls, since the runtime is preloaded.
-static const int kFaults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE};
+// one every library in the process calls, since the runtime is preloaded. SIGABRT is here for the
+// crash log only (a Rust panic, C++ terminate): no guard catches it.
+static const int kFaults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+void (*cinder_on_crash)(int, const siginfo_t*, const void*) = nullptr;
 static struct sigaction g_chained[NSIG];
 static bool g_chained_set[NSIG];
 static std::atomic<bool> g_installed{false};
@@ -41,20 +44,30 @@ static sigaction_fn real_sigaction() {
 static bool is_fault(int sig) { for (int s : kFaults) if (s == sig) return true; return false; }
 
 static void on_fault(int sig, siginfo_t* info, void* ctx) {
-    if (CinderFaultGuard* g = t_guard) {
+    if (CinderFaultGuard* g = t_guard; g && sig != SIGABRT) {
         t_fault_code = sig == SIGSEGV || sig == SIGBUS ? EXCEPTION_ACCESS_VIOLATION : (DWORD)sig;
         t_guard = g->prev;   // the frames between here and the guard are left without unwinding
         siglongjmp(g->env, 1);
     }
-    const struct sigaction& c = g_chained[sig];
-    if (g_chained_set[sig] && (c.sa_flags & SA_SIGINFO) && c.sa_sigaction) { c.sa_sigaction(sig, info, ctx); return; }
-    if (g_chained_set[sig] && c.sa_handler != SIG_DFL && c.sa_handler != SIG_IGN) { c.sa_handler(sig); return; }
+    const struct sigaction c = g_chained[sig];
+    const bool sent = info->si_code <= 0;   // by kill or raise: no instruction to run again
+    if (sent && sig != SIGABRT && c.sa_handler == SIG_IGN) return;
+    if (cinder_on_crash) {
+        const int err = errno;
+        cinder_on_crash(sig, info, ctx);
+        errno = err;
+    }
+    const bool chained = g_chained_set[sig];
+    if (c.sa_flags & SA_RESETHAND) { g_chained[sig] = {}; g_chained_set[sig] = false; }   // one that returns counts on it: the same fault comes again
+    if (chained && (c.sa_flags & SA_SIGINFO) && c.sa_sigaction) { c.sa_sigaction(sig, info, ctx); return; }
+    if (chained && c.sa_handler != SIG_DFL && c.sa_handler != SIG_IGN) { c.sa_handler(sig); return; }
+    if (sig == SIGABRT && c.sa_handler == SIG_IGN) return;   // abort() goes on by itself
     // Nobody else handles it: default action. Returning re-runs the faulting instruction, which
     // now kills the process the normal way (core dump, crash handler process sees it).
     struct sigaction d = {};
     d.sa_handler = SIG_DFL;
     real_sigaction()(sig, &d, nullptr);
-    if (sig == SIGFPE || sig == SIGILL) raise(sig);
+    if (sig == SIGFPE || sig == SIGILL || sig == SIGABRT || sent) raise(sig);
 }
 
 void cinder_fault_handler_install() {
