@@ -228,7 +228,8 @@ bool make_dirs(const std::wstring& dir) {
 }
 
 bool write_file(const std::wstring& path, const uint8_t* data, size_t size, bool flush = false) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DeleteFileW(path.c_str());   // the name only: it can be a link to a file somewhere else, and nothing is written through one
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
     bool ok = true;
     while (size && ok) {

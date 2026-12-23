@@ -324,6 +324,13 @@ int wmain() {
         check("broken, and install.json can't be read now", held, L"not saved {\"cut");
         check("and a moment later", run(nullptr), L"saved " + src + L"\"app_access\": true} +broken");
 
+        // somebody's file under the name that the new settings are written to first
+        pc(nullptr, "2.0.8", &good);
+        put(L"theirs.txt", "theirs");
+        bool linked = CreateHardLinkW((launcher_json(0) + L".new").c_str(), (g_top + L"\\theirs.txt").c_str(), nullptr) != 0;
+        got = run(nullptr);
+        check("a second name of somebody's file", std::wstring(linked ? L"linked " : L"no link ") + got + L" " + widen(read_text(g_top + L"\\theirs.txt")), L"linked saved " + src + widen(good).substr(1) + L" theirs");
+
         // the byte order mark an editor adds: the launcher reads past it
         std::string marked = "\xEF\xBB\xBF" + good;
         pc("2.0.8", nullptr, &marked);
