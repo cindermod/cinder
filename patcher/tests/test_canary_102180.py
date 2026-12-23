@@ -56,6 +56,49 @@ def fakes(monkeypatch):
     monkeypatch.setattr(P, "_stack_args", lambda img, f: 6)
 
 
+# ---- the sound commands: small numbers as tags
+
+SEND, RINGS, DROPS, PLAYS, OTHERS = 0x3000, 0x4000, 0x5000, 0x6000, 0x7000
+TAKEN = [("push", "rbp"), ("mov", "rdx, rcx"), ("mov", "rcx, qword ptr [rcx]"), ("sub", "rcx, 2"), ("mov", "eax, 9"), ("cmovae", "rax, rcx"), ("ret", "")]
+
+
+def sound_img(monkeypatch, tag="2", drop=TAKEN, other="3", sent=None):
+    ring = [("lea", "rcx, [rbp - 0x60]"), ("movss", "dword ptr [rcx + 0x18], xmm6"), ("mov", f"qword ptr [rcx], {tag}"), ("call", hex(SEND)), ("ret", "")]
+    if tag == "old":
+        ring[2:3] = [("movabs", "rax, 0x8000000000000000"), ("mov", "qword ptr [rcx], rax")]
+    img = Img({SEND: [("mov", "qword ptr [rbp + 0x38], rcx"), ("call", hex(DROPS)), ("ret", "")], DROPS: drop, RINGS: ring,
+               PLAYS: [("lea", "rcx, [rbp - 0x60]"), ("mov", f"qword ptr [rcx], {other}"), ("call", hex(SEND)), ("ret", "")],
+               OTHERS: sent or [("mov", "qword ptr [rax - 0x30], r11"), ("call", hex(SEND)), ("ret", "")]})
+    monkeypatch.setattr(P, "funcs_referencing", lambda i, s: [(RINGS, 0)])
+    monkeypatch.setattr(P, "_sound_play", lambda i: PLAYS)
+    monkeypatch.setattr(P, "_callees", lambda i, f: {int(x.op_str, 16) for x in i.funcs[f] if x.mnemonic == "call"})
+    return img
+
+
+def test_the_rings_tag(monkeypatch):
+    img = sound_img(monkeypatch)
+    assert P._sound_send(img) == SEND and P._sound_ring_tag(img) == 2
+    img = sound_img(monkeypatch, tag="old", drop=[("ret", "")], other="2")          # there 2 may be anything's number
+    assert P._sound_send(img) == SEND
+    with pytest.raises(P.FieldDefault):                                              # and the map says nothing
+        P._sound_ring_tag(img)
+
+
+@pytest.mark.parametrize("change", [
+    dict(drop=[("ret", "")]),                                                         # nothing says where the tags start
+    dict(drop=[(m, "rcx, 3" if m == "sub" else o) for m, o in TAKEN]),
+    dict(other="2"),                                                                  # somebody else sends that tag
+    dict(sent=[("mov", "qword ptr [rax - 0x28], 2"), ("call", hex(SEND)), ("ret", "")]),
+    dict(tag="4"),
+])
+def test_a_ring_that_is_not_the_only_one_with_its_tag(monkeypatch, change):
+    img = sound_img(monkeypatch, **change)
+    with pytest.raises(P.PatchError):
+        P._sound_send(img)
+    with pytest.raises(P.FieldDefault):
+        P._sound_ring_tag(img)
+
+
 # ---- App::update_entity
 
 UPDATE = [("inc", "qword ptr [rcx + 0x618]"), ("mov", "esi, dword ptr [rdx]"), ("mov", "edi, dword ptr [rdx + 4]"), ("ret", "")]
