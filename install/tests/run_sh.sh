@@ -112,6 +112,11 @@ has macos-no-phoenix "Cinder works with this version of Discord"
 run linux-stock-discord   linux x86_64  home-linux-stock      0 --yes
 has linux-stock-discord "be its own app in your menu; your regular Discord stays as it is"
 has linux-stock-discord "Open Cinder from your app menu."
+# Replace beside it: Cinder doesn't touch that Discord's entry, so the menu has two, and the installer says which is which.
+run linux-replace-stock   linux x86_64  home-linux-stock      0 --yes --mode replace
+has linux-replace-stock "add a second Discord to your app menu, which opens with Cinder"
+has linux-replace-stock "Your app menu has two Discords now. The one called"
+lacks linux-replace-stock "as always"
 # Discord's new app already installed by the user: the gate note still shows, Discord opens with Cinder.
 run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes
 has linux-has-phoenix "Discord shows \"No Access\" after you log in"
@@ -776,7 +781,10 @@ if command -v pgrep >/dev/null 2>&1; then
    kill -s INT -- "-$cc_pid" 2>/dev/null
    wait "$cc_pid"; cc_rc=$?
    sleep 0.1
-   cc_left=$(pgrep -g "$cc_pid" | tr '\n' ' ')
+   cc_left=''   # without the dead that init has not collected yet (ps: Z)
+   for cc_p in $(pgrep -g "$cc_pid"); do
+      case $(ps -o stat= -p "$cc_p") in '' | Z*) ;; *) cc_left="$cc_left$cc_p " ;; esac
+   done
    if [ "$cc_rc" = 130 ] && [ -z "$cc_left" ]; then printf 'ok    %-26s exit 130, nothing left running\n' linux-ctrl-c
    else printf 'FAIL  %-26s exit %s, still running: %s\n' linux-ctrl-c "$cc_rc" "$cc_left"; fail=$((fail + 1)); fi
    [ -n "$cc_left" ] && kill -KILL $cc_left 2>/dev/null

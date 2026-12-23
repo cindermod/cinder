@@ -37,12 +37,13 @@ def program(path):
 
 def test_the_short_name_when_it_is_on_path(tmp_path):
     out, _ = ready(tmp_path, ["HOME/.local/bin"])
-    assert "Run cinder --update to update Cinder or cinder --uninstall to remove it." in out
+    assert "To update Cinder: cinder --update " in out and "To remove it: cinder --uninstall " in out
 
 
 def test_the_full_path_when_it_is_not_and_it_works(tmp_path):
     out, home = ready(tmp_path, [])
-    assert "Run ~/.local/bin/cinder --update to update Cinder or ~/.local/bin/cinder --uninstall to remove it." in out
+    assert "To update Cinder: ~/.local/bin/cinder --update " in out and "To remove it: ~/.local/bin/cinder --uninstall " in out
+    assert max(len(line) for line in out.splitlines() if "sudo" not in line) <= 80
     program(home / ".local/bin/cinder")
     r = subprocess.run(["sh", "-c", "~/.local/bin/cinder --update"], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
                        capture_output=True, text=True, timeout=60)
@@ -52,7 +53,7 @@ def test_the_full_path_when_it_is_not_and_it_works(tmp_path):
 def test_the_full_path_when_another_cinder_comes_first(tmp_path):
     program(tmp_path / "other/cinder")
     out, _ = ready(tmp_path, [tmp_path / "other", "HOME/.local/bin"])
-    assert "Run ~/.local/bin/cinder --update" in out
+    assert "To update Cinder: ~/.local/bin/cinder --update" in out
 
 
 def test_also_with_verbose_and_in_the_window(tmp_path):

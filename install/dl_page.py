@@ -37,11 +37,13 @@ NEEDED = {"windows": {"app", "runtime"}, "linux": {"bundle"}, "macos": {"install
 ROLES = {
     "gui-installer": ("Installer with a window", True),
     "setup": ("Installer for Debian and Ubuntu", True),
+    "setup-rpm": ("Installer for Fedora and openSUSE", True),
     "installer": ("Installer app", True),
     "app": ("Used by the installer", False),
     "runtime": ("Used by the installer", False),
     "bundle": ("Used by the installer", False),
     "script": ("The script behind the command", False),
+    "debug": ("Only for reading crash reports", False),
 }
 
 STYLE = """
@@ -243,12 +245,12 @@ def write(tree, older=None):
     shutil.copyfile(os.path.join(tree, "manifest.json"), os.path.join(tree, v, "manifest.json"))
     with open(os.path.join(tree, "install.sh"), encoding="utf-8") as f:
         signatures = SIGNATURES if KEY_RE.search(f.read()) else ()
-    extra = []
-    deb = f"cinder-setup_{v}_all.deb"      # not in the manifest: the installers have no use for it
-    if os.path.isfile(os.path.join(tree, deb)):
-        path = os.path.join(tree, deb)
-        extra = [{"name": deb, "os": "linux", "arch": "x86_64", "role": "setup", "size": os.path.getsize(path),
-                  "sha256": sha256_file(path), "url": deb}]
+    extra = []      # not in the manifest: the installers have no use for them
+    for name, role in ((f"cinder-setup_{v}_all.deb", "setup"), (f"cinder-setup-{v}-1.noarch.rpm", "setup-rpm")):
+        path = os.path.join(tree, name)
+        if os.path.isfile(path):
+            extra.append({"name": name, "os": "linux", "arch": "x86_64", "role": role, "size": os.path.getsize(path),
+                          "sha256": sha256_file(path), "url": name})
     write_page(tree, page(m, older_manifests([tree] + ([older] if older else []), v), signatures, extra))
     return m
 

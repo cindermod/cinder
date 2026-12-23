@@ -38,7 +38,10 @@ open at the end. See [Modes](#modes) to override that choice.
 ### What you need
 
 - A 64-bit Intel or AMD computer (x86-64) and glibc 2.35 or newer, for example Ubuntu 22.04, Debian 12,
-  Fedora 36 or an up-to-date Arch. `ldd --version` shows your glibc.
+  Fedora 36 or an up-to-date Arch. `ldd --version` shows your glibc. The installer looks at it before anything else, and
+  stops before it downloads anything on an older system or one with musl (Alpine).
+- On NixOS, [nix-ld](https://github.com/nix-community/nix-ld) (`programs.nix-ld.enable = true;`) or an FHS environment
+  such as `steam-run`, since NixOS doesn't start other systems' programs by itself. Cinder has not been tested there.
 - About 1.4 GB free in your home folder if Cinder has to download Discord's new app. Afterwards it takes about 1 GB.
 - `curl` or `wget`, `tar` and Python 3.9 or newer. The installer looks for Python and `tar` itself. When one is missing, it
   shows the command and asks before it runs it with `sudo`. To install them yourself first:
@@ -54,11 +57,14 @@ open at the end. See [Modes](#modes) to override that choice.
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
 
+Some plugins use small programs that most desktops have: `notify-send`, `xdg-open`, `wl-copy` or `xclip`, and `zenity` or `kdialog`.
+The installer names the ones that are missing at the end, with the command that adds them.
+
 ### Install
 
 1. Run the command from the top of this page as your normal user, without `sudo`. Without `curl`:
-   `wget -qO- https://cinder.inimi.dev/dl/install.sh | sh`. On Ubuntu and Debian you can use
-   [the package](#no-terminal-cinder-setupdeb-debian-ubuntu) instead.
+   `wget -qO- https://cinder.inimi.dev/dl/install.sh | sh`. On Ubuntu, Debian, Fedora and openSUSE you can use
+   [the package](#no-terminal-the-cinder-setup-packages) instead.
 2. Read what it is going to do and answer **Install Cinder?**.
 3. Open the app named at the end from your app menu, **Cinder** or **Discord**, and sign in.
 
@@ -71,7 +77,8 @@ Which one it is depends on the Discord you have:
 | None | Downloads Discord's new app. **Discord** in your app menu opens it with Cinder (Replace). |
 
 Cinder can't be loaded into the Flatpak or Snap Discord, or into the regular Discord from a package. They
-stay as they are, and `discord://` links keep opening them.
+stay as they are. Beside one of them, `discord://` links may open Discord's new app without Cinder: that app registers itself for
+them. To choose, run `xdg-mime default discord.desktop x-scheme-handler/discord` with the name of your Discord's menu entry.
 
 ### If the terminal can't find `cinder`
 
@@ -92,7 +99,8 @@ after you sign in again if the folder is new. Until then, use the full path, for
   out whether one of them is the problem. `cinder --repair` installs the same Cinder again.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
   downloaded Discord goes too (`--keep-phoenix` keeps it), and keeps your Cinder settings. `cinder --purge` deletes those as well.
-- If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
+- If you used the package, also remove `cinder-setup` in your software app or with
+  `sudo apt remove cinder-setup` (`dnf`, `zypper`, or `pacman -R` on the other systems).
 
 If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
 `~/.local/share/cinder/install.log`.
@@ -150,19 +158,32 @@ When a compatible Cinder release becomes available, the question changes.
 See [Cinder updates](updater.md) for automatic update settings and
 [the compatibility check](#discord-update-gate---check-update) for details.
 
-## No terminal: cinder-setup.deb (Debian, Ubuntu)
+## No terminal: the cinder-setup packages
 
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
-can run. A `.deb` doesn't: a double click opens it in the desktop's software app (GNOME Software, App
-Center), and Install there asks for the password the usual way. If a double click doesn't open it, run
-`sudo apt install ./cinder-setup_<version>_all.deb` in the folder it is in. `make_manifest.py --out` writes
-`cinder-setup_<version>_all.deb` into every release with a Linux build (`install/linux-pkg/make_deb.py`,
-pure Python, the same bytes for the same inputs).
+can run. A package doesn't: a double click opens it in the desktop's software app (GNOME Software, App
+Center, Discover), and Install there asks for the password the usual way. If a double click doesn't open it, run the
+command in the folder the file is in:
+
+| System | File | Command |
+|---|---|---|
+| Ubuntu, Debian | `cinder-setup_<version>_all.deb` | `sudo apt install ./cinder-setup_<version>_all.deb` |
+| Fedora | `cinder-setup-<version>-1.noarch.rpm` | `sudo dnf install ./cinder-setup-<version>-1.noarch.rpm` |
+| openSUSE | the same `.rpm` | `sudo zypper install --allow-unsigned-rpm ./cinder-setup-<version>-1.noarch.rpm` |
+| Arch | not in the AUR yet: every release makes the `PKGBUILD` for it | |
+
+The packages have no signature of their own. Compare the file's SHA-256 with the one on https://cinder.inimi.dev/dl/.
+What the package downloads later is checked against Cinder's release key.
 
 The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
-`/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
-(`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`), so the installer never has to ask for
-sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
+`/usr/bin/cinder-setup`), a copy of `install.sh` and the license texts. It requires what the installer needs
+(glibc 2.35, Python 3.9, brotli, a downloader, OpenSSH's `ssh-keygen`, `tar`, `zenity`), so the installer never has to ask for
+sudo, and it recommends what Cinder uses while Discord runs (libcurl, libwebp, `notify-send`, `xdg-utils`,
+`wl-clipboard` or `xclip`). It has no maintainer scripts: nothing runs as root besides the package manager unpacking the files.
+
+`make_manifest.py --out` writes the `.deb` and the `.rpm` into every release with a Linux build, from one list of files
+(`install/linux-pkg/setup_package.py`), in plain Python and with the same bytes for the same inputs. `tools/release.py`
+writes the AUR's files. `sh install/tests/check_packages.sh DL` installs and removes all of them in containers.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
   as the one-line installer:
@@ -189,16 +210,15 @@ Phoenix it leaves behind. install.sh sets `CINDER_INSTALLER=1` when it runs `lin
 itself, so the handoff does not loop.
 
 zenity refuses non-ASCII arguments under a C/POSIX locale, so outside a UTF-8 locale the windows run
-under `C.UTF-8`. `install/linux-pkg/*` is checked out with LF (`.gitattributes`), and `make_deb.py`
-refuses a CRLF script or `.desktop`. Fedora (`.rpm`) and Arch (AUR) packages would follow the same pattern; neither
-exists yet.
+under `C.UTF-8`. `install/linux-pkg/*` is checked out with LF (`.gitattributes`), and `setup_package.py`
+refuses a CRLF script or `.desktop`.
 
 ## What each system gets today
 
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|
 | windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, licenses/), `vpcore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
-| linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, cinder-scan, the patcher modules Linux uses, VERSION, LICENSE, THIRD_PARTY_NOTICES.md) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ on the machine; cinder-scan (the scanner) is a static binary |
+| linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, cinder-scan, the patcher modules Linux uses, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, the menu icon); `libcinder-linux-x86_64.debug.gz` (the debug info stripped from that libcinder.so, only for reading crash reports) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ on the machine; cinder-scan (the scanner) is a static binary |
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
 
@@ -232,7 +252,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another. With no Phoenix there it downloads the pinned build and says so in one line first |
 | `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
-| `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
+| `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: the cinder-setup packages" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install (Linux: stops when PATH holds no Phoenix) |
 | `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel (also the default in the menu. With `--yes` or without a terminal install.sh takes the channel's newest build this release supports, or stops, but never another channel; install.ps1 takes the latest with `-Yes`. `--channel stable` starts with the tested build in install.sh; nothing is downloaded when that is the build Cinder already installed). CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut, sign-in entry and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
@@ -325,7 +345,8 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     path in single quotes, so a home folder with a quote, `$` or backtick in it works.
   - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
 - **Install alongside**: Cinder is its own app (Windows: "Cinder" in the Start Menu; Linux:
-  `dev.inimi.Cinder.desktop`; macOS: Cinder.app in the Dock), stock Discord stays as it is.
+  `dev.inimi.Cinder.desktop` with an icon in `~/.local/share/icons`; macOS: Cinder.app in the Dock), stock Discord stays
+  as it is.
 
 Stock Discord files are never modified in either mode. Everything a mode changes is recorded
 (Windows `install.json` `takeover`, Linux `installer-undo`) and undone on `--uninstall` and before a
@@ -522,9 +543,13 @@ python install/make_manifest.py --collect dist/             # gather build outpu
 python install/make_manifest.py --dist dist/ --out out/ [--compat install/compat.json] [--version X] [--build X+sha]
 ```
 
+Collecting the same Linux build twice gives the same files: no owner names, and every time in them is the commit's
+(or `SOURCE_DATE_EPOCH`).
+
 `out/` then holds `<version>/<files>`, `install.sh` (LF), `install.ps1` (CRLF, ASCII checked),
-`manifest.json`, `manifest.txt` (tab-separated, for sh) and `SHA256SUMS`. Names are
-`(cinder|vpcore|CinderInstaller)-(windows|linux|macos)-(x86_64|aarch64|arm64).(zip|dll|exe|tar.gz)`;
+`manifest.json`, `manifest.txt` (tab-separated, for sh), `SHA256SUMS` and, with a Linux build, the two `cinder-setup`
+packages. Names are
+`(cinder|vpcore|CinderInstaller|libcinder)-(windows|linux|macos)-(x86_64|aarch64|arm64).(zip|dll|exe|tar.gz|debug.gz)`;
 an os-arch without files is listed under `missing`.
 
 `manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
@@ -550,7 +575,8 @@ https://cinder.inimi.dev/dl serves. It publishes nothing: a run makes a DRAFT re
 the draft and the `/dl` upload are published by hand.
 
 1. **Build** every payload from the same commit on main (the version comes from the commit
-   titles, so builds of different commits carry different versions). On each machine,
+   titles, so builds of different commits carry different versions). For a version the titles don't give, such as
+   1.0.0, first merge a commit whose message ends in the line `Release-As: 1.0.0` (CONTRIBUTING.md). On each machine,
    `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names.
    - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
      `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or
@@ -562,11 +588,14 @@ the draft and the `/dl` upload are published by hand.
    - Linux: `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
      floor, without debug information; `--collect` refuses a `libcinder.so` that needs more, exports more or is over 8 MB) and `sh scanner/build_release.sh`
      (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
-     Gives `cinder-linux-x86_64.tar.gz`. Keep `runtime/out/libcinder.so.debug` of the build that is released:
-     it isn't in the bundle, and only it can say what the offsets of a crash are ([building.md](building.md#the-log)). CI's `linux-runtime` job does the same when it is started by hand
-     (Actions, ci, Run workflow) and keeps the bundle as the `cinder-linux-x86_64` artifact for 14 days:
-     `gh run download <run id> -n cinder-linux-x86_64` (the run of the commit the other builds use). The
-     `.debug` file is `cinder-linux-x86_64-debug`, for 90 days.
+     Gives `cinder-linux-x86_64.tar.gz` and `libcinder-linux-x86_64.debug.gz`. The first script strips the library and
+     puts what it took out into `runtime/out/libcinder.so.debug`; `--collect` refuses a library that still has it.
+     To read a crash report, unpack that file (`gunzip -N`) next to the same release's `libcinder.so`: gdb and
+     `addr2line -e libcinder.so.debug` find the lines by the build id ([building.md](building.md#the-log)). The `release-linux` workflow does the same when it is
+     started by hand (Actions, release-linux, Run workflow), makes the release plan of step 3 and installs the packages in
+     containers. It keeps everything as the `cinder-linux-release` artifact for 14 days:
+     `gh run download <run id> -n cinder-linux-release`, with these two files in `dist/` (the run of the commit the
+     other builds use).
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
    a draft needs a clean tree). A file can also be added as it is with
@@ -590,14 +619,19 @@ the draft and the `/dl` upload are published by hand.
 
    It prints the plan: version, tag (`v<version>`) and commit; each asset with its size and SHA-256,
    and a MISSING line for each one not given; the `/dl` tree; warnings; the release notes. It writes
-   `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`),
+   `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`; with a Linux build
+   also `install.sh` and the packages), `dry/aur/` (for the AUR, step 6),
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
-   `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
+   `v*` tag, grouped into New, Plugins and Fixed) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
    The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
    `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand. After the
    first release, add `--older ../rel/online`, a copy of the tree that is online now, so that it lists the older
    versions. Give the draft the same `--older`: `SHA256SUMS` covers the page.
+
+   `--notes-file FILE` puts your own text (Markdown) on the GitHub release in place of the commit titles, and
+   `--update-notes FILE` a short plain one into the update notice and the Updater page. The first release needs
+   `--update-notes`: without an earlier tag the notice would list every commit so far, so a draft stops there.
 
    Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
    download yet.
@@ -626,7 +660,8 @@ the draft and the `/dl` upload are published by hand.
    cmp ../rel/dl/manifest.json ../rel/draft/dl/manifest.json && cmp ../rel/dl/manifest.txt ../rel/draft/dl/manifest.txt
    ```
 
-   The options come from the manifest that was tested, so the time and `--min-updater` can't be forgotten. The two `cmp`
+   The options come from the manifest that was tested, so the time and `--min-updater` can't be forgotten. Add the
+   `--notes-file` and `--update-notes` of the dry run. The two `cmp`
    say nothing when the draft is what was tested. If they differ, delete the draft and find out why: another commit or
    other files.
 
@@ -663,6 +698,9 @@ the draft and the `/dl` upload are published by hand.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
      (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
      which is harmless). HTTPS only. The folder has to be signed first (docs/updater.md, "Signing a release").
+   - The AUR (Linux builds): once the tree is online, a maintainer with an AUR account copies `PKGBUILD` and `.SRCINFO`
+     from `draft/aur/` into a clone of the AUR's `cinder-setup` repository, runs `makepkg -si` once on
+     Arch, commits and pushes.
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
 

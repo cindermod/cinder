@@ -15,8 +15,10 @@ OUT (default: a new temp folder) gets:
     OUT/dl/        install/make_manifest.py's release folder: install.sh, install.ps1,
                    index.html, manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
                    https://cinder.inimi.dev/dl serves.
-    OUT/assets/    the GitHub release assets (the same bytes as dl/<version>/) and SHA256SUMS
-    OUT/notes.md   release notes from the commit titles since the previous v* tag
+    OUT/assets/    the GitHub release assets (the same bytes as dl/<version>/), with a Linux build also
+                   install.sh and the cinder-setup packages (as in dl/), and SHA256SUMS
+    OUT/aur/       PKGBUILD and .SRCINFO of cinder-setup, to push to the AUR once dl/ is online (Linux builds)
+    OUT/notes.md   release notes from the commit titles since the previous v* tag, or --notes-file
 
 --dry-run (the default) prints the plan and touches no network, except with --maps ADDRESS, which reads
 the patch maps from there. --dl-out DIR copies OUT/dl to DIR
@@ -32,7 +34,7 @@ another address or a folder. It says what would stop a draft, and still ends wit
 
 Standard library only.
 """
-import argparse, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
+import argparse, gzip, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
 import stat, tempfile, urllib.error, urllib.parse, urllib.request, zipfile, zlib
 from xml.parsers.expat import ExpatError
 
@@ -43,6 +45,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
 import check_linux_abi  # noqa: E402
 import make_manifest  # noqa: E402
+import make_aur  # noqa: E402  (make_manifest.py put install/linux-pkg on the path)
 import mapbehind  # noqa: E402
 from installer_runtime import QJS_MARK, runtime_evidence  # noqa: E402
 import version as cinder_version  # noqa: E402
@@ -271,6 +274,26 @@ def quickjs_warnings(found, expected):
     return out
 
 
+def debug_warnings(found):
+    """What is wrong with the debug info of the Linux runtime: it only reads crash reports of the build it was
+    stripped from."""
+    out = []
+    for name, path in sorted(found.items()):
+        if not name.startswith("libcinder-linux-"):
+            continue
+        try:
+            with gzip.open(path) as f:
+                build = make_manifest.build_id(f.read())
+        except (OSError, EOFError, struct.error, zlib.error) as e:
+            out.append(f"{name} cannot be read ({e.__class__.__name__})")
+            continue
+        bundle = name.replace("libcinder-", "cinder-").replace(".debug.gz", ".tar.gz")
+        libs = [data for _, data in runtime_binaries(found[bundle], bundle)] if bundle in found else []
+        if not build or any(make_manifest.build_id(data) != build for data in libs):
+            out.append(f"{name} is not from the build of the libcinder.so in {bundle}")
+    return out
+
+
 # ---- release notes --------------------------------------------------------------------------
 
 TITLE_RE = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^()]*)\))?(?P<bang>!)?: (?P<subject>.+)$")
@@ -326,7 +349,23 @@ def group_commits(messages):
     return groups, other
 
 
-def release_notes(version, messages, prev, names, base_url="https://cinder.inimi.dev/dl"):
+# (the file a person takes, for which systems); the other assets are for the installers
+BY_HAND = [(r"CinderInstaller-windows-.*\.exe", "Windows"), (r"cinder-setup_.*\.deb", "Ubuntu, Debian"),
+           (r"cinder-setup-.*\.rpm", "Fedora, openSUSE"), (r"CinderInstaller-macos-.*\.zip", "macOS")]
+
+
+def install_notes(names, base_url="https://cinder.inimi.dev/dl"):
+    lines = ["### Install", "",
+             "```", f"curl -fsSL {base_url}/install.sh | sh      # Linux (x86-64), macOS (Apple silicon)",
+             f"irm {base_url}/install.ps1 | iex          # Windows (x64)", "```"]
+    files = [f"- {systems}: `{n}`" for pattern, systems in BY_HAND for n in names if re.fullmatch(pattern, n)]
+    if files:
+        lines += ["", "Or download one file:", "", *files, "", "The installers use the other files. You don't need them."]
+    return lines + ["", "The two commands and Cinder's updater check the release's signature and every file by themselves. The "
+                    "files here have no signature of their own: compare one that you download by hand with `SHA256SUMS`."]
+
+
+def release_notes(version, messages, prev, names):
     groups, other = group_commits(messages)
     lines = [f"Cinder {version}.", ""]
     lines.append(f"Changes since {prev}." if prev else "The first Cinder release; the changes below are everything so far.")
@@ -336,11 +375,7 @@ def release_notes(version, messages, prev, names, base_url="https://cinder.inimi
             lines += [f"- {x}" for x in groups[key]]
     if other:
         lines += ["", f"Also {other} other change{'s' if other != 1 else ''} (docs, tests, build and tidying)."]
-    lines += ["", "### Install", "",
-              "```", f"curl -fsSL {base_url}/install.sh | sh      # Linux (x86-64), macOS (Apple silicon)",
-              f"irm {base_url}/install.ps1 | iex          # Windows (x64)", "```", "",
-              "Or download a file below: " + ", ".join(f"`{n}`" for n in names) + ".",
-              "The files are not signed. Check them against `SHA256SUMS`."]
+    lines += ["", *install_notes(names)]
     return "\n".join(lines) + "\n"
 
 
@@ -422,9 +457,7 @@ def check_linux_elf(data, key):
 
 def check_linux_bundle(path, name):
     """Match make_manifest.collect's Linux payload without unpacking or running it."""
-    modules = sorted("patcher/" + n for n in os.listdir(os.path.join(REPO, "patcher"))
-                     if n.endswith(".py") and not n.startswith("."))
-    required = ("libcinder.so", "cinder-scan", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md", *modules)
+    required = ("libcinder.so", "cinder-scan", "VERSION", *(n for _, n in make_manifest.linux_bundle_files()))
     try:
         with tarfile.open(path, "r:gz") as archive:
             members = {}
@@ -442,10 +475,13 @@ def check_linux_bundle(path, name):
                     raise SystemExit(f"{name}: missing or invalid {key}")
             for key in ("libcinder.so", "cinder-scan"):
                 with archive.extractfile(members[key]) as file:
-                    try:
-                        check_linux_elf(file.read(), key)
-                    except ValueError as e:
-                        raise SystemExit(f"{name}: {key}: {e}") from e
+                    data = file.read()
+                try:
+                    check_linux_elf(data, key)
+                    if ".debug_info" in make_manifest.elf_sections(data):
+                        raise ValueError("still has its debug info")
+                except ValueError as e:
+                    raise SystemExit(f"{name}: {key}: {e}") from e
     except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
         raise SystemExit(f"{name}: cannot read Linux archive ({e})") from e
 
@@ -516,8 +552,23 @@ def check_bundle(path, name):
         check_mac_bundle(path, name)
 
 
+def read_text(path):
+    """The text in a --notes-file or --update-notes file, None without one."""
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read().strip()
+    except (OSError, UnicodeError) as e:
+        raise SystemExit(f"{path}: cannot read it ({e})") from None
+    if not text:
+        raise SystemExit(f"{path} is empty")
+    return text
+
+
 def build(args):
     names = asset_names()
+    written, short = read_text(getattr(args, "notes_file", None)), read_text(getattr(args, "update_notes", None))
     if args.version:
         version, source = args.version, "--version"
     elif os.environ.get("CINDER_VERSION", "").strip():
@@ -558,16 +609,19 @@ def build(args):
         head, prev, since, messages = None, None, None, []
     # notes / notes_url: what the update notice and the Updater page show of this release.
     manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released,
-                                  min_updater=getattr(args, "min_updater", None), notes=update_notes(messages),
+                                  min_updater=getattr(args, "min_updater", None),
+                                  notes=short or update_notes(messages),
                                   notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
                                   older=getattr(args, "older", None))
     shutil.rmtree(stage)
     os.makedirs(assets)
     rows = []
-    for name in names:   # docs order
-        if name not in found:
-            continue
-        src = os.path.join(dl, version, name)
+    sources = [(name, os.path.join(dl, version, name)) for name in names if name in found]   # docs order
+    if any(name.startswith("cinder-linux-") for name in found):
+        deb = f"cinder-setup_{version}_all.deb"
+        sources += [(name, os.path.join(dl, name)) for name in (deb, f"cinder-setup-{version}-1.noarch.rpm", "install.sh")]
+        make_aur.write(version, os.path.join(dl, deb), os.path.join(out, "aur"))
+    for name, src in sources:
         dst = os.path.join(assets, name)
         shutil.copy2(src, dst)
         rows.append({"name": name, "path": dst, "size": os.path.getsize(dst), "sha256": sha256_file(dst)})
@@ -578,13 +632,15 @@ def build(args):
 
     # Check the exact copies to be published. A concurrent build can replace the source files.
     found = {name: os.path.join(assets, name) for name in found}
-    notes = release_notes(version, messages, prev, [r["name"] for r in rows])
+    names_out = [r["name"] for r in rows]
+    notes = "\n".join([written, "", *install_notes(names_out)]) + "\n" if written else release_notes(version, messages, prev, names_out)
     with open(os.path.join(out, "notes.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(notes)
     return {
         "version": version, "build": build_id, "tag": tag, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
-        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD")),
+        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
+        + debug_warnings(found),
         "out": out, "dl": dl, "notes": notes,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
     }
@@ -605,7 +661,7 @@ def print_plan(plan, args, out=sys.stdout):
     p(f"  notes from  {plan['prev'] or 'no earlier v* tag: everything since ' + str(plan['since'])} ({plan['commits']} commits)")
     p(f"  out         {plan['out']}")
     p()
-    p("GitHub release assets (names from docs/install.md):")
+    p("GitHub release assets:")
     for r in plan["assets"][:-1]:
         p(f"  {r['name']:<38} {r['size']:>10} bytes  sha256 {r['sha256']}")
     for n in plan["missing"]:
@@ -614,8 +670,10 @@ def print_plan(plan, args, out=sys.stdout):
     p(f"  {r['name']:<38} {r['size']:>10} bytes  sha256 {r['sha256']}  (sums of the files above)")
     p()
     p(f"/dl tree (install.sh / install.ps1 read it): {plan['dl']}")
-    p("  index.html, install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
-      f"{plan['version']}/ ({len(plan['assets']) - 1} files)")
+    p(f"  {', '.join(sorted(n for n in os.listdir(plan['dl']) if n != plan['version']))}, "
+      f"{plan['version']}/ ({len(os.listdir(os.path.join(plan['dl'], plan['version']))) - 1} files)")
+    if os.path.isdir(os.path.join(plan["out"], "aur")):
+        p(f"For the AUR (push it by hand once the /dl tree is online): {os.path.join(plan['out'], 'aur')}")
     if plan["manifest_missing"]:
         p(f"  the installers say 'not available yet' on: {', '.join(plan['manifest_missing'])}")
     if args.dl_out:
@@ -790,6 +848,9 @@ def local_problems(plan, args):
         problems.append(f"could not check for a local tag {plan['tag']}")
     elif rc == 0:
         problems.append(f"the tag {plan['tag']} already exists here")
+    if not plan["prev"] and not getattr(args, "update_notes", None):
+        problems.append("there is no earlier v* tag, so the update notice would show the title of every commit so far: "
+                        "write a short text and give it with --update-notes FILE")
     if plan["missing"] and not args.allow_missing:
         problems.append(f"missing assets: {', '.join(plan['missing'])} (or --allow-missing)")
     problems += plan["warnings"]
@@ -955,6 +1016,9 @@ def main(argv=None):
     ap.add_argument("--min-updater", metavar="X.Y.Z",
                     help="installed launchers older than this only report the release (docs/updater.md)")
     ap.add_argument("--older", metavar="DIR", help="a copy of the /dl tree that is online now: the download page lists its versions")
+    ap.add_argument("--notes-file", metavar="FILE", help="what is new, for the GitHub release (Markdown; default: the commit titles)")
+    ap.add_argument("--update-notes", metavar="FILE", help="what is new, for the update notice and the Updater page: short, "
+                                                           f"plain text (at most {make_manifest.NOTES_MAX} characters)")
     ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
                     help="the time in the manifest (UTC, default: now); the same one again gives the same files")
     mode = ap.add_mutually_exclusive_group()

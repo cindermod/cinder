@@ -972,8 +972,8 @@ obstacle to adoption, that text has been removed.
 ### The Rust standard library
 
 https://github.com/rust-lang/rust, MIT OR Apache-2.0, used under MIT. The release binary is built
-with the Rust in `scanner/build_release.sh`'s `rust:1-alpine` image (1.100.1 when this was written;
-the image is not pinned to a version, and neither then is the musl it ships). Its unwinder is LLVM's
+with the Rust in the `rust:1-alpine` image that `scanner/build_release.sh` pins (1.100.1), and with the musl
+that Rust ships. Its unwinder is LLVM's
 libunwind (Apache-2.0 WITH LLVM-exception), whose exception lifts the notice requirements for code
 embedded in a binary. The standard library also builds in crates of its own (among them `gimli`,
 `rustc-demangle`, `hashbrown`, `libc` and `cfg-if`, all under permissive licenses) and `core`'s

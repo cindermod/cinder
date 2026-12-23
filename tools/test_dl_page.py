@@ -79,11 +79,11 @@ def test_no_command_without_its_files(tmp_path, names):
     assert ("Not available yet." in part) == (GUI not in names)
 
 
-def test_linux_has_its_deb(tmp_path):
+def test_linux_has_its_packages(tmp_path):
     out = release(str(tmp_path), names=WINDOWS + (LINUX,))
     linux = section(read(out), "Linux")
     assert "install.sh | sh" in linux and LINUX in linux
-    assert 'href="cinder-setup_1.2.10_all.deb"' in linux
+    assert 'href="cinder-setup_1.2.10_all.deb"' in linux and 'href="cinder-setup-1.2.10-1.noarch.rpm"' in linux
 
 
 def test_signed_release(tmp_path):

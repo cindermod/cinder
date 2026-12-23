@@ -369,8 +369,22 @@ fact() {
 # A section of facts: its heading only shows when they do.
 dsection() { printf '\n%s\n' "$*" >>"$log"; [ -n "$verbose" ] && section "$*"; return 0; }
 
-# A box around lines (one argument per line) for the summary.
+# wrap WIDTH: each line in at most WIDTH characters where it has spaces, without empty ones. A word is never cut, so a path or
+# command stays whole. (An awk that counts bytes wraps a line with other letters a little earlier.)
+wrap() {
+   awk -v w="$1" '$0 == "" { next } length($0) <= w { print; next }
+      { n = split($0, word, " "); line = word[1]
+        for (i = 2; i <= n; i++) if (length(line) + 1 + length(word[i]) > w) { print line; line = word[i] } else line = line " " word[i]
+        print line }'
+}
+
+# A box around lines (one argument per line, wrapped to the terminal) for the summary.
 box() {
+   box_in=$(printf '%s\n' "$@" | wrap $(($(cols) - 4)))
+   set --
+   while IFS= read -r l; do set -- "$@" "$l"; done <<EOF
+$box_in
+EOF
    w=0
    for l in "$@"; do n=$(printf '%s' "$l" | wc -m | tr -d ' '); [ "$n" -gt "$w" ] && w=$n; done
    w=$((w + 2))
@@ -528,6 +542,7 @@ run_step() {
    eval "st_state_$rs_n=run"
    win_step "$rs_n"
    start=$(now10)
+   rs_from=$(wc -c <"$log" | tr -d ' ')
    if [ -n "$plan_drawn" ] || [ -n "$prog_watch" ] || [ -n "${win_on:-}" ] || { [ -n "$scan_on" ] && [ -n "$verbose" ]; }; then
       # --verbose with the scan's list: the list is what the terminal shows, the output goes to the log
       [ -z "$plan_drawn" ] && [ -n "$verbose" ] && eval "printf '%s%s %s%s\n' \"\$c_ember\" \"\$g_arrow\" \"\$st_title_$rs_n\" \"\$c_reset\""
@@ -565,8 +580,11 @@ run_step() {
       status_line ''
       end_plan
       printf '\n'
-      tail -n 15 "$log" | sed 's/^/    /' >&2
-      die "$(eval "printf %s \"\$st_title_$rs_n\"") failed"
+      # linux.py ends with "cinder: " and the reason: that says it, and the rest is in the log.
+      rs_why=$(tail -c "+$((rs_from + 1))" "$log" | sed '/^[[:space:]]*$/d' | tail -n 1)
+      case $rs_why in 'cinder: '?*) rs_why=": ${rs_why#cinder: }" ;; *) rs_why='' ;; esac
+      if [ -z "$rs_why" ] || [ -n "$verbose" ]; then tail -n 15 "$log" | sed 's/^/    /' >&2; fi
+      die "$(eval "printf %s \"\$st_title_$rs_n\"") failed$rs_why"
    fi
    return 0
 }
@@ -872,6 +890,10 @@ detect_system() {
    # The installers' os-arch names: Linux uses aarch64, macOS arm64.
    [ "$os" = linux ] && [ "$arch" = arm64 ] && arch=aarch64
    osarch=$os-$arch
+   # Before anything else is asked for. (An installed Cinder shows by itself that the system is fine.)
+   if [ "$os" = linux ] && [ ! -f "$conf" ] && [ ! -f "$state_dir/linux.json" ]; then
+      case $action in install | repair | update) linux_libc ;; esac
+   fi
    if ! need curl; then
       need wget || die "needs curl or wget"
       # (an uninstall downloads nothing)
@@ -2167,12 +2189,16 @@ stock_discord() {
    return 1
 }
 
+# two_discords: Replace mode beside a regular Discord, whose own menu entry Cinder doesn't touch.
+two_discords() { [ "$os" = linux ] && [ "$mode" = replace ] && stock_discord; }
+
 # What will happen, in a few plain lines, before the one question.
 plain_plan() {
    section "Cinder will"
    win_plan=
    [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app${pick_version:+ ($pick_version)} from Discord ($(human "${pick_size:-0}"))"
-   if [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
+   if two_discords; then plan_line "add a second Discord to your app menu, which opens with Cinder; your regular Discord stays as it is"
+   elif [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
    else plan_line "be its own app in your menu; your regular Discord stays as it is"; fi
    [ -n "$want_phoenix" ] && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
@@ -2216,6 +2242,12 @@ pkg_names() {
          apt:venv) pn_p=python3-venv ;;
          *:tar) pn_p=tar ;;
          *:dialog) pn_p=zenity ;;
+         *:open) pn_p=xdg-utils ;;
+         *:wayland-clip) pn_p=wl-clipboard ;;
+         *:x11-clip) pn_p=xclip ;;
+         apt:notify) pn_p=libnotify-bin ;;
+         zypper:notify) pn_p=libnotify-tools ;;
+         *:notify) pn_p=libnotify ;;
          *:brotli) pn_p=brotli ;;
          *) pn_p= ;;
       esac
@@ -2241,6 +2273,37 @@ pkg_hint() {
    [ -n "$ph_pm" ] && ph_p=$(pkg_names "$ph_pm" "$@")
    if [ -n "$ph_p" ]; then printf '%s %s' "$(pkg_cmd "$ph_pm")" "$ph_p"
    else printf "install %s with your distribution's package manager" "$(pkg_names apt "$@")"; fi
+}
+
+# The C library that Discord's new app and Cinder are made for (runtime/tools/check_linux_abi.py refuses a release
+# that needs a newer one).
+GLIBC_MIN=2.35
+
+# linux_libc: stops before the first question, download or missing program on a system where Discord's new app can't start. What
+# cannot be read stops nothing: linux.py looks again, with the real files. Tests: CINDER_TEST_OS_RELEASE and
+# CINDER_TEST_LOADER in a dry run.
+linux_libc() {
+   ll_os=/etc/os-release ll_ld=/lib64/ld-linux-x86-64.so.2
+   [ -n "$dry_run" ] && ll_os=${CINDER_TEST_OS_RELEASE:-$ll_os} ll_ld=${CINDER_TEST_LOADER:-$ll_ld}
+   # NixOS has no loader where other systems' programs look for it. nix-ld puts one there, and an FHS environment too.
+   if grep -qE '^ID="?nixos"?$' "$ll_os" 2>/dev/null && [ -z "${NIX_LD:-}" ] &&
+      ! "$ll_ld" --version >/dev/null 2>&1; then
+      die "NixOS can't start Discord's new app as it is. Turn on nix-ld (programs.nix-ld.enable = true;), or run this installer in an FHS environment such as steam-run. Cinder has not been tested on NixOS. Nothing was changed."
+   fi
+   ll_v=$(getconf GNU_LIBC_VERSION 2>/dev/null) || ll_v=
+   if [ -z "$ll_v" ]; then
+      ll_v=$(ldd --version 2>&1 | head -n 1)
+      case $ll_v in
+         musl*) die "This system uses musl. Discord's new app and Cinder are made for glibc $GLIBC_MIN or newer, so they can't run here. Nothing was changed." ;;
+      esac
+   fi
+   ll_v=$(printf '%s\n' "$ll_v" | sed -n 's/.*[^0-9.]\([0-9][0-9]*\.[0-9][0-9]*\)[0-9.]*$/\1/p')
+   [ -n "$ll_v" ] || { vlog "glibc: version unknown"; return 0; }
+   vlog "glibc $ll_v"
+   if [ "${ll_v%.*}" -lt "${GLIBC_MIN%.*}" ] || { [ "${ll_v%.*}" -eq "${GLIBC_MIN%.*}" ] && [ "${ll_v#*.}" -lt "${GLIBC_MIN#*.}" ]; }; then
+      die "This system has glibc $ll_v. Discord's new app and Cinder need $GLIBC_MIN or newer, which Ubuntu 22.04, Debian 12, Fedora 36 and later have. Nothing was changed."
+   fi
+   return 0
 }
 
 # Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and python3-venv only when a
@@ -2302,6 +2365,25 @@ pf_missing() {
    need tar || miss="$miss tar"
 }
 
+# helpers_missing: of the programs plugins use while Discord runs, what this system lacks: oh_what in words and
+# oh_f as package hints. The same as linux.py's doctor_helpers. Nothing needs them, so nothing asks.
+helpers_missing() {
+   oh_f='' oh_what=''
+   need notify-send || { oh_f="$oh_f notify"; oh_what="$oh_what, notifications"; }
+   if [ -n "${WAYLAND_DISPLAY:-}" ]; then need wl-copy || { oh_f="$oh_f wayland-clip"; oh_what="$oh_what, copying"; }
+   else need xclip || need xsel || { oh_f="$oh_f x11-clip"; oh_what="$oh_what, copying"; }; fi
+   need zenity || need kdialog || { oh_f="$oh_f dialog"; oh_what="$oh_what, choosing files"; }
+   need xdg-open || { oh_f="$oh_f open"; oh_what="$oh_what, opening links"; }
+   oh_what=${oh_what#, }
+   [ -n "$oh_f" ]
+}
+helpers_note() {
+   [ "$os" = linux ] && [ "$action" = install ] && helpers_missing || return 0
+   say "Some plugins need programs that this system doesn't have ($oh_what)." | wrap $(($(cols) - 2)) | sed 's/^/  /'
+   # shellcheck disable=SC2086  # feature names, one word each
+   say "  To add them: $(pkg_hint $oh_f)"
+}
+
 source_fallback() {
    here=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
    if [ -f "$here/../install-linux.sh" ]; then
@@ -2347,7 +2429,7 @@ patch_source() {
 }
 
 # Replace: a `discord` command that starts Cinder (an existing one is kept and put back on
-# uninstall). Alongside: a "Cinder" menu entry. Both are listed in installer-undo, which
+# uninstall). Alongside: a "Cinder" menu entry and its icon. All are listed in installer-undo, which
 # `cinder --uninstall` and --uninstall here work through.
 
 # own_backup: is backup/bin, where the user's own `discord` waits, really in Cinder's folder? This script makes
@@ -2379,6 +2461,8 @@ keep_once() {
    return 1
 }
 
+ICON_MARK="Cinder's mark"   # in dev.inimi.Cinder.svg
+
 linux_mode() {
    # Switching modes or reinstalling: put back what the last install's extras replaced. Only now,
    # after linux.py succeeded: a failed install keeps the old mode's extras and its undo list.
@@ -2404,6 +2488,14 @@ linux_mode() {
 exec $(sh_quote "$launcher") \"\$@\"" || {
          echo "could not write $cmd: check that its folder and $state_dir are writable"; fail_step; return 1; }
    else
+      # Cinder's icon, where every desktop looks for it. One of that name that isn't Cinder's stays, and is used.
+      icon=$data_home/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg icon_name=dev.inimi.Cinder
+      if there "$icon" && ! ours "$icon" "$ICON_MARK"; then :
+      elif [ -f "$work/bundle/dev.inimi.Cinder.svg" ] && add_undo "remove	$icon	$ICON_MARK" &&
+         write_file "$icon" 644 "$(cat "$work/bundle/dev.inimi.Cinder.svg")"; then
+         # (GTK reads its icon cache again when the folder is newer)
+         act touch "$data_home/icons/hicolor"
+      else icon_name=com.discord.libdiscord; fi
       entry=$apps/dev.inimi.Cinder.desktop
       add_undo "remove	$entry	X-Cinder=true" && write_file "$entry" 644 "[Desktop Entry]
 Type=Application
@@ -2411,8 +2503,9 @@ Name=Cinder
 Comment=Discord with Cinder
 Exec=\"$launcher\" %U
 TryExec=$launcher
-Icon=com.discord.libdiscord
+Icon=$icon_name
 Categories=Network;InstantMessaging;
+StartupWMClass=com.discord.libdiscord
 Terminal=false
 X-Cinder=true" || { echo "could not write $entry: check that its folder and $state_dir are writable"; fail_step; return 1; }
       need update-desktop-database && act update-desktop-database "$apps"
@@ -2459,12 +2552,12 @@ undo_why() { echo "$*"; printf '%s\n' "$*" >>"$work/undo.why"; }
 # ours), restore a backup. A line that fails stays in the list (its backup with it: linux.py
 # --uninstall keeps backup/ then); the rest go. In an uninstall (undo_all) that includes a restore
 # whose backup is gone or whose place is taken; an install goes on with what is there.
-# undo_line_ok WHAT A B: the installer writes only these: remove of its `discord` or its menu entry, each with
-# its mark, and restore of the user's own `discord`. A damaged or foreign line touches nothing.
+# undo_line_ok WHAT A B: the installer writes only these: remove of its `discord`, its menu entry or its icon, each
+# with its mark, and restore of the user's own `discord`. A damaged or foreign line touches nothing.
 undo_line_ok() {
    case $2 in /*) ;; *) return 1 ;; esac
    case $1 in
-      remove) case "${2##*/} $3" in "discord cinder-install" | "dev.inimi.Cinder.desktop X-Cinder=true") return 0 ;; *) return 1 ;; esac ;;
+      remove) case "${2##*/} $3" in "discord cinder-install" | "dev.inimi.Cinder.desktop X-Cinder=true" | "dev.inimi.Cinder.svg $ICON_MARK") return 0 ;; *) return 1 ;; esac ;;
       restore)
          case $3 in /*/discord | /discord) ;; *) return 1 ;; esac
          [ "$2" = "$state_dir/backup/bin/discord" ] ;;
@@ -2544,7 +2637,7 @@ drop_undo() {
 
 # installer-undo's whole lines (a last one without its line end was cut off). It can be missing too, so
 # an uninstall adds those that belong there by what linux_mode makes: its `discord`, the user's own in
-# backup/ (which goes back after Cinder's is removed: first in the list) and the "Cinder" menu entry.
+# backup/ (which goes back after Cinder's is removed: first in the list), the "Cinder" menu entry and its icon.
 # The same as linux.py's undo_lines.
 undo_lines() {
    undo=$state_dir/installer-undo
@@ -2561,6 +2654,7 @@ undo_lines() {
    [ -n "${undo_all:-}" ] || return 0
    undo_line_for "$ul_cmd" cinder-install
    undo_line_for "$ul_entry" X-Cinder=true
+   undo_line_for "$data_home/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg" "$ICON_MARK"
    return 0
 }
 undo_line_for() {
@@ -2618,7 +2712,8 @@ save_record() {
 summary_install() {
    section "Done"
    if [ "$os" = linux ]; then
-      if [ "$mode" = replace ]; then open_line="Open Discord from your app menu, as always."
+      if two_discords; then open_line="Your app menu has two Discords now. The one called \"Discord (Cinder)\" opens it with Cinder, and so does $(cinder_cmd)."
+      elif [ "$mode" = replace ]; then open_line="Open Discord from your app menu, as always."
       else open_line="Open Cinder from your app menu."; fi
    elif [ "$mode" = replace ]; then open_line="Open Discord, as always."
    else open_line="Open Cinder from Applications or the Dock."; fi
@@ -2643,12 +2738,14 @@ summary_install() {
       [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then later="Run $(cinder_cmd) --update to update Cinder or $(cinder_cmd) --uninstall to remove it."
+   later2=''
+   if [ "$os" = linux ]; then later="To update Cinder: $(cinder_cmd) --update" later2="To remove it: $(cinder_cmd) --uninstall"
    else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
       ${login_line:+"$login_line"} \
-      "$later"
+      "$later" "$later2"
+   helpers_note
    [ -n "$win" ] && win_done
    return 0
 }
@@ -2690,10 +2787,13 @@ do_uninstall() {
    phoenix_leftovers
    find_phoenix
    show_facts
+   # (a first install that failed leaves no record: the folder has a mark that Cinder downloaded it)
+   if [ "$os" = linux ] && [ -z "$prev_owned" ] && cinders_phoenix "${dir_arg:-$owned_default}"; then prev_owned=${dir_arg:-$owned_default}; fi
    # (install.conf can be missing too: anything still there of Cinder's is something to do)
    [ -n "$installed_version" ] || [ -f "$bindir/cinder" ] 2>/dev/null || [ -d "$home/Applications/Cinder.app" ] ||
       { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
-      { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
+      { [ -n "$prev_owned" ] && [ -n "$tty_in" ] && [ -z "$keep_phoenix" ]; } ||
+      { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; [ -z "$prev_owned" ] || say "  $(phoenix_stays)"; return 0; }
    # (linux.py refuses this too; here before the first step has changed anything)
    [ "$os" = linux ] && [ -n "$purge" ] && [ -L "$state_dir" ] &&
       die "$(tilde "$state_dir") is a link, and --purge does not delete through a link. Nothing was removed. Uninstall without --purge, then look into the folder it leads to: it can hold other files too. Remove only what you know is Cinder's, and the link."
@@ -2725,13 +2825,17 @@ do_uninstall() {
    section "Done"
    box "Cinder is uninstalled${dry_run:+ (dry run: nothing changed)}" \
       "Discord's own files were never changed." \
-      "$([ -n "$purge" ] && echo "Settings and plugins were deleted." || echo "Settings and plugins stay in $(tilde "$state_dir")")"
+      "$([ -n "$purge" ] && echo "Settings and plugins were deleted." || echo "Settings and plugins stay in $(tilde "$state_dir")")" \
+      "$([ -z "$prev_owned" ] || [ -n "$remove_owned" ] || phoenix_stays)"
    # files Cinder did not put into its own folders (linux.py remove_folder leaves them)
    if [ "$os" = linux ] && [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
       du_own=$(cd "$state_dir" 2>/dev/null && find app app.new app.old app.prev app.failed updates runtime ! -type d 2>/dev/null | head -n 10)
       [ -z "$du_own" ] || say "  Still in $(tilde "$state_dir"), Cinder did not put it there: $(printf '%s' "$du_own" | tr '\n' ',' | sed 's/,/, /g')"
    fi
 }
+
+# (nothing for one that somebody deleted by hand)
+phoenix_stays() { [ ! -d "$prev_owned" ] || printf '%s' "Discord's app that Cinder downloaded stays in $(tilde "$prev_owned")."; }
 
 same_folder() { [ "$1" = "$2" ] || { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" && pwd -P)" = "$(cd "$2" && pwd -P)" ]; }; }
 
@@ -3092,8 +3196,12 @@ Uninstall: remove Cinder.\" with title \"Cinder\" buttons {\"$c\", \"$b\", \"$a\
 gui_note() {
    if [ "$os" = macos ] && need osascript && [ -z "$dry_run" ]; then
       osascript -e "display notification \"$1\" with title \"Cinder\"" >/dev/null 2>&1
-   elif need notify-send && [ -z "$dry_run" ]; then
-      notify-send -a Cinder "Cinder" "$1" >/dev/null 2>&1
+   elif [ -z "$dry_run" ]; then
+      { need notify-send && notify-send -a Cinder "Cinder" "$1"; } >/dev/null 2>&1 ||
+         { need gdbus && gdbus call --session --timeout 5 --dest org.freedesktop.Notifications \
+              --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify \
+              Cinder 0 "" Cinder "$1" "[]" "{}" 10000; } >/dev/null 2>&1 ||
+         { need kdialog && kdialog --title Cinder --passivepopup "$1" 10; } >/dev/null 2>&1
    fi
    return 0
 }

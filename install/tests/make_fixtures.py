@@ -159,7 +159,8 @@ def main(out=None):
     t = io.BytesIO()
     with tarfile.open(fileobj=t, mode="w:gz") as tf:
         for name, data in (("libcinder.so", ELF_X64), ("cinder-scan", ELF_X64),
-                           ("patcher/linux.py", b"# fake linux.py\n"), ("VERSION", b"0.9.0+fake\n")):
+                           ("patcher/linux.py", b"# fake linux.py\n"), ("VERSION", b"0.9.0+fake\n"),
+                           ("dev.inimi.Cinder.svg", b"<svg><!-- Cinder's mark --></svg>\n")):
             info = tarfile.TarInfo(name)
             info.size = len(data)
             info.mode = 0o755
