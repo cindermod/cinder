@@ -234,6 +234,26 @@ int main() {
         m.end(); m.start();
         check("... and at the start after that", m.now["A"] == !off && m.ran("a.js") == !off && !m.asks("a.js"));
     }
+    // a new file has one switch, under its own name: the last click before the restart counts
+    for (bool on : {false, true}) {
+        m = Machine(); m.start(); m.say("a.js", true); m.flip("a.js", true); m.flip("a.js", false);
+        if (on) m.flip("a.js", true);
+        m.end(); m.start();
+        check(on ? "allowed, off and on again: on" : "allowed, then off: off", m.ran("a.js") && m.now["A"] == on);
+        m.end(); m.start();
+        check("... and at the start after that", m.ran("a.js") == on && m.now["A"] == on);
+    }
+    // a plugin that is called like its file: that switch is its own
+    for (bool clicked : {false, true}) {
+        m = Machine(); m.defines["a.js"] = {"a.js"}; m.start();
+        if (clicked) m.flip("a.js", true);
+        m.say("a.js", true); m.end(); m.start();
+        check("called like its file: on after Allow", m.ran("a.js") && m.now["a.js"]);
+        m.end(); m.start();
+        check("... and it keeps its settings", m.ran("a.js") && m.now["a.js"] && m.disk["a.js"]);
+        m.flip("a.js", false); m.end(); m.start();
+        check("... also when it is switched off", !m.ran("a.js") && m.disk.count("a.js") && !m.disk["a.js"]);
+    }
     // what is no "off" by the user: a switch that could not be turned on, and Cinder's list
     for (bool linked : {false, true}) {
         m = Machine(); m.start(); m.say("a.js", true); m.end();

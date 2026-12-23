@@ -476,10 +476,13 @@ private:
         nlohmann::json about;
         if (!host.run(u.files, about) || !about.is_array()) return false;   // its part of the record stays: tried again at the next start
         const nlohmann::json was = entry_of(record, u.files.key);
-        const bool said_yes = flag_of(was, "fresh"), turn_on = flag_of(was, "turnOn");
-        bool set = false, kept = true;
+        // Until its first run a file has one switch, under its own name. On means yes for what it defines, also when the
+        // user had it off in between (switched_off).
+        const bool said_yes = flag_of(was, "fresh") || (names_of(was).empty() && host.on(u.files.key)), turn_on = flag_of(was, "turnOn");
+        bool set = false, kept = true, own_name = false;   // own_name: one of its plugins is called like the file
         for (nlohmann::json& a : about) {
             std::string name = text_of(a, "name");
+            own_name = own_name || name == u.files.key;
             if (said_yes && (turn_on || !host.has_switch(name))) {   // the user has just allowed it
                 kept = host.set_switch(name, true) && kept;
                 set = true;
@@ -489,7 +492,7 @@ private:
             by_name[name] = &u - items.data();
             host.loaded(name);
         }
-        if (said_yes) host.drop(u.files.key);   // the switch it had under its file name
+        if (said_yes && !own_name) host.drop(u.files.key);   // the switch it had under its file name
         // A switch that isn't on the disk is lost with this session. Then the record keeps the answer, and the
         // next start turns it on again.
         if (set) kept = host.flush() && kept;
