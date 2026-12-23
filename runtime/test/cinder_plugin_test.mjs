@@ -5,6 +5,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { dataFolder, devLog } from "../tools/cinder-plugin.mjs";
 import { check, done, ok, R, tempDir } from "./harness.mjs";
 
@@ -55,6 +56,12 @@ const example = /```tsx\n([^]*?)```/.exec(readFileSync(join(R, "..", "docs", "wr
 writeFileSync(at("copyMessageThing", "index.tsx"), example);
 result = JSON.parse(run("check", "copyMessageThing", "--json").out);
 check("the example in the docs passes every check", [example.includes("CopyMessageThing"), result.ok, result.types, result.diagnostics], [true, true, [], []]);
+
+// ... and its test, beside the plugin, as the docs say.
+const exampleTest = /```js\n([^]*?)```/.exec(readFileSync(join(R, "..", "docs", "writing-plugins.md"), "utf8"))[1];
+writeFileSync(at("copyMessageThing", "test.mjs"), exampleTest.replace("/path/to/cinder/runtime/test/harness.mjs", pathToFileURL(join(R, "test", "harness.mjs")).href));
+const own = spawnSync(process.execPath, [at("copyMessageThing", "test.mjs")], { cwd, encoding: "utf8" });
+ok("the test in the docs passes in the plugin's own folder", own.status === 0 && own.stdout.includes("6/6 passed"), own.stdout + own.stderr);
 
 // A folder brought from elsewhere: its own tsconfig.json knows nothing of Cinder, and is left as it is.
 mkdirSync(at("port"));

@@ -93,6 +93,7 @@ time limit.
   in `.cinder/` that `cinder-plugin` writes for your computer (git leaves it out). A type error doesn't stop `dev`.
 - npm libraries: `npm install` them in the plugin's folder and import them. They are built into the file. They must work
   without Node and without a web page.
+- `moment` isn't in `@webpack/common`: `npm install moment`, or use `DateUtils` from there.
 - `dev` never replaces a file in the user plugins folder that it didn't make, unless you say `--force`.
 - `cinder-plugin dev --data <folder>` is for a Cinder with another [data folder](#cinders-folder).
 
@@ -141,14 +142,14 @@ export default definePlugin({
 });
 ```
 
-In a checkout of Cinder you can test it without Discord. Put the plugin into `runtime/plugins/copyMessageThing/` and the
-following into `runtime/test/copyMessageThing_test.mjs`. Run
-`node runtime/test/copyMessageThing_test.mjs` and expect **6/6 passed**. The test records copies
+You can test what it does without Discord, with the repository you got `cinder-plugin` from. Save the following as
+`copyMessageThing/test.mjs`, put the path of your `cinder` folder into its first line, run `node copyMessageThing/test.mjs`
+and expect **6/6 passed**. The test records copies
 in an array. Give the fake host both setting callbacks so that changing the switch persists.
 Open the menu before invoking each action so its handler gets the current message.
 
 ```js
-import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "/path/to/cinder/runtime/test/harness.mjs";
 
 const copies = [], stored = new Map();
 const C = bootCinder({
@@ -157,7 +158,7 @@ const C = bootCinder({
     pluginEnabled: () => true, now: () => 1000,
     copy: text => copies.push(text), toast: () => true
 });
-const { default: P } = await bundle("plugins/copyMessageThing", { imports: BOOT_IMPORTS });
+const { default: P } = await bundle(import.meta.dirname, { imports: BOOT_IMPORTS });
 C.sync();
 
 function click(guild_id) {
@@ -173,6 +174,20 @@ check("server", click("3"), "https://discord.com/channels/3/7/42");
 check("direct message", click(undefined), "https://discord.com/channels/@me/7/42");
 done();
 ```
+
+The other ways into a plugin, once `C.sync()` has started it:
+
+| To test | Call |
+|---|---|
+| a `flux` handler | `C.flux("MESSAGE_CREATE", JSON.stringify({ t: "MESSAGE_CREATE", op: 0, d: message }))`: the whole gateway frame, with Discord's snake_case fields |
+| a `gateway` handler | `C.intercept("MESSAGE_CREATE", frame)`, the same frame. It returns the new frame, `"DROP"`, or `""` for no change |
+| an `httpRequest` or `httpResponse` handler, `onBeforeMessageSend` | `await C.http("req:POST /channels/:id/messages", "/channels/7/messages", 0, body)`, or `"res:GET ..."` with the status. It returns the new body, or `""` |
+| a command | `C.runCommand("/name option:value", channelId)`. It returns whether one matched |
+
+Then wait a few turns with `await new Promise(setImmediate)` for what is `async`. `setTimeout` and `console` are Cinder's in a test: a timer
+runs only when you move `now` and call `C.tick()`, and `console.log` goes to the `log: (level, text) => ...` that you give `bootCinder`. Print with
+`process.stdout.write`. A native function that you don't give returns `undefined`. A plugin that has `commands` and imports
+nothing from `@api/Commands` needs that in the test: `imports: [...BOOT_IMPORTS, "@api/Commands"]`. (In Discord it is always there.)
 
 For a **user menu**, call `JSON.parse(C.navMenu("user-context", userId, guildId))`.
 This returns an array. Find the item by ID and invoke
@@ -197,7 +212,8 @@ nothing, or its promise fails.
 2. Copy the plugin's folder to a place of your own. Keep its authors, copyright and license, and write down the commit it is from.
 3. Run `cinder-plugin check <folder>`. It lists everything the plugin imports that Cinder doesn't have, with what to use instead.
 4. Replace the `patches`, with the table below. Take one visible effect first, and leave the rest out until that works.
-5. Run `cinder-plugin dev <folder>` and try it. For a plugin that comes with Cinder, also write [a test](#testing).
+5. Run `cinder-plugin dev <folder>` and try it. Without Discord, [a test](#add-a-message-menu-action) can click its menu item and send it events.
+   A plugin that comes with Cinder needs [one](#testing).
 
 ### Your patch did X, use Y
 
@@ -224,7 +240,7 @@ nothing, or its promise fails.
 | used `findByProps`, `findStore`, `findComponentByCode` | import the store or function from `@webpack/common`. `findStore` and `findByProps` find what is there and nothing else, so look at the [API table](#api) |
 | used CSS or `managedStyle` | a `.css` file that a plugin imports is left out, and the build says so. Use a `style` prop on your own elements ([what it knows](#elements-in-phoenixs-ui)). Discord's own elements can't be styled: that is what [themes](themes.md) are for |
 | used `document`, `window` or a React ref | nothing: there is no web page. An API that draws elements takes its place |
-| used `native.ts`, Electron or Node | `fetch`, `DataStore`, `openFile`, `openUrl`. A plugin that comes with Cinder can have a [native.cpp](#a-plugin-that-comes-with-cinder) |
+| used `native.ts`, Electron or Node | `native.ts` is left out, and the check says so. `fetch`, `DataStore`, `openFile`, `openUrl`. A plugin that comes with Cinder can have a [native.cpp](#a-plugin-that-comes-with-cinder) |
 | changed how Discord itself draws or decides something | mostly not from JavaScript. See [Not available](#not-available-phoenix-is-not-a-web-app) |
 
 Each of them is described under [the fields of definePlugin](#defineplugin-fields) and [API](#api), with where it works: some
