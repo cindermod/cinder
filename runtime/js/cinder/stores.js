@@ -44,13 +44,19 @@ C.namesVersion = () => namesVersion;
 const userName = u => `${u.username}\0${u.global_name ?? u.globalName ?? ""}`;
 
 // ---- records (raw Discord objects plus the camelCase fields Discord's client records have) ----
-export function putUser(u) {
+function putUser(u) {
     if (!u?.id) return undefined;
     const prev = users.get(u.id) ?? {};
     const before = prev.id ? userName(prev) : null;
-    const user = Object.assign(prev, u);
-    user.globalName = user.global_name ?? user.globalName ?? null;
+    const user = asUser(Object.assign(prev, u));
     if (before !== null && before !== userName(user)) namesVersion++;
+    users.set(u.id, user);
+    return user;
+}
+// Gives a raw user what Discord's user objects have, without storing it.
+export function asUser(user) {
+    if (!user?.id) return undefined;
+    user.globalName = user.global_name ?? user.globalName ?? null;
     user.avatarDecorationData = user.avatar_decoration_data ?? user.avatarDecorationData;
     user.tag = user.discriminator && user.discriminator !== "0" ? `${user.username}#${user.discriminator}` : user.username;
     user.isBot ??= () => !!user.bot;
@@ -58,7 +64,6 @@ export function putUser(u) {
     user.getAvatarURL ??= (_g, size = 128) => user.avatar
         ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.${user.avatar.startsWith("a_") ? "gif" : "webp"}?size=${size}`
         : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
-    users.set(u.id, user);
     return user;
 }
 
