@@ -49,7 +49,8 @@ export function removeNotices(match) {
     for (let i = noticesQueue.length; i--;) if (match(noticesQueue[i])) noticesQueue.splice(i, 1);
     if (currentNotice && match(currentNotice)) void popNotice();
 }
-C.pluginHooks.add({ stop(p) { removeNotices(n => n.cinderOwner === p.name); } });
+C.dropNotices = name => removeNotices(n => n.cinderOwner === name);   // (js/cinder.js: its start failed)
+C.pluginHooks.add({ stop(p) { C.dropNotices(p.name); } });
 
 let account = "0";   // the user id of the last sign-in, "0" when it isn't known
 const ofAccount = n => n.cinderOwner != null && !n.everyAccount;
@@ -94,6 +95,8 @@ export function nextNotice() {
 C.noticeEvent = (id, what) => {
     const n = currentNotice;
     if (!n || String(n.cinderId) !== String(id)) return;
+    // Work that a plugin left behind can show one after it was switched off: nothing of it runs any more.
+    if (n.cinderOwner != null && C.startOf(n.cinderOwner) === 0) return removeNotices(x => x === n);
     try {
         if (what === "button") C.runAs(n.cinderOwner, n.callback, n, { event: undefined });
         else {   // closed with Dismiss, or Discord wouldn't keep it in the bar

@@ -744,6 +744,7 @@ const handlers = {
     RESUMED() {
         if (login || resuming) login = resuming ?? { id: undefined };
         resuming = null;
+        if (login?.id) C.noticeAccount?.(login.id);   // (@api/Notices)
     },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     // Discord sends one per server you share with the user: the same news several times.

@@ -8,8 +8,9 @@ const settings = new Map([["Cinder.welcomeSeen", "true"]]);
 const C = bootCinder({
     pluginEnabled: name => on.has(name), settingGet: (p, k) => settings.get(`${p}.${k}`),
     noticeShow: (id, text, button, colour, account) => !!up.push({ id, text, account }), noticeClear: id => cleared.push(id),
-});
+}, { allowErrors: /Broken/ });
 const { showNotice, noticesQueue } = await bundle("@api/Notices", { imports: BOOT_IMPORTS });
+const { definePlugin } = C;
 const wait = () => new Promise(setImmediate);
 const texts = () => up.splice(0).map(n => [n.text, n.account]);
 const as = (plugin, notice) => C.runAs(plugin, () => showNotice(notice));
@@ -65,4 +66,42 @@ as("Alpha", { message: "five", onClosed: () => closed++ });
 check("Discord wouldn't keep it: not closed by the user, and the next one comes", [closed, seen().map(t => t[0])], [0, ["five"]]);
 close();
 check("closed by the user", closed, 1);
+
+// Back to the first account by a resume, without a READY
+as("Alpha", { message: "about the second" });
+seen();
+cleared.length = 0;
+C.intercept("send:6", JSON.stringify({ op: 6, d: { token: "x", session_id: "s100000000000000001" } }));
+C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} }));
+await wait();
+as("Alpha", { message: "about the first" });
+check("another account resumes: the old notice goes, a new one is the resumed account's", [cleared.length, seen()], [1, [["about the first", "100000000000000001"]]]);
+close();
+
+// A plugin that doesn't run
+cleared.length = 0;
+const ran = [];
+const press = async () => { C.noticeEvent(last, "button"); await wait(); };
+on.add("Broken").add("Off");
+definePlugin({ name: "Broken", authors: [], start() {
+    for (const message of ["b1", "b2"]) showNotice({ message, buttonText: "x", callback: () => ran.push(message) });
+    throw new Error("no");
+} });
+C.sync();
+await wait();
+check("its start failed: its notices go", [seen().map(t => t[0]), cleared.length, noticesQueue.length], [["b1"], 1, 0]);
+await press();
+let late;
+definePlugin({ name: "Off", authors: [], start() { late = C.claim(() => showNotice({ message: "late", buttonText: "x", callback: () => ran.push("late") })); } });
+C.sync();
+on.delete("Off");
+C.sync();
+C.callOwned(late);
+as(null, { message: "the core's", buttonText: "x", callback: ({ dismiss }) => { ran.push("core"); dismiss(); } });
+check("work it left behind shows one", seen().map(t => t[0]), ["late"]);
+cleared.length = 0;
+await press();
+check("... its button runs nothing and takes it back, the next one comes", [ran, cleared.length, seen().map(t => t[0])], [[], 1, ["the core's"]]);
+await press();
+check("the core's own has no such owner: its button works", ran, ["core"]);
 done();
