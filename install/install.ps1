@@ -3304,6 +3304,8 @@ function Main {
         try { [Net.ServicePointManager]::SecurityProtocol = $tlsBefore } catch { }   # (with irm | iex it is the user's own session)
         if ($script:PlanTop -ge 0) { End-Plan }
         Set-Cursor $true
+        # (Do-Install says it at its end, which an install that failed after the files were replaced doesn't get to)
+        if ($result -ne 'ok') { foreach ($k in Kept-Lines) { Say "  $k" } }
         Keep-Log $result
         if ($DryRun -and $env:CINDER_TEST_SCREEN) { Save-Screen $env:CINDER_TEST_SCREEN }
         Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue
