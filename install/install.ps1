@@ -1847,7 +1847,7 @@ function Do-Install {
     Run-Step $sReg { Register-Cinder $mode $gate $desk }
     Run-Step $sBuild { First-Build }
     End-Plan
-    $how = if ($script:MapGone) { $null } else { Patch-Source }
+    $how = if ($script:MapGone -or $script:InUse) { $null } else { Patch-Source }
     foreach ($line in $how) { Say $line }
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $sub = if ($script:Side -ne 'stable') { "\$($script:Side)" } else { '' }
@@ -1865,16 +1865,21 @@ function Do-Install {
         Box @(
             "Cinder $($script:ReleaseBuild) installed$dr",
             "Mode:       $mode$(if ($script:MapGone) { ", but paused for Discord $($script:PhxVersion): the patch map it needs doesn't fit it now" }
+                elseif ($script:InUse) { ', but Discord was opened during setup' }
                 elseif ($script:LCfg['paused']) { ", but off for Discord $($script:LCfg['paused']): it does not work with Cinder yet" })",
             "Phoenix:    $($script:PhxVersion) in $(Short $script:Phx)",
             "Where:      $(Short $script:AppDir)",
             "Start:      $start",
             "Update:     $update",
             "Uninstall:  Settings > Apps > Installed apps > $($script:LnkName), or the same with -Uninstall$(if ($script:Side -ne 'stable') { " -Channel $($script:Side)" })")
+        if ($script:InUse) { Say $script:InUse }
         return
     }
-    $lines = @(if ($script:MapGone) { "Cinder $($script:Release) is installed, but paused for Discord $($script:PhxVersion)$dr" } else { "Cinder $($script:Release) is ready$dr" })
+    $lines = @(if ($script:MapGone) { "Cinder $($script:Release) is installed, but paused for Discord $($script:PhxVersion)$dr" }
+        elseif ($script:InUse) { "Cinder $($script:Release) is installed, but Discord was opened during setup" }
+        else { "Cinder $($script:Release) is ready$dr" })
     if ($script:MapGone) { $lines += "The patch map it needs doesn't fit this Discord now. Until one fits or a Cinder update supports it, Discord opens without Cinder." }
+    elseif ($script:InUse) { $lines += $script:InUse }
     elseif ($script:LCfg['paused']) { $lines += "Discord $($script:LCfg['paused']) does not work with Cinder yet. Until it does, Discord opens without Cinder." }
 
     $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or '), as always." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
@@ -2328,9 +2333,17 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
     }
 }
 
+# Whether a watcher is there for what First-Build left to do. Process: the one just started. It stops at once when another
+# one is there (watch.lock), so the lock is only looked at then: this look must not be what makes the new one stop.
+function Watcher-Runs($Process) {
+    if (-not $Process) { return $false }
+    if (-not $Process.WaitForExit(5000)) { return $true }
+    return (Lock-Held (Join-Path $script:CinderHome 'watch.lock'))
+}
+
 # Cinder.exe --build-only, with the launcher's own progress (progress.txt: "<pct>\t<text>").
 function First-Build {
-    $script:MapGone = $false
+    $script:MapGone = $false; $script:InUse = $null
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     $prog = Join-Path $script:CinderHome 'progress.txt'
     if ($DryRun) {
@@ -2353,9 +2366,17 @@ function First-Build {
     }
     $p.WaitForExit()
     Scan-End
-    Start-Process $exe -ArgumentList '--watch' -WorkingDirectory $script:AppDir -WindowStyle Hidden | Out-Null
+    $watcher = $null
+    try { $watcher = Start-Process $exe -ArgumentList '--watch' -WorkingDirectory $script:AppDir -WindowStyle Hidden -PassThru }
+    catch { if ($p.ExitCode -ne 8) { throw }; Log "the watcher didn't start: $($_.Exception.Message)" }
     if ($p.ExitCode -eq 3) {   # (launcher/cinder.py EXIT_PAUSED) it paused itself: Do-Install says so at the end
         $script:MapGone = $true; $script:LCfg = To-Hash (Read-Json $script:LauncherCfg)
+        return
+    }
+    if ($p.ExitCode -eq 8) {   # (launcher/updater.py EXIT_IN_USE) Discord runs from the build before this one: nothing is wrong, Do-Install says what to do
+        $script:InUse = if (Watcher-Runs $watcher) { 'Close Discord completely. Cinder then finishes by itself in a few minutes.' }
+            else { "Close Discord completely, then open `"$($script:LnkName)`" from the Start Menu." }
+        Log "not built: Discord was opened during setup. $($script:InUse)"
         return
     }
     if ($p.ExitCode -ne 0) { throw "Cinder is installed, but setup for this version of Discord failed. See $($script:CinderHome)\launcher.log" }
