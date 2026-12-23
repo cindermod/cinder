@@ -1005,7 +1005,7 @@ def test_the_bundle_carries_the_shared_updater():
         for rel, data in (("runtime/out/libcinder.so", b"\x7fELF\x02\x01" + b"\0" * 58), ("scanner/out/cinder-scan",
                           b"\x7fELF\x02\x01" + b"\0" * 10 + b"\x02\x00\x3e\x00" + b"\0" * 44), ("LICENSE", b"l"),
                           ("THIRD_PARTY_NOTICES.md", b"n"), ("patcher/linux.py", b"#"), ("patcher/linux_update.py", b"#"),
-                          ("launcher/updater.py", b"# shared")):
+                          ("launcher/updater.py", b"# shared"), ("install/linux-pkg/dev.inimi.Cinder.svg", b"<svg/>")):
             write(os.path.join(t, rel), data)
         saved = make_manifest.REPO, make_manifest.cinder_version, sys.modules.get("check_linux_abi")
         make_manifest.REPO, make_manifest.cinder_version = t, (lambda: ("0.9.0", "0.9.0+test"))

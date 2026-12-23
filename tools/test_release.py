@@ -50,11 +50,9 @@ def linux_elf(template=make_fixtures.ELF_X64, *, library=False, machine=62, inte
 
 
 def linux_extras():
-    files = {"LICENSE": b"license", "THIRD_PARTY_NOTICES.md": b"notices", "cinder-scan": linux_elf()}
-    for n in os.listdir(os.path.join(REPO, "patcher")):
-        if n.endswith(".py") and n != "linux.py":
-            files["patcher/" + n] = b"# fixture\n"
-    return files
+    """What make_manifest.py --collect puts into the bundle, by its own list."""
+    files = {name: b"fixture\n" for _, name in make_manifest.linux_bundle_files() if name != "patcher/linux.py"}
+    return {**files, "cinder-scan": linux_elf()}
 
 
 def sha(data):

@@ -150,6 +150,15 @@ def write_script(src, dst):
         f.write(data)
 
 
+def linux_bundle_files():
+    """[(file in the checkout, name in the bundle)]: the Linux bundle without its two programs and VERSION.
+    tools/release.py checks a bundle against the same list."""
+    files = [(n, n) for n in ("LICENSE", "THIRD_PARTY_NOTICES.md")]   # Capstone (BSD) wants its notice with cinder-scan
+    files += [("patcher/" + n, "patcher/" + n) for n in app_modules(os.path.join(REPO, "patcher"))]
+    # The self-update's shared half (patcher/linux_update.py imports it from next to itself)
+    return files + [("launcher/updater.py", "patcher/updater.py")]
+
+
 def collect(dist):
     """This checkout's build outputs, renamed to asset names, into dist. Returns the names written.
     Only what was built is collected; nothing is built here."""
@@ -204,15 +213,8 @@ def collect(dist):
             # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
             # needs it, but a bundle unpacked by hand should run as it is.
             t.add(scan, "cinder-scan", filter=lambda ti: (setattr(ti, "mode", 0o755), ti)[1])
-            # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
-            for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-                t.add(os.path.join(REPO, doc), doc)
-            for name in app_modules(os.path.join(REPO, "patcher")):
-                t.add(os.path.join(REPO, "patcher", name), "patcher/" + name)
-            # The self-update's shared half (patcher/linux_update.py imports it from next to itself)
-            upd = os.path.join(REPO, "launcher", "updater.py")
-            if os.path.isfile(upd):
-                t.add(upd, "patcher/updater.py")
+            for src, name in linux_bundle_files():
+                t.add(os.path.join(REPO, *src.split("/")), name)
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)
