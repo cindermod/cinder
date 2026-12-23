@@ -383,8 +383,13 @@ def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
         import plistlib
         write(os.path.join(stock, *plat.PLIST.split("/")), plistlib.dumps({"CFBundleVersion": "127764"}))
     monkeypatch.setattr(type(plat), "image", lambda self, path: FakeImg(path))
-    monkeypatch.setattr(type(plat), "find", lambda self, img: ({"gateway_poll": 0x140}, {"rest_future_size": 8},
-                                                               ["rest_request: not here"], ["gateway_poll", "rest_request"]))
+    import buildinfo
+    ours = buildinfo.mac_finders_hash()
+
+    def find(self, img):
+        monkeypatch.setattr(buildinfo, "mac_finders_hash", lambda *a: "f" * 64)      # the files change during the scan
+        return {"gateway_poll": 0x140}, {"rest_future_size": 8}, ["rest_request: not here"], ["gateway_poll", "rest_request"]
+    monkeypatch.setattr(type(plat), "find", find)
     monkeypatch.setattr(type(plat), "REQUIRED_KEY", None)
     out = tmp_path / "out"
     path, m = mp.make_map(str(stock), "stable", "0.39.0", str(out), platform, "arm64", str(tmp_path / "work"),
@@ -397,8 +402,7 @@ def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
     assert h["patched_sha256"] == h["stock_sha256"]
     assert m["discord"].get("app_build") == ("127764" if platform == "ios" else None)
     assert m["checks"]["scanner"].startswith("python mac finders")
-    import buildinfo
-    assert buildinfo.map_finders(m) == (buildinfo.mac_finders_hash() if platform == "osx" else None)
+    assert buildinfo.map_finders(m) == (ours if platform == "osx" else None)       # the ones from before the scan
     # a head that doesn't match fails the gate
     exe = os.path.join(stock, *plat.EXE.split("/"))
     b = bytearray(open(exe, "rb").read())
