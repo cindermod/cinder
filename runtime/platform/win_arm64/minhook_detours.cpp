@@ -86,6 +86,9 @@ std::unordered_map<void*, Hook> g_hooks;
 HANDLE g_threads[kMaxThreads];
 HANDLE g_held[kMaxThreads];
 unsigned long long g_stops = 0;                   // patch() calls: writes under one stop (the test)
+ULONGLONG g_total_ms = 5000;                      // all stops together, for the whole run (the test may change it)
+ULONGLONG g_spent_ms = 0;                         // time in patch() so far, of g_total_ms
+bool g_told_spent = false;
 
 // One target and the bytes to write over it, for patch().
 struct Write {
@@ -217,7 +220,7 @@ void patch_bytes(uint8_t* out, const uint8_t* target, const uint8_t* gate) {
 }
 
 // Why open_threads() or the stopping failed; patch() logs it once the threads run again.
-enum class ListError { none, too_many, no_list, not_opened, over_budget, no_context };
+enum class ListError { none, too_many, no_list, not_opened, over_budget, no_context, not_stopped, spent };
 const char* list_error_text(ListError e) {
     switch (e) {
     case ListError::too_many: return "more threads than the list holds";
@@ -225,6 +228,8 @@ const char* list_error_text(ListError e) {
     case ListError::not_opened: return "a live thread could not be opened";
     case ListError::over_budget: return "the time budget ran out";
     case ListError::no_context: return "a stopped thread's context could not be read, and it is not ending";
+    case ListError::not_stopped: return "a live thread could not be stopped";
+    case ListError::spent: return "the time for all stops of this run is used up";
     default: return "none";
     }
 }
@@ -233,7 +238,7 @@ const char* list_error_text(ListError e) {
 // the list isn't complete (the hook then fails: nothing is stopped, nothing changed). Complete
 // means: the snapshot was made and read, every live thread of ours in it was opened (a thread that
 // ended since the snapshot is left out, as OpenThread can't find its id), at most kMaxThreads.
-int open_threads(ULONGLONG start, ListError* err) {
+int open_threads(ULONGLONG start, ULONGLONG budget, ListError* err) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snap == INVALID_HANDLE_VALUE) { *err = ListError::no_list; return -1; }
     int n = 0;
@@ -243,7 +248,7 @@ int open_threads(ULONGLONG start, ListError* err) {
     BOOL ok = Thread32First(snap, &te);
     if (!ok) e = ListError::no_list;                          // there is always one thread: ours
     for (; ok; ok = Thread32Next(snap, &te)) {
-        if (GetTickCount64() - start > kBudgetMs) { e = ListError::over_budget; break; }
+        if (GetTickCount64() - start > budget) { e = ListError::over_budget; break; }
         if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
         if (n == (int)kMaxThreads) { e = ListError::too_many; break; }
         HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | SYNCHRONIZE, FALSE, te.th32ThreadID);
@@ -321,14 +326,26 @@ int open_threads(ULONGLONG start, ListError* err) {
 // targets. Where the process forbids writable code (Arbitrary Code Guard), VirtualProtect fails
 // and the hook fails with MH_ERROR_MEMORY_PROTECT, with nothing changed.
 //
-// *written tells whether the bytes are in (all of them). The result is MH_OK, or, with *written,
-// a page's protection couldn't be set back (logged; MH_ERROR_MEMORY_PROTECT), or, without, why not.
+// *written tells whether the bytes are in (all of them): then the result is MH_OK, also when a
+// page's protection couldn't be set back (only logged: the write is done). Without, why not.
+//
+// All stops of a run together get g_total_ms, 5 s (each at most kBudgetMs of what is left): once that is
+// used up, nothing more is written, and a hook that isn't in by then stays off (logged once; the
+// batch logs which). Today every hook is made at start (see above); hooks made later, once plugins'
+// native code runs here, need their own budget.
 MH_STATUS patch(const Write* w, int count, bool* written) {
     constexpr int kRounds = 3;
     *written = false;
     if (count <= 0 || count > kMaxBatch) return MH_UNKNOWN;
+    if (g_spent_ms >= g_total_ms) {               // what isn't in by now stays off
+        if (!g_told_spent) vp_log("hook layer: %s (%llu ms): no more hooks are written", list_error_text(ListError::spent),
+                                  (unsigned long long)g_total_ms);
+        g_told_spent = true;
+        return MH_UNKNOWN;
+    }
     g_stops++;                                    // one write, however many rounds it takes
     const ULONGLONG start = GetTickCount64();
+    const ULONGLONG budget = g_total_ms - g_spent_ms < kBudgetMs ? g_total_ms - g_spent_ms : kBudgetMs;
     // every page a target touches, once (x64: 5 bytes may cross into the next page)
     uint8_t* pages[2 * kMaxBatch];
     DWORD old[2 * kMaxBatch] = {};
@@ -355,16 +372,18 @@ MH_STATUS patch(const Write* w, int count, bool* written) {
     for (int round = 0; round < kRounds && !*written; round++) {
         why = ListError::none;
         inside = false;
-        int threads = open_threads(start, &why);                                        // phase A
+        int threads = open_threads(start, budget, &why);                                        // phase A
         if (threads < 0) { st = why == ListError::too_many ? MH_ERROR_MEMORY_ALLOC : MH_UNKNOWN; break; }
         int held = 0;                                                              // phase B
         for (int i = 0; i < threads && why == ListError::none; i++) {
-            if (GetTickCount64() - start > kBudgetMs) { why = ListError::over_budget; break; }
-            if (SuspendThread(g_threads[i]) != (DWORD)-1) g_held[held++] = g_threads[i];   // else: it has ended
+            if (GetTickCount64() - start > budget) { why = ListError::over_budget; break; }
+            if (SuspendThread(g_threads[i]) != (DWORD)-1) { g_held[held++] = g_threads[i]; continue; }
+            if (WaitForSingleObject(g_threads[i], 0) == WAIT_OBJECT_0) continue;     // it has ended: runs no code
+            why = ListError::not_stopped;                                          // alive and not stopped: no write
         }
         alignas(16) CONTEXT ctx;
         for (int i = 0; i < held && why == ListError::none; i++) {
-            if (GetTickCount64() - start > kBudgetMs) { why = ListError::over_budget; break; }
+            if (GetTickCount64() - start > budget) { why = ListError::over_budget; break; }
             memset(&ctx, 0, sizeof ctx);
             ctx.ContextFlags = CONTEXT_CONTROL;
             if (!GetThreadContext(g_held[i], &ctx)) {
@@ -401,9 +420,10 @@ MH_STATUS patch(const Write* w, int count, bool* written) {
         if (!VirtualProtect(pages[k], kPage, old[k], &was)) {
             vp_log("hook layer: the protection of the page at %p could not be set back (error %lu): it stays "
                    "writable and executable", (void*)pages[k], GetLastError());
-            if (*written) st = MH_ERROR_MEMORY_PROTECT;
+            // (the bytes are in, the hook works: its answer stays MH_OK, so a unit's partner isn't left on alone)
         }
     }
+    g_spent_ms += GetTickCount64() - start;
     if (!*written)
         vp_log("hook layer: %p%s not patched: %s", (void*)w[0].target, count > 1 ? " and the others of its stop" : "",
                why != ListError::none ? list_error_text(why) : inside ? "a thread stayed inside the bytes to patch"
@@ -424,16 +444,14 @@ MH_STATUS patch_hooks(Hook** hs, size_t n) {
     std::vector<Hook*> of;
     for (size_t i = 0; i < n; i++)
         if (!hs[i]->patched) { w.push_back({(uint8_t*)hs[i]->target, hs[i]->branch}); of.push_back(hs[i]); }
-    MH_STATUS last = MH_OK;
     for (size_t at = 0; at < w.size(); at += kMaxBatch) {
         const int k = (int)(w.size() - at < (size_t)kMaxBatch ? w.size() - at : (size_t)kMaxBatch);
         bool written = false;
         MH_STATUS st = patch(w.data() + at, k, &written);
         if (!written) return st;
         for (int j = 0; j < k; j++) of[at + j]->patched = true;
-        if (st != MH_OK) last = st;
     }
-    return last;
+    return MH_OK;
 }
 
 void set_cell(void* volatile* cell, void* to) {
@@ -473,6 +491,7 @@ MH_STATUS set_enabled(void* target, bool on) {
             if (h.enabled != on && (!on || h.patched)) {
                 set_cell(h.cell, on ? h.detour : h.real);
                 h.enabled = on;
+                h.queued = false;                 // as MinHook: a hook switched now isn't queued any more
             }
         }
         return st;
@@ -490,7 +509,8 @@ MH_STATUS set_enabled(void* target, bool on) {
     }
     set_cell(h.cell, on ? h.detour : h.real);
     h.enabled = on;
-    return st;                                    // MH_OK, or the page's protection not set back
+    h.queued = false;                             // as MinHook: a hook switched on its own isn't queued any more
+    return st;
 }
 
 MH_STATUS queue(void* target, bool on) {
@@ -522,7 +542,7 @@ MH_STATUS remove_locked(void* target) {
     if (!written) return st;
     set_cell(h.cell, h.target);                   // the gate (never freed) now reaches the target
     g_hooks.erase(it);
-    return st;                                    // MH_OK, or the page's protection not set back
+    return st;
 }
 
 }  // namespace
@@ -626,7 +646,7 @@ MH_STATUS WINAPI MH_ApplyQueued(VOID) {
             h.enabled = h.queue_enable;
         }
     }
-    return st;                                    // MH_OK, or a page's protection not set back
+    return st;
 }
 
 // For test/minhook_detours_test.cpp: how many writes under a stop of the other threads were made (a
@@ -634,6 +654,14 @@ MH_STATUS WINAPI MH_ApplyQueued(VOID) {
 unsigned long long cinder_hook_layer_stops() {
     std::lock_guard<std::mutex> lk(g_mu);
     return g_stops;
+}
+
+// For the test only (Cinder never calls it): the time all stops of the run may take together (below
+// 0: unchanged), and how much of it is used. The test's many stops need more than a start's 5 s.
+unsigned long long cinder_hook_layer_time(long long total_ms) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (total_ms >= 0) { g_total_ms = (ULONGLONG)total_ms; g_told_spent = false; }
+    return g_spent_ms;
 }
 
 const char* WINAPI MH_StatusToString(MH_STATUS status) {

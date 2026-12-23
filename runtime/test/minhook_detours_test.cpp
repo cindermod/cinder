@@ -16,6 +16,7 @@
 
 extern "C" LPVOID AllocateBuffer(LPVOID pOrigin);   // platform/win_arm64/minhook_detours.cpp
 extern "C" unsigned long long cinder_hook_layer_stops();   // the same: how often the threads were stopped
+extern "C" unsigned long long cinder_hook_layer_time(long long total_ms);   // the same: the time for all stops
 
 static int g_fail = 0;
 
@@ -107,6 +108,7 @@ constexpr ULONGLONG kPartMs = 10000;
 static bool past(ULONGLONG start) { return GetTickCount64() - start > kPartMs; }
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);   // every line out at once: after a stop from outside, the log shows how far it came
     std::thread([] {
         Sleep(kWatchdogMs);
         TerminateProcess(GetCurrentProcess(), 3);   // no output: printf or ExitProcess could wait on a lock
@@ -114,6 +116,7 @@ int main() {
     CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, (void**)&g_add1_orig) == MH_ERROR_NOT_INITIALIZED);
     CHECK(MH_Initialize() == MH_OK);
     CHECK(MH_Initialize() == MH_ERROR_ALREADY_INITIALIZED);
+    cinder_hook_layer_time(600000);   // this test's stops together: far more than a start's 5 s (its parts have their own limits)
 
     // create: trampoline ready, the target unchanged in behaviour
     CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, (void**)&g_add1_orig) == MH_OK);
@@ -144,6 +147,18 @@ int main() {
     CHECK(MH_EnableHook(MH_ALL_HOOKS) == MH_OK);
     CHECK(g_call_twice(3) == 1006);
     CHECK(MH_QueueDisableHook(MH_ALL_HOOKS) == MH_OK && MH_ApplyQueued() == MH_OK);
+    CHECK(g_call_add1(1) == 2 && g_call_twice(3) == 6);
+
+    // a hook switched on its own loses its queued mark (as in MinHook): a later MH_ApplyQueued leaves it
+    CHECK(MH_QueueEnableHook((void*)add1) == MH_OK);
+    CHECK(MH_EnableHook((void*)add1) == MH_OK && MH_DisableHook((void*)add1) == MH_OK);
+    CHECK(MH_ApplyQueued() == MH_OK);
+    CHECK(g_call_add1(1) == 2);                       // still off
+    CHECK(MH_QueueDisableHook((void*)twice) == MH_OK);
+    CHECK(MH_EnableHook(MH_ALL_HOOKS) == MH_OK);      // both on, both unmarked
+    CHECK(MH_ApplyQueued() == MH_OK);
+    CHECK(g_call_add1(1) == 102 && g_call_twice(3) == 1006);
+    CHECK(MH_DisableHook(MH_ALL_HOOKS) == MH_OK);
     CHECK(g_call_add1(1) == 2 && g_call_twice(3) == 6);
 
     // toggling while another thread calls the target: every call is either result
@@ -328,6 +343,27 @@ int main() {
         if (targets) {
             using G = int (*)();
             CHECK(((G)(targets + 7 * 32))() == 9007);
+        }
+    }
+
+    // the time for all stops used up: what isn't written yet stays off, the rest still switches
+    {
+        uint8_t* targets = make_targets(2, 8000);
+        CHECK(targets != nullptr);
+        if (targets) {
+            using G = int (*)();
+            CHECK(MH_CreateHook(targets, (void*)gen_detour, nullptr) == MH_OK);
+            CHECK(MH_CreateHook(targets + 32, (void*)gen_detour, nullptr) == MH_OK);
+            CHECK(MH_EnableHook(targets) == MH_OK && MH_DisableHook(targets) == MH_OK);   // written while there is time
+            cinder_hook_layer_time((long long)cinder_hook_layer_time(-1));   // none left: the total is what is used
+            const unsigned long long s0 = cinder_hook_layer_stops();
+            CHECK(MH_EnableHook(targets + 32) != MH_OK);                  // not written: off
+            CHECK(((G)(targets + 32))() == 8001 && cinder_hook_layer_stops() == s0);
+            CHECK(MH_EnableHook(targets) == MH_OK && ((G)targets)() == -1);   // written before: switches without a stop
+            CHECK(MH_DisableHook(targets) == MH_OK && ((G)targets)() == 8000);
+            CHECK(MH_RemoveHook(targets + 32) == MH_OK);                  // never written: removed without a stop
+            cinder_hook_layer_time(600000);
+            CHECK(MH_RemoveHook(targets) == MH_OK && ((G)targets)() == 8000);
         }
     }
 
