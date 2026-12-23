@@ -56,6 +56,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/js_lock.h"
 #include "core/updater_native.h"
 #include "core/flux_slices.h"
+#include "core/gateway_events.h"
 #include "core/user_plugins.h"
 #include "core/health.h"
 #include <cstdlib>
@@ -1038,6 +1039,8 @@ JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
 
 JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);   // below, with the plugins
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
+// readyMissed(): the user is signed in, but READY came before Cinder's hooks, so no CONNECTION_OPEN comes.
+JSValue n_ready_missed(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, cinder_gateway_ready_missed()); }
 
 void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
@@ -1057,7 +1060,7 @@ void install_native() {
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3},
+        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
     };
@@ -1270,12 +1273,12 @@ bool run_user_plugin(UserPlugin& u) {
     json about = json::parse(call_cinder("endUser", {}), nullptr, false);
     if (!ok || !about.is_array()) return false;   // its part of the record stays: tried again at the next start
     const json was = userplugins::entry_of(g_user_record, u.files.key);
-    bool said_yes = userplugins::flag_of(was, "fresh"), before = userplugins::flag_of(was, "before");
+    bool said_yes = userplugins::flag_of(was, "fresh"), before = userplugins::flag_of(was, "before"), kept = true;
     for (json& a : about) {
         std::string name = userplugins::text_of(a, "name");
         // The user has just allowed it, or it switched itself on before Cinder asked: keep it on.
         if ((said_yes || (before && userplugins::flag_of(a, "wantsOn"))) && cinder_setting(name.c_str(), "enabled").is_null())
-            cinder_setting_set_bool(name.c_str(), "enabled", true);
+            kept = cinder_setting_set_bool(name.c_str(), "enabled", true) && kept;
         a.erase("wantsOn");
         a.erase("off");   // true for this version of Discord only, and the entry stays for later ones
         g_user_by_name[name] = &u - g_user_plugins.data();
@@ -1283,7 +1286,9 @@ bool run_user_plugin(UserPlugin& u) {
         for (JsPlugin& p : g_js_plugins) if (p.name == name) p.loaded = true;
     }
     if (said_yes) cinder_plugin_settings_drop(u.files.key.c_str());   // the switch it had under its file name
-    userplugins::ran(g_user_record, u.files, about);
+    // Settings that aren't saved now (settings.json is a link, or saving is paused) forget the switch: the record then
+    // keeps the answer that turned it on, and the next start does it again.
+    if (kept) userplugins::ran(g_user_record, u.files, about);
     return true;
 }
 
@@ -1338,7 +1343,8 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
     std::string text;
     bool has_settings = std::filesystem::exists(settings, ec) || ec;
     if (has_settings) read_file(settings, text);
-    d.noted = userplugins::noted(has_settings, text);
+    // With a warning the file isn't what was saved last (damaged, gone, a link), so a missing note says nothing.
+    d.noted = userplugins::noted(has_settings, text) || !cinder_settings_warning().empty();
     d.ask = g_dev_dir.empty();   // whoever works on Cinder's own JavaScript changes files all the time
     d.read = [](const std::string& p, std::string& out) { return read_file(upath(p), out); };
     d.write_record = [](const std::string& s) { return plat::write_file_atomic(user_record_path(), s); };

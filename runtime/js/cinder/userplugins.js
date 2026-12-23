@@ -4,6 +4,7 @@
 import { FluxDispatcher, showToast, Toasts } from "@webpack/common";
 import { hasModalOpen, ModalRoot, ModalHeader, ModalContent, ModalFooter, openModal } from "@utils/modal";
 import { NoticeColors, showNotice } from "@api/Notices";
+import { showNotification } from "@api/Notifications";
 import { setTimeout } from "cinder/timers";
 
 const C = globalThis.__cinder;
@@ -87,8 +88,19 @@ function next() {
     showNotice({
         message: `${texts(q).title} Plugins from outside Cinder can read your messages and act in your name.`,
         color: NoticeColors.BRAND,
-        // Without the bar it is a Windows notification: a click on one is no yes.
-        onNotificationClick() { },
+        // Without the bar it is a Windows notification. A click on one is easily made without reading it, so it is no
+        // yes yet: it brings a second one that says what the next click does.
+        notificationButton: "Decide",
+        onNotificationClick: () => showNotification({
+            title: `Allow ${q.name}?`,
+            body: `Click here to allow it. If you don't, it stays off. ${TRUST}`,
+            permanent: true,
+            onClick: () => {
+                if (replied) return;
+                replied = true;
+                answer(q, true);
+            },
+        }),
         buttonText: "Allow",
         callback: ({ dismiss }) => {
             if (replied) return;
@@ -100,5 +112,19 @@ function next() {
     done();
 }
 
-C.askUserPlugins = next;
+// READY can come before Cinder's hooks (core/ready_watch.h). Then there is no CONNECTION_OPEN until the next session,
+// but the user is signed in, and what waits for an answer would stay off without a word.
+let waiting = false;
+function wait() {
+    waiting = false;
+    if (connected) return;
+    if (N.readyMissed?.()) { connected = true; next(); return; }
+    waiting = true;
+    setTimeout(wait, 2000);
+}
+
+C.askUserPlugins = () => {
+    if (!connected && !waiting) wait();
+    next();
+};
 FluxDispatcher.subscribe("CONNECTION_OPEN", () => { connected = true; next(); });

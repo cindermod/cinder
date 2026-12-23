@@ -6,7 +6,7 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs
 
 const settings = new Map([["Cinder.welcomeSeen", "true"]]);
 let clock = 1000;
-async function session(questions, { modal = true, bar = true, saves = true } = {}) {
+async function session(questions, { modal = true, bar = true, saves = true, missed = () => false } = {}) {
     const slots = new Map(), dialogs = [], notices = [], notifications = [], answers = [], toasts = [];
     const C = bootCinder({
         now: () => clock,
@@ -19,6 +19,7 @@ async function session(questions, { modal = true, bar = true, saves = true } = {
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
         notify: (title, body, id) => { notifications.push({ title, body, id }); return true; },
         toast: text => { toasts.push(text); return true; },
+        readyMissed: () => missed(),
         userPluginQuestions: () => JSON.stringify(questions),
         userPluginAnswer: (key, sha, yes) => {
             if (!questions.some(q => q.key === key)) return false;   // as core/js.cpp: no such question any more
@@ -109,8 +110,30 @@ s.C.noticeEvent(s.notices[0].id, "button");
 check("its button: yes", s.answers, [["foo.js", "11", true]]);
 s = await session([fresh], { modal: false, bar: false });
 s.ready();
-for (const n of s.notifications) s.C.notificationEvent?.(n.id, "click");
-check("a click on a notification never allows", s.answers, []);
+check("neither window nor bar: a notification that says what a click does", [s.notifications.length, s.notifications[0]?.body.endsWith("(click: Decide)")], [1, true]);
+s.C.notificationClick(s.notifications[0].id);
+check("a click on it is no yes, but brings the question", [s.answers, s.notifications.length, s.notifications[1]?.title, s.notifications[1]?.body.startsWith("Click here to allow it.")], [[], 2, "Allow foo.js?", true]);
+s.C.notificationClick(s.notifications[1].id);
+s.C.notificationClick(s.notifications[1].id);
+check("a click on that one: yes, once", s.answers, [["foo.js", "11", true]]);
+
+// ---- READY came before Cinder's hooks: no CONNECTION_OPEN
+let missed = false;
+s = await session([fresh], { missed: () => missed });
+s.C.userPluginsChanged();
+await s.wait(2500);
+check("signed out: not asked", s.dialogs, []);
+missed = true;
+await s.wait(2500);
+check("a missed READY: asked all the same", s.dialogs, ["cinder-user-plugin"]);
+s.ready();
+await s.wait(2500);
+check("... and once", s.dialogs.length, 1);
+s = await session([fresh]);
+s.C.userPluginsChanged();
+s.ready();
+await s.wait(2500);
+check("an ordinary start: once", s.dialogs.length, 1);
 
 // ---- what a user plugin says about itself
 s = await session([]);
@@ -127,6 +150,7 @@ check("not required, not on by default, not hidden", [about[0].required, about[0
 check("a built-in one keeps all of that", JSON.parse(s.C.describe()).filter(p => p.name === "BuiltIn").map(p => [p.required, p.enabledByDefault]), [[true, true]]);
 s.C.sync();
 check("off until the user switches it on", started, []);
+check("... and not counted as one that the user has on", s.C.host.offWanted().map(p => p.name), []);
 settings.set("Pushy.enabled", true);
 s.C.sync();
 check("switched on", started, ["Pushy"]);
