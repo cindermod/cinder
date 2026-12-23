@@ -40,7 +40,6 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityFlags, ActivityStatusDisplayType, ActivityType } from "@vencord/discord-types/enums";
-import { UserStore } from "@webpack/common";
 import { activitySharing, assetResolver } from "cinder/activities";
 
 import { LastFMScrobbler } from "./lastfm";
@@ -466,7 +465,7 @@ export default definePlugin({
 
     start() {
         failing = false;
-        sharing.start(UserStore.getCurrentUser());
+        sharing.start();
         updatePresence();
         interval = setInterval(updatePresence, POLL_MS);
     },
@@ -478,6 +477,7 @@ export default definePlugin({
 
     flux: sharing.flux,
     httpRequest: sharing.httpRequest,
+    httpResponse: sharing.httpResponse,
 
     gatewaySend: {
         // A login gets no song: which account it is, and what it shares, is only known with READY.

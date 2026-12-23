@@ -37,7 +37,6 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
-import { UserStore } from "@webpack/common";
 import { activitySharing, assetResolver, isLink } from "cinder/activities";
 
 import { RPCSettings } from "./RpcSettings";
@@ -286,7 +285,13 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
 // Discord's client leaves an activity like this one out of your presence while you are invisible or
 // "Share your detected activities" is off (SelfPresenceStore); Vencord's goes through that, so Cinder
 // leaves it out the same way, and also while it isn't known (cinder/activities).
-const sharing = activitySharing();
+// The activity is only built while it may be shown: that asks Discord about its images.
+let wasAllowed = false;
+const sharing = activitySharing((allowed: boolean) => {
+    if (allowed === wasAllowed) return;
+    wasAllowed = allowed;
+    setRpc();
+});
 // For the warning in the settings: not while it isn't known.
 export const activitySharingEnabled = () => sharing.allowed() || !sharing.isKnown();
 
@@ -306,11 +311,15 @@ let current: any = null;
 
 export async function setRpc(disable = !settings.store.enablePresence) {
     const currentRevision = ++revision;
+    if (!sharing.allowed()) {
+        current = null;
+        return;
+    }
     const profile = selectedProfile();
     let activity: any;
     if (!disable && profile) {
         try {
-            activity = await createActivity(profile);
+            activity = await createActivity(profile, (appID, key) => currentRevision === revision ? getApplicationAsset(appID, key) : null);
         } catch (error) {
             logger.error("Failed to publish a profile", error);
         }
@@ -325,9 +334,8 @@ export async function setRpc(disable = !settings.store.enablePresence) {
 const withActivity = (activities: any) => [...(Array.isArray(activities) ? activities : []), current];
 // Discord's SelfPresenceStore: no activity while invisible or with Activity Sharing off.
 function shouldAdd(status: unknown) {
-    if (current == null || status === "invisible") return false;
     sharing.ask();   // if the last question failed: known for the next update
-    return sharing.allowed();
+    return current != null && status !== "invisible" && sharing.allowed();
 }
 
 export default definePlugin({
@@ -342,24 +350,18 @@ export default definePlugin({
 
     start() {
         migrateProfiles();
-        sharing.start(UserStore.getCurrentUser());
-        return setRpc();
+        sharing.start();
     },
     stop() {
         sharing.stop();
-        return setRpc(true);
+        setRpc(true);
     },
 
-    flux: {
-        ...sharing.flux,
-        // Vencord: START_SESSION. A new session starts its "since Discord open" time again.
-        READY(e: any) {
-            sharing.flux.READY(e);
-            setRpc();
-        },
-    },
-
+    // Vencord: START_SESSION. Each login builds the activity anew, so its "since Discord open" time
+    // starts again.
+    flux: sharing.flux,
     httpRequest: sharing.httpRequest,
+    httpResponse: sharing.httpResponse,
 
     gatewaySend: {
         ...sharing.gatewaySend,

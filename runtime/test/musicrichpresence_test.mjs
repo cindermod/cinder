@@ -344,6 +344,7 @@ await sharingTable({
     C, check, flush,
     answers: { get value() { return remote; }, set value(v) { remote = v; }, get held() { return held; }, set held(v) { held = v; } },
     added: status => send([], status).length === 1,
+    toggle: () => { on.delete("MusicRichPresence"); C.sync(); on.add("MusicRichPresence"); C.sync(); },
     login: op => op === 2 ? send([], "online", 2) : C.intercept("send:6", JSON.stringify({ op: 6, d: { token: "t", session_id: "s", seq: 1 } })) ? ["changed"] : [],
     tick: updatePresence,
 });
