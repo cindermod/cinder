@@ -85,6 +85,26 @@ s.ready();
 click(s, "Allow");
 ok("an answer that can't be saved: says that it stays off", s.toasts.at(-1)?.includes("stays off"), JSON.stringify(s.toasts));
 
+// ---- plugin development (CINDER_PLUGIN_DEV): said at every start, and in the question
+const DEV_ON = { ...fresh, key: "", sha256: "", file: "", name: "", count: 0, problem: "dev" };
+s = await session([DEV_ON, { ...fresh, dev: true }]);
+s.ready();
+ok("development: a notice says that it is on", s.notices[0]?.message.includes("CINDER_PLUGIN_DEV"), JSON.stringify(s.notices));
+await s.wait(500);
+ok("... and the question says what a yes means then", text(s.tree()).includes("without another question"), text(s.tree()));
+s.C.userPluginsChanged();
+await s.wait(500);
+check("... once", s.notices.length, 1);
+for (const [says, words] of [["now", "foo.js is on"], ["changed", "asks about it again"]]) {
+    s = await session([{ ...fresh, dev: true }], { saves: says });
+    s.ready();
+    click(s, "Allow");
+    ok(`... the answer "${says}"`, s.toasts.at(-1)?.includes(words), JSON.stringify(s.toasts));
+}
+s = await session([fresh]);
+s.ready();
+ok("otherwise the question says nothing about it", !text(s.tree()).includes("without another question"));
+
 // ---- why nothing runs
 s = await session([{ ...fresh, key: "", sha256: "", name: "", count: 0, problem: "write" }]);
 s.ready(); s.ready();

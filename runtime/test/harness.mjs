@@ -111,7 +111,7 @@ export function tempDir() {
 // platform and main fields; the plugin code in it also their target and lowering (pluginLowering),
 // which must not touch Cinder's js/ modules.
 const P = pluginBuildOptions(R, "", "");
-const JSX = { jsx: P.jsx, jsxFactory: P.jsxFactory, jsxFragment: P.jsxFragment };
+const JSX = { tsconfigRaw: P.tsconfigRaw, jsx: P.jsx, jsxFactory: P.jsxFactory, jsxFragment: P.jsxFragment };
 const LOADERS = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "jsx" };
 
 // An esbuild plugin that lowers plugin sources (isPlugin(path)) as tools/build_plugins.mjs does.

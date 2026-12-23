@@ -96,17 +96,21 @@
     // The last look, also for a plugin of the user's own: no ids, and of an address only the site. After that everything
     // goes until white space, or a character that no address has. A bracket and an apostrophe can be in one.
     const clean = s => s.replace(/(?<!\d)(?<!\d\.)\d{16,}/g, ":id").replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s\/?#"<>`]*@)?([\w.-]*(?::\d+)?)[^\s"<>`]*/gi, "$1$2");
-    // CINDER_DEV or CINDER_JS_DIR: the same lines with everything in them, and the plugin's name, in plugin-dev.log
-    // (core/dev_log.h). Only whoever writes a plugin has that file.
-    let dev = false, devOwner = () => null;
-    try { dev = N.devLog?.() === true; } catch { }
-    const inFull = (a, causes = 5) => isError(a) ? `${read(a, "name") ?? "Error"}: ${read(a, "message")}\n${read(a, "stack") ?? ""}`.trimEnd() + (read(a, "cause") === undefined || !causes ? "" : `\ncaused by ${inFull(read(a, "cause"), causes - 1)}`)
+    // While somebody works on a plugin (CINDER_PLUGIN_DEV, core/js.cpp), the same line with the plugin's name and the whole
+    // text of an error or an object goes to a file of its own, plugin-dev.log (core/dev_log.h), which is not for sharing.
+    // Anywhere else the first call says no.
+    let wholeOn = true;
+    const whole = (a, causes = 5) => isError(a) ? `${read(a, "name") ?? "Error"}: ${read(a, "message")}\n${read(a, "stack") ?? ""}`.trimEnd() + (read(a, "cause") === undefined || !causes ? "" : `\ncaused by ${whole(read(a, "cause"), causes - 1)}`)
         : typeof a === "string" ? a : json(a);
+    function wholeLog(level, args) {
+        if (!wholeOn) return;
+        try { wholeOn = N.devLog?.(level, `${owner ? `[${owner}] ` : ""}${args.map(a => whole(a)).join(" ")}`) === true; } catch { }
+    }
     const log = level => (...args) => {
-        if (dev) try { N.devLog(`${level}: ${devOwner() ? `[${devOwner()}] ` : ""}${args.map(a => inFull(a)).join(" ")}`); } catch { }
         let line;
         try { line = clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")); } catch { line = "(a line that can't be read)"; }
         N.log(level, line);
+        wholeLog(level, args);
     };
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
@@ -120,7 +124,7 @@
     // page ("Not available on this platform: keyboard shortcuts"). test/host_test.mjs checks this
     // list against core/js.cpp, and against contract.json where that file is.
     const FEATURES = Object.fromEntries([
-        ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
+        ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall devLog", "Log, clock, timers, settings, plugin data, the list of plugins"],
         ["settings.backup", "settingsBackup", "A copy of the settings in a file, before an import changes them"],
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
@@ -382,6 +386,12 @@
         return ["no", "missing"].map(state => [state, parts.filter(f => hostState(f) === state).map(featureWords).join("; ")])
             .filter(([, words]) => words).map(([state, words]) => `${STATE_WORDS[state]}: ${words}`).join(". ");
     }
+    function lacksHere(p) {
+        try {
+            const off = offLine(p) ?? absentLine(p);
+            return { name: p.name, off: off ?? "", note: off ? "" : hostNotes(p).join("\n") };
+        } catch (e) { report(`${p.name}: what it lacks here`, e); return { name: p.name, off: "", note: "" }; }
+    }
     // The plugins that are off for that, though the user has them on: [{ name, protects }].
     const offWanted = () => plugins.filter(p => offLine(p) !== undefined && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
     function savedOn(p) {
@@ -443,7 +453,6 @@
     // code whose owner is not known runs as null, and shared modules (cinder/*, @api/*) never use
     // the global timers: their timers are unowned (__cinder.timers, cinder/timers).
     let owner = null;
-    devOwner = () => owner;
     const fnOwners = new WeakMap();   // a callback kept by a registry -> the owner it was added under
     // Runs fn(...args) with `this` = self under owner o (null: none), then restores the previous one.
     // Settings code (onChange, hidden(), disabled()) also runs while its plugin is off; it is the
@@ -941,9 +950,11 @@
     }
 
     // ---- plugins -----------------------------------------------------------------------------------
-    // Plugins defined while a reload runs (CINDER_JS_DIR, core/js.cpp): a definition under a name
-    // already taken replaces that plugin, stopped first, in its place in the load order.
-    let reloading = null;
+    // Plugins defined while a reload runs (CINDER_JS_DIR, core/js.cpp), each { p, hides }: endReload() puts them in
+    // once all of the module's code has run. A definition under a name already taken then replaces that plugin,
+    // stopped first, in its place in the load order.
+    // mine: null, or the plugins of the user plugin that is evaluated again; it can't replace any other.
+    let reloading = null, mine = null;
     // Plugins from the user plugins folder. They are on only when the user switched them on, whatever
     // they say about themselves (enabledByDefault, required), and always on the Plugins page (hidden).
     // core/js.cpp loads the built-in plugins first, then calls beginUser(): from there on every new
@@ -1024,7 +1035,6 @@
     // Once for each plugin of the user's, and for one that is being worked on. Cinder's own were looked at before
     // (test/plugin_fields_test.mjs), and all of them at every start would cost some 50 ms.
     function tellFields(p) {
-        if (!fromUser.has(p.name) && !reloading) return;
         for (const { message } of fieldProblems(p)) console.warn(`plugin ${p.name}: ${message}`);
     }
 
@@ -1037,17 +1047,23 @@
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
         const old = byName.get(name);
-        if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
+        if ((old && (!reloading || (mine && !mine.has(name)))) || reloading?.some(d => d.p.name === name)) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
+        if (reloading) reloading.push({ p, hides });
+        else putPlugin(p, hides, usersOnly);
+        return p;
+    }
+    function putPlugin(p, hides, user, again = false) {
+        const old = byName.get(p.name);
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
         } else {
             plugins.push(p);
-            if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
+            if (user) { fromUser.add(p.name); defining?.push(p.name); }
         }
         byName.set(p.name, p);
         checkProtects(p);
@@ -1055,10 +1071,8 @@
             console.warn(`plugin ${p.name} protects a presence in ${sendHandler(p, "send:2") ? "IDENTIFY, but not in PRESENCE_UPDATE" : "PRESENCE_UPDATE, but not in IDENTIFY"}: the other one goes out unchecked`);
         colorPlugins = plugins.filter(x => typeof x.userColor === "function");
         hidden.set(p.name, hides);
-        reloading?.push(p.name);
-        try { tellFields(p); } catch { }   // (a getter of the plugin's)
+        if (user || again) try { tellFields(p); } catch { }   // (a getter of the plugin's)
         try { noteGuarded(); } catch { }   // (the core's default holds from its registration on, before its start)
-        return p;
     }
 
     // Plugin `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` and
@@ -2683,12 +2697,13 @@
             hooksIn = true;
             readHost();
             const out = [];
-            for (const p of plugins) try {
-                const off = offLine(p) ?? absentLine(p), note = off ? "" : hostNotes(p).join("\n");
-                if (off || note) out.push({ name: p.name, off: off ?? "", note });
-            } catch (e) { report(`${p.name}: what it lacks here`, e); }
+            for (const p of plugins) {
+                const l = lacksHere(p);
+                if (l.off || l.note) out.push(l);
+            }
             return JSON.stringify(out);
         },
+        lacks: name => byName.has(name) ? JSON.stringify(lacksHere(byName.get(name))) : "{}",   // one of them, after that
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
@@ -2768,10 +2783,28 @@
 
         // A plugin module evaluated again (core/js.cpp, CINDER_JS_DIR): between these two calls a
         // definePlugin() replaces the plugin of its name. endReload returns the names defined.
-        beginReload() { reloading = []; },
+        // names: a user plugin's, as JSON, else nothing. ok: false when the module failed, and what it
+        // defined before that counts for nothing.
+        beginReload(names) { reloading = []; mine = names ? new Set(JSON.parse(names)) : null; },
         // What the core writes into the log of an error that nobody caught.
         errorText: (e, loading) => clean(isError(e) ? errorWords(e, loading) : fmt(e, true)),
-        endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
+        endReload(ok = true) {
+            const defined = (ok && reloading) || [], user = !!mine;
+            reloading = mine = null;
+            for (const { p, hides } of defined) putPlugin(p, hides, user, true);
+            return JSON.stringify(defined.map(d => d.p.name));
+        },
+        // A user plugin that its file no longer defines (plugin development): stopped and forgotten.
+        dropPlugin(name) {
+            const p = byName.get(name);
+            if (!p || !fromUser.has(name)) return;
+            stopPlugin(p);
+            plugins.splice(plugins.indexOf(p), 1);
+            byName.delete(name);
+            fromUser.delete(name);
+            colorPlugins = colorPlugins.filter(x => x !== p);
+            noteGuarded();
+        },
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined, and whether each would have switched

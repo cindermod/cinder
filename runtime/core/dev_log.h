@@ -1,8 +1,10 @@
 #pragma once
 // plugin-dev.log, next to vpcore.log: what a plugin logs and what goes wrong in it, in full, for whoever writes one. Only
-// with CINDER_DEV=1 or CINDER_JS_DIR, and never collected by anything: vpcore.log is the one that people share, and it
+// with CINDER_PLUGIN_DEV=1 or CINDER_JS_DIR, and never collected by anything: vpcore.log is the one that people share, and it
 // has neither the text of an error nor what a plugin got from Discord (core/error_log.h). A new one at every start, for
-// this user only (0600).
+// this user only (0600); a start without deletes it. `cinder-plugin dev` (tools/cinder-plugin.mjs) reads it as it grows: an
+// entry is "<level> <text>", its other lines are indented. The file of a user plugin has its number, as in vpcore.log, and a
+// "load" entry says which one that is.
 // A place in a bundled plugin is given in its source: out/gen/plugins/<name>/index.js.map, which tools/build_plugins.mjs
 // makes. No Phoenix and no JS in here: test/dev_log_test.cpp runs it.
 #include <cstdio>
@@ -10,7 +12,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iterator>
 #include <mutex>
 #include <regex>
@@ -18,7 +19,6 @@
 #include <vector>
 #ifndef _WIN32
 #include <fcntl.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 #include "json.hpp"
@@ -80,33 +80,39 @@ class DevLog {
 public:
     static constexpr size_t kMaxBytes = 4 << 20;
 
-    // user_file: the path of a file of the user plugins folder, which the engine only knows by number (core/user_modules.h).
     // js_dir: CINDER_JS_DIR, for the source maps; may be empty.
-    bool open(const std::filesystem::path& file, const std::filesystem::path& js_dir, std::function<std::string(const std::string&)> user_file) {
+    bool open(const std::filesystem::path& file, const std::filesystem::path& js_dir) {
         std::lock_guard<std::mutex> lk(mu_);
 #ifndef _WIN32
-        const int fd = ::open(file.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+        // A file of its own that takes the name of the last one: never written through a link, and a reader of the old one
+        // can tell them apart.
+        std::filesystem::path made = file;
+        made += ".tmp";
+        ::unlink(made.c_str());
+        const int fd = ::open(made.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd < 0) return false;
-        struct stat st{};
-        // (never through a link, and never a file that something else is)
-        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 || fchmod(fd, 0600) != 0 || ftruncate(fd, 0) != 0) { ::close(fd); return false; }
+        if (::rename(made.c_str(), file.c_str()) != 0) { ::close(fd); ::unlink(made.c_str()); return false; }
         out_ = fdopen(fd, "w");
 #else
         out_ = _wfopen(file.c_str(), L"wb");
 #endif
         js_dir_ = js_dir;
-        user_file_ = std::move(user_file);
         written_ = 0;
-        return out_ != nullptr;
+        if (!out_) return false;
+        fputs("plugin-dev.log: for whoever writes a plugin. DON'T SHARE IT: errors are in it with their full text.\n", out_);
+        fflush(out_);
+        return true;
     }
     bool on() const { return out_ != nullptr; }
 
-    void write(const std::string& line) {
+    void write(const std::string& level, const std::string& text) {
         std::lock_guard<std::mutex> lk(mu_);
         if (!out_ || written_ >= kMaxBytes) return;
-        std::string text = places(line) + "\n";
-        if ((written_ += text.size()) >= kMaxBytes) text = "(full: no more until Discord starts again)\n";
-        fwrite(text.data(), 1, text.size(), out_);
+        std::string entry = level + " ";
+        for (const char c : places(text)) { entry += c; if (c == '\n') entry += "  "; }
+        if ((written_ += entry.size() + 1) >= kMaxBytes) entry = "log plugin-dev.log is full, the rest is left out until Discord starts again";
+        entry += "\n";
+        fwrite(entry.data(), 1, entry.size(), out_);   // in one piece: somebody may be reading
         fflush(out_);
     }
 
@@ -114,13 +120,13 @@ private:
     // The places in text as whoever wrote the code knows them.
     std::string places(const std::string& text) {
         // (a bounded name: std::regex takes stack for every character of one, and a plugin may log megabytes)
-        static const std::regex place(R"((plugins/[\w.-]{1,64}/index\.js):(\d{1,7}):(\d{1,7})|(?:user plugin \d{1,5} of \d{1,5}|a user plugin)(?:, file \d{1,5})?)");
+        static const std::regex place(R"((plugins/[\w.-]{1,64}/index\.js)(?:\?reload=\d{1,9})?:(\d{1,7}):(\d{1,7}))");
         std::string out;
         auto at = text.cbegin();
         for (std::sregex_iterator it(text.begin(), text.end(), place), end; it != end; ++it) {
             const std::smatch& m = *it;
             out.append(at, m[0].first);
-            std::string is = m[1].matched ? source(m[1], std::stol(m[2]), std::stol(m[3])) : user_file_ ? user_file_(m[0]) : std::string();
+            const std::string is = source(m[1], std::stol(m[2]), std::stol(m[3]));
             out += is.empty() ? m[0].str() : is;
             at = m[0].second;
         }
@@ -137,6 +143,5 @@ private:
     std::mutex mu_;
     FILE* out_ = nullptr;
     std::filesystem::path js_dir_;
-    std::function<std::string(const std::string&)> user_file_;
     size_t written_ = 0;
 };

@@ -9,6 +9,11 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
     const placeholders = new Set();
     const missing = "[webpack] not available on Phoenix: ";
     const noop = () => undefined;
+    // What the plugin's errors say, for its author: the first few, as js/cinder.js gives them to plugin-dev.log.
+    const said = [];
+    const oneError = text => String(text).slice(0, 4000).replace(/\n\s*\n/g, "\n");
+    const saying = () => said.splice(0).join("\n\n");
+    globalThis.whatFailed = e => { try { return oneError(`${e.name}: ${e.message}\n${e.stack}`); } catch { return ""; } };
     const native = globalThis.__native = Object.create(null);
     // Desktop derives capabilities from function presence. On the small iOS profiles
     // leave absent functions to Cinder's stand-ins so calls generate real host notes.
@@ -24,6 +29,10 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
             // @webpack can resolve some finders. Report only the ones it actually stubs.
             if (level === "warn" && typeof text === "string" && text.startsWith(missing) && placeholders.size < 8)
                 placeholders.add(text.slice(missing.length, missing.length + 120));
+        },
+        devLog(level, text) {
+            if (level === "error" && said.length < 3) said.push(oneError(text));
+            return true;
         },
         now: () => now, wake: noop,
         pluginEnabled: name => globalThis.__cinder.plugins.some(p => p.name === name),
@@ -114,7 +123,7 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
     globalThis.runProbe = async function runProbe() {
         const C = globalThis.__cinder;
         let name = "";
-        const error = (code, message) => ({ name, status: "error", reason: message, diagnostics: [{ code, message }] });
+        const error = (code, message) => ({ name, status: "error", reason: message, diagnostics: [{ code, message, said: saying() }] });
         if (C.plugins.length !== 1)
             return error("plugin-count", "Export exactly one plugin using definePlugin().");
         const p = C.plugins[0];

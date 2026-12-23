@@ -17,7 +17,7 @@ const PLUGIN = { ts: `
 async function run(devLog) {
     const log = [], dev = [];
     const native = { now: () => 1000, pluginEnabled: () => true, log: (l, t) => log.push(`${l} ${t}`) };
-    if (devLog !== undefined) native.devLog = t => { if (t !== undefined) dev.push(t); return devLog; };
+    if (devLog !== undefined) native.devLog = (level, t) => { dev.push(`${level} ${t}`); return devLog; };
     const C = bootCinder(native, { allowErrors: true });
     await bundle(PLUGIN, { imports: BOOT_IMPORTS });
     C.sync();
@@ -25,12 +25,12 @@ async function run(devLog) {
     return { log: log.filter(l => /Loud|hello|odd|broke|circle/.test(l)).map(l => l.split("\n")[0]), dev };
 }
 const none = await run(undefined), off = await run(false), on = await run(true);
-check("off, or a core without it: nothing is handed over", [none.dev, off.dev], [[], []]);
+check("off, or a core without it: nothing is handed over after the first no", [none.dev.length, off.dev.length], [0, 1]);
 check("vpcore.log is the same with and without it", [on.log, off.log], [none.log, none.log]);
 ok("... and has none of the texts", none.log.length === 6 && !/wrote|again|example|before|its own/.test(none.log.join()), JSON.stringify(none.log));
-ok("a log line, with the plugin's name", on.dev.includes('log: [Loud] hello {"from":"Alice"}'), JSON.stringify(on.dev));
-ok("a warning, all of it", on.dev.includes("warn: [Loud] odd: Alice wrote this 7"));
-ok("an error: its text, its places and its cause", on.dev.some(l => /^error: \[Loud\] broke: TypeError: Alice wrote https:\/\/example\.com\/alice\?q=1\n[^]*\n\s+at [^]*\ncaused by Error: before\n/.test(l)));
-ok("one that is its own cause isn't lost", on.dev.some(l => l.startsWith("error: [Loud] circle: Error: its own cause\n")), JSON.stringify(on.dev));
-ok("one that nobody caught", on.dev.some(l => /^error: .*Loud.*RangeError: Alice again\n/.test(l)), JSON.stringify(on.dev));
+ok("a log line, with the plugin's name", on.dev.includes('log [Loud] hello {"from":"Alice"}'), JSON.stringify(on.dev));
+ok("a warning, all of it", on.dev.includes("warn [Loud] odd: Alice wrote this 7"));
+ok("an error: its text, its places and its cause", on.dev.some(l => /^error \[Loud\] broke: TypeError: Alice wrote https:\/\/example\.com\/alice\?q=1\n[^]*\n\s+at [^]*\ncaused by Error: before\n/.test(l)));
+ok("one that is its own cause isn't lost", on.dev.some(l => l.startsWith("error [Loud] circle: Error: its own cause\n")), JSON.stringify(on.dev));
+ok("one that nobody caught", on.dev.some(l => /^error .*Loud.*RangeError: Alice again\n/.test(l)), JSON.stringify(on.dev));
 done();

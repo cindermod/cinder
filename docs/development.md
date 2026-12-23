@@ -1,8 +1,8 @@
 # Working on Cinder
 
 Use these instructions to run Cinder from a checkout. For packaged builds, see the
-[installer guide](install.md). For plugin work, you can [start with a local test](writing-plugins.md#your-first-plugin)
-without a Discord installation.
+[installer guide](install.md). To write a plugin you don't have to build Cinder: see
+[your first plugin](writing-plugins.md#your-first-plugin).
 
 ## Repository tour
 
@@ -108,7 +108,7 @@ For just the launcher checks, run `python launcher\tests\test_launcher.py`.
 ## Linux
 
 The source installer needs an existing x86-64 Phoenix build, GCC and G++ with C++20,
-Node.js 18 or newer, npm, Python 3.9 or newer, Git and Rust 1.85 or newer with Cargo.
+Node.js 18 or newer (24 for the tests and for [writing plugins](writing-plugins.md)), npm, Python 3.9 or newer, Git and Rust 1.85 or newer with Cargo.
 The script prints package suggestions for apt, pacman, dnf and zypper.
 
 From [your checkout](#get-the-source), run the installer. The example keeps existing

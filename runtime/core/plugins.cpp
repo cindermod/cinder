@@ -91,6 +91,7 @@ void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
 void cinder_plugin_lacks(const std::string& name, const char* off, const char* note) {
     for (PluginDef& p : registry()) if (name == p.name) p.off = off, p.note = note;
 }
+void cinder_plugins_reserve(size_t more) { registry().reserve(registry().size() + more); }
 
 json cinder_default_settings() {
     json plugins = json::object();

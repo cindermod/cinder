@@ -29,6 +29,13 @@ int main() {
         const std::string* back = m.path(m.name(f));
         check("the core finds the file again", back ? *back : "nothing", f);
     }
+    m.add_plugin(d + "new/index.js");   // plugin development
+    check("one that turned up later", m.name(d + "new/index.js"), "user plugin 7 of 7");
+    check("... what it imports", m.name(d + "new/a.js"), "user plugin 7 of 7, file 2");
+    m.renew({d + "new/index.js", d + "new/a.js"});
+    check("changed: its own file keeps its name", m.name(d + "new/index.js"), "user plugin 7 of 7");
+    check("... what it imports has a new one", m.name(d + "new/a.js"), "user plugin 7 of 7, file 3");
+    check("... and the others keep theirs", m.name(d + "foo/index.js"), "user plugin 3 of 6");
     check("any other name is no user plugin's", m.path("js/cinder.js") || m.path(d + "foo.js") ? "found" : "null", "null");
     printf("%d/%d passed\n", all - bad, all);
     return bad ? 1 : 0;

@@ -7,22 +7,31 @@ import { fileURLToPath } from "node:url";
 
 export const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-// The names in install_native's fns[] table.
-const table = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").match(/void install_native\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
-export const NATIVE_NAMES = new Set([...table.matchAll(/\{"(\w+)", n_\w+, \d+\}/g)].map(m => m[1]));
-if (NATIVE_NAMES.size < 10) throw new Error("core_facts: could not read install_native's table in core/js.cpp");
+// In the npm package (tools/pack_cli.mjs) there are no C++ sources, but what was read from them.
+const packed = path.join(R, "core_facts.json");
+const facts = fs.existsSync(packed) ? JSON.parse(fs.readFileSync(packed, "utf8")) : fromSources();
 
-// The helpers plugins' C++ files register (static NativeHelper h{"Plugin", "name", ...}), as
-// __native.nativeHelpers(plugin) lists them: { Plugin: ["name", ...] }.
-export const NATIVE_HELPERS = {};
-for (const d of fs.readdirSync(path.join(R, "plugins"))) {
-    const dir = path.join(R, "plugins", d);
-    for (const f of fs.readdirSync(dir).filter(f => f.endsWith(".cpp"))) {
-        for (const m of fs.readFileSync(path.join(dir, f), "utf8").matchAll(/NativeHelper \w+\{"(\w+)", "(\w+)"/g)) (NATIVE_HELPERS[m[1]] ??= []).push(m[2]);
+function fromSources() {
+    const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8");
+    const table = core.match(/void install_native\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+    const names = [...table.matchAll(/\{"(\w+)", n_\w+, \d+\}/g)].map(m => m[1]);
+    if (names.length < 10) throw new Error("core_facts: could not read install_native's table in core/js.cpp");
+    const helpers = {};
+    for (const d of fs.readdirSync(path.join(R, "plugins"))) {
+        const dir = path.join(R, "plugins", d);
+        for (const f of fs.readdirSync(dir).filter(f => f.endsWith(".cpp"))) {
+            for (const m of fs.readFileSync(path.join(dir, f), "utf8").matchAll(/NativeHelper \w+\{"(\w+)", "(\w+)"/g)) (helpers[m[1]] ??= []).push(m[2]);
+        }
     }
+    const boot = [...(core.match(/const char\* boot = "(.*)";/)?.[1] ?? "").matchAll(/import \\"([^"\\]+)\\"/g)].map(m => m[1]);
+    if (!boot.length) throw new Error("core_facts: could not read the boot imports in core/js.cpp");
+    return { names, helpers, boot };
 }
 
+// The names in install_native's fns[] table.
+export const NATIVE_NAMES = new Set(facts.names);
+// The helpers plugins' C++ files register (static NativeHelper h{"Plugin", "name", ...}), as
+// __native.nativeHelpers(plugin) lists them: { Plugin: ["name", ...] }.
+export const NATIVE_HELPERS = facts.helpers;
 // The modules core/js.cpp imports at startup, before any plugin.
-export const BOOT_IMPORTS = [...(fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").match(/const char\* boot = "(.*)";/)?.[1] ?? "")
-    .matchAll(/import \\"([^"\\]+)\\"/g)].map(m => m[1]);
-if (!BOOT_IMPORTS.length) throw new Error("core_facts: could not read the boot imports in core/js.cpp");
+export const BOOT_IMPORTS = facts.boot;

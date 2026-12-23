@@ -1,6 +1,6 @@
 // Exercise the public CLI from outside the checkout, including its exit codes and JSON output.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, done, NATIVE_NAMES, ok, R, tempDir } from "./harness.mjs";
 
@@ -159,6 +159,81 @@ report(fixture("ReadElsewhere", 'settings', `
     import { OptionType } from "@utils/types";
     const settings = definePluginSettings({ active: { type: OptionType.BOOLEAN, description: "Active", default: true } });
 `), 0, ["unused-setting"]);
+
+// A folder: its files are read together, and nothing outside it.
+function folder(name, files) {
+    mkdirSync(join(cwd, name, "parts"), { recursive: true });
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(cwd, name, file), text);
+    return name;
+}
+const plugin = (name, fields) => `export default definePlugin({ name: "${name}", description: "Test", authors: [], ${fields} });`;
+check("a folder with JSX, a setting used in another file and an async start", [statuses(report(folder("whole", {
+    "index.tsx": `import definePlugin from "@utils/types";
+        import { settings } from "./settings";
+        import { greet } from "./parts/greet";
+        ${plugin("Whole", "settings, async start() { await null; greet(); }")}`,
+    "settings.ts": `import { definePluginSettings } from "@api/Settings";
+        import { OptionType } from "@utils/types";
+        export const settings = definePluginSettings({ name: { type: OptionType.STRING, description: "Name", default: "you" } });`,
+    "parts/greet.tsx": `import { settings } from "../settings";
+        export const greet = () => <b>{settings.store.name}</b>;`,
+})))], [all]);
+check("a setting that only native.cpp reads needs no hint", report(folder("native", {
+    "index.ts": `import { definePluginSettings } from "@api/Settings";
+        import definePlugin, { OptionType } from "@utils/types";
+        const settings = definePluginSettings({ active: { type: OptionType.BOOLEAN, description: "Active", default: true } });
+        ${plugin("Native", "settings")}`,
+    "native.cpp": 'bool on() { return cinder_setting_bool("Native", "active", true); }',
+})).diagnostics, []);
+
+// Everything that is missing at once, with where it is and what to do.
+writeFileSync(join(cwd, "secret.ts"), "export const secret = 1;");
+const wanted = report(folder("missing", {
+    "index.tsx": `import "./style.css?managed";
+import { makeLazy } from "@utils/lazy";
+import { slep, showToast } from "@utils/misc";
+import { x } from "./parts/x";
+import { secret } from "../secret";
+import definePlugin from "@utils/types";
+import fs from "node:fs";
+import { useState } from "react";
+import "@api/Setings";
+import "left-pad";
+${plugin("Missing", "start() { makeLazy(slep, showToast, x, secret, fs, useState); }")}`,
+    "parts/x.ts": 'import { foo } from "@utils/discord";\nexport const x = foo;',
+}), 1).diagnostics;
+const says = (place, ...words) => ok(`missing: ${place} ${words[0]}`, wanted.some(d => d.message.startsWith(place + ": ") && words.every(w => d.message.includes(w))), "\n" + wanted.map(d => d.message).join("\n"));
+says("index.tsx:1", "style.css", "style prop");
+says("index.tsx:2", "@utils/lazy", "@webpack/common");
+says("index.tsx:3", "slep", "Did you mean sleep?");
+says("index.tsx:3", "showToast", 'Import it from "@webpack/common"');
+says("index.tsx:5", "../secret", "outside the plugin's folder");
+says("index.tsx:7", "node:fs", "fetch");
+says("index.tsx:8", '"react"', "@webpack/common");
+says("index.tsx:9", "@api/Setings", 'Did you mean "@api/Settings"?');
+says("index.tsx:10", "left-pad", "npm");
+says("parts/x.ts:1", "foo");
+check("and nothing else", wanted.length, 10);
+
+// An error says what it was and in which line of the source, and nothing in it can write to the terminal.
+const where = report(folder("throws", {
+    "index.ts": `import definePlugin from "@utils/types";
+import { boom } from "./parts/boom";
+${plugin("Throws", "async start() { await null; boom({}); }")}`,
+    "parts/boom.ts": "interface Many { lines: 1 }\n\nexport function boom(x: any) {\n    return x.y.z;\n}",
+}), 1).diagnostics;
+check("one error for all hosts", [where.length, where[0].code, where[0].hosts], [1, "start", undefined]);
+ok("it is quoted, with its line in the source", /TypeError: .*undefined.*\(parts\/boom\.ts:4\)/.test(where[0].message), where[0].message);
+const loud = report(fixture("Loud", "", 'throw new RangeError("top\\u001b[31m\\u202e level");'), 1).diagnostics;
+ok("a load error too, without control characters", /RangeError: top.*level \(Loud\.ts:3\)$/.test(loud[0].message) && !/[\x00-\x1f\u202e]/.test(loud[0].message), JSON.stringify(loud));
+check("an error on one host names it", fails.diagnostics[0].hosts, ["Linux"]);
+check("a folder without a plugin", run(folder("empty", {})).status, 2);
+if (process.platform !== "win32") {
+    spawnSync("ln", ["-s", join(cwd, "secret.ts"), join(cwd, "whole", "linked.ts")]);   // (this test may not make links itself)
+    writeFileSync(join(cwd, "whole", "index.ts"), 'import "./linked"; import definePlugin from "@utils/types"; ' + plugin("Linked", ""));
+    rmSync(join(cwd, "whole", "index.tsx"));
+    ok("a link that leads out of the folder is refused", report("whole", 1).diagnostics.some(d => d.message.includes("outside the plugin's folder")));
+}
 
 const syntax = report(fixture("Truncated", "start("), 1);
 check("syntax failure, no partial simulation", [syntax.diagnostics[0].code, syntax.profiles], ["compile", []]);

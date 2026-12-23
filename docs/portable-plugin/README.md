@@ -15,7 +15,7 @@ node runtime/test/run_all.mjs portable_plugin
 
 Look for `PASS` and the test name. This runs the actual [example file](index.ts) in Cinder's JavaScript test harness. It never opens Discord. See [the test](example_test.mjs) to follow the inputs and expected results.
 
-Starting your own project? Run `node runtime/tools/new-plugin.mjs MyPlugin` to create a plugin and a matching test. Run `node runtime/test/myPlugin_test.mjs` to check the starter's message signature before changing both files.
+Starting your own project? In a folder of your own, use [`cinder-plugin new`](../writing-plugins.md#your-first-plugin). In this checkout, run `node runtime/tools/new-plugin.mjs MyPlugin` to create a plugin and a matching test. Run `node runtime/test/myPlugin_test.mjs` to check the starter's message signature before changing both files.
 
 To follow along with DraftPrefix, create an empty `runtime/plugins/draftPrefix/index.ts`. Open [index.ts](index.ts) beside it and copy one section at a time. The folder uses camelCase. Keep the public name `DraftPrefix` stable because settings are stored under that name.
 

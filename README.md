@@ -125,9 +125,9 @@ or [report a security issue privately](SECURITY.md).
 
 ## Make a plugin
 
-You can try [your first plugin](docs/writing-plugins.md#your-first-plugin) without opening
-Discord. The tutorial starts with a few lines of TypeScript and a test that runs on a
-simulated desktop. Then it walks you through adding a message menu action.
+Make [your first plugin](docs/writing-plugins.md#your-first-plugin) with two commands, in a folder of your own.
+It reloads in Discord each time you save, and one more command checks it without Discord. There is also a
+[guide for porting Vencord plugins](docs/writing-plugins.md#port-a-vencord-plugin).
 
 For work on Cinder itself, start with the [repository tour and launcher guide](docs/development.md),
 [build and test instructions](docs/building.md) and [contribution guide](CONTRIBUTING.md).

@@ -32,16 +32,21 @@ export const POWERS = [
 ];
 export const TRUST = "Only allow it if you trust the person who made it. Nobody from Cinder has checked it.";
 
+export const DEV = "Plugin development is on: if you allow it, it starts now, and what you change it to runs without another question until you start Discord without CINDER_PLUGIN_DEV.";
+
 // Not questions: why something in the folder doesn't run.
 export const PROBLEMS = {
     write: () => "The plugins from your plugins folder are off for now: Cinder can't write user-plugins.json. Check if your disk is full, then restart Discord.",
     read: () => "The plugins from your plugins folder are off for now, because Cinder can't read that folder. Restart Discord to try again.",
+    dev: () => "Plugin development is on (CINDER_PLUGIN_DEV). A plugin you have allowed from your plugins folder can change while Discord runs, and Cinder doesn't ask about it again. Start Discord without it when you're done.",
     big: q => `${q.name} is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run.`,
 };
 
 function answer(q, yes) {
     const saved = N.userPluginAnswer(q.key, q.sha256, yes);
-    if (!saved) showToast(`Your answer about ${q.name} could not be saved, so it stays off. Check if your disk is full.`, Toasts.Type.FAILURE);
+    if (saved === "changed") showToast(`${q.name} has just changed, so Cinder asks about it again.`);
+    else if (saved === "now") showToast(`${q.name} is on.`, Toasts.Type.SUCCESS);
+    else if (!saved) showToast(`Your answer about ${q.name} could not be saved, so it stays off. Check if your disk is full.`, Toasts.Type.FAILURE);
     else if (yes) showToast(`${q.name} starts the next time you open Discord.`, Toasts.Type.SUCCESS);
 }
 
@@ -55,6 +60,7 @@ function Question({ q, reply }) {
                 h("span", { style: { fontWeight: 600 } }, "Plugins from outside Cinder can"),
                 ...POWERS.map(p => h("span", {}, "• " + p))),
             h("span", {}, TRUST),
+            q.dev && h("span", {}, DEV),
             q.number && h("span", { style: { fontSize: 12, color: "var(--text-muted)" } }, `Cinder's log only calls it "${q.number}".`)),
         h(ModalFooter, {},
             h("button", { onClick: () => reply(true) }, "Allow"),
@@ -86,7 +92,7 @@ function next() {
 
     // macOS and builds without the modal layer: the notice bar, whose Dismiss is no answer.
     showNotice({
-        message: `${texts(q).title} Plugins from outside Cinder can read your messages and act in your name.`,
+        message: `${texts(q).title} Plugins from outside Cinder can read your messages and act in your name.${q.dev ? ` ${DEV}` : ""}`,
         color: NoticeColors.BRAND,
         // Without the bar it is a Windows notification: a click on one is no yes.
         onNotificationClick() { },

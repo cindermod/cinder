@@ -28,8 +28,10 @@ const KNOWN = {
         // what core/log_clean.h made of a request's route
         "route.c_str()",
         // a user plugin by its number, a plugin's own name but never the name of a file, an error by its number
-        "user_number(u).c_str()", "userplugins::log_name(p.name.c_str())", "userplugins::log_name(who.c_str())", 'userplugins::log_name(json_str(p, "name", "?").c_str())', "error_number(e).c_str()",
+        "user_number(u).c_str()", "userplugins::log_name(p.name.c_str())", "userplugins::log_name(who.c_str())", "userplugins::log_name(name.c_str())", 'userplugins::log_name(json_str(p, "name", "?").c_str())', "error_number(e).c_str()",
         'g_user_problem == "write" ? "user-plugins.json can\'t be written" : "their folder can\'t be read"',
+        // reload_module: the folder of one of Cinder's own plugins, or the number of a user's
+        "label.c_str()",
         // why a presence went out unchecked: a fixed text of the caller's
         "why"],
     "core/links.cpp": ["name"],
@@ -143,8 +145,8 @@ check("only one place writes an error of JavaScript, and not what it says", [/JS
     /cinder_js_error\(field\(ctx, e, "name"\), field\(ctx, e, "stack"\), ours_\)/.test(source("core/error_log.h")), /\w\((?:\w+, )*"message"/.test(source("core/js.cpp") + source("core/error_log.h").replace(/    static std::string full\([^]*?\n    \}\n/, ""))], [true, true, false]);
 // All of an error is for plugin-dev.log alone (core/dev_log.h), which is only there for who asked for it.
 check("... and all of it only goes where its author asked for it", [...source("core/js.cpp").matchAll(/^.*ErrorLog::full\(.*$/gm)].map(m => m[0].trim()),
-    ['if (g_dev_log.on()) g_dev_log.write("error: " + std::string(where) + ": " + ErrorLog::full(g_ctx, e));']);
-check("... CINDER_DEV or CINDER_JS_DIR", [source("core/js.cpp").match(/g_dev_log\.open\(/g).length, /if \(!g_dev_dir\.empty\(\) \|\| \(dev_flag && !strcmp\(dev_flag, "1"\)\)\) \{\n[^\n]*g_dev_log\.open\(/.test(source("core/js.cpp"))], [1, true]);
+    ['if (g_dev_log.on()) g_dev_log.write("error", std::string(where) + ": " + ErrorLog::full(g_ctx, e));']);
+check("... CINDER_PLUGIN_DEV or CINDER_JS_DIR", [source("core/js.cpp").match(/g_dev_log\.open\(/g).length, /if \(g_plugin_dev\) \{\n[^\n]*g_dev_log\.open\(/.test(source("core/js.cpp")), /g_plugin_dev = !g_dev_dir\.empty\(\) \|\| \(plugin_dev && /.test(source("core/js.cpp"))], [1, true, true]);
 // Every log is opened in one place, which looks at what is there (core/log_file.h).
 check("nobody opens a log another way", files.filter(f => f !== "core/log_file.h" && /(\b_?w?fs?open|\bofstream \w*)\s*\([^;\n]*\.log\b/i.test(source(f))), []);
 ok("the debug commands say that the log isn't to be shared", /DON'T SHARE THIS LOG/.test(source(DEBUG)) && /DON'T SHARE THIS LOG/.test(source("core/probe.cpp")));

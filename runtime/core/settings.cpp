@@ -473,11 +473,12 @@ bool cinder_setting_bool(const char* name, const char* key, bool def) {
 using Blocked = std::set<std::string, std::less<>>;
 static std::atomic<const Blocked*> g_off_plugins{nullptr};
 
-void cinder_plugin_block(const std::string& name) {
+void cinder_plugin_block(const std::string& name, bool on) {
     std::lock_guard<std::mutex> lk(g_mu);
     const Blocked* now = g_off_plugins.load();
+    if (on == (now && now->count(name))) return;
     auto* next = now ? new Blocked(*now) : new Blocked;
-    next->insert(name);
+    if (on) next->insert(name); else next->erase(name);
     g_off_plugins.store(next);
 }
 

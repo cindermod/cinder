@@ -10,14 +10,20 @@ process.stdin.on("end", () => {
         codeGeneration: { strings: false, wasm: false },
         microtaskMode: "afterEvaluate",
     });
-    const run = text => new vm.Script(text).runInContext(context);
+    const run = (text, filename) => new vm.Script(text, { filename }).runInContext(context);
     const failed = code => process.stdout.write(JSON.stringify({ failure: code }));
     try {
         run(bootstrap);
         run(`prepareProbe(${JSON.stringify(profile)}, ${JSON.stringify(names)})`);
         run(core);
         run("attachProbe()");
-        run(bundle);
+        try { run(bundle, "plugin.js"); }
+        catch (e) {
+            // What was thrown is the plugin's: only its context looks at it.
+            context.__caught = e;
+            const said = run("whatFailed(globalThis.__caught)");
+            return process.stdout.write(JSON.stringify({ failure: "load", said: typeof said === "string" ? said : "" }));
+        }
         // Keep thenables, getters and serialization in the child context. Only a primitive
         // string crosses out. There is no live event source once the microtasks have drained.
         run(`Promise.resolve(runProbe()).then(

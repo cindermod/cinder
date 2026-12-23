@@ -11,7 +11,7 @@ void cinder_settings_init(const std::filesystem::path& path);
 bool cinder_plugin_enabled(const char* plugin, bool def);
 // Off for as long as this Discord runs, whatever is saved: cinder_plugin_enabled says no from here
 // on. The saved choice stays (core/broken.h).
-void cinder_plugin_block(const std::string& plugin);
+void cinder_plugin_block(const std::string& plugin, bool on = true);   // (off again: core/js.cpp, plugin development)
 bool cinder_plugin_blocked(const char* plugin);
 // CINDER_SAFE=1: a start with every optional plugin off, to find out whether one of them breaks Discord. Every plugin is
 // then blocked (the required ones don't ask), and the user's own files aren't run. The saved choices stay.

@@ -1,0 +1,30 @@
+{
+    // For a plugin of yours: extend this one ("extends": ".../runtime/types/tsconfig.json").
+    // runtime/tools/cinder-plugin.mjs does it for you.
+    "compilerOptions": {
+        "target": "ES2023",
+        "lib": ["ES2023"],
+        "types": [],
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "moduleDetection": "force",
+        "resolveJsonModule": true,
+        "allowImportingTsExtensions": true,
+        "isolatedModules": true,
+        "jsx": "preserve",
+        "noEmit": true,
+        "strict": true,
+        "skipLibCheck": true,
+        "paths": {
+            "@webpack": ["./@webpack.d.ts"],
+            "@webpack/*": ["./@webpack/*"],
+            "@utils/*": ["./@utils/*"],
+            "@api/*": ["./@api/*"],
+            "@components/*": ["./@components/*"],
+            "@vencord/*": ["./@vencord/*"],
+            "cinder/*": ["./cinder/*"],
+            "react": ["./react.d.ts"]
+        }
+    },
+    "files": ["./globals.d.ts"]
+}

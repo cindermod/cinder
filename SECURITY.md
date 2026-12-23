@@ -54,7 +54,8 @@ Out of scope:
 - **Plugins you add yourself** (the `userplugins` folder). They run with the same power as
   Cinder: they can make requests as your account through Discord's client and fetch from the
   internet. Cinder asks before it runs a file from that folder for the first time, and again after
-  the file or one it imports has changed. The question protects against a file you don't know about,
+  the file or one it imports has changed (while you develop a plugin with `CINDER_PLUGIN_DEV=1` in the environment, not
+  after each change). The question protects against a file you don't know about,
   not against a plugin you allowed. Only allow user plugins you trust. Cinder's fetch API automatically follows
   redirects only for GET and HEAD requests without custom headers, a body or an @ in the URL.
   Other requests return the redirect response to the plugin.
