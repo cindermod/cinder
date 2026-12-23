@@ -4,6 +4,7 @@
 #include "core/js.h"
 #include "core/platform.h"
 #include "core/settings.h"
+#include "core/broken.h"
 #include "core/symbols.h"
 #include <MinHook.h>
 #include <dlfcn.h>
@@ -155,6 +156,7 @@ void install_hooks() {
 void cinder_main() {
     if (cinder_dir().empty()) return;
     cinder_settings_init(cinder_dir() / "settings.json");
+    cinder_broken_apply(cinder_dir());   // (the constructor loaded the map)
     msglog_open(cinder_dir() / "msglog.jsonl");
     if (!cinder_js_init(cinder_dir() / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
     cinder_import_vencord_file(cinder_dir());
