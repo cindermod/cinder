@@ -861,6 +861,11 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         post([id] { call_cinder("restDone", {id, "0", "", "plugins can't use Discord's sign-in routes"}); });
         return JS_TRUE;
     }
+    const bool account = token_guard::route_is_account(method, path);
+    if (account && !token_guard::account_change_ok(arg_bytes(ctx, argv[3]))) {
+        post([id] { call_cinder("restDone", {id, "0", "", "plugins can't change your email address or password"}); });
+        return JS_TRUE;
+    }
     // A change would go out as whichever account Phoenix's REST client is for, and Cinder can't tell which one is shown.
     // Reading goes on. js/cinder/rest.js says it.
     const uint64_t may_change = method == "GET" ? 0 : g_connections.may_change(plat::now_ms());
@@ -868,7 +873,6 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         post([id] { call_cinder("restDone", {id, "0", "", kRestHeld}); });
         return JS_TRUE;
     }
-    const bool account = token_guard::route_is_account(method, path);
     cinder_rest(tag, path, arg_bytes(ctx, argv[3]), [id, account](int status, std::string body, std::string error) {
         if (account) token_guard::hide_answer(&body);
         post([id, status, body = std::move(body), error = std::move(error)] {

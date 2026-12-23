@@ -276,6 +276,12 @@ inline std::string plain_path(std::string_view path) {
 
 // Changes to the account itself (name, password, picture): the answer has a new token.
 inline bool route_is_account(std::string_view method, std::string_view path) { return method != "GET" && plain_path(path) == "/users/@me"; }
+// What a plugin may send there: nothing that changes how you sign in. False as well for a text that isn't a whole object.
+inline bool account_change_ok(std::string body) {
+    std::vector<Member> v;
+    mend_halves(&body);
+    return nlohmann::json::accept(body) && members(body, 0, {"email", "password", "new_password"}, &v) && v.empty();
+}
 // Routes that sign in, approve a login elsewhere, prove who is there or change how to sign in, close
 // the account, or say where the gateway is. BetterSessions reads the list of sessions, which has none of that.
 inline bool route_is_private(std::string_view method, std::string_view path) {
