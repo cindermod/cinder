@@ -73,6 +73,7 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Whether to ignore messages by yourself",
         default: false,
+        ifUnreadable: true,
     },
     ignoreUsers: {
         type: OptionType.STRING,

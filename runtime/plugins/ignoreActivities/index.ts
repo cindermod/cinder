@@ -18,10 +18,13 @@ import definePlugin, { OptionType } from "@utils/types";
 
 const enum FilterMode { Whitelist, Blacklist }
 
+// ifUnreadable: a saved value that isn't what the option takes hides more, never less. null for the lists and
+// their mode: what they said isn't known, so whatever they could have hidden is hidden.
 const settings = definePluginSettings({
     listMode: {
         type: OptionType.SELECT,
         description: "Change the mode of the filter list",
+        ifUnreadable: null,
         options: [
             { label: "Whitelist", value: FilterMode.Whitelist, default: true },
             { label: "Blacklist", value: FilterMode.Blacklist },
@@ -31,36 +34,43 @@ const settings = definePluginSettings({
         type: OptionType.STRING,
         description: "Application ids, comma separated. Whitelist: always shown, even when their type is ignored. Blacklist: always hidden",
         default: "",
+        ifUnreadable: null,
     },
     ignoredNames: {
         type: OptionType.STRING,
         description: "Activity names to always hide, comma separated (e.g. a game's name)",
         default: "",
+        ifUnreadable: null,
     },
     ignorePlaying: {
         type: OptionType.BOOLEAN,
         description: "Ignore all playing activities (These are usually game and RPC activities)",
         default: false,
+        ifUnreadable: true,
     },
     ignoreStreaming: {
         type: OptionType.BOOLEAN,
         description: "Ignore all streaming activities",
         default: false,
+        ifUnreadable: true,
     },
     ignoreListening: {
         type: OptionType.BOOLEAN,
         description: "Ignore all listening activities (These are usually Spotify activities)",
         default: false,
+        ifUnreadable: true,
     },
     ignoreWatching: {
         type: OptionType.BOOLEAN,
         description: "Ignore all watching activities",
         default: false,
+        ifUnreadable: true,
     },
     ignoreCompeting: {
         type: OptionType.BOOLEAN,
         description: "Ignore all competing activities (These are normally special game activities)",
         default: false,
+        ifUnreadable: true,
     },
     // Vencord's list of activities turned off one by one ({ id, name, type }: id is the application
     // id, or a game's exe path). Cinder has no toggles to fill it yet; it comes with a Vencord import.
@@ -71,10 +81,14 @@ const settings = definePluginSettings({
 });
 
 const list = (s: string) => s.split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
+// undefined: the list can't be read
+const listed = (s: string | null, x: string) => s === null ? undefined : list(s).includes(x);
 
 function isActivityTypeIgnored(type: number, id?: string) {
-    if (id && list(settings.store.idsList).includes(id)) {
-        return settings.store.listMode === FilterMode.Blacklist;
+    if (id) {
+        const whitelist = settings.store.listMode === FilterMode.Whitelist, inList = listed(settings.store.idsList, id);
+        if (inList) return !whitelist;
+        if (inList === undefined && !whitelist) return true;
     }
     switch (type) {
         case 0: return settings.store.ignorePlaying;
@@ -89,15 +103,16 @@ function isActivityTypeIgnored(type: number, id?: string) {
 export function isActivityNotIgnored(a: { type: number; application_id?: string; name?: string; }) {
     if (a.type === 4) return true;   // custom status is not an activity here
     if (isActivityTypeIgnored(a.type, a.application_id)) return false;
-    if (a.name && list(settings.store.ignoredNames).includes(a.name.toLowerCase())) return false;
+    if (a.name && listed(settings.store.ignoredNames, a.name.toLowerCase()) !== false) return false;
     const ignored = settings.store.ignoredActivities;
-    if (!Array.isArray(ignored) || !ignored.length) return true;
+    if (!Array.isArray(ignored)) return false;
+    if (!ignored.length) return true;
     // As Vencord: a listed application is hidden unless the whitelist names it. A game without an
     // application id is listed by exe path; Vencord finds that path from the running game of the same
     // name, Cinder has no running games, so the name is matched instead.
     if (a.application_id != null) {
         return !ignored.some(i => i?.id === a.application_id)
-            || (settings.store.listMode === FilterMode.Whitelist && list(settings.store.idsList).includes(a.application_id));
+            || (settings.store.listMode === FilterMode.Whitelist && listed(settings.store.idsList, a.application_id) === true);
     }
     return !(a.name && ignored.some(i => i?.name === a.name && !/^\d+$/.test(i.id ?? "")));
 }

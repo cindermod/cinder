@@ -785,6 +785,33 @@
         return undefined;
     }
 
+    // Whether a saved value can be this option's (core/plugins.h option_fits says the same of a native reader's;
+    // test/odd_settings.json has the cases). Text for a switch, a choice that is gone: settings.json can be edited, or
+    // from another version. A kind without a type (CUSTOM, BIGINT, COMPONENT) is the plugin's own to check.
+    function optionFits(def, value) {
+        switch (def?.type) {
+            case OptionType.STRING: return typeof value === "string";
+            case OptionType.NUMBER: case OptionType.SLIDER: return typeof value === "number";
+            case OptionType.BOOLEAN: return typeof value === "boolean";
+            case OptionType.SELECT:
+                return !Array.isArray(def.options) || !def.options.length
+                    || def.options.some(o => o.value === value || (typeof value === "object" && JSON.stringify(o.value) === JSON.stringify(value)));
+            default: return true;
+        }
+    }
+    // What the plugin gets for one that can't be: its default, or ifUnreadable where the default would show others
+    // something. The file keeps what it has. (The log names the setting, once, and never what was saved.)
+    const unreadable = new Set();
+    function readable(plugin, key, def, value) {
+        if (value === null || value === undefined || optionFits(def, value)) return value;
+        const setting = `${plugin}.${key}`;   // both names from definePlugin
+        if (!unreadable.has(setting)) {
+            unreadable.add(setting);
+            console.warn(`settings: what is saved for ${setting} can't be read, so ${"ifUnreadable" in def ? "the safe side" : "its default"} counts`);
+        }
+        return "ifUnreadable" in def ? def.ifUnreadable : defaultOf(def);
+    }
+
     // An object or array setting, as Vencord's SettingsStore gives it: changing it in place
     // (settings.store.list[id] ??= [], .push(...), delete ...) saves the whole setting.
     function savingProxy(root, save) {
@@ -832,8 +859,9 @@
         let valuesGen;
         function read(key) {
             const raw = s.pluginName && N.settingGet(s.pluginName, key);
-            const has = raw !== undefined && raw !== null && raw !== "null";
-            const value = has ? JSON.parse(raw) : def[key] ? defaultOf(def[key]) : undefined;
+            let has = raw !== undefined && raw !== null && raw !== "null";
+            let value = has ? JSON.parse(raw) : def[key] ? defaultOf(def[key]) : undefined;
+            if (has && def[key] && !optionFits(def[key], value)) { value = readable(s.pluginName, key, def[key], value); has = false; }
             if (!value || typeof value !== "object" || !s.pluginName) return value;
             const c = cache.get(key);
             if (c && c.raw === (has ? raw : null)) return c.proxy;
@@ -2440,6 +2468,8 @@
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
+        // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
+        readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
@@ -2504,6 +2534,7 @@
                     .filter(([, d]) => d && typeof d === "object" && (!d.hidden || typeof d.hidden === "function"))
                     .map(([key, d]) => ({
                         key, type: Number.isInteger(d.type) ? d.type : -1, description: String(d.description ?? ""), default: plain(defaultOf(d)),
+                        ...("ifUnreadable" in d ? { ifUnreadable: plain(d.ifUnreadable) } : {}),
                         options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: plain(o.value) })) : undefined,
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).

@@ -46,7 +46,8 @@ const settings = definePluginSettings({
     consistent: {
         description: "Consistent filename",
         type: OptionType.STRING,
-        default: "image"
+        default: "image",
+        ifUnreadable: null,   // a random name
     },
 }, {
     randomisedLength: {

@@ -86,11 +86,12 @@ bool opt(const char* key, bool def) { return cinder_setting_bool("MessageLogger"
 bool log_deletes() { return opt("logDeletes", opt("showDeleted", true)); }
 bool log_edits() { return opt("logEdits", true); }
 bool edits_in_content() { return opt("editsInContent", false); }
-// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids.
+// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids. A saved list that can't be
+// read lists everyone: who should have been ignored isn't known, and logging them can't be taken back.
 bool listed(const char* key, const std::string& id) {
     if (id.empty()) return false;
-    json v = cinder_setting("MessageLogger", key);
-    if (!v.is_string()) return false;
+    json v = cinder_setting_raw("MessageLogger", key);
+    if (!v.is_string()) return !v.is_null();
     const std::string s = v.get<std::string>();
     size_t pos = 0;
     while (pos <= s.size()) {
@@ -232,6 +233,11 @@ std::string parent_of(const std::string& channel) {
     return it == g_parent.end() ? std::string() : it->second;
 }
 
+bool ignores_self() {   // (one that can't be read counts as on)
+    json v = cinder_setting_raw("MessageLogger", "ignoreSelf");
+    return v.is_boolean() ? v.get<bool>() : !v.is_null();
+}
+
 // Vencord's ignore settings. ignoreSelf (default false): the user's own messages get their edit
 // history and stay when deleted, like everyone else's (shown, never written into their text).
 bool ignored(const json& msg) {
@@ -240,7 +246,7 @@ bool ignored(const json& msg) {
     const json* a = msg.contains("author") && msg["author"].is_object() ? &msg["author"] : nullptr;
     if (!a) return false;
     if (opt("ignoreBots", true) && a->contains("bot") && (*a)["bot"] == true) return true;
-    if (opt("ignoreSelf", false) && !g_self_id.empty() && str(*a, "id") == g_self_id) return true;
+    if (ignores_self() && !g_self_id.empty() && str(*a, "id") == g_self_id) return true;
     return listed("ignoreUsers", str(*a, "id"));
 }
 

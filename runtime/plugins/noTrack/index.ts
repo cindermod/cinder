@@ -27,6 +27,7 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Still send the events needed for badges to track your progress (eg: hours played, hours streamed)",
         default: true,
+        ifUnreadable: false,   // sends the least
         disabled() { return !this.store.disableAnalytics; }
     }
 });
