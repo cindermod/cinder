@@ -10418,7 +10418,9 @@ def add_entry_loader(data, dll, record=None):
 # Its first checks stay, and E is left as it is: the exposure log, the evaluator's only other
 # caller, still gets the user's own value. They are found from that log, a small function X that
 # names one of these experiments: it calls a wrapper W (a lock around E), compares the result with
-# 2 (none) and passes it on to the logger. Anything that doesn't fit exactly is refused.
+# 2 (none) and passes it on to the logger. Anything that doesn't fit exactly is refused, also when E
+# takes more than the settings it reads (then it may answer for other experiments, too) or is used in
+# a way that isn't one of the two calls.
 APP_ACCESS_EXPERIMENTS = [
     "2026-11-phoenix-app-access", "2026-12-phoenix-app-access", "2026-12-phoenix-app-access-desktop",
     "2027-01-phoenix-app-access", "2027-01-phoenix-app-access-desktop",
@@ -10427,6 +10429,7 @@ APP_ACCESS_EXPERIMENTS = [
 ]
 ACCESS_STOCK = bytes.fromhex("0f94c0")     # sete al
 ACCESS_OPEN = bytes.fromhex("b00190")      # mov al, 1; nop
+ACCESS_OLD = bytes.fromhex("b001c3")       # mov al, 1; ret: how older patches changed the evaluator itself
 _ACCESS_SMALL = 0x60                       # most bytes X and W may have
 _ACCESS_GATE_MAX = 0x40                    # most bytes B may have
 _ACCESS_NEAR = 0x40                        # how near a definition E must point
@@ -10466,23 +10469,59 @@ def _access_rip_targets(code):
     return out
 
 
-def _access_calls(img, target):
-    """call rel32 sites landing on target: the image's index, or one pass over .text in pieces for an
-    image that keeps no copy of it (a mapped one, which has find_refs)."""
-    if not hasattr(img, "find_refs") and getattr(img, "text", None) is not None:
-        return _call_sites(img, target)
+def _access_rel32(img, target):
+    """(call sites, jump sites) of every `call`, `jmp` and `jcc` rel32 in .text that lands on target. One
+    pass in pieces, so a mapped image needs no copy of its code."""
     t = img.secs[".text"]
-    out, piece = [], 1 << 22
-    for at in range(0, t.SizeOfRawData - 5, piece):
+    calls, jumps, piece = [], [], 1 << 22
+    for at in range(0, max(t.SizeOfRawData - 5, 0) + 1, piece):
         off = t.PointerToRawData + at
-        b = np.frombuffer(bytes(img.data[off:off + min(piece + 4, t.SizeOfRawData - at)]), dtype=np.uint8)
+        b = np.frombuffer(bytes(img.data[off:off + min(piece + 5, t.SizeOfRawData - at)]), dtype=np.uint8)
         n = len(b) - 4
-        idx = np.nonzero(b[:n] == 0xE8)[0]
+        op = b[:n]
+        before = np.concatenate(([0], op[:-1]))   # 0f 8x: x's byte, right before the rel32 like e8 and e9
+        jcc = ((op & 0xF0) == 0x80) & (before == 0x0F)
+        idx = np.nonzero((op == 0xE8) | (op == 0xE9) | jcc)[0]
         rel = np.zeros(len(idx), dtype=np.uint32)
         for k in range(4):
             rel |= b[idx + 1 + k].astype(np.uint32) << np.uint32(8 * k)
         site = idx.astype(np.int64) + t.VirtualAddress + at
-        out += [int(s) for s in site[site + 5 + rel.view(np.int32) == target]]
+        for i in np.nonzero(site + 5 + rel.view(np.int32) == target)[0]:
+            (calls if op[idx[i]] == 0xE8 else jumps).append(int(site[i]))
+    return sorted(set(calls)), sorted(set(jumps))
+
+
+def _access_other_users(img, beg, end, jumps):
+    """What uses the function beg..end other than by a call: jumps to it, its address in the code, and
+    pointers to it in the data. Someone who gets there that way wouldn't show among its callers."""
+    out = [f"a jump at {j:#x}" for j in jumps if not beg <= j < end]
+    out += [f"its address in the code at {s:#x}" for s in img.refs(beg)]
+    for va, a in _qwords(img):
+        out += [f"a pointer at {va + int(i) * 8:#x}" for i in np.nonzero(a == img.base + beg)[0]]
+    # short jumps, from the functions right next to it (their two bytes alone would match by chance)
+    at, last = beg - 0x90, beg + 0x90
+    while at < last:
+        try:
+            fb, fe = img.func_of(at)
+        except PatchError:
+            at += 1
+            continue
+        if fb != beg:
+            out += [f"a jump at {x.address:#x}" for x in _access_disasm(img, fb, fe)
+                    if x.size == 2 and x.mnemonic.startswith("j") and _access_target(x) == beg]
+        at = max(fe, at + 1)
+    return out
+
+
+def _access_args(img, beg, end):
+    """The instructions in beg..end that write the second to fourth argument (rdx, r8, r9)."""
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    off, out = img.rva_to_off(beg), []
+    for x in cs.disasm(bytes(img.data[off:off + end - beg]), beg):
+        names = {x.reg_name(r) for r in x.regs_access()[1]}
+        if names & {"rdx", "edx", "dx", "dl", "dh"} or any(re.fullmatch(r"r[89][dwb]?", n) for n in names):
+            out.append(f"{x.mnemonic} {x.op_str} at {x.address:#x}")
     return out
 
 
@@ -10530,6 +10569,10 @@ def _access_logs(img):
     return sorted(out)
 
 
+class AccessChanged(PatchError):
+    """The evaluator isn't Discord's own any more: an older patch made it answer yes everywhere."""
+
+
 def app_access_gate(img):
     """(rva, bytes there) of the `sete al` in the gate's question B; PatchError when anything on the
     way doesn't fit exactly. The bytes are ACCESS_STOCK, or ACCESS_OPEN where it was opened already."""
@@ -10543,16 +10586,23 @@ def app_access_gate(img):
     wb, we = img.func_of(w)
     if wb != w or we - wb > _ACCESS_SMALL:
         raise PatchError(f"app-access: the log's call {w:#x} isn't a small function of its own")
-    wcalls = [_access_target(x) for x in _access_disasm(img, wb, we) if x.mnemonic == "call"]
-    if len(wcalls) < 2 or wcalls[1] is None:
+    wcalls = [x for x in _access_disasm(img, wb, we) if x.mnemonic == "call"]
+    if len(wcalls) < 2 or _access_target(wcalls[1]) is None:
         raise PatchError(f"app-access: wrapper {w:#x} makes {len(wcalls)} calls, the evaluator isn't the second")
-    e = wcalls[1]
+    e = _access_target(wcalls[1])
+    args = _access_args(img, wcalls[0].address + wcalls[0].size, wcalls[1].address)
+    if args:
+        raise PatchError(f"app-access: the wrapper gives evaluator {e:#x} more than one argument ({args[0]})")
     eb, ee = img.func_of(e)
     if eb != e:
         raise PatchError(f"app-access: evaluator {e:#x} isn't the start of a function")
+    off = img.rva_to_off(e)
+    if bytes(img.data[off:off + 3]) == ACCESS_OLD:
+        raise AccessChanged("app-access: this isn't Discord's own program any more. An older patch changed it "
+                            f"(evaluator {e:#x} always answers yes). Install Discord again, then Cinder can use it")
     if not any(abs(t - s) <= _ACCESS_NEAR for t in _access_rip_targets(_access_disasm(img, eb, ee)) for s in slots):
         raise PatchError(f"app-access: evaluator {e:#x} doesn't point at an experiment definition")
-    sites = _access_calls(img, e)
+    sites, jumps = _access_rel32(img, e)
     others = []
     for c in sites:
         try:
@@ -10563,6 +10613,9 @@ def app_access_gate(img):
             others.append(c)
     if len(sites) != 2 or len(others) != 1:
         raise PatchError(f"app-access: evaluator {e:#x} has {len(sites)} callers, expected the wrapper and one more")
+    used = _access_other_users(img, eb, ee, jumps)
+    if used:
+        raise PatchError(f"app-access: evaluator {e:#x} is used in another way, too ({used[0]})")
     c = others[0]
     bb, be = img.func_of(c)
     if be - bb > _ACCESS_GATE_MAX:
@@ -10571,6 +10624,9 @@ def app_access_gate(img):
     k = next((i for i, x in enumerate(code) if x.address == c), None)
     if k is None or k + 2 >= len(code):
         raise PatchError(f"app-access: the call at {c:#x} isn't an instruction of {bb:#x}")
+    args = _access_args(img, bb, c)
+    if args:
+        raise PatchError(f"app-access: {bb:#x} gives evaluator {e:#x} more than one argument ({args[0]})")
     cmp_ = code[k + 1]
     at = cmp_.address + cmp_.size
     off = img.rva_to_off(at)
@@ -10594,9 +10650,12 @@ def patch_app_access(img):
 
 def unpatch_app_access(img):
     """[(rva, old, new, why)] that put Discord's own answer back where the gate was opened, else []
-    (also where the gate isn't found: then there is nothing of ours to take back)."""
+    (also where the gate isn't found: then there is nothing of ours to take back). AccessChanged where
+    an older patch changed the evaluator: its own bytes aren't known, so they can't be put back."""
     try:
         at, now = app_access_gate(img)
+    except AccessChanged:
+        raise
     except PatchError:
         return []
     return [(at, now, ACCESS_STOCK, "the access gate's question asks again (mov al, 1 -> sete al)")] if now == ACCESS_OPEN else []
@@ -10634,9 +10693,16 @@ def plan(img, optional=()):
                 out.append((name,) + e)
         except PatchError as err:
             errors.append((name, str(err)))
+        except Exception as err:   # looking for the gate never stops a build that can do without it
+            if name != "app-access":
+                raise
+            errors.append((name, f"{type(err).__name__}: {err}"))
     if "app-access" not in optional and here in OPTIONAL_PATCHES["app-access"][2]:
         # A Discord whose gate was opened already gets its own answer back when it isn't asked for.
-        out += [("app-access-off",) + e for e in unpatch_app_access(img)]
+        try:
+            out += [("app-access-off",) + e for e in unpatch_app_access(img)]
+        except Exception as err:
+            errors.append(("app-access-off", str(err) if isinstance(err, PatchError) else f"{type(err).__name__}: {err}"))
     return out, errors
 
 

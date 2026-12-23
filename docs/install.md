@@ -412,13 +412,19 @@ it cannot be undone. `--keep-phoenix` always keeps it.
 
 Phoenix shows "No Access" to accounts Discord has not let in.
 
-- Windows: `patcher/phxpatch.py patch_app_access` patches the experiment evaluators. The scripts
+- Windows: `patcher/phxpatch.py patch_app_access` changes one answer, 3 bytes: the short function that
+  asks "does this user have access?" says yes. The experiments' evaluator stays as it is, so what Discord
+  logs about them stays true. The place is found from that log, and anything that doesn't fit exactly is
+  refused: no change then. `python patcher/phxpatch.py access-check <Discord.exe>` says whether a build
+  can be changed. With the choice off, a program opened that way gets Discord's own bytes back. A program
+  whose evaluator an older patch changed is refused, too: its own bytes aren't known, so Discord has to
+  be installed again. Cinder still starts with it and the log says why. The scripts
   write `"app_access": true` to `launcher.json` when the gate choice is Open; the launcher then
-  builds with `app_access="auto"`: where the patch is not ported the build still works and
+  builds with `app_access="auto"`: where the patch is refused the build still works and
   `build.json` says `"gate_open": false`. The access-gate-only mode (as Sunbird has one):
   `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
-  runtime. Status per build is the manifest's `gate` flag; on 2.0.101652 the patch is not ported
-  ("read inline on this build"). install.ps1 no longer asks about it or shows it. Before anything is
+  runtime. Status per build is the manifest's `gate` flag (2.0.101652 isn't
+  checked with this patch). install.ps1 no longer asks about it or shows it. Before anything is
   installed, it and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
   open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
@@ -737,8 +743,8 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    can add a "Cinder (access gate only)" entry.
 2. **Access gate on macOS**: the same for the arm64 Mach-O (locator in the mac scanner, hook in the
    mac runtime).
-3. **Access gate on Windows 2.0.101652**: `patch_app_access` raises "read inline on this build; not
-   ported". It needs a locator for the inlined evaluation in `patcher/phxpatch.py`.
+3. **Access gate on Windows 2.0.101652**: run `python patcher/phxpatch.py access-check` on its
+   `Discord.exe`. If it says no, `app_access_gate` needs a way to find the question there.
 4. **Vetoing a Phoenix self-update** ("skip this update" for Discord-managed installs): Discord's
    updater writes the new `phoenix-<ver>` folder and `install-state/phoenix.toml` (`next = ...`);
    the launcher's `pin` only holds while the old folder exists. A real veto needs a hook in the
