@@ -76,6 +76,45 @@ sys.exit(not last or not ours or int(last[0], 16) != int(ours[1], 16))
 EOF
 check $rc "Cinder's start is the last initialiser of the library"
 
+# ---- quitting: exit() at any moment, with Cinder's threads at work. A user plugin keeps saving a setting and says so.
+seq "$runs" | xargs -P 8 -I N sh -c '"$0/start" quit.N exit $(( N * 4 ))' "$dir"
+rc=0; ended quit || rc=1
+check $rc "$runs exits while Cinder starts, none crashed"
+for i in $(seq "$runs"); do
+  mkdir -p "$dir/busy.$i/data/userplugins"
+  cat >"$dir/busy.$i/data/userplugins/busy.js" <<'EOF'
+import definePlugin from "@utils/types";
+let n = 0;
+export default definePlugin({ name: "Busy", description: "saves", authors: [{ name: "x", id: 1n }], enabledByDefault: true,
+    start() {
+        setInterval(() => {
+            for (let i = 0; i < 50; i++) __native.pluginSettings("Busy");
+            __native.settingSet("Busy", "n", String(++n));
+            console.log("saved " + n);
+        }, 1);
+    } });
+EOF
+done
+seq "$runs" | xargs -P 8 -I N "$dir/start" busy.N saved 5
+rc=0; ended busy || rc=1
+check $rc "$runs exits while a plugin reads and saves settings, none crashed"
+python3 - "$dir" "$runs" <<'EOF' && rc=0 || rc=1
+import json, sys
+lost = []
+for i in range(1, int(sys.argv[2]) + 1):
+    d = f"{sys.argv[1]}/busy.{i}"
+    try:
+        said, saved = int(open(d + "/out").read()), json.load(open(d + "/data/settings.json"))["plugins"]["Busy"]["n"]
+        if saved < said: lost.append((said, saved))
+    except (OSError, ValueError, KeyError) as e: lost.append(repr(e))
+if lost: print("  said, saved:", lost[:5], len(lost))
+sys.exit(bool(lost))
+EOF
+check $rc "what was set just before quitting is saved"
+# Such a crash is rare. What it takes is a global with a destructor registered at libc: none may be.
+rc=0; ! readelf --dyn-syms -W out/libcinder.so | grep -q ' UND __cxa_atexit[@ ]' || rc=1
+check $rc "no global of Cinder's is destroyed at exit"
+
 # Crash reports that can't be turned off: no hook at all, the keyboard's included.
 mkdir "$dir/nogate"
 ln -s "$PWD/out/libcinder.so" "$dir/nogate/libcinder.so"
