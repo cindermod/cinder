@@ -449,7 +449,8 @@ def pytest_in(folder, test):
     for name in ("conftest.py", "pytest.ini"):
         shutil.copyfile(os.path.join(testguard.REPO, name), folder / name)
     (folder / "tools").mkdir(exist_ok=True)
-    shutil.copyfile(testguard.__file__, folder / "tools" / "testguard.py")
+    for name in ("testguard.py", "mapneeds.py"):        # what conftest.py imports
+        shutil.copyfile(os.path.join(testguard.REPO, "tools", name), folder / "tools" / name)
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)], cwd=folder,
                           capture_output=True, text=True)
 
