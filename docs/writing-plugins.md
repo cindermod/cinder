@@ -795,4 +795,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),
-`managedStyle`/CSS. See `docs/vencord-triage.md` for which Vencord plugins port.
+`managedStyle`/CSS, `messagePopoverButton`, `headerBarButton`, `renderNicknameIcon`, `toolboxActions` and
+`userProfileBadge` (`addProfileBadge` works). See `docs/vencord-triage.md` for which Vencord plugins port.
+`vpcore.log` says once per plugin of your own which of these it has, and also names a field with a slip in it
+("Cinder doesn't know onMesageClick. Did you mean onMessageClick?"). A plugin with nothing else says
+so on its page.

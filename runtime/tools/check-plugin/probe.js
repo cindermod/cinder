@@ -68,7 +68,7 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
     };
 
     function validate(C, p) {
-        const problems = [];
+        const problems = C.fieldProblems(p).filter(x => x.code === "unknown-field");
         const known = new Set(C.host.features());
         if (p.requires !== undefined && !Array.isArray(p.requires)) {
             problems.push({ code: "invalid-requires", message: 'Use an array of feature names, e.g. requires: ["message.send"].' });
@@ -165,6 +165,7 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
         const diagnostics = C.host.notes(p).map(message => ({ code: "feature", message }));
         if (p.started && Array.isArray(p.patches) && p.patches.length) diagnostics.push({ code: "webpack-patch", message:
             "Cinder ignores webpack source patches. Check that a supported hook provides the same behavior." });
+        diagnostics.push(...C.fieldProblems({ ...p, patches: undefined }).filter(x => x.code === "vencord-field"));
         for (const finder of placeholders) diagnostics.push({ code: "webpack-placeholder", message:
             finder + " returned a placeholder. Use a supported Cinder store or hook." });
         if (refusals) diagnostics.unshift({ code: "offline-fetch", message:

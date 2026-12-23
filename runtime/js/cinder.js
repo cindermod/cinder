@@ -373,6 +373,7 @@
     function hostNotes(p) {
         const all = new Set([...requiredFeatures(p), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
         const lines = stateLines(p, all);
+        if (vencordOnly(p)) lines.push(`Does nothing on Cinder: it only has parts for Vencord (${vencordFields(p).join(", ")})`);
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
         // (what a message check doesn't reach, anywhere: #408)
         if (p.protects && (p.onBeforeMessageSend || p.onBeforeMessageEdit))
@@ -935,6 +936,71 @@
             return Object.freeze([]);
         }
     }
+    // What a plugin may have, for whoever writes one or brings one over from Vencord. One list, for the log here and for
+    // tools/check-plugin (probe.js). A plugin can have fields and functions of its own, so another name is only reported
+    // when it is one of these with a slip in it.
+    const PLUGIN_FIELDS = [...Object.keys(FIELD_FEATURES), "name", "description", "authors", "tags", "searchTerms", "settings", "options",
+        "start", "stop", "contextMenus", "requires", "dependencies", "protects", "enabledByDefault", "required", "hidden",
+        "requiresRestart", "httpGuards", "httpRefusable", "hidesMenuItems", "roleHeaderNames", "typingSeveralNames", "keybindsNeedMessageClicks"];
+    const OPTION_FIELDS = ["type", "description", "displayName", "default", "options", "onChange", "component", "hidden", "disabled", "unavailable",
+        "isValid", "markers", "stickToMarkers", "min", "max", "multiline", "placeholder", "restartNeeded", "target", "componentProps"];
+    // Vencord's own that do nothing here: what to use instead, if there is something. ENTRY: the ones that make a plugin do things.
+    const VENCORD_FIELDS = {
+        patches: "Phoenix has no webpack modules to change; use Cinder's hooks", managedStyle: "Phoenix has no CSS; use themes",
+        renderMessagePopoverButton: "use contextMenus.message", messagePopoverButton: "use contextMenus.message", renderChatBarButton: "use chatBarButton",
+        headerBarButton: "", renderNicknameIcon: "", toolboxActions: "", userProfileBadge: "use addProfileBadge from @api/Badges",
+        userProfileBadges: "use addProfileBadge from @api/Badges", settingsAboutComponent: "", beforeSave: "use the setting's isValid", startAt: "plugins start when they are loaded",
+    };
+    const VENCORD_ENTRY = Object.keys(VENCORD_FIELDS).filter(f => !["settingsAboutComponent", "beforeSave", "startAt"].includes(f));
+    // The name in list that word was meant to be: other capitals, or a letter too many, missing, wrong or swapped (two in a long one).
+    function meant(word, list) {
+        if (word.length < 4 || word.length > 40) return undefined;
+        const w = word.toLowerCase();
+        let best, least = word.length < 8 ? 2 : 3;
+        for (const name of list) {
+            const n = name.toLowerCase();
+            if (Math.abs(n.length - w.length) >= least) continue;
+            const rows = [Array.from({ length: n.length + 1 }, (_, i) => i)];
+            for (let i = 1; i <= w.length; i++) {
+                rows.push([i]);
+                for (let j = 1; j <= n.length; j++) {
+                    const same = w[i - 1] === n[j - 1];
+                    rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + (same ? 0 : 1),
+                        i > 1 && j > 1 && w[i - 1] === n[j - 2] && w[i - 2] === n[j - 1] ? rows[i - 2][j - 2] + 1 : Infinity);
+                }
+            }
+            if (rows[w.length][n.length] < least) { least = rows[w.length][n.length]; best = name; }
+        }
+        return best;
+    }
+    // [{ code: "unknown-field" | "vencord-field", message }] for a plugin's own fields and those of its settings.
+    function fieldProblems(p) {
+        const out = [];
+        const look = (o, list, where) => {
+            for (const k of Object.keys(o)) {
+                if (list.includes(k) || (!where && Object.hasOwn(VENCORD_FIELDS, k))) continue;
+                const name = meant(k, list);
+                // (never one that has the right name too: that is a field of its own)
+                if (name && !Object.hasOwn(o, name)) out.push({ code: "unknown-field", message: `Cinder doesn't know ${where}${k}. Did you mean ${name}?` });
+            }
+        };
+        look(p, PLUGIN_FIELDS, "");
+        for (const [k, def] of Object.entries(p.settings?.def ?? {}))
+            if (def && typeof def === "object") look(def, OPTION_FIELDS, /^[\w-]{1,40}$/.test(k) ? `settings.${k}.` : "a setting's ");
+        const unused = vencordFields(p);
+        if (unused.length) out.push({ code: "vencord-field", message: `Cinder doesn't use ${unused.map(f => VENCORD_FIELDS[f] ? `${f} (${VENCORD_FIELDS[f]})` : f).join(", ")}.` });
+        return out;
+    }
+    const vencordFields = p => Object.keys(VENCORD_FIELDS).filter(f => p[f] !== undefined && !(Array.isArray(p[f]) && !p[f].length));
+    // A plugin brought over from Vencord that only works through what Cinder doesn't use: its page says so. Not sure enough
+    // to take its switch away: other files of it could do something.
+    const vencordOnly = p => vencordFields(p).some(f => VENCORD_ENTRY.includes(f)) && !startsItself(p) && !entryFeatures(p).size && !Object.keys(p.contextMenus ?? {}).length;
+    // Once for each plugin. Cinder's own keep what they came with from Vencord (test/plugin_fields_test.mjs reads those).
+    function tellFields(p) {
+        for (const { code, message } of fieldProblems(p))
+            if (code !== "vencord-field" || fromUser.has(p.name)) console.warn(`plugin ${p.name}: ${message}`);
+    }
+
     function definePlugin(p) {
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
@@ -963,6 +1029,7 @@
         colorPlugins = plugins.filter(x => typeof x.userColor === "function");
         hidden.set(p.name, hides);
         reloading?.push(p.name);
+        try { tellFields(p); } catch { }   // (a getter of the plugin's)
         try { noteGuarded(); } catch { }   // (the core's default holds from its registration on, before its start)
         return p;
     }
@@ -2484,7 +2551,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, defaultOf, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+        refreshHidden, defaultOf, fieldProblems, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,

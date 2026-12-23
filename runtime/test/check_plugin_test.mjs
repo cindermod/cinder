@@ -103,6 +103,10 @@ if (NATIVE_NAMES.has("serverMenus")) {
 }
 
 const unknown = report(fixture("Typo", 'requires: ["message.sent"], start() {}'), 1);
+const misspelt = report(fixture("Misspelt", "onMesageClick() {}, start() {}"), 1);
+check("a misspelt field fails, with the right name", misspelt.diagnostics.map(d => [d.code, d.message]), [["unknown-field", "Cinder doesn't know onMesageClick. Did you mean onMessageClick?"]]);
+const ported = report(fixture("Ported", "managedStyle: 1, helper() {}, start() {}"));
+ok("a field that only Vencord has is a limit", ported.profiles.filter(p => p.status !== "skipped").every(p => p.status === "limited" && p.details.some(d => d.code === "vencord-field" && d.message.includes("managedStyle"))), JSON.stringify(ported.profiles));
 ok("unknown feature is named", unknown.diagnostics.some(d => d.code === "invalid-requires" && d.message.includes("message.sent")));
 check("a typo is an error even on desktop", unknown.profiles.map(p => p.status),
     ["error", "error", "error", "error", "error", "skipped"]);
