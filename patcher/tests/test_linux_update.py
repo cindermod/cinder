@@ -495,6 +495,22 @@ def test_no_install_while_another_start_holds_the_lock():
         assert h.apply(now=2000) == 0 and not h.runs
 
 
+def test_two_starts_at_once_install_an_update_once():
+    """The launcher asks for it before it takes start.lock: update.lock is what keeps the second one out, and what is
+    due is only read once that is held."""
+    h, second = staged_home(), []
+    install = h.install
+
+    def busy(cmd, env):   # the other start comes while the new release is going in
+        second.append(LU.apply_staged(h.root, h.lx(), run=install, now=2000, tell=lambda *a: None))
+        return install(cmd, env)
+    first = LU.apply_staged(h.root, h.lx(), run=busy, now=2000, tell=lambda *a: None)
+    assert (first, second, len(h.runs)) == (LU.EXIT_RELAUNCH, [0], 1)
+    # and one that looked at update.json before, but gets its turn only now
+    assert h.apply(now=2000) == 0 and len(h.runs) == 1
+    assert h.read("app", "VERSION").strip() == NEW and h.read("app.prev", "VERSION").strip() == OLD
+
+
 # ---------------------------------------------------------------- exactly the build asked for
 
 REPLACEMENT = "0.15.0+replacement"   # the same release published again with another build

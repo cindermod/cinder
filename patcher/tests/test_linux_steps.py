@@ -286,6 +286,23 @@ def test_the_last_report_survives_what_it_cannot_read():
             assert os.path.isfile(os.path.join(private, "a.txt"))
 
 
+def test_the_marks_of_a_first_start_that_failed_go_too():
+    """runtime has nothing else then. A file beside them stays, and without an install they are somebody's."""
+    for marks in (linux.START_MARKS, *((m,) for m in linux.START_MARKS)):
+        for theirs in ((), ("notes.txt",)):
+            for installed in (True, False):
+                with t.temp_home() as h:
+                    if installed:
+                        linux.save_conf(h.root, {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"})
+                    for n in (*marks, *theirs):
+                        t.write(os.path.join(h.root, "runtime", n), "x")
+                    rc, said = uninstall(h, purge=False)
+                    d = os.path.join(h.root, "runtime")
+                    left = sorted(os.listdir(d)) if os.path.isdir(d) else None
+                    want = sorted(theirs) or None if installed else sorted((*marks, *theirs))
+                    assert rc == 0 and left == want, (marks, theirs, installed, left, said)
+
+
 def test_a_file_of_the_users_in_app_or_runtime_stays():
     """In its place, under the folder's own name, whatever step fails; and the log names it."""
     def before(h):
