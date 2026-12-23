@@ -52,7 +52,8 @@ using Get = uint64_t (*)(void* out, uint64_t a, uint64_t b, void* app);
 using Set = void (*)(uint64_t a, uint64_t b, ShownNotice* v, void* app);
 using Clear = void (*)(const uint64_t* sel, uint8_t flag, void* app);
 using Clone = void (*)(RString* out, const RString* src);
-using New = void* (*)(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label);
+// It takes 6 arguments; a7 and a8 are passed on in case a new Discord adds some.
+using New = void* (*)(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label, uint64_t a7, uint64_t a8);
 using Click = void (*)(void* self, void* event, void* window, void* app);
 
 Get g_get_orig = nullptr;
@@ -225,12 +226,12 @@ void __fastcall on_button(void* self, void*, void*, void*) {
 }
 const void* const kButtonVtable[6] = {nullptr, (void*)0, (void*)1, (void*)&on_button, (void*)&on_button, (void*)&on_button};
 
-void* hook_new(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label) {
+void* hook_new(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label, uint64_t a7, uint64_t a8) {
     uint64_t mine = t_rendering;
     t_rendering = 0;
     const Slot* s = mine ? find_slot(t_rendering_a, t_rendering_b) : nullptr;
-    if (!s || mine != s->id) return g_new_orig(out, id, id_len, colour, text, label);
-    void* r = g_new_orig(out, id, id_len, (uint8_t)s->colour, text, label);
+    if (!s || mine != s->id) return g_new_orig(out, id, id_len, colour, text, label, a7, a8);
+    void* r = g_new_orig(out, id, id_len, (uint8_t)s->colour, text, label, a7, a8);
     uint8_t* n = (uint8_t*)out;
     if (!s->button.empty() && n[0x58] == 0xff) {
         uint8_t label2[24];

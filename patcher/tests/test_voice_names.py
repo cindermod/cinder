@@ -136,6 +136,30 @@ def test_the_pattern_is_not_asked():
     assert find(img) == TEXT_COLOR
 
 
+def in_the_map(args):
+    """What symbols() puts in the map for the three names, with anchor rules that would find the row."""
+    img = Image(build(), COLOURS)
+    img.is_elf, img.data, img.rva_to_off = False, bytes(0x60000), lambda rva: rva
+    calls = {LEAF: [ROW + 5], TEXT_COLOR: [LEAF + 7, LEAF + 10]}
+    put = {"SYMBOLS": [s for s in P._native_symbols() if s[0] in P.SCAN_ONLY], "LAYOUT_CHECKS": {},
+           "file_key": lambda img: "discord.exe", "_anchor": lambda img, name: (ROW, None),
+           "_call_sites": lambda img, f: calls.get(f, []), "_stack_args": lambda img, f: args if f == ROW else 4}
+    saved = {k: getattr(P, k) for k in put}
+    try:
+        for k, v in put.items():
+            setattr(P, k, v)
+        out, errors = P.symbols(img)
+    finally:
+        for k, v in saved.items():
+            setattr(P, k, v)
+    return {n: s["rva"] for n, s in out.items()}, {n for n, _ in errors}
+
+
+def test_the_anchor_rules_do_not_stand_in():
+    assert in_the_map(12) == ({"voice_user_row": ROW, "voice_name_leaf": LEAF, "role_text_color": TEXT_COLOR}, set())
+    assert in_the_map(13) == ({}, P.SCAN_ONLY)
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):

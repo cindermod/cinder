@@ -1555,7 +1555,8 @@ def sym_settings_page_title(img):
             if x.mnemonic in ("jmp", "ret"):
                 break
     if pages != [SETTINGS_BORROWED_PAGE]:
-        raise PatchError(f"settings page title: Developer Options is page {pages}, Cinder borrows {SETTINGS_BORROWED_PAGE}")
+        # Found, but not usable: the anchor rules would only find the same function again.
+        raise Refused(f"settings page title: Developer Options is page {pages}, Cinder borrows {SETTINGS_BORROWED_PAGE}")
     return title
 
 
@@ -8479,7 +8480,8 @@ def _check_profile_request(img, f):
 
 # {symbol found by pattern: a check of its code that refuses it}
 NATIVE_CHECKS = {"user_profile_open": _check_profile_request, "menu_emoji_build": _check_emoji_menu_build}
-# Found by their scan alone: their patterns also fit functions that do something else.
+# Found by their scan alone: their patterns also fit functions that do something else. What the scan
+# doesn't find is refused, so the anchor rules don't stand in for it either.
 SCAN_ONLY = {"voice_name_leaf", "voice_user_row", "role_text_color"}
 
 
@@ -8489,7 +8491,10 @@ def _native_symbols():
     def locate(name):
         def find(img):
             if name in SCAN_ONLY:
-                return NATIVE_FALLBACKS[name](img)
+                try:
+                    return NATIVE_FALLBACKS[name](img)
+                except PatchError as e:
+                    raise Refused(str(e)) from None   # or symbols() would ask the anchor rules
             try:
                 at = pattern_copies(img, name)[0]
                 if name in NATIVE_CHECKS:
@@ -10920,7 +10925,26 @@ def _check_paint_image(img, rva):
                          f"images in text off")
 
 
+def _takes_at_most(name, n):
+    """The runtime's hook of `name` passes on n arguments. A function with more would read the rest from
+    Cinder's stack: refuse it, however it was found."""
+    def check(img, rva):
+        args = _stack_args(img, rva)
+        if args is None or args > n:
+            raise PatchError(f"{name}: {rva:#x} takes {args or 'an unknown number of'} arguments, not up to {n}")
+    return check
+
+
+# {symbol: how many arguments its hook passes on}, for hooks whose finders don't count them themselves
+HOOK_ARGS = {
+    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8,
+    "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
+    "header_author_name": 16, "header_time_build": 20, "ui_site_rail_item": 12, "ui_site_typing": 12,
+    "profile_roles_section": 16,
+    **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
+}
 LAYOUT_CHECKS = {"paint_image": _check_paint_image,
+                 **{name: _takes_at_most(name, n) for name, n in HOOK_ARGS.items()},
                  **{f"member_row_{kind}": _check_member_row(kind) for kind in "abc"},
                  **{name: _check_theme(name) for name in ("theme_resolve", "theme_rebuild_derived", "theme_builtin")}}
 
