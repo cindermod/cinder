@@ -127,7 +127,7 @@ STEPS[WGET2_OLD] = STEPS[WGET2]
 def test_install_sh_with_wget(tmp_path, deadline, program):
     with open(os.path.join(HERE, "..", "install.sh"), encoding="utf-8") as f:
         text = f.read()
-    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "wget_tls", "by_deadline"))
+    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "wget_tls", "by_deadline", "limited"))
     functions += "\n" + re.search(r"^web_site\(\) .*$", text, re.M).group(0)
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "wget").write_text(program, newline="\n")
@@ -166,7 +166,7 @@ def test_no_header_in_the_log_with_curl(servers, tmp_path, deadline):
     """The real curl. A script in its place turns https into http, for the server of this test."""
     with open(os.path.join(HERE, "..", "install.sh"), encoding="utf-8") as f:
         text = f.read()
-    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "by_deadline"))
+    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "by_deadline", "limited"))
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "curl").write_text(f"""#!/bin/sh
 for x; do shift; case $x in =https) x='=http' ;; https://*) x=http://${{x#https://}} ;; esac; set -- "$@" "$x"; done

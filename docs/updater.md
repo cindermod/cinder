@@ -100,16 +100,19 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
    the root certificate isn't in the Windows store yet. The check is never switched off. (`file:` and local folders only with
    `CINDER_ALLOW_LOCAL=1`, which the launcher reads as the installers do; the installers also
    allow them in a dry run).
-2. The manifest must be schema 1, name `cinder`, and newer than what is installed.
+2. The manifest must be schema 1, name `cinder`, and newer than what is installed. A signature never runs
+   out, so an old release that is offered again still has a good one: only the version keeps it out. The
+   launcher compares when it checks and once more before it installs. The installers refuse an older release
+   too, with `-Update` and `-CheckUpdate` (they change nothing) as well as by hand (they stop). To go back,
+   uninstall Cinder, then install the older release; the settings stay.
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
-4. Later, once there is a signing key: `manifest.json.sig`, an Ed25519 signature of the
-   manifest's bytes, checked against a public key compiled into the launcher. TLS to the release host plus
-   SHA-256 protects against a broken download and a hostile network, not against someone who can
-   publish releases; a signature closes that. It is optional in schema 1 (a launcher that knows a
-   key refuses a manifest without a valid signature; one that knows none skips the check). Until
-   that check exists the default mode is `notify`: a release only goes in when the user asks.
+4. Builds with a pinned release key authenticate remote manifests before parsing. The launcher and
+   `install.ps1` check the signature of `manifest.json`, `install.sh` that of `manifest.txt`. The
+   launcher does it itself; the two scripts need OpenSSH's `ssh-keygen` 8.1 or newer on the machine and
+   stop without it. A release that was downloaded with another key, or before there was one, is downloaded
+   again. "What a signature proves" below has the limits.
 5. A download never reads more than the manifest's size for the file.
 
 ## States
@@ -198,7 +201,7 @@ happens next depends on why it failed:
 - **Notify** (`notify`, default) checks about every six hours. In **Plugins → Updater**,
   **Check for Updates** looks for a release. **Update now** approves the displayed version
   and build for download. Once ready, close Discord with Cinder or choose **Restart** to install.
-  While Cinder is paused, regular Discord has no Updater page. A separate window asks
+  A valid signature doesn't change that. While Cinder is paused, regular Discord has no Updater page. A separate window asks
   **Install Cinder [version] now?** A **Yes** applies only to the displayed release, its build
   and the Discord build shown. **No** leaves Cinder paused. Run the installer to update later.
 - **Automatically update** (`auto`) downloads releases in the background and installs them
@@ -385,8 +388,8 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   notify-send (once per build). `cinder --updates auto|notify|off` sets the mode.
 - exactly the build: a stage counts only for the release and build `update.json` names
   (`latest`, `latest_build`; `staged.json` "build"), so a release published again under the same
-  version with another build is downloaded again, and nothing else is installed. Since the
-  manifest is not signed yet, in mode "notify" a yes (an "install" or "restart" request, `cinder
+  version with another build is downloaded again, and nothing else is installed. Also with a
+  signed release, in mode "notify" a yes (an "install" or "restart" request, `cinder
   --update-now`) is for one release and build only (`update.json` "wanted_for"): the one the
   request names (`version` and `build`: the Updater page and `install.sh --check-update` send the
   ones they showed), or for `cinder --update-now` (no screen; its request says `"newest": true`)
@@ -411,7 +414,7 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   newer release on such an install: a build this Cinder supports lifts a pause and is rescanned,
   the release left to the updater's mode; a build that needs the newer release pauses Cinder and
   writes an "install" request for that release and build (none with updates off), as
-  `install.ps1 -Gui` does. In mode "notify" it asks first (the manifest is not signed yet): only a
+  `install.ps1 -Gui` does. In mode "notify" it asks first: only a
   yes writes the request; no, or no window to ask with, leaves Cinder paused and says how to
   update (`cinder --update-now`). By hand
   (`install.sh --check-update`, `--update`) it installs as before.
@@ -473,3 +476,51 @@ folders and fake processes (`launcher/tests`), the installers with fixtures and 
 needs a real machine (in the sandbox or on a spare PC, never on someone's main one): a crash at
 start (a runtime built to crash), Discord's own host update rewriting the shortcuts, and an update
 applied while Discord with Cinder is open.
+
+## What a signature proves
+
+That whoever holds Cinder's private release key signed exactly this manifest. The manifest has the SHA-256 of
+every file, so nobody who only controls the download server or the way to it can change a file unnoticed. This
+protects:
+
+- the updates of an installed Cinder: the launcher (and `linux.py`) already has the public key;
+- `install.ps1` and `install.sh` from a place you trust: the copy an install saved, the `cinder-setup` package,
+  a checkout.
+
+It doesn't protect:
+
+- the first install with the one-line command. `install.ps1` and `install.sh` come from the same server as the
+  release. Whoever controls that server can give out a script without the check, or with another key. There,
+  HTTPS and the server are all there is. The same goes for `CinderInstaller.exe` from that server.
+- against an old release. Its signature stays good. Nothing that is installed goes to a lower version, but a new
+  install can't know that there is a newer one, and a server can hide a new release from everybody.
+- when the private key is stolen. Then only a new key helps, and people have to install again by hand to get it.
+
+## Signing a release
+
+The key is an Ed25519 key of its own, not the one for the patch maps. The private half is kept offline.
+
+Once, before the first signed release: `python install/sign_release.py pin release.pub` writes the public key
+into the launcher and both installers. Everything in the release is built from that commit. Without a
+signature of that key they take nothing from a server, wherever it is, and without a key nothing at all from
+there. Only a local folder needs no signature. That is for tests: a dry run or `CINDER_ALLOW_LOCAL=1`.
+
+`python install/sign_release.py key-check` asks for the private key and only says whether it is the right one.
+
+For every release:
+
+1. Make the folder (`tools/release.py`) and test it, as a local folder (`CINDER_ALLOW_LOCAL=1`).
+2. `python install/sign_release.py look OUT/dl` prints the code of the tested folder. It is the SHA-256 of
+   `SHA256SUMS`, so it changes with every file.
+3. `python install/sign_release.py sign OUT/dl --tested CODE` checks that nothing changed since, that both
+   manifests say the same as the files, and that the installers and the Linux updater in the folder know this
+   key. Only then it asks for the private key, from the clipboard or pasted. It shows and stores nothing of it.
+   It has to be an OpenSSH key without a passphrase. Then it signs, and checks both signatures with the public
+   key, with its own code and with OpenSSH. The last line is `ALL GOOD: ...`, or `STOP: ...` with the reason.
+4. Upload the whole folder with `manifest.json.sig` and `manifest.txt.sig`, and switch it over at once. They are
+   not in `SHA256SUMS`, which was there first.
+5. Install and update from the server once before it is announced.
+
+`Cinder.exe` is packed, so step 3 can't look for the key in it. Step 5 shows that it has the right one.
+
+With another key, a Cinder that only knows the old one can't update by itself: people run the installer again.

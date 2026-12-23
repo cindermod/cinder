@@ -6,7 +6,7 @@ list is read. On Linux the launcher script's two calls are run too, with a stand
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -14,7 +14,12 @@ sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
 import linux_update as LU  # noqa: E402
 U = LU.U
+sys.path.insert(0, os.path.join(REPO, "install"))
+import sign_release  # noqa: E402
 
+SEED = bytes(range(32))   # a made-up release key: every release here is really signed and checked
+U.RELEASE_KEY = "ssh-ed25519 " + base64.b64encode(
+    U._ssh_string(b"ssh-ed25519") + U._ssh_string(sign_release.ed25519.public_key(SEED))).decode()
 BASE = "https://example.test/dl"
 OLD, NEW = "0.14.0+abc", "0.15.0+def"
 DISCORD = "2.0.101989"
@@ -39,6 +44,8 @@ def bundle_tar(version=NEW, extra=(), drop=()):
 
 
 class Web:
+    seed = SEED
+
     def __init__(self, version="0.15.0", build=NEW, builds=(DISCORD,), unlisted="try", tar=None, **extra):
         self.files = {"cinder-linux-x86_64.tar.gz": tar or bundle_tar(build), "install.sh": b"#!/bin/sh\n# install.sh " + version.encode()}
         roles = {"cinder-linux-x86_64.tar.gz": ("linux", "x86_64", "bundle"), "install.sh": ("any", "any", "script")}
@@ -53,6 +60,8 @@ class Web:
         self.asked = []
 
     def open(self, url, timeout=60):
+        if url == BASE + "/manifest.json.sig" and self.seed:
+            return io.BytesIO(sign_release.signature(self.seed, json.dumps(self.manifest).encode(), b"cinder-release-json")), url
         self.asked.append(url)
         if url == BASE + "/manifest.json":
             return io.BytesIO(json.dumps(self.manifest).encode()), url
@@ -586,6 +595,17 @@ class Racing(Web):
             self.during, during = None, self.during
             during()
         return super().open(url, timeout)
+
+
+def test_a_release_signed_with_another_key_is_not_offered():
+    for seed in (bytes(32), None):   # another key, no signature on the server
+        h, w = Home("auto"), Web()
+        w.seed = seed
+        h.tick(w, now=1000)
+        st = h.state()
+        assert st["state"] == "failed" and "latest" not in st, st
+        assert w.asked == [BASE + "/manifest.json"] + ([] if seed else [BASE + "/manifest.json.sig"])
+        assert ("404" in st["error"]) == (seed is None), st
 
 
 def test_an_install_clicked_during_a_check_is_for_the_offer_on_screen():
