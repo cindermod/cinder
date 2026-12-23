@@ -138,6 +138,17 @@ long long frame_seq(const uint8_t* p, size_t len) {
     return any ? v : -1;
 }
 
+// Tells one frame's text from another's. Only kept for the frame before, never logged.
+uint64_t frame_hash(const uint8_t* p, size_t len) {
+    uint64_t h = len, w;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 32; };
+    for (; len >= sizeof w; p += sizeof w, len -= sizeof w) { memcpy(&w, p, sizeof w); mix(w); }
+    w = 0;
+    if (len) memcpy(&w, p, len);
+    mix(w);
+    return h;
+}
+
 const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
     bool clear = false;
     std::string name = event_name(ptr, len, &clear);
@@ -174,18 +185,21 @@ const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
 }
 
 // Phoenix checks some frames twice (on Linux, frames over 1 MiB pass two from_utf8 sites): the
-// same dispatch again (same sequence number and size, right after) is not handed to plugins a
-// second time but gets the same answer, so a rewrite applies to whichever parse Phoenix keeps.
+// same dispatch again (the same text, right after) is not handed to plugins a second time but gets
+// the same answer, so a rewrite applies to whichever parse Phoenix keeps. The parsers don't say which
+// connection a frame came over: two accounts' READYs can have the same number and size, not the same text.
 const std::string* on_frame(const uint8_t* ptr, size_t len) {
     if (g_injecting) return nullptr;   // our own frame: already in its final form
     static std::mutex mu;
     static long long last_seq = -1;
     static size_t last_len = 0;
+    static uint64_t last_hash = 0;
     static const std::string* last_repl = nullptr;
-    long long seq = frame_seq(ptr, len);
+    const long long seq = frame_seq(ptr, len);
+    const uint64_t hash = seq > 0 ? frame_hash(ptr, len) : 0;
     if (seq > 0) {
         std::lock_guard<std::mutex> lk(mu);
-        if (seq == last_seq && len == last_len) return last_repl;
+        if (seq == last_seq && len == last_len && hash == last_hash) return last_repl;
     }
     const std::string* r;
     if (g_diag) {
@@ -201,7 +215,7 @@ const std::string* on_frame(const uint8_t* ptr, size_t len) {
     }
     if (seq > 0) {
         std::lock_guard<std::mutex> lk(mu);
-        last_seq = seq; last_len = len; last_repl = r;
+        last_seq = seq; last_len = len; last_hash = hash; last_repl = r;
     }
     return r;
 }

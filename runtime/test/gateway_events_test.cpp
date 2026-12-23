@@ -78,6 +78,27 @@ int main() {
     const std::string message = R"({"t":"MESSAGE_CREATE","op":0,"d":{"content":"\"t\":\"READY\""}})";
     ok("other events: one text for both", run(message, true) == g_event && g_type == "MESSAGE_CREATE" && g_event.find("\"x\":1") != std::string::npos, g_event);
 
+    // Phoenix can check a frame twice; two accounts' READYs can have the same number and size.
+    auto ready = [](const char* id, const char* end) { return std::string(R"({"t":"READY","s":1,"op":0,"d":{"v":9,"user":{"id":")") + id + R"("},"session_id":"abc)" + end + "\"}}"; };
+    const std::string first = ready("100000000000000001", ""), other = ready("100000000000000002", "");
+    for (bool rewrites : {true, false}) {
+        printf("-- two READYs of one size%s\n", rewrites ? ", changed by a plugin" : "");
+        const std::string a = run(first, rewrites), again = run(first, rewrites);
+        ok("the same one again: the same answer, plugins aren't told twice", again == a && (a != first) == rewrites && g_event.empty() && g_asked.empty(), again + g_event);
+        const std::string b = run(other, rewrites);
+        ok("another account's: its own answer", b.find("100000000000000002") != std::string::npos && b.find("100000000000000001") == std::string::npos && (b != other) == rewrites, b);
+        ok("... and plugins are told", g_event.find("100000000000000002") != std::string::npos, g_event);
+        ok("... the first one's again", run(first, rewrites) == a && g_event.find("100000000000000001") != std::string::npos, g_event);
+        run(other, rewrites);   // (the next round begins with another frame)
+    }
+    bool each = true;   // wherever the difference is
+    for (size_t n = 0; n < 9; n++) {
+        const std::string pad(n, 'x');
+        run(ready("100000000000000001", (pad + "1").c_str()), true);
+        each = each && run(ready("100000000000000001", (pad + "2").c_str()), true).find("abc" + pad + "2") != std::string::npos;
+    }
+    ok("only the session is another", each);
+
     std::string big = R"({"t":"READY","op":0,"d":{"guilds":[)";
     while (big.size() < 5000000) big += R"({"id":"123456789012345678","name":"a \"name\"","n":[1,2,{"a":null}],"topic":"some words that go on for a while"},)";
     big += "0]}}";
@@ -85,6 +106,14 @@ int main() {
     std::string type = cinder_gateway_event_name((const uint8_t*)big.data(), big.size());
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     ok("a big one", type == "READY");
-    printf("(5 MB read in %.1f ms)\n%d/%d passed\n", ms, total - fails, total);
+    printf("(5 MB read in %.1f ms", ms);
+    g_rewrites = false;
+    for (const char* number : {"", R"("s":7,)"}) {   // with one the frame is told from the one before
+        big.insert(1, number);
+        t0 = std::chrono::steady_clock::now();
+        cinder_gateway_frame((const uint8_t*)big.data(), big.size());
+        printf(", %s %.1f ms", *number ? "with a number" : "handled in", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
+    printf(")\n%d/%d passed\n", total - fails, total);
     return fails ? 1 : 0;
 }
