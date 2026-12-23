@@ -1476,18 +1476,20 @@ def roll_back(paths):
     if not os.path.isdir(paths.prev):
         return False
     bad = paths.app + ".failed"
-    if _discord_in(bad):
+    moved = os.path.isdir(paths.app)
+    if not _discord_in(bad):
+        shutil.rmtree(bad, ignore_errors=True)
+    elif moved:
         _warn("app.prev is not put back: a copy of Discord's app is in %s", _discord_in(bad))
         return False
-    shutil.rmtree(bad, ignore_errors=True)
     with way_back(paths):
-        if os.path.isdir(paths.app):
+        if moved:
             _rename(paths.app, bad)
         try:
             _rename(paths.prev, paths.app)
         except OSError as e:
             _warn("could not put app.prev back (%s)", e)
-            if os.path.isdir(bad):
+            if moved:
                 with contextlib.suppress(OSError):
                     _rename(bad, paths.app)
             if os.path.isdir(paths.app):
