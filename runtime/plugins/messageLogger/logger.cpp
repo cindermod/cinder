@@ -702,7 +702,7 @@ std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
     // the channels' parents which are ignored. Also while ignoreChannels is empty: once it is set, there is
     // no second GUILD_CREATE or INITIAL_GUILD to learn them from. (Copying a server of 1.6 MB costs
     // ~0.5 ms here, once.)
-    if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", true)) return {};
+    if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", false)) return {};
     if (t == "READY" || t == "MESSAGE_CREATE" || t == "MESSAGE_DELETE_BULK" || channel_event(t)) {
         queue_frame(t, p, n);
         return {};
