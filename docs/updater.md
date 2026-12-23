@@ -307,15 +307,21 @@ empty, never as a reason not to start Discord.
 
 **Entry points while falling back.** When Cinder itself starts stock Discord (paused build,
 fallback), stock re-registers `discord://` to itself. Cinder notes that it started stock
-(`launcher-state.json` `stock_started`), and the watcher then takes the handler back from stock
-too (not only from a Cinder build), so links keep going through Cinder, which knows to start
-stock while it has to.
+(`launcher-state.json` `stock_started`: its process id and start time), and the watcher then takes
+the handler back from stock too (not only from a Cinder build), so links keep going through Cinder,
+which knows to start stock while it has to. Once that Discord has ended the note goes, and a stock
+Discord the user starts keeps the handler.
 
 ## Windows
 
 - **Launcher** (`launcher/cinder.py`, frozen as `Cinder.exe`): crash detection and the failed-build
-  memo; fallback as above. The progress window gets a "Start Discord without Cinder now" button
-  (patching goes on in the background and is used at the next start).
+  memo; fallback as above. The progress window has an "Open Discord without Cinder now" button
+  (patching goes on in the background and is used at the next start). A second start that finds
+  another one busy says at once that Cinder is already getting Discord ready, in one waiting window
+  with the same button; further starts bring that window to the front, leave their link with it and
+  end. Every start of Discord goes through `open_discord`: one at a time (`open.lock`), and none when
+  Discord already runs because another start opened it. A start that fails counts for nothing, so the
+  next one opens Discord.
 - **Watcher** (`Cinder.exe --watch`, HKCU Run at sign-in): every 2 minutes as today (new Discord
   builds, `discord://`), plus:
   - Replace mode: each `Discord.lnk` Cinder took over (`install.json` `takeover`, copied into

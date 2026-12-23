@@ -300,7 +300,7 @@ class Env:
 
     def run(self, *extra):
         with mock.patch.object(cinder, "run_patcher", self.fake_patcher), \
-             mock.patch.object(cinder, "with_progress", lambda title, text, fn: fn()), \
+             mock.patch.object(cinder, "with_progress", lambda title, text, fn, **kw: fn()), \
              mock.patch.object(cinder, "start_detached", lambda exe, args=(): self.started.append(exe)), \
              mock.patch.object(cinder, "message_box", lambda text, flags: self.boxes.append(text) or self.answer), \
              mock.patch.object(cinder, "CONFIG_PATH", self.config), \
@@ -411,6 +411,7 @@ def test_a_launcher_during_an_install_starts_stock_and_says_so(tmp_path):
     started, boxes = [], []
     a = e.args()
     with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
+         mock.patch.object(cinder, "STATE_PATH", e.state), \
          mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "applying"}), \
          mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)), \
          mock.patch.object(cinder, "message_box", lambda text, flags, timeout=None: boxes.append((text, timeout))):
@@ -515,6 +516,21 @@ def test_failed_build_is_not_patched_again_on_every_start(tmp_path):
     assert e.run() == 1 and e.run() == 1
     assert e.patcher_calls == [("phoenix-2.0.7", False)]      # the second start did not scan again
     assert len(e.boxes) == 2 and "gateway_peek" in e.boxes[1] and e.started == []
+
+
+def test_links_of_other_starts_wait_for_a_discord_that_is_open(tmp_path):
+    """A start that failed has nobody to give them to: they stay for the one that waits for its turn."""
+    e = Env(tmp_path)
+    links, sent, exe = [["discord://-/channels/1/2"], ["discord://-/channels/3/4"]], [], None
+    write(e.state, json.dumps({"links": [[time.time(), x] for x in links]}))
+    with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "discord_exe", lambda a: exe), \
+            mock.patch.object(cinder, "start_detached", lambda exe, args=(): sent.append((exe, list(args)))):
+        cinder.pass_on_links(e.args())
+        assert sent == [] and [x for _, x in e.state_now()["links"]] == links
+        exe = "Discord.exe"
+        cinder.pass_on_links(e.args())
+        cinder.pass_on_links(e.args())
+    assert sent == [(exe, x) for x in links] and "links" not in e.state_now()    # each once
 
 
 def test_failure_without_a_patcher_record_is_retried(tmp_path):
@@ -732,12 +748,12 @@ def _launch_without_log(e):
             mock.patch.object(cinder, "single_instance", wraps=cinder.single_instance) as lock, \
             mock.patch.object(cinder, "installing_now", return_value=False), \
             mock.patch.object(cinder, "run_patcher", e.fake_patcher), \
-            mock.patch.object(cinder, "with_progress", lambda title, text, fn: fn()), \
+            mock.patch.object(cinder, "with_progress", lambda title, text, fn, **_kw: fn()), \
             mock.patch.object(cinder, "retry_shortcut"), mock.patch.object(cinder, "refresh_map"), \
             mock.patch.object(cinder, "message_box", lambda text, flags: e.boxes.append(text) or e.answer), \
             mock.patch.object(cinder, "start_detached", return_value=None) as start:
         rc = cinder.main(["--source", e.source, "--out", e.out, "--runtime", e.runtime, "--", *args])
-        lock.assert_any_call(os.path.join(home, "launcher.lock"))
+        lock.assert_any_call(os.path.join(home, "launcher.lock"), timeout=0)
         if start.called:
             e.started.append(start.call_args.args[0])
             start.assert_called_once_with(e.started[-1], args)
@@ -964,6 +980,112 @@ def test_stock_started_by_cinder_is_noted_and_cleared(tmp_path):
     _built(e)
     e.run()
     assert "stock_started" not in e.state_now()
+
+
+def test_the_waiting_window_speaks_of_another_window_only_when_there_is_one(tmp_path):
+    e = Env(tmp_path)
+    for n in (0, 1):
+        said = []
+        with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "show_window", lambda title: n), \
+             mock.patch.object(cinder, "discord_procs", lambda a: {}), \
+             mock.patch.object(cinder, "wait_window", lambda text, button, look: said.append(text) or "closed"):
+            assert cinder.wait_here(e.args(), e.src_dir, lambda: False) == "closed"
+        assert "already getting Discord ready" in said[0] and ("Another Cinder window" in said[0]) == bool(n)
+
+
+def test_a_stock_start_that_fails_leaves_no_marker(tmp_path):
+    for before in (None, {"at": "x", "pid": 4711}):     # nor does it take away what an earlier one left
+        d = tmp_path / ("marked" if before else "none")
+        os.mkdir(d)
+        e = Env(d)
+        a, tries = e.args("--stock"), []
+
+        def denied(exe, args=()):
+            tries.append(exe)
+            raise PermissionError(13, "Access is denied", exe)
+        with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "start_detached", denied):
+            if before:
+                cinder.update_state(lambda st: st.__setitem__("stock_started", before))
+            try:
+                cinder.launch(a)
+                raise AssertionError("not told")
+            except PermissionError:
+                pass
+        assert tries == [os.path.join(e.src_dir, "Discord.exe")] and e.state_now().get("stock_started") == before
+
+
+def test_no_to_an_old_crash_question_leaves_the_other_launchers_marker(tmp_path):
+    """While the question is open, another launcher opens stock Discord; then the answer is No."""
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    e.confirm(0xC0000409)
+    with mock.patch.object(cinder, "STATE_PATH", e.state):     # crashed twice, and that start ended before it asked
+        cinder.update_state(lambda st: [c.__setitem__("count", 2) for c in st["crashes"].values()])
+    n, running, marker = len(e.started), {}, {"at": "x", "pid": 4711}
+
+    def asked(*a):
+        running[4711] = os.path.join(e.src_dir, "Discord.exe")
+        cinder.update_state(lambda st: st.__setitem__("stock_started", marker))
+        return False
+    with mock.patch.object(cinder, "ask_crash_fallback", asked), mock.patch.object(cinder, "discord_procs", lambda a: dict(running)):
+        e.run()
+    assert running and len(e.started) == n and e.state_now().get("stock_started") == marker
+
+
+def test_the_stock_marker_goes_only_when_its_discord_is_gone(tmp_path):
+    for now, stays in (("stock", True), ("build", False), ("gone", False)):    # what runs as its pid when Cinder opens one
+        os.mkdir(tmp_path / now)
+        e = Env(tmp_path / now)
+        _built(e)
+        with open(e.state, "w") as f:
+            json.dump({"stock_started": {"at": "x", "pid": 4711, "born": 1}}, f)
+        exe = {"stock": os.path.join(e.src_dir, "Discord.exe"), "build": os.path.join(e.build, "Discord.exe")}.get(now)
+        with mock.patch.object(cinder, "discord_procs", lambda a: {4711: exe} if exe and e.started else {}), \
+             mock.patch.object(cinder.updater, "process_born", lambda pid: 1):
+            e.run()
+        assert len(e.started) == 1 and ("stock_started" in e.state_now()) == stays, now
+
+
+def test_the_watcher_takes_links_back_only_from_the_stock_discord_cinder_started(tmp_path):
+    """stock_started names one process. Another stock Discord is the user's own and keeps discord://.
+    (What reassert_url_handler does with the folder it gets has a test of its own.)"""
+    good = {"at": "x", "pid": 4711, "born": 1}
+    for name, mark, running, born, took, left in (
+            ("runs", good, [4711], 1, True, True),
+            ("runs beside another", good, [4711, 5], 1, True, True),
+            ("ended", good, [], 1, True, False),                  # once more, or stock would keep it for good
+            ("another later", good, [5], 1, False, False),
+            ("its id again", good, [4711], 2, False, False),
+            ("start time unknown now", good, [4711], None, False, False),
+            ("start time never known", {"at": "x", "pid": 4711, "born": None}, [4711], None, False, False),
+            ("no start time", {"at": "x", "pid": 4711}, [4711], None, False, False),
+            ("a list for an id", {"at": "x", "pid": [4711], "born": 1}, [4711], 1, False, False),
+            ("a text for an id", {"at": "x", "pid": "4711", "born": 1}, [4711], 1, False, False),
+            ("an older Cinder's", "2026-12-22T11:49:39Z", [4711], 1, False, False),
+            ("a list", [4711], [4711], 1, False, False)):
+        d = tmp_path / name
+        os.mkdir(d)
+        e = Env(d)
+        with open(e.state, "w") as f:
+            json.dump({"stock_started": mark}, f)
+        exe, a, asked = os.path.join(e.src_dir, "Discord.exe"), e.args(), []
+        with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "discord_procs", lambda a: dict.fromkeys(running, exe)), \
+             mock.patch.object(cinder.updater, "process_born", lambda pid: born), \
+             mock.patch.object(cinder, "reassert_url_handler", lambda cfg, stock_dirs=(): asked.append(list(stock_dirs))):
+            cinder.take_links_back(a, {})
+            assert asked == [[e.source] if took else []], (name, asked)
+            assert ("stock_started" in cinder.load_state()) == left, name
+            if not left:        # later the user starts Discord without Cinder
+                cinder.take_links_back(a, {})
+                assert asked[1:] == [[]], name
+
+
+def test_a_process_is_named_by_its_id_and_start_time(tmp_path):
+    windows_only("process times")
+    born = cinder.updater.process_born(os.getpid())
+    assert born and born == cinder.updater.process_born(os.getpid())
+    assert cinder.updater.process_born(0) is None and cinder.updater.process_born(None) is None
 
 
 # ---------------------------------------------------------------- watch mode
