@@ -54,6 +54,8 @@ class Web:
         self.asked = []
 
     def open(self, url, timeout=60):
+        if url == TAG + "/manifest.json.sig":
+            return io.BytesIO(b"fixture"), url
         self.asked.append(url)
         if url == BASE + "/manifest.json":
             return io.BytesIO(json.dumps(self.manifest).encode()), TAG + "/manifest.json"
@@ -81,8 +83,9 @@ class Home:
         self.started.append((exe, list(args)))
 
     def tick(self, web, procs=None, now=None, discord="2.0.7", ask=None):
-        return updater.tick(self.paths, self.cfg, self.record, discord, start=self.start, my_pid=1,
-                            opener=web.open, procs=procs or {}, now=now, ask=ask)
+        with mock.patch.object(updater, "verify_manifest", return_value=None):
+            return updater.tick(self.paths, self.cfg, self.record, discord, start=self.start, my_pid=1,
+                                opener=web.open, procs=procs or {}, now=now, ask=ask)
 
     def state(self):
         return updater.load_state(self.paths)
@@ -356,6 +359,20 @@ def test_apply_waits_when_discord_was_opened_meanwhile():
     assert h.state()["state"] == "staged" and h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
 
 
+def test_a_download_older_than_a_cinder_installed_by_hand_meanwhile_does_not_go_in():
+    for by_hand in ("0.15.0+xyz", "0.16.0+xyz"):
+        h, _ = _staged_home()
+        with open(os.path.join(h.paths.app, "version.txt"), "w") as f:
+            f.write(by_hand)
+        ran = []
+        updater.apply_update(h.paths, "0.15.0", run=lambda c: ran.append(c) or 0, start=h.start, procs={}, restart=True)
+        assert not ran and h.read("app", "version.txt").decode() == by_hand
+        st = h.state()
+        assert st["state"] == "idle" and st["current"] == by_hand and not st.get("wanted") and not st.get("attempts")
+        assert not os.path.isdir(h.paths.stage("0.15.0"))
+        assert [a for _, a in h.started] == [["--watch"], []]   # Discord was closed for it: it starts again
+
+
 def test_apply_with_restart_starts_discord():
     h, w = _staged_home()
     updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, restart=True)
@@ -586,7 +603,7 @@ def _paused_home():
 
 
 def test_a_paused_build_asks_before_taking_a_release_that_supports_it():
-    # The manifest is unsigned: paused (stock Discord, no Updater page), the watcher asks first
+    # While paused (stock Discord, no Updater page), the watcher asks first
     # (ask, a window in cinder.py) and installs only on a yes for what it showed.
     h = _paused_home()
     asked = []

@@ -10,7 +10,7 @@ Usage:
   python phxpatch.py patch  <Discord.exe> <out.exe>    # write patched copy
   python phxpatch.py access-check <Discord.exe>        # can the app-access patch open the gate here?
 """
-import sys, bisect, hashlib, re, struct
+import sys, bisect, functools, hashlib, mmap, re, struct
 import numpy as np
 import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
@@ -303,6 +303,71 @@ class Image:
         self.data[off:off + len(raw)] = raw
         for k in ("_rel32_cache", "_rdata_blob", "_qwords_cache", "_rest_future_cache", "_lx_text_align_cache"):   # scans see the patched bytes
             self.__dict__.pop(k, None)
+
+
+class MappedImage(Image):
+    """The same file mapped instead of read, for one small look (patch_app_access on a build made from a
+    patch map) without the memory a scan takes. Read only; the code is searched in pieces, for the
+    addresses asked for alone. Close it: Windows keeps a mapped file from being replaced."""
+
+    def __init__(self, path):
+        self.path = path
+        with open(path, "rb") as f:
+            self.data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            self.pe = pefile.PE(data=self.data, fast_load=True)
+        except BaseException:
+            self.data.close()
+            raise
+        self.base = self.pe.OPTIONAL_HEADER.ImageBase
+        self.secs = {s.Name.rstrip(b"\0").decode(): s for s in self.pe.sections}
+        self.size_of_image = self.pe.OPTIONAL_HEADER.SizeOfImage
+        self.text_rva, self.text_off = self.secs[".text"].VirtualAddress, self.secs[".text"].PointerToRawData
+        self.cs = Cs(CS_ARCH_X86, CS_MODE_64)
+        self._funcs = None
+        self._found_refs = {}
+
+    @functools.cached_property
+    def text(self):   # all of the code at once: hundreds of MB, so only for who really needs it
+        return np.frombuffer(self.data[self.text_off:self.text_off + self.secs[".text"].SizeOfRawData], dtype=np.uint8)
+
+    def strings(self, text):
+        s = self.secs[".rdata"]
+        lo, hi = s.PointerToRawData, s.PointerToRawData + s.SizeOfRawData
+        out, i, needle = [], lo - 1, text.encode()
+        while (i := self.data.find(needle, i + 1, hi)) >= 0:
+            out.append(s.VirtualAddress + i - lo)
+        return out
+
+    def find_refs(self, rvas, piece=1 << 22):
+        """refs() of all these addresses in one pass over .text."""
+        want = np.array(sorted(set(rvas) - set(self._found_refs)), dtype=np.int64)
+        if not len(want):
+            return
+        found = {int(v): [] for v in want}
+        t = self.secs[".text"]
+        for at in range(0, t.SizeOfRawData - 7, piece):
+            off = t.PointerToRawData + at
+            b = np.frombuffer(self.data[off:off + min(piece + 7, t.SizeOfRawData - at)], dtype=np.uint8)
+            n = len(b) - 7
+            idx = np.nonzero(((b[:n] & 0xF8) == 0x48) & ((b[1:n + 1] == 0x8D) | (b[1:n + 1] == 0x8B)) &
+                             ((b[2:n + 2] & 0xC7) == 0x05))[0]
+            disp = np.zeros(len(idx), dtype=np.uint32)
+            for k in range(4):
+                disp |= b[idx + 3 + k].astype(np.uint32) << np.uint32(8 * k)
+            site = idx.astype(np.int64) + t.VirtualAddress + at
+            tgt = site + 7 + disp.view(np.int32)
+            for i in np.nonzero(np.isin(tgt, want))[0]:
+                found[int(tgt[i])].append(int(site[i]))
+        self._found_refs.update(found)
+
+    def refs(self, rva):
+        self.find_refs([rva])
+        return self._found_refs[rva]
+
+    def close(self):
+        self.pe.close()
+        self.data.close()
 
 
 for _n in ("func_of", "refs", "_build_rip"):

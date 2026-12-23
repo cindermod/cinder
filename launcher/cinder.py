@@ -31,11 +31,13 @@ Usage (pythonw for no console; launcher\\Cinder.cmd does that):
   --gate-only   Discord with only its access gate opened: no Cinder runtime, no plugins
                 (a separate build under <out>\\gate; for when Cinder does not support a build yet).
   --doctor      show local diagnostics and exit. Add --share to omit private details.
+  --set-app-access on|off   write launcher.json's app_access first (CinderInstaller.exe's checkbox).
   --stock       start stock Discord Phoenix.
   --retry       forget remembered build failures and crashes, then start with Cinder.
   Cinder.exe --expand-brotli IN OUT   decompress a brotli file (Discord's .distro package) and exit:
                 0 when done, else non-zero and a message on stderr. install.ps1 uses it on a
                 Windows PowerShell 5.1 with no other brotli decoder (no pwsh, brotli or node).
+  Cinder.exe --fetch-installer ...    CinderInstaller.exe asks its own copy for the newest one (newest.py).
 
 launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key optional):
   source        the Phoenix folder to use instead of %LOCALAPPDATA%\\Discord (a Phoenix the
@@ -62,6 +64,8 @@ import keep  # noqa: E402  (backups: written once, never over another)
 import updater  # noqa: E402  (Cinder's own updates, docs/updater.md)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
+if os.name == "nt" and not re.match(r"([A-Za-z]:[\\/]|\\\\)[^\\/]", LOCAL):   # everything below starts here: never in the current folder
+    sys.exit("Windows does not say where your app data is (LOCALAPPDATA)")
 CINDER_HOME = os.path.join(LOCAL, "Cinder")
 DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
 LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
@@ -702,7 +706,10 @@ def wait_here(a, src, take):
             return "opened"
 
 
-def prune(out, keep, protect):
+def prune(out, keep, protect, source=None):
+    if source and buildinfo.overlap(source, out):
+        log.warning("no old build is removed: %s and %s are the same folder, or one is in the other", out, source)
+        return
     for path in builds_to_prune(out, keep, protect):
         running = buildinfo.running_from(path, unsure=True)
         if running:
@@ -1143,7 +1150,7 @@ def launch(a):
             return 1
         if reason:
             log.info("built %s", dst)
-            prune(os.path.dirname(dst), a.keep, protect=(name,))
+            prune(os.path.dirname(dst), a.keep, protect=(name,), source=a.source)
 
     if a.build_only or opened_without_cinder(a, src):
         return 0
@@ -1361,7 +1368,7 @@ def ask_paused_update(approval):
     has no Updater page, so a window asks whether to install the release that supports it. On its
     own thread, so the watcher keeps going. Yes writes an "install" request naming the release
     (version and build) and the Discord build that were shown: tick counts it only for those.
-    (The release manifest is not signed yet, so nothing installs without this yes.)"""
+    (Nothing installs without this yes, also with a valid signature.)"""
     version, build, discord_build = approval["version"], approval["build"], approval["discord"]
 
     def run():
@@ -1606,6 +1613,28 @@ def config_app_access(cfg):
     return "auto" if cfg.get("app_access") is True else False
 
 
+def save_app_access(on):
+    """The installer window's choice: launcher.json's app_access, and install.json's "gate" where
+    install.ps1 wrote one (its updates and repairs go by that). Every other key stays. Raises OSError
+    when it can't be saved: a file that is there but can't be opened is never written over."""
+    for path, key, value in ((RECORD_PATH, "gate", "Open" if on else "Leave"), (CONFIG_PATH, "app_access", on)):
+        try:
+            with open(path, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except FileNotFoundError:
+            cfg = {}
+        except ValueError:
+            cfg = None
+        if path == RECORD_PATH and not (cfg and isinstance(cfg, dict)):
+            continue   # not an install.ps1 install, or a record nothing can read
+        if not isinstance(cfg, dict):   # the launcher takes a broken file as empty; keep it beside the new one
+            shutil.copyfile(path, path + ".broken")
+            cfg = {}
+        if cfg.get(key) != value:
+            cfg[key] = value
+            updater.write_json(path, cfg)
+
+
 def run_check_update(script):
     """install.ps1 -CheckUpdate -Gui: asks with a window when no Cinder release supports the new build."""
     if not os.path.isfile(script):
@@ -1660,6 +1689,7 @@ def parse_args(argv):
                     help="also apply the app-access patch (Discord's access gate); fails where it is not ported")
     ap.add_argument("--gate-only", action="store_true",
                     help="Discord with only its access gate opened (no Cinder runtime, no plugins)")
+    ap.add_argument("--set-app-access", choices=("on", "off"), help=argparse.SUPPRESS)   # CinderInstaller.exe
     ap.add_argument("--stock", action="store_true", help="start stock Discord Phoenix")
     ap.add_argument("--retry", action="store_true",
                     help="forget remembered build failures and crashes, then start with Cinder")
@@ -1817,6 +1847,9 @@ def main(argv=None):
     diagnostic = _diagnostic_options(options)
     if not diagnostic and argv and argv[0] == "--expand-brotli":
         return expand_brotli_cli(argv[1:])
+    if not diagnostic and argv and argv[0] == "--fetch-installer":
+        import newest
+        return newest.main(argv[1:])
     ch = channel_from(argv, sys.executable if buildinfo.FROZEN else None)
     use_channel(ch if ch in buildinfo.CHANNEL_DIRS else "stable")   # a wrong --channel: argparse says so
     if diagnostic:
@@ -1866,6 +1899,9 @@ def main(argv=None):
                 return storage_failure(a, os.path.join(CINDER_HOME, "launcher.lock"), e)
             if not ours and not wait_for_turn(a, take):
                 return 0
+            if a.set_app_access:
+                save_app_access(a.set_app_access == "on")
+                a.app_access = config_app_access(load_config())
             rc = launch(a)
         if not a.build_only:
             pass_on_links(a)     # of the starts that ended while this one waited for its turn

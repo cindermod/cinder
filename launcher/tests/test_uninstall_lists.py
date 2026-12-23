@@ -48,11 +48,14 @@ def example(name):
 
 
 FILES, DIRS, DATA = ps_list("CinderFiles"), ps_list("CinderDirs"), ps_list("CinderData")
+APPS, APP_FILES = ps_list("CinderApps"), ps_list("CinderAppFiles")
 
 
 def test_both_uninstallers_remove_the_same():
     assert len(FILES) > 20 and sorted(FILES) == sorted(cpp_list("kOurFiles"))
-    assert len(DIRS) > 5 and sorted(DIRS) == sorted(cpp_list("kOurDirs"))
+    assert len(DIRS) > 2 and sorted(DIRS) == sorted(cpp_list("kOurDirs"))
+    assert APPS == cpp_list("kOurApps") and "app" in APPS and not set(APPS) & set(DIRS)
+    assert APP_FILES == cpp_list("kAppFiles") and APP_FILES[-1] == "cinder-files.txt"   # last: a second try needs it
     assert len(DATA) > 15 and sorted(DATA) == sorted(cpp_list("kOurData"))
     sys.path.insert(0, str(ROOT / "patcher"))
     import linux
@@ -96,20 +99,154 @@ def test_the_marker_stays_with_what_else_is_there():
     """The script's uninstall and then the exe's look at the same folder: the second one must still know it."""
     ps = PS[PS.index("function Remove-OwnedPhoenix("):]
     assert "$e.Name -eq '.cinder-phoenix' -and -not $DryRun -and @(Get-ChildItem -LiteralPath $Folder -Force).Count -gt 1) { continue }" in ps[:ps.index("\n}\n")]
-    assert "if (stuck.size() == before && entries(path).size() == 1) {" in CPP
+    assert "if (stuck.size() == before && phoenix.all().size() == 1) {" in CPP
 
 
 def test_an_installer_that_cannot_be_moved_stops_first():
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
     assert cpp.index("Nothing was changed. Close other") < cpp.index("stop_cinder_watcher()") < cpp.index("undo_script_install(")
     assert "-Recurse" not in cpp, "the helper deletes one file"
+
+
+def body(text, start):
+    text = text[text.index(start):]
+    return text[:text.index("\n}\n")]
 
 
 def test_the_name_of_a_file_never_deletes_a_folder():
     folders = {n for n in DATA if n in ("userplugins", "themes")}
     assert len(folders) == 2
     assert "$e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')" in PS
-    assert 'if (folder == (name == L"userplugins" || name == L"themes")) gone(path, folder);' in CPP
+    assert 'return e.folder() == (same_name(e.name, L"userplugins") || same_name(e.name, L"themes")) &&' in body(CPP, "bool is_data(const Entry& e) {")
+    assert "if (is_data(e)) gone(held, e);" in CPP
+
+
+def test_names_are_compared_as_windows_does():
+    """Whatever the case: a folder called Themes is the one that is called themes."""
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
+    assert re.findall(r"\b(?:name|part|entry)\b [!=]= L?\"", cpp) == [] and cpp.count("same_name(") >= 10
+
+
+def test_a_link_is_removed_and_never_followed():
+    """Both delete a link by the list of its folder, open nothing through one, and hold every folder they go into."""
+    assert "SHFileOperation" not in CPP
+    for start in ("bool remove_tree(const OpenFolder& in, const Entry& e) {", "bool remove_ours("):
+        assert "if (!e.folder() || e.link()) return erase(in, e);" in CPP[CPP.index(start):][:400]
+    held = CPP[CPP.index("    OpenFolder(const OpenFolder& in, const Entry& e"):CPP.index("    OpenFolder(const OpenFolder&) = delete;")]
+    assert "FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr" in held and "FILE_SHARE_DELETE" not in held
+    assert "FILE_FLAG_OPEN_REPARSE_POINT" in held and 'real == in.real + L"\\\\" + e.name' in held and "halt(path);" in held
+    one = CPP[CPP.index("bool erase(const OpenFolder& in, const Entry& e) {"):]
+    one = one[:one.index("\n}\n")]
+    assert "FILE_FLAG_OPEN_REPARSE_POINT" in one and 'final_path(h) == in.real + L"\\\\" + e.name' in one and "if (!same) halt(path);" in one
+    # what isn't in Cinder's folder, or is a file that the program itself just made or is about to write (write_file)
+    assert set(re.findall(r"(?:DeleteFileW|RemoveDirectoryW)\(([^;]+?)\)[;) ]", CPP)) == {"desktop_lnk().c_str(", "lnk.c_str(", "(cinder_home(", "raw(home).c_str(", "tmp.c_str(", "copy.c_str(", "path.c_str("}
+    assert re.findall(r'DeleteFileW\(\(cinder_home\(\) \+ L"([^"]+)', CPP) == [r"\\progress.txt", r"\\progress-detail.txt"]
+    ps = PS[PS.index("function Do-Uninstall {"):PS.index("# ===================================================================== Discord update check")]
+    assert [x for x in re.findall(r"Remove-Item [^;}]+-Recurse", ps) if "$script:UninstallKey" not in x] == []
+    assert "if (!e.Folder || e.Link) { if (!top.Erase(e)" in ps and 'Real == top.Real + "\\\\" + e.Name' in ps and 'Final(h) == Real + "\\\\" + e.Name' in ps
+    assert "ShareReadWrite, IntPtr.Zero, Existing, flags" in ps and ps.count("Backup | NoFollow") == 4
+
+
+def test_nothing_goes_on_once_something_changed_underneath():
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
+    assert cpp.count("return stopped();") == 2 and cpp.index("return stopped();") < cpp.index("RegDelete")
+    assert "if (halted.empty() && stuck.empty()) stuck = remove_entry(held);" in cpp
+    assert CPP.count("if (!in.open() || !halted.empty()) return false;") == 1
+    ps = PS[PS.index("public static class CinderRemover2 {"):PS.index("function Linked-Elsewhere")]
+    assert "if (!Open || halted != null) return false;" in ps and "if (halted != null) throw" in ps and ps.count("  Stop();") == 2
+
+
+def test_install_and_uninstall_look_where_cinders_folder_is():
+    for start in ("std::wstring install_app(bool desktop) {", "std::wstring do_uninstall(bool purge, bool discord_goes) {"):
+        does = CPP[CPP.index(start):]
+        assert does.index("check_home(") < min(does.index(w) for w in ("make_dirs(", "CopyFileW(", "MoveFileExW(", "exists("))
+    assert "if (!home_known())" in CPP[CPP.index("std::wstring check_home("):][:200]
+    ps = body(PS, "function Main {")
+    look = ps.index("$script:Away = Linked-Elsewhere -Install:(-not $Uninstall)")
+    assert ps.index("Init-Paths") < ps.index("if (-not $DryRun) { Start-Remover }") < look < min(ps.index(w) for w in ("New-Item", "App-Leftovers", "Detect-System", "Do-Install"))
+    assert "if ($script:Away) { return }" in body(PS, "function App-Leftovers {")[:80]
+
+
+def test_what_was_checked_is_what_is_emptied():
+    """Both hold Cinder's folder while they look at it, and nothing is deleted in another one that has its path later."""
+    install, uninstall = body(CPP, "std::wstring install_app(bool desktop) {"), body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {")
+    assert install.index("OpenFolder home(cinder_home());") < install.index("check_home(true, home, &elsewhere)") < install.index("auto clear")
+    assert install.index("final_path(cinder_home()) != home.real") < install.index("MoveFileExW(")
+    assert uninstall.index('OpenFolder held(home_known() ? cinder_home() : L"");') < uninstall.index("check_home(false, held, &elsewhere)")
+    assert "OpenFolder held" not in uninstall.split("check_home(", 1)[1] and "if (!own) held.close();" in uninstall
+    assert "final_path(home) != held.real" in uninstall[uninstall.index("auto back_in_app"):][:300]
+    check = body(CPP, "std::wstring check_home(")
+    assert "dir->real" in check and "final_path(" not in check   # (the folder that is held, not what its path leads to now)
+    top = PS[PS.index("public Folder(string top) {"):PS.index("public Folder(Folder top, Entry e, bool delete) {")]
+    assert 'if (!known) seen[Path] = Id + " " + Real;' in top and 'else if (was != Id + " " + Real) { halted = Path; Dispose(); }' in top
+    assert "if (!Open) { if (Gone && known) halted = Path; return; }" in top
+    # the script deletes in Cinder's folder in no other way than through that class (shortcuts, its own temp folder and registry key aside)
+    parts = [PS[PS.index(a):PS.index(b)] for a, b in (("function Install-Phoenix(", "function New-Shortcut("), ("function Remove-OwnedPhoenix(", "function Do-CheckUpdate {"))]
+    assert sorted(set(re.findall(r"Remove-Item -LiteralPath (\S+)", "".join(parts)))) == ["$l", "$script:UninstallKey"]
+    assert sorted(re.findall(r"Remove-Item -LiteralPath (\S+) -Recurse", PS)) == ["$script:UninstallKey", "$script:Work", "$stage"]
+
+
+def test_each_run_of_the_script_starts_afresh():
+    """With irm | iex the class stays in the session."""
+    assert "public static void Start() { halted = null; seen.Clear(); }" in PS
+    does = body(PS, "function Do-Uninstall {")
+    assert does.index("if (-not $DryRun) { Start-Remover }") < does.index("Linked-Elsewhere")
+    assert set(re.findall(r"CinderRemover\w*", PS)) == {"CinderRemover2"}
+    load = PS[PS.index("function Load-Remover {"):PS.index("function Linked-Elsewhere(")]
+    assert "} catch {" in load and "Nothing was changed" in load and "choose Uninstall" in load
+
+
+def test_a_relative_dir_is_made_a_full_path_once():
+    def uses(text):
+        return len(re.findall(r"\$Dir\b", re.sub(r"(?m)#.*$", "", text)))
+    paths = body(PS, "function Init-Paths {")
+    assert "$script:OwnDir = $(if ($Dir) { Full-Path $Dir })" in paths
+    assert uses(paths) == uses(PS[PS.index("function Init-Paths {"):PS.index("Export-ModuleMember")]) == 4
+    assert "@($script:Record, 'phoenix_owned'), @($script:LCfg, 'source')" in body(PS, "function Detect-System {")
+    assert "$p = Full-Path $Phoenix" in PS and "GetUnresolvedProviderPathFromPSPath" in body(PS, "function Full-Path(")
+    assert "if (!IsFull(top)) throw new ArgumentException(" in PS
+
+
+def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
+    """The same names in both, and only for an install."""
+    left = ps_list("CinderLeft")
+    assert left == cpp_list("kLeftDirs") and {"phoenix", "takeover", "ptb", "canary"} < set(left)
+    assert "(install && holds_settings(*dir))" in body(CPP, "std::wstring check_home(")
+    assert "($Install -and (Holds-Settings $at))" in body(PS, "function Linked-Elsewhere(")
+    cpp, ps = body(CPP, "bool holds_settings(const OpenFolder& dir) {"), body(PS, "function Holds-Settings(")
+    for n in ("vpcore.log", "install.json", "install.ps1"):
+        assert f'L"{n}"' in cpp and f"'{n}'" in ps
+    files = [re.findall(r'L"([^"]+)"', body(CPP, "bool holds_cinder(")), re.findall(r"'([^']+)'", body(PS, "function Holds-Cinder("))]
+    assert [n.replace("\\\\", "\\").lstrip("\\") for n in files[0]] == files[1] and len(files[1]) == 4
+
+
+def test_an_install_moves_nothing_into_a_folder_that_stayed():
+    """Remove-Ours keeps a copy of Discord's app. Moved to a folder that is there, the new one would end up in it."""
+    for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Remove-Whole $old",
+                                                "Move-Item -LiteralPath $script:AppDir $old", "Move-Item -LiteralPath $new $script:AppDir", "Remove-Unused $f"]),
+                         ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Move-Item -LiteralPath $un $dest", "Remove-Unused "])):
+        at = [body(PS, start).index(x) for x in order]
+        assert at == sorted(at), start
+    assert "if (Is-There $Path) { throw " in body(PS, "function Remove-Whole(")
+    assert "if ([CinderRemover2]::Halted) { throw }" in body(PS, "function Remove-Unused(")   # (what changed meanwhile is never passed over)
+
+
+def test_both_know_a_link_by_the_list_and_look_at_nothing_behind_it():
+    """Also when a copy of Discord's app is behind it: the search for one doesn't go through links either."""
+    assert "if (!e.folder() || e.link()) continue;" in body(CPP, "bool has_phoenix(const OpenFolder& dir) {")
+    assert "if (!e.folder() || e.link()) return erase(in, e);" in body(CPP, "bool remove_ours(")
+    assert "gone_ = !e.folder() || e.link();\n        if (gone_" in CPP
+    ps = PS[PS.index("static bool HasDiscord(Folder dir) {"):PS.index("public static string[] Remove(")]
+    assert "if (!e.Folder || e.Link) continue;" in ps and "if (!e.Folder || e.Link) { if (!top.Erase(e)" in ps
+    has = body(PS, "function Has-Phoenix(")
+    assert has.index("if (Is-Link $Folder) { return $false }") < has.index("if (Is-Phoenix $Folder)")
+
+
+def test_an_older_script_is_not_started():
+    """It would delete Cinder's folders as a whole. This one says what it keeps, so it is."""
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
+    assert "readable && !old_script && (" in cpp and cpp.count("undo_script_install(") == 1
+    assert ".cinder-keep" in PS
 
 
 def test_nothing_is_deleted_without_a_name():
@@ -119,10 +256,10 @@ def test_nothing_is_deleted_without_a_name():
     ps = PS[PS.index("function Remove-Cinder {"):]
     ps = ps[:ps.index("\n}\n")]
     for block in ps.split("foreach ($e in ")[1:]:
-        assert re.search(r"if \(-not \(Is-CinderName \$e\.Name \$Cinder(Files|Data)\)\)", re.split("Remove-(?:Item|Tree)", block)[0]), block
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
-    assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("remove_named(home")
-    assert 'L"\\\\takeover").c_str())' in cpp and 'remove_tree(home + L"\\\\takeover")' not in cpp
+        assert re.search(r"if \(-not \(Is-CinderName \$e\.Name \$Cinder(Files|Data)\)\)", re.split("Remove-(?:Item|Tree|Ours)", block)[0]), block
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
+    assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("remove_named(held")
+    assert "if (takeover.folder()) erase(held, takeover);" in cpp and "remove_tree(" not in cpp
     # the script's exit code, whatever it is, comes before anything that deletes
     assert "script ? L" in cpp[:cpp.index("RegDelete")]
 
@@ -131,13 +268,14 @@ def test_no_folder_goes_as_a_whole_unseen():
     """A Discord that stays can be anywhere in Cinder's folder (install.ps1 -Dir)."""
     ps = PS[PS.index("function Remove-Cinder {"):]
     ps = ps[:ps.index("\n}\n")]
-    assert "-Recurse" not in ps and ps.count("Remove-Tree $") == 1 and "foreach ($d in @('app') + $CinderDirs) { Remove-Named $d }" in ps
+    assert "-Recurse" not in ps and ps.count("Remove-Tree ") == 1 and "foreach ($d in $CinderDirs) { Remove-Named $d }" in ps
     tree = PS[PS.index("function Remove-Tree("):]
-    assert tree.index("if (-not (Has-Phoenix $Folder))") < tree.index("-Recurse")
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
-    assert "remove_tree(" not in cpp and "!remove_ours(path, &discords)" in cpp
+    assert "if (-not (Has-Phoenix $Folder)) { Act \"remove $Folder\" { Remove-Ours $Folder }; return }" in tree
+    assert "bool has = look && HasDiscord(dir);" in tree
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
+    assert "remove_tree(" not in cpp and "!remove_ours(in, e, &discords)" in cpp
     ours = CPP[CPP.index("bool remove_ours("):]
-    assert "if (!has_phoenix(dir)) return remove_tree(dir);" in ours[:ours.index("\n}\n")]
+    assert "if (!has_phoenix(dir)) return remove_all(dir);" in ours[:ours.index("\n}\n")]
 
 
 def test_only_cinders_names_go_in_its_own_folders():
@@ -159,18 +297,18 @@ def test_only_cinders_names_go_in_its_own_folders():
 def test_a_recorded_download_is_marked_before_anything_goes():
     ps = PS[PS.index("function Remove-Cinder {"):]
     assert ps.index("{ Mark-Recorded $script:CinderHome }") < ps.index("Act ")
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
-    assert cpp.index("mark_recorded(home)") < cpp.index("MoveFileExW(") < cpp.index("undo_script_install(")
-    assert PS.count("'.cinder-keep'") == 2 and CPP.count('.cinder-keep"') == 2
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
+    assert cpp.index("mark_recorded(home)") < cpp.index("CopyFileW(") < cpp.index("ReplaceFileW(") < cpp.index("MoveFileExW(") < cpp.index("undo_script_install(")
+    assert PS.count("'.cinder-keep'") == 1 and PS.count('\\.cinder-keep"') == 2 and CPP.count('\\.cinder-keep"') == 2
 
 
 def test_the_exe_writes_the_settings_when_nothing_else_does():
-    """do_install: looked at before anything is unpacked or stopped, written after the watcher is stopped and before
+    """install_app: looked at before anything is unpacked or stopped, written after the watcher is stopped and before
     anything is replaced. The pause ends once the new files are in place."""
-    cpp = CPP[CPP.index("std::wstring do_install(bool desktop) {"):]
+    cpp = CPP[CPP.index("std::wstring install_app(bool desktop) {"):]
     cpp = cpp[:cpp.index("\n}\n")]
     steps = ["remember_phoenix(&big, true)", "find_phoenix(S.channel, cfg)", "unpack(fresh", "stop_cinder_watcher()", "remember_phoenix(&big))",
-             "remove_tree(old)", "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
+             'clear(L"app.old")', "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
     at = [cpp.index(s) for s in steps]
     assert at == sorted(at), dict(zip(steps, at))
 
@@ -180,7 +318,7 @@ def test_the_uninstall_entry_goes_last():
     record and the program it starts."""
     ps = PS[PS.index("function Remove-UninstallEntry {"):]
     ps = ps[:ps.index("\n}\n")]
-    assert ps.index("{ Remove-Item -LiteralPath $json") < ps.index("{ Remove-Item -LiteralPath $script:UninstallKey") < ps.index("{ Remove-Item -LiteralPath $ps")
+    assert ps.index("{ Remove-Ours $json }") < ps.index("{ Remove-Item -LiteralPath $script:UninstallKey") < ps.index("{ Remove-Ours $ps }")
     assert "Remove-Item -LiteralPath $script:UninstallKey" not in PS.replace(ps, "")
     steps = PS[PS.index("function Do-Uninstall {"):]
     assert steps.index("Run-Step $sRm") < steps.index("Run-Step $sPx") < steps.index("Run-Step $sLast { Remove-UninstallEntry }") < steps.index("End-Plan")
@@ -188,15 +326,17 @@ def test_the_uninstall_entry_goes_last():
     last = last[:last.index("\n}\n")]
     assert last.index('delete_files(home, L"install.json")') < last.index("RegDeleteKeyW(HKEY_CURRENT_USER, key") < last.index('delete_files(home, L"install.ps1")')
     assert "RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key()" not in CPP
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
-    entry = cpp.index("stuck = remove_entry(home)")
-    assert cpp.rindex("gone(") < entry < cpp.index("if (!stuck.empty())")
-    assert len(re.findall(r"(?<!stuck \+= )delete_files\(|(?<!\? !)remove_(?:tree|ours)\(", cpp)) == 0, "a delete whose failure nobody hears of"
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
+    entry = cpp.index("stuck = remove_entry(held)")
+    # after it only the program that the entry started, and a failure there is told too
+    assert re.findall(r"gone\w*\([^;]*;", cpp[entry:]) == ["gone_file(in, path_leaf(entry_exe));"]
+    assert entry < cpp.index("gone_file(in, path_leaf(entry_exe))") < cpp.index("if (!stuck.empty()) {\n        back_in_app()")
+    assert len(re.findall(r"(?<!stuck \+= )delete_files\(|(?<!if \(!)remove_(?:tree|ours)\(", cpp)) == 0, "a delete whose failure nobody hears of"
     assert "remove_tree(" not in cpp[entry:] and "remove_ours(" not in cpp[entry:] and "delete_files(" not in cpp[entry:]
 
 
 def gone(name, purge=False):
-    return is_name(name, [*FILES, *DIRS, "app", "install.json", "install.ps1", *(DATA if purge else ())])
+    return is_name(name, [*FILES, *DIRS, *APPS, "install.json", "install.ps1", *(DATA if purge else ())])
 
 
 def test_every_file_of_the_updater_and_launcher_is_removed():
@@ -204,7 +344,7 @@ def test_every_file_of_the_updater_and_launcher_is_removed():
     names = {os.path.basename(v) for k, v in vars(paths).items() if k != "home"}
     src = "".join((ROOT / "launcher" / f).read_text(encoding="utf-8") for f in ("updater.py", "cinder.py"))
     names |= set(re.findall(r'join\((?:CINDER_HOME|paths\.home|os\.path\.dirname\(STATE_PATH\)), "([^"]+)"\)', src))
-    names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.failed", "update.json.ab_d3fgh.tmp",
+    names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.setup", "app.failed", "update.json.ab_d3fgh.tmp",
               "launcher-state.ab_d3fgh.tmp", "install.ps1.ab_d3fgh.tmp", "progress.txt.tmp",
               example("update-request.json.<seconds>.<guid>.taking")}
     assert len(names) > 20

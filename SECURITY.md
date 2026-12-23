@@ -67,7 +67,12 @@ Out of scope:
 If anything below is not true, that is a vulnerability: please report it.
 
 - **Windows installer** — CinderInstaller.exe restricts DLL lookup to System32 at load time and
-  before using the delayed graphics and compression imports. It exits if it cannot set that policy.
+  before using the delayed graphics, compression, network and hash imports. It exits if it cannot set that policy.
+- **A newer installer:** when CinderInstaller.exe opens to install, it asks GitHub for the newest release's
+  version. That answer isn't checked and only decides what a button says. After a click its own Cinder.exe checks the
+  release's signature, version, size and SHA-256. The installer checks the SHA-256 again while nobody else can write to
+  the file, and starts it. It takes no unsigned release, not even with a build that has no key, none that isn't newer than
+  itself, and none older than the installed Cinder. It never puts its own older Cinder over a newer one either. Uninstalling asks nobody.
 - **Patch maps** (prebuilt patch data the installer can download) are signed with Ed25519. Where
   the installer uses maps, it applies a map only when its signature verifies against the public key shipped in
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
@@ -130,8 +135,8 @@ If anything below is not true, that is a vulnerability: please report it.
   exposure logging unchanged), and nothing is saved or sent: turning the plugin off gives Discord's
   answer again. Changing the list is a change to what plugins can do (see below).
 - **Access gate:** Discord opens Phoenix to some accounts only. On Windows the patcher can change that
-  check in Cinder's copy of Discord. `install.ps1` turns this on (`-Gate Leave` leaves the check as it
-  is), and it only takes effect on versions the patch was made for (`gate` in `install/compat.json`).
+  check in Cinder's copy of Discord. Both Windows installers turn this on unless you say no (a checkbox
+  in the installer window; a question or `-Gate Leave` in `install.ps1`), and it only takes effect where the patcher finds the exact place; anything that doesn't fit is left alone.
   Linux and macOS have no such patch.
 - **Krisp's signature check:** Krisp, Discord's noise suppression, only runs in a program signed by Discord, and
   Cinder's copy no longer is. On Windows the patcher makes that one check in the copy's `discord_media_core.dll`
@@ -158,11 +163,14 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Connections:** the updater and the map lookup use https only, also after a redirect, and check the
   server's certificate each time (`patcher/net.py`). On Windows the system itself does that check. It is
   never switched off or retried without it. Only this computer itself may be asked over http, for tests.
-- **Downloads:** release files are checked against the SHA-256 sums in the release manifest
-  before they are installed.
-- **Updates ask first:** the release manifest is not signed yet, so its sums are only as
-  trustworthy as the download server. Until it is, no Cinder update is downloaded or installed
-  without the user's yes: Update now on the Updater page, the launcher's window while Cinder is
+- **Downloads** are checked against the SHA-256 sums in the release manifest before they are installed.
+- **Signed releases:** the launcher and both installers know Cinder's public release key. They check the
+  manifest's signature before they read it, and stop without a good one. Only local folders for tests are
+  exempt. Nothing installed goes to a lower version, because an old release keeps its good signature. The
+  first install with the one-line command isn't protected by this: the script comes from the same server as
+  the release. docs/updater.md, "What a signature proves", has the details.
+- **Updates ask first.** In notify mode, even a signed release needs the user's approval through
+  Update now on the Updater page, the launcher's window while Cinder is
   paused for a Discord build, or `install.sh --check-update`'s question. A yes is for the release
   and exact build it was given for: one the download server changes meanwhile (a newer release,
   the same version published again) is not installed until the user says yes to it. The exceptions are

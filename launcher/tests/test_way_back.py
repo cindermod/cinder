@@ -221,3 +221,16 @@ def test_app_prev_goes_on_by_itself_when_the_download_is_damaged():
     os.rename(h.paths.app, h.paths.prev)
     Path(h.paths.stage("0.15.0"), "app", "Cinder.exe").write_bytes(b"")
     assert not leave(h) and h.started == []
+
+
+@pytest.mark.parametrize("sign", [".cinder-phoenix", ".cinder-keep", "install-state/phoenix.toml", "phoenix-2.0.9/Discord.exe"])
+@pytest.mark.parametrize("where", ["app/mine", "app/_internal/a/mine", "app.prev/mine", "app"])
+def test_a_discord_in_the_app_folder_stops_the_swap(where, sign):
+    h, _ = _staged_home()
+    at = Path(h.paths.home, where, sign)
+    at.parent.mkdir(parents=True, exist_ok=True)
+    at.write_text("x")
+    before = sorted(p.relative_to(h.paths.home) for p in Path(h.paths.home).rglob("*"))
+    with pytest.raises(OSError, match="A copy of Discord's app is in"):
+        updater.swap_in(h.paths, "0.15.0")
+    assert sorted(p.relative_to(h.paths.home) for p in Path(h.paths.home).rglob("*")) == before

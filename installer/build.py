@@ -9,7 +9,7 @@ Needs: pip install -r installer/requirements-build.txt (checked first); MSVC (vc
 brotli: Cinder.exe --expand-brotli unpacks Discord's package for install.ps1 on a Windows
 PowerShell 5.1 with no other brotli decoder, so a Cinder.exe without it is not built.
 """
-import os, re, struct, subprocess, sys, shutil
+import json, os, re, struct, subprocess, sys, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -30,6 +30,14 @@ def version():
     sys.path.insert(0, os.path.join(REPO, "tools"))
     import version as v
     return v.full()
+
+
+def access_versions(compat=os.path.join(REPO, "install", "compat.json")):
+    """"<Discord version> yes|no" per line: whether Cinder can change its "No Access" page, for the checkbox
+    in the installer's window (install.ps1 reads the same from the release's manifest)."""
+    with open(compat, encoding="utf-8") as f:
+        builds = json.load(f)["windows-x86_64"]["builds"]
+    return "".join(f"{v} {'yes' if b['gate'] else 'no'}\n" for v, b in builds.items() if "gate" in b)
 
 
 def draw_icon(path):
@@ -151,6 +159,15 @@ def freeze(icon):
     return os.path.join(work, "dist", "Cinder")
 
 
+def write_app_list(app):
+    """The list of the app folder's files, for the uninstall (install/make_manifest.py has the format)."""
+    sys.path.insert(0, os.path.join(REPO, "install"))
+    import make_manifest
+    names = [os.path.relpath(os.path.join(root, f), app) for root, _, files in os.walk(app) for f in files]
+    with open(os.path.join(app, make_manifest.APP_LIST), "w", encoding="utf-8", newline="\n") as f:
+        f.write(make_manifest.app_list(names))
+
+
 def pack(folder, path):
     n = 0
     with open(path, "wb") as f:
@@ -198,6 +215,7 @@ def main():
     sys.path.insert(0, HERE)
     import licenses
     licenses.write(app)     # in the zip (make_manifest.py --collect) and in CinderInstaller.exe
+    write_app_list(app)
     n = pack(app, os.path.join(OUT, "payload.bin"))
     raw = open(os.path.join(OUT, "payload.bin"), "rb").read()
     sys.path.insert(0, os.path.join(REPO, "tools"))
@@ -209,16 +227,24 @@ def main():
         f.write(runtime_stamp(raw, payload))
     ver = version()
     open(os.path.join(OUT, "version.txt"), "w").write(ver)
+    with open(os.path.join(OUT, "access.txt"), "w", newline="\n") as f:
+        f.write(access_versions() or "\n")   # rc takes no empty file
     with open(os.path.join(OUT, "installer.rc"), "w") as f:
-        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n3 RCDATA "runtime.stamp"\n')
+        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n3 RCDATA "runtime.stamp"\n4 RCDATA "access.txt"\n')
         f.write('1 24 "../manifest.xml"\n')
+        f.write('5 RCDATA "install.ps1"\n')
+    # the script the watcher starts for a Discord version no release supports yet (installer.cpp set_update_check)
+    sys.path.insert(0, os.path.join(REPO, "install"))
+    from make_manifest import write_script
+    write_script(os.path.join(REPO, "install", "install.ps1"), os.path.join(OUT, "install.ps1"))
     script = os.path.join(OUT, "compile.cmd")
     with open(script, "w") as f:
         f.write(f'@echo off\ncall "{VCVARS}" >nul || exit /b 1\ncd /d "%~dp0"\n'
                 'rc /nologo installer.rc || exit /b 1\n'
                 'cl /nologo /O2 /MT /EHsc /std:c++20 /DUNICODE /D_UNICODE ..\\installer.cpp installer.res '
                 '/Fe:CinderInstaller.exe /link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /WX '
-                'delayimp.lib /DELAYLOAD:dwmapi.dll /DELAYLOAD:cabinet.dll /DELAYLOAD:gdiplus.dll || exit /b 1\n')
+                'delayimp.lib /DELAYLOAD:dwmapi.dll /DELAYLOAD:cabinet.dll /DELAYLOAD:gdiplus.dll '
+                '/DELAYLOAD:winhttp.dll /DELAYLOAD:bcrypt.dll || exit /b 1\n')
     subprocess.run(["cmd", "/c", script], check=True)
     exe = os.path.join(OUT, "CinderInstaller.exe")
     print(f"built {exe} ({os.path.getsize(exe) // 1024} KiB, {n} files, version {ver})")

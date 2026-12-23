@@ -164,8 +164,8 @@ const isOff = () => readInfo()?.mode === "off";
 // The page and the notices ask the launcher to act. "failed": the request could not be written;
 // "off": install and restart are refused with updates off (an older notice or page), said here.
 export type Sent = "sent" | "off" | "failed";
-// The release a button or notice shows, sent with Update now and Restart: the release manifest is
-// not signed yet, so the launcher installs only that release and build (a check may have found
+// The release a button or notice shows, sent with Update now and Restart: the launcher
+// installs only that release and build (a check may have found
 // another one by the time it reads the request; then nothing goes in and the new one is shown).
 export interface Offer { version: string; build: string; }
 export const offerOf = (view: View): Offer | undefined =>

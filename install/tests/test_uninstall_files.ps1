@@ -1,20 +1,24 @@
 # Unit test of install.ps1's Remove-Cinder: what an uninstall takes along and what stays. Loads the
 # function and its lists from the script's syntax tree and runs them for real on a temp folder and a
 # registry key of its own, so nothing of the installer runs and the real Cinder is not touched.
-# Even so: run it in a VM or the Windows Sandbox, not on a PC with files that matter.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_uninstall_files.ps1
+# It really deletes, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual machine
+# made for this whose user is called "cinder".
+if ($env:GITHUB_ACTIONS -ne 'true' -and ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
+    'refused: only on GitHub Actions, or in a virtual machine for tests with the user "cinder"'; exit 2
+}
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Is-Marked', 'Is-Recorded', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named'
+$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
 }
 $DryRun = $false
-$lists = 'CinderDirs', 'CinderFiles', 'CinderData'
+$lists = 'CinderDirs', 'CinderFiles', 'CinderData', 'CinderLeft', 'CinderApps', 'CinderAppFiles'
 foreach ($name in $lists) {
     $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true)
     . ([scriptblock]::Create($a.Extent.Text))
@@ -29,7 +33,7 @@ function Check([string]$Name, $Got, $Want) {
 $id = 'cinder-uninstall-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $top = Join-Path ([IO.Path]::GetTempPath()) $id
 $reg = "HKCU:\Software\$id"
-$ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\vpcore.dll', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
+$ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\Cinder.exe', 'app.setup\_internal\part.bin', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
     'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.ab_d3fgh.tmp', 'update.lock',
     'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.ab_d3fgh.tmp', 'progress.txt',
     '.log-0123456789abcdef0123456789abcdef')
@@ -45,6 +49,7 @@ function Run([string]$Side, [bool]$All) {
     $script:CinderHome = Join-Path $top "Cinder$(if ($Side -ne 'stable') { "\$Side" })"
     $script:ProgramsDir = Join-Path $top 'programs'; $script:DesktopDir = Join-Path $top 'desktop'
     $script:RunKey = "$reg\Run"; $script:RunOnceKey = "$reg\RunOnce"; $script:UninstallKey = "$reg\Uninstall\Cinder$(if ($Side -ne 'stable') { "-$Side" })"
+    Start-Remover   # (as Do-Uninstall: the folder can be a new one)
     foreach ($f in $ours + $users + $(if ($Side -eq 'stable') { $never })) {
         $p = Join-Path $script:CinderHome $f
         New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x')
@@ -65,6 +70,7 @@ function Put-Script {
     $text = @('param([switch]$Uninstall)', 'Set-StrictMode -Version 2', "`$ErrorActionPreference = 'Stop'")
     foreach ($name in 'Side', 'LnkName', 'CinderHome', 'ProgramsDir', 'DesktopDir', 'RunKey', 'RunOnceKey', 'UninstallKey') {
         $text += "`$script:$name = '$((Get-Variable -Scope Script -Name $name -ValueOnly).Replace("'", "''"))'" }
+    $text += "`$script:LocalAppData = '$($top.Replace("'", "''"))'"
     $text += '$script:AppDir = "$script:CinderHome\app"; $script:RecordPath = "$script:CinderHome\install.json"'
     $text += "`$script:ProtoRoot = '$reg\discord'; `$script:ProtoKey = `"`$script:ProtoRoot\shell\open\command`"; `$script:ProtoIcon = `"`$script:ProtoRoot\DefaultIcon`""
     $text += '$DryRun = $false; $Purge = $false; $KeepPhoenix = $false; $TestHome = ""; $script:Record = @{}; $script:PhxOwned = $null; $script:Phx = $null; $script:KeptPhoenix = @(); $script:InstalledVersion = $null'
@@ -158,6 +164,12 @@ try {
     Check 'install.ps1 in use: stopped, and its entry is back as it was' "$said $((Entry) -ceq $entry)" 'stopped True'
     $h.Dispose()
     Check 'and what the entry starts finishes' "$(Start-New (Get-ItemProperty -LiteralPath $script:UninstallKey).UninstallString) $(Entry) $(Kept)" '0 none '
+    # a file of the user's in Cinder's own folder stays, and is named
+    $p = Join-Path $script:CinderHome 'app\mine.txt'; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+    [IO.File]::WriteAllText($p, 'mine'); [IO.File]::WriteAllText((Join-Path $script:CinderHome 'app\Cinder.exe'), 'x')
+    Remove-Cinder; Remove-UninstallEntry
+    Check 'a file of the user''s in app stays, Cinder''s goes' "$([IO.File]::ReadAllText($p)) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'app\Cinder.exe'))" 'mine False'
+    Check 'and is named' $script:StayedInApp "$(Join-Path $script:CinderHome 'app'): mine.txt"
     Remove-Item -LiteralPath $script:CinderHome -Recurse -Force
     Run 'stable' $true
     Check 'purge: only what Cinder makes' (Left) '.log-notes.txt canary map-signing notes.txt ptb takeover'
@@ -197,13 +209,13 @@ try {
     foreach ($f in 'builds\phoenix-2.0.6.partial\x.dll', 'builds\phoenix-2.0.7\Discord.exe', 'themes\own\a.css', 'updates\0.15.0\staged.json', 'app\Cinder.exe') {
         $p = Join-Path $script:CinderHome $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
     # and what nobody has written down anywhere: it has none of the names that Cinder gives
-    $other = 'updates\my notes', 'builds\photos', 'app.prev\mine', 'app.new\mine', 'app.old\mine', 'app.failed\mine', 'app\mine'
+    $other = 'updates\my notes', 'builds\photos', 'app.prev\mine', 'app.new\mine', 'app.setup\mine', 'app.old\mine', 'app.failed\mine', 'app\mine'
     foreach ($d in $other) { $p = Join-Path $script:CinderHome "$d\a.txt"; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
     $before = @(Get-ChildItem -LiteralPath (@($deep) + $bare + $other | ForEach-Object { Join-Path $script:CinderHome $_ }) -Recurse -Force -File | ForEach-Object { $_.FullName } | Sort-Object)
     # the third time as a new process after an uninstall that was cut short once the record was gone
     foreach ($try in 1, 2, 3) { $null = Remove-Cinder; if ($try -eq 2) { $script:Record = @{}; $script:PhxOwned = $script:Phx = $null } }
     Check 'each one that only the record knew is marked' (($bare | Where-Object { Test-Path -LiteralPath (Join-Path $script:CinderHome "$_\.cinder-keep") }) -join ' ') ($bare[0..2] -join ' ')
-    $after = @(foreach ($d in 'app', 'app.prev', 'app.new', 'app.old', 'app.failed', 'builds', 'updates', 'themes', 'userplugins', 'custom') { Get-ChildItem -LiteralPath (Join-Path $script:CinderHome $d) -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.cinder-keep' } | ForEach-Object { $_.FullName } })
+    $after = @(foreach ($d in 'app', 'app.prev', 'app.new', 'app.setup', 'app.old', 'app.failed', 'builds', 'updates', 'themes', 'userplugins', 'custom') { Get-ChildItem -LiteralPath (Join-Path $script:CinderHome $d) -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.cinder-keep' } | ForEach-Object { $_.FullName } })
     Check 'a kept Discord deep in Cinder''s folder stays whole, and only that' (($after | Sort-Object) -join "`n") ($before -join "`n")
     Check 'and that was all of them' $before.Count (4 * $deep.Count + $bare.Count + $other.Count)
     [IO.Directory]::Delete("$top\way"); Remove-Item -LiteralPath $script:CinderHome -Recurse -Force

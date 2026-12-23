@@ -132,6 +132,7 @@ def main(out=None):
             PINNED: {"status": "partial" if osarch.startswith("windows") else "ok", "cinder": "0.8.0",
                      "gate": False, "url": url, "sha256": sha, "size": size}}}
         if osarch.startswith("windows"):
+            del compat[osarch]["builds"][PINNED]["gate"]   # not known, as in install/compat.json
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
             files = phoenix_files(osarch, SUPPORTED)
             pkg = brotli(tar_bytes(files))
@@ -154,6 +155,7 @@ def main(out=None):
     with zipfile.ZipFile(z, "w") as zf:
         zf.writestr("Cinder.exe", cinder_stub(out) if os.name == "nt" else b"MZ fake Cinder launcher")
         zf.writestr("_internal/base_library.zip", b"fake")
+        zf.writestr(make_manifest.APP_LIST, make_manifest.app_list(["Cinder.exe", "_internal/base_library.zip"]))
     write(os.path.join(dist, "cinder-windows-x86_64.zip"), z.getvalue())
     write(os.path.join(dist, "vpcore-windows-x86_64.dll"), b"MZ fake vpcore")
     t = io.BytesIO()

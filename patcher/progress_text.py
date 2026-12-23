@@ -303,7 +303,7 @@ DESCRIPTIONS = {
 PATCHES = {
     "crash-reports-off": "turn off crash reports",
     "krisp-host-check": "keep noise suppression working",
-    "app-access": "open Discord's access gate",
+    "app-access": "let you in where Discord shows \"No Access\"",
     "app-access-off": "give Discord's access gate back",
     "entry-loader": "let Cinder load",
 }

@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shlobj.h>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -20,6 +21,18 @@ HANDLE WINAPI open_file(LPCWSTR p, DWORD access, DWORD share, LPSECURITY_ATTRIBU
     }
     return CreateFileW(p, access, share, sa, how, flags, t);
 }
+// Desktop, Start Menu and the like: folders of this run (nothing at all before there is one)
+std::wstring g_known;
+HRESULT test_folder(REFKNOWNFOLDERID id, DWORD, HANDLE, PWSTR* out) {
+    if (g_known.empty()) ExitProcess(9);
+    wchar_t name[16];
+    swprintf_s(name, L"\\%08lx", id.Data1);
+    std::wstring path = g_known + name;
+    *out = (PWSTR)CoTaskMemAlloc((path.size() + 1) * sizeof(wchar_t));
+    wcscpy_s(*out, path.size() + 1, path.c_str());
+    return S_OK;
+}
+#define SHGetKnownFolderPath test_folder
 #define CreateFileW open_file
 #define wWinMain installer_main
 #include "../installer.cpp"
@@ -79,6 +92,7 @@ int wmain() {
     g_base = std::wstring(full) + id;
     if (!CreateDirectoryW(g_base.c_str(), nullptr)) return 2;
     g_top = g_base + L"\\pc";
+    g_known = g_base + L"\\known";
     HKEY real, k = nullptr;
     DWORD made = 0;
     if (!SetEnvironmentVariableW(L"LOCALAPPDATA", g_top.c_str()) || local_app() != g_top || RegOpenCurrentUser(KEY_ALL_ACCESS, &real) ||
@@ -310,6 +324,13 @@ int wmain() {
         check("broken, and install.json can't be read now", held, L"not saved {\"cut");
         check("and a moment later", run(nullptr), L"saved " + src + L"\"app_access\": true} +broken");
 
+        // somebody's file under the name that the new settings are written to first
+        pc(nullptr, "2.0.8", &good);
+        put(L"theirs.txt", "theirs");
+        bool linked = CreateHardLinkW((launcher_json(0) + L".new").c_str(), (g_top + L"\\theirs.txt").c_str(), nullptr) != 0;
+        got = run(nullptr);
+        check("a second name of somebody's file", std::wstring(linked ? L"linked " : L"no link ") + got + L" " + widen(read_text(g_top + L"\\theirs.txt")), L"linked saved " + src + widen(good).substr(1) + L" theirs");
+
         // the byte order mark an editor adds: the launcher reads past it
         std::string marked = "\xEF\xBB\xBF" + good;
         pc("2.0.8", nullptr, &marked);
@@ -382,6 +403,48 @@ int wmain() {
     check("in use: said, not ignored", (saved ? L"saved " : L"not saved ") + config(), L"not saved " + widen(broken));
     check("nothing left behind", exists(launcher_json(0) + L".new") ? L"launcher.json.new" : L"", L"");
 
+    // the question about a new Discord version: install.ps1 beside the app, and launcher.json names it
+    {
+        const uint8_t script[] = "# the script\r\n";
+        const size_t size = sizeof script - 1;
+        const std::wstring ps = g_top + L"\\Cinder\\install.ps1";
+        auto state = [&](bool ok) {
+            return std::wstring(ok ? L"saved" : L"not saved") + (read_text(ps) == "# the script\r\n" ? L", script" : L", no script") +
+                   (json_string(read_text(launcher_json(0)), "check_update") == ps ? L", named" : L", not named") + (exists(ps + L".cinder00.tmp") ? L", left over" : L"");
+        };
+        pc("2.0.9", nullptr, nullptr);
+        check("update check: a new install", state(set_update_check(script, size)), L"saved, script, named");
+        before = config();
+        check("update check: a second time", state(set_update_check(script, size)), L"saved, script, named");
+        check("update check: and nothing else is written", config(), before);
+        pc("2.0.9", nullptr, &more);
+        set_update_check(script, size);
+        check("update check: the other settings stay", config(), L"{\"check_update\": " + widen(quoted(ps)) + L", \"updates\": \"auto\"}");
+        pc("2.0.9", nullptr, nullptr, 1);
+        set_update_check(script, size);
+        check("update check: PTB has its own", json_string(read_text(launcher_json(1)), "check_update"), g_top + L"\\Cinder\\ptb\\install.ps1");
+        pc("2.0.9", nullptr, nullptr);
+        check("update check: no script in the installer", state(set_update_check(nullptr, 0)), L"not saved, no script, not named");
+        CreateDirectoryW(cinder_home().c_str(), nullptr);
+        CreateDirectoryW((ps + L".cinder00.tmp").c_str(), nullptr);
+        check("update check: the script can't be written", set_update_check(script, size) || exists(ps) || exists(launcher_json(0)) ? L"went on" : L"stopped", L"stopped");
+
+        // who made the install: the check writes a record of its own, which isn't install.ps1's
+        pc("2.0.9", nullptr, nullptr);
+        set_update_check(script, size);
+        auto by = [&](const char* record) { if (record) put(L"Cinder\\install.json", record); return made_by_script(g_top + L"\\Cinder") ? L"script" : L"exe"; };
+        check("made by: no record", by(nullptr), L"exe");
+        check("made by: only what the update check wrote", by("{\"discord_build\": \"2.0.9\"}"), L"exe");
+        check("made by: a skipped version", by("{\"skipped\": \"2.0.9\"}"), L"exe");
+        check("made by: install.ps1's record", by("{\"mode\": \"Alongside\", \"gate\": \"Open\"}"), L"script");
+        check("made by: the same with a BOM", by("\xEF\xBB\xBF{\"mode\": \"Replace\"}"), L"script");
+        check("made by: a record from before the mode was in it", by("{\"takeover\": []}"), L"script");
+        check("made by: a broken record", by("{\"mode"), L"script");
+        put(L"Cinder\\install.json", "{\"discord_build\": \"2.0.9\"}");
+        put(L"Cinder\\launcher.json", "{\"cut");
+        check("a broken launcher.json: the check's record doesn't switch the access choice off", widen(settings(0)), L"{\"check_update\": " + widen(quoted(ps)) + L"}");
+    }
+
     // only finished builds
     pc("2.0.7", nullptr, nullptr);
     for (const wchar_t* n : {L"phoenix-2.0.9.partial", L"phoenix-2.0.9.old-1", L"phoenix-2.0.9x", L"phoenix-2.0.9 copy"}) put(std::wstring(L"Discord\\") + n + L"\\Discord.exe");
@@ -434,7 +497,10 @@ int wmain() {
     url(L"shell\\open\\command", nullptr, &got);
     check("Cinder does not handle the links: left alone", got, build);
 
-    remove_tree(g_base);
+    {
+        OpenFolder in(g_base.substr(0, g_base.find_last_of(L'\\')));
+        remove_tree(in, in.find(path_leaf(g_base)));
+    }
     RegCloseKey(k);
     RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
     RegDeleteTreeW(real, key.c_str());
