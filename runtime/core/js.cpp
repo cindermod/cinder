@@ -2337,7 +2337,7 @@ void cinder_js_gateway_closed(const void* ws) {
 }
 AccountsUp cinder_js_accounts_up() {
     const Connections::Shown s = g_connections.shown(plat::now_ms());
-    return {s.only, s.several, s.any};
+    return {s.only, s.several, s.unsure, s.any};
 }
 void cinder_js_notice_scope(uint64_t a, uint64_t b) {
     static const bool on = [] { const char* v = getenv("CINDER_DIAG"); return v && *v == '1'; }();

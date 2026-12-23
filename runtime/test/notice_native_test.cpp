@@ -3,6 +3,7 @@
 // warning that stays in another, and closing one must leave the other's alone. Discord empties a slot when it likes, and
 // its own notice goes first. Symbols, MinHook, Phoenix's functions and the clock are stubbed below.
 //   sh test/notice_native_test.sh   (from runtime/; Linux)
+#include "core/connections.h"   // (before windows.h, which defines max)
 #include <windows.h>
 #include <MinHook.h>
 #include <intrin.h>
@@ -109,12 +110,18 @@ const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 void cinder_js_notice_scope(uint64_t, uint64_t) {}
 static AccountsUp g_accounts{};
-AccountsUp cinder_js_accounts_up() { return g_accounts; }
+static Connections* g_net = nullptr;   // the real thing instead, when set
+static uint64_t g_net_now = 1000;
+AccountsUp cinder_js_accounts_up() {
+    if (!g_net) return g_accounts;
+    const Connections::Shown s = g_net->shown(g_net_now);
+    return {s.only, s.several, s.unsure, s.any};
+}
 // These are connected now; signs_in: and somebody is about to be.
 static void connected(const std::vector<uint64_t>& ids, bool signs_in = false) {
     static bool several = false;
     several = !ids.empty() && (several || ids.size() > 1);
-    g_accounts = {ids.size() == 1 && !signs_in ? ids[0] : 0, several || signs_in, !ids.empty()};
+    g_accounts = {ids.size() == 1 && !signs_in ? ids[0] : 0, several, signs_in || ids.size() > 1, !ids.empty()};
 }
 
 using get_t = uint64_t (*)(void*, uint64_t, uint64_t, void*);
@@ -205,6 +212,70 @@ static void new_start() {
     reset();
     connected({});
     g_slots.clear();
+}
+
+// One account, with the real Connections: what is in its bar stays there, whatever its connection does.
+static void one_account() {
+    static const std::string id = "100000000000000001";
+    static char at[8], clients[2];
+    int sessions = 0;
+    std::string session;
+    auto send = [&](int ws, int op, const std::string& d) {
+        const std::string t = "{\"op\":" + std::to_string(op) + ",\"d\":" + d + "}";
+        g_net->sent(at + ws, op, t.data(), t.size(), g_net_now);
+    };
+    auto sign_in = [&](int ws) { send(ws, 2, "{\"token\":\"x\",\"capabilities\":1}"); };
+    auto resume = [&](int ws) { send(ws, 6, "{\"token\":\"x\",\"session_id\":\"" + session + "\",\"seq\":5}"); };
+    auto ready = [&] {
+        session = "session" + std::to_string(++sessions);
+        g_net->ready("{\"t\":\"READY\",\"s\":1,\"op\":0,\"d\":{\"v\":9,\"user\":{\"username\":\"alice\",\"id\":\"" + id + "\"},\"session_id\":\"" + session + "\",\"guilds\":[]}}");
+    };
+    auto asks = [&](int client = 0) { g_net->client_seen(g_net->epoch(), clients + client, g_net_now); };
+    auto beats = [&](int ws, int seconds) { for (int s = 0; s < seconds; s += 40) { g_net_now += 40000; send(ws, 1, "9"); } };
+    auto quiet = [&](int seconds) { for (int s = 0; s < seconds; s += 20) { g_net_now += 20000; send(7, 4, "{}"); } };
+    auto close = [&](int ws) { g_net->closed(at + ws, g_net_now); };
+    auto start = [&](bool seen) {
+        new_start();
+        delete g_net;
+        g_net = new Connections;
+        if (seen) { sign_in(0); ready(); } else beats(0, 40);   // (else its login was before Cinder's hooks)
+        asks();
+        look(A);
+        notice_show(1, "mine", "", 5, NoticeStay::this_account, 100000000000000001ull);
+        CHECK(look(A).text == "mine");
+    };
+    auto stays = [&] { g_now += 100; return look(A).text == "mine"; };
+
+    start(true);    // its connection is closed, and it goes on
+    close(0); CHECK(stays());
+    g_net_now += 3000; resume(1); CHECK(stays());
+    start(true);    // the network is gone for longer
+    close(0); quiet(200); CHECK(stays());
+    resume(1); CHECK(stays());
+    start(true);    // it signs in again
+    close(0); sign_in(1); CHECK(stays());
+    beats(1, 80); CHECK(stays());
+    ready(); CHECK(stays());
+    asks(1); CHECK(stays());
+    start(false);   // the first login wasn't seen, and it signs in again before it has a name
+    close(0); sign_in(1); CHECK(stays());
+    ready(); CHECK(stays());
+    asks(); CHECK(stays());
+    beats(1, 40); asks(); CHECK(stays());
+    close(1); CHECK(stays());
+    resume(2); asks(1); CHECK(stays());
+    beats(2, 200); asks(1); CHECK(stays());
+    start(true);    // a READY that nobody waited for
+    resume(1); ready(); CHECK(stays());
+    beats(1, 200); asks(); CHECK(stays());
+    g_net->name(100000000000000001ull, g_net->nameless()); CHECK(stays());
+    notice_show(2, "next", "", 5, NoticeStay::this_account, 100000000000000001ull);
+    CHECK(look(A).text == "next");
+    CHECK(events().empty());
+
+    new_start();
+    delete g_net;
+    g_net = nullptr;
 }
 
 int main() {
@@ -397,16 +468,19 @@ int main() {
     look(A);
     notice_show(1, "private", "", 5, NoticeStay::this_account, 100);
     CHECK(look(A).text == "private");
-    connected({100}, true);   // somebody signs in: it can be the next one's bar already, and they could share a scope
-    CHECK(look(B).text.empty() && look(A).text.empty());
-    connected({100});   // (it was the same account)
+    connected({100}, true);   // somebody signs in, maybe the same one again: it stays where it is, and a new one waits
+    CHECK(look(B).text.empty() && look(A).text == "private");
+    notice_show(3, "new", "", 5, NoticeStay::this_account, 100);
+    CHECK(look(B).text.empty() && look(A).text == "private");
+    notice_clear(3);
+    connected({100});
     CHECK(look(B).text.empty() && look(A).text == "private");
     connected({100, 200});
     CHECK(look(B).text.empty() && look(A).text.empty());
     notice_show(2, "for B", "", 5, NoticeStay::this_account, 200);
     CHECK(look(A).text.empty() && look(B).text.empty());
     connected({200});
-    CHECK(look(B).text == "for B" && look(A).text == "private" && look(B).text == "for B");
+    CHECK(look(B).text == "for B" && look(A).text.empty() && look(B).text == "for B");   // (the other one isn't there)
     connected({100, 200});   // both are known now
     CHECK(look(A).text == "private" && look(B).text == "for B" && look(C).text.empty());
     g_slot.erase({A.a, A.b});
@@ -422,13 +496,17 @@ int main() {
 
     // B's bar is drawn before anything of its sign-in is seen: it isn't taken for A's
     new_start();
+    g_log.clear();
     connected({100});
     look(A); look(B);
     connected({100, 200}); look(B);
     connected({200});
     notice_show(1, "for A", "", 5, NoticeStay::this_account, 100);
     notice_show(2, "for B", "", 5, NoticeStay::this_account, 200);
+    look(B);
+    connected({100, 200});
     CHECK(look(B).text == "for B" && look(A).text == "for A");
+    CHECK(logged("notice: it is known now whose bar this is") == 2 && logged("has one already") == 1 && logged("isn't known either") == 0);
 
     // All accounts share one scope: nothing of one is there once there was another, unless its account is alone again
     new_start();
@@ -452,7 +530,9 @@ int main() {
     notice_show(2, "for B", "", 5, NoticeStay::this_account, 200);
     look(A); look(B);
     connected({200});
+    g_log.clear();
     CHECK(look(A).text.empty() && look(B).text.empty());
+    CHECK(logged("notice: whose bar this is stays open, another one's isn't known either") == 2 && logged("known now") == 0);
     // Nobody is connected yet (the sign-in's own screen): that scope doesn't count
     new_start();
     look(C);
@@ -473,6 +553,8 @@ int main() {
     notice_show(1, "early", "", 5, NoticeStay::this_account, 100);
     CHECK(look(A).text == "early");
     new_start();
+
+    one_account();
 
     // Nobody looks the slot up, as before Discord draws anything: it waits, and is there once somebody does
     reset();

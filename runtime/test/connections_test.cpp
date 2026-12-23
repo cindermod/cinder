@@ -583,9 +583,9 @@ int main() {
     }
     {   // ---- whose notice bar can be up (core/notice.cpp)
         const uint64_t one = 100000000000000001ull, two = 100000000000000002ull;
-        auto is = [](Net& n, uint64_t only, bool several, bool any) {
+        auto is = [](Net& n, uint64_t only, bool several, bool any, bool unsure = false) {
             const Connections::Shown s = n.c.shown(n.now);
-            return s.only == only && s.several == several && s.any == any;
+            return s.only == only && s.several == several && s.any == any && s.unsure == unsure;
         };
         Net n;
         check("nobody yet", is(n, 0, false, false));
@@ -594,13 +594,15 @@ int main() {
         n.ready(ONE); n.asks(n.c.epoch());
         check("... then it is the only one", is(n, one, false, true));
         n.begin(0, ONE);
-        const bool waits = is(n, 0, true, false);
+        const bool waits = is(n, 0, false, false, true);
         n.ready(ONE); n.asks(n.c.epoch());
         check("it signs in again: may be a second one until READY, and then it isn't", waits && is(n, one, false, true));
         n.asks(n.c.epoch(), 1);
         check("requests with another client: somebody may be about to sign in", is(n, 0, false, true));
-        n.begin(1, TWO); n.ready(TWO);
-        check("two", is(n, 0, true, true));
+        n.begin(1, TWO);
+        const bool second = is(n, 0, false, true, true);
+        n.ready(TWO);
+        check("a second one signs in, and is there", second && is(n, 0, true, true, true));
         n.beats({1}, 200);
         const bool left = is(n, 0, true, true);
         n.asks(n.c.epoch(), 1);
@@ -616,6 +618,12 @@ int main() {
         const bool nameless = is(k, 0, false, true);
         k.c.name(one, k.c.nameless());
         check("a login from before the hooks: the only one once it has a name", nameless && is(k, one, false, true));
+        Net u;
+        u.beats({0}, 40); u.asks(u.c.epoch());
+        u.c.closed(u.at, u.now); u.login(1, ONE);
+        const bool both = is(u, 0, false, true, true);
+        u.beats({1}, 200); u.asks(u.c.epoch());
+        check("a login from before the hooks signs in again before it has a name: not sure, and never two", both && is(u, one, false, true));
     }
     printf("%d/%d passed\n", total - bad, total);
     return bad != 0;

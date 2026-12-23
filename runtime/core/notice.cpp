@@ -99,6 +99,7 @@ struct Slot {
     uint64_t a = 0, b = 0;       // the account scope
     uint64_t account = 0;        // whose it is, 0: not known
     bool met = false;            // looked up while somebody was connected
+    bool said_open = false;      // the log has why it isn't known
     uint64_t id = 0;             // Cinder's notice in it (0: none / not ours)
     uint64_t closed = 0;         // each_account: the notice that was closed here
     uint64_t put_at = 0;         // when a notice was last put here
@@ -174,8 +175,14 @@ void learn(Slot& s) {
     if (!g_up.any) return;
     s.met = true;
     if (!g_up.only || s.account) return;
-    for (const Slot& x : g_slots) if (&x != &s && (x.account == g_up.only || (x.met && !x.account))) return;
+    for (const Slot& x : g_slots) {
+        if (&x == &s || (x.account ? x.account != g_up.only : !x.met)) continue;
+        if (!s.said_open) vp_log("notice: whose bar this is stays open, %s", x.account ? "the account that is connected has one already" : "another one's isn't known either");
+        s.said_open = true;
+        return;
+    }
     s.account = g_up.only;
+    vp_log("notice: it is known now whose bar this is");
 }
 // Whether two accounts were seen with a scope each: they don't share one.
 bool scopes_differ() {
@@ -191,8 +198,10 @@ bool scopes_differ() {
 bool belongs(const Note& n, const Slot& s) {
     if (n.stay == NoticeStay::each_account) return n.fresh || s.closed != n.id;
     if (n.stay == NoticeStay::any_account) return true;
+    if (n.account && g_up.only && n.account != g_up.only) return false;   // its account isn't there
     if (g_up.several) return n.account && n.account == s.account && (n.account == g_up.only || scopes_differ());
-    return !n.bound || (n.a == s.a && n.b == s.b);
+    // One account so far. While that isn't sure, a notice stays where it is, and one that is in no bar yet waits.
+    return (!n.bound && !g_up.unsure) || (n.bound && n.a == s.a && n.b == s.b);
 }
 Note* find_note(uint64_t id) {   // (g_mu held)
     for (Note& n : g_notes) if (n.id == id) return &n;

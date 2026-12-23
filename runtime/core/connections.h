@@ -194,14 +194,16 @@ public:
         return std::any_of(all_.begin(), all_.end(), [id](const One& c) { return c.account == id || (c.account & kNoId); });
     }
     // Whose notice bar is up (core/notice.cpp). only: the one account that is connected, 0 when nobody is, its id isn't known,
-    // or another one may be on its way. several: more than one was connected since the start, or signs in now beside one.
-    struct Shown { uint64_t only = 0; bool several = false, any = false; };
+    // or another one may be on its way. several: two accounts with different ids were connected since the start. unsure: there may
+    // be a second one now, but it can be the same one: somebody signs in, or a connection's account has no id yet.
+    struct Shown { uint64_t only = 0; bool several = false, unsure = false, any = false; };
     Shown shown(uint64_t now_ms) {
         std::lock_guard<std::mutex> lk(mu_);
         const Held held = held_at(now_ms);
         Shown s;
         s.any = !none_;
-        s.several = several_ || held == Held::signs_in;
+        s.several = several_;
+        s.unsure = held == Held::signs_in || (!none_ && ids_.size() > 1);
         if (held == Held::no && !none_ && !waits() && ids_.size() == 1 && !(ids_[0] & kNoId)
             && std::any_of(all_.begin(), all_.end(), [&](const One& c) { return c.account == ids_[0] && !c.closed; })) s.only = ids_[0];
         return s;
@@ -369,7 +371,6 @@ private:
         return true;
     }
     void count_named() {
-        if (ids_.size() > 1) several_ = true;
         for (uint64_t id : ids_) if (!(id & kNoId)) {
             if (last_named_ && last_named_ != id) several_ = true;
             last_named_ = id;
@@ -397,7 +398,7 @@ private:
     bool asked_many_ = false;       // there were others
     std::vector<uint64_t> ids_;   // the accounts in all_, each once, in order; with nobody connected, the ones before
     bool none_ = true;            // nobody is connected
-    bool several_ = false;        // more than one account was connected since the start, at once or one after the other
+    bool several_ = false;        // two accounts with different ids were connected since the start, at once or one after the other
     uint64_t last_named_ = 0;    // (for that) the last account whose id was known
     bool left_ = false;           // one is gone, and no request of Phoenix's was seen since
     uint64_t epoch_ = 1;          // goes up when what a change was meant for may be another account
