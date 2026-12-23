@@ -8687,6 +8687,48 @@ def _lx_one_function(cands, what):
     return max(sorted(cands), key=lambda c: c[2])[0]
 
 
+def _lx_to_return(ins):
+    """A function's instructions up to its first return: what it does when nothing panics. The cleanup
+    code after it calls each crate's own copies of the drops, so copies of one function differ there."""
+    end = next((i for i, x in enumerate(ins) if x.mnemonic == "ret"), len(ins) - 1)
+    return ins[:end + 1]
+
+
+def _lx_does(img, ins):
+    """What a function does up to its first return: its code and the functions it calls, those called
+    through the GOT too (_lx_code shows only that there is such a call)."""
+    ins = _lx_to_return(ins)
+    return _lx_code(ins) + [f"{t:#x}" for t in _lx_direct(img, ins)]
+
+
+def _lx_only_makes_field(ins, at):
+    """Whether an App::new::<FieldState> only makes the field; ins[at] is its call of FieldState::new.
+    Cinder passes (out, app, window), FieldNew in native_page.cpp: the third argument has to go on to
+    FieldState::new as it came, and the new state has to go into the entity as it came. Its twins take
+    a pointer to captured values there, or give the state a placeholder or a first text on the way."""
+    import re
+    before, after = ins[:at], ins[at + 1:]
+    def last(reg):
+        return next((x for x in reversed(before) if x.op_str.startswith(reg + ", ")), None)
+    window, state = last("rsi"), last("rdi")
+    if window is None or state is None or window.mnemonic != "mov" or state.mnemonic != "lea":
+        return False
+    kept = window.op_str[len("rsi, "):]
+    if [(x.mnemonic, x.op_str) for x in before if x.op_str.startswith(kept + ", ")] != [("mov", f"{kept}, rdx")]:
+        return False
+    m = re.match(r"^rdi, \[rsp \+ (0x[0-9a-f]+)\]$", state.op_str)
+    if not m:
+        return False
+    slot, moved = int(m[1], 16), f"rsi, [rsp + {m[1]}]"
+    i = next((i for i, x in enumerate(after) if x.mnemonic == "lea" and x.op_str == moved), None)
+    if i is None:
+        return False
+    size = next((int(x.op_str[len("edx, "):], 16) for x in after[i:i + 4]
+                 if x.mnemonic == "mov" and re.match(r"^edx, 0x[0-9a-f]+$", x.op_str)), 0)
+    used = [int(o, 16) for x in after[:i] for o in re.findall(r"\[rsp \+ (0x[0-9a-f]+)\]", x.op_str)]
+    return size > 0 and not any(slot <= o < slot + size for o in used)
+
+
 def _lx_rc_slot(img, size, what):
     """Offset of the Rc<dyn Fn> slot Phoenix's setters fill most often on a value of `size`
     bytes: `mov [rbx + X], r; lea rax, [rip + vtable]; mov [rbx + X + 8], rax; mov edx, size`."""
@@ -8744,6 +8786,7 @@ def _linux_native(img):
 def _linux_native_find(img, cache):
     import re, collections
     S, F = {}, {}
+    alone = cache["_alone"] = {}    # symbols nothing else depends on that were not found, and why
 
     # Div::flex / flex_col: `mov rax, [div + 8]; mov rax, [rax + box]; mov byte [rax + 0x277|0x278], 1`.
     def style_setter(field, what):
@@ -8870,17 +8913,21 @@ def _linux_native_find(img, cache):
         lambda f: b"\x48\xc7\x43\x30\xff\xff\xff\xff" in d[f - img.text_rva:f - img.text_rva + 0x80],
         "ui_switch_inner_description")
 
-    # The forms.rs row around a Switch: div first, the spacing scale, the Switch moved in.
-    rows = []
+    # The forms.rs row around a Switch: div first, the spacing scale, the Switch moved in. Other pages
+    # have rows of their own like that (overlay.rs: a caption below the Switch), so the file decides.
+    rows, forms = [], _lx_location_funcs(img, "discord-desktop-kit/src/forms.rs")
     for s in _lx_callers(img, div):
         fe = _lx_fn(img, s)
-        if not fe or fe[1] - fe[0] > 0x200:
+        if not fe or fe[1] - fe[0] > 0x200 or fe[0] not in forms:
             continue
         ins = img.disasm(*fe)
         calls = _lx_direct(img, ins)
         if calls and calls[0] == div and S["ui_spacing"] in calls[:6] and _lx_moves(ins, sw_size):
-            rows.append(fe[0])
-    S["ui_switch_row"] = _lx_most_called(img, rows, "ui_switch_row")
+            rows.append((fe[0], _lx_does(img, ins), _lx_ncallers(img, fe[0])))
+    try:                                    # missed alone: the functions after it don't depend on it
+        S["ui_switch_row"] = _lx_one_function(rows, "ui_switch_row")
+    except PatchError as e:
+        alone["ui_switch_row"] = str(e)
 
     # Button: into_any names the type (and gives its size); Div::child::<Button> calls it.
     btn_any, btn_size = _lx_type_into_any(img, "mana_gpui::components::button::Button", "ui_button")
@@ -8962,7 +9009,7 @@ def _linux_native_find(img, cache):
     try:                                    # missed alone: the functions after it don't depend on it
         S["ui_select_option_new_str"] = _lx_one_function(so, "ui_select_option_new_str")
     except PatchError as e:
-        cache["_option_error"] = str(e)
+        alone["ui_select_option_new_str"] = str(e)
     F.update({"ui_select_size": sel_size, "ui_select_option_size": opt_size,
               "ui_select_slot": _lx_rc_slot(img, sel_size, "ui_select on_change")})
 
@@ -9078,7 +9125,8 @@ def _linux_native_text(img, S, F):
     # cx.new(|window, cx| FieldState::new(window, cx)) -> Entity<FieldState>: (out, app, window).
     # Every App::new::<FieldState> calls the most-called small helper that names the type; the
     # single-line FieldState::new thunk is `push rbx; mov rcx, rdx; mov rdx, rsi; mov rbx, rdi;
-    # xor esi, esi; call` (multiline: `mov esi, 1`).
+    # xor esi, esi; call` (multiline: `mov esi, 1`). Most of those callers add something to the field;
+    # the plain one is compiled into many crates.
     named = [(b, e) for b, e in funcs_referencing(img, "mana_gpui::field_state::FieldState") if 0x40 <= e - b <= 0xc0]
     if not named:
         raise PatchError("ui_field_state_new: no FieldState helper")
@@ -9087,9 +9135,13 @@ def _linux_native_text(img, S, F):
     fsn = []
     for c in _lx_callers(img, helper):
         fe = _lx_fn(img, c)
-        if fe and 0x120 <= fe[1] - fe[0] <= 0x400 and thunks & set(_lx_direct(img, img.disasm(*fe))):
-            fsn.append(fe[0])
-    S["ui_field_state_new"] = fsn = _lx_most_called(img, fsn, "ui_field_state_new")
+        if not fe or not 0x120 <= fe[1] - fe[0] <= 0x400:
+            continue
+        ins = _lx_to_return(img.disasm(*fe))
+        at = next((i for i, x in enumerate(ins) if thunks & set(_lx_direct(img, [x]))), None)
+        if at is not None and _lx_only_makes_field(ins, at):
+            fsn.append((fe[0], _lx_does(img, ins), _lx_ncallers(img, fe[0])))
+    S["ui_field_state_new"] = fsn = _lx_one_function(fsn, "ui_field_state_new")
 
     # FieldState::text(out, field, app): EntityMap::get(app + 0x28, field+0xb0 ids) for the
     # RichTextState, then a copy of its text (ptr +0x38, len +0x40).
@@ -9198,7 +9250,7 @@ def _lxn(name):
         if name not in cache:
             # Some are missing alone, each with its own reason: an error here is only this symbol's (a
             # KeyError would stop every other symbol's lookup).
-            why = cache.get("_option_error") if name == "ui_select_option_new_str" else cache.get("_text_error")
+            why = cache.get("_alone", {}).get(name) or cache.get("_text_error")
             raise PatchError(why or f"{name}: not found")
         return cache[name]
     return find

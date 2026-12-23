@@ -74,7 +74,7 @@ pub fn find(s: &Scan) -> R<Arc<Themes>> {
 
 /// `_lx_location_funcs(img, path)`: functions with a panic Location in <desktop>/<path> (any line),
 /// Linux paths. Unlike `_location_funcs_any` it checks no length and tries no renamed folders.
-fn lx_location_funcs(s: &Scan, path: &str) -> BTreeSet<u64> {
+pub(super) fn lx_location_funcs(s: &Scan, path: &str) -> BTreeSet<u64> {
     let mut out = BTreeSet::new();
     for srva in s.strings(&format!("{DESKTOP}{path}")) {
         for at in s.qword_hits(srva) {
