@@ -714,14 +714,23 @@ class Arm64Symbols(Platform):
         return None
 
     def find(self, img):
-        """(symbols {name: rva}, fields, problems, names looked for) from both mac finders."""
+        """(symbols {name: rva}, fields, problems, names looked for) from both mac finders. Where mac_symbols has
+        a symbol (from an anchor rule, say), that one is taken. The log says when mac_ui_symbols' own finder
+        disagrees: when it finds another function, or refuses."""
         import mac_symbols
         import mac_ui_symbols
         m, problems = mac_symbols.build_map_image(img, "")
         syms = {n: s["rva"] for n, s in m["symbols"].items()}
         fields = dict(m.get("fields") or {})
-        for n, rva in mac_ui_symbols.build(img, problems).items():
-            syms.setdefault(n, rva)
+        refused = []
+        for n, rva in mac_ui_symbols.build(img, refused).items():
+            if syms.setdefault(n, rva) != rva:
+                print(f"note: {n}: {syms[n]:#x} is taken, its own Mac finder says {rva:#x}", file=sys.stderr, flush=True)
+        for p in refused:
+            n, _, why = str(p).partition(": ")
+            if n in syms:
+                print(f"note: {n}: {syms[n]:#x} is taken, its own Mac finder refuses: {why}", file=sys.stderr, flush=True)
+        problems += refused
         try:
             fields.update(mac_ui_symbols.fields(img))
         except Exception as e:                          # the UI's fields are all optional
