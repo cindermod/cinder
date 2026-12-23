@@ -629,6 +629,7 @@ const handlers = {
             sessionUsers.set(mySessionId, login.id);
         }
         if (switched) accountSwitched();
+        if (login) C.noticeAccount?.(login.id);   // (@api/Notices)
         yield* forgetJoinTimes();
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);

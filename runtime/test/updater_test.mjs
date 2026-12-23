@@ -32,7 +32,7 @@ const stored = new Map();
 const uiSlots = new Map();
 const calls = [];
 const shown = [];
-const noticeIds = [];
+const noticeIds = [], cleared = [];
 let info = null;
 globalThis.__native = new Proxy({
     now: () => 1000, pluginEnabled: () => true, log: () => { },
@@ -43,6 +43,7 @@ globalThis.__native = new Proxy({
     updateSetMode: m => { calls.push(["mode", m]); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
     noticeShow: (id, text) => { if (!noticeIdOk(id)) return false; shown.push(text); noticeIds.push(id); return true; },   // (core/notice_id.h)
+    noticeClear: id => cleared.push(id),
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
@@ -237,10 +238,29 @@ U.request("install");
 const told = () => { C.sync?.(); const v = stored.get("Updater.seen"); return v ? JSON.parse(JSON.parse(v) || "{}").notice : undefined; };
 shown.length = 0;
 U.tellNow();
-check("Update now: the available notice is not shown again while it downloads", [shown, told()], [[], "available|0.6.0"]);
+check("Update now: the available notice is not shown again while it downloads", [shown, told()], [[], undefined]);
 U.stopSoon();   // the 15 s rounds are over (or the plugin stopped)
+for (let i = 0; i < 20 && noticeIds.length; i++) C.noticeEvent(noticeIds[noticeIds.length - 1], "close");   // the bar free
+shown.length = 0;
+const before = told();
 U.tellNow();
-check("no download under way: the available notice is told", told(), "available|0.7.0");
+check("no download under way: the available notice is shown; that alone doesn't count as seen", [shown, told() === before], [["Cinder 0.7.0 is available."], true]);
+U.tellNow();
+check("... once per start", shown.length, 1);
+C.noticeEvent(noticeIds.at(-1), "gone");
+U.tellNow();
+check("... also when Discord wouldn't keep it, and it is still not seen: the next start tells it", [shown.length, told() === before], [1, true]);
+info = mk({ state: "available", latest: "0.7.5" }, { mode: "notify" });
+U.tellNow();
+check("a newer one: shown", shown.at(-1), "Cinder 0.7.5 is available.");
+info = mk({ state: "staged", latest: "0.7.5", wanted: true }, { mode: "notify" });
+cleared.length = 0;
+const older = noticeIds.at(-1);
+U.tellNow();
+await new Promise(setImmediate);
+check("it is downloaded meanwhile: the old notice goes, the new one comes", [cleared, shown.at(-1)], [[older], "Cinder 0.7.5 is ready. It installs when you close Discord."]);
+C.noticeEvent(noticeIds.at(-1), "close");
+check("closed by the user: seen", told(), "staged|0.7.5");
 
 // The notice's button sends the release the notice showed, also after a check changed update.json.
 U.stopSoon();
@@ -253,6 +273,7 @@ info = mk({ state: "available", latest: "0.8.0", latest_build: "0.8.0+b" }, { mo
 calls.length = 0;
 C.noticeEvent(noticeIds[noticeIds.length - 1], "button");
 U.stopSoon();
+check("notice button: seen", told(), "available|0.8.0+a");
 check("notice button: asks for the build the notice showed", calls, [["request", "install", "0.8.0", "0.8.0+a"]]);
 
 process.stdout.write(`${n - bad} passed, ${bad} failed\n`);

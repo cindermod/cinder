@@ -3,11 +3,15 @@
 // the core refuses every request but a GET then (core/js.cpp n_rest). When one has left, it goes on refusing until Phoenix
 // sent a request of its own, which very likely shows Cinder the REST client of the one that is left (core/connections.h).
 // And what isn't done is said here: once per plugin and text, until changes go out again. The log has no word about the accounts.
-import { currentNotice, NoticeColors, noticesQueue, popNotice, showNotice } from "@api/Notices";
+import { addHttpInterceptor } from "@api/Http";
+import { currentNotice, NoticeColors, noticeAccount, noticesQueue, popNotice, showNotice } from "@api/Notices";
 
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 const told = new Set(), listeners = new Set();
+
+// A notice with something about one account doesn't stay for the next one (another's sign-in: cinder/stores.js).
+addHttpInterceptor("request", "POST /auth/logout", () => { noticeAccount(null); });
 
 // Whether changes are refused now: two accounts are connected, one of them just left, or one may be
 // about to come.

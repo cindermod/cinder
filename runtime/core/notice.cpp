@@ -19,8 +19,11 @@
 // For Cinder's notice the colour argument is replaced (Vencord's NoticeColors map to the same enum)
 // and the second button is added; Dismiss is the close button. Dismissing Cinder's notice clears
 // it without Phoenix's own dismiss (which reports a game-launch failure event).
-// Each account has its slot, so what Cinder put there is kept per slot too: a notice left in one account
-// neither hides the one that stays (keep) in another, nor is lost when a notice is closed there.
+// Discord empties the slot when it likes (opening a server is enough), and its own notices go over Cinder's. So Cinder
+// keeps its notices itself (g_notes) and looks at each bar when it is drawn: an empty one gets the notice that belongs
+// there (back), one with a notice of Discord's is left alone. A notice ends when the user closes it, when it is taken
+// back (notice_clear), or when Discord goes on emptying a slot right after Cinder filled it (lost()).
+// Each account has its slot: which notice may be in which one says NoticeStay.
 #include "core/js.h"
 #include "core/notice.h"
 #include "core/smolstr.h"
@@ -33,9 +36,11 @@
 #include <intrin.h>
 #include <atomic>
 #include <cstring>
+#include <algorithm>
 #include <deque>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "core/log.h"
 #include "core/hook_batch.h"
@@ -65,26 +70,36 @@ Click g_dismiss_orig = nullptr;
 uint8_t* g_exe = nullptr;
 bool g_ok = false;
 
-// back: the notice that stays, put back into the free slot of account scope (a, b).
-struct Op { bool show; uint64_t id; std::string text, button; int colour; bool keep = false, back = false; uint64_t a = 0, b = 0; };
+struct Note {
+    uint64_t id;
+    std::string text, button;
+    int colour;
+    NoticeStay stay;
+    uint64_t account;            // this_account: the user's id, 0 when it isn't known
+    bool fresh = true;           // not in any bar yet: goes over an older one of Cinder's
+    bool again = false;          // said once more, before it ended: stays closed where it was closed, but for the bar that is up
+    bool bound = false;          // this_account: in the bar of scope (a, b)
+    uint64_t a = 0, b = 0;
+};
 std::mutex g_mu;
-std::deque<Op> g_ops;
+std::vector<Note> g_notes;       // (g_mu) those that didn't end yet, the oldest first
+std::vector<uint64_t> g_ended;   // (g_mu) to be taken out of every slot
 std::atomic<bool> g_pending{false};
 
 // UI thread only:
 struct Slot {
-    uint64_t a = 0, b = 0;     // the account scope
-    uint64_t id = 0;           // Cinder's notice in it (0: none / not ours)
-    std::string button;        // its second button's label ("" = none)
-    int colour = 4;
-    bool closed = false;       // the notice that stays was dismissed here
-    uint64_t back_at = 0;      // when that one was last put back here
+    uint64_t a = 0, b = 0;       // the account scope
+    uint64_t id = 0;             // Cinder's notice in it (0: none / not ours)
+    uint64_t closed = 0;         // each_account: the notice that was closed here
+    uint64_t put_at = 0;         // when a notice was last put here
+    uint64_t next_at = 0;        // not again before
+    int quick = 0;               // how often in a row Discord emptied it soon after
+    int said = 0;                // lines in the log about that
 };
-std::deque<Slot> g_slots;      // one per account scope Cinder had something to do with
-Op g_keep{};                   // a notice that stays until it is dismissed, in each account (id 0: none)
+std::deque<Slot> g_slots;        // one per account scope Cinder had something to do with
+bool g_scope_is_account = false; // one of a scope's numbers was the id of the user that is signed in
 thread_local bool t_busy = false;
-thread_local uint64_t t_rendering = 0;               // id of the notice being drawn, and its scope
-thread_local uint64_t t_rendering_a = 0, t_rendering_b = 0;
+thread_local uint64_t t_rendering = 0;   // id of the notice being drawn
 NoticeListener g_listener;
 
 bool is_some(uint64_t cap) { return cap <= 0x7fffffffffffffffull; }
@@ -97,10 +112,16 @@ uint64_t ours(const uint8_t* opt) {
     return strtoull(std::string((const char*)n->key.ptr + 7, n->key.len - 7).c_str(), nullptr, 10);
 }
 
-// Whether a slot value read by the renderer holds no notice.
-bool empty(const void* opt) {
-    SEH_TRY { return !is_some(((const ShownNotice*)opt)->text.cap); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
-    return false;
+// What a slot value read by the renderer holds: nothing, one of Cinder's (its id in *id), or else.
+enum class Holds { nothing, ours, other };
+Holds holds(const void* opt, uint64_t* id) {
+    *id = 0;
+    SEH_TRY {
+        if (!is_some(((const ShownNotice*)opt)->text.cap)) return Holds::nothing;
+        *id = ours((const uint8_t*)opt);
+        return *id ? Holds::ours : Holds::other;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return Holds::other; }
+    return Holds::other;
 }
 
 Slot* find_slot(uint64_t a, uint64_t b) {
@@ -114,102 +135,148 @@ Slot& slot_of(uint64_t a, uint64_t b) {
     g_slots.back().b = b;
     return g_slots.back();
 }
-// A notice that stays, new: no account has dismissed it yet, or was tried with it.
-void set_keep(const Op& op) {
-    if (op.id != g_keep.id)
-        for (Slot& s : g_slots) {
-            s.closed = false;
-            s.back_at = 0;
-        }
-    g_keep = op;
-}
-
 RString phoenix_string(const std::string& s) {
     RString fake{s.size(), (const uint8_t*)s.data(), s.size()}, out{};
     g_clone(&out, &fake);
     return out;
 }
 
-void run_ops(uint64_t a, uint64_t b, void* app) {
-    std::deque<Op> ops;
+// Takes what ended out of every slot it is in.
+void take_out(void* app) {
+    std::vector<uint64_t> ended;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        ops.swap(g_ops);
+        ended.swap(g_ended);
         g_pending = false;
     }
-    for (Op& op : ops) {
-        if (op.show) {
-            Slot& s = op.back ? slot_of(op.a, op.b) : slot_of(a, b);
-            if (op.back && (op.id != g_keep.id || s.id || s.closed)) continue;   // (dismissed or replaced meanwhile)
-            ShownNotice v{phoenix_string(op.text), phoenix_string("cinder:" + std::to_string(op.id))};
-            g_set(s.a, s.b, &v, app);
-            s.id = op.id;
-            s.button = op.button;
-            s.colour = op.colour;
-            if (op.keep && !op.back) {
-                set_keep(op);
-                s.closed = false;
-            }
-            vp_log("notice: shown #%llu", (unsigned long long)op.id);
-            continue;
-        }
-        // Taken back: out of every account it is in.
-        bool kept = op.id && op.id == g_keep.id;
-        for (Slot& s : g_slots) {
-            if (!s.id || (op.id && s.id != op.id)) continue;
-            kept |= s.id == g_keep.id;
-            uint64_t sel[3] = {1, s.a, s.b};
-            g_clear(sel, 0, app);
-            vp_log("notice: cleared #%llu", (unsigned long long)s.id);
-            s.id = 0;
-        }
-        if (kept) g_keep = {};
+    for (Slot& s : g_slots) {
+        if (!s.id || std::find(ended.begin(), ended.end(), s.id) == ended.end()) continue;
+        uint64_t sel[3] = {1, s.a, s.b};
+        g_clear(sel, 0, app);
+        vp_log("notice: cleared #%llu", (unsigned long long)s.id);
+        s.id = 0;
     }
 }
 
-void queue_op(Op op) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    g_ops.push_back(std::move(op));
-    g_pending = true;
-    native_page_request_redraw();   // the next frame's notice lookup runs it
+// (g_mu held) Whether a notice may be in this account's bar.
+bool belongs(const Note& n, const Slot& s) {
+    if (n.stay == NoticeStay::each_account) return n.fresh || s.closed != n.id;
+    if (n.stay == NoticeStay::any_account) return true;
+    if (n.account && (n.account == s.a || n.account == s.b)) return true;
+    if (n.account && g_scope_is_account) return false;   // another account's bar
+    return !n.bound || (n.a == s.a && n.b == s.b);
+}
+Note* find_note(uint64_t id) {   // (g_mu held)
+    for (Note& n : g_notes) if (n.id == id) return &n;
+    return nullptr;
+}
+// (g_mu held) The notice for this bar: the newest that was in none yet, else the one that is in it, else the newest.
+Note* pick(const Slot& s) {
+    Note *fresh = nullptr, *here = nullptr, *any = nullptr;
+    for (Note& n : g_notes) {
+        if (!belongs(n, s)) continue;
+        any = &n;
+        if (n.fresh) fresh = &n;
+        if (n.id == s.id) here = &n;
+    }
+    return fresh ? fresh : here ? here : any;
 }
 
-// This account's bar is being drawn and is free: the notice that stays comes (back) there. Not more than
-// once a second, in case it doesn't take. (Apart from hook_get: no __try beside an object to destroy.)
-void bring_back(uint64_t a, uint64_t b) {
+// A notice goes when Discord empties its slot this often in a row within kQuickMs, each time after a longer wait.
+constexpr uint64_t kQuickMs = 5000, kLongestWaitMs = 30000;
+constexpr int kGiveUp = 12;
+
+// Discord emptied the slot. false: over and over, so that notice isn't put here any more.
+bool lost(Slot& s, uint64_t now) {
+    const uint64_t id = s.id;
+    s.id = 0;
+    s.quick = now - s.put_at < kQuickMs ? s.quick + 1 : 0;
+    s.next_at = s.quick <= 2 ? now : now + std::min<uint64_t>(kLongestWaitMs, 1000ull << (s.quick - 3));
+    if (s.quick < kGiveUp) {
+        if (s.said < 5 && ++s.said) vp_log("notice: Discord took #%llu out of the bar, it comes back", (unsigned long long)id);
+        return true;
+    }
+    vp_log("notice: Discord keeps taking #%llu out of the bar, not shown there any more", (unsigned long long)id);
+    s.quick = 0;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (Note* n = find_note(id); n && n->stay == NoticeStay::each_account) s.closed = id;
+    else if (n) {
+        g_notes.erase(g_notes.begin() + (n - g_notes.data()));
+        g_ended.push_back(id);
+        g_pending = true;
+    }
+    return false;
+}
+
+// This account's bar is being drawn, and held that notice. Puts the one there that belongs there, for the next frame.
+void drawn(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
     Slot& s = slot_of(a, b);
-    uint64_t now = GetTickCount64();
-    if (s.closed || (s.back_at && now - s.back_at <= 1000)) return;
-    s.back_at = now;
-    Op op = g_keep;
-    op.back = true;
-    op.a = a;
-    op.b = b;
-    queue_op(std::move(op));
+    const uint64_t now = GetTickCount64();
+    if (what == Holds::other) {   // Discord's own: Cinder's waits until the bar is free
+        s.id = 0;
+        s.next_at = 0;
+        return;
+    }
+    if (what == Holds::nothing && s.id) {
+        const uint64_t gone = s.id;
+        if (!lost(s, now)) {
+            if (g_listener) g_listener(gone, "gone");
+            return;
+        }
+    }
+    if (what == Holds::ours) s.id = id;
+    Note n{};
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (const Note& x : g_notes) if (x.account && (x.account == a || x.account == b)) g_scope_is_account = true;
+        Note* p = pick(s);
+        if (!p) {
+            if (s.id) {   // one that ended already
+                g_ended.push_back(s.id);
+                g_pending = true;
+            }
+            return;
+        }
+        if (p->id == s.id && !p->fresh) return;
+        if (!p->fresh && now < s.next_at) return;
+        if (p->fresh) {
+            s.quick = 0;
+            for (Note& f : g_notes) {   // (older ones that were never up wait behind it now)
+                if (!f.fresh || !belongs(f, s)) continue;
+                for (Slot& x : g_slots) if (x.closed == f.id && (!f.again || &x == &s)) x.closed = 0;
+                f.fresh = false;
+            }
+        }
+        p->bound = true;
+        p->a = a;
+        p->b = b;
+        n = *p;
+    }
+    ShownNotice v{phoenix_string(n.text), phoenix_string("cinder:" + std::to_string(n.id))};
+    g_set(a, b, &v, app);
+    s.id = n.id;
+    s.put_at = now;
+    vp_log("notice: shown #%llu", (unsigned long long)n.id);
+    native_page_request_redraw();
 }
 
 uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
     if (g_pending.load(std::memory_order_relaxed) && !t_busy && app) {
         t_busy = true;
-        run_ops(a, b, app);
+        take_out(app);
         t_busy = false;
     }
     uint64_t r = g_get_orig(out, a, b, app);
-    uint64_t id = 0;
-    SEH_TRY { id = ours((const uint8_t*)out); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { id = 0; }
-    Slot* s = t_busy ? nullptr : find_slot(a, b);
-    if (s && s->id && id != s->id) {
-        // Our notice is gone (a game-launch failure took the slot...).
-        uint64_t gone = s->id;
-        s->id = 0;
-        if (g_listener) g_listener(gone, "gone");
-    }
     if ((uint8_t*)_ReturnAddress() == g_render_ret) {
+        uint64_t id;
+        const Holds what = holds(out, &id);
         t_rendering = id;
         cinder_js_notice_scope(a, b);
-        t_rendering_a = a;
-        t_rendering_b = b;
-        if (g_keep.id && !t_busy && empty(out)) bring_back(a, b);
+        if (!t_busy && app) {
+            t_busy = true;
+            drawn(a, b, what, id, app);
+            t_busy = false;
+        }
     }
     return r;
 }
@@ -218,24 +285,32 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
 // id; fires the notice's callback.
 void __fastcall on_button(void* self, void*, void*, void*) {
     uint64_t id = (uint64_t)self;
-    for (const Slot& s : g_slots)
-        if (id && s.id == id) {
-            if (g_listener) g_listener(id, "button");
-            return;
-        }
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!id || !find_note(id)) return;
+    }
+    if (g_listener) g_listener(id, "button");
 }
 const void* const kButtonVtable[6] = {nullptr, (void*)0, (void*)1, (void*)&on_button, (void*)&on_button, (void*)&on_button};
 
 void* hook_new(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label, uint64_t a7, uint64_t a8) {
     uint64_t mine = t_rendering;
     t_rendering = 0;
-    const Slot* s = mine ? find_slot(t_rendering_a, t_rendering_b) : nullptr;
-    if (!s || mine != s->id) return g_new_orig(out, id, id_len, colour, text, label, a7, a8);
-    void* r = g_new_orig(out, id, id_len, (uint8_t)s->colour, text, label, a7, a8);
+    int own_colour = -1;
+    std::string button;
+    if (mine) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (const Note* n = find_note(mine)) {
+            own_colour = n->colour;
+            button = n->button;
+        }
+    }
+    if (own_colour < 0) return g_new_orig(out, id, id_len, colour, text, label, a7, a8);
+    void* r = g_new_orig(out, id, id_len, (uint8_t)own_colour, text, label, a7, a8);
     uint8_t* n = (uint8_t*)out;
-    if (!s->button.empty() && n[0x58] == 0xff) {
+    if (!button.empty() && n[0x58] == 0xff) {
         uint8_t label2[24];
-        if (cinder_smolstr_make(label2, s->button.data(), s->button.size())) {
+        if (cinder_smolstr_make(label2, button.data(), button.size())) {
             memcpy(n + 0x58, label2, 24);
             *(void**)(n + 0x70) = (void*)mine;
             *(const void**)(n + 0x78) = kButtonVtable;
@@ -250,7 +325,17 @@ void hook_dismiss(void* self, void* event, void* window, void* app) {
     uint64_t id = s->id;
     uint64_t sel[3] = {1, s->a, s->b};
     s->id = 0;
-    if (id == g_keep.id) s->closed = true;   // in this account; in the others it is still up
+    s->quick = 0;
+    s->next_at = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (Note* n = find_note(id); n && n->stay == NoticeStay::each_account) s->closed = id;   // in the others it is still up
+        else if (n) {
+            g_notes.erase(g_notes.begin() + (n - g_notes.data()));
+            g_ended.push_back(id);
+            g_pending = true;
+        }
+    }
     g_clear(sel, 0, app);
     vp_log("notice: #%llu closed", (unsigned long long)id);
     if (g_listener) g_listener(id, "close");
@@ -292,12 +377,29 @@ bool notice_available() { return g_ok; }
 
 void notice_set_listener(NoticeListener l) { g_listener = std::move(l); }
 
-void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour, bool keep) {
+void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour, NoticeStay stay, uint64_t account) {
     if (!g_ok || !id) return;
-    queue_op({true, id, utf8_cut(text, 2000), utf8_cut(button, 100), colour < 0 || colour > 12 ? 0 : colour, keep});
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        Note* old = find_note(id);
+        const bool again = old != nullptr;
+        if (old) g_notes.erase(g_notes.begin() + (old - g_notes.data()));
+        g_ended.erase(std::remove(g_ended.begin(), g_ended.end(), id), g_ended.end());
+        g_notes.push_back({id, utf8_cut(text, 2000), utf8_cut(button, 100), colour < 0 || colour > 12 ? 0 : colour, stay, account, true, again});
+    }
+    native_page_request_redraw();   // the bar takes it when it is drawn
 }
 
 void notice_clear(uint64_t id) {
     if (!g_ok) return;
-    queue_op({false, id, "", "", 0});
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (size_t i = g_notes.size(); i--;)
+            if (!id || g_notes[i].id == id) {
+                g_ended.push_back(g_notes[i].id);
+                g_notes.erase(g_notes.begin() + i);
+            }
+        g_pending = true;
+    }
+    native_page_request_redraw();
 }
