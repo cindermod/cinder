@@ -21,9 +21,11 @@ const seen = () => { last = up.at(-1)?.id ?? last; return texts(); };
 
 as("Alpha", { message: "before a sign-in" });
 check("a plugin's, nobody known to be signed in: for one account, not known which", seen(), [["before a sign-in", "0"]]);
+C.noticeEvent(last, "hidden");
 ready("100000000000000001");
 await wait();
 check("the first sign-in: it stays", [cleared.length, noticesQueue.length], [0, 0]);
+check("... asked for again, for that account now, as the bar it was in may be gone", seen(), [["before a sign-in", "100000000000000001"]]);
 close();
 as("Alpha", { message: "Bob removed you" });
 as("Alpha", { message: "Carol removed you" });
@@ -66,6 +68,38 @@ as("Alpha", { message: "five", onClosed: () => closed++ });
 check("Discord wouldn't keep it: not closed by the user, and the next one comes", [closed, seen().map(t => t[0])], [0, ["five"]]);
 close();
 check("closed by the user", closed, 1);
+
+// ---- a notice of an account that isn't up
+cleared.length = 0;
+let pressed = 0, shut = 0;
+as("Alpha", { message: "hidden", buttonText: "OK", callback: ({ dismiss }) => { pressed++; dismiss(); } });
+seen();
+const away = last;
+as("Beta", { message: "update", everyAccount: true });
+C.noticeEvent(away, "hidden");
+check("its account isn't up: it isn't taken back, and the next one doesn't wait for it", [cleared, seen()], [[], [["update", null]]]);
+C.noticeEvent(away, "button");
+await wait();
+check("its account is back: its button works, and the other one stays", [pressed, cleared, seen()], [1, [away], []]);
+close();
+as("Alpha", { message: "hidden and closed", onClosed: () => shut++ });
+seen();
+const back = last;
+C.noticeEvent(back, "hidden");
+as("Beta", { message: "next", everyAccount: true });
+C.noticeEvent(back, "close");
+C.noticeEvent(back, "close");
+check("closed when its account is back: once, and the other one stays", [shut, seen().map(t => t[0])], [1, ["next"]]);
+close();
+cleared.length = 0;
+as("Alpha", { message: "hidden too" });
+seen();
+C.noticeEvent(last, "hidden");
+ready("100000000000000001");
+await wait();
+check("somebody else signs in: a hidden one goes too", cleared, [last]);
+ready("100000000000000002");
+await wait();
 
 // Back to the first account by a resume, without a READY
 as("Alpha", { message: "about the second" });

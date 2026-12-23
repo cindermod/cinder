@@ -82,6 +82,8 @@ struct Note {
     bool again = false;          // said once more, before it ended: stays closed where it was closed, but for the bar that is up
     bool bound = false;          // this_account: in the bar of scope (a, b)
     uint64_t a = 0, b = 0;
+    uint64_t near_at = 0;        // when a bar it belongs in was last looked up
+    bool hidden = false;         // ... long ago, while others are: the listener was told
     // Each is in the log once, so that it says why a notice wasn't seen:
     bool put = false, drawn = false, said_other = false, said_account = false;
 };
@@ -213,6 +215,27 @@ bool lost(Slot& s, uint64_t now) {
     return false;
 }
 
+// Slots are looked up, but for kHiddenMs none that the notice belongs in: another account is up. It stays, and the next
+// ones needn't wait for it.
+constexpr uint64_t kHiddenMs = 3000;
+void tell_hidden(const Slot& s, uint64_t now) {
+    std::vector<uint64_t> tell;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (Note& n : g_notes) {
+            if (!n.near_at || belongs(n, s)) n.near_at = now;
+            else if (!n.hidden && now - n.near_at > kHiddenMs) {
+                n.hidden = true;
+                tell.push_back(n.id);
+            }
+        }
+    }
+    for (uint64_t id : tell) {
+        vp_log("notice: #%llu is for an account that isn't up, the next ones don't wait for it", (unsigned long long)id);
+        if (g_listener) g_listener(id, "hidden");
+    }
+}
+
 // Why a notice that was in no slot yet doesn't come into this one.
 void say_waiting(const Slot& s, bool discords) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -240,6 +263,7 @@ void say_drawn(uint64_t id) {
 void looked_up(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
     Slot& s = slot_of(a, b);
     const uint64_t now = GetTickCount64();
+    tell_hidden(s, now);
     if (what == Holds::other) {   // Discord's own: Cinder's waits until the bar is free
         s.id = 0;
         s.next_at = 0;

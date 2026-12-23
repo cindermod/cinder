@@ -385,6 +385,28 @@ int main() {
     notice_show(1, "private", "", 5, NoticeStay::this_account, 10);
     CHECK(look(B).text.empty() && look(C).text.empty());
     CHECK(look(A).text == "private");
+    // ... and it doesn't hold up the others: said once, and it is still there when its account is back
+    g_now += 2000; look(A); g_now += 2000; look(B);
+    CHECK(events().empty());
+    g_now += 2000; look(B); g_now += 2000; look(B);
+    CHECK(events() == "1 hidden");
+    CHECK(look(A).text == "private");
+    // Tied to the screen before the sign-in, whose numbers are another's then: told, and shown when it is asked for again
+    reset();
+    g_connected.clear();
+    g_scope_is_account = false;
+    notice_show(1, "early", "", 5, NoticeStay::this_account, 0);
+    CHECK(look(C).text == "early");
+    g_now += 4000;
+    CHECK(look(A).text.empty());
+    CHECK(events() == "1 hidden");
+    g_connected = {10};
+    notice_show(1, "early", "", 5, NoticeStay::this_account, 10);
+    CHECK(look(A).text == "early");
+    reset();
+    g_connected = {10, 20};
+    notice_show(1, "private", "", 5, NoticeStay::this_account, 10);
+    CHECK(look(A).text == "private");
     g_slot.erase({A.a, A.b});
     CHECK(look(B).text.empty() && look(C).text.empty());
     notice_show(2, "for B", "", 5, NoticeStay::this_account, 20);

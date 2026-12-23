@@ -44,9 +44,16 @@ export async function popNotice() {
     if (!currentNotice) nextNotice();
 }
 
-// Takes back the notices that match (a function), the one that is up and those that wait.
+// Those whose account isn't up (native: "hidden"): the next ones don't wait for them. They are in their bar when it is back.
+const hidden = new Set();
+function ask(n) {
+    return N.noticeShow?.(n.cinderId, text(n.message), n.buttonText ?? "", COLOUR_INDEX[n.color] ?? 0, ofAccount(n) ? account : undefined);
+}
+
+// Takes back the notices that match (a function), the one that is up, the hidden ones and those that wait.
 export function removeNotices(match) {
     for (let i = noticesQueue.length; i--;) if (match(noticesQueue[i])) noticesQueue.splice(i, 1);
+    for (const n of [...hidden]) if (match(n)) { hidden.delete(n); void dismissNotice(n); }
     if (currentNotice && match(currentNotice)) void popNotice();
 }
 C.dropNotices = name => removeNotices(n => n.cinderOwner === name);   // (js/cinder.js: its start failed)
@@ -57,7 +64,10 @@ const ofAccount = n => n.cinderOwner != null && !n.everyAccount;
 // Somebody signed in (cinder/stores.js; id: who), or logged out (cinder/accounts.js; no id).
 export function noticeAccount(id) {
     if (!id || (account !== "0" && account !== String(id))) removeNotices(ofAccount);
+    const first = id && account === "0";
     if (id) account = String(id);
+    // Shown before the sign-in, maybe in a bar that isn't drawn any more: into this account's.
+    if (first) for (const n of [...hidden, currentNotice]) if (n && ofAccount(n)) ask(n);
 }
 C.noticeAccount = noticeAccount;
 
@@ -73,8 +83,7 @@ export function nextNotice() {
     currentNotice = noticesQueue.shift();
     if (!currentNotice) return;
     const n = currentNotice;
-    const shown = N.noticeShow?.(n.cinderId, text(n.message), n.buttonText ?? "", COLOUR_INDEX[n.color] ?? 0, ofAccount(n) ? account : undefined);
-    if (shown) return delivered(n);
+    if (ask(n)) return delivered(n);
     // No notice bar on this build: a toast for a notice that asks for one, else a Windows notification.
     if (n.toast && N.toast?.(text(n.message), 0)) {
         currentNotice = undefined;
@@ -103,14 +112,15 @@ function closed(n) {
 }
 
 C.noticeEvent = (id, what) => {
-    const n = currentNotice;
-    if (!n || String(n.cinderId) !== String(id)) return;
+    const n = [currentNotice, ...hidden].find(x => x && String(x.cinderId) === String(id));
+    if (!n) return;
     // Work that a plugin left behind can show one after it was switched off: nothing of it runs any more.
     if (n.cinderOwner != null && C.startOf(n.cinderOwner) === 0) return removeNotices(x => x === n);
     try {
         if (what === "button") C.runAs(n.cinderOwner, n.callback, n, { event: undefined });
         else {   // closed with Dismiss, or Discord wouldn't keep it in the bar
-            currentNotice = undefined;
+            if (what === "hidden") hidden.add(n); else hidden.delete(n);
+            if (currentNotice === n) currentNotice = undefined;
             if (what === "close") closed(n);
             if (!currentNotice) nextNotice();
         }
@@ -136,7 +146,8 @@ export function showNotice(messageOrNotice, buttonText, onOkClick) {
         buttonText: notice.buttonText || (notice.callback ? "Dismiss" : ""),
         callback(event) {
             const dismiss = async () => {
-                if (currentNotice === fullNotice) {
+                if (hidden.delete(fullNotice)) await dismissNotice(fullNotice);
+                else if (currentNotice === fullNotice) {
                     currentNotice = undefined;
                     await dismissNotice(fullNotice);
                     if (!currentNotice) nextNotice();
