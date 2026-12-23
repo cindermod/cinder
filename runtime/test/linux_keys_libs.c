@@ -21,7 +21,18 @@ int wl_proxy_add_dispatcher(struct proxy* p, void* dispatcher, const void* impl,
 static struct { uint8_t e[32]; } queue[64];
 static int put, got;
 void fake_event(const uint8_t* e) { memcpy(queue[put++ % 64].e, e, 32); }
+static int connection, layout_changes;   // Cinder's own connection, and what the server has to tell it
+static uint32_t second_y = 'z';
+// setxkbmap: only a connection without XKB (Cinder's) hears of it as a core MappingNotify.
+void fake_layout(uint32_t y) { second_y = y; layout_changes++; }
 static __attribute__((noinline)) void* take(void* conn) {
+    if (conn == &connection) {
+        if (!layout_changes) return NULL;
+        layout_changes--;
+        uint8_t* m = calloc(1, 32);
+        m[0] = 34;
+        return m;
+    }
     if (!conn || got == put) return NULL;
     void* e = malloc(32);
     memcpy(e, queue[got++ % 64].e, 32);
@@ -31,7 +42,6 @@ void* xcb_poll_for_event(void* conn) { return conn ? take(conn) : NULL; }
 void* xcb_wait_for_event(void* conn) { return conn ? take(conn) : NULL; }
 void* xcb_poll_for_queued_event(void* conn) { return conn ? take(conn) : NULL; }
 struct cookie { unsigned sequence; };
-static int connection;
 void* xcb_connect(const char* name, int* screen) { (void)name; (void)screen; return &connection; }
 int xcb_connection_has_error(void* c) { (void)c; return 0; }
 void xcb_disconnect(void* c) { (void)c; }
@@ -50,7 +60,7 @@ void* xcb_get_keyboard_mapping_reply(void* c, struct cookie k, void** err) {
     ((uint8_t*)r)[1] = 4;
     r[1] = 248 * 4;
     uint32_t* key = r + 8 + (29 - 8) * 4;
-    key[0] = 'y'; key[1] = 'Y'; key[2] = 'z'; key[3] = 'Z';
+    key[0] = 'y'; key[1] = 'Y'; key[2] = second_y; key[3] = 'Z';
     r[8 + (111 - 8) * 4] = 0xFF52;   // Up
     return r;
 }

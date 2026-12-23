@@ -51,7 +51,7 @@ std::atomic<ULONGLONG> g_fkey_at[24] = {};       // when F1..F24 last went down
 std::mutex g_table_mu;
 std::shared_ptr<const KeyTable> g_table;         // null: not read yet (places on a US keyboard then)
 std::string g_keymap;                            // Wayland: the keymap to read it from, "" once read
-bool g_x_table_old = true;                       // X11: the keyboard changed since it was read
+bool g_x_table_old = true;                       // X11: not asked of the server yet
 
 int vk_of(uint32_t code, uint32_t group) {
     std::shared_ptr<const KeyTable> t;
@@ -70,9 +70,8 @@ void note_press(uint32_t code) {
 // A key event: what to do with it, and (when it is a plugin's) the key and its modifiers.
 KeyGrab::Do on_key(uint32_t code, uint32_t state, int held_mods, uint32_t group, int* vk, int* mods) {
     if (state == 1) note_press(code);
-    if (!g_wants.any() && !g_grab.took(code)) return KeyGrab::kPass;
     int m = -1;
-    if (state && g_listener.load(std::memory_order_relaxed)) {
+    if (state && g_wants.any() && g_listener.load(std::memory_order_relaxed)) {
         *vk = vk_of(code, group);
         if (*vk) m = g_wants.match(*vk, held_mods);
     }
@@ -268,12 +267,33 @@ bool x11_held(EvdevKeys k) {
     return on;
 }
 
+using NextEvent = void* (*)(void* conn);
+constexpr int kNextEvents = 3;
+const char* const kNextNames[kNextEvents] = {"xcb_poll_for_event", "xcb_wait_for_event", "xcb_poll_for_queued_event"};
+NextEvent g_next[kNextEvents] = {};
+
+// Whether the keyboard changed since the last look. The server tells Cinder's own connection: one that
+// uses XKB, as Phoenix's does, gets no core MappingNotify when setxkbmap changes the layout.
+bool x_mapping_changed() {
+    std::lock_guard<std::mutex> lk(g_x11_mu);
+    void* conn = x11().conn;
+    if (!conn || !g_next[0]) return false;
+    bool changed = false;
+    while (auto* e = (uint8_t*)g_next[0](conn)) {   // (one read that doesn't wait, when there is nothing)
+        changed |= (e[0] & 0x7f) == 34;   // MappingNotify
+        free(e);
+    }
+    return changed;
+}
+
 // The layout from the server, if a plugin wants a key and the one here is out of date. The core
 // protocol gives the first two layouts (two keysyms each).
 void read_x_mapping() {
+    if (!g_wants.any()) return;
+    const bool changed = x_mapping_changed();
     {
         std::lock_guard<std::mutex> lk(g_table_mu);
-        if (!g_x_table_old || !g_wants.any()) return;
+        if (!g_x_table_old && !changed) return;
         g_x_table_old = false;
     }
     std::shared_ptr<KeyTable> t;
@@ -299,21 +319,11 @@ void read_x_mapping() {
     if (!g_table) vp_log("keys: the keyboard layout could not be read, keybinds go by a US keyboard's places");
 }
 
-using NextEvent = void* (*)(void* conn);
-constexpr int kNextEvents = 3;
-const char* const kNextNames[kNextEvents] = {"xcb_poll_for_event", "xcb_wait_for_event", "xcb_poll_for_queued_event"};
-NextEvent g_next[kNextEvents] = {};
-
 uint32_t u32_at(const uint8_t* e, size_t at) { uint32_t v; memcpy(&v, e + at, 4); return v; }
 
 // An X event on its way to Phoenix: true when it is a plugin's key and Phoenix doesn't get it.
 bool x_event(const uint8_t* e, const char* from) {
     const uint8_t type = e[0] & 0x7f;
-    if (type == 34) {   // MappingNotify: another layout
-        std::lock_guard<std::mutex> lk(g_table_mu);
-        g_x_table_old = true;
-        return false;
-    }
     if (type == 9 || type == 10) {   // FocusIn, FocusOut
         // Not those only about the pointer (detail 5 to 7), nor those of a keyboard grab, which is not a
         // change of window (mode 1 and 2, at +8).
@@ -333,7 +343,7 @@ bool x_event(const uint8_t* e, const char* from) {
     const uint32_t at = u32_at(e, 4);
     uint16_t state;
     memcpy(&state, e + 28, 2);
-    if (type == 2 && g_wants.any()) read_x_mapping();
+    if (type == 2) read_x_mapping();
     int vk = 0, mods = 0;
     const KeyGrab::Do what = on_key(code, type == 2, HeldKeys::mods_of_x(state), state >> 13 & 3, &vk, &mods);
     if (type == 3) {

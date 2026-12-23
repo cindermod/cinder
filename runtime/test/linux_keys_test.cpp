@@ -212,6 +212,13 @@ static int x11() {
     // Z of the second layout.
     put(2, X_Y, 5); put(3, X_Y, 5); put(2, X_Y, 5 | 1 << 13); put(3, X_Y, 5 | 1 << 13);
     CHECK(got() == (Got{{2, X_Y}, {3, X_Y}}) && (told() == std::vector<Told>{{'Z', CTRL | SHIFT, false}}));
+    // The user changes the layout: Phoenix's connection hears nothing of it, the next press is right.
+    ((void (*)(uint32_t))dlsym(lib, "fake_layout"))('x');
+    put(2, X_Y, 5 | 1 << 13); put(3, X_Y, 5 | 1 << 13);
+    CHECK(got().size() == 2 && told().empty());
+    ((void (*)(uint32_t))dlsym(lib, "fake_layout"))('z');
+    put(2, X_Y, 5 | 1 << 13); put(3, X_Y, 5 | 1 << 13);
+    CHECK(got().empty() && told().size() == 1);
     // Sent by another program (the top bit): the same.
     put(0x82, X_UP, 4); put(0x83, X_UP, 4);
     CHECK(got().empty() && told().size() == 1);

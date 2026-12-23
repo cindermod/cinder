@@ -61,7 +61,8 @@ private:
 };
 
 // Which key events Phoenix doesn't get: a press that a plugin wants, and then that key's repeats and its
-// release, or Phoenix would see a key come up that never went down. On the thread that hands Phoenix its
+// release, or Phoenix would see a key come up that never went down. The other way round, the release of a
+// key that Phoenix saw go down is always Phoenix's. On the thread that hands Phoenix its
 // events only.
 class KeyGrab {
 public:
@@ -71,23 +72,25 @@ public:
     Do key(uint32_t code, uint32_t state, bool wanted) {
         const bool known = code < kKeys, was = known && taken_[code];
         if (state == 0) {
-            if (was) taken_[code] = false;
+            if (known) taken_[code] = passed_[code] = false;
             return was ? kDrop : kPass;
         }
         if (wanted && known) {
+            if (passed_[code]) return kFireAgain;   // held since before the modifier: a repeat, Phoenix has its press
             taken_[code] = true;
             return was ? kFireAgain : kFire;
         }
         if (was && state == 2) return kDrop;   // its press never reached Phoenix
         if (was) taken_[code] = false;         // the modifier came up first: from here on it is Phoenix's
+        if (known) passed_[code] = true;
         return kPass;
     }
     bool took(uint32_t code) const { return code < kKeys && taken_[code]; }
-    void clear() { for (bool& t : taken_) t = false; }
+    void clear() { for (uint32_t i = 0; i < kKeys; i++) taken_[i] = passed_[i] = false; }
 
 private:
     static constexpr uint32_t kKeys = 768;
-    bool taken_[kKeys] = {};
+    bool taken_[kKeys] = {}, passed_[kKeys] = {};   // down now, its press not given to Phoenix, or given
 };
 
 // The evdev codes of a Win32 virtual key by its place on the keyboard (left and right for a modifier; a

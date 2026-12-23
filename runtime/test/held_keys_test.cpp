@@ -120,6 +120,9 @@ int main() {
     CHECK(g.key(A, 0, false) == KeyGrab::kDrop && !g.took(A) && g.key(A, 0, false) == KeyGrab::kPass);
     CHECK(g.key(A, 1, true) == KeyGrab::kFire && g.key(A, 1, false) == KeyGrab::kPass && g.key(A, 0, false) == KeyGrab::kPass);
     CHECK(g.key(5000, 1, true) == KeyGrab::kPass);
+    // Held first, then the modifier: the repeats are the plugin's, the release is Phoenix's, which saw it go down.
+    CHECK(g.key(A, 1, false) == KeyGrab::kPass && g.key(A, 2, true) == KeyGrab::kFireAgain && g.key(A, 1, true) == KeyGrab::kFireAgain);
+    CHECK(g.key(A, 0, true) == KeyGrab::kPass && g.key(A, 1, true) == KeyGrab::kFire && g.key(A, 0, false) == KeyGrab::kDrop);
     g.key(A, 1, true);
     g.clear();
     CHECK(!g.took(A));
