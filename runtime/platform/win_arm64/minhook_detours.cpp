@@ -35,6 +35,11 @@
 
 #include "detours.h"
 
+// A name that hides another (a parameter, a member, an outer local or global) is an error in this
+// file, at every warning level: patch() once lost its hook count to a local thread count that way.
+#pragma warning(1 : 4456 4457 4458 4459)
+#pragma warning(error : 4456 4457 4458 4459)
+
 void vp_log(const char* fmt, ...);                // core/vpcore.cpp (the test has its own)
 
 namespace {
@@ -257,7 +262,7 @@ int open_threads(ULONGLONG start, ListError* err) {
     return n;
 }
 
-// Writes each of n writes (kPatch bytes over its target, n <= kMaxBatch), the other threads stopped
+// Writes each of count writes (kPatch bytes over its target, count <= kMaxBatch), the other threads stopped
 // once for all of them: all are written, or none. Three phases:
 //
 // A. Everything that may allocate, take a lock or wait runs while every thread runs: the thread
@@ -318,10 +323,10 @@ int open_threads(ULONGLONG start, ListError* err) {
 //
 // *written tells whether the bytes are in (all of them). The result is MH_OK, or, with *written,
 // a page's protection couldn't be set back (logged; MH_ERROR_MEMORY_PROTECT), or, without, why not.
-MH_STATUS patch(const Write* w, int n, bool* written) {
+MH_STATUS patch(const Write* w, int count, bool* written) {
     constexpr int kRounds = 3;
     *written = false;
-    if (n <= 0 || n > kMaxBatch) return MH_UNKNOWN;
+    if (count <= 0 || count > kMaxBatch) return MH_UNKNOWN;
     g_stops++;                                    // one write, however many rounds it takes
     const ULONGLONG start = GetTickCount64();
     // every page a target touches, once (x64: 5 bytes may cross into the next page)
@@ -332,7 +337,7 @@ MH_STATUS patch(const Write* w, int n, bool* written) {
         for (int k = 0; k < np; k++) if (pages[k] == pg) return;
         pages[np++] = pg;
     };
-    for (int j = 0; j < n; j++) {
+    for (int j = 0; j < count; j++) {
         uint8_t* first = (uint8_t*)((uintptr_t)w[j].target & ~(uintptr_t)(kPage - 1));
         add_page(first);
         if ((size_t)(w[j].target + kPatch - first) > kPage) add_page(first + kPage);
@@ -342,7 +347,7 @@ MH_STATUS patch(const Write* w, int n, bool* written) {
             for (int b = k - 1; b >= 0; b--) { DWORD was; VirtualProtect(pages[b], kPage, old[b], &was); }
             return MH_ERROR_MEMORY_PROTECT;
         }
-    for (int j = 0; j < n; j++)
+    for (int j = 0; j < count; j++)
         for (size_t i = 0; i < kPatch; i++) ((volatile uint8_t*)w[j].target)[i] = w[j].target[i];   // private copy now
     MH_STATUS st = MH_UNKNOWN;
     ListError why = ListError::none;
@@ -350,10 +355,10 @@ MH_STATUS patch(const Write* w, int n, bool* written) {
     for (int round = 0; round < kRounds && !*written; round++) {
         why = ListError::none;
         inside = false;
-        int n = open_threads(start, &why);                                        // phase A
-        if (n < 0) { st = why == ListError::too_many ? MH_ERROR_MEMORY_ALLOC : MH_UNKNOWN; break; }
+        int threads = open_threads(start, &why);                                        // phase A
+        if (threads < 0) { st = why == ListError::too_many ? MH_ERROR_MEMORY_ALLOC : MH_UNKNOWN; break; }
         int held = 0;                                                              // phase B
-        for (int i = 0; i < n && why == ListError::none; i++) {
+        for (int i = 0; i < threads && why == ListError::none; i++) {
             if (GetTickCount64() - start > kBudgetMs) { why = ListError::over_budget; break; }
             if (SuspendThread(g_threads[i]) != (DWORD)-1) g_held[held++] = g_threads[i];   // else: it has ended
         }
@@ -368,12 +373,12 @@ MH_STATUS patch(const Write* w, int n, bool* written) {
                 break;
             }
 #if defined(_M_X64)
-            for (int j = 0; j < n; j++)
+            for (int j = 0; j < count; j++)
                 if (ctx.Rip > (DWORD64)w[j].target && ctx.Rip < (DWORD64)w[j].target + kPatch) inside = true;
 #endif
         }
         if (why == ListError::none && !inside) {
-            for (int j = 0; j < n; j++) {
+            for (int j = 0; j < count; j++) {
 #if defined(_M_ARM64)
                 uint32_t insn;
                 memcpy(&insn, w[j].bytes, 4);
@@ -387,7 +392,7 @@ MH_STATUS patch(const Write* w, int n, bool* written) {
             st = MH_OK;
         }
         for (int i = 0; i < held; i++) ResumeThread(g_held[i]);
-        for (int i = 0; i < n; i++) CloseHandle(g_threads[i]);                      // phase C
+        for (int i = 0; i < threads; i++) CloseHandle(g_threads[i]);                      // phase C
         if (why == ListError::over_budget) break;
         if (!*written) Sleep(1);                                                   // let it leave, or end
     }
@@ -400,7 +405,7 @@ MH_STATUS patch(const Write* w, int n, bool* written) {
         }
     }
     if (!*written)
-        vp_log("hook layer: %p%s not patched: %s", (void*)w[0].target, n > 1 ? " and the others of its stop" : "",
+        vp_log("hook layer: %p%s not patched: %s", (void*)w[0].target, count > 1 ? " and the others of its stop" : "",
                why != ListError::none ? list_error_text(why) : inside ? "a thread stayed inside the bytes to patch"
                                                                       : "failed");
     return st;

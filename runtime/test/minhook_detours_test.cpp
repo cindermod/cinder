@@ -4,6 +4,7 @@
 #include "MinHook.h"
 
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include <atomic>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <thread>
+#include <vector>
 
 extern "C" LPVOID AllocateBuffer(LPVOID pOrigin);   // platform/win_arm64/minhook_detours.cpp
 extern "C" unsigned long long cinder_hook_layer_stops();   // the same: how often the threads were stopped
@@ -83,6 +85,18 @@ static uint8_t* make_targets(int n, int base) {
     return mem;
 }
 static int gen_detour() { return -1; }
+
+// The other threads of this process now (as the hook layer lists them), or -1.
+static int other_threads() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return -1;
+    THREADENTRY32 te{sizeof te};
+    int n = 0;
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+        if (te.th32OwnerProcessID == GetCurrentProcessId() && te.th32ThreadID != GetCurrentThreadId()) n++;
+    CloseHandle(snap);
+    return n;
+}
 
 // Limits: no part of this test may run away. Each part with threads has its own deadline, and a
 // watchdog thread ends the program after kWatchdogMs. The watchdog can't be relied on alone: while
@@ -173,6 +187,8 @@ int main() {
             CHECK(cinder_hook_layer_stops() == s0 && memcmp(before, targets, sizeof before) == 0);
             for (int i = 0; i < kB; i++)
                 if (i != 3) CHECK(MH_QueueEnableHook(targets + i * 32) == MH_OK);
+            const int threads = other_threads();
+            CHECK(threads >= 0 && threads < kB - 1);                     // more hooks than threads
             CHECK(((G)(targets + 1 * 32))() == 5001);                     // nothing until applied
             CHECK(MH_ApplyQueued() == MH_OK);
             CHECK(cinder_hook_layer_stops() == s0 + 1);                   // one stop for the batch
@@ -188,6 +204,39 @@ int main() {
             CHECK(MH_DisableHook(MH_ALL_HOOKS) == MH_OK);
             CHECK(g_call_add1(1) == 2 && g_call_twice(3) == 6);
         }
+    }
+
+    // a batch of fewer hooks than there are other threads (all parked): every thread stopped, only
+    // the hooks of the batch written, none of the targets next to them
+    {
+        constexpr int kT = 48, kH = 3, kN = 12;
+        HANDLE go = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        std::vector<std::thread> parked;
+        for (int i = 0; go && i < kT; i++) parked.emplace_back([go] { WaitForSingleObject(go, 20000); });
+        uint8_t* targets = make_targets(kN, 6000);
+        CHECK(go != nullptr && targets != nullptr);
+        if (targets) {
+            using G = int (*)();
+            uint8_t before[kN * 32];
+            memcpy(before, targets, sizeof before);
+            const int threads = other_threads();
+            CHECK(threads > kH * 10);                                     // more threads than hooks
+            const unsigned long long s0 = cinder_hook_layer_stops();
+            for (int i = 0; i < kH; i++) {
+                CHECK(MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr) == MH_OK);
+                CHECK(MH_QueueEnableHook(targets + i * 32) == MH_OK);
+            }
+            CHECK(MH_ApplyQueued() == MH_OK);
+            CHECK(cinder_hook_layer_stops() == s0 + 1);
+            for (int i = 0; i < kH; i++) CHECK(((G)(targets + i * 32))() == -1);
+            for (int i = kH; i < kN; i++) CHECK(((G)(targets + i * 32))() == 6000 + i);
+            CHECK(memcmp(before + kH * 32, targets + kH * 32, (kN - kH) * 32) == 0);   // nothing past the batch
+            for (int i = 0; i < kH; i++) CHECK(MH_RemoveHook(targets + i * 32) == MH_OK);
+            CHECK(memcmp(before, targets, sizeof before) == 0);          // and the batch's bytes back
+        }
+        if (go) SetEvent(go);
+        for (auto& th : parked) th.join();
+        if (go) CloseHandle(go);
     }
 
     // hooks made while another thread runs through an older gate of the same page: the gate page
