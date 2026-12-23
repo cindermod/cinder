@@ -347,6 +347,12 @@ def test_rest_opts_size_from_inline_defaults():
     vec = inline_route(ptb)[:-2] + [("add", "x8, x5, #0x2c0"), ("stp", "q0, q0, [x8]"), ("bl", f"#{REQ:#x}"), ("ret", "")]
     with pytest.raises(M.MachOError, match=r"stores a zero at \+0x2c0"):           # through a register made from x5
         W.rest_opts_size(opts_funcs(vec), 0x100, REQ)
+    # a 16-byte zero that starts before the end and runs past it: +0x2b8 is then inside the options too
+    across = inline_route(ptb)[:-2] + [("str", "q0, [x5, #0x2b0]"), ("bl", f"#{REQ:#x}"), ("ret", "")]
+    with pytest.raises(M.MachOError, match=r"stores a zero at \+0x2b0"):
+        W.rest_opts_size(opts_funcs(across), 0x100, REQ)
+    below = inline_route(ptb)[:-2] + [("str", "q0, [x5, #0x2a8]"), ("bl", f"#{REQ:#x}"), ("ret", "")]
+    assert W.rest_opts_size(opts_funcs(below), 0x100, REQ) == 0x2b8   # ends right at +0x2b8: fine
     # one filler that stores the future's first field elsewhere: the others show where the options end
     quiet = [(m, o) for m, o in inline_route(ptb) if o not in ("x22, [x5, #0x2b8]",)]
     assert W.rest_opts_size(opts_funcs(quiet, inline_route(ptb)), 0x100, REQ) == 0x2b8

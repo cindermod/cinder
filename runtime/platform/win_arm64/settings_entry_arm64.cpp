@@ -56,7 +56,7 @@ int g_width = 0;
 uint16_t* g_icons = nullptr;
 
 std::atomic<bool> g_active{false};     // hooks in, mode on; until then every hook passes through
-std::atomic<int> g_mode{0};            // 0 = not known yet, 1 = Cinder pages
+std::atomic<int> g_mode{0};            // 0 = not known yet, 1 = Cinder pages, 2 = off, 3 = deciding
 std::atomic<long> g_n_visible{0}, g_n_title{0}, g_n_header{0}, g_n_ours{0};
 
 int index_of(uint32_t page) {
@@ -111,18 +111,33 @@ uint32_t jump_entry(const uint8_t* table, int page) {
 // The first time a borrowed page's visibility is asked: icons and empty bodies for Cinder's pages.
 // An account that already sees them (staff) still gets the Cinder category, or Cinder would have no
 // settings UI there.
+// The bodies first: the category comes on only when every Cinder page's body is Empty, so our entry
+// never opens Discord's own staff page. A body that can't be changed puts the ones already changed
+// back and leaves the category off (the hooks pass through from then on).
 void decide(bool real_visible) {
     int expect = 0;
-    if (!g_mode.compare_exchange_strong(expect, 1)) return;
-    if (real_visible) vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
+    if (!g_mode.compare_exchange_strong(expect, 3)) return;   // 3: deciding, the hooks pass through meanwhile
+    uint8_t old[kMaxPages][2] = {};
+    int done = 0;
+    for (; done < g_npages; done++) {
+        uint8_t* at = g_jump + g_width * g_pages[done];
+        memcpy(old[done], at, g_width);
+        if (!patch_data(at, g_jump + g_width, g_width)) break;   // page 1's case: Empty
+    }
+    if (done < g_npages) {
+        for (int i = 0; i < done; i++) patch_data(g_jump + g_width * g_pages[i], old[i], g_width);
+        g_mode = 2;
+        vp_log("settings entry: the body of page %d can't be made empty, no Cinder category", g_pages[done]);
+        return;
+    }
     for (int i = 0; i < g_npages; i++) {
         int icon = icon_index(kIcons[i]);
         uint16_t v = (uint16_t)icon;
         if (g_icons && icon >= 0 && !patch_data(g_icons + g_pages[i], &v, 2))
             vp_log("settings entry: icon of page %d not set", g_pages[i]);
-        if (!patch_data(g_jump + g_width * g_pages[i], g_jump + g_width, g_width))   // page 1's case: Empty
-            vp_log("settings entry: body case of page %d not changed", g_pages[i]);
     }
+    if (real_visible) vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
+    g_mode = 1;
     vp_log("settings entry: Cinder category on (%d pages)", g_npages);
 }
 
@@ -152,7 +167,10 @@ void* hook_title(uint8_t* out, uint64_t page) {
 }
 
 void* hook_header(uint8_t* out, const uint8_t* category) {
-    if (category == g_category) g_n_ours++;
+    // passthru: the first time the header is asked for the category Cinder would borrow, once (the
+    // first run's sign that the entry would show, before mode on)
+    if (category == g_category && ++g_n_ours == 1 && g_pass)
+        vp_log("settings entry: passthru: borrowed category seen, Discord asked for its header");
     count(g_n_header, "header");
     if (category != g_category || !ours()) return g_header(out, category);
     memset(out, 0, 8);

@@ -307,8 +307,8 @@ bool take_client_ref(void* inner) {
     constexpr uint64_t kMost = 1ull << 32;
     if (((uintptr_t)inner & 7) || !arm64_safe_read(n, inner, sizeof n)) return false;
     if (n[0] == 0 || n[0] > kMost || n[1] == 0 || n[1] > kMost) return false;
-    _InterlockedIncrement64((volatile LONG64*)inner);
-    return true;
+    // guarded like x64's: the page can go between the read and the increment
+    return arm64_guarded([&] { _InterlockedIncrement64((volatile LONG64*)inner); });
 }
 }  // namespace
 

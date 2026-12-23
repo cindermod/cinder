@@ -712,7 +712,8 @@ def _inline_ends(c, request, lo=0x2a0, hi=0x2e0, limit=200):
       layout's at +0x2d7 (+0x2c8, +0x2d5, +0x2d6);
     - live: offsets where a whole register that isn't zero is stored: the future keeps its own
       fields after the options that way (path, client, the options' address);
-    - zeros: offsets where xzr or a vector register (zeroed fields, as in the options) is stored.
+    - zeros: (offset, width) where xzr or a vector register (zeroed fields, as in the options) is
+      stored.
     A route whose x5 is made right before the call (a finished struct passed on) says nothing."""
     out = []
     for f in c.caller_funcs(request):
@@ -735,11 +736,12 @@ def _inline_ends(c, request, lo=0x2a0, hi=0x2e0, limit=200):
                             end = max(end, off + _WIDTH[y.mnemonic])
                         continue
                     for r in ms.group(1).rstrip(", ").split(", "):
+                        w = 16 if r.startswith("q") else 8 if r[0] == "x" else 4
                         if r.startswith("q") or r in ("xzr", "wzr"):
-                            zeros.add(off)
+                            zeros.add((off, w))
                         elif r.startswith("x"):
                             live.add(off)
-                        off += 16 if r.startswith("q") else 8 if r[0] == "x" else 4
+                        off += w
                     continue
                 ma = _ADDR.match(y.op_str) if y.mnemonic == "add" else None
                 for d in y.op_str.split(", ")[:2 if y.mnemonic == "ldp" else 1]:
@@ -783,12 +785,14 @@ def rest_opts_size(c, encode, request=None):
         fills.setdefault(fits[0] if fits else end, []).append((site, live, zeros))
     # Where the options end, the future's own fields begin, stored from live registers. A rounded-up
     # end that falls inside the options (a bigger layout whose late fields are zeroed in whole words)
-    # shows as a zero stored at or past it: refused, the size would be too short.
+    # shows as a zero stored at or past it, or as one that starts before it and runs past it (a
+    # 16-byte store across the end): refused, the size would be too short.
     for size, routes in fills.items():
         for site, _, zeros in routes:
-            if any(size <= z < 0x2e0 for z in zeros):
+            bad = sorted(z for z, w in zeros if z + w > size and z < 0x2e0)
+            if bad:
                 raise M.MachOError(f"rest_opts_size: the route at {site:#x} stores a zero at "
-                                   f"+{min(z for z in zeros if z >= size):#x}, inside what would be the options past +{size:#x}")
+                                   f"+{bad[0]:#x}, inside what would be the options past +{size:#x}")
         if not any(size in live for _, live, _ in routes):
             raise M.MachOError(f"rest_opts_size: no route stores a field of the future's own at +{size:#x}, where the options would end")
         sizes.add(size)
