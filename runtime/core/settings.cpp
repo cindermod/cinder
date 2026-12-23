@@ -222,16 +222,25 @@ std::string recovery_notice() {
     return text;
 }
 
+// Anything that isn't ASCII becomes '?'.
+std::string ascii(const fs::path::string_type& text) {
+    std::string out;
+    for (const auto c : text) out += c > 0 && c < 128 ? (char)c : '?';
+    return out;
+}
+
 bool preserve(const std::string& bytes) {
     std::string saved;
     if (!g_recovery.empty() && read_complete(g_recovery, saved) && saved == bytes) return true;
     // One from an earlier start, when nothing was saved after it. Not a copy somebody made and named: the next start
     // would not know it (recovered_copy), and it is theirs.
     std::error_code ec;
-    const std::string names = utf8(g_path.filename()) + ".damaged-";
+    // (names as the system has them: Windows allows half a surrogate pair in one, and turning that into UTF-8 throws)
+    auto names = g_path.filename();
+    names += ".damaged-";
     for (fs::directory_iterator it(g_path.has_parent_path() ? g_path.parent_path() : fs::path("."), ec), end; !ec && it != end; it.increment(ec))
-        if (const std::string name = utf8(it->path().filename()); name.starts_with(names) && is_copy_id(name.substr(names.size())) &&
-            read_complete(it->path(), saved) && saved == bytes) {
+        if (const auto name = it->path().filename(); name.native().starts_with(names.native()) &&
+            is_copy_id(ascii(name.native().substr(names.native().size()))) && read_complete(it->path(), saved) && saved == bytes) {
             g_recovery = it->path();
             return true;
         }
@@ -526,7 +535,7 @@ bool cinder_settings_export_to(const fs::path& file) {
         bool same_dir = fs::equivalent(parent, dir, ec);
         if (ec) return false;
         if (same_dir) {
-            auto name = utf8(candidate.filename());
+            auto name = ascii(candidate.filename().native());
             for (char& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
             if (name == reserved || name == reserved + ".tmp" || name.starts_with(reserved + ".damaged-") ||
                 name == reserved + ".last-good.json" || name == reserved + ".last-good.json.tmp")
