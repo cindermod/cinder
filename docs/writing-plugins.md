@@ -344,8 +344,9 @@ Phoenix's own client (its headers, rate limits and retries; Cinder never reads t
 resolves to `{ ok, status, body, text }`, `body` parsed from JSON. A failed request (non-2xx or
 network) rejects; the status of a failed request is not available yet. `url` is relative to the
 API root (`/users/@me`); requests are only sent once Phoenix has made one of its own. The routes that sign in
-(`/auth/...` and a few more) are refused, and `http*` handlers aren't asked about them. A `body` that
-is a `FormData` (or a `Blob`, sent as its `file` field) goes out as `multipart/form-data`, the way
+(`/auth/...` and a few more) are refused, and `http*` handlers aren't asked about them. A change of `/users/@me` is
+refused when `email`, `password` or `new_password` is in it. A `body` that is
+a `FormData` (or a `Blob`, sent as its `file` field) goes out as `multipart/form-data`, the way
 Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, filename }]` option,
 with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
 variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GET are refused.
@@ -353,7 +354,9 @@ variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GE
 While two accounts are connected, and after one of them left until Discord's next own request, only
 `GET` is sent: Cinder can't tell yet which of the two a change would be for. That request is very likely
 for the account that is left, not surely. The same goes, for 30 seconds at most, when Discord's requests
-go out with another login although no account signed in. Anything else rejects with `twoAccounts: true` on the error,
+go out with another login although no account signed in. While an account
+signs in after another one (or again), a change waits until Discord says which one it is, ten seconds at
+most, and is refused if it is another one. Anything else rejects with `twoAccounts: true` on the error,
 and Cinder tells the user once per plugin (`refused` in the options: your own words for it).
 `twoAccounts()` and `onAccountsChange(fn)` from `cinder/accounts` say when it is so and when it is over.
 `isConnected(id)` from there (`accountConnected(id)` underneath) tells any plugin whether an account

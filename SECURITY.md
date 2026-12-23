@@ -144,17 +144,21 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
-- **Your token:** Cinder's native code reads and changes gateway messages that have your Discord login token in
-  them: IDENTIFY and RESUME, with which Discord's client signs in, and READY, which can bring a new one. On Windows,
-  Linux and macOS, Cinder's JavaScript and the plugins get these messages without the token. What native code does:
-  - It hides the token from plugins (`runtime/core/token_guard.h`). Plugins that watch or change outgoing gateway
-    commands (`gatewaySend`, `addGatewayInterceptor("send:...")`) get IDENTIFY and RESUME with a placeholder.
-    The real token is put back only in its own place, on the connection Discord's client sends it on. READY is
-    treated the same way, and the gateway's address in it stays as Discord sent it.
-  - It tells accounts apart (`runtime/core/connections.h`). The first part of a token is the account's id, and Cinder
-    keeps that id in memory. If a token has no id in it, Cinder keeps a number worked out from the whole token instead.
-  - It writes IDENTIFY anew, with the token in it, so that Discord answers with everything and not only what is new.
-    It can also leave your activities out of it.
+- **Your token:** Cinder doesn't read your login token. It hides it from plugins and passes it on to Discord unread.
+  "Unread" means that nothing is taken out of the token or worked out from it. Cinder does handle the messages that have
+  it in them: IDENTIFY and RESUME, with which Discord's client signs in, and READY, which can bring a new one. On
+  Windows, Linux and macOS, Cinder's JavaScript and the plugins get these messages without the token. What native code does:
+  - It hides the token from plugins (`runtime/core/token_guard.h`). It finds the token's place in the message, takes the
+    token out, puts a placeholder there and makes sure that the token isn't in the message a second time. Plugins that
+    watch or change outgoing gateway commands (`gatewaySend`, `addGatewayInterceptor("send:...")`) get IDENTIFY and
+    RESUME like that. The real token is put back as it was, only in its own place, on the connection Discord's client
+    sends it on. READY is treated the same way, and the gateway's address in it stays as Discord sent it.
+  - It changes other parts of IDENTIFY, so that Discord answers with everything and not only what is new. It can also
+    leave your activities out of it. The token in it stays as it is.
+
+  To tell accounts apart, Cinder uses what Discord answers to a sign-in: the account's id and the session's
+  (`runtime/core/connections.h`). When it didn't see the sign-in, it asks Discord for your account's id. These ids stay
+  in memory and don't get into the log from there.
 
   No code of Cinder's writes the token to its log or to a file on purpose, or sends it to anyone but Discord. Copies
   of these messages can stay in the memory of Discord's program for a while.
@@ -162,7 +166,8 @@ If anything below is not true, that is a vulnerability: please report it.
   Plugins make Discord API requests through Discord's own client. Cinder never asks plugins about the routes
   that sign in, change how to sign in or close the account (they only learn that you log out), refuses those routes to
   plugins' own requests, and takes a new token out of the answer when a plugin changes your account. That is a fixed
-  list of routes.
+  list of routes. A plugin's change of your account is refused when an email address or a password is
+  in it, or when Cinder can't read it.
 
   This is about your login token. Plugins can see other tokens that Discord sends, such as one for a voice server. A
   plugin can also still act as you: it reads your messages and sends requests through Discord's client. That includes

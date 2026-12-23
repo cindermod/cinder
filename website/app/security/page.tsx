@@ -66,11 +66,11 @@ export default function Security() {
             <section id="plugins">
               <h2>Your account and plugins</h2>
               <p>
-                Discord’s client signs in with a login token. Some of the messages Cinder reads and changes
-                have that token in them, so Cinder’s native code handles it: to hide it from plugins, to tell
-                accounts apart and to ask Discord for a full sign-in. On Windows, Linux and macOS, Cinder’s
-                JavaScript and the plugins get these messages without the token. No code of Cinder’s writes
-                the token to its log or to a file on purpose, or sends it to anyone but Discord.{' '}
+                Cinder doesn’t read your login token. It hides it from plugins and passes it on to Discord
+                unread. Discord’s client signs in with that token, so it is in some of the messages Cinder
+                handles. On Windows, Linux and macOS, Cinder’s JavaScript and the plugins get these messages
+                without it. No code of Cinder’s writes the token to its log or to a file on purpose, or sends
+                it to anyone but Discord.{' '}
                 <a href="https://github.com/cindermod/cinder/blob/main/SECURITY.md">SECURITY.md</a> has the
                 details.
               </p>
