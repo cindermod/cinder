@@ -156,6 +156,22 @@ def test_a_discord_for_arm_is_not_the_one_a_release_lists():
     assert h.tick(Web(), now=time.time() + 10 ** 6) == "exit"
 
 
+def test_a_discord_for_arm_gets_the_files_for_arm():
+    """From a release that has them; the x64 files stay where they are."""
+    w = Web(discord=["2.0.6"])
+    for name, role in (("cinder-windows-aarch64.zip", "app"), ("cindercore-windows-aarch64.dll", "runtime")):
+        w.files[name] = app_zip(b"arm") if role == "app" else b"MZ arm"
+        w.manifest["files"].append({"name": name, "os": "windows", "arch": "aarch64", "role": role, "size": len(w.files[name]),
+                                    "sha256": sha(w.files[name]), "url": name})
+    w.manifest["discord"]["windows-aarch64"] = {"unlisted": "pause", "builds": {"2.0.7": {"status": "ok"}}}
+    h = Home()
+    h.paths.arm = True
+    assert h.tick(w) == "exit" and not any("x86_64" in u for u in w.asked)
+    assert h.read("updates", "0.15.0", "app", "Cinder.exe") == b"MZ Cinder arm"
+    assert h.read("updates", "0.15.0", "app", updater.buildinfo.RUNTIME_DLL) == b"MZ arm"
+    assert updater.staged(h.paths, "0.15.0")["arch"] == "aarch64"
+
+
 def test_a_discord_that_runs_from_a_map_needs_no_entry_in_the_list(tmp_path):
     m = Web(discord=["2.0.7"]).manifest
     m["discord"]["windows-x86_64"]["builds"]["2.0.9"] = {"status": "bad"}

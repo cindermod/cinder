@@ -1574,7 +1574,7 @@ def stop_when_bad(a, cfg, name, now=None):
         return False
     ver, wait = name.removeprefix("phoenix-"), mapapply.REFRESH_EVERY
     try:
-        bad = ver in updater.known_bad(updater.Paths(CINDER_HOME), cfg, load_config(RECORD_PATH))
+        bad = ver in updater.known_bad(updater_paths(a, name), cfg, load_config(RECORD_PATH))
     except Exception as e:   # (offline, a server that is down)
         log.info("watch: the list of Discord versions can't be read: %s: %s", type(e).__name__, str(e))
         bad, wait = False, LIST_RETRY
@@ -1817,12 +1817,18 @@ def ask_paused_update(approval):
     threading.Thread(target=run, name="update-question", daemon=True).start()
 
 
+def updater_paths(a, name):
+    """updater.Paths, which also knows whether the Discord there is now is the one for Windows on ARM."""
+    paths = updater.Paths(CINDER_HOME)
+    paths.arm = bool(name) and buildinfo.is_arm64(os.path.join(a.source, buildinfo.folder_name(name)))
+    return paths
+
+
 def update_round(a, cfg, name):
     """The watcher's update round (installed Cinder.exe only): check, stage, start the applier."""
-    paths = updater.Paths(CINDER_HOME)
+    paths = updater_paths(a, name)
     record = load_config(paths.record)
     discord = name.removeprefix("phoenix-") if name else None
-    paths.arm = bool(name) and buildinfo.is_arm64(os.path.join(a.source, name))
     try:
         return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid(),
                             ask=ask_paused_update)
@@ -2028,7 +2034,7 @@ def leave_prev(a, argv):
 def apply_update(a):
     """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher (with
     --if-missing: by the RunOnce entry of a swap that was cut short)."""
-    paths = updater.Paths(CINDER_HOME)
+    paths = updater_paths(a, a.discord_build)
     if a.if_missing:
         return updater.put_back(paths, a.apply_update, start=start_detached, restart=a.restart,
                                 wait=lambda: updater.wait_pid(a.wait_pid))
