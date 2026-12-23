@@ -400,10 +400,9 @@ anything and says how much is needed and free ("Free some space, or pick another
 unknown (no size in the manifest and no `curl` for the HEAD request) or `df` gives nothing.
 
 An uninstall asks whether to remove the downloaded Discord too, with any leftovers next to it; Remove is the default. Your login and Discord's data
-stay either way. **When nobody can answer, the two scripts differ:**
-- `install.sh --uninstall` (`--yes`, or `cinder --uninstall` from a menu entry or a script, which with
-  `--force` may run while that Discord does) keeps the folder, because deleting it cannot be undone.
-- `install.ps1 -Uninstall` (`-Yes`, or redirected input) takes the default and **removes** it.
+stay either way. When nobody can answer, `install.sh --uninstall` (`--yes`, or `cinder --uninstall` from a menu entry or a script, which with
+`--force` may run while that Discord does) keeps the folder, because deleting it cannot be undone.
+With `install.ps1 -Uninstall -Yes`, add `-KeepPhoenix` to be sure that it stays.
 
 `--keep-phoenix` / `-KeepPhoenix` always keeps it. `--purge` / `-Purge` doesn't change any of this. It is about your
 settings: see [Options](#options).
