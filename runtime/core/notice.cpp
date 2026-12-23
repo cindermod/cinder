@@ -183,7 +183,8 @@ Note* pick(const Slot& s) {
 }
 
 // A notice goes when Discord empties its slot this often in a row within kQuickMs, each time after a longer wait.
-constexpr uint64_t kQuickMs = 5000, kLongestWaitMs = 30000;
+// (A user who clicks through channels is slower than that.)
+constexpr uint64_t kQuickMs = 1000, kLongestWaitMs = 30000;
 constexpr int kGiveUp = 12;
 
 // Discord emptied the slot. false: over and over, so that notice isn't put here any more.

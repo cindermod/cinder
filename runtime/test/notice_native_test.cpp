@@ -268,6 +268,20 @@ int main() {
     g_now += 60000;
     CHECK(look(A).text.empty() && look(B).text.empty());
 
+    // A click through channels every 3 s, and one every 1.1 s, for 10 minutes: always up
+    for (uint64_t every : {3000, 1100}) {
+        reset();
+        notice_show(1, "one", "", 5);
+        CHECK(look(A).text == "one");
+        int missing = 0;
+        for (uint64_t t = 0; t < 600000; t += every) {
+            g_now += every;
+            g_slot.erase({A.a, A.b});
+            missing += look(A).text != "one";
+        }
+        CHECK(missing == 0 && events().empty());
+    }
+
     // It is put there once, not in every frame
     reset();
     notice_show(1, "one", "", 5);
