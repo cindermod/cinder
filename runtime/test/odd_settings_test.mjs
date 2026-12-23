@@ -44,6 +44,11 @@ check("never set: undefined in Settings.plugins, as before", show(S.Settings.plu
 saved("Elsewhere", { o: "x" });
 check("a plugin or a key nobody defined is read as it is", S.Settings.plugins.Elsewhere.o, "x");
 
+// ---- a native reader gets the same: core/js.cpp hands describe()'s options to the settings (settings_test.cpp, "odd")
+const described = name => JSON.parse(C.describe()).find(p => p.name === name).options.filter(o => "ifUnreadable" in o).map(o => [o.key, o.ifUnreadable]);
+check("describe() names the safe side", described("GameActivityToggle"), [["showCurrentGame", false], ["showSpotify", false]]);
+check("... null too", described("Kind0"), [["safe", null]]);
+
 // ---- migrations move what is saved, whatever it is
 saved("Kind0", { old: "false" });
 S.migratePluginSetting("Kind0", "old", "o");

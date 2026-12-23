@@ -8,15 +8,24 @@
 // { "plugins": { "<Plugin>": { "enabled": true, "<option>": <value>, ... } } }
 // Defaults come from the plugin registry (plugins.h). Re-read automatically when the file changes.
 void cinder_settings_init(const std::filesystem::path& path);
+// Whether the plugin is on. def counts only until the plugin is known (cinder_settings_know): then a value that is
+// missing, or neither true nor false, is the plugin's own default.
 bool cinder_plugin_enabled(const char* plugin, bool def);
 // Off for as long as this Discord runs, whatever is saved: cinder_plugin_enabled says no from here
 // on. The saved choice stays (core/broken.h).
 void cinder_plugin_block(const std::string& plugin);
 bool cinder_plugin_blocked(const char* plugin);
 bool cinder_setting_bool(const char* plugin, const char* key, bool def);
-// Raw value of plugins.<plugin>.<key>, null when unset.
+// plugins.<plugin>.<key>, null when unset. One that can't be the option's (text for a switch, a choice that is gone) is
+// the option's default instead, or its `unreadable`. Until the plugin is known, and for a key that is no option of it,
+// it is what is saved: check the type.
 nlohmann::json cinder_setting(const char* plugin, const char* key);
-// The whole plugins.<plugin> object (null when there is none).
+// What is saved, whatever it is: for JavaScript, whose store checks it itself, and to tell "unset" from "can't be read".
+nlohmann::json cinder_setting_raw(const char* plugin, const char* key);
+// Tells the settings a plugin's options and its default (core/js.cpp, for every plugin). Again: replaces them.
+struct PluginDef;
+void cinder_settings_know(const PluginDef& def);
+// The whole plugins.<plugin> object as it is saved (null when there is none).
 nlohmann::json cinder_plugin_settings(const char* plugin);
 
 // Sets plugins.<plugin>.<key>. The in-memory copy changes immediately; settings.json is written

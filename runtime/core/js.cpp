@@ -420,7 +420,7 @@ JSValue n_wake(JSContext*, JSValueConst, int, JSValueConst*) {
 }
 JSValue n_setting_get(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2) return JS_UNDEFINED;
-    json v = cinder_setting(arg_str(ctx, argv[0]).c_str(), arg_str(ctx, argv[1]).c_str());
+    json v = cinder_setting_raw(arg_str(ctx, argv[0]).c_str(), arg_str(ctx, argv[1]).c_str());   // (js/cinder.js checks its type)
     if (v.is_null()) return JS_UNDEFINED;
     std::string s = v.dump();
     return JS_NewStringLen(ctx, s.data(), s.size());
@@ -1276,8 +1276,10 @@ void register_plugins() {
             if (o.contains("markers") && o["markers"].is_array())
                 for (const json& m : o["markers"]) if (m.is_number()) opt.markers.push_back(m.get<double>());
             opt.unavailable = o.value("unavailable", false);
+            if (o.contains("ifUnreadable")) opt.unreadable = o["ifUnreadable"];
             d.options.push_back(std::move(opt));
         }
+        cinder_settings_know(d);
         if (!p.value("hidden", false)) cinder_register_plugin(d);
         JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false), p.value("protects", false)};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());

@@ -143,7 +143,7 @@ for (const [i, entry] of entries.entries()) {
     }
     const none = key => !(key in def) && !u.writes.has(key) && !setNatively(key);
     for (const key of u.direct) if (none(key)) report(`${p.name}.${key}`, "is read, but there is no such setting");
-    for (const [, key] of native.matchAll(new RegExp(String.raw`cinder_setting(?:_bool)?\("${p.name}", "(\w+)"`, "g"))) if (key !== "enabled" && none(key)) report(`${p.name}.${key}`, "is read in C++, but there is no such setting");
+    for (const [, key] of native.matchAll(new RegExp(String.raw`cinder_setting(?:_bool|_raw)?\("${p.name}", "(\w+)"`, "g"))) if (key !== "enabled" && none(key)) report(`${p.name}.${key}`, "is read in C++, but there is no such setting");
 }
 check("settings that do nothing, or that nobody can change", problems, []);
 // One that is right by now has to go. (One whose setting is gone may stay for a while: a pull request takes it out.)

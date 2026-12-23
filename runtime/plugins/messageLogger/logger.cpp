@@ -87,7 +87,7 @@ bool edits_in_content() { return opt("editsInContent", false); }
 // read lists everyone: who should have been ignored isn't known, and logging them can't be taken back.
 bool listed(const char* key, const std::string& id) {
     if (id.empty()) return false;
-    json v = cinder_setting("MessageLogger", key);
+    json v = cinder_setting_raw("MessageLogger", key);
     if (!v.is_string()) return !v.is_null();
     const std::string s = v.get<std::string>();
     size_t pos = 0;
@@ -217,7 +217,7 @@ std::string parent_of(const std::string& channel) {
 }
 
 bool ignores_self() {   // (one that can't be read counts as on)
-    json v = cinder_setting("MessageLogger", "ignoreSelf");
+    json v = cinder_setting_raw("MessageLogger", "ignoreSelf");
     return v.is_boolean() ? v.get<bool>() : !v.is_null();
 }
 

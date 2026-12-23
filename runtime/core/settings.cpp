@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string_view>
@@ -492,13 +493,45 @@ void cinder_settings_init(const std::filesystem::path& path) {
         }).detach();
 }
 
-json cinder_setting(const char* name, const char* key) {
+// The plugins' options, by name, and whether each is on by default. Under g_mu: Phoenix's threads read settings while
+// the plugins are still being registered.
+struct Known {
+    bool enabled = false;
+    std::map<std::string, PluginOption, std::less<>> options;
+};
+static std::map<std::string, Known, std::less<>> g_known;
+
+void cinder_settings_know(const PluginDef& def) {
+    Known k;
+    k.enabled = def.enabledByDefault;
+    for (const PluginOption& o : def.options) k.options.insert_or_assign(o.key, o);
     std::lock_guard<std::mutex> lk(g_mu);
+    g_known.insert_or_assign(def.name, std::move(k));
+    if (g_generation) g_generation++;   // (0: the file hasn't been read yet) what was read before may read differently now
+}
+
+static json saved_locked(const char* name, const char* key) {
     if (g_path.empty()) return nullptr;
     const json* p = plugin(name);
     if (!p) return nullptr;
     auto it = p->find(key);
     return it != p->end() ? *it : json();
+}
+
+json cinder_setting_raw(const char* name, const char* key) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return saved_locked(name, key);
+}
+
+json cinder_setting(const char* name, const char* key) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    json v = saved_locked(name, key);
+    if (v.is_null()) return v;
+    auto k = g_known.find(std::string_view(name));
+    if (k == g_known.end()) return v;
+    auto o = k->second.options.find(std::string_view(key));
+    if (o == k->second.options.end() || option_fits(o->second, v)) return v;
+    return o->second.unreadable ? *o->second.unreadable : o->second.def;
 }
 
 json cinder_plugin_settings(const char* name) {
@@ -533,7 +566,11 @@ bool cinder_plugin_blocked(const char* name) {
 
 bool cinder_plugin_enabled(const char* name, bool def) {
     if (cinder_plugin_blocked(name)) return false;
-    return cinder_setting_bool(name, "enabled", def);
+    std::lock_guard<std::mutex> lk(g_mu);
+    const json v = saved_locked(name, "enabled");
+    if (v.is_boolean()) return v.get<bool>();
+    auto k = g_known.find(std::string_view(name));
+    return k != g_known.end() ? k->second.enabled : def;
 }
 
 bool cinder_setting_set(const char* name, const char* key, const json& value) {

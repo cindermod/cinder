@@ -19,7 +19,7 @@ out\settings_test.exe "%D%\held" held || exit /b 1
 out\settings_test.exe "%D%\held-flush" "held flush" || exit /b 1
 out\settings_test.exe "%D%\held-import" "held import" || exit /b 1
 for %%s in (unsaved unsaved) do out\settings_test.exe "%D%\unsaved" %%s || exit /b 1
-for %%s in (mixed missing linked hardlink collision stays unsafe guard) do out\settings_test.exe "%D%\%%s" %%s || exit /b 1
+for %%s in (mixed missing linked hardlink collision stays unsafe guard odd) do out\settings_test.exe "%D%\%%s" %%s || exit /b 1
 for %%s in (named "named again") do out\settings_test.exe "%D%\named" %%s || exit /b 1
 for %%s in (truncated again) do out\settings_test.exe "%D%\recovery" %%s || exit /b 1
 for %%s in (backups restart) do out\settings_test.exe "%D%\backups" %%s || exit /b 1
