@@ -40,7 +40,7 @@ These are the steps behind those commands and how to try the result in Discord.
    Cinder as usual (the launcher rebuilds when `vpcore.dll` changed); `runtime/build.sh` on Linux,
    with Cinder installed once with `./install-linux.sh --dev` so it loads the checkout's build, then
    restart `cinder`.
-5. **Turn it on.** Plugins start off (unless `enabledByDefault: true`): the "Cinder" row in
+5. **Turn it on.** Plugins start off: the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
    outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
    before relying on context menus, slash commands or toasts.
@@ -479,7 +479,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 `setError`, `option`). It can open modals.
 
 ### definePlugin fields
-- `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord.
+- `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with
+  Cinder is on by default, so leave `enabledByDefault` out there (`runtime/test/defaults_test.mjs` checks it).
 - `settings` (`definePluginSettings`): `BOOLEAN`, `STRING`, `NUMBER`, `SELECT` and `SLIDER`
   get native editors on the settings page. Values are in `settings.store.<key>`, stored in
   `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
