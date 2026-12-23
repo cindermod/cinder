@@ -37,6 +37,9 @@ import macho as M  # noqa: E402
 GPUI = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/vendor/gpui-pre/src/"
 FORMS_RS = "discord-desktop-kit/src/forms.rs"
 FIELD_STATE = "mana_gpui::field_state::FieldState"
+BUTTON_TYPE = "mana_gpui::components::button::Button"
+SELECT_TYPE = "leyline::hosted::select::Select"
+TEXT_INPUT_TYPE = "leyline::hosted::text_input::TextInput"
 
 
 def _one(hits, what):
@@ -521,14 +524,15 @@ def _thunk_target(c, f):
 @_cached
 def _row_child(c):
     """Div::child::<Switch>(out: x8, row: x0, switch: x1): the call the Switch row makes right after
-    memcpy'ing the Switch (`mov w2, #0x258; bl memcpy; ...; bl child`)."""
+    memcpy'ing the Switch (`mov w2, #size; bl memcpy; ...; bl child`)."""
+    size = _switch(c)["size"]
     ins = c.ins(ui_switch_row(c))
     for k, x in enumerate(ins):
-        if x.mnemonic == "mov" and x.op_str == "w2, #0x258":
+        if x.mnemonic == "mov" and x.op_str == f"w2, #{size:#x}":
             bls = [y for y in ins[k + 1:k + 12] if y.mnemonic == "bl"]
             if len(bls) >= 2:
                 return c.resolve(int(bls[1].op_str[1:], 16))
-    raise M.MachOError("ui push: no call after the Switch row's 0x258 memcpy")
+    raise M.MachOError(f"ui push: no call after the Switch row's {size:#x} memcpy")
 
 
 @_cached
@@ -655,39 +659,83 @@ def _child_memcpy(c, size, what):
     return _child_of(c, lambda a: c.size(a) <= 0x400 and size in c.memcpy_sizes(a), what)
 
 
+def _type_into_any(c, type_name, what):
+    """(into_any, size): AnyElement::new::<T>, the one short function (<= 0x100 bytes) that names T
+    (its type name, for the element's debug info) and memcpy's the T in; the size is the T's.
+    As phxpatch._lx_type_into_any. 2.0.101989: Button 0x360, Select 0x478, TextInput 0x310."""
+    key = "type_into_any:" + type_name
+    if key not in c.memo:
+        found = []
+        for f in c.funcs_ref(type_name):
+            sizes = c.memcpy_sizes(f) if c.size(f) <= 0x100 else set()
+            if len(sizes) == 1:
+                found.append((f, sizes.pop()))
+        c.memo[key] = found
+    found = c.memo[key]
+    if len(found) != 1:
+        raise M.MachOError(f"{what}: expected 1 short into_any naming {type_name}, found "
+                           f"{[(hex(f), hex(n)) for f, n in found][:4]}")
+    return found[0]
+
+
+def _child_typed(c, type_name, what):
+    """(into_any, Div::child::<T>) for the into_any naming T."""
+    a = _type_into_any(c, type_name, what)[0]
+    return _child_of(c, lambda x: x == a, what)
+
+
 def ui_child_button(c):
-    """Div::child::<Button>: its into_any memcpy's a 0x330-byte Button."""
-    return _child_memcpy(c, 0x330, "ui_child_button")[1]
+    """Div::child::<Button>: its into_any names mana_gpui's Button (and moves the Button in)."""
+    return _child_typed(c, BUTTON_TYPE, "ui_child_button")[1]
 
 
 def ui_child_text_input(c):
-    """Div::child::<TextInput>: its into_any memcpy's a 0x310-byte TextInput."""
-    return _child_memcpy(c, 0x310, "ui_child_text_input")[1]
+    """Div::child::<TextInput>: its into_any names leyline's TextInput."""
+    return _child_typed(c, TEXT_INPUT_TYPE, "ui_child_text_input")[1]
 
 
 def ui_select_into_any(c):
-    """fn(out: x8, select: x0): AnyElement::new::<Select>, the into_any memcpy'ing a 0x470-byte Select
-    (found through its Div::child copy)."""
-    return _child_memcpy(c, 0x470, "ui_select_into_any")[0]
+    """fn(out: x8, select: x0): AnyElement::new::<Select>, the into_any naming leyline's Select
+    (checked: a Div::child copy calls it)."""
+    return _child_typed(c, SELECT_TYPE, "ui_select_into_any")[0]
 
 
 def ui_child_switch(c):
-    """Div::child::<Switch> (not used on Windows; the Switch row calls it): into_any memcpy's 0x258."""
-    return _child_memcpy(c, 0x258, "ui_child_switch")[1]
+    """Div::child::<Switch> (not used on Windows; the Switch row calls it): into_any memcpy's a Switch."""
+    return _child_memcpy(c, _switch(c)["size"], "ui_child_switch")[1]
 
 
 @_cached
+def _style_box(c):
+    """(Div::style, B): fn(div: x0) -> &mut StyleRefinement (x0), `ldr x8, [x0]; cbz ...; ldrb w8,
+    [x8, #0x10]; tbz ...; ldr x8, [x0, #8]; ldr x0, [x8, #B]; ret`: the StyleRefinement is boxed at
+    Interactivity+B (0x410 up to 2.0.101966, 0x448 on 2.0.101989). Anchor: the most-called
+    <=0x80-byte function (its panic path included) of that shape, whatever B; Div::flex and
+    flex_col (_style_flag) inline the same two loads with the same B."""
+    hits = []
+    for f in c.scan(0xFFC003FF, 0xF9400000 | 8 << 5, maxsize=0x80):   # ldr x0, [x8, #imm]
+        ops = c.ops(f)
+        if ops[:1] != [("ldr", "x8, [x0]")] or ("ldr", "x8, [x0, #8]") not in ops:
+            continue
+        k = ops.index(("ldr", "x8, [x0, #8]"))
+        m = re.match(r"^x0, \[x8, #(0x[0-9a-f]+)\]$", ops[k + 1][1]) if k + 2 < len(ops) else None
+        if m and ops[k + 1][0] == "ldr" and ops[k + 2] == ("ret", ""):
+            hits.append((c.ncallers(f), f, int(m.group(1), 16)))
+    f = _top([(n, f) for n, f, _ in hits], "ui_style_mut", floor=100)
+    return f, next(b for _, g, b in hits if g == f)
+
+
 def ui_style_mut(c):
-    """fn(div: x0) -> &mut StyleRefinement (x0): `ldr x8, [x0]; cbz ...; ldr x8, [x0, #8];
-    ldr x0, [x8, #0x410]; ret`. Anchor: most-called <=0x40-byte function loading x0 from [x8, #0x410]."""
-    fs = c.scan(0xFFFFFFFF, 0xF9400000 | (0x410 // 8) << 10 | 8 << 5 | 0, maxsize=0x40)
-    return _top([(c.ncallers(f), f) for f in fs], "ui_style_mut", floor=100)
+    """fn(div: x0) -> &mut StyleRefinement (x0): Div::style (see _style_box)."""
+    return _style_box(c)[0]
 
 
 def _style_flag(c, off, what):
-    """Div::<setter>(out: x8, div: x0): `ldr x9, [x9, #0x410]; strb #1, [x9, #off]` + 0x88 move."""
+    """Div::<setter>(out: x8, div: x0): style() inlined (`ldr x9, [x19, #8]; ldr x9, [x9, #B]`, B
+    the style box), `strb #1, [x9, #off]`, the 0x88 move (`str xN, [x8, #0x80]`)."""
+    box = _style_box(c)[1]
     fs = c.scan(0xFFFFFC00, 0x39000000 | off << 10, maxsize=0x100)
-    good = [f for f in fs if any(m == "ldr" and o.endswith(", #0x410]") for m, o in c.ops(f))
+    good = [f for f in fs if any(m == "ldr" and o.endswith(f", #{box:#x}]") for m, o in c.ops(f))
             and any(m == "str" and o.endswith(", #0x80]") for m, o in c.ops(f))]
     return _top([(c.ncallers(f), f) for f in good], what, floor=500)
 
@@ -1038,14 +1086,15 @@ def _element_id(c):
 def ui_switch_row(c):
     """fn(out: x8 = Div (0x88), switch: x0) -> leyline forms.rs row around a Switch. Anchor:
     a <=0x200-byte caller of Div::new whose Location (x0 of the first call) is in forms.rs, whose
-    4th call is the spacing scale and which memcpy's a 0x258-byte Switch."""
+    4th call is the spacing scale and which memcpy's a whole Switch (_switch's size)."""
     div = ui_div(c)
+    size = _switch(c)["size"]
     hits = set()
     for f in c.caller_funcs(div):
         if c.size(f) > 0x200:
             continue
         cs = c.calls(f)
-        if len(cs) < 5 or cs[0] != div or 0x258 not in c.memcpy_sizes(f) or not _is_spacing(c, cs[3]):
+        if len(cs) < 5 or cs[0] != div or size not in c.memcpy_sizes(f) or not _is_spacing(c, cs[3]):
             continue
         locs = [c.location_path(a) for _, a in c.adr_pairs(f, "x0")]
         if any(p and p.endswith(FORMS_RS) for p in locs):
@@ -1068,26 +1117,110 @@ def ui_spacing(c):
     return c.calls(ui_switch_row(c))[3]
 
 
+_MOVX = re.compile(r"^x(\d+), x(\d+)$")
+
+
+@_cached
+def _switch(c):
+    """Switch::new and the Switch layout {new, checked, size, inner, slot}. Switch::new(id: x0 ptr,
+    x1 len, checked: w2, out: x8) builds the id SharedString on its stack (`stp x0, x1, [sp, #0x18]`),
+    stores `checked` (the register x2 was moved to) at out+C and 2 at out+C+3, clears the
+    on_change Rc at out+C-0x10 (`str xzr`) and memcpy's the inner part (`mov x0, out; ...; mov w2,
+    #I; bl memcpy`) to out+0. The Switch ends with those flags: size = (C + 4 + 7) & ~7, as
+    phxpatch's Linux finder. 2.0.101652: C 0x250, I 0x1e8 (a 0x258-byte Switch); 2.0.101989: C
+    0x258, I 0x1f0 (0x260). Anchor: the most-called function of that shape. Checked: the Rc slot
+    Phoenix's setters fill most on a value of that size (_rc_slot) is C-0x10."""
+    hits = {}
+    for f in c.scan(0xFFFFFFFF, 0xA90187E0, maxsize=0x300):   # stp x0, x1, [sp, #0x18]
+        ops = c.ops(f)
+        if ("stp", "x0, x1, [sp, #0x18]") not in ops[:16]:
+            continue
+        movs = [m.groups() for o, a in ops[:16] if o == "mov" for m in [_MOVX.match(a)] if m]
+        chk = {d for d, src in movs if src == "2"}
+        out = {d for d, src in movs if src == "8"}
+        if len(chk) != 1 or len(out) != 1:
+            continue
+        r, o_ = chk.pop(), out.pop()
+        cs = [int(m.group(1), 16) for o, a in ops if o == "strb"
+              for m in [re.match(rf"^w{r}, \[x{o_}, #(0x[0-9a-f]+)\]$", a)] if m]
+        if len(cs) != 1:
+            continue
+        C = cs[0]
+        regs, two, inner = {}, False, None
+        for k, (o, a) in enumerate(ops):
+            m = _IMM.match(a)
+            if o == "mov" and m:
+                regs[m.group(2)] = int(m.group(3), 0)
+            m = re.match(rf"^w(\d+), \[x{o_}, #{C + 3:#x}\]$", a)
+            if o == "strb" and m and regs.get(m.group(1)) == 2:
+                two = True
+            if o == "mov" and a.startswith("w2, #") and k + 1 < len(ops) and ops[k + 1][0] == "bl" \
+                    and ("mov", f"x0, x{o_}") in ops[max(0, k - 4):k]:
+                inner = _imm(a)
+        if two and inner and inner < C and ("str", f"xzr, [x{o_}, #{C - 0x10:#x}]") in ops:
+            hits[f] = (C, inner)
+    f = _top([(c.ncallers(f), f) for f in hits], "ui_switch_new", floor=50)
+    C, inner = hits[f]
+    size = (C + 4 + 7) & ~7
+    slot = _rc_slot(c, size, "ui_switch on_change")
+    if slot != C - 0x10:
+        raise M.MachOError(f"ui_switch_new: setters fill {slot:#x}, Switch::new clears {C - 0x10:#x}")
+    return {"new": f, "checked": C, "size": size, "inner": inner, "slot": slot}
+
+
+def _rc_slot(c, size, what):
+    """Offset of the Rc<dyn Fn> slot Phoenix's setters fill most often on a value of `size` bytes: in
+    the 10 instructions before `mov w2, #size` (the move of the whole value out), a store of (data,
+    vtable) at X with the vtable register just set by `adrp; add xV, xV, #lo` (`stp xD, xV, [xS, #X]`
+    or `str xV, [xS, #X + 8]`). It must beat the runner-up 4 to 1, as phxpatch._lx_rc_slot.
+    2.0.101989: Switch 0x248, Button 0x2e8, Select 0x3a0."""
+    key = f"rc_slot:{size:#x}"
+    if key not in c.memo:
+        cnt = Counter()
+        for f in c.scan(0xFFFFFFFF, 0x52800002 | size << 5, maxsize=0x400):
+            ins = c.ins(f)
+            for k, x in enumerate(ins):
+                if not (x.mnemonic == "mov" and x.op_str == f"w2, #{size:#x}"):
+                    continue
+                win = ins[max(0, k - 10):k]
+                vt = {m.group(1) for y in win if y.mnemonic == "add"
+                      for m in [re.match(r"^(x\d+), \1, #", y.op_str)] if m}
+                for y in win:
+                    m = re.match(r"^x\d+, (x\d+), \[x\d+, #(0x[0-9a-f]+)\]$", y.op_str)
+                    if y.mnemonic == "stp" and m and m.group(1) in vt:
+                        cnt[int(m.group(2), 16)] += 1
+                    m = re.match(r"^(x\d+), \[x\d+, #(0x[0-9a-f]+)\]$", y.op_str)
+                    if y.mnemonic == "str" and m and m.group(1) in vt:
+                        cnt[int(m.group(2), 16) - 8] += 1
+        c.memo[key] = cnt
+    cnt = c.memo[key]
+    if not cnt:
+        raise M.MachOError(f"{what}: no Rc setter on a {size:#x}-byte value")
+    (slot, n), *rest = cnt.most_common(2)
+    if rest and rest[0][1] * 4 > n:
+        raise M.MachOError(f"{what}: slots {slot:#x} ({n}) and {rest[0][0]:#x} ({rest[0][1]}) are close")
+    if slot + 16 > size:
+        raise M.MachOError(f"{what}: slot {slot:#x} is outside the {size:#x}-byte value")
+    return slot
+
+
 def ui_switch_new(c):
-    """fn(id: x0 ptr, x1 len, checked: w2, out: x8 = Switch 0x258). Anchor: stores `checked` at
-    out+0x250 (`strb w20, [x19, #0x250]`), builds the id SharedString (tag 0x18) on the stack from
-    x0/x1 and memcpy's the 0x1e8-byte inner part; the most called such function."""
-    fs = c.scan(0xFFFFFC00, 0x39000000 | 0x250 << 10, maxsize=0x200)
-    good = [f for f in fs if ("stp", "x0, x1, [sp, #0x18]") in c.ops(f) and 0x1e8 in c.memcpy_sizes(f)]
-    return _top([(c.ncallers(f), f) for f in good], "ui_switch_new", floor=50)
+    """fn(id: x0 ptr, x1 len, checked: w2, out: x8 = Switch): see _switch."""
+    return _switch(c)["new"]
 
 
 def _switch_inner(c, pred, what):
-    """A setter on the Switch's 0x1e8-byte inner part: scored by call sites that memcpy a whole
-    0x258-byte Switch soon after (Switch::label/description are inlined into callers on 101652)."""
-    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x1E8 << 5, maxsize=0x200)
+    """A setter on the Switch's inner part: scored by call sites that memcpy a whole Switch soon
+    after (Switch::label/description are inlined into callers since 2.0.101652)."""
+    sw = _switch(c)
+    fs = c.scan(0xFFFFFFFF, 0x52800002 | sw["inner"] << 5, maxsize=0x200)
     good = [f for f in fs if pred(c.ops(f)[:24])]
     scored = []
     for f in good:
         n = 0
         for s in c.sites(f):
             nxt = c.img.disasm(s, s + 0x80)
-            if any(x.mnemonic == "mov" and x.op_str == "w2, #0x258" for x in nxt):
+            if any(x.mnemonic == "mov" and x.op_str == f"w2, #{sw['size']:#x}" for x in nxt):
                 n += 1
         scored.append((n, f))
     return _top(scored, what, floor=10)
@@ -1106,27 +1239,48 @@ def ui_switch_inner_description(c):
 
 
 def ui_button_new(c):
-    """fn(id: x0 ptr, x1 len, label: x2 = &SharedString, out: x8 = Button 0x330). Leaf: label copied
-    to out+0x1d0, id SharedString {tag 0x18 at +0x1b0, ptr/len at +0x1b8}. Anchor: the most-called
-    leaf with `strb wN, [x8, #0x1b0]` and `stp x0, x1, [x8, #0x1b8]`."""
-    fs = c.scan(0xFFFFFFE0, 0x39000000 | 0x1B0 << 10 | 8 << 5, maxsize=0x200)
-    good = [f for f in fs if ("stp", "x0, x1, [x8, #0x1b8]") in c.ops(f)
-            and not any(m == "bl" for m, _ in c.ops(f))]
+    """fn(id: x0 ptr, x1 len, label: x2 = &SharedString, out: x8 = Button). Leaf: copies the label
+    (`ldr q0, [x2]` early) and stores the id as a static SharedString (`mov wN, #0x18; strb wN,
+    [x8, #T]; stp x0, x1, [x8, #T + 8]`): T 0x1b0 on 2.0.101652, 0x1c0 on 2.0.101989 (label 0x1d0,
+    0x1e0). Anchor: the most-called leaf of that shape with T + 0x18 inside the Button."""
+    size = _button_size(c)
+    good = []
+    for f in c.scan(0xFFC07FFF, 0xA9000000 | 1 << 10 | 8 << 5, maxsize=0x200):   # stp x0, x1, [x8, #imm]
+        ops = c.ops(f)
+        if any(o == "bl" for o, _ in ops) or ("ldr", "q0, [x2]") not in ops[:4]:
+            continue
+        regs = {}
+        for o, a in ops:
+            m = _IMM.match(a)
+            if o == "mov" and m:
+                regs[m.group(2)] = int(m.group(3), 0)
+            m = re.match(r"^x0, x1, \[x8, #(0x[0-9a-f]+)\]$", a)
+            if o == "stp" and m:
+                t = int(m.group(1), 16) - 8
+                if t + 0x18 <= size and any(
+                        o2 == "strb" and regs.get(m2.group(1)) == 0x18 for o2, a2 in ops
+                        for m2 in [re.match(rf"^w(\d+), \[x8, #{t:#x}\]$", a2)] if m2):
+                    good.append(f)
+                break
     return _top([(c.ncallers(f), f) for f in good], "ui_button_new", floor=200)
 
 
-BUTTON_SIZE = 0x330   # the Button ui_child_button moves (docs/mac-ui-abi.md)
+def _button_size(c):
+    """The Button's size: what its into_any moves (_type_into_any)."""
+    return _type_into_any(c, BUTTON_TYPE, "ui_button")[1]
+
+
 _STORE = {"strb": 1, "sturb": 1, "strh": 2, "sturh": 2, "str": 0, "stur": 0}
 _IMM = re.compile(r"^([wx])(\d+), #(-?0x[0-9a-f]+|-?\d+)$")
 _ADDSP = re.compile(r"^x(\d+), (sp|x29|x\d+), #(0x[0-9a-f]+|\d+)(, lsl #12)?$")
 _MEM = re.compile(r"^([wx](?:\d+|zr)), \[(sp|x\d+)(?:, #(-?0x[0-9a-f]+|-?\d+))?\]$")
 
 
-def _frame_stores(c, site, fend, out_reg="8"):
+def _frame_stores(c, site, fend, size, out_reg="8"):
     """[(offset, bytes, value)] stored into the value a call at `site` returns through x8 (a stack
     slot, sp or x29 based): the call site's own writes after the call, following the value through
     memcpy moves (`bl` with x0, x1 = stack slots and a constant w2) to the slot it is moved to.
-    Only constant values (`mov wN, #imm`, wzr) are kept. Stops at any other call or branch."""
+    Offsets 0..size count (size: the value's). Only constant values (`mov wN, #imm`, wzr) are kept. Stops at any other call or branch."""
     ptrs, consts = {"31": ("sp", 0)}, {}
 
     def track(x):
@@ -1189,7 +1343,7 @@ def _frame_stores(c, site, fend, out_reg="8"):
                     v = 0 if r[1:] == "zr" else consts.get(r[1:])
                     n = _STORE[x.mnemonic] or (8 if r[0] == "x" else 4)
                     for buf in bufs:
-                        if buf[0] == b[0] and 0 <= at - buf[1] < BUTTON_SIZE:
+                        if buf[0] == b[0] and 0 <= at - buf[1] < size:
                             if v is not None:
                                 out.append((at - buf[1], n, v & ((1 << 8 * n) - 1)))
                             break
@@ -1220,7 +1374,7 @@ def _button_style(c):
     Callers write them into the Button they got back through x8, or into the copy a memcpy moved
     it to (`add x8, sp, #A; bl new; mov w8, #8; strb w8, [sp, #A + 0x32c]`, or
     `bl memcpy(sp + B, sp + A, 0x312); mov w8, #icon; strh w8, [sp, #B + 0x312]`)."""
-    new = ui_button_new(c)
+    new, size = ui_button_new(c), _button_size(c)
     regs, ffff, twos = {}, set(), set()
     for x in c.ins(new):
         m = _IMM.match(x.op_str)
@@ -1239,7 +1393,7 @@ def _button_style(c):
             fend = c.img.func_of(site)[1]
         except M.MachOError:
             continue
-        for off, n, v in _frame_stores(c, site, fend):
+        for off, n, v in _frame_stores(c, site, fend, size):
             if n == 2 and v != 0xFFFF:
                 words[off] += 1
             elif n == 1:
@@ -1248,74 +1402,141 @@ def _button_style(c):
     scale = _top([(bytes_.get(o, Counter())[1], o) for o in twos], "ui_button_scale", ratio=2.0, floor=5)
     variant = _top([(len([v for v in vs if v < 16]), o) for o, vs in bytes_.items()], "ui_button_variant",
                    ratio=1.5, floor=4)
-    if len({icon, scale, variant}) < 3 or max(icon + 2, scale + 1, variant + 1) > BUTTON_SIZE:
+    if len({icon, scale, variant}) < 3 or max(icon + 2, scale + 1, variant + 1) > size:
         raise M.MachOError(f"button style fields overlap: icon {icon:#x}, scale {scale:#x}, variant {variant:#x}")
     return {"ui_button_icon": icon, "ui_button_scale": scale, "ui_button_variant": variant}
 
 
-def _select_setter(c, off, what):
-    """Select::<setter>(out: x8, select: x0, arg: x1): `add xN, xSelect, #off` early on, then the
-    0x470-byte Select is memcpy'd to out. The most-called such setter per field offset."""
-    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x470 << 5, maxsize=0x200)
-    good = [f for f in fs if any(m == "add" and re.match(rf"^x\d+, x\d+, #{off:#x}$", o) for m, o in c.ops(f)[:20])]
-    return _top([(c.ncallers(f), f) for f in good], what, floor=10)
+@_cached
+def _select(c):
+    """Select::new, its setters and the SelectOption size, by shape, on the Select whose size the
+    into_any naming leyline's Select gives (0x470 on 2.0.101652, 0x478 on 2.0.101989):
+      new      fn(id: x0 ptr, x1 len, out: x8): calls the inner-part builder Switch::new calls second
+               (the one taking the id), builds the id on its stack (`stp x0, x1, [sp, #0x18]`) and
+               stores fields up to the Select's end (its highest store through out lies in
+               0x400..size; Switch::new's own stay below); the most called such function.
+      value    fn(out: x8, select: x0, value: x1 = &Option<SharedString>): `ldrb wN, [x1]; cmp wN,
+               #0xff` (None) early, then `add x0, x19, #V`.
+      options  fn(out: x8, select: x0, options: x1 = &Vec<SelectOption>): the end of the options,
+               ptr + len * O (`ldr xL, [x1, #0x10]; mov wK, #O; madd`): O is the SelectOption size.
+      label    fn(out: x8, select: x0, label: x1 = &SharedString): drops the old label (`add x0, x0,
+               #L; bl drop`) and copies the 0x18-byte SharedString from x1 there (`ldr q0, [x1'];
+               str q0, [xL]; ldr x8, [x1', #0x10]; str x8, [xL, #0x10]`). Several string fields
+               share that shape; Phoenix sets the label first (`Select::new(id).label(..)`): of
+               them, the one called first after Select::new at most of its call sites, by 2 to 1
+               (2.0.101989: +0x300 at 60 sites, +0x2e8 at 18).
+    Setters are functions of <= 0x200 bytes that end by moving the whole Select out (memcpy, size
+    in w2); each is the most called of its shape. 2.0.101989: label +0x300, value +0x2a0,
+    options +0x200, SelectOption 0x138."""
+    size = _type_into_any(c, SELECT_TYPE, "ui_select")[1]
+    inner_new = c.calls(ui_switch_new(c))[1]
+    news = []
+    for f in c.caller_funcs(inner_new):
+        if c.size(f) > 0x400:
+            continue
+        ops = c.ops(f)
+        if ("stp", "x0, x1, [sp, #0x18]") not in ops[:16]:
+            continue
+        out = {m.group(1) for o, a in ops[:16] if o == "mov" for m in [re.match(r"^(x\d+), x8$", a)] if m}
+        hi = [int(m.group(1), 16) for o, a in ops if o.startswith("st") and len(out) == 1
+              for m in [re.search(rf"\[{next(iter(out))}, #(0x[0-9a-f]+)\]", a)] if m]
+        if hi and 0x400 <= max(hi) < size:
+            news.append(f)
+    new = _top([(c.ncallers(f), f) for f in news], "ui_select_new", floor=5)
+    value, options, label = [], [], []
+    for f in c.scan(0xFFFFFFFF, 0x52800002 | size << 5, maxsize=0x200):
+        ops = c.ops(f)
+        if f"w2, #{size:#x}" not in [a for o, a in ops if o == "mov"]:
+            continue
+        head = ops[:14]
+        if any(o == "ldrb" and re.match(r"^(w\d+), \[x1\]$", a) for o, a in head) and \
+                any(o == "cmp" and a.endswith(", #0xff") for o, a in head):
+            value.append(f)
+            continue
+        if any(o == "ldr" and a.endswith("[x1, #0x10]") for o, a in head) and any(o == "madd" for o, _ in head):
+            opt = [_imm(a) for o, a in head if o == "mov" and re.match(r"^w\d+, #0x[0-9a-f]+$", a)]
+            if len(opt) == 1:
+                options.append((f, opt[0]))
+            continue
+        x1 = {m.group(1) for o, a in head if o == "mov" for m in [re.match(r"^(x\d+), x1$", a)] if m}
+        for k in range(len(head) - 3):
+            m = re.match(r"^x0, x0, #(0x[0-9a-f]+)$", head[k][1])
+            if head[k][0] != "add" or not m or head[k + 1][0] != "bl" or len(x1) != 1:
+                continue
+            r = next(iter(x1))
+            if head[k + 2] == ("ldr", f"q0, [{r}]") and head[k + 3][0] == "str" and head[k + 3][1].startswith("q0, ["):
+                label.append((f, int(m.group(1), 16)))
+            break
+    v = _top([(c.ncallers(f), f) for f in value], "ui_select_value", floor=10)
+    o = _top([(c.ncallers(f), f) for f, _ in options], "ui_select_options", floor=10)
+    # The label is set first: at Select::new's call sites (all its copies), the first of these
+    # string setters called after it.
+    shaped, first = dict(label), Counter()
+    for n in news:
+        for site in c.sites(n):
+            for x in c.img.disasm(site + 4, site + 0x300):
+                if x.mnemonic == "bl" and c.resolve(int(x.op_str[1:], 16)) in shaped:
+                    first[c.resolve(int(x.op_str[1:], 16))] += 1
+                    break
+    lab = _top([(k, f) for f, k in first.items()], "ui_select_label", ratio=2, floor=10)
+    return {"size": size, "new": new, "value": v, "options": o, "label": lab,
+            "option_size": dict(options)[o], "label_off": dict(label)[lab]}
 
 
 def ui_select_label(c):
-    """Select::label(out: x8, select: x0, label: x1 = &SharedString): field at +0x2f8."""
-    return _select_setter(c, 0x2F8, "ui_select_label")
+    """Select::label(out: x8, select: x0, label: x1 = &SharedString): see _select."""
+    return _select(c)["label"]
 
 
 def ui_select_value(c):
-    """Select::value(out: x8, select: x0, value: x1): field at +0x298."""
-    return _select_setter(c, 0x298, "ui_select_value")
+    """Select::value(out: x8, select: x0, value: x1): see _select."""
+    return _select(c)["value"]
 
 
 def ui_select_options(c):
-    """Select::options(out: x8, select: x0, options: x1 = &Vec<SelectOption>): field at +0x1f8."""
-    return _select_setter(c, 0x1F8, "ui_select_options")
+    """Select::options(out: x8, select: x0, options: x1 = &Vec<SelectOption>): see _select."""
+    return _select(c)["options"]
 
 
 def ui_select_new(c):
-    """fn(id: x0 ptr, x1 len, out: x8 = Select 0x470). Anchor: at Select::label's call sites, the
-    nearest earlier call to a function that puts (x0, x1) into an id SharedString on its stack
-    (`stp x0, x1, [sp, #0x18]`); majority vote."""
-    lab = ui_select_label(c)
-    votes = Counter()
-    for s in c.sites(lab):
-        f = c.img.func_of(s)[0]
-        prev = [x for x in c.img.disasm(max(f, s - 0x100), s) if x.mnemonic == "bl"]
-        for x in reversed(prev):
-            t = c.resolve(int(x.op_str[1:], 16))
-            try:
-                if ("stp", "x0, x1, [sp, #0x18]") in c.ops(t)[:16]:
-                    votes[t] += 1
-                    break
-            except M.MachOError:
-                continue
-    return _top([(n, t) for t, n in votes.items()], "ui_select_new", ratio=2, floor=5)
+    """fn(id: x0 ptr, x1 len, out: x8 = Select): see _select."""
+    return _select(c)["new"]
 
 
 def ui_select_option_new(c):
-    """fn(value: x0 ptr, x1 len, label: x2 = &SharedString, out: x8 = SelectOption 0x138). Anchor:
-    the most-called <=0x100-byte function writing `str wN, [x20, #0x130]` and
-    `strb wzr, [x20, #0x134]` (the option's tail fields)."""
-    fs = c.scan(0xFFFFFFFF, 0x39000000 | 0x134 << 10 | 20 << 5 | 31, maxsize=0x100)
-    good = [f for f in fs if any(m == "str" and re.match(r"^w\d+, \[x20, #0x130\]$", o) for m, o in c.ops(f))]
+    """fn(value: x0 ptr, x1 len, label: x2 = &SharedString, out: x8 = SelectOption, O bytes).
+    Anchor: the most-called <=0x100-byte function writing the option's tail fields,
+    `str wN, [x20, #O - 8]` and `strb wzr, [x20, #O - 4]` (O from Select::options, 0x138)."""
+    o = _select(c)["option_size"]
+    fs = c.scan(0xFFFFFFFF, 0x39000000 | (o - 4) << 10 | 20 << 5 | 31, maxsize=0x100)
+    good = [f for f in fs if any(m == "str" and re.match(rf"^w\d+, \[x20, #{o - 8:#x}\]$", a) for m, a in c.ops(f))]
     return _top([(c.ncallers(f), f) for f in good], "ui_select_option_new", floor=10)
+
+
+TEXT_INPUT_SIZE = 0x310   # the TextInput whose layout ui_text_input_new/placeholder rely on
+
+
+def _text_input_size(c):
+    """The TextInput's size (_type_into_any). The two finders below rely on its layout (entity at
+    +0x298, placeholder at +0x1d8), the same from 2.0.101652 to 2.0.101989: another size stops them."""
+    n = _type_into_any(c, TEXT_INPUT_TYPE, "ui_text_input")[1]
+    if n != TEXT_INPUT_SIZE:
+        raise M.MachOError(f"ui_text_input: TextInput is {n:#x} bytes, the finders know {TEXT_INPUT_SIZE:#x}")
+    return n
 
 
 def ui_text_input_new(c):
     """fn(field: x0 = &Entity<FieldState>, out: x8 = TextInput 0x310): clones the entity into
     out+0x298 first (`add x8, x8, #0x298; bl clone`). Anchor: most-called function doing that add
     within its first 0x20 bytes."""
+    _text_input_size(c)
     fs = c.scan(0xFFFFFFFF, 0x91000000 | 0x298 << 10 | 8 << 5 | 8, maxsize=0x200, maxpos=0x20)
     return _top([(c.ncallers(f), f) for f in fs], "ui_text_input_new", ratio=3, floor=50)
 
 
 def ui_text_input_placeholder(c):
     """TextInput::placeholder(out: x8, input: x0, text: x1): field at +0x1d8, memcpy's the 0x310 input."""
-    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x310 << 5, maxsize=0x200)
+    fs = c.scan(0xFFFFFFFF, 0x52800002 | _text_input_size(c) << 5, maxsize=0x200)
     good = [f for f in fs if any(o.endswith("#0x1d8]") or o.endswith(", #0x1d8") for _, o in c.ops(f)[:20])]
     return _top([(c.ncallers(f), f) for f in good], "ui_text_input_placeholder", floor=5)
 
@@ -1346,8 +1567,9 @@ def ui_entity_map_get(c):
 def ui_update_entity(c):
     """fn(app: x0, entity: x1, type name: x2, len: x3, env: x4, vtable: x5): App::update_entity (dyn).
     Anchor: of the calls that follow loading "mana_gpui::field_state::FieldState" into x2 with its
-    length in x3, the most frequent one that starts by incrementing App+0x5e0 (the pending-update
-    counter; panics with the same type name are the other calls)."""
+    length in x3, the most frequent one that starts by incrementing an App counter (the
+    pending-update counter, App+0x5e0 on 2.0.101652, +0x5e8 on 2.0.101989; panics with the same
+    type name are the other calls). Checked: FieldState::new bumps the same counter."""
     votes = Counter()
     for s in c.img.strings(FIELD_STATE):
         for site in c.img.refs(s):
@@ -1362,10 +1584,26 @@ def ui_update_entity(c):
                     break
     def bumps(t):
         try:
-            return any(m == "ldr" and o.endswith("[x0, #0x5e0]") for m, o in c.ops(t)[:16])
+            return _app_bump(c, t) is not None
         except M.MachOError:
             return False
-    return _top([(n, t) for t, n in votes.items() if bumps(t)], "ui_update_entity", ratio=2, floor=3)
+    t = _top([(n, t) for t, n in votes.items() if bumps(t)], "ui_update_entity", ratio=2, floor=3)
+    k = _app_bump(c, _field_state_new_any(c))
+    if _app_bump(c, t) != k:
+        raise M.MachOError(f"ui_update_entity: {t:#x} bumps App+{_app_bump(c, t):#x}, FieldState::new App+{k}")
+    return t
+
+
+def _app_bump(c, f):
+    """K when f starts (first 16 instructions) by incrementing App+K: `ldr xN, [x0, #K];
+    add xN, xN, #1; str xN, [x0, #K]`; else None."""
+    ops = c.ops(f)[:16]
+    for k in range(len(ops) - 2):
+        m = re.match(r"^(x\d+), \[x0, #(0x[0-9a-f]+)\]$", ops[k][1])
+        if ops[k][0] == "ldr" and m and ops[k + 1] == ("add", f"{m.group(1)}, {m.group(1)}, #1") \
+                and ops[k + 2] == ("str", ops[k][1]):
+            return int(m.group(2), 16)
+    return None
 
 
 @_cached
@@ -1389,10 +1627,12 @@ def ui_field_state_new(c):
     """fn(app: x0, window: x1, out: x8 = Entity<FieldState> 0x20). The phxpatch rule carried over:
     every App::new::<FieldState> calls one small helper naming "mana_gpui::field_state::FieldState"
     (the most-called such helper); of its 0x150..0x400-byte callers the ones with the fewest calls
-    are plain FieldState::new, and the most-called copy is taken. Checked: bumps App+0x5e0."""
+    are plain FieldState::new, and the most-called copy is taken. Checked: it bumps the App counter
+    App::update_entity bumps (_app_bump; ui_update_entity checks the two agree)."""
     f = _field_state_new_any(c)
-    if not any(m == "ldr" and o.endswith("[x0, #0x5e0]") for m, o in c.ops(f)[:16]):
-        raise M.MachOError(f"ui_field_state_new: {f:#x} does not bump App+0x5e0")
+    if _app_bump(c, f) is None:
+        raise M.MachOError(f"ui_field_state_new: {f:#x} does not bump an App counter")
+    ui_update_entity(c)
     return f
 
 
@@ -2844,16 +3084,74 @@ def build(img, problems=None, progress=None):
     return out
 
 
-def fields(img):
-    """Struct offsets read out of the code: {settings_page_off, settings_prev_off, menu_ctx_message,
-    footer_text_size, footer_text_colour, request_frame_force, row_message_id, listeners_mouse_down,
-    app_propagate, listeners_mouse_move, style_* (StyleRefinement offsets, _style_layout),
-    interactivity_element_id, content_props_message_id, ui_button_variant/scale/icon (_button_style)}.
-    menu_ctx_message is left out (and context_menu.cpp stays off) when its locator fails."""
+def _native_fields(c):
+    """The widget layout native_page.cpp builds pages with, under the names Windows and Linux use:
+    ui_style_box (_style_box; Div::flex and flex_col must load the same box), ui_switch_size/inner/
+    slot (_switch), ui_button_size/slot, ui_select_size/slot (the into_any naming the type, and
+    _rc_slot), ui_select_option_size (Select::options), ui_text_input_size. All or nothing: a
+    missing one turns the pages off in the runtime anyway."""
+    ui_flex(c), ui_flex_col(c)
+    sw, sel = _switch(c), _select(c)
+    btn = _button_size(c)
+    return {
+        "ui_style_box": _style_box(c)[1],
+        "ui_switch_size": sw["size"], "ui_switch_inner": sw["inner"], "ui_switch_slot": sw["slot"],
+        "ui_button_size": btn, "ui_button_slot": _rc_slot(c, btn, "ui_button on_click"),
+        "ui_select_size": sel["size"], "ui_select_slot": _rc_slot(c, sel["size"], "ui_select on_change"),
+        "ui_select_option_size": sel["option_size"],
+        "ui_text_input_size": _text_input_size(c),
+    }
+
+
+def _style_checked(c):
+    """_style_layout, checked against the Div setters found by their own stores: Div::flex writes
+    display (+0x277), flex_col flex_direction (+0x278), items_center align_items (+0x279, Center
+    4) and gap the gap (+0x1b8), each through the style box. The layout read from StyleRefinement's
+    Debug impl must name those offsets for those fields, else none of it is used."""
+    lay = _style_layout(c)
+    for f in (ui_flex, ui_flex_col, ui_items_center, ui_gap):
+        f(c)
+    want = {"display": 0x277, "flex_direction": 0x278, "align_items": 0x279, "gap": 0x1B8}
+    bad = {k: lay.get(k) for k, v in want.items() if lay.get(k) != v}
+    if bad:
+        raise M.MachOError(f"StyleRefinement Debug layout disagrees with the Div setters: {bad}")
+    return lay
+
+
+# Fields a map carries, besides the style_* ones (on when _style_checked passes). fields(img,
+# all_fields=True) also returns the others, read by finders that are not yet checked on current
+# builds (2.0.101989 on): they stay out of maps until they are.
+FIELDS_ON = {
+    "settings_page_off", "settings_prev_off",
+    "ui_style_box", "ui_element_id", "ui_switch_size", "ui_switch_inner", "ui_switch_slot",
+    "ui_button_size", "ui_button_slot", "ui_select_size", "ui_select_slot", "ui_select_option_size",
+    "ui_text_input_size", "ui_button_variant", "ui_button_scale", "ui_button_icon",
+}
+
+
+def fields(img, all_fields=False, problems=None):
+    """Struct offsets read out of the code: {settings_page_off, settings_prev_off, the widget layout
+    (_native_fields), ui_element_id (_element_id), ui_button_variant/scale/icon (_button_style),
+    menu_ctx_message, footer_text_size, footer_text_colour, request_frame_force, row_message_id,
+    listeners_mouse_down, app_propagate, listeners_mouse_move, style_* (StyleRefinement offsets,
+    _style_layout, on when _style_checked passes), content_props_message_id}. Only FIELDS_ON and
+    the checked style_* are returned unless all_fields; the others are named in problems (a list,
+    when given). menu_ctx_message is left out (and
+    context_menu.cpp stays off) when its locator fails."""
     c = img.__dict__.get("_ui_ctx") or _Ctx(img)
     img._ui_ctx = c
     _, _, page, prev = _page_change(c)
     out = {"settings_page_off": page, "settings_prev_off": prev}
+    try:   # a failure here must not drop the other fields
+        out.update(_native_fields(c))
+    except (M.MachOError, KeyError, IndexError, ValueError, TypeError, AttributeError) as e:
+        if problems is not None:
+            problems.append(f"native page fields: {e}")
+    try:
+        out["ui_element_id"] = _element_id(c)
+    except M.MachOError as e:
+        if problems is not None:
+            problems.append(f"field ui_element_id: {e}")
     try:
         out["menu_ctx_message"] = _menu_ctx_message(c)
     except M.MachOError:
@@ -2874,11 +3172,19 @@ def fields(img):
         out["content_props_message_id"] = _content_props_message_id(c)
     except M.MachOError:
         pass
+    on = set(FIELDS_ON)
     try:
-        for k, v in _style_layout(c).items():
+        for k, v in _style_checked(c).items():
             out["interactivity_element_id" if k == "element_id" else "style_" + k] = v
-    except M.MachOError:
-        pass
+            on.add("style_" + k)
+    except M.MachOError as e:
+        if problems is not None:
+            problems.append(f"style fields: {e}")
+        try:
+            for k, v in _style_layout(c).items():
+                out["interactivity_element_id" if k == "element_id" else "style_" + k] = v
+        except M.MachOError:
+            pass
     try:   # optional: text buttons without them; a failure here must not drop the other fields
         out.update(_button_style(c))
     except (M.MachOError, KeyError, IndexError, ValueError, TypeError, AttributeError):
@@ -2889,7 +3195,12 @@ def fields(img):
             out["listeners_mouse_move"] = move
     except M.MachOError:
         pass
-    return out
+    if all_fields:
+        return out
+    off = sorted(k for k in out if k not in on)
+    if off and problems is not None:
+        problems.append(f"fields off until checked on current builds: {', '.join(off)}")
+    return {k: v for k, v in out.items() if k in on}
 
 
 def build_map(app, progress=None):
@@ -2901,7 +3212,7 @@ def build_map(app, progress=None):
     problems = []
     syms = build(img, problems, progress)
     try:
-        flds = fields(img)
+        flds = fields(img, problems=problems)
     except (M.MachOError, ImportError, AttributeError, KeyError, IndexError, ValueError, TypeError) as e:
         flds = {}
         problems.append(f"fields: {e}")
@@ -2921,8 +3232,9 @@ def main():
     for name in SYMBOLS:
         print(f"  {name:32s} {found[name]:#x}" if name in found else f"  {name:32s} MISSING")
     try:
-        for k, v in fields(img).items():
-            print(f"  field {k:26s} {v:#x}")
+        on = fields(img, problems=problems)
+        for k, v in fields(img, all_fields=True).items():
+            print(f"  field {k:26s} {v:#x}" + ("" if k in on else "   (off)"))
     except M.MachOError as e:
         problems.append(f"fields: {e}")
     print(f"{len(found)} of {len(SYMBOLS)} found")
