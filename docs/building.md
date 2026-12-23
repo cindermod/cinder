@@ -157,9 +157,14 @@ line then says not to share it.
 | What | Command |
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
-| C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
+| C++ tests (Linux; `qjs_smoke` and `perf_bench` after a build) | `sh runtime/test/<name>.sh`, each |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
+
+`runtime/test/perf_bench.sh` measures what Cinder costs on the objects of the last build (the plugins' start, READY of 3.6 and
+12 MB, 50 messages of history, the message menu, the message cache, the library's size) and prints one line of JSON. It fails
+only when something became several times slower. For before and after, build `main` in a worktree of its own and give the script
+that `runtime` folder: `sh runtime/test/perf_bench.sh ../cinder-main/runtime`.
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
