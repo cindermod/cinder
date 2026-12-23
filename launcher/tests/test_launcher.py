@@ -821,6 +821,61 @@ def test_config_app_access_is_soft(tmp_path):
     assert e.run() == 0 and len(e.patcher_calls) == 1   # the auto build counts as current
 
 
+def access_choice(e, tmp_path, on):
+    """save_app_access with both files in tmp_path; (launcher.json, install.json or None) after it."""
+    record = str(tmp_path / "install.json")
+    with mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "RECORD_PATH", record):
+        cinder.save_app_access(on)
+    return tuple(json.load(open(p, encoding="utf-8")) if os.path.exists(p) else None for p in (e.config, record))
+
+
+def test_set_app_access_keeps_every_other_setting(tmp_path):
+    e = Env(tmp_path)
+    assert access_choice(e, tmp_path, True) == ({"app_access": True}, None)   # no files yet: no install.json made up
+    e.configure(source="X:\\Phoenix", pin="phoenix-2.0.7", app_access=True)
+    write(str(tmp_path / "install.json"), json.dumps({"mode": "Replace", "gate": "Open"}))
+    assert access_choice(e, tmp_path, False) == (
+        {"source": "X:\\Phoenix", "pin": "phoenix-2.0.7", "app_access": False}, {"mode": "Replace", "gate": "Leave"})
+    assert access_choice(e, tmp_path, True)[1]["gate"] == "Open"
+
+
+def test_set_app_access_and_files_it_cannot_read(tmp_path):
+    e = Env(tmp_path)
+    write(e.config, '{"source": "X:')
+    write(str(tmp_path / "install.json"), "{broken")
+    with mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+         mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")):
+        cinder.save_app_access(False)
+        assert json.load(open(e.config)) == {"app_access": False}
+        assert open(e.config + ".broken").read() == '{"source": "X:'
+        assert open(tmp_path / "install.json").read() == "{broken"
+        # there, but it can't be opened: never written over
+        try:
+            with mock.patch("builtins.open", side_effect=PermissionError(13, "in use")):
+                cinder.save_app_access(True)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("no error for a file it could not open")
+        assert json.load(open(e.config)) == {"app_access": False}
+
+
+def test_set_app_access_counts_for_the_same_run(tmp_path):
+    e = Env(tmp_path)
+    e.configure(app_access=False)
+    seen = []
+    with mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "setup_logging"), \
+         mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+         mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")), \
+         mock.patch.object(cinder, "show_notes"), \
+         mock.patch.object(cinder, "launch", lambda a: seen.append(a.app_access) or setattr(a, "started", None) or 0):
+        assert cinder.main(["--build-only", "--set-app-access", "on"]) == 0
+        assert json.load(open(e.config))["app_access"] is True
+        assert cinder.main(["--build-only", "--set-app-access", "off"]) == 0
+        assert json.load(open(e.config))["app_access"] is False
+    assert seen == ["auto", False]
+
+
 def test_config_app_access_change_rebuilds(tmp_path):
     e = Env(tmp_path)
     make_build(e.build, e.src_dir, e.runtime, app_access=True, phash=buildinfo.patcher_hash())
@@ -1668,6 +1723,21 @@ def test_the_paused_update_question_writes_an_install_request_only_on_yes(tmp_pa
             assert (got["version"], got["build"], got["discord"]) == ("0.15.0", "0.15.0+def", "2.0.7")
         if os.path.exists(request):
             os.remove(request)
+
+
+def test_the_installer_window_knows_what_compat_says_about_access(tmp_path):
+    """installer/build.py access_versions: every version with a gate flag, read by installer.cpp line by line."""
+    import importlib.util
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    spec = importlib.util.spec_from_file_location("installer_build", os.path.join(repo, "installer", "build.py"))
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    compat = tmp_path / "compat.json"
+    compat.write_text(json.dumps({
+        "windows-x86_64": {"builds": {"2.0.1": {"gate": True}, "2.0.2": {"gate": False}, "2.0.3": {}, "2.0.4": {"gate": True}}},
+        "linux-x86_64": {"builds": {"2.0.5": {"gate": True}}}}))
+    assert build.access_versions(str(compat)) == "2.0.1 yes\n2.0.2 no\n2.0.4 yes\n"
+    build.access_versions()   # the repo's own list can be read
 
 
 if __name__ == "__main__":  # minimal runner when pytest is not installed

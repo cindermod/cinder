@@ -167,6 +167,20 @@ def test_refresh_build(built, tmp_path, monkeypatch):
         assert mapapply.refresh_build(str(build), cache, lock) == (None, "") and hits == []    # not stale: no request
 
 
+def test_refresh_build_keeps_the_access_edits_of_a_build(built, tmp_path, monkeypatch):
+    build, _ = built
+    info = json.loads((build / "build.json").read_text())
+    ours = {"file": "Discord.exe", "patch": "app-access", "rva": "0x1020", "offset": "0x20", "old": "00", "new": "01"}
+    info.update(app_access="auto", gate_open=True, edits=info["edits"] + [ours])   # as update.py adds them to a map's
+    (build / "build.json").write_text(json.dumps(info))
+    tree(str(tmp_path / "srv"), [new_map()])
+    with serve(str(tmp_path / "srv")) as (base, _):
+        monkeypatch.setenv("CINDER_MAP_URL", base)
+        assert mapapply.refresh_build(str(build), str(build.parent / "maps")) == (["brand_new"], "")
+    after = json.loads((build / "build.json").read_text())
+    assert after["app_access"] == "auto" and after["gate_open"] is True and after["edits"] == edits() + [ours]
+
+
 def test_refresh_build_leaves_a_map_with_other_edits_for_the_next_build(built, tmp_path, monkeypatch):
     build, _ = built
     e = edits()

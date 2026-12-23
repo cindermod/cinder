@@ -613,7 +613,8 @@ def add_signed(plan, signed, tested):
     made is that folder, byte by byte, and the folder is still the tested and signed one."""
     sums = [(Path(folder) / sign_release.SUMS).read_bytes() for folder in (plan["dl"], signed)]
     if sums[0] != sums[1]:
-        raise ValueError("the release made from --dist is not the signed one: other files, or another commit")
+        raise ValueError("the release made from --dist is not the signed one: other files, another commit, "
+                         "or another --older than its dry run had")
     sign_release.check(Path(REPO), Path(signed), tested)     # again: making the release took a while
     for name in SIGNED_ASSETS:
         dst = os.path.join(plan["out"], "assets", name)

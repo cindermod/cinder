@@ -11,7 +11,7 @@
 #   -Update        newest Cinder release (and the tested Phoenix if this script installed Phoenix)
 #   -Repair        reinstall the current release (with -Mode: switch modes)
 #   -Uninstall     remove Cinder and put back everything it changed (-Purge: also settings,
-#                  -KeepPhoenix: keep a Phoenix this script downloaded)
+#                  -KeepPhoenix: keep a Phoenix this script downloaded, as -Yes does too)
 #   -CheckUpdate   is the Discord build installed (or offered) supported by a Cinder release? If not,
 #                  ask: pause Cinder, skip the Discord update, or uninstall (-Gui: in a window)
 #   -Mode Replace|Alongside   opening Discord opens Cinder (default), or Cinder next to stock Discord
@@ -22,7 +22,8 @@
 #                  "Cinder PTB" in the Start Menu, and never Discord's shortcuts or discord:// links.
 #                  Its own install.ps1 (in that folder) knows its channel.
 #   -Dir DIR       where a downloaded Phoenix goes (default %LOCALAPPDATA%\Cinder\phoenix)
-#   -Gate Open|Leave   open Discord's access gate where Cinder's patch is ported (default Open)
+#   -Gate Open|Leave   let you in where Discord shows "No Access", on the versions of Discord Cinder
+#                  can do that on, or leave that page alone. Without it: asked, else the last choice, else Open
 #   -Desktop       also a desktop shortcut
 #   -Yes           no questions (defaults); -Verbose every command; -DryRun change nothing
 #   -Detailed      also show what was found, the plan, a menu of Phoenix builds and the mode, and the
@@ -121,7 +122,7 @@ if ($script:Uni) {
 $script:Steps = New-Object System.Collections.ArrayList
 # Set-StrictMode: every script-wide value exists from the start.
 $script:Man = $null; $script:Release = $null; $script:ReleaseBuild = $null; $script:PickPhx = $null
-$script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null
+$script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
 $script:PlanTop = -1
@@ -1099,12 +1100,13 @@ function Version-Ge([string]$A, [string]$B) { return ([version]$A) -ge ([version
 
 # Compat BUILD: @{ status = ok|partial|unlisted; cinder; gate; unlisted = pause|try }
 function Compat([string]$Build) {
-    $r = @{ status = 'unlisted'; cinder = $null; gate = $false; unlisted = 'pause' }
+    $r = @{ status = 'unlisted'; cinder = $null; gate = $null; unlisted = 'pause' }   # gate $null: not known
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if (-not $d) { return $r }
     if ($d.Value.PSObject.Properties['unlisted']) { $r.unlisted = $d.Value.unlisted }
     $b = $d.Value.builds.PSObject.Properties[$Build]
-    if ($b) { $r.status = $b.Value.status; $r.cinder = $b.Value.cinder; $r.gate = [bool]$b.Value.gate }
+    if ($b) { $r.status = $b.Value.status; $r.cinder = $b.Value.cinder
+        if ($b.Value.PSObject.Properties['gate']) { $r.gate = [bool]$b.Value.gate } }
     return $r
 }
 
@@ -1398,14 +1400,19 @@ function Do-Install {
         else { $mode = 'Replace' }
     }
     $script:ModeNow = $mode
-    # -Gate, else what the last install chose, else Open (where it does nothing, it changes nothing)
+    # -Gate, else the last choice (install.json, or launcher.json alone after CinderInstaller.exe),
+    # else Open (where it does nothing, it changes nothing)
+    $named = [bool]$Gate   # ($gate below is the same name to PowerShell)
     $gate = $Gate
-    if (-not $gate) { $gate = if ($script:Record['gate']) { $script:Record['gate'] } else { 'Open' } }
-    $script:GateNow = $gate
-    # Whether Cinder gets past Discord's "No Access" screen on the Phoenix it will run (compat's gate)
+    if (-not $named) {
+        $gate = if ($script:Record['gate']) { $script:Record['gate'] }
+            elseif ($script:LCfg['app_access'] -is [bool] -and -not $script:LCfg['app_access']) { 'Leave' }
+            else { 'Open' }
+    }
+    # Whether Cinder can get past Discord's "No Access" screen on the Phoenix it will run (compat's gate):
+    # $true, $false, or $null when only the patcher can tell (Patch-Source says it afterwards)
     $v = if ($script:WantPhoenix) { $script:PickPhx.Version } else { $script:PhxVersion }
-    $gateWorks = (Compat $v).gate -and $gate -eq 'Open'
-    Log "mode: $mode; gate: $gate; gate patch for $v`: $gateWorks"
+    $gateWorks = (Compat $v).gate
     $desk = [bool]$Desktop -or [bool]$script:Record['desktop']
     $fresh = -not $Update -and -not $Repair
     # Replace takes over the Discord shortcuts there are (Set-EntryPoints): those that start Discord
@@ -1416,7 +1423,19 @@ function Do-Install {
     # The regular Discord: its shortcuts, or its install in %LOCALAPPDATA%\Discord
     $regular = @(Discord-Shortcuts).Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $script:DiscordDir 'Update.exe')) -or
         (Test-Path -LiteralPath (Join-Path $script:DiscordDir $script:AppExe))
-    if ($fresh) { Gate-Note $mode $takes $regular $gateWorks }
+    if ($fresh) {
+        Gate-Note $mode $takes $regular $gateWorks
+        # not asked where the answer changes nothing on this version of Discord
+        if ($gateWorks -ne $false -and -not $named -and -not $Yes) {
+            if ($null -eq $gateWorks) { Say-Para "Cinder can't tell yet if it can change that on this version of Discord. It says so when it's done." }
+            $c = Menu 'If Discord shows "No Access", should Cinder let you in?' $(if ($gate -eq 'Leave') { 2 } else { 1 }) @(
+                'Yes', 'No, leave that page as it is')
+            $gate = @('Open', 'Leave')[$c - 1]
+        } elseif ($gateWorks -ne $false -and $gate -eq 'Leave') { Say-Para 'Cinder leaves the "No Access" page as it is, as you chose.' }
+    }
+    $script:GateNow = $gate
+    $script:GateMaybe = $gateWorks -ne $false
+    Log "mode: $mode; gate: $gate; gate patch for $v`: $(if ($null -eq $gateWorks) { 'unknown' } else { $gateWorks })"
 
     # ---- the plan
     $script:Steps.Clear()
@@ -1465,7 +1484,7 @@ function Do-Install {
     Run-Step $sBuild { First-Build }
     End-Plan
     $how = Patch-Source
-    if ($how) { Say $how }
+    foreach ($line in $how) { Say $line }
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $sub = if ($script:Side -ne 'stable') { "\$($script:Side)" } else { '' }
     $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder' + $sub + '\install.ps1" -Update'
@@ -1500,13 +1519,13 @@ function Do-Install {
 # Discord's access gate, said before anything is installed: Discord opens its new desktop app
 # (Phoenix) to some accounts only. Shown for every new install, also with a Phoenix the user
 # already has: an official build that was never logged in to is just as gated.
-function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, [bool]$GateWorks) {
+function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks) {
     Section 'Good to know'
     # "can't change that" only where it is true: on a build where the launcher's app-access patch
-    # works (compat gate: true, gate Open) the note says nothing about it either way.
+    # works (compat gate: true) the note says nothing about it: Do-Install asks.
     $t = "Cinder needs Discord's new desktop app. Only some accounts have access. " +
         "If yours isn't one of them yet, Discord shows `"No Access`" after you log in." +
-        $(if (-not $GateWorks) { " On this version of Discord, Cinder can't change that." } else { '' })
+        $(if ($GateWorks -eq $false) { " On this version of Discord, Cinder can't change that." } else { '' })
     # The regular Discord, only when there is one. Replace points its shortcuts (when there are
     # any) and discord:// links at Cinder until Cinder is uninstalled.
     if ($Regular) {
@@ -1826,7 +1845,8 @@ function First-Build {
 
 # How the first build patched Discord (docs/patch-maps.md): with a signed patch map (CINDER_MAP_URL,
 # the release's maps folder, or the hosted maps at cinder.inimi.dev) when one matches this exact
-# build, else the local scan (experimental).
+# build, else the local scan (experimental). And, where it wasn't said before, that this Discord's
+# "No Access" page can't be changed: the patcher's own answer (build.json's gate_open).
 function Patch-Source {
     if ($DryRun) {
         $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder or cinder.inimi.dev/maps" }
@@ -1839,6 +1859,9 @@ function Patch-Source {
         $info = Get-Content -LiteralPath (Join-Path $b.FullName 'build.json') -Raw | ConvertFrom-Json
     } catch { return $null }
     if (-not $info.PSObject.Properties['status'] -or $info.status -ne 'ok') { return $null }
+    if ($script:GateNow -eq 'Open' -and $script:GateMaybe -and $info.PSObject.Properties['gate_open'] -and -not $info.gate_open) {
+        '  If you see "No Access": Cinder can''t change that on this version of Discord.'
+    }
     $pm = $info.PSObject.Properties['patch_map']
     if ($pm -and $pm.Value) { return "  Cinder used the signed patch map for this Discord build ($($pm.Value.status))." }
     return '  Cinder scanned this Discord build itself (experimental: no signed patch map for it).'
@@ -1881,7 +1904,8 @@ function Do-Uninstall {
     $owned = $script:Record['phoenix_owned']
     $removeOwned = $false
     if ($owned -and -not $KeepPhoenix) {
-        $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" 1 @('Remove this copy too (keep your Discord login and data)', 'Keep it')
+        # nobody to ask: keep it, as install.sh does (removing it can't be undone)
+        $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" $(if ($script:Interactive) { 1 } else { 2 }) @('Remove this copy too (keep your Discord login and data)', 'Keep it')
         $removeOwned = ($c -eq 1)
     }
     $script:Steps.Clear()
@@ -1902,31 +1926,86 @@ function Do-Uninstall {
     End-Plan
     Section 'Done'
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
-    Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
+    $lines = @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
+    foreach ($l in $script:Left) { if (-not $removeOwned -or (In-Folder $l $owned) -ne $true) { $lines += "Not deleted: $(Short $l)" } }
+    Box $lines
+}
+
+# A folder's full path with no backslash at the end and its short names (LONGNA~1) written out. $null: can't tell.
+function Full-Folder([string]$Path) {
+    $Path = $Path -replace '^\\\\\?\\(?=[A-Za-z]:)', ''
+    if ($Path -notmatch '^([A-Za-z]:|[\\/]{2}[^\\/?.][^\\/]*[\\/]+[^\\/]+)([\\/]|$)' -or $Path -match '^[A-Za-z]:$') { return $null }
+    try {
+        $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+        if ($full -notmatch '~') { return $full }
+        $root = [IO.Path]::GetPathRoot($full + '\').TrimEnd('\')
+        $out = $root
+        foreach ($part in $full.Substring($root.Length).Split([char[]]'\', [StringSplitOptions]::RemoveEmptyEntries)) {
+            if ($part -notmatch '~') { $out = "$out\$part"; continue }
+            $found = @([IO.Directory]::GetFileSystemEntries("$out\", $part))
+            if ($found.Count -ne 1) { return $null }
+            $out = "$out\" + [IO.Path]::GetFileName($found[0])
+        }
+        return $out
+    } catch { return $null }
+}
+
+# Is $Inner the folder $Outer, or somewhere in it? $null: can't tell.
+function In-Folder([string]$Inner, [string]$Outer) {
+    $i = Full-Folder $Inner; $o = Full-Folder $Outer
+    if (-not $i -or -not $o) { return $null }
+    return "$i\".StartsWith("$o\", [StringComparison]::OrdinalIgnoreCase)
+}
+
+# Whether deleting $Folder would delete a Discord that Cinder downloaded: the recorded one ($Kept), or any with its
+# marker in there (the same folder can have other names: a link, another drive letter). Can't tell: yes.
+function Holds-Discord([string]$Folder, [string]$Kept) {
+    if ($Kept -and (In-Folder $Kept $Folder) -ne $false) { return $true }
+    if ($Kept -and (In-Folder $Folder $Kept) -ne $false) { return $true }
+    try {
+        $i = Get-Item -LiteralPath $Folder -Force -ErrorAction Stop
+        if (-not $i.PSIsContainer) { return $false }
+        if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
+        return @(Get-ChildItem -LiteralPath $Folder -Recurse -Force -Filter '.cinder-phoenix' -ErrorAction Stop).Count -gt 0
+    } catch { return $true }
 }
 
 # As CinderInstaller.exe's do_uninstall, plus what this script adds.
 function Remove-Cinder {
     $n = $script:LnkName
+    $script:Left = @()   # what stayed because a downloaded Discord is, or may be, in there
+    $kept = [string]$script:Record['phoenix_owned']
     Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n -ErrorAction SilentlyContinue }
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
     Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'), (Join-Path $script:CinderHome 'updates'), "$($script:AppDir).prev", "$($script:AppDir).new", "$($script:AppDir).setup", "$($script:AppDir).old", "$($script:AppDir).failed")) {
-        if (Test-Path -LiteralPath $d) { Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force } }
+        if (-not (Test-Path -LiteralPath $d)) { continue }
+        $in = if ($kept) { In-Folder $kept $d } else { $false }
+        # (a marker without a record: a Discord it downloaded there earlier)
+        $marked = @(Get-ChildItem -LiteralPath $d -Recurse -Force -Filter '.cinder-phoenix' -ErrorAction SilentlyContinue).Count -gt 0
+        if ($in -or $marked -or ($null -eq $in -and (Holds-Discord $d ''))) {
+            Log "left alone: $d (a Discord that Cinder downloaded is in there)"; $script:Left += $d
+            # what is left of app is no Cinder any more
+            $vt = Join-Path $d 'version.txt'
+            if ($d -eq $script:AppDir -and (Test-Path -LiteralPath $vt)) { Act "remove $vt" { Remove-Item -LiteralPath $vt -Force } }
+            continue
+        }
+        Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force }
     }
     foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
         $p = Join-Path $script:CinderHome $f
         if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
     }
     if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
-        # everything else under Cinder (settings, plugin data, themes) except a Phoenix it installed
+        # everything else under Cinder (settings, plugin data, themes) except a Phoenix it installed: whether that one
+        # goes was a question of its own, and its own step removes it
         foreach ($e in Get-ChildItem -LiteralPath $script:CinderHome -Force) {
-            if ($e.FullName -ieq $script:Record['phoenix_owned']) { continue }
             if ($script:Side -eq 'stable' -and ($e.Name -ieq 'ptb' -or $e.Name -ieq 'canary')) { continue }   # their own Cinder
             if ($e.Name -ieq 'install.ps1') { continue }
+            if (Holds-Discord $e.FullName $kept) { Log "left alone: $($e.FullName) (a Discord that Cinder downloaded is, or may be, in there)"; if ($script:Left -notcontains $e.FullName) { $script:Left += $e.FullName }; continue }
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
     }
