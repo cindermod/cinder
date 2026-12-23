@@ -2,11 +2,17 @@
 # also through a link or a short name. Loads the functions from the script's syntax tree and runs them on a new temp
 # folder with real links in it. Nothing is deleted.
 #   pwsh -NoProfile -File install/tests/test_download_folder.ps1
+# It makes links and runs functions that can delete, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual machine
+# made for this whose user is called "cinder".
+if ($env:GITHUB_ACTIONS -ne 'true' -and ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
+    'refused: only on GitHub Actions, or in a virtual machine for tests with the user "cinder"'; exit 2
+}
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
-foreach ($want in 'Full-Folder', 'In-Folder', 'Real-Folder', 'Dir-Problem', 'Check-Dir') {
+foreach ($want in 'Full-Folder', 'In-Folder', 'Real-Folder', 'Dir-Problem', 'Check-Dir', 'Raw-Path', 'Is-Link', 'Is-Marked', 'Is-Phoenix', 'Is-Recorded', 'Has-Phoenix', 'Discord-InApp',
+    'Assert-NoDiscord', 'Do-Install', 'Update-OwnedPhoenix') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $want }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $want"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -67,5 +73,41 @@ foreach ($t in @('asks again', "$cinder\app`r`n`"$top\else`"`r`n", "$top\else", 
     Check-Dir
     Check $t[0] ($script:Dir -eq $t[2] -and $script:OwnedDefault -eq $t[2] -and $script:OwnDir -eq $t[2] -and $script:said.Count -eq $t[3])
 }
+# a network folder: this PC's own disk by another name (without the right to open it: can't be told), and any other
+Try-Dir 'a network folder' ('\\localhost\' + $cinder[0] + '$' + $cinder.Substring(2) + '\app\x') $null
+function Real-Folder([string]$Path) { if ($Path -like "$cinder*") { return $Path } else { return $script:real } }
+foreach ($r in '\\?\UNC\server\share\x', '\\server\share\x') {
+    $script:real = $r
+    Try-Dir "a real path like $r" 'X:\x' $null
+    Check 'and it says so' ("$($script:said)" -match 'network folder')
+}
+foreach ($r in 'D:\x', '\\?\Volume{00000000-0000-0000-0000-000000000000}\x') { $script:real = $r; Try-Dir "a real path like $r" 'X:\x' 'X:\x' }
+
+# A Discord that is in app already, or beside it, and no -Dir: nothing is downloaded, nothing is changed. -CheckUpdate -Gui
+# downloads only with Update-OwnedPhoenix; -Update, -Repair, -Channel and an install only with Do-Install.
+$line = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match 'CinderApps$' }, $true)
+. ([scriptblock]::Create($line.Extent.Text))
+$DryRun = $false; $script:Dir = ''; $script:OwnDir = $null; $script:Phx = $null; $script:PickPhx = @{ Version = '2.0.10' }
+$script:Steps = New-Object Collections.ArrayList
+function Banner { }
+function Load-Manifest { throw 'it went on' }
+function Step { throw 'it went on' }
+function Listing { @(Get-ChildItem -LiteralPath $script:CinderHome -Recurse -Force | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks)" }) -join "`n" }
+function Try-Owned([string]$Name, [string]$In, [bool]$Stops) {
+    $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N'))
+    $owned = Join-Path $script:CinderHome $In
+    New-Item -ItemType Directory -Force -Path "$owned\phoenix-2.0.9", "$($script:CinderHome)\app\_internal" | Out-Null
+    [IO.File]::WriteAllText("$owned\.cinder-phoenix", 'x')
+    $script:PhxOwned = $owned; $script:Record = @{ phoenix_owned = $owned }
+    $before = Listing
+    foreach ($do in 'Do-Install', 'Update-OwnedPhoenix') {
+        $script:said = @()
+        try { & $do; $why = "$($script:said)" } catch { $why = "$_" }
+        $right = if ($Stops) { $why -match "a copy of (Discord's app|it) is, or may be, in .* Move that folder somewhere else" } else { $why -eq 'it went on' }
+        Check "$Name, $do" ($right -and (Listing) -eq $before)
+    }
+}
+foreach ($d in 'app\discord', 'app', 'app.prev\discord', 'app.old\a\b', 'app.setup\discord') { Try-Owned "Discord in $d" $d $true }
+Try-Owned 'Discord in the normal place' 'phoenix' $false
 "what the test made is in $top"
 exit $fail

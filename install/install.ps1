@@ -1499,6 +1499,8 @@ function Dir-Problem([string]$Folder) {
     $at = Real-Folder $Folder; $own = Real-Folder $cinder
     if (-not $at -or -not $own) { return "Setup can't tell what folder $(Short $Folder) is, so Discord can't be downloaded there." }
     if ($at -eq (Real-Folder (Join-Path $script:CinderHome 'phoenix'))) { return '' }
+    # (it can be this PC's own disk under another name, so nobody can tell whether it is in Cinder's folder)
+    if ($at -match '^\\\\(\?\\UNC\\|[^?.\\])') { return "Discord can't be downloaded to $(Short $Folder): that is a network folder. Choose one on a drive of this PC." }
     # (as it is written too: app itself may be a link)
     if ((In-Folder $Folder $cinder) -ne $true -and -not "$at\".StartsWith("$own\", [StringComparison]::OrdinalIgnoreCase)) { return '' }
     return "Discord can't be downloaded to $(Short $Folder): that is in Cinder's own folder, where Cinder replaces and deletes files."
@@ -1830,14 +1832,20 @@ function Close-Cinder {
     }
 }
 
-# app.new, swapped in at the end (a failure leaves the installed Cinder working), like CinderInstaller.
-# (somebody can have put a copy of Discord's app in there with -Dir: it would go with the old app, so nothing does)
-function Assert-NoDiscord {
-    foreach ($d in $CinderApps + 'app.new') {
+# Which of Cinder's program folders has a copy of Discord's app ('': none), as somebody can have put one there with -Dir.
+# It would go with the old program, so nothing is downloaded or replaced while it is there.
+function Discord-InApp {
+    foreach ($d in $CinderApps + 'app.new' + 'app.setup') {
         $p = Join-Path $script:CinderHome $d
-        if (-not (Is-Link $p) -and [IO.Directory]::Exists($p) -and (Has-Phoenix $p)) { throw "A copy of Discord's app is, or may be, in $p or a folder in there. Move it somewhere else, then try again. Cinder's program was not changed" }
+        if (-not (Is-Link $p) -and [IO.Directory]::Exists($p) -and (Has-Phoenix $p)) { return $p }
     }
+    return ''
 }
+function Assert-NoDiscord {
+    $p = Discord-InApp
+    if ($p) { throw "A copy of Discord's app is, or may be, in $p or a folder in there, and Cinder replaces and deletes files there. Move that folder somewhere else, then run this again. Cinder's program was not changed" }
+}
+# app.new, swapped in at the end (a failure leaves the installed Cinder working), like CinderInstaller.
 function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     $new = $script:AppDir + '.new'; $old = $script:AppDir + '.old'
     $stage = Stage-App $Zip
@@ -3097,6 +3105,12 @@ function Do-CheckUpdate {
 
 function Update-OwnedPhoenix {
     Check-Dir
+    $in = Discord-InApp
+    if ($in) {
+        $why = "Discord's new app is not downloaded: a copy of it is, or may be, in $in or a folder in there, and Cinder replaces and deletes files there. Move that folder somewhere else, then run install.ps1 again."
+        Say $why; Log $why
+        return
+    }
     $script:Steps.Clear()
     $a = Step "Download Discord's new app $($script:PickPhx.Version) from Discord"
     # nothing else unpacks Discord's package here: the release's Cinder.exe does (the installed one
