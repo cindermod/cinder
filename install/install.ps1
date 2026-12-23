@@ -1073,6 +1073,8 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
             if (-not $Size -and $resp.ContentLength -gt 0) { $Size = $resp.ContentLength }
             $in = $resp.GetResponseStream()
         }
+        $script:Began = $true   # (no connection ends before this)
+        $whole = $false
         $out = [IO.File]::Create($Dest)
         $hasher = [Security.Cryptography.SHA256]::Create()
         $buf = New-Object byte[] 262144
@@ -1088,7 +1090,13 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
                 Tick (Bar $got $Size $speed)
             }
             [void]$hasher.TransformFinalBlock($buf, 0, 0)
-        } finally { $out.Dispose(); $in.Dispose(); if ($resp) { $resp.Close() } }
+            $out.Dispose()   # (writes the rest: a full disk can show only here)
+            $whole = $true
+        } finally {
+            try { $out.Dispose() } catch { }
+            $in.Dispose(); if ($resp) { $resp.Close() }
+            if (-not $whole) { Remove-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue }   # at once: the log needs room too
+        }
         $hex = ([BitConverter]::ToString($hasher.Hash) -replace '-', '').ToLower()
         if ($Size -and $got -ne $Size) { Remove-Item -LiteralPath $Dest -Force; throw "size: got $got bytes, expected $Size" }
         if ($hex -ne $Sha.ToLower()) { Remove-Item -LiteralPath $Dest -Force; throw "SHA-256 mismatch: got $hex, expected $Sha" }
@@ -3071,6 +3079,7 @@ function Remove-UninstallEntry {
 # install.json.
 function Do-CheckUpdate {
     $script:Asked = $false   # whether this check asked the user in a window
+    $script:Began = $false   # whether a download began
     if (-not $script:Record.Count -and -not (Test-Path -LiteralPath $script:RecordPath) -and -not $script:LCfg['check_update']) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
     Load-Manifest
@@ -3220,6 +3229,35 @@ function Do-CheckUpdate {
     }
 }
 
+# Stops before a download of Discord that can't fit. The package, the tar in it and the files in that are in the temp
+# folder at the same time, and the last two are no smaller than the package: what is asked for here is the least it takes.
+function Need-Space([long]$Package, [long]$App) {
+    if ($Package -le 0 -or $DryRun) { return }
+    $need = 3 * $Package + [Math]::Max([long]0, $App)
+    try { $disk = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($script:Work)); $free = $disk.AvailableFreeSpace }
+    catch { Log "the free space can't be read: $($_.Exception.Message)"; return }
+    if ($free -ge $need) { return }
+    $script:Began = $true   # for the watcher the same as a download that failed
+    $t = "There is not enough free space on $($disk.Name) to update Discord. It needs at least $(Human $need), and $(Human $free) is free. Free up some space. Cinder tries again later."
+    if ($script:Asked) { Gui-Note $t }
+    Fail $t
+}
+
+# Downloads of runs that were ended from outside (a check that took over an hour) are still in the temp folder. Only
+# these two files, only in folders with the name Main gives them, and never one that another run may be using.
+function Clear-OldDownloads {
+    if ($DryRun) { return }
+    try {
+        foreach ($d in Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'cinder-install-*' -ErrorAction Stop) {
+            if ($d.Name -notmatch '^cinder-install-[0-9a-f]{8}\z' -or $d.FullName -eq $script:Work -or (Is-Link $d.FullName)) { continue }
+            foreach ($n in 'phoenix.distro', 'phoenix.tar') {
+                $f = New-Object IO.FileInfo (Join-Path $d.FullName $n)
+                if ($f.Exists -and -not (Is-Link $f.FullName) -and $f.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-3)) { Log "delete an old download: $($f.FullName)"; $f.Delete() }
+            }
+        }
+    } catch { Log "old downloads: $($_.Exception.Message)" }
+}
+
 function Update-OwnedPhoenix {
     Check-Dir
     $in = Discord-InApp
@@ -3241,6 +3279,8 @@ function Update-OwnedPhoenix {
     $b = Step "Set up Discord's new app"
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
     Dry-Downloads @($app) $true
+    Clear-OldDownloads
+    Need-Space $script:PickPhx.Size $(if ($app) { $app.size } else { 0 })
     Draw-Plan "Updating Discord's new app"
     $pkg = Join-Path $script:Work 'phoenix.distro'
     Download-Step $a $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha
@@ -3343,8 +3383,10 @@ catch {
 }
 # for CinderInstaller.exe: Discord's shortcuts could not be put back, and nothing was deleted
 if ($rc -eq 1 -and $script:NotBack.Count -and $Uninstall) { $rc = 3 }
-# for the watcher (launcher/cinder.py CHECK_ASKED): the user answered, then it failed, so it doesn't ask again right away
+# for the watcher (launcher/cinder.py CHECK_ASKED, CHECK_FAILED): it failed after the user answered, or in or after a
+# download, so it isn't tried again right away
 if ($rc -eq 1 -and $CheckUpdate -and $script:Asked) { $rc = 4 }
+if ($rc -eq 1 -and $CheckUpdate -and $script:Began) { $rc = 5 }
 $rc
 }
 $CinderInstallRc = @($CinderInstallRc)[-1]

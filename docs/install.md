@@ -495,7 +495,8 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   code 3 says that Cinder paused itself instead, as the patch map it needs didn't fit. A
   Discord that the check itself downloaded gets a check of its own in the next round, and a pause for the one before
   it stays until the new one is there. When the user answered the question and the download then failed, the watcher
-  checks and asks again after an hour; a check by hand asks at once. Only one check runs at a time (`check.lock`). When the
+  checks and asks again after an hour; when a download or the unpacking failed without a question, after 5 minutes,
+  then 15, then every hour. A check by hand does it at once. Only one check runs at a time (`check.lock`). When the
   server offers a release older than the installed one, its list doesn't count: a new Discord then needs a map that fits.
   A version that is already paused stays paused as long as the server offers that older release, even when a signed map fits it.
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
@@ -730,6 +731,7 @@ powershell -File install/tests/test_uninstall_setup.ps1                         
 powershell -File install/tests/test_restore_shortcuts.ps1                               # Discord's shortcuts back, also without a backup
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does
+powershell -File install/tests/test_failed_download.ps1                                 # a failed download leaves nothing, one that can't fit doesn't start
 ```
 
 The tests that really install, uninstall or delete refuse to start unless it is GitHub Actions, or a virtual machine made

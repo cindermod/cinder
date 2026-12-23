@@ -1043,7 +1043,31 @@ def test_after_a_failed_download_the_question_waits_an_hour(tmp_path):
             calls = _watch(tmp_path, [cinder.CHECK_ASKED] * 9, rounds, cfg={"check_update": script, **more}, passes=1200)
             assert kinds(calls) == ["check"] * checks, (more, rounds)
     with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
-        assert f"$CheckUpdate -and $script:Asked) {{ $rc = {cinder.CHECK_ASKED} }}" in f.read()
+        script = f.read()
+    assert f"$CheckUpdate -and $script:Asked) {{ $rc = {cinder.CHECK_ASKED} }}" in script
+    assert f"$CheckUpdate -and $script:Began) {{ $rc = {cinder.CHECK_FAILED} }}" in script
+
+
+def test_a_download_that_fails_is_tried_less_and_less_often(tmp_path):
+    """After 5 minutes, 15, then every hour. Without a connection it never began: every round, as before."""
+    script = write(str(tmp_path / "install.ps1"), "#")
+    bad = cinder.CHECK_FAILED
+
+    def looks(rcs, rounds, **more):
+        return len(_watch(tmp_path, rcs, rounds, cfg={"check_update": script, **more}, passes=300))      # one every 5 minutes
+    for more in ({}, {"paused": "2.0.7"}):
+        for rounds, checks in ((1, 1), (2, 2), (4, 2), (5, 3), (16, 3), (17, 4), (28, 4), (29, 5)):
+            assert looks([bad] * 9, rounds, **more) == checks, (more, rounds)
+    for rounds, checks in ((2, 2), (4, 4), (6, 4), (7, 5)):       # offline from the second to the third look, then it fails again
+        assert looks([bad, 1, 1, bad, bad], rounds) == checks, rounds
+    for error, rc in ((cinder.subprocess.TimeoutExpired("powershell", 3600), bad), (OSError("no powershell"), None)):
+        with mock.patch.object(cinder.subprocess, "call", mock.Mock(side_effect=error)):
+            assert cinder.check_update(script) == rc              # stopped after an hour: a download too slow to end
+
+    def another(config):                                          # Discord 2.0.8 is there: the waits start again
+        make_install(str(tmp_path / "Discord"), "2.0.8")
+        return bad
+    assert looks([bad, bad, another] + [bad] * 9, 7) == 5         # 0, 5 and 20 minutes; 2.0.8 at 25 and 30
 
 
 def test_a_discord_that_came_with_the_check_is_checked_too(tmp_path):

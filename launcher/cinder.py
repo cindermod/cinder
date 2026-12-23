@@ -1057,7 +1057,8 @@ def watch(a):
     log.info("watch: started, every %d s", a.interval)
     failed = {}   # build name -> (patcher hash, runtime mtime) it failed with
     asked = set()  # builds install.ps1 -CheckUpdate already ran for, without an error
-    ask_at = {}    # build name -> when it is checked again after CHECK_ASKED (monotonic: a changed clock doesn't matter)
+    next_at = {}   # build name -> when it is checked again after CHECK_ASKED or CHECK_FAILED (monotonic: a changed clock doesn't matter)
+    downloads = {}  # build name -> how often its check ended with CHECK_FAILED
     if buildinfo.FROZEN:
         with contextlib.suppress(OSError):
             paths = updater.Paths(CINDER_HOME)
@@ -1080,7 +1081,7 @@ def watch(a):
             if buildinfo.FROZEN:   # the installed Cinder.exe: what the shortcuts start
                 retake_shortcuts(load_config(RECORD_PATH), sys.executable, [a.source, DISCORD_SOURCE])
             name = pick_build(a.source, cfg)
-            waits = time.monotonic() < ask_at.get(name, 0)
+            waits = time.monotonic() < next_at.get(name, 0)
             if name and name not in asked and not waits and cfg.get("check_update") and \
                     check_build(os.path.join(a.out, name), os.path.join(a.source, name), runtime=a.runtime,
                                 app_access=config_app_access(cfg), patcher_hash=buildinfo.patcher_hash()):
@@ -1090,9 +1091,14 @@ def watch(a):
                 rc = run_check_update(cfg["check_update"])
                 if rc == 0:
                     asked.add(name)
-                elif rc == CHECK_ASKED:
-                    ask_at[name] = time.monotonic() + ASK_AGAIN
-                    log.info("watch: what the user chose didn't work; asking again in %d minutes", ASK_AGAIN // 60)
+                elif rc in (CHECK_ASKED, CHECK_FAILED):
+                    wait = ASK_AGAIN
+                    if rc == CHECK_FAILED:
+                        downloads[name] = downloads.get(name, 0) + 1
+                        wait = DOWNLOAD_AGAIN[min(downloads[name], len(DOWNLOAD_AGAIN)) - 1]
+                    next_at[name] = time.monotonic() + wait
+                    log.info("watch: %s; the next check is in %d minutes",
+                             "what the user chose didn't work" if rc == CHECK_ASKED else "the download failed", wait // 60)
                 cfg = load_config()
                 name = pick_build(a.source, cfg)
                 if name != checked:   # it brought another Discord, or went back to one: that one's turn is next round
@@ -1433,6 +1439,8 @@ def save_app_access(on):
 CHECK_TIMEOUT = 3600   # seconds an install.ps1 -CheckUpdate may take, with its question
 CHECK_ASKED = 4        # its exit code when the user answered, but what they chose failed (a download, a full disk)
 ASK_AGAIN = 3600       # seconds until the watcher checks again after that, and so asks again
+CHECK_FAILED = 5       # its exit code when a download or the unpacking failed without a question, also when it took too long
+DOWNLOAD_AGAIN = 300, 900, 3600   # seconds until the watcher tries that again: the first time, the second, every later one
 
 
 def run_check_update(script, wait=0):
@@ -1458,7 +1466,7 @@ def run_check_update(script, wait=0):
 
 def check_update(script):
     """install.ps1 -CheckUpdate -Gui: asks with a window when no Cinder release supports the new build.
-    Returns its exit code: 0 when the check worked, whatever it said; None when it didn't run to its end."""
+    Returns its exit code: 0 when the check worked, whatever it said; None when it didn't run."""
     if not os.path.isfile(script):
         log.info("watch: %s is gone; not checking Discord updates", script)
         return
@@ -1470,6 +1478,9 @@ def check_update(script):
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=CHECK_TIMEOUT)
         log.info("watch: update check exited %d", rc)
         return rc
+    except subprocess.TimeoutExpired as e:      # (it was stopped, perhaps in the middle of a slow download)
+        log.error("watch: update check failed: %s", e)
+        return CHECK_FAILED
     except (OSError, subprocess.SubprocessError) as e:
         log.error("watch: update check failed: %s", e)
 
