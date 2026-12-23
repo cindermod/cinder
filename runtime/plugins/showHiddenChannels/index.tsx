@@ -290,11 +290,11 @@ function revealAll() {
     if (!me || !running) return;
     const pass = ++scan;
     const list = Object.values(ChannelStore.getMutableGuildChannels()) as any[];
-    const guilds = new Map<string, any>();
     let i = 0, count = 0;
     const step = () => {
         if (pass !== scan || !running) return;
         const t = now(), frames: any[] = [];
+        const guilds = new Map<string, any>();   // per slice: roles can change between two
         for (let n = 0; i < list.length && n < SCAN_MAX && now() - t < SCAN_MS; n++) {
             const ch = list[i++];
             const gid = ch?.guild_id;
