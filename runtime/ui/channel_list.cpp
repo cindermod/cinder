@@ -24,6 +24,7 @@
 #include <string>
 #include <unordered_map>
 #include "MinHook.h"
+#include "core/guarded.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
 
@@ -148,9 +149,7 @@ bool read_u64(const uint8_t* p, u64* out) {
 bool read_smol(const uint8_t* p, std::string* out) {
     const char* data = nullptr;
     size_t len = 0;
-    if (!smol_bytes(p, &data, &len)) return false;
-    out->assign(data, len);
-    return true;
+    return smol_bytes(p, &data, &len) && guarded_string(data, len, 512, out);
 }
 
 u64 __fastcall item_hook(ARGS8) {

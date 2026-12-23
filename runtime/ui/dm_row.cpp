@@ -36,6 +36,7 @@
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
+#include "core/guarded.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
@@ -255,7 +256,8 @@ void decorate_name(u64 a3, u64 channel, u64 user) {
 u64 __fastcall row_hook(ARGS8) {
     // a4: the Window, a5: the Context (App* first). DM rows draw on the home screen, where the
     // chat bar (the other capture point) may not have been drawn yet this session.
-    if (a4 >= 0x10000 && a5 >= 0x10000) modal_capture((void*)a4, *(void**)a5);
+    void* app = nullptr;
+    if (a4 >= 0x10000 && a5 >= 0x10000 && guarded_copy(&app, (const void*)a5, sizeof app)) modal_capture((void*)a4, app);
     u64 channel = 0, user = 0;
     bool ids = a2 >= 0x10000 && read_ids((const uint8_t*)a2, &channel, &user) && channel >= (1ull << 32);
     if (ids && !g_failed && a3 >= 0x10000) decorate_name(a3, channel, user);
