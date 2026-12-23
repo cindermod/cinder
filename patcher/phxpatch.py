@@ -1545,7 +1545,8 @@ def sym_settings_page_title(img):
             if x.mnemonic in ("jmp", "ret"):
                 break
     if pages != [SETTINGS_BORROWED_PAGE]:
-        raise PatchError(f"settings page title: Developer Options is page {pages}, Cinder borrows {SETTINGS_BORROWED_PAGE}")
+        # Found, but not usable: the anchor rules would only find the same function again.
+        raise Refused(f"settings page title: Developer Options is page {pages}, Cinder borrows {SETTINGS_BORROWED_PAGE}")
     return title
 
 
@@ -8439,7 +8440,8 @@ def _check_profile_request(img, f):
 
 # {symbol found by pattern: a check of its code that refuses it}
 NATIVE_CHECKS = {"user_profile_open": _check_profile_request, "menu_emoji_build": _check_emoji_menu_build}
-# Found by their scan alone: their patterns also fit functions that do something else.
+# Found by their scan alone: their patterns also fit functions that do something else. What the scan
+# doesn't find is refused, so the anchor rules don't stand in for it either.
 SCAN_ONLY = {"voice_name_leaf", "voice_user_row", "role_text_color"}
 
 
@@ -8449,7 +8451,10 @@ def _native_symbols():
     def locate(name):
         def find(img):
             if name in SCAN_ONLY:
-                return NATIVE_FALLBACKS[name](img)
+                try:
+                    return NATIVE_FALLBACKS[name](img)
+                except PatchError as e:
+                    raise Refused(str(e)) from None   # or symbols() would ask the anchor rules
             try:
                 at = pattern_copies(img, name)[0]
                 if name in NATIVE_CHECKS:
