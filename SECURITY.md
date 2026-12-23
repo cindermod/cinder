@@ -144,18 +144,30 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
-- **Your token:** Cinder's own code does not read your Discord token and does not send it
-  anywhere. Plugins make Discord API requests through Discord's own client. Plugins that watch or
-  change outgoing gateway commands (`gatewaySend`, `addGatewayInterceptor("send:...")`) get
-  IDENTIFY and RESUME with the token replaced by a placeholder. Native code
-  (`runtime/core/token_guard.h`) does that before the text reaches JavaScript, and puts the real
-  token back only in its own place, on the connection Phoenix sends it on. It also keeps a new token
-  in READY and the answer to a changed account away from plugins, never asks plugins about the
-  routes that sign in, change how to sign in or close the account (they only learn that you log out),
-  refuses those routes to plugins' own requests, and keeps the gateway's address as Discord sent it. This is about the token. A plugin can still act as you: it reads your
-  messages and sends requests through Discord's client. That includes what you can do with a click in
-  Discord, such as allowing another app to use your account, joining servers or changing your profile.
-  Install only plugins you trust.
+- **Your token:** Cinder's native code reads and changes gateway messages that have your Discord login token in
+  them: IDENTIFY and RESUME, with which Discord's client signs in, and READY, which can bring a new one. On Windows,
+  Linux and macOS, Cinder's JavaScript and the plugins get these messages without the token. What native code does:
+  - It hides the token from plugins (`runtime/core/token_guard.h`). Plugins that watch or change outgoing gateway
+    commands (`gatewaySend`, `addGatewayInterceptor("send:...")`) get IDENTIFY and RESUME with a placeholder.
+    The real token is put back only in its own place, on the connection Discord's client sends it on. READY is
+    treated the same way, and the gateway's address in it stays as Discord sent it.
+  - It tells accounts apart (`runtime/core/connections.h`). The first part of a token is the account's id, and Cinder
+    keeps that id in memory. If a token has no id in it, Cinder keeps a number worked out from the whole token instead.
+  - It writes IDENTIFY anew, with the token in it, so that Discord answers with everything and not only what is new.
+    It can also leave your activities out of it.
+
+  No code of Cinder's writes the token to its log or to a file on purpose, or sends it to anyone but Discord. Copies
+  of these messages can stay in the memory of Discord's program for a while.
+
+  Plugins make Discord API requests through Discord's own client. Cinder never asks plugins about the routes
+  that sign in, change how to sign in or close the account (they only learn that you log out), refuses those routes to
+  plugins' own requests, and takes a new token out of the answer when a plugin changes your account. That is a fixed
+  list of routes.
+
+  This is about your login token. Plugins can see other tokens that Discord sends, such as one for a voice server. A
+  plugin can also still act as you: it reads your messages and sends requests through Discord's client. That includes
+  what you can do with a click in Discord, such as allowing another app to use your account, joining servers or changing
+  your profile. Install only plugins you trust.
 - **Plugin requests:** a plugin's `fetch` is refused when a header name is not a plain token or a
   header value holds CR, LF or NUL, so a plugin cannot add headers or a body that way. Discord API
   paths (`RestAPI`, rewritten request URLs) refuse `..` and, before the query, `%2e`, `%2f` and
