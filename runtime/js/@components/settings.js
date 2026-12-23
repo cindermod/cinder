@@ -12,8 +12,6 @@ import { Paragraph } from "@components/Paragraph";
 import { Switch } from "@components/Switch";
 import { TextButton } from "@components/Button";
 import { Heart } from "@components/Icons";
-import { noFunction } from "cinder/missing";
-import { SettingsTab, wrapTab } from "@components/settings/tabs";
 
 export * from "@components/settings/tabs";
 export { Switch };
