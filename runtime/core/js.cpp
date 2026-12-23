@@ -2277,7 +2277,7 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
 // been left half way through a change.
 bool cinder_js_after_fault() { return g_mu.abandon(); }
 
-void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
+void cinder_js_gateway_event(const std::string& type, GatewayText& frame) {
     if (!g_flux_any) return;
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
@@ -2285,13 +2285,17 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
         wanted = wanted_locked(type, false);
         if (!wanted) return;
     }
-    // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
-    auto text = std::make_shared<std::string>((const char*)frame, len);
-    if (std::string secret; type == "READY" && !token_guard::hide_ready(text.get(), &secret)) {
+    // READY without a new token in it (core/token_guard.h).
+    auto shown = [type](std::shared_ptr<const std::string> text) -> std::shared_ptr<const std::string> {
+        if (type != "READY") return text;
+        auto own = std::make_shared<std::string>(*text);
+        if (std::string secret; token_guard::hide_ready(own.get(), &secret)) return own;
         vp_log("js: READY not handed to plugins, it isn't as expected");
-        return;
-    }
-    if (len < kFluxSlicedFrameBytes) {
+        return nullptr;
+    };
+    if (frame.len < kFluxSlicedFrameBytes) {
+        auto text = shown(frame.kept());
+        if (!text) return;
         // Its store update may run early, from a gateway rewrite (js_feed_ahead): id ties it to this
         // job, which then hands the event to the plugins without feeding the stores again.
         static std::atomic<uint64_t> ids{0};
@@ -2303,8 +2307,15 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
     // A big one (READY: megabytes) in slices of a few ms, each a call of its own, and a thread that
     // waits for the JS lock (a gateway rewrite, a click) goes first between two (core/flux_slices.h).
     // Each call has the budget the whole job had: a handler that ran before runs now.
-    js_post(jsq(), [type, text] {
+    // This runs on Phoenix's gateway thread: the text (megabytes for READY) is shared with MessageLogger, and
+    // looked through on the JS thread.
+    js_post(jsq(), [type, kept = frame.kept(), shown] {
+        std::shared_ptr<const std::string> text;
+        g_mu.without([&] { text = shown(kept); });
+        if (!text || g_mu.dead()) return;
+        JS_UpdateStackTop(g_rt);
         static std::atomic<unsigned> n_sliced{0};
+        const size_t size = text->size();
         uint64_t t0 = plat::now_ms();
         unsigned calls = 0, yields = 0;
         auto call = [&](const char* fn, std::initializer_list<std::string> args) {
@@ -2317,7 +2328,7 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
         unsigned n = ++n_sliced;
         if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
             vp_log("js: %s (%zu bytes) handed over in %u calls in %llu ms, %u time(s) let a waiting thread in first",
-                   type.c_str(), text->size(), calls, (unsigned long long)(plat::now_ms() - t0), yields);
+                   type.c_str(), size, calls, (unsigned long long)(plat::now_ms() - t0), yields);
     }, true);
 }
 

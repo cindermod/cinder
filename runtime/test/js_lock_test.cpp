@@ -725,6 +725,24 @@ int main() {
         lock.unlock();
     }
 
+    // without: the lock is free while fn runs, and the job is half done for whoever takes it; held more
+    // deeply it stays taken.
+    {
+        JsLock lock;
+        bool got = false, half = false;
+        auto other = [&] { std::thread([&] { if ((got = lock.try_lock())) { half = lock.suspended(); lock.unlock(); } }).join(); };
+        lock.lock();
+        lock.without(other);
+        CHECK(got && half && !lock.suspended());
+        other();
+        CHECK(!got);
+        lock.lock();
+        lock.without(other);
+        CHECK(!got);
+        lock.unlock();
+        lock.unlock();
+    }
+
     // The lock stays recursive: a thread that holds it gets it again at once.
     {
         JsLock lock;

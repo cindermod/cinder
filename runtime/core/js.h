@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include "core/gateway_events.h"
 // JS plugin runtime (core/js.cpp). Plugins are Vencord-style ES modules; see js/cinder.js.
 
 // Creates the runtime, evaluates the embedded API and every plugin (built-in + user_dir), and adds
@@ -13,7 +14,7 @@ void cinder_js_start();
 // inside JS, turns JS off for the session and lets its lock go. True: it did.
 bool cinder_js_after_fault();
 // Every inbound gateway dispatch (raw frame JSON); queued to plugins' flux handlers if any wants it.
-void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len);
+void cinder_js_gateway_event(const std::string& type, GatewayText& frame);
 // Whether a JS plugin registered this interceptor key ("send:3", "req:POST /channels/:id/messages", ...).
 bool cinder_js_wants(const std::string& key);
 // Opens a link with no plugins in between (core/links.cpp).

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#include "core/gateway_events.h"
 #include "json.hpp"
 
 struct MsgLogStats {
@@ -15,9 +16,10 @@ struct MsgLogStats {
 
 void msglog_open(const std::filesystem::path& path);
 bool msglog_wants(const std::string& t);
-// t = gateway event name, p/n = raw JSON of the whole frame.
+// t = gateway event name, frame = raw JSON of the whole frame.
 // Returns a replacement frame for Phoenix to parse instead, or "" to leave it alone.
-std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n);
+std::string msglog_on_event(const std::string& t, GatewayText& frame);
+inline std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) { GatewayText f(p, n); return msglog_on_event(t, f); }
 MsgLogStats msglog_stats();
 // True once the paint hook is live: a deleted message's words get invisible red markers (Vencord
 // look); without it its content stays as it was and index.tsx draws a "deleted" label.

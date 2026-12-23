@@ -645,12 +645,12 @@ static bool ignores_channels() {
 
 // The frames waiting for Cinder's background thread, oldest first.
 enum class Kind : uint8_t { Login, Message, Channel };   // READY; message frames; servers and channels
-struct Queued { Kind kind; std::string frame; };
+struct Queued { Kind kind; std::shared_ptr<const std::string> frame; };
 static std::mutex g_queued_mu;
 static std::deque<std::shared_ptr<const Queued>> g_queued;
 
-static void queue_frame(const std::string& t, const uint8_t* p, size_t n) {
-    auto q = std::make_shared<const Queued>(Queued{t == "READY" ? Kind::Login : channel_event(t) ? Kind::Channel : Kind::Message, std::string((const char*)p, n)});
+static void queue_frame(const std::string& t, GatewayText& frame) {
+    auto q = std::make_shared<const Queued>(Queued{t == "READY" ? Kind::Login : channel_event(t) ? Kind::Channel : Kind::Message, frame.kept()});
     {
         std::lock_guard<std::mutex> lk(g_queued_mu);
         g_queued.push_back(q);
@@ -658,8 +658,8 @@ static void queue_frame(const std::string& t, const uint8_t* p, size_t n) {
     cinder_defer([t, q] {
         // Out of the queue once handled, however that ends (jobs run in order, so it is the first).
         struct Done { ~Done() { std::lock_guard<std::mutex> lk(g_queued_mu); g_queued.pop_front(); } } done;
-        if (t == "READY" || server_event(t)) read_servers(t, q->frame);
-        else handle(t, json::parse(q->frame, nullptr, false));
+        if (t == "READY" || server_event(t)) read_servers(t, *q->frame);
+        else handle(t, json::parse(*q->frame, nullptr, false));
     });
 }
 
@@ -683,7 +683,7 @@ static bool needs_queue(const std::string& id) {
         for (const auto& q : g_queued) {
             if (q->kind == Kind::Login) login = true;
             else if (q->kind == Kind::Channel) channels = true;
-            else if (q->frame.find(id) != std::string::npos || has_escaped_digit(q->frame)) return true;
+            else if (q->frame->find(id) != std::string::npos || has_escaped_digit(*q->frame)) return true;
         }
     }
     if (!login && !(channels && ignores_channels())) return false;
@@ -697,19 +697,18 @@ static bool needs_queue(const std::string& id) {
 // Cinder's background thread. An edit or delete may be rewritten, so it is handled here. It waits
 // for the queued frames only if they matter to it: right after login READY is still being read, and
 // waiting for that on every edit held up all of Discord's events.
-std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
+std::string msglog_on_event(const std::string& t, GatewayText& text) {
     if (!msglog_wants(t)) return {};
     // READY and the channel events are read even while the plugin is off: the user's id decides
     // which messages are their own once it is turned on (their own edits are never rewritten), and
     // the channels' parents which are ignored. Also while ignoreChannels is empty: once it is set, there is
-    // no second GUILD_CREATE or INITIAL_GUILD to learn them from. (Copying a server of 1.6 MB costs
-    // ~0.5 ms here, once.)
+    // no second GUILD_CREATE or INITIAL_GUILD to learn them from. (The copy is the one the plugins get.)
     if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", false)) return {};
     if (t == "READY" || t == "MESSAGE_CREATE" || t == "MESSAGE_DELETE_BULK" || channel_event(t)) {
-        queue_frame(t, p, n);
+        queue_frame(t, text);
         return {};
     }
-    json frame = json::parse(p, p + n, nullptr, false);
+    json frame = json::parse(text.ptr, text.ptr + text.len, nullptr, false);
     if (frame.is_object() && frame.contains("d") && frame["d"].is_object() && needs_queue(str(frame["d"], "id"))) cinder_defer_drain();
     return handle(t, std::move(frame));
 }

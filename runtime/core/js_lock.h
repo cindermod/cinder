@@ -95,7 +95,20 @@ public:
         return true;
     }
 
-    // Whether the JS thread is in a job it left in yield_held: for a thread that holds the lock now,
+    // The JS thread at the start of a long job, before any JS of it: runs fn, which needs no JS, without the
+    // lock (as yield_held, only when it is held once; else fn runs under it).
+    template <class Fn>
+    void without(Fn&& fn) {
+        if (depth_ != 1) return fn();
+        suspended_.store(true, std::memory_order_relaxed);
+        unlock();
+        fn();
+        mu_.lock();
+        taken();
+        suspended_.store(false, std::memory_order_relaxed);
+    }
+
+    // Whether the JS thread is in a job it left in yield_held or without: for a thread that holds the lock now,
     // the job is half done (read under the lock; it changes only while the JS thread holds it).
     bool suspended() const { return suspended_.load(std::memory_order_relaxed); }
 
