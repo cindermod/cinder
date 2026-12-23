@@ -551,6 +551,39 @@ def test_links_of_other_starts_wait_for_a_discord_that_is_open(tmp_path):
     assert sent == [(exe, x) for x in links] and "links" not in e.state_now()    # each once
 
 
+def test_links_of_other_starts_reach_a_discord_that_opens_late(tmp_path):
+    """After the Yes in the error box, and after a crash at the start that ended with another Discord."""
+    for why in ("error", "crash"):
+        os.mkdir(tmp_path / why)
+        e = Env(tmp_path / why)
+        stock, running, sent = os.path.join(e.src_dir, "Discord.exe"), [], []
+        proc = mock.Mock(pid=4)
+        proc.wait.side_effect = cinder.subprocess.TimeoutExpired("Discord.exe", 1)
+        e.configure(source=e.source, pin="phoenix-2.0.7")
+        write(e.state, json.dumps({"links": [[time.time(), ["discord://-/channels/1/2"]]]}))
+
+        def start(exe, args=()):
+            (sent if running else running).append((exe, list(args)))
+            return proc
+
+        def launch(a):
+            if why == "error":
+                raise RuntimeError("fixture error")
+            a.started = (None, "key", e.src_dir, "Cinder's Discord.exe")     # it crashes
+            return 0
+        with mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "setup_logging"), \
+                mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / why)), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+                mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "READY_SECS", 0), \
+                mock.patch.object(cinder, "installing_now", return_value=False), mock.patch.object(cinder, "discord_procs", return_value={}), \
+                mock.patch.object(cinder, "discord_exe", lambda a: running[0][0] if running else None), \
+                mock.patch.object(cinder, "message_box", return_value=cinder.IDYES), mock.patch.object(cinder, "refresh_map"), \
+                mock.patch.object(cinder, "launch", launch), mock.patch.object(cinder, "start_detached", start), \
+                mock.patch.object(cinder, "confirm_start", lambda started, a: cinder.open_discord(a, stock)):
+            assert cinder.main(["--source", e.source]) == (1 if why == "error" else 0), why
+        assert running == [(stock, [])] and sent == [(stock, ["discord://-/channels/1/2"])], why
+        assert "links" not in e.state_now(), why
+
+
 def test_failure_without_a_patcher_record_is_retried(tmp_path):
     e = Env(tmp_path)
     e.patch_result = (False, "MemoryError: ")                  # or files in use, missing deps...

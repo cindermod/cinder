@@ -1847,6 +1847,7 @@ def main(argv=None):
         show_notes(a)
         if a.started and not a.build_only:
             confirm_start(a.started, a)   # outside the lock: a second start is not held up
+            pass_on_links(a)     # (when the first Discord crashed and another one was opened)
             refresh_map(a, os.path.basename(a.started[2]))
         return rc
     except Exception as e:
@@ -1865,6 +1866,7 @@ def main(argv=None):
                     name = buildinfo.pick_version(a.source)
                     if name:
                         open_discord(a, app_exe_path(os.path.join(a.source, name)))
+                        pass_on_links(a)
         return 1
 
 
