@@ -44,6 +44,7 @@
 #include "MinHook.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 void* modal_key_new();   // ui/modal.cpp
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
@@ -801,7 +802,7 @@ bool learn_chain() {
 
 bool hook(Fn f, void* detour) {
     MH_STATUS st = MH_CreateHook(g_fn[f], detour, (void**)&g_orig[f]);
-    if (st == MH_OK) st = MH_EnableHook(g_fn[f]);
+    if (st == MH_OK) st = cinder_enable_hook(g_fn[f]);
     if (st != MH_OK) vp_log("menus: hook %s: %s", kDef[f], MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -884,7 +885,7 @@ bool nav_menus_install() {
     // there, each read back off the baseline).
     if (a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
         MH_STATUS st = MH_CreateHook(g_fn[ROLE_OPEN], (void*)&role_open_hook, (void**)&g_role_open_orig);
-        if (st == MH_OK) st = MH_EnableHook(g_fn[ROLE_OPEN]);
+        if (st == MH_OK) st = cinder_enable_hook(g_fn[ROLE_OPEN]);
         if (st == MH_OK) menus++;
         else vp_log("menus: hook menu_role_open: %s", MH_StatusToString(st));
     }

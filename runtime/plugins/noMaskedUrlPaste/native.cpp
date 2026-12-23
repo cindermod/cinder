@@ -22,6 +22,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -42,7 +43,7 @@ void start() {
     uint8_t* fn = cinder_symbol_opt("masked_link_paste");
     if (!fn) { vp_log("NoMaskedUrlPaste: the paste-a-link hook not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&masked_hook, (void**)&g_masked);
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("NoMaskedUrlPaste: hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
 }
 

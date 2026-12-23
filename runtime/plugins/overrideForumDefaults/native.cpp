@@ -24,6 +24,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -85,11 +86,12 @@ void start() {
     uint8_t* sort = cinder_symbol_opt("forum_default_sort");
     if (!layout || !sort || layout == sort) { vp_log("OverrideForumDefaults: forum default getters not found on this build"); return; }
     // Both hooks or none: one alone would answer only half the defaults.
+    HookUnit unit;   // (also when one can't be written in the start's batch)
     MH_STATUS st = MH_CreateHook(layout, (void*)&layout_hook, (void**)&g_layout_orig);
     bool made_layout = st == MH_OK, made_sort = false;
     if (st == MH_OK) { st = MH_CreateHook(sort, (void*)&sort_hook, (void**)&g_sort_orig); made_sort = st == MH_OK; }
-    if (st == MH_OK) st = MH_EnableHook(layout);
-    if (st == MH_OK) st = MH_EnableHook(sort);
+    if (st == MH_OK) st = cinder_enable_hook(layout);
+    if (st == MH_OK) st = cinder_enable_hook(sort);
     if (st != MH_OK) {
         if (made_sort) MH_RemoveHook(sort);   // (disables it first when enabled)
         if (made_layout) MH_RemoveHook(layout);

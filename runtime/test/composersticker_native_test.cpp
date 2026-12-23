@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 
 bool composer_sticker_install();
 

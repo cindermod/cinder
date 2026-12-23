@@ -36,6 +36,7 @@
 #include "core/context_menu.h"
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/hook_batch.h"
 #include "core/symbols.h"
 #ifdef __APPLE__
 // macOS (arm64): the builder and collector return through x8; their hooks keep the Windows shape
@@ -866,6 +867,7 @@ bool context_menu_install() {
         }
         g_entry = 16;
         g_ctx_indirect = true;
+        HookUnit unit;   // both or neither
         bool ok = cinder_hook("message_menu_entry_item", (void*)&build_hook_ref, (void**)&g_build_ref_orig) &&
                   cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig);
         vp_log(ok ? "menu: message menu entries are 16 bytes, passed by reference: hooks on"
@@ -874,6 +876,7 @@ bool context_menu_install() {
     }
     const bool collect = !cinder_symbol_opt("message_menu_next") && cinder_symbol_opt("message_menu_collect");
     g_ctx_indirect = collect;
+    HookUnit unit;   // both or neither
     bool a = cinder_hook("message_menu_item", (void*)&build_hook, (void**)&g_build_orig);
     bool b = a && (collect ? cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig)
                            : cinder_hook("message_menu_next", (void*)&next_hook, (void**)&g_next_orig));

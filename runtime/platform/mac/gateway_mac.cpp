@@ -13,6 +13,7 @@
 // anywhere but into Phoenix's own send path. Logs hold the op, lengths and capability bits only.
 #include "core/gateway.h"
 #include "core/gateway_events.h"
+#include "core/gateway_main.h"
 #include "core/js.h"
 #include "core/symbols.h"
 #include "json.hpp"
@@ -132,7 +133,7 @@ using BufferFrame = void (*)(void* out, void* self, void* stream, uint64_t* fram
 using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 BufferFrame g_bf_orig[2] = {};
 const void* g_static_vtable = nullptr;
-std::atomic<void*> g_main_ctx{nullptr};   // the websocket that sent IDENTIFY (op 2): the main gateway
+MainGateway g_main;
 // Replacement payloads stay alive for a while after the call: tungstenite hands the frame back
 // inside a WriteBufferFull error (to retry later) instead of copying it. Wiped when dropped.
 std::mutex g_sent_mu;
@@ -164,16 +165,26 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
     BufferFrame orig = g_bf_orig[which];
     uint64_t f[3];
     uint8_t head[10];
-    if (!mac_safe_read(f, frame, sizeof f) || !f[1] || f[2] < 8 || !mac_safe_read(head, (void*)f[1], sizeof head))
+    if (!mac_safe_read(f, frame, sizeof f) || !f[1] || f[2] < 2 || !mac_safe_read(head, (void*)f[1], f[2] < sizeof head ? f[2] : sizeof head))
         return orig(out, self, stream, frame);
+    if (gateway_close_code(head[0], f[2])) cinder_js_gateway_closed(self);
     const uint8_t* ptr = (const uint8_t*)f[1];
     size_t len = (size_t)f[2];
     int op = op_of(head, len < sizeof head ? len : sizeof head);
     if (op < 0) return orig(out, self, stream, frame);
-    if (op == 2 && g_main_ctx.exchange(self) != self) vp_log("gateway out: main gateway is %p (op 2, %zu bytes)", self, len);
-    if (self != g_main_ctx.load() || !g_static_vtable) return orig(out, self, stream, frame);
+    cinder_js_gateway_sent(self, op, ptr, len);
+    bool began = false;
+    const bool main = g_main.sends(self, op, ptr, len, &began);
+    if (began) vp_log("gateway out: main gateway is %p (op %d, %zu bytes)", self, op, len);
+    if (!main) return orig(out, self, stream, frame);
+    if (!g_static_vtable) {
+        if (op == 2 || op == 3) cinder_js_presence_unchecked(op, "a payload can't be replaced on this build");
+        if (op == 2) cinder_gateway_identify_sent(ptr, len);   // left as it was
+        return orig(out, self, stream, frame);
+    }
 
-    std::string res = cinder_js_gateway_send(op, ptr, len);
+    std::string res = cinder_js_gateway_out(op, ptr, len);
+    if (op == 2) cinder_gateway_identify_sent(res.empty() ? ptr : (const uint8_t*)res.data(), res.empty() ? len : res.size());
     if (res.empty()) return orig(out, self, stream, frame);
     if (op == 2) {
         unsigned long long changed = capability_change(ptr, len, res);
@@ -387,6 +398,12 @@ void gateway_inject(std::string frame) {
 }
 
 void gateway_out_install() {
+    static bool done = false;   // (early, before the plugins are loaded: platform/mac/main_mac.cpp)
+    if (done) return;
+    done = true;
+    // From here an IDENTIFY that doesn't pass the hook (not in yet, or not made) leaves unchanged:
+    // the READY after it is partial (core/ready_watch.h).
+    cinder_gateway_identify_watched();
     g_static_vtable = static_vtable();
     if (!g_static_vtable) { vp_log("gateway out: bytes STATIC_VTABLE not found, outgoing rewrites off"); return; }
     void* fns[2] = {(void*)&buffer_frame_a, (void*)&buffer_frame_b};

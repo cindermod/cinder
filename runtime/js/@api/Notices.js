@@ -51,7 +51,13 @@ export function nextNotice() {
     const n = currentNotice;
     const shown = N.noticeShow?.(n.cinderId, text(n.message), n.buttonText ?? "", COLOUR_INDEX[n.color] ?? 0);
     if (shown) return delivered(n);
-    // No notice bar on this build: a Windows notification instead.
+    // No notice bar on this build: a toast for a notice that asks for one, else a Windows notification.
+    if (n.toast && N.toast?.(text(n.message), 0)) {
+        currentNotice = undefined;
+        delivered(n);
+        if (!currentNotice) nextNotice();
+        return;
+    }
     showNotification({
         title: "Cinder",
         body: text(n.message) + (n.buttonText ? ` (click: ${n.buttonText})` : ""),

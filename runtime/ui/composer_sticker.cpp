@@ -17,6 +17,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_sticker_to_draft(uint64_t channel_id);   // core/js.cpp
 
 namespace {
@@ -54,7 +55,7 @@ bool composer_sticker_install() {
     if (!fn) { vp_log("composer: the check for picked stickers was not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&decide_hook, (void**)&g_orig);
     bool made = st == MH_OK;
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     if (st != MH_OK && made) MH_RemoveHook(fn);
     vp_log("composer: picked stickers hook: %s", MH_StatusToString(st));
     return st == MH_OK;

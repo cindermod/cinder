@@ -1179,18 +1179,12 @@ C.findMessage = id => {
     return searchResults.get(id);
 };
 
-// Phoenix identifies with the versions of what it has cached, so Discord sends a partial READY
-// (guilds without channels or roles, no private channels, only the read states that changed).
-// Plugins expect full stores like on web Discord: ask for everything, as a client without a cache
-// would (read_state_version 0 and highest_last_message_id "0", as Discord's client sends then).
+// Phoenix identifies with the versions of what it has cached, so Discord would send a partial READY
+// (guilds without channels or roles, no private channels, only the read states that changed). The
+// core asks for everything instead, as a client without a cache would, before JS has even started
+// (core/identify_state.h identify_full): the stores here get full data like on web Discord.
 import { addGatewaySendInterceptor, watchGatewayDispatch } from "@api/Gateway";
 import { RestAPI } from "cinder/rest";
-addGatewaySendInterceptor("IDENTIFY", d => {
-    const cs = d?.client_state;
-    if (!cs || typeof cs !== "object") return;
-    const { guild_versions, private_channels_version, read_state_version, highest_last_message_id, ...rest } = cs;
-    return { ...d, client_state: { ...rest, guild_versions: {}, read_state_version: 0, highest_last_message_id: "0" } };
-});
 
 // Message history Phoenix loads over REST (Vencord's MessageStore has these too).
 import { addHttpInterceptor } from "@api/Http";

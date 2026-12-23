@@ -28,6 +28,7 @@
 #include "ui/native_page.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out);   // core/js.cpp
 void cinder_channel_list_rows_set(int rows);                                                           // core/js.cpp
 
@@ -203,7 +204,7 @@ bool channel_list_install() {
     int rows = 0;   // bit 1 voice rows, bit 2 text rows (channelListRows in JS)
     if (target) {
         st = MH_CreateHook(target, (void*)&label_hook, (void**)&g_orig);
-        if (st == MH_OK) st = MH_EnableHook(target);
+        if (st == MH_OK) st = cinder_enable_hook(target);
         vp_log("channel list: name label hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
         if (st == MH_OK) rows |= 1;
     } else vp_log("channel list: name label not found on this build, plugin names on voice rows off");
@@ -214,7 +215,7 @@ bool channel_list_install() {
     else if (item) { g_item_name = (size_t)fname; g_item_id = (size_t)fid; }
     if (item) {
         MH_STATUS si = MH_CreateHook(item, (void*)&item_hook, (void**)&g_item_orig);
-        if (si == MH_OK) si = MH_EnableHook(item);
+        if (si == MH_OK) si = cinder_enable_hook(item);
         vp_log("channel list: sidebar item hook @ +%#llx: %s", (unsigned long long)(item - exe), MH_StatusToString(si));
         if (si == MH_OK) rows |= 2;
     } else vp_log("channel list: sidebar item builder not found, plugin names on text rows off");

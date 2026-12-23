@@ -12,6 +12,7 @@
 // RequestOpts (0x2a0 bytes) has the Windows layout and defaults: checked against the typing
 // route's inline initialisation on mac-2.0.101652.
 #include "core/platform.h"
+#include "core/js.h"
 #include "core/rest.h"
 #include "core/symbols.h"
 #include "platform/mac/guard_mac.h"
@@ -64,6 +65,7 @@ struct Job {
     std::string path, body;
     RestDone done;
     std::string content_type;   // "" for JSON; read by Phoenix while the request runs
+    uint64_t may_change = 0;
 };
 std::mutex g_mu;
 std::condition_variable g_cv;
@@ -195,6 +197,10 @@ void run(Job& j) {
         free(opts);
         return finish(j, 0, {}, "no body support");
     }
+    if (j.may_change && j.may_change != cinder_js_may_change()) {   // it waited, and the accounts changed meanwhile
+        free(opts);
+        return finish(j, 0, {}, kRestHeld);
+    }
     uint8_t* fut = nullptr;
     if (!mac_guarded([&] { fut = g_request(&g_client_slot, method, j.path.data(), j.path.size(), nullptr, opts); }) || !fut) {
         g_broken = true;
@@ -297,10 +303,12 @@ void* read_client(const uint8_t* future) {
 // From http_mac.cpp's poll hook, on a Phoenix tokio worker (see core/rest.cpp).
 void rest_capture(const uint8_t* future) {
     if (!g_ready) return;
+    const uint64_t accounts = cinder_js_accounts_epoch();
     void* inner = read_client(future);
-    if (!inner || inner == g_client.load()) return;
+    if (!inner) return;
+    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts);
     std::lock_guard<std::mutex> lk(g_capture_mu);
-    if (inner == g_client.load()) return;
+    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts);
     if (g_handle.tag == 2) {
         Handle h = {2, nullptr};
         cinder_call_sret(g_try_current, &h, nullptr, 0);
@@ -311,6 +319,7 @@ void rest_capture(const uint8_t* future) {
     g_client_slot = inner;
     void* was = g_client.exchange(inner);
     vp_log("rest: %s Phoenix's REST client", was ? "switched to another" : "captured");
+    cinder_js_rest_client_seen(accounts);
 }
 
 void rest_mac_install() {
@@ -341,7 +350,7 @@ bool path_ok(const std::string& p) {
 }
 
 void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done,
-                 const std::string& content_type) {
+                 const std::string& content_type, uint64_t may_change) {
     if (!g_ready || !path_ok(path)) {
         if (done) done(0, {}, g_ready ? "bad path" : "RestAPI is not available");
         return;
@@ -359,6 +368,6 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
         if (done) done(0, {}, "too many requests queued");
         return;
     }
-    g_jobs.push_back({method, path, body, std::move(done), content_type});
+    g_jobs.push_back({method, path, body, std::move(done), content_type, may_change});
     g_cv.notify_one();
 }

@@ -20,6 +20,7 @@
 #include "ui/native_page.h"
 #include "ui/themes.h"
 #include "core/log.h"
+#include "core/hook_batch.h"
 extern std::wstring native_page_cinder_dir();
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 
@@ -620,7 +621,7 @@ bool themes_init(uint8_t* /*exe*/) {
     g_id_off = (size_t)id_off;
     load_all();
     MH_STATUS st = MH_CreateHook(g_fn[T_RESOLVE], (void*)&hook_resolve, (void**)&g_resolve_orig);
-    if (st == MH_OK) st = MH_EnableHook(g_fn[T_RESOLVE]);
+    if (st == MH_OK) st = cinder_enable_hook(g_fn[T_RESOLVE]);
     if (st != MH_OK) { vp_log("themes: resolver hook failed (%s), themes off", MH_StatusToString(st)); return false; }
     size_t n = 0;
     for (auto& t : g_themes) n += t.enabled;

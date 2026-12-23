@@ -19,6 +19,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_run_command(const std::string& text, uint64_t channel_id);   // core/js.cpp
 bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
 bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id);  // core/js.cpp
@@ -117,13 +118,14 @@ bool composer_install() {
     uint8_t* target = cinder_symbol_opt("submit_classify");
     if (!target) { vp_log("composer: submit_classify not found on this build, slash commands off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&classify_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("composer: submit hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     cinder_set_composer_at_enter(st == MH_OK);
+    if (st == MH_OK) cinder_hooks_when_out(target, [] { cinder_set_composer_at_enter(false); });   // (queued, then not written)
     if (st == MH_OK) {
         uint8_t* ac = cinder_symbol_opt("autocomplete_enter");
         MH_STATUS sa = ac ? MH_CreateHook(ac, (void*)&autocomplete_hook, (void**)&g_orig_ac) : MH_ERROR_NOT_EXECUTABLE;
-        if (sa == MH_OK) sa = MH_EnableHook(ac);
+        if (sa == MH_OK) sa = cinder_enable_hook(ac);
         vp_log("composer: command picker hook: %s", ac ? MH_StatusToString(sa) : "not found on this build");
     }
     return st == MH_OK;

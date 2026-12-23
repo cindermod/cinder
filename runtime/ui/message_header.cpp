@@ -29,6 +29,7 @@
 #include "ui/native_page.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // core/js.cpp
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);   // core/js.cpp
@@ -289,7 +290,7 @@ bool message_author_name_install() {
     uint8_t* target = cinder_symbol_opt("header_author_name");
     if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&name_hook, (void**)&g_name_orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("header: author name hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -302,7 +303,7 @@ bool message_header_install() {
     if (!g_dealloc) { vp_log("header: rust_dealloc not found, message decorations off"); return false; }
     if (!target) { vp_log("header: time body not found on this build, message decorations off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&time_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("header: time builder hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     message_author_name_install();
     return st == MH_OK;

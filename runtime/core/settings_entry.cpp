@@ -31,6 +31,7 @@
 #include "core/settings_entry.h"
 #include "ui/native_page.h"
 #include "core/settings.h"
+#include "core/hook_batch.h"
 #include "core/symbols.h"
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp
 #include "core/log.h"
@@ -381,6 +382,7 @@ void settings_entry_install() {
         return;
     }
     // All or nothing: the hooks pass through until g_active is set.
+    HookUnit unit;
     if (!cinder_hook("settings_page_changed", (void*)&hook_changed, (void**)&g_changed) ||
         !cinder_hook("settings_page_title", (void*)&hook_title, (void**)&g_title) ||
         !cinder_hook("settings_category_header", (void*)&hook_header, (void**)&g_header) ||

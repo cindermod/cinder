@@ -1,5 +1,6 @@
 #pragma once
 // Cinder's own Discord REST requests through Phoenix's client (core/rest.cpp).
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -11,7 +12,10 @@ void rest_install();
 // e.g. "/users/@me". body: JSON text, or the bytes of a multipart form, or "". content_type: ""
 // for JSON, else what rest_content_type_ok allows. `done` runs on Cinder's REST thread.
 void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done,
-                 const std::string& content_type = "");
+                 const std::string& content_type = "", uint64_t may_change = 0);
+// may_change: what cinder_js_may_change() said when a change was asked for. It is refused with kRestHeld if that is no
+// longer so when its turn comes. 0: not looked at (GET).
+constexpr char kRestHeld[] = "two accounts are connected";
 
 // Request bodies Cinder sends besides JSON: a multipart form (Discord takes stickers only that way,
 // and message sends with files that way too). The boundary is RFC 2046's bchars without the space,

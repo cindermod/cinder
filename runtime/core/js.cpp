@@ -15,6 +15,8 @@
 #include "core/notice_id.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
+#include "core/account_check.h"
+#include "core/connections.h"
 #include "core/context_menu.h"
 #include "core/menu_items.h"
 #include "core/gateway.h"
@@ -25,6 +27,7 @@
 #include "core/toast.h"
 #include "core/inline_icons.h"
 #include "core/notice.h"
+#include "core/presence_guard.h"
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #include "ui/ui_inject.h"
@@ -36,8 +39,10 @@ bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
 #include "core/http_url.h"
+#include "core/identify_state.h"
 #include "core/http_guard.h"
 #include "core/link_schemes.h"
+#include "core/token_guard.h"
 #include "quickjs.h"
 // The QuickJS commit this build compiled (tools/qjs_stamp.py header, from the build scripts).
 #if __has_include("out/gen/qjs_commit.h")
@@ -356,10 +361,18 @@ JSValue n_http_fallback(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
 // __native.httpGuarded(json): the request routes a protecting plugin is on for (js/cinder.js
 // noteGuarded; core/http_guard.h). Set from JS and read in cinder_js_http, both with the JS lock held.
 std::unordered_map<std::string, std::string> g_http_guarded;
+// A copy of g_http_guarded under a lock of its own: for a request that can't get the JS lock while JS
+// starts (cinder_js_http), which is then refused or changed as for a fault, never sent as it came.
+std::mutex g_http_guarded_copy_mu;
+std::unordered_map<std::string, std::string> g_http_guarded_copy;
 JSValue n_http_guarded(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     bool ok = false;
     auto next = http_guard_parse(argc > 0 ? arg_str(ctx, argv[0]) : std::string(), &ok);
-    if (ok) g_http_guarded = std::move(next);   // (unreadable: kept as it was)
+    if (ok) {   // (unreadable: kept as it was)
+        g_http_guarded = std::move(next);
+        std::lock_guard<std::mutex> lk(g_http_guarded_copy_mu);
+        g_http_guarded_copy = g_http_guarded;
+    }
     return JS_UNDEFINED;
 }
 // Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
@@ -706,7 +719,12 @@ JSValue n_image_ready(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }
 JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !gateway_can_inject()) return JS_FALSE;
-    gateway_inject(arg_str(ctx, argv[0]));
+    std::string frame = arg_str(ctx, argv[0]);
+    if (!token_guard::dispatch_ok(frame)) {
+        vp_log("js: an event a plugin made up was refused (no dispatch, or one that starts a connection)");
+        return JS_FALSE;
+    }
+    gateway_inject(std::move(frame));
     return JS_TRUE;
 }
 JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -812,6 +830,17 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
+Connections g_connections;   // Discord's gateway connections, fed by the outgoing hooks (cinder_js_gateway_sent, below)
+
+// changesHeld(): whether rest() refuses changes, as two accounts are connected or one just left (core/connections.h).
+// __cinder.accountsChanged() when that or the accounts change.
+JSValue n_changes_held(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, !g_connections.may_change()); }
+
+// accountConnected(id): whether that account is; true as well when a connection's account isn't known.
+JSValue n_account_connected(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return JS_NewBool(ctx, argc > 0 && g_connections.maybe(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10)));
+}
+
 // rest(id, method, path, body[, contentType]): a Discord API request through Phoenix's own client
 // (core/rest.cpp), then __cinder.restDone(id, status, body, error) on the JS thread. body is JSON
 // text, or bytes (an ArrayBuffer or typed array) with a multipart contentType.
@@ -823,11 +852,25 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     for (auto& [name, t] : kTags) if (method == name) tag = t;
     if (!tag) return JS_FALSE;
     std::string content_type = argc > 4 && !JS_IsUndefined(argv[4]) ? arg_str(ctx, argv[4]) : std::string();
-    cinder_rest(tag, arg_str(ctx, argv[2]), arg_bytes(ctx, argv[3]), [id](int status, std::string body, std::string error) {
+    const std::string path = arg_str(ctx, argv[2]);
+    if (token_guard::route_is_private(method, path)) {
+        post([id] { call_cinder("restDone", {id, "0", "", "plugins can't use Discord's sign-in routes"}); });
+        return JS_TRUE;
+    }
+    // A change would go out as whichever account Phoenix's REST client is for, and Cinder can't tell which one is shown.
+    // Reading goes on. js/cinder/rest.js says it.
+    const uint64_t may_change = method == "GET" ? 0 : g_connections.may_change();
+    if (method != "GET" && !may_change) {
+        post([id] { call_cinder("restDone", {id, "0", "", kRestHeld}); });
+        return JS_TRUE;
+    }
+    const bool account = token_guard::route_is_account(method, path);
+    cinder_rest(tag, path, arg_bytes(ctx, argv[3]), [id, account](int status, std::string body, std::string error) {
+        if (account) token_guard::hide_answer(&body);
         post([id, status, body = std::move(body), error = std::move(error)] {
             call_cinder("restDone", {id, std::to_string(status), body, error});
         });
-    }, content_type);
+    }, content_type, may_change);
     return JS_TRUE;
 }
 
@@ -990,7 +1033,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"channelListRows", n_channel_list_rows, 0},
@@ -1084,8 +1127,9 @@ bool eval_entry(const std::string& name, const std::string& src) {
 std::deque<std::string> g_strings;   // backing store for PluginDef's const char* fields
 const char* keep(const std::string& s) { g_strings.push_back(s); return g_strings.back().c_str(); }
 
-struct JsPlugin { std::string name; bool def = false, required = false; std::vector<std::string> menus, flux, gateway; };
+struct JsPlugin { std::string name; bool def = false, required = false, protects = false; std::vector<std::string> menus, flux, gateway; };
 std::vector<JsPlugin> g_js_plugins;
+std::atomic<bool> g_plugins_loaded{false};   // cinder_js_init is through: g_js_plugins, g_ctx and the rest may be read
 
 std::atomic<bool> g_flux_any{false};
 std::mutex g_flux_mu;
@@ -1190,6 +1234,9 @@ void register_plugins() {
     });
     json list = json::parse(call_cinder("describe", {}), nullptr, false);
     if (!list.is_array()) return;
+    // Filled apart and put in place under g_flux_mu: the gateway and REST hooks are in by now, and
+    // Phoenix's threads walk the list (wanted_locked, rewrites_locked) while this runs.
+    std::vector<JsPlugin> plugins;
     for (const json& p : list) {
         PluginDef d{};
         d.name = keep(p.value("name", "?"));
@@ -1217,12 +1264,14 @@ void register_plugins() {
             d.options.push_back(std::move(opt));
         }
         if (!p.value("hidden", false)) cinder_register_plugin(d);
-        JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false)};
+        JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false), p.value("protects", false)};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
         for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
-        g_js_plugins.push_back(std::move(jp));
+        plugins.push_back(std::move(jp));
     }
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    g_js_plugins.swap(plugins);   // (the old, empty one is freed once the lock is let go)
 }
 
 // Starts/stops the JS plugins to match their settings, one call per plugin with a time budget of
@@ -1286,6 +1335,7 @@ void dev_reload() {
                     for (JsPlugin& jp : g_js_plugins) {
                         if (jp.name != name) continue;
                         known = true;
+                        jp.protects = p.value("protects", false);
                         jp.menus.clear(); jp.flux.clear(); jp.gateway.clear();
                         for (const json& x : p["menus"]) jp.menus.push_back(x.get<std::string>());
                         for (const json& x : p["flux"]) jp.flux.push_back(x.get<std::string>());
@@ -1376,7 +1426,26 @@ static void js_off() {
     js_queue_close(jsq());
 }
 
+// From here a READY waits for the JS runtime and then for the plugins (cinder_js_init, cinder_js_start):
+// the gateway hooks go in before JS is set up (core/vpcore.cpp gateway_hooks). Ended at once when JS
+// fails to start.
+void cinder_js_expect() { g_startup.begin(); }
+bool cinder_js_starting() { return g_startup.running(); }
+bool cinder_js_wait_started(uint32_t ms) {
+    return g_startup.wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms));
+}
+
+static bool js_init(const std::filesystem::path& user_dir);
 bool cinder_js_init(const std::filesystem::path& user_dir) {
+    const uint64_t t0 = plat::now_ms();
+    bool ok = js_init(user_dir);
+    if (!ok) g_startup.end();   // nothing to wait for: a READY waiting goes on at once
+    vp_log("js: runtime %s in %llu ms", ok ? "set up and plugins loaded" : "failed to start",
+           (unsigned long long)(plat::now_ms() - t0));
+    return ok;
+}
+
+static bool js_init(const std::filesystem::path& user_dir) {
     g_user_dir = user_dir;
     g_rt = JS_NewRuntime();
     if (!g_rt) return false;
@@ -1461,6 +1530,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         g_startup.hold(std::move(on));
         g_loaded_ms = plat::now_ms();
     }
+    g_plugins_loaded.store(true, std::memory_order_release);
     return true;
 }
 
@@ -1769,6 +1839,10 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
     }
     // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
     auto text = std::make_shared<std::string>((const char*)frame, len);
+    if (std::string secret; type == "READY" && !token_guard::hide_ready(text.get(), &secret)) {
+        vp_log("js: READY not handed to plugins, it isn't as expected");
+        return;
+    }
     if (len < kFluxSlicedFrameBytes) {
         // Its store update may run early, from a gateway rewrite (js_feed_ahead): id ties it to this
         // job, which then hands the event to the plugins without feeding the stores again.
@@ -1815,9 +1889,46 @@ std::string cinder_js_open_link(const std::string& url) {
 // A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'
 // httpRequest / httpResponse handlers. asked: the URL Phoenix built when a "url:" handler replaced
 // it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
+constexpr uint32_t kHttpStartupWaitMs = 1000;
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
                            const std::string& asked) {
     if (!cinder_js_wants(key)) return {};
+    if (!token_guard::key_is_logout(key, path)) {
+        if (token_guard::key_is_private(key, path)) return {};
+    } else {   // told, nothing more: no body, no answer
+        auto tell = [key] { call_cinder("http", {key, "/auth/logout", "0", "{}", ""}); };
+        if (!g_mu.lock_for(kHttpStartupWaitMs)) { post(tell); return {}; }   // (JS still starting)
+        std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+        JsScope js(150);
+        tell();
+        return {};
+    }
+    // While JS starts, the JS lock can be held for seconds (cinder_js_init loads every plugin under
+    // it, a plugin's start may take its 3 s): a request waits at most kHttpStartupWaitMs on Phoenix's
+    // REST worker. Then it goes as for a fault: refused or changed where a protecting plugin that is on
+    // covers its route (core/http_guard.h, from the list cinder.js gave last), else as it came.
+    // Typing has its own hold (core/http.cpp).
+    bool held = false;
+    if (g_startup.running()) {
+        uint32_t us = 0;
+        if (!g_mu.lock_for(kHttpStartupWaitMs, &us)) {
+            std::string fallback;
+            {
+                std::lock_guard<std::mutex> lk(g_http_guarded_copy_mu);
+                fallback = http_guard_default(g_http_guarded_copy, key, body);
+            }
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1) < 3) {
+                const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
+                vp_log("http %s: JS still starting after %u ms, %s", route.c_str(), kHttpStartupWaitMs,
+                       fallback.empty() ? "sent without the plugins" : "sent as the protecting plugins would leave it (or refused)");
+            }
+            if (fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });   // (said once JS is free)
+            return fallback;
+        }
+        held = true;
+    }
+    struct Release { bool on; ~Release() { if (on) g_mu.unlock(); } } release{held};   // (JsScope holds it once more)
     JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
     // Cut off by its time budget, or failed in cinder.js: what cinder.js said holds by then
     // (__native.httpFallback: refused while a protecting plugin is due, else what those left),
@@ -1838,25 +1949,128 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     return out;
 }
 
+// Whether a protecting plugin that is on looks at this type (under g_flux_mu).
+static bool guarded_locked(const std::string& type) {
+    for (const JsPlugin& p : g_js_plugins)
+        if (p.protects && std::find(p.gateway.begin(), p.gateway.end(), type) != p.gateway.end()
+            && (p.required || cinder_plugin_enabled(p.name.c_str(), p.def))) return true;
+    return false;
+}
+// Every command that leaves, and a websocket that is closed (the outgoing hooks): core/connections.h.
+static void accounts_changed() {
+    static std::atomic<int> last{0};
+    const bool held = !g_connections.may_change();
+    const int n = g_connections.accounts(), now = n * 2 + held, was = last.exchange(now);
+    if (now == was) return;
+    if (held || (was & 1)) vp_log("gateway: %d accounts connected, plugins %s", n, !held ? "can change things" : n > 1 ? "can read but not change anything"
+                                  : "can read but not change anything until Discord's next own request");
+    post([] { call_cinder("accountsChanged", {}); });
+}
+uint64_t cinder_js_may_change() { return g_connections.may_change(); }
+uint64_t cinder_js_accounts_epoch() { return g_connections.epoch(); }
+void cinder_js_rest_client_seen(uint64_t since) {
+    g_connections.client_seen(since);
+    accounts_changed();
+}
+void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t len) {
+    g_connections.sent(ws, op, (const char*)text, len, plat::now_ms());
+    accounts_changed();
+}
+void cinder_js_gateway_closed(const void* ws) {
+    g_connections.closed(ws, plat::now_ms());
+    accounts_changed();
+}
+void cinder_js_notice_scope(uint64_t a, uint64_t b) {
+    static const bool on = [] { const char* v = getenv("CINDER_DIAG"); return v && *v == '1'; }();
+    if (!on) return;
+    static AccountCheck check;   // UI thread only
+    const std::string line = check.drawn(a, b, g_connections, plat::now_ms());
+    if (!line.empty()) vp_log("%s", line.c_str());
+}
+
+// How long an outgoing command waits for the JS lock, and may then take in JS. Phoenix sends its heartbeats from the same
+// task, so nothing here waits longer, at a login neither.
+constexpr uint32_t kGatewaySendWaitMs = 100, kGatewaySendBudgetMs = 100;
+
+// The hook for what Discord sends is in before the plugins are loaded, and what they are isn't known then: Cinder's own
+// that protect a presence, by name (test/outgoing_presence_test.mjs compares). A user plugin counts once it is loaded.
+constexpr const char* kPresenceGuards[] = {"GameActivityToggle", "IgnoreActivities"};
+// A presence without its activities (core/presence_guard.h): from what the plugins made of it, or, when that can't be read,
+// from Phoenix's own. "" when there are none in it.
+static std::string presence_bare(int op, const std::string& text, const std::string& changed) {
+    std::string to;
+    presence_guard::Bare got = presence_guard::bare(op, changed.empty() ? text : changed, to);
+    if (got == presence_guard::Bare::unreadable && !changed.empty()) got = presence_guard::bare(op, text, to);
+    if (got == presence_guard::Bare::unreadable) cinder_js_presence_unchecked(op, "it can't be read");
+    if (got != presence_guard::Bare::made) return {};
+    vp_log("js: op %d sent without activities: a plugin that protects them couldn't check it", op);
+    post([] { call_cinder("presenceHeld", {}); });
+    return to;
+}
+
+// A presence went out as it came, and Cinder can't help it: said, if a plugin that protects it is on.
+void cinder_js_presence_unchecked(int op, const char* why) {
+    vp_log("js: op %d WENT OUT UNCHECKED (%s)", op, why);
+    post([] { call_cinder("presenceUnchecked", {}); });
+}
+
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
-// Waits for the JS lock without a bound (unlike the inbound rewrite): passing a presence update
-// through unchanged would send what a plugin hides (IgnoreActivities, CustomIdle). As a waiter it
-// goes before the JS thread's next job (core/js_lock.h).
+// As a waiter for the lock it goes before the JS thread's next job (core/js_lock.h). When JS stays busy, or is cut off,
+// the command goes on without the plugins; a presence that one of them protects goes without its activities then
+// (core/presence_guard.h), also when that plugin isn't loaded or started yet, or failed (cinder.js: "HOLD").
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
+    const std::string type = "send:" + std::to_string(op), text((const char*)frame, len);
+    if (!g_plugins_loaded.load(std::memory_order_acquire)) {   // still loading, or JS is off
+        bool guarded = false;
+        if (op == 2 || op == 3) for (const char* name : kPresenceGuards) guarded = guarded || cinder_plugin_enabled(name, false);
+        vp_log("js: op %d before the plugins were loaded", op);
+        return guarded ? presence_bare(op, text, {}) : std::string();
+    }
     if (!g_icpt_any || !g_ctx) return {};
-    std::string type = "send:" + std::to_string(op);
+    bool guarded = false;
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
         bool wanted = false;
         wanted = wanted_locked(type, true);
         if (!wanted) return {};
+        guarded = (op == 2 || op == 3) && guarded_locked(type);
     }
-    std::string res;
-    {
-        JsScope js(100);
-        res = call_cinder("intercept", {type, std::string((const char*)frame, len)});
+    std::string shown = text, secret, res;   // shown: what JavaScript gets (core/token_guard.h)
+    bool unchecked = true;
+    const char* why = "the plugins were busy";
+    if (!token_guard::hide_command(op, &shown, &secret)) {
+        why = "it isn't as expected";
+        if (op == 2) cinder_health("startup", "IDENTIFY", false, "went on without the plugins: it isn't as expected");
+    } else if (g_mu.lock_for(kGatewaySendWaitMs)) {
+        std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+        unchecked = false;
+        JsScope js(kGatewaySendBudgetMs);
+        res = call_cinder("intercept", {type, shown}, &unchecked);
     }
-    return res == "DROP" ? std::string() : res;   // a command cannot be dropped, only changed
+    if (res.compare(0, 4, "HOLD") == 0) { unchecked = true; why = "a plugin wasn't ready or failed"; res.erase(0, 4); }
+    if (res == "DROP") res.clear();   // a command cannot be dropped, only changed
+    if (!res.empty() && !token_guard::restore_command(op, &res, secret)) {
+        res.clear();
+        unchecked = true;
+        why = "the plugins' answer can't be sent";
+        if (op == 2) cinder_health("startup", "IDENTIFY", false, "went on without the plugins: their answer can't be sent");
+    } else if (op == 2 && !unchecked) cinder_health("startup", "IDENTIFY", true);
+    if (unchecked) vp_log("js: gateway command %d went on without all of the plugins' changes: %s", op, why);
+    if (!unchecked || !guarded) return res;
+    // From Discord's own text, or the plugins' with the sign-in put back: never from shown.
+    std::string bare = presence_bare(op, text, res);
+    return bare.empty() ? res : bare;
+}
+
+// IDENTIFY asks for everything, here and nowhere else: Phoenix identifies with the versions of what it
+// has cached, and Discord's READY then leaves that out (most channels, roles, the read states), which
+// the plugins' stores expect like on web Discord (identify_full). Done on what goes out, after the
+// plugins' rewrite or without it, so it doesn't wait for JS.
+std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len) {
+    std::string res = cinder_js_gateway_send(op, frame, len);
+    if (op != 2) return res;
+    std::string full = identify_full(res.empty() ? std::string((const char*)frame, len) : res);
+    return full.empty() ? res : full;
 }
 
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
@@ -1899,9 +2113,11 @@ static bool wanted_now(const std::string& type) {
     return wanted_locked(type, true);
 }
 
-std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
-    if (!g_ctx) return {};
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
+    shown->clear();
     bool ready = js_carries_session(type), held = ready && g_startup.running();
+    if (type == "READY" && !g_connections.ready()) cinder_js_presence_unchecked(2, "its login wasn't seen");
+    if (!g_ctx && !held) return {};   // (held: JS is still being set up, READY waits for it below)
     bool rewrites = false;
     if (!held) {
         if (!g_icpt_any) return {};
@@ -1926,6 +2142,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
             cinder_health("startup", type.c_str(), false, "went on before these plugins had started: " + list);
         };
         if (!js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) return {};
+        if (!g_ctx) { g_mu.unlock(); return {}; }   // JS didn't start: nothing to rewrite it
         if (held && !late) {
             vp_log("js: %s waited %llu ms for the plugins to start", type.c_str(), (unsigned long long)(plat::now_ms() - t0));
             cinder_health("startup", type.c_str(), true);
@@ -1938,13 +2155,24 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         JsScope js(kGatewayRewriteBudgetMs);
         feed();
     });
-    std::string text((const char*)frame, len), res;
+    std::string text((const char*)frame, len), secret, res;
+    if (ready && !token_guard::hide_ready(&text, &secret)) {
+        vp_log("js: READY not handed to plugins, it isn't as expected");
+        return {};
+    }
     {
         // runs on Phoenix's gateway task: keep it short
         JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs);
         res = call_cinder("intercept", {type, text});
     }
-    if (res != "DROP") return res;
+    if (res.empty()) return {};
+    if (res != "DROP") {
+        if (token_guard::restore_event(std::string_view((const char*)frame, len), &res, shown)) return res;
+        shown->clear();
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 3) vp_log("js: %s goes to Phoenix as it came, the plugins' answer is another event or none", type.c_str());
+        return {};
+    }
     // Phoenix still gets a dispatch with the same sequence number (resume depends on it), under a
     // type it does not know.
     json f = json::parse(text, nullptr, false);

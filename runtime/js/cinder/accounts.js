@@ -1,0 +1,51 @@
+// Two accounts connected at once (Discord can keep one connected while another is shown). Phoenix's REST client is for one
+// of them, and Cinder can't tell yet which one is shown: a change a plugin asks for could happen as the other account. So
+// the core refuses every request but a GET then (core/js.cpp n_rest). When one has left, it goes on refusing until Phoenix
+// sent a request of its own, which shows Cinder the REST client of the one that is left (core/connections.h). And what isn't done is said here: once per plugin and
+// text, until changes go out again. The log has no word about the accounts.
+import { currentNotice, NoticeColors, noticesQueue, popNotice, showNotice } from "@api/Notices";
+
+const C = globalThis.__cinder;
+const N = globalThis.__native;
+const told = new Set(), listeners = new Set();
+
+// Whether changes are refused now: two accounts are connected, or one of them just left.
+export const twoAccounts = () => N.changesHeld?.() === true;
+
+// Whether account `id` is connected, as far as Cinder knows (yes when it doesn't know).
+export const isConnected = id => N.accountConnected?.(String(id)) !== false;
+
+// fn() runs, under the plugin that added it, each time that changes. Returns the function that removes it.
+export function onAccountsChange(fn) {
+    C.claim(fn);
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+}
+
+// Says that plugin `who` (null: not known) couldn't do something. text: in its own words, else a general one.
+// In the notice bar, or as a toast where there is none, or while another notice is in it.
+export function tellRefused(who, text) {
+    text ??= `${who ?? "A plugin"} couldn't make a change: two accounts are connected or just were, and Cinder can't tell yet for which one it would be. It works again soon after only one is left.`;
+    const key = `${who}\n${text}`;
+    if (told.has(key)) return;
+    told.add(key);
+    console.warn(`two accounts are connected: a change by ${who ?? "a plugin"} was not made`);
+    C.runAs(null, () => {
+        let shown = false;
+        showNotice({ message: text, color: NoticeColors.DANGER, toast: true, twoAccounts: true, onShown() { shown = true; } });
+        if (shown) return;
+        const i = noticesQueue.findIndex(n => n.twoAccounts && n.message === text);   // (else said again when the bar is free)
+        if (N.toast?.(text, 0) && i >= 0) noticesQueue.splice(i, 1);
+    });
+}
+
+C.accountsChanged = () => {
+    if (!twoAccounts()) {
+        told.clear();
+        for (let i = noticesQueue.length; i--;) if (noticesQueue[i].twoAccounts) noticesQueue.splice(i, 1);
+        if (currentNotice?.twoAccounts) void popNotice();
+    }
+    for (const fn of [...listeners]) {
+        try { C.callOwned(fn); } catch (e) { C.report("accounts", e); }
+    }
+};

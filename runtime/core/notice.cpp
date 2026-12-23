@@ -19,6 +19,7 @@
 // For Cinder's notice the colour argument is replaced (Vencord's NoticeColors map to the same enum)
 // and the second button is added; Dismiss is the close button. Dismissing Cinder's notice clears
 // it without Phoenix's own dismiss (which reports a game-launch failure event).
+#include "core/js.h"
 #include "core/notice.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
@@ -34,6 +35,7 @@
 #include <string>
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -130,7 +132,10 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
         g_cur = 0;
         if (g_listener) g_listener(gone, "gone");
     }
-    if ((uint8_t*)_ReturnAddress() == g_render_ret) t_rendering = id;
+    if ((uint8_t*)_ReturnAddress() == g_render_ret) {
+        t_rendering = id;
+        cinder_js_notice_scope(a, b);
+    }
     return r;
 }
 
@@ -169,7 +174,7 @@ void hook_dismiss(void* self, void* event, void* window, void* app) {
 
 bool hook(uint8_t* target, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     return st == MH_OK;
 }
 

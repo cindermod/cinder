@@ -46,7 +46,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "activities canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url welcome",
+        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -879,6 +879,9 @@
             plugins[plugins.indexOf(old)] = p;
         } else plugins.push(p);
         byName.set(p.name, p);
+        checkProtects(p);
+        if (protects(p.name) && !sendHandler(p, "send:2") !== !sendHandler(p, "send:3"))
+            console.warn(`plugin ${p.name} protects a presence in ${sendHandler(p, "send:2") ? "IDENTIFY, but not in PRESENCE_UPDATE" : "PRESENCE_UPDATE, but not in IDENTIFY"}: the other one goes out unchecked`);
         hidden.set(p.name, hides);
         reloading?.push(p.name);
         try { noteGuarded(); } catch { }   // (the core's default holds from its registration on, before its start)
@@ -1036,7 +1039,7 @@
     function cutStart(p) {
         const name = p.name, again = !!p.cinderCut;
         if (again) {
-            console.warn(`plugin ${name}: its start was cut off by the time budget again; it doesn't protect ${protects(name)} until it is switched off and on`);
+            console.warn(`plugin ${name}: its start was cut off by the time budget again; what it protects isn't protected until it is switched off and on`);
             try { if (realFn("toast")) N.toast(`${name} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
         } else console.warn(`plugin ${name}: its start was cut off by the time budget; started again`);
         p.cinderRedo = addTimer(() => {
@@ -1266,8 +1269,20 @@
         QOS_HEARTBEAT: 40, UPDATE_TIME_SPENT_SESSION_ID: 41,
     };
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
-    // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
+    // What gatewaySend handlers see as d.token (IDENTIFY, RESUME). The desktop core has put it there
+    // already (core/token_guard.h), so the token isn't in this engine at all. What intercept does with
+    // it is for a host that hands over the whole frame.
     const TOKEN_HIDDEN = "[token hidden by Cinder]";
+    // Whether what a plugin made of IDENTIFY or a presence update (d) still is one, as Discord's own (came, as text) was.
+    function readablePresence(type, d, came) {
+        const plain = x => !!x && typeof x === "object" && !Array.isArray(x);
+        const ok = p => plain(p) && typeof p.status === "string" && (p.activities === undefined || Array.isArray(p.activities));
+        if (type === "send:3") return ok(d) || !ok(JSON.parse(came)) && plain(d);
+        return plain(d) && typeof d.token === typeof JSON.parse(came).token && (ok(d.presence) || !ok(JSON.parse(came).presence));
+    }
+    const PRESENCE_SENDS = new Set(["send:2", "send:3"]);
+    const guardsSend = (p, type) => !!protects(p.name) && !!sendHandler(p, type) && isEnabled(p);
+    let heldTold = false;
     const BIG_FRAME = 1 << 19;   // characters
     // A payload as text. Throws for one that has none: a circle, a BigInt, a function.
     function sendable(d) {
@@ -1883,8 +1898,20 @@
     const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
     const LATER = Symbol("later");
     const laterTold = new Set();
-    // What a plugin protects (definePlugin({ protects })), or "" for one that protects nothing.
-    const protects = o => { const v = o && byName.get(o)?.protects; return typeof v === "string" && v ? v : ""; };
+    // What a plugin protects (definePlugin({ protects })), as the text people read, or "" for one that protects nothing:
+    // a list of words, the same as on phones, or a text of its own. Anything else is a mistake of the plugin (told when
+    // it is defined), but it meant to protect something, so it counts.
+    const PROTECTS = { "file names": "file names", "message text": "message text", typing: "that you are typing",
+        tracking: "your activity from Discord's analytics", activities: "what you play or listen to" };
+    const protectText = v => v === undefined || v === null || v === false ? ""
+        : (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : w).join(", ") || "something";
+    const protects = o => o ? protectText(byName.get(o)?.protects) : "";
+    function checkProtects({ name, protects: v }) {   // (the log says what is wrong, not what the plugin wrote)
+        const known = Object.keys(PROTECTS).map(w => `"${w}"`).join(", ");
+        const wrong = !protectText(v) ? "" : !Array.isArray(v) ? typeof v !== "string" ? "is neither a list nor a text" : v ? "" : "is an empty text"
+            : !v.length ? "is an empty list" : v.every(w => typeof w === "string" && Object.hasOwn(PROTECTS, w)) ? "" : "has something in its list that isn't known";
+        if (wrong) console.error(`plugin ${name}: protects ${wrong}. It takes a list with some of ${known}, or a text of its own`);
+    }
     // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
     // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
     const guards = f => !!(protects(f[3]) || (typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects()));
@@ -2390,6 +2417,7 @@
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
+                protects: !!protects(p.name),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
@@ -2471,9 +2499,12 @@
                 if (fn) fns.push([p.name, fn, p, p.name]);
             }
             for (const fn of gatewayInterceptors.get(type) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-            if (!fns.length) return "";
+            // What others see of you (IDENTIFY's presence, a presence update): when a plugin that protects it is on but hasn't
+            // started, or fails, the core leaves the activities out (core/presence_guard.h). "HOLD" says so.
+            let held = PRESENCE_SENDS.has(type) && plugins.some(p => guardsSend(p, type) && !p.started);
+            if (!fns.length) return held ? "HOLD" : "";
             let frame;
-            try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
+            try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return held ? "HOLD" : ""; }
             // Taken out before any handler runs, and only here: what handlers get, also after a failure, is
             // always made from own, never again from frameText.
             let token, own = null;
@@ -2486,31 +2517,66 @@
             // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
             // changes of the ones before go too, and Discord's own frame is what is left.
             let changed = false, good = null, by;   // by: whose answer it is now
-            const keeps = frameText.length <= BIG_FRAME;
-            const undo = (who, e) => {
+            const keeps = frameText.length <= BIG_FRAME, guarded = PRESENCE_SENDS.has(type) && fns.some(f => protects(f[3]));
+            const asCame = () => own ?? (own = JSON.stringify(JSON.parse(frameText).d));
+            const undo = (who, o, e) => {
                 report(`${who} gateway ${type}`, e);
+                if (guarded && protects(o)) held = true;   // (another one's failure goes back to good, which has what was hidden)
                 changed = good !== null;
                 frame.d = changed ? JSON.parse(good) : own !== null ? JSON.parse(own) : JSON.parse(frameText).d;
             };
             for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
-                try { r = runAs(o, fn, self, frame.d); } catch (e) { undo(who, e); continue; }
+                try { r = runAs(o, fn, self, frame.d); } catch (e) { undo(who, o, e); continue; }
+                if (guarded && protects(o)) {
+                    // Only an answer that can be read, or none, is a pass; anything else holds. What it saw is what goes
+                    // on from here, also what it or one before it only changed in place: never the frame as it came.
+                    try {
+                        const text = sendable(r === undefined ? frame.d : r), d = JSON.parse(text);
+                        if (typeof r?.then === "function" || !readablePresence(type, d, asCame())) throw new TypeError("no payload");
+                        frame.d = d;
+                        if (!changed && text === asCame()) continue;
+                        good = text;
+                        changed = true;
+                        by = [who, o];
+                    } catch (e) { undo(who, o, e); }
+                    continue;
+                }
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
                 if (r === undefined) continue;
-                if (/^(function|symbol|bigint)$/.test(typeof r)) { undo(who, new TypeError("no payload")); continue; }
-                if (keeps && i < fns.length - 1) try { good = sendable(r); } catch (e) { undo(who, e); continue; }
+                if (/^(function|symbol|bigint)$/.test(typeof r)) { undo(who, o, new TypeError("no payload")); continue; }
+                if (keeps && i < fns.length - 1) try { good = sendable(r); } catch (e) { undo(who, o, e); continue; }
                 frame.d = r;
                 changed = true;
-                by = who;
+                by = [who, o];
             }
-            if (!changed) return "";   // native sends the frame it had, byte for byte
+            if (!changed) return held ? "HOLD" : "";   // native sends the frame it had, byte for byte
             // The last one's answer, or what one after it changed in place, may be nothing that can be sent.
             const whole = () => {
                 const d = sendable(token !== undefined && frame.d && typeof frame.d === "object" ? { ...frame.d, token } : frame.d);
                 return `{${Object.keys(frame).map(k => `${JSON.stringify(k)}:${k === "d" ? d : JSON.stringify(frame[k])}`).join(",")}}`;
             };
-            try { return whole(); } catch (e) { undo(by, e); }
-            return changed ? whole() : "";
+            let out = "";
+            try { out = whole(); } catch (e) { undo(...by, e); out = changed ? whole() : ""; }
+            return held ? "HOLD" + out : out;
+        },
+        // A presence went out as it came (core/js.cpp): the hook wasn't in yet, or couldn't change it.
+        presenceUnchecked() {
+            const names = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")).map(p => p.name).join(", ");
+            if (!names) return;
+            console.warn(`presence: sent before ${names} could check it`);
+            try { if (realFn("toast")) N.toast(`${names} couldn't check your activity this time, so others may see it. It is checked again with your next change of status or activity.`, "failure"); } catch { }
+        },
+        // The core left the activities out of a presence (see "HOLD"). Said once. They come with the next presence that is
+        // checked; Cinder can't send one by itself yet.
+        presenceHeld() {
+            const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2"));
+            const late = who.filter(p => !p.started);
+            const names = (late.length ? late : who).map(p => p.name).join(", ");
+            console.warn(`presence: ${names} ${late.length ? "hadn't started" : "failed or took too long"}; the activities were left out`);
+            if (heldTold || !names) return;
+            heldTold = true;
+            try { if (realFn("toast")) N.toast(`Others see no activity of yours yet: ${names} wasn't ready to check it. It shows with your next change of status or activity.`, "failure"); } catch { }
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
@@ -2814,6 +2880,7 @@
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
+        accountsChanged() { },   // one or two accounts are connected (cinder/accounts.js)
 
         // core/js.cpp calls this first thing in its next call into JS after one was cut off by its
         // time budget. QuickJS's interrupt can't be caught, so no finally of the call ran: the owner

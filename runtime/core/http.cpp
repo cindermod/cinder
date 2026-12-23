@@ -24,6 +24,9 @@
 #include <vector>
 #include "core/js.h"
 #include "core/http_url.h"
+#include "core/platform.h"
+#include "core/rest_hold.h"
+#include "core/settings.h"
 #include "core/symbols.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/log.h"
@@ -368,6 +371,8 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
 }
 #endif
 
+constexpr uint32_t kRestHoldMs = 10000;   // as long as a READY waits for the plugins (core/js_lock.h)
+
 void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
     const Req* req = nullptr;
     {
@@ -380,6 +385,16 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
         Req r;
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
+            // A request that a protecting plugin guards, while the plugins still start: it waits for
+            // them (at most kRestHoldMs), and is blocked if they still haven't started by then.
+            // Only this Phoenix worker waits, holding no lock of Cinder's (core/rest_hold.h).
+            bool held_back = false;
+            if (rest_hold_for(r.route, [](const char* n) { return cinder_plugin_enabled(n, false); }) && cinder_js_starting()) {
+                const uint64_t t0 = plat::now_ms();
+                held_back = !cinder_js_wait_started(kRestHoldMs);
+                vp_log("http: %s held %llu ms for the plugins to start%s", cinder_log_route(r.route).c_str(),
+                       (unsigned long long)(plat::now_ms() - t0), held_back ? "; they haven't: blocked" : "");
+            }
             std::string bkey = "block:" + r.route;
 #ifndef __linux__
             // URL rewrites: GET only (the only use; other methods carry Phoenix's body to the path).
@@ -392,7 +407,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
             // Only GETs carry a query here; other hooked requests (a message sent) skip it.
             uint8_t* opts = nullptr;
             r.url = hooked && r.method == "GET" ? r.path + read_query(self, r.route, &opts) : r.path;
-            r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK";
+            r.blocked = held_back || (cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK");
             static std::atomic<int> logged{0};
             if (r.blocked && logged++ < 3) vp_log("http: blocked %s", cinder_log_route(r.route).c_str());
             Req* kept = nullptr;
