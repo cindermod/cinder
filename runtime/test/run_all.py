@@ -54,7 +54,7 @@ SCRIPTS = {LOGGER: L + "build.cmd", SETTINGS_UI: T + "build_settings_ui_test.cmd
 PROGRAMS = {
     LOGGER: L + "logger_test.exe", SETTINGS_UI: T + "settings_ui_test.exe",
     T + "broken_test": "runtime/out/broken_test_*/broken_test.exe",
-    T + "minhook_detours_test": "runtime/out/mhd/minhook_detours_test.exe",
+    T + "minhook_detours_test": "runtime/test/out/mhd/minhook_detours_test.exe",
     I + "kept_test": None, I + "newest_test": None, I + "pe_test": None, I + "phoenix_test": None, I + "wait_test": None,
 }
 # No Windows script: NAME.sh runs them on Linux (CI: every runtime/test/*.sh) or, fetch_mac_test, on a Mac.
