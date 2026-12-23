@@ -52,10 +52,13 @@ for (const path of [example, copy]) {
     check("Android has no verdict", result.profiles.find(p => p.id === "android")?.reason, "No result yet");
 }
 
-for (const [name, specifier] of [["VencordImport", "@api/Styles"], ["NodeImport", "node:fs"]]) {
+for (const [name, specifier] of [["VencordImport", "@api/Themes"], ["NodeImport", "node:fs"]]) {
     const result = report(fixture(name, "start() {}", `import "${specifier}";`), 1);
     ok(name + " identifies the missing module", result.diagnostics.some(d => d.code === "import" && d.message.includes(specifier)), JSON.stringify(result));
 }
+
+const styled = report(fixture("Styled", "start() {}", `import "./style.css"; import hash from "~git-hash"; void hash;`));
+check("a Vencord plugin's style sheet and ~git-hash are no missing modules", styled.diagnostics.map(d => d.code), []);
 
 const pending = report(fixture("Pending", "async onBeforeMessageSend() { await new Promise(() => {}); }"), 1);
 check("unsettled send is diagnosed once", pending.diagnostics.map(d => d.code), ["unanswered"]);
