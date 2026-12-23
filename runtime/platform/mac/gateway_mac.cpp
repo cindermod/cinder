@@ -11,6 +11,7 @@
 //
 // The IDENTIFY frame carries the account token: nothing here logs, stores or copies a payload
 // anywhere but into Phoenix's own send path. Logs hold the op, lengths and capability bits only.
+#include "core/sent_frames.h"
 #include "core/gateway.h"
 #include "core/gateway_events.h"
 #include "core/gateway_main.h"
@@ -135,10 +136,8 @@ BufferFrame g_bf_orig[2] = {};
 const void* g_static_vtable = nullptr;
 MainGateway g_main;
 // Replacement payloads stay alive for a while after the call: tungstenite hands the frame back
-// inside a WriteBufferFull error (to retry later) instead of copying it. Wiped when dropped.
-std::mutex g_sent_mu;
-std::deque<std::string> g_sent;
-constexpr size_t kSentKept = 8;
+// inside a WriteBufferFull error (to retry later) instead of copying it.
+SentFrames& g_sent = *new SentFrames;   // (never destroyed: Phoenix may still send at exit)
 
 // "{"op":N," -> N, or -1.
 int op_of(const uint8_t* p, size_t n) {
@@ -192,24 +191,12 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
     } else {
         vp_log("gateway out: op %d rewritten, %zu -> %zu bytes", op, len, res.size());
     }
-    const uint8_t* buf;
-    {
-        std::lock_guard<std::mutex> lk(g_sent_mu);
-        g_sent.push_back(std::move(res));
-        buf = (const uint8_t*)g_sent.back().data();
-        size_t n = g_sent.back().size();
-        ((BytesDrop)((void**)frame[0])[4])((void*)frame[3], ptr, len);   // drop the old payload
-        frame[0] = (uint64_t)g_static_vtable;
-        frame[1] = (uint64_t)buf;
-        frame[2] = n;
-        frame[3] = 0;
-        while (g_sent.size() > kSentKept) {
-            std::string& old = g_sent.front();
-            volatile char* p = old.data();
-            for (size_t i = 0; i < old.size(); i++) p[i] = 0;
-            g_sent.pop_front();
-        }
-    }
+    const std::string& kept = g_sent.keep(std::move(res));
+    ((BytesDrop)((void**)frame[0])[4])((void*)frame[3], ptr, len);   // drop the old payload
+    frame[0] = (uint64_t)g_static_vtable;
+    frame[1] = (uint64_t)kept.data();
+    frame[2] = kept.size();
+    frame[3] = 0;
     orig(out, self, stream, frame);
 }
 void buffer_frame_a(void* out, void* self, void* stream, uint64_t* frame) { buffer_frame(0, out, self, stream, frame); }

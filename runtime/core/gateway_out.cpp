@@ -3,9 +3,9 @@
 // JS plugins' `gatewaySend` handlers may replace the payload.
 //
 // Frame layout (rustc reordered): payload bytes::Bytes {vtable, ptr, len, data} at +0, header after.
-// A replaced payload is a Bytes over our own buffer with bytes' STATIC_VTABLE (drop is a no-op);
-// FrameCodec::buffer_frame copies the payload into its out buffer before it returns, so the buffer
-// is freed right after the original call.
+// A replaced payload is a Bytes over our own buffer with bytes' STATIC_VTABLE (drop is a no-op).
+// FrameCodec::buffer_frame copies the payload into its out buffer before it returns, unless that is
+// full: then it hands the frame back to be sent later, so our buffer stays a while (core/sent_frames.h).
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -15,6 +15,7 @@
 #include "core/gateway_events.h"
 #include "core/gateway_main.h"
 #include "core/js.h"
+#include "core/sent_frames.h"
 #include "core/hook_batch.h"
 #include "core/symbols.h"
 #include "core/log.h"
@@ -28,6 +29,7 @@ using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 BufferFrame g_orig_a = nullptr, g_orig_b = nullptr;
 const void* g_static_vtable = nullptr;
 MainGateway g_main;
+SentFrames& g_sent = *new SentFrames;   // (never destroyed: Phoenix may still send at exit)
 
 // "{"op":N," -> N, or -1.
 int op_of(const uint8_t* p, size_t n) {
@@ -83,18 +85,14 @@ void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* fram
         return as_is("its payload can't be replaced on this build");
     }
 
-    uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, res.size());
-    if (!buf) return as_is("out of memory");
-    memcpy(buf, res.data(), res.size());
-    if (op == 2) cinder_gateway_identify_sent(buf, res.size());
+    const std::string& kept = g_sent.keep(std::move(res));
+    if (op == 2) cinder_gateway_identify_sent((const uint8_t*)kept.data(), kept.size());
     drop((void*)frame[3], ptr, len);   // drop the old payload
     frame[0] = (uint64_t)g_static_vtable;
-    frame[1] = (uint64_t)buf;
-    frame[2] = res.size();
+    frame[1] = (uint64_t)kept.data();
+    frame[2] = kept.size();
     frame[3] = 0;
-    void* r = orig(out, self, stream, frame);
-    HeapFree(GetProcessHeap(), 0, buf);
-    return r;
+    return orig(out, self, stream, frame);
 }
 
 void* __fastcall hook_a(void* out, void* self, void* stream, uint64_t* frame) { return call(g_orig_a, out, self, stream, frame); }
