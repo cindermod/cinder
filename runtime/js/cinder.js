@@ -2467,9 +2467,10 @@
                     unread.add(name);
                     report(`${name}: can't be described, not started`, e);
                     const flag = k => { try { return !!p[k]; } catch { return false; } };
+                    const guarding = n => { try { return !!protects(n); } catch { return true; } };   // (can't tell: held back until it is off)
                     return text({
                         name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
-                        enabledByDefault: flag("enabledByDefault") || flag("required"), required: flag("required"), hidden: false, protects: !!protects(name), menus: [], flux: [], gateway: [], options: [],
+                        enabledByDefault: flag("enabledByDefault") || flag("required"), required: flag("required"), hidden: false, protects: guarding(name), menus: [], flux: [], gateway: [], options: [],
                     });
                 }
             }).join(",")}]`;
