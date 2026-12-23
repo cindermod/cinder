@@ -883,3 +883,15 @@ def test_manual_install_during_a_slow_update_stays_installed(when, monkeypatch):
     monkeypatch.setattr(updater.shutil, "copytree", copy)
     assert updater._apply(h.paths, "0.15.0", build, {}, "2.0.7") == (1, False)
     assert updater.installed_build(h.paths) == "0.16.0+manual"
+
+
+@pytest.mark.parametrize("link", ["", ".", "updates", "updates/0.13.0"])
+def test_no_download_is_deleted_through_a_link(tmp_path, link):
+    """The names of the links are enough here: what is behind them would be deleted by its path."""
+    paths = updater.Paths(str(tmp_path / "Cinder"))
+    for v in ("0.12.0", "0.13.0"):
+        os.makedirs(paths.stage(v))
+    linked = os.path.normpath(os.path.join(paths.home, link)) if link else None
+    with mock.patch.object(updater, "_is_link", lambda p: os.path.normpath(p) == linked):
+        updater._prune_stages(paths, ())
+    assert os.listdir(paths.updates) == {"": [], "updates/0.13.0": ["0.13.0"]}.get(link, ["0.12.0", "0.13.0"])

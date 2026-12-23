@@ -27,7 +27,7 @@ The applier holds update.lock while it swaps app\\ and patches; update.json "app
 what it was doing, so a round after a crash can finish the rollback (handoff_rollback). Between the
 swap's two renames there is no app\\ and nothing that could look: way_back() covers that moment.
 """
-import base64, contextlib, hashlib, json, os, re, shutil, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+import base64, contextlib, hashlib, json, os, re, shutil, stat, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 if not getattr(sys, "frozen", False):
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
@@ -788,13 +788,26 @@ def _stage_entry(name):
     return name.endswith((".new", ".old")) and bool(VERSION_RE.fullmatch(name[:-4]))
 
 
+def _is_link(path):
+    """A symbolic link, a junction, or anything else that leads somewhere else. True when that can't be told."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def _prune_stages(paths, keep):
-    if not os.path.isdir(paths.updates):
+    # (what is behind a link is not looked through for something to delete: the downloads stay)
+    if not os.path.isdir(paths.updates) or _is_link(paths.home) or _is_link(paths.updates):
         return
     keep = {os.path.normcase(v) for v in keep if isinstance(v, str)}
     for name in os.listdir(paths.updates):
-        if _stage_entry(name) and os.path.normcase(name) not in keep:
-            shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
+        path = os.path.join(paths.updates, name)
+        if _stage_entry(name) and os.path.normcase(name) not in keep and not _is_link(path):
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def _intact(folder, version):
