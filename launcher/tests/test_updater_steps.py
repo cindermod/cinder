@@ -15,6 +15,7 @@ import updater  # noqa: E402
 
 OLD, NEW = "0.14.0+abc", "0.15.0+def"
 PAUSED = {"paused": "phoenix-2.0.7", "source": "x"}
+UPDATED = {"source": "x", "allowed": {"2.0.7": "list"}}   # the new release lists that build (updater.unpause)
 
 
 def release(folder):
@@ -74,7 +75,7 @@ def check(h, where, rc=None, ended=False):
         assert not busy and app in (OLD, NEW), (where, st, app)
         assert st.get("current") in (None, app), (where, st, app)
         assert updater.read_json(h.paths.record)["version"] == app, (where, app)
-        assert updater.read_json(h.paths.config) == (PAUSED if app == OLD else {"source": "x"}), (where, app)
+        assert updater.read_json(h.paths.config) == (PAUSED if app == OLD else UPDATED), (where, app)
         with open(h.paths.script, "rb") as f:
             assert f.read() in (b"# install.ps1 old", b"# install.ps1 0.15.0"), where
 
