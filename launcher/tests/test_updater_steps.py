@@ -10,6 +10,8 @@ makes every step fail in every mode there too, goes on after a wrong one, and na
 import contextlib, os, sys
 from unittest import mock
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "patcher", "tests"))
 import faults  # noqa: E402
@@ -86,15 +88,17 @@ def check(h, where, rc=None, ended=False):
 
 
 def chosen(name, steps, hits, short):
-    """(mode, number, step) of every fault to make. After each mode it says how many there were (pytest -s shows it).
-    hits: the caller adds one for each fault that was reached. short(mode, step): whether the short list has it."""
+    """(mode, number, step) of every fault to make. After each mode it says how many there were and which
+    ones the code never came to (pytest -s shows it). hits: the caller adds the number of each step that failed. short(mode, step): whether the short list has it."""
     for mode in faults.MODES:
         every = [(n, step) for n, step in enumerate(steps, 1) if mode != "half" or step.startswith("write ")]
         some = [(n, step) for n, step in every if not SHORT or short(mode, step)]
-        before = len(hits)
+        hits.clear()
         for n, step in some:
             yield mode, n, step
-        print(f"\nSTEPS {name}, {mode}: {len(some)} of {len(every)} tried, {len(hits) - before} reached", flush=True)
+            if n not in hits:
+                print(f"\nNOT REACHED {name}, {mode}, step {n}: {step}", flush=True)
+        print(f"\nSTEPS {name}, {mode}: {len(some)} of {len(every)} tried, {len(hits)} reached", flush=True)
 
 
 @contextlib.contextmanager
@@ -125,7 +129,7 @@ def every_step(exit_code):
                         pass   # reported: --apply-update ends with an error
                 if not f.hit:
                     continue   # (a retry took another way)
-                hits.append(where)
+                hits.append(n)
                 check(h, where, rc)
                 next_rounds(h)
                 check(h, where + ", afterwards", ended=True)
@@ -141,9 +145,8 @@ def test_every_step_of_an_update_that_cannot_patch():
     every_step(1)
 
 
+@pytest.mark.skipif(SHORT, reason="takes long on Windows: only with CINDER_ALL_STEPS=1")
 def test_every_step_of_an_update_the_patcher_gives_up():
-    if SHORT:
-        return
     every_step(updater.EXIT_REPORTED)
 
 
@@ -249,7 +252,7 @@ def test_every_step_of_a_newer_download():
                 with faults.Faults(h.dir, n, mode) as f:
                     newer(h, 1e9)
                 if f.hit:
-                    hits.append(where)
+                    hits.append(n)
                     check_downloads(h, where)
     assert not wrong, wrong
 
