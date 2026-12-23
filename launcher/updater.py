@@ -46,6 +46,7 @@ RETRY_EVERY = 1800   # after a failed check or download, or a failed install (tr
 APPLY_TRIES = 3      # installs of one release (hand-offs, transient patch failures) before it is given up
 BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, never half an hour)
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
+EXIT_IN_USE = 8      # --build-only (buildinfo.IN_USE): Discord ran from the old build, so the new one could not take its place; try again
 OS_ARCH = ("windows", "x86_64")
 MODES = ("notify", "auto", "off")   # the first is the default
 USER_AGENT = "cinder-updater"

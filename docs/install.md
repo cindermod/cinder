@@ -492,7 +492,8 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   On Windows the answer goes into `launcher.json` as `"allowed": {"<build>": "list" | "map" | "try" | "install"}`, and the launcher patches a new build only once it is there (`may_build`), or when Cinder ran on that
   build before. So when the check fails (no connection), Discord starts without Cinder and the watcher tries
   again every round. The installers allow the build they set up (`Cinder.exe --build-only --allow-build`); exit
-  code 3 says that Cinder paused itself instead, as the patch map it needs didn't fit. A
+  code 3 says that Cinder paused itself instead, as the patch map it needs didn't fit, and 8 that Discord was still
+  running from the old build: nothing is paused then, and the watcher builds it once Discord is closed. A
   Discord that the check itself downloaded gets a check of its own in the next round, and a pause for the one before
   it stays until the new one is there. When the user answered the question and the download then failed, the watcher
   checks and asks again after an hour; when a download or the unpacking failed without a question, after 5 minutes,

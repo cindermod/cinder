@@ -534,12 +534,17 @@ def start_detached(exe, args=()):
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-EXIT_PAUSED = 3   # --build-only --allow-build: nothing was built, Cinder is paused (updater.EXIT_REPORTED is 2)
+# A new code needs a number that no other one has, also not in patcher/update.py: test_every_result_has_a_number_of_its_own.
+EXIT_PAUSED = 3   # --build-only --allow-build: nothing was built, Cinder is paused (updater.EXIT_REPORTED is 2, EXIT_IN_USE 8)
 NO_MAP = "no signed patch map fits this Discord now"   # run_patcher's reason for a build that needs one
 
 
+class InUse(str):
+    """Why a build failed, when that was only because a program (Discord) ran from the old one: worth another try as it is."""
+
+
 def run_patcher(source, out, name, runtime, app_access, no_runtime=False, maps_only=False):
-    """Run update.build in-process. Returns (ok, short reason). Never raises."""
+    """Run update.build in-process. Returns (ok, short reason; an InUse when Discord was in the way). Never raises."""
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
@@ -560,8 +565,10 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False, maps_o
     if maps_only and rc == update.NO_MAP:
         return False, NO_MAP
     if rc != 0:
-        failed = [l for l in buf.getvalue().splitlines() if "FAILED" in l or l.startswith("no ")]
-        return False, "\n".join(failed[:6]) or f"patcher exited with {rc}"
+        said = [l for l in buf.getvalue().splitlines() if not l.startswith("no signed patch map")]   # (that only means a scan)
+        failed = [l for l in said if "FAILED" in l] or [l for l in said if l.startswith("no ")]
+        why = "\n".join(failed[:6]) or f"patcher exited with {rc}"
+        return False, InUse(why) if rc == buildinfo.IN_USE else why
     return True, ""
 
 
@@ -1213,7 +1220,8 @@ def launch(a):
                 ok = why is None
                 why = why and f"new build is not usable: {why}"
             if not ok:
-                known = reported()   # None: files in use, an exception... retried next start
+                # None: files in use, an exception... retried next start
+                known = None if isinstance(why, InUse) else reported()
         if not ok and why == NO_MAP:   # never a scan instead: install.ps1 asks, or a new map ends the pause
             log.warning("%s: %s: Cinder is paused for it", name, why)
             pause(name)
@@ -1226,7 +1234,10 @@ def launch(a):
             log.error("build of %s failed%s: %s", name, "" if known else " (no patcher record: retried next start)", why)
             if not gui:
                 # 2: the patcher's own record for these inputs (the self-update gives a release up
-                # only for that); 1: anything else, worth another try
+                # only for that); 8: Discord ran from the old build (the watcher tries again at its
+                # next look); 1: anything else, worth another try
+                if isinstance(why, InUse):
+                    return updater.EXIT_IN_USE
                 return updater.EXIT_REPORTED if known else 1
             if opened_without_cinder(a, src):   # nothing to ask: the next start tries again, or says why
                 return 1
@@ -1489,6 +1500,7 @@ def watch(a):
         return 0
     log.info("watch: started, every %d s", a.interval)
     failed = {}   # build name -> (patcher hash, runtime mtime) it failed with
+    held = None    # the build that waits for Discord to close
     asked = set()  # builds install.ps1 -CheckUpdate already ran for, without an error
     next_at = {}   # build name -> when it is checked again after CHECK_ASKED or CHECK_FAILED (monotonic: a changed clock doesn't matter)
     downloads = {}  # build name -> how often its check ended with CHECK_FAILED
@@ -1552,9 +1564,15 @@ def watch(a):
                 phash = buildinfo.patcher_hash()
                 key = (phash, os.path.getmtime(a.runtime) if os.path.isfile(a.runtime) else 0)
                 reason = check_build(dst, src, runtime=a.runtime, app_access=config_app_access(cfg), patcher_hash=phash)
+                running = reason and failed.get(name) != key and may_build(cfg, name, dst) and buildinfo.running_from(dst)
                 if reason and not may_build(cfg, name, dst):
                     log.info("watch: %s is not patched yet: no check has said that Cinder may run on it", name)
+                elif running:   # not a failure: a later round builds it
+                    if held != name:
+                        log.info("watch: %s needs a build (%s), but %s runs from the old one: waiting until it is closed", name, reason, running)
+                    held = name
                 elif reason and failed.get(name) != key:
+                    held = None
                     log.info("watch: %s needs a build (%s)", name, reason)
                     args = ["--build-only", "--source", a.source, "--out", a.out, "--runtime", a.runtime]
                     BELOW_NORMAL = 0x00004000
@@ -1564,10 +1582,18 @@ def watch(a):
                         paused = is_paused(load_config(), name)
                         log.info("watch: %s %s", "paused for" if paused else "built", name)
                         failed.pop(name, None)
+                    elif rc == updater.EXIT_IN_USE:   # (it may be closed again by now: only the child saw it)
+                        log.info("watch: %s was not built, Discord ran from the old one: trying again at the next look", name)
+                        held = name
+                    elif rc != updater.EXIT_REPORTED and (running := buildinfo.running_from(dst)):
+                        # Discord was started while it was building, so the new build could not take the old one's place
+                        log.info("watch: %s was not built (exit %d), %s runs from the old one: waiting until it is closed", name, rc, running)
+                        held = name
                     else:
                         log.error("watch: build of %s failed (exit %d)", name, rc)
                         failed[name] = key
                 elif not reason:
+                    held = None
                     refresh_map(a, name)
             if buildinfo.FROZEN and update_round(a, cfg, current) == "exit":
                 log.info("watch: the update runs from its own copy; this watcher stops")
