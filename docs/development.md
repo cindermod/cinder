@@ -177,8 +177,8 @@ Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer i
 The doctor checks notification, clipboard, dialog, URL and network support.
 
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests,
-plugin items in right-click menus, and incoming and outgoing event rewrites. Instant delivery,
-message decorations, slash commands and toasts are still missing. Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
+toasts, plugin items in right-click menus, and incoming and outgoing event rewrites. Instant delivery,
+message decorations and slash commands are still missing. Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 
 ## macOS
