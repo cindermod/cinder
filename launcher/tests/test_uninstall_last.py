@@ -92,7 +92,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (std::wstring(argv[1]) == L"after") {   // and with all of them after it, with what it says then
         OpenFolder home(cinder_home());
-        for (const wchar_t* d : {L"app.old", L"app.prev", L"app.failed"}) old_copy_goes(home, d);
+        for (const wchar_t* d : {L"app.old", L"app.prev", L"app.failed", L"app.new-2"}) old_copy_goes(home, d);
         fwprintf(stdout, L"done%ls\n", kept_text().c_str());
         return 0;
     }
@@ -820,6 +820,37 @@ def test_a_repair_while_a_file_of_ones_own_in_an_older_copy_is_open(pc, script):
 
 
 @pytest.mark.parametrize("script", [False, True])
+@pytest.mark.parametrize("what", ["Cinder's", "with a file of one's own", "a Discord in it", "a link"])
+def test_a_repair_cleans_up_the_second_copy(pc, script, what):
+    """app.new-2, which launcher/updater.py copy_back leaves when the power goes."""
+    new_app(pc)
+    pc.put("app/Cinder.exe", "old")
+    at = os.path.join(pc.home, "app.new-2")
+    run = (lambda: pc.steps(PUT_APP + KEPT_LINES)) if script else (lambda: pc.start(f'"{pc.exe}" after'))
+    if what == "a link":
+        theirs = someone_elses(pc, "Cinder.exe", "a.txt")
+        before = files(theirs)
+        with junction(at, theirs):
+            run()
+            assert files(theirs) == before and not os.path.lexists(at)
+        return
+    pc.put("app.new-2/_internal/a.dll")
+    pc.put("app.new-2/cinder-files.txt", "_internal/a.dll\n_internal/b.dll\n")
+    if what == "a Discord in it":
+        pc.put("app.new-2/mine/.cinder-phoenix")
+    elif what != "Cinder's":
+        pc.put("app.new-2/mine.txt", "mine")
+    before = files(at)
+    said = run()
+    if what == "a Discord in it":
+        assert files(at) == before and "app.new-2" in said, said
+        return
+    assert not os.path.exists(at), said
+    kept = os.path.join(pc.home, "kept-files")
+    assert files(kept) == ([] if what == "Cinder's" else [os.listdir(kept)[0] + "/mine.txt"])
+
+
+@pytest.mark.parametrize("script", [False, True])
 def test_two_repairs_with_a_link_called_kept_files(pc, script):
     """Nothing goes through the link. The first repair works and says where the file still is, the second one says what is wrong."""
     new_app(pc)
@@ -1001,11 +1032,13 @@ def test_what_has_no_name_of_cinders_stays_whatever_the_record_says(pc, record):
     pc.install(f'"{pc.app_exe}" --uninstall')
     pc.put("install.json", record)
     theirs = ["updates/my notes/a.txt", "updates/a.txt", "builds/photos/a.jpg", "builds/phoenix-2.0.7.bak/a.jpg",
-              *(f"{d}/{n}" for d in ("app", "app.prev", "app.new", "app.setup", "app.old", "app.failed") for n in ("mine/a.txt", "a.txt"))]
+              *(f"{d}/{n}" for d in ("app", "app.prev", "app.new", "app.new-2", "app.setup", "app.old", "app.failed") for n in ("mine/a.txt", "a.txt"))]
     for n in [*theirs, "builds/phoenix-2.0.7/Discord.exe", "updates/.new-0.15.0/files/x", "app.prev/_internal/a.dll", "app.old/licenses/a.txt", "app.new/Cinder.exe", "app.setup/_internal/a.dll"]:
         pc.put(n)
     pc.put("app.prev/cinder-files.txt", "_internal/a.dll\n")   # (the list that a release has of its files)
     pc.put("app.old/cinder-files.txt", "licenses/a.txt\n")
+    pc.put("app.new-2/_internal/a.dll")
+    pc.put("app.new-2/cinder-files.txt", "_internal/a.dll\n")
     for _ in range(2):
         said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
         assert said.startswith("+") and "my notes" in said and "photos" in said, said

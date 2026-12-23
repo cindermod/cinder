@@ -382,3 +382,47 @@ def test_kept_files_that_is_no_folder_is_left_alone(sign):
         with pytest.raises(OSError, match="is a link or a file"):
             updater.swap_in(h.paths, "0.15.0")
     assert os.listdir(theirs) == [] and os.listdir(h.paths.prev) == ["mine.txt"] and h.read("app", "Cinder.exe") == b"MZ Cinder old"
+
+
+@pytest.mark.parametrize("what", ["Cinder's", "with a file of one's own", "a Discord in it", "a link"])
+def test_an_update_cleans_up_the_second_copy(what):
+    """app.new-2, from a last-resort copy that the power cut short."""
+    h, _ = _staged_home()
+    at, theirs = Path(h.paths.app + ".new-2"), Path(h.dir, "theirs")
+    where = theirs if what == "a link" else at
+    (where / "_internal").mkdir(parents=True)
+    (where / "_internal/a.dll").write_text("x")
+    (where / updater.APP_LIST).write_text("_internal/a.dll\n_internal/b.dll\n")
+    if what == "a link":
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(theirs)], check=True, capture_output=True)
+        else:
+            at.symlink_to(theirs)
+    elif what != "Cinder's":
+        (at / ("mine.txt" if "file" in what else ".cinder-phoenix")).write_text("mine")
+    before = everything(where)
+    if what == "a Discord in it":
+        with pytest.raises(OSError, match="A copy of Discord's app is, or may be, in"):
+            updater.swap_in(h.paths, "0.15.0")
+        assert everything(at) == before
+        return
+    updater.swap_in(h.paths, "0.15.0")
+    assert not os.path.lexists(at) and (what != "a link" or everything(theirs) == before)
+    kept = Path(h.dir, "kept-files")
+    assert [p.split("/")[-1] for p in everything(kept)] == (["mine.txt"] if "file" in what else [])
+
+
+def test_the_last_resort_copy_starts_with_the_list():
+    h, _ = _staged_home()
+    os.rename(h.paths.app, h.paths.prev)
+    Path(h.paths.prev, updater.APP_LIST).write_text("_internal/a.dll\n")
+    seen = []
+
+    def cut(src, dst, **kw):
+        seen.append(everything(dst))
+        raise KeyboardInterrupt
+    with mock.patch.object(updater.shutil, "copytree", cut), pytest.raises(KeyboardInterrupt):
+        updater.copy_back(h.paths)
+    assert seen == [[updater.APP_LIST]]
+    updater.copy_back(h.paths)
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"

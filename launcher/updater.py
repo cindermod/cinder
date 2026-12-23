@@ -1561,11 +1561,12 @@ def swap_in(paths, version, *, expected=None):
     src = os.path.join(paths.stage(version), "app")
     new = paths.app + ".new"
     # Somebody can have put Discord's app in there with install.ps1 -Dir. It goes with the old app, so nothing does.
-    for folder in (paths.app, paths.prev, new, paths.app + ".failed"):
+    for folder in (paths.app, paths.prev, new, new + "-2", paths.app + ".failed"):
         found = _discord_in(folder)
         if found:
             raise OSError(f"A copy of Discord's app is, or may be, in {found}. Move it somewhere else, then update again.")
     shutil.rmtree(new, ignore_errors=True)
+    _set_aside_later(paths, new + "-2")   # (from a copy_back that was cut short)
     _copy_tree(src, new)
     # Check the copy before adding the existing local uninstaller or moving app.
     if expected is not None:
@@ -1641,7 +1642,11 @@ def copy_back(paths):
         n += 1
         new = f"{paths.app}.new-{n}"
     try:
-        shutil.copytree(paths.prev, new)
+        # The list first: when this is cut short, the next update or install knows by it what is Cinder's in here.
+        os.mkdir(new)
+        if os.path.isfile(os.path.join(paths.prev, APP_LIST)):
+            _copy_file(os.path.join(paths.prev, APP_LIST), os.path.join(new, APP_LIST))
+        shutil.copytree(paths.prev, new, dirs_exist_ok=True)
         _rename(new, paths.app)
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)

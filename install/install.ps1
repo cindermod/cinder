@@ -1885,7 +1885,7 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
         try { Move-Item -LiteralPath $new $script:AppDir }
         catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
         # a fresh app: no self-update state to roll back either (a folder called update.json is somebody else's)
-        foreach ($f in $old, "$($script:AppDir).prev") { try { Set-Aside $f } catch { if ([CinderRemover2]::Halted) { throw }; Log "left behind: $_"; if (Others-In $f) { $script:KeptStill += $f } } }
+        foreach ($f in $old, "$($script:AppDir).prev", "$new-2") { try { Set-Aside $f } catch { if ([CinderRemover2]::Halted) { throw }; Log "left behind: $_"; if (Others-In $f) { $script:KeptStill += $f } } }
         $state = Join-Path $script:CinderHome 'update.json'
         if (Test-Path -LiteralPath $state -PathType Leaf) { Remove-Unused $state }
     }
@@ -2821,7 +2821,7 @@ function Remove-EmptyFolder([string]$Folder) {
 $CinderDirs = 'builds', 'updates', 'app.new', 'app.setup'
 # app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
 # their list, which comes with every release (install/make_manifest.py), and these.
-$CinderApps = 'app', 'app.prev', 'app.old', 'app.failed'
+$CinderApps = 'app', 'app.prev', 'app.old', 'app.failed', 'app.new-2'
 $CinderAppFiles = 'Cinder.exe', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'cinder-files.txt'
 $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock', 'open.lock', 'waiting.lock',
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',

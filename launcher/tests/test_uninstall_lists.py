@@ -399,7 +399,7 @@ def test_every_file_of_the_updater_and_launcher_is_removed():
     names = {os.path.basename(v) for k, v in vars(paths).items() if k != "home"}
     src = "".join((ROOT / "launcher" / f).read_text(encoding="utf-8") for f in ("updater.py", "cinder.py"))
     names |= set(re.findall(r'join\((?:CINDER_HOME|paths\.home|os\.path\.dirname\(STATE_PATH\)), "([^"]+)"\)', src))
-    names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.setup", "app.failed", "update.json.ab_d3fgh.tmp",
+    names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.new-2", "app.setup", "app.failed", "update.json.ab_d3fgh.tmp",
               "launcher-state.ab_d3fgh.tmp", "install.ps1.ab_d3fgh.tmp", "progress.txt.tmp",
               example("update-request.json.<seconds>.<guid>.taking")}
     assert len(names) > 20

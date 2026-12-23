@@ -1251,7 +1251,7 @@ std::wstring install_app(bool desktop) {
     auto clear = [&](const wchar_t* name) { return remove_tree(home, home.find(name)); };
     // Somebody can have put a copy of Discord's app in there with install.ps1 -Dir. It would go with the old app, so nothing does.
     auto discord_in_app = [&]() -> std::wstring {
-        for (const wchar_t* d : {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new", L"app.setup"}) {
+        for (const wchar_t* d : {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new", L"app.new-2", L"app.setup"}) {
             OpenFolder dir(home, home.find(d), false);
             if (!dir.gone() && (!dir.open() || has_phoenix(dir)))   // (can't be opened: nobody knows)
                 return L"!Nothing was changed: a copy of Discord's app is, or may be, in " + home.path + L"\\" + d + L" or a folder in there. Move it somewhere else, then try again.";
@@ -1326,7 +1326,7 @@ std::wstring install_app(bool desktop) {
     // A fresh app: the self-update's way back (app.prev) and its state (an "applying" left by an
     // applier stopped above) belong to the old one; the next watcher must not roll this one back.
     clear(L"app.new");
-    for (const wchar_t* d : {L"app.prev", L"app.failed"}) old_copy_goes(home, d);   // (what can't go now stays until the next install)
+    for (const wchar_t* d : {L"app.prev", L"app.failed", L"app.new-2"}) old_copy_goes(home, d);   // (what can't go now stays until the next install)
     Entry state = home.find(L"update.json");
     if (!state.folder()) erase(home, state);
     restore_url_handler();
@@ -1405,7 +1405,7 @@ std::wstring do_install(bool desktop) {
 constexpr const wchar_t* kOurDirs[] = {L"builds", L"updates", L"app.new", L"app.setup"};
 // app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
 // their list, which comes with every release (install/make_manifest.py), and these, the list itself last.
-constexpr const wchar_t* kOurApps[] = {L"app", L"app.prev", L"app.old", L"app.failed"};
+constexpr const wchar_t* kOurApps[] = {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new-2"};
 constexpr const wchar_t* kAppFiles[] = {L"Cinder.exe", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"cinder-files.txt"};
 constexpr const wchar_t* kOurFiles[] = {
     L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock", L"open.lock", L"waiting.lock",
