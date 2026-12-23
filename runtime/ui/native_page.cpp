@@ -62,12 +62,16 @@ extern char** environ;
 #include <unordered_set>
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/user_plugins.h"
+#include "core/starts_win.h"
 #include "ui/native_page.h"
+#include "ui/page_parts.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
 #include "core/inline_icons.h"
 #include "core/platform.h"
+#include "core/utf8_text.h"
 
 bool modal_ready();                                   // ui/modal.cpp
 bool modal_request_open(const std::string& key);      // ui/modal.cpp
@@ -140,7 +144,8 @@ void* g_fn[F_COUNT] = {};
 // Set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread; cleared again
 // when a page or modal build faults (native pages off). Redraws do not depend on it (g_redraw_ready).
 std::atomic<bool> g_ready{false};
-bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
+bool g_widgets = true;   // Switch and Button found (settings pages, plugin modals); element trees need none
+bool g_dropdowns = true; // Select found: without it a dropdown's value is shown, and that it can't be changed (add_select)
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
 #ifdef _WIN32
 // Both written once by native_page_init (Cinder's start thread), then published by g_redraw_ready
@@ -165,7 +170,11 @@ struct alignas(16) SwitchBuf { uint8_t b[0x280]; };
 struct alignas(16) AnyBuf { uint8_t b[0x40]; };
 struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
 struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
-struct alignas(16) InputBuf { uint8_t b[0x340]; };
+// Phoenix writes a whole TextInput into this buffer (0x310 bytes on every build compared so far). Only
+// Phoenix's own functions touch what is in it, so a larger one is fine as long as it fits: the room is
+// for a build whose map doesn't say the size (field ui_text_input_size), where nothing else would
+// stop a grown TextInput from being written past the end.
+struct alignas(16) InputBuf { uint8_t b[0x800]; };
 constexpr size_t kInput = 0x310;
 
 // SharedString with tag 0x18: a &'static str, never freed by Phoenix.
@@ -320,7 +329,7 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     const PluginDef* p = plugin_at(plugin_of(a));
     if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
-        vp_log("native page: %s enabled -> %d%s", p->name, (int)checked, ok ? "" : " (not saved)");
+        vp_log("native page: %s enabled -> %d%s", userplugins::log_name(p->name), (int)checked, ok ? "" : " (not saved)");
     } else if (kind_of(a) == K_BOOL && p) {
         if (const PluginOption* o = option_at(p, opt_of(a))) {
             cinder_setting_set_bool(p->name, o->key, checked != 0);
@@ -656,7 +665,7 @@ void logv_load() {
             if (e == std::string::npos) e = text.size();
             std::string l = text.substr(i, e - i);
             if (!l.empty() && l.back() == '\r') l.pop_back();
-            if (!l.empty()) lines.push_back(redact(l));
+            if (!l.empty()) lines.push_back(utf8_repair(redact(l)));   // "%.40s" in the log may end inside a character
             i = e + 1;
         }
         if (lines.size() > kLogLines) lines.erase(lines.begin(), lines.end() - kLogLines);
@@ -772,6 +781,7 @@ void relaunch_now() {
     CloseHandle(pi.hProcess);
     vp_log("settings: relaunch via the patched Discord.exe, pid %lu waits for %lu", pi.dwProcessId, GetCurrentProcessId());
     cinder_settings_flush();
+    starts_ended();
     TerminateProcess(GetCurrentProcess(), 0);
 #elif defined(__APPLE__)
     std::string app = relaunch_app();
@@ -1167,6 +1177,15 @@ enum { BV_PRIMARY = 0, BV_SECONDARY = 1, BV_GHOST = 8, BS_SMALL = 1 };
 struct BtnStyle { int variant = -1, scale = -1, icon = -1; const char* fallback = nullptr; };
 bool button_styles() { return g_btn_variant > 0 && g_btn_scale > 0 && g_btn_icon > 0; }
 #ifdef _WIN32
+// A fresh Button, made for looking at only. This is the first call of Button::new and runs on Cinder's
+// start thread, long before a page is drawn, where nothing else would catch a fault. False on one.
+bool fresh_button(uint8_t* b) {
+    SStr l = sstr("");
+    SEH_TRY {
+        fn<BtnNew>(F_BTN_NEW)(b, "cinder-probe", 12, &l);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 // The offsets Button::new writes on 2.0.101321 and 2.0.101652 (`mov word [rax+0x312], 0xffff` no
 // icon, `mov [rax+0x325], 2` medium, `mov [rax+0x32c], 0` primary; the same as macOS 2.0.101652,
 // where the call sites were checked), or the ones the patcher read off Button::new (fields
@@ -1183,8 +1202,10 @@ void probe_button_styles() {
     if ((size_t)variant + 2 > kButton) return;
     ButtonBuf b;
     memset(b.b, 0xcc, sizeof b.b);
-    SStr l = sstr("");
-    fn<BtnNew>(F_BTN_NEW)(b.b, "cinder-probe", 12, &l);
+    if (!fresh_button(b.b)) {
+        vp_log("native page: making a Button faulted, text buttons");
+        return;
+    }
     uint16_t ic;
     memcpy(&ic, b.b + icon, 2);
     if (ic != 0xffff || b.b[scale] != 2 || b.b[variant] != 0) {
@@ -1231,9 +1252,21 @@ std::string json_text(const nlohmann::json& v) {
 
 const char* pooled(const std::string& s) { return intern(s).c_str(); }
 
+void add_select_value(DivBuf& parent, const std::string& label, const char* now);
+
+// A dropdown is one control among many: the pages stay, and show its value instead (add_select).
+void no_dropdowns(const char* missing) {
+    if (g_dropdowns) vp_log("native page: %s not usable on this build, dropdowns show their value only", missing);
+    g_dropdowns = false;
+}
+
 // Discord's dropdown. Option values are their indexes ("0", "1", ...); picked < 0: none.
 void add_select(DivBuf& parent, const std::string& id, const std::string& label,
                 const std::vector<const char*>& labels, int picked, uint64_t act) {
+    if (!g_dropdowns) {
+        add_select_value(parent, label, picked >= 0 && (size_t)picked < labels.size() ? labels[picked] : nullptr);
+        return;
+    }
     SelectBuf a, b;
     fn<SelNew>(F_SEL_NEW)(a.b, pooled(id), id.size());
     if (!label.empty()) {
@@ -1482,6 +1515,16 @@ void add_label(DivBuf& parent, const char* s, float size, float weight, uint32_t
     add_text(span, s);
     st_text(span, size, weight, color);
     add_div(parent, span);
+}
+
+// In a dropdown's place, on a build without them (add_select). now: the chosen label, or null.
+void add_select_value(DivBuf& parent, const std::string& label, const char* now) {
+    DivBuf d;
+    stack(d, 2);
+    if (!label.empty()) add_label(d, pooled(label), 15, 600, g_look.text);
+    add_label(d, now ? now : "(nothing chosen)", 14, 0, g_look.text);
+    add_label(d, "This dropdown is not available on this Discord version.", 13, 0, g_look.muted);
+    add_div(parent, d);
 }
 
 // A section: heading, 8px, then the caller's content (returned stack, gap 8, added by section_end).
@@ -2624,6 +2667,8 @@ const void* find_set_value_vtable(uint8_t* exe) {
 }
 }  // namespace
 
+void cinder_relaunch() { relaunch_now(); }
+
 // Switch::label/description where the build inlined them into each caller (2.0.101652): the same
 // steps with the inner part's setter (ui_switch_inner_*), which the patcher checked works on the
 // 0x1e8-byte inner part at offset 0 of a 0x258-byte Switch.
@@ -2695,16 +2740,17 @@ bool lx_dims() {
     for (const Dim& d : dims) {
         int64_t v = cinder_field(d.name, -1);
         if (v <= 0 || (size_t)v > d.max) {
+            if (page_part(d.name) == PagePart::kDropdowns) { no_dropdowns(d.name); continue; }
             vp_log("native page: %s %lld not usable on this build, native pages off", d.name, (long long)v);
             return false;
         }
         *d.v = (size_t)v;
     }
-    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton ||
-        kSelectSlot + 16 > kSelect) {
+    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton) {
         vp_log("native page: widget sizes and slots disagree, native pages off");
         return false;
     }
+    if (kSelectSlot + 16 > kSelect) no_dropdowns("ui_select_slot");
     read_button_styles();
     return true;
 }
@@ -2755,10 +2801,9 @@ bool win_dims() {
     // Widget sizes and callback slots: the patcher reads them off the code (fields ui_*, as on
     // Linux); 2.0.101989's Switch, Button and Select are larger than 2.0.101321's. The defaults
     // above are 2.0.101321's and 2.0.101652's: only there may a field be missing (2.0.101321's
-    // Switch and Select have no finder). On any other build a missing field turns the widgets
-    // off, since Phoenix would write a larger widget into a buffer sized by the default.
+    // Switch and Select have no finder). On any other build a missing field turns the widgets (or
+    // only the dropdowns) off, since Phoenix would write a larger widget into a buffer sized by the default.
     const bool defaults_ok = cinder_is_baseline() || strcmp(cinder_build(), "phoenix-2.0.101652") == 0;
-    const char* missing = nullptr;
     struct Dim { const char* name; size_t* v; size_t max; };
     const Dim dims[] = {
         {"ui_switch_size", &kSwitch, sizeof(SwitchBuf)},
@@ -2773,20 +2818,22 @@ bool win_dims() {
     for (const Dim& d : dims) {
         int64_t v = cinder_field_opt(d.name, 0);
         if (!v) {   // not in the map: the default, on the builds it is right for
-            if (!defaults_ok && !missing) missing = d.name;
-            continue;
+            if (defaults_ok) continue;
+            v = -1;
         }
         if (v < 0 || (size_t)v > d.max) {
+            if (page_part(d.name) == PagePart::kDropdowns) { no_dropdowns(d.name); continue; }
             vp_log("native page: %s %lld not usable on this build, settings pages and plugin modals off", d.name, (long long)v);
             g_widgets = false;
             continue;
         }
         *d.v = (size_t)v;
     }
-    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton || kSelectSlot + 16 > kSelect) {
+    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton) {
         vp_log("native page: widget sizes and slots disagree, settings pages and plugin modals off");
         g_widgets = false;
     }
+    if (kSelectSlot + 16 > kSelect) no_dropdowns("ui_select_slot");
     vp_log("native page: widgets Switch %#zx (inner %#zx, slot %#zx), Button %#zx (slot %#zx), Select %#zx (slot %#zx, option %#zx)",
            kSwitch, kSwitchInner, kSwitchSlot, kButton, kButtonSlot, kSelect, kSelectSlot, kSelOpt);
     return true;
@@ -2839,10 +2886,10 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_FIELD_NEW || i == F_FIELD_TEXT || i == F_INPUT_NEW || i == F_INPUT_PLACEHOLDER ||
                    i == F_CHILD_INPUT || i == F_ENTITY_GET) {
             vp_log("native page: %s not found, no text fields (search, text options)", kFns[i]);
+        } else if (page_part(kFns[i]) == PagePart::kDropdowns) {
+            no_dropdowns(kFns[i]);
 #ifdef _WIN32
-        } else if (i == F_SW_NEW || i == F_SW_LABEL || i == F_SW_DESC || i == F_SW_ROW || i == F_BTN_NEW ||
-                   i == F_CHILD_BTN || i == F_SEL_NEW || i == F_SEL_LABEL || i == F_SEL_OPT_NEW ||
-                   i == F_SEL_OPTIONS || i == F_SEL_VALUE || i == F_SEL_INTO_ANY) {
+        } else if (page_part(kFns[i]) == PagePart::kWidgets) {
             // Widgets: only the settings pages and plugin modals use them; plugin elements go on.
             if (g_widgets) vp_log("native page: %s not found on this build, settings pages and plugin modals off", kFns[i]);
             g_widgets = false;
@@ -2859,6 +2906,12 @@ bool native_page_init(uint8_t* exe) {
 #ifndef _WIN32
     if (g_text_fields && cinder_field("ui_text_input_size", -1) != (int64_t)kInput) {
         vp_log("native page: TextInput is not %#zx bytes on this build, no text fields", kInput);
+        g_text_fields = false;
+    }
+#else
+    const int64_t input = cinder_field_opt("ui_text_input_size", (int64_t)kInput);
+    if (g_text_fields && (input <= 0 || input > (int64_t)sizeof(InputBuf))) {
+        vp_log("native page: a TextInput of %#llx bytes does not fit, no text fields", (long long)input);
         g_text_fields = false;
     }
 #endif
@@ -2934,6 +2987,9 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_FIELD_NEW || i == F_FIELD_TEXT || i == F_INPUT_NEW || i == F_INPUT_PLACEHOLDER ||
                    i == F_CHILD_INPUT || i == F_ENTITY_GET) {
             vp_log("native page: %s not found, no text fields (search, text options)", kFns[i]);
+            continue;
+        } else if (page_part(kFns[i]) == PagePart::kDropdowns) {
+            no_dropdowns(kFns[i]);
             continue;
         } else {
             vp_log("native page: %s not found on this build, native pages off", kFns[i]);
@@ -3530,6 +3586,17 @@ bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(
     if (!g_ready || !any_out || !node.is_object()) return false;
     DivBuf d;
     build_tree(d, node, 0, click);
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, d.b);
+    return true;
+}
+
+// An empty box in any_out, also after a fault turned the native pages off: a modal that is open, or an
+// element already in a message, still has to hand Phoenix an element then, and one it never got is
+// memory nobody has set. Needs only the two functions every element begins and ends with.
+bool native_empty_element(void* any_out) {
+    if (!any_out || !g_fn[F_DIV] || !g_fn[F_DIV_INTO_ANY]) return false;
+    DivBuf d;
+    fn<DivNew>(F_DIV)(d.b, &kLoc);
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, d.b);
     return true;
 }

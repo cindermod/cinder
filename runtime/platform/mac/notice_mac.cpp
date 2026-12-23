@@ -14,6 +14,7 @@
 #include "core/notice.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "platform/mac/guard_mac.h"
 #include "ui/native_page.h"
 #include <atomic>
@@ -203,11 +204,11 @@ bool notice_available() { return g_ok; }
 
 void notice_set_listener(NoticeListener l) { g_listener = std::move(l); }
 
-void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour) {
+void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour, bool /*keep: not on macOS yet*/) {
     if (!g_ok || !id) return;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_ops.push_back({true, id, text.substr(0, 2000), button.substr(0, 100), colour < 0 || colour > 12 ? 0 : colour});
+        g_ops.push_back({true, id, utf8_cut(text, 2000), utf8_cut(button, 100), colour < 0 || colour > 12 ? 0 : colour});
         g_pending = true;
     }
     native_page_request_redraw();

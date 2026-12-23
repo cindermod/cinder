@@ -22,6 +22,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include "core/guarded.h"
 #include "core/js.h"
 #include "core/http_url.h"
 #include "core/symbols.h"
@@ -260,11 +261,11 @@ std::string read_query(const uint8_t* self, const std::string& route, uint8_t** 
 }
 #endif
 
+// A body that says it is bigger than this is not one: the Bytes is not where it is read on this build.
+constexpr size_t kMaxBody = size_t(256) << 20;
 bool copy_bytes(const uint64_t* b, std::string* s) {
-    SEH_TRY {
-        s->assign((const char*)b[1], (size_t)b[2]);
-        return true;
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    uint64_t v[3];   // vtable, ptr, len
+    return guarded_copy(v, b, sizeof v) && guarded_string((const void*)v[1], (size_t)v[2], kMaxBody, s);
 }
 
 #ifndef __linux__
@@ -444,7 +445,10 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
                         vp_log("http: %s page cut back to limit=%ld%s", cinder_log_route(req->route).c_str(), req->limit_from, req->limit_tail ? " (oldest)" : "");
                     res = std::move(cut);
                 }
-                if (!res.empty()) set_bytes(body, res);
+                if (!res.empty() && !set_bytes(body, res)) {
+                    static std::atomic<int> failed{0};
+                    if (failed++ < 5) vp_log("http: ERROR %s: the answer Cinder said could not be put in; Phoenix gets it as it came", cinder_log_route(req->route).c_str());
+                }
             }
         }
     }
@@ -483,7 +487,12 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
         std::string clean = msglog_guard_outgoing(req->method, req->path, res.empty() ? text : res);
         if (!clean.empty()) res = std::move(clean);
     }
-    if (!res.empty()) set_bytes(body, res);
+    // (not replaced: the request goes as Phoenix built it. Rare (set_bytes logs why); an error in
+    // the log, never silent. Failing the request instead needs the layout of encode's error.)
+    if (!res.empty() && !set_bytes(body, res)) {
+        static std::atomic<int> failed{0};
+        if (failed++ < 5) vp_log("http: ERROR %s: the body Cinder said could not be put in; it goes as Phoenix built it", cinder_log_route(req->route).c_str());
+    }
     return r;
 }
 }  // namespace

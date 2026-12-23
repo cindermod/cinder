@@ -99,14 +99,14 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
     g_write_failed = !ok;
     if (ok) {
         g_mtime = mtime;   // our own write is already in the cache; don't re-read it
-        if (g_failures) vp_log("settings: %s written again, after %u failed write(s)", utf8(path).c_str(), g_failures);
+        if (g_failures) vp_log("settings: settings.json written again, after %u failed write(s)", g_failures);
         g_failures = 0;
     } else {
         g_dirty = true;   // still not on disk: the writer tries again
         merge_under(g_pending, g_inflight);
         if (g_failures++ == 0)
-            vp_log("settings: cannot write %s; changes are kept and written when it works again (tried again "
-                   "after 1 s, then less often, up to every 60 s)", utf8(path).c_str());
+            vp_log("settings: cannot write settings.json; changes are kept and written when it works again (tried again "
+                   "after 1 s, then less often, up to every 60 s)");
     }
     g_inflight = json::object();
     g_cv->notify_all();
@@ -194,6 +194,30 @@ bool cinder_plugin_enabled(const char* name, bool def) {
     return cinder_setting_bool(name, "enabled", def);
 }
 
+// The cache is newer than the file from here on; lk: g_mu is held.
+static void changed_locked() {
+    g_generation++;
+    g_dirty = true;
+    if (!g_writer) {
+        g_writer = true;
+        std::thread(writer).detach();
+        atexit(flush_at_exit);   // a change made just before Discord quits
+    }
+    g_cv->notify_all();
+}
+
+void cinder_plugin_settings_drop(const char* name) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_path.empty()) return;
+    reload_locked(true);
+    auto p = g_settings.find("plugins");
+    if (p == g_settings.end() || !p->is_object() || !p->contains(name)) return;
+    p->erase(name);
+    g_pending.erase(name);
+    g_inflight.erase(name);
+    changed_locked();
+}
+
 bool cinder_setting_set(const char* name, const char* key, const json& value) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_path.empty()) return false;
@@ -204,14 +228,7 @@ bool cinder_setting_set(const char* name, const char* key, const json& value) {
     if (!p.is_object()) p = json::object();
     p[key] = value;   // readers see the change from here on
     g_pending[name][key] = value;
-    g_generation++;
-    g_dirty = true;
-    if (!g_writer) {
-        g_writer = true;
-        std::thread(writer).detach();
-        atexit(flush_at_exit);   // a change made just before Discord quits
-    }
-    g_cv->notify_all();
+    changed_locked();
     return !g_write_failed;
 }
 

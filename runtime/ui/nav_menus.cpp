@@ -28,6 +28,7 @@
 #include "core/symbols.h"
 #include "core/context_menu.h"
 #include "core/menu_items.h"
+#include "core/utf8_text.h"
 #include "ui/tooltip.h"
 #include "json.hpp"
 #include <windows.h>
@@ -266,8 +267,8 @@ using grow_t = void(__fastcall*)(void* vec);
 
 // The Vec {cap, ptr, len} the builder fills looks like one (a menu has tens of items, not thousands).
 bool plausible_vec(void* vec) {
-    const u64* v = (const u64*)vec;
-    return vec && v[2] <= v[0] && v[0] < 4096 && (v[0] == 0 || v[1] > 0x10000);
+    u64 v[3];   // a builder whose arguments moved may hand us something that is no pointer
+    return vec && read_bytes(vec, v, sizeof v) && v[2] <= v[0] && v[0] < 4096 && (v[0] == 0 || v[1] > 0x10000);
 }
 
 // Moves an item onto a builder's Vec {cap, ptr, len}: with Phoenix's push function, or where the
@@ -321,7 +322,7 @@ void append_a(void* vec, const Ctx& c) {
         memset(buf, 0, sizeof buf);
         if (!new_item_a(buf, intern(it.label), c.a, "user/channel menus")) return;
         MenuItem m;
-        m.id = it.id.substr(0, 23);
+        m.id = utf8_cut(it.id, 23);
         m.label = it.label;
         m.icon = it.icon;
         m.danger = it.danger;

@@ -13,6 +13,7 @@
 // anywhere but into Phoenix's own send path. Logs hold the op, lengths and capability bits only.
 #include "core/gateway.h"
 #include "core/gateway_events.h"
+#include "core/gateway_main.h"
 #include "core/js.h"
 #include "core/symbols.h"
 #include "json.hpp"
@@ -132,7 +133,7 @@ using BufferFrame = void (*)(void* out, void* self, void* stream, uint64_t* fram
 using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 BufferFrame g_bf_orig[2] = {};
 const void* g_static_vtable = nullptr;
-std::atomic<void*> g_main_ctx{nullptr};   // the websocket that sent IDENTIFY (op 2): the main gateway
+MainGateway g_main;
 // Replacement payloads stay alive for a while after the call: tungstenite hands the frame back
 // inside a WriteBufferFull error (to retry later) instead of copying it. Wiped when dropped.
 std::mutex g_sent_mu;
@@ -170,8 +171,10 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
     size_t len = (size_t)f[2];
     int op = op_of(head, len < sizeof head ? len : sizeof head);
     if (op < 0) return orig(out, self, stream, frame);
-    if (op == 2 && g_main_ctx.exchange(self) != self) vp_log("gateway out: main gateway is %p (op 2, %zu bytes)", self, len);
-    if (self != g_main_ctx.load() || !g_static_vtable) return orig(out, self, stream, frame);
+    bool began = false;
+    const bool main = g_main.sends(self, op, ptr, len, &began);
+    if (began) vp_log("gateway out: main gateway is %p (op %d, %zu bytes)", self, op, len);
+    if (!main || !g_static_vtable) return orig(out, self, stream, frame);
 
     std::string res = cinder_js_gateway_send(op, ptr, len);
     if (res.empty()) return orig(out, self, stream, frame);
@@ -387,6 +390,9 @@ void gateway_inject(std::string frame) {
 }
 
 void gateway_out_install() {
+    static bool done = false;   // (early, before the plugins are loaded: platform/mac/main_mac.cpp)
+    if (done) return;
+    done = true;
     g_static_vtable = static_vtable();
     if (!g_static_vtable) { vp_log("gateway out: bytes STATIC_VTABLE not found, outgoing rewrites off"); return; }
     void* fns[2] = {(void*)&buffer_frame_a, (void*)&buffer_frame_b};

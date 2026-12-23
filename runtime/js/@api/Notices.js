@@ -22,7 +22,6 @@ export const VENCORD_NOTICE_TYPE = "VencordNotice";
 export const noticesQueue = [];
 export let currentNotice = undefined;
 
-let nextId = 1;
 const text = n => n == null || typeof n === "boolean" ? "" : typeof n === "string" || typeof n === "number" ? String(n)
     : Array.isArray(n) ? n.map(text).join("") : n?.props?.children != null ? text(n.props.children) : "";
 
@@ -83,9 +82,10 @@ export function showNotice(messageOrNotice, buttonText, onOkClick) {
         ? messageOrNotice
         : buildLegacyNotice(messageOrNotice, buttonText, onOkClick);
 
+    const cinderId = C.noticeId();   // (one counter with the core's own notices: js/cinder.js)
     const fullNotice = {
-        id: String(nextId),
-        cinderId: nextId++,
+        id: String(cinderId),
+        cinderId,
         ...notice,
         // Vencord defaults the button to "Dismiss"; Phoenix's bar has its own Dismiss button, so
         // without buttonText and callback there is no second one.

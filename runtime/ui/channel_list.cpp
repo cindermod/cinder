@@ -124,18 +124,20 @@ size_t g_item_name = 0x28, g_item_id = 0x70;   // set per build in channel_list_
 
 // SmolStr (24 bytes): tag byte 0..23 = inline length with the bytes after it; 24 = &'static str
 // (ptr +8, len +16); 25 = Arc<str> (ArcInner ptr +8, len +16).
-// The bytes of a SmolStr, without touching std::string inside SEH_TRY.
-bool smol_bytes(const uint8_t* p, const char** data, size_t* len) {
+// Copies the bytes of a SmolStr into `to` (kSmolMax), without touching std::string inside SEH_TRY.
+// The copy is inside the guard too: a readable first byte says nothing about the rest of the text.
+constexpr size_t kSmolMax = 512;
+bool smol_bytes(const uint8_t* p, char* to, size_t* len) {
     SEH_TRY {
         uint8_t tag = p[0];
-        if (tag <= 23) { *data = (const char*)p + 1; *len = tag; return true; }
+        if (tag <= 23) { memcpy(to, p + 1, tag); *len = tag; return true; }
         u64 ptr = *(const u64*)(p + 8), n = *(const u64*)(p + 16);
-        if (n > 512 || ptr < 0x10000) return false;
-        if (tag == 24) { *data = (const char*)ptr; *len = (size_t)n; volatile char c = n ? *(const char*)ptr : 0; (void)c; return true; }
+        if (n > kSmolMax || ptr < 0x10000) return false;
+        if (tag == 24) { memcpy(to, (const char*)ptr, (size_t)n); *len = (size_t)n; return true; }
         if (tag == 25) {
             u64 strong = *(const u64*)ptr;
             if (strong == 0 || strong > (1ull << 40)) return false;
-            *data = (const char*)(ptr + 16); *len = (size_t)n; return true;
+            memcpy(to, (const char*)(ptr + 16), (size_t)n); *len = (size_t)n; return true;
         }
         return false;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -146,9 +148,9 @@ bool read_u64(const uint8_t* p, u64* out) {
 }
 
 bool read_smol(const uint8_t* p, std::string* out) {
-    const char* data = nullptr;
+    char data[kSmolMax];
     size_t len = 0;
-    if (!smol_bytes(p, &data, &len)) return false;
+    if (!smol_bytes(p, data, &len)) return false;
     out->assign(data, len);
     return true;
 }

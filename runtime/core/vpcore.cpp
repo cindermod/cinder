@@ -37,6 +37,7 @@
 #include "plugins/messageLogger/logger.h"
 #include "plugins/messageLogger/render.h"
 #include "core/settings.h"
+#include "core/starts_win.h"
 #include "ui/settings_ui.h"
 #include "core/probe.h"
 #include "core/gateway.h"
@@ -100,7 +101,10 @@ using gateway_parse_t = void*(__fastcall*)(void* out, const uint8_t* ptr, size_t
 static gateway_parse_t g_parse_a_orig = nullptr, g_parse_b_orig = nullptr;
 // SEH wrapper kept free of C++ objects (C2712); a fault in our code must never take Phoenix down.
 static const std::string* on_gateway_message_safe(const uint8_t* ptr, size_t len) {
-    SEH_TRY { return cinder_gateway_frame(ptr, len); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    SEH_TRY { return cinder_gateway_frame(ptr, len); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        cinder_js_after_fault();   // without it the JS lock stays taken, and the next click waits for it for good
+        return nullptr;
+    }
 }
 
 // CINDER_DIAG=1: count how often each gateway hook runs (logged every 20 s) and, on Linux, log
@@ -411,6 +415,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     if (MH_Initialize() != MH_OK) return;
     g_mh_ready = true;
 #if !defined(_M_ARM64)   // x64 hooks (see vp_main)
+    gateway_out_install();   // a login that isn't seen isn't filtered (core/js.cpp cinder_js_gateway_send)
     loading_quotes_install();
     asset_overrides_install();   // before the first frame draws Phoenix's icons
 #endif
@@ -460,6 +465,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
             if (i != core) use = cinder_log_look(use, kCores[i]);
         open_log(g_dir, use);
     }
+    // Before anything of Cinder's can go wrong: does Discord keep ending right after starting?
+    if (!starts_begin(g_dir, core_name.c_str() + wcslen(L"Local\\CinderCore"), self)) return 0;
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
     g_dir = linux_data_dir().wstring();
@@ -485,6 +492,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // The connecting screen shows its first tip while the plugins below still start: its hook
         // goes in first, with the quotes saved last time (core/loading_quotes.cpp).
         early_hooks((HMODULE)self, exe);
+#elif !defined(__APPLE__)
+        // What Discord sends: a login that isn't seen isn't filtered. (The conditions are those for every hook, below.)
+        if (g_map_early && g_crash_off && MH_Initialize() == MH_OK) { g_mh_ready = true; gateway_out_install(); }
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
@@ -576,7 +586,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         } else vp_log("inject: gateway_decode_text missing or changed, injection off");
     }
     // Outgoing frames: tungstenite's Frame keeps its payload Bytes {vtable, ptr, len, data} at +0 on
-    // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
+    // both builds (2.0.101652 even drops it inline with those offsets). In already, if it could go in early.
     gateway_out_install();
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
@@ -703,6 +713,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         }
         HANDLE t = CreateThread(nullptr, 0, vp_main, h, 0, nullptr);  // never work under the loader lock
         if (t) CloseHandle(t);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        starts_process_ends();
     }
     return TRUE;
 }

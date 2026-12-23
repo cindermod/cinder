@@ -5,6 +5,9 @@
 
 // Checks every Phoenix function the pages use against this build. False: native pages stay off.
 bool native_page_init(uint8_t* exe_base);
+// Starts Discord again with Cinder and ends this process ("Relaunch Discord"). Returns only when
+// that failed. Needs none of the checks above.
+void cinder_relaunch();
 // Element trees (plugin elements, the message top) can be built.
 bool native_page_ready();
 // The settings pages and plugin modals can be built too: ready, and Switch, Button and Select
@@ -48,6 +51,9 @@ bool native_page_layers();
 void native_tree_set_context(void* app, void* window);
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id));
+// An empty box, for a caller that has to leave an element whatever happens: also works after a fault
+// turned the native pages off. The caller guards against faults.
+bool native_empty_element(void* any_out);
 // horizontal: [node any] side by side (items centred) instead of stacked.
 bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
                       bool horizontal = false);

@@ -95,6 +95,11 @@ bool build_guarded(const nlohmann::json* node, void* out) {
     return mac_guarded([&] { ok = native_tree_build(*node, out, &ui_inject_add_press); }) && ok;
 }
 
+bool empty_guarded(void* out) {
+    bool ok = false;
+    return mac_guarded([&] { ok = native_empty_element(out); }) && ok;
+}
+
 void closure_drop(void*) {}   // Env holds no resources
 
 // Rust's dyn vtable: drop_in_place, size, align, then the Fn methods (call_once, call_mut, call).
@@ -186,24 +191,25 @@ u64 text_hook(u64 parent, u64 env, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a
 }  // namespace
 
 // Called by Phoenix (through the entry stub) when it lays the element out: must always leave an
-// AnyElement in `out`.
+// AnyElement in `out`, also when a fault elsewhere has turned the native pages off since the element
+// was added.
 extern "C" void* cinder_mtop_call(void* out, const void* env, void*, void*) {
-    static const nlohmann::json kEmpty = nlohmann::json::object();
     arm();
     u64 id = ((const Env*)env)->id;
     std::shared_ptr<const nlohmann::json> node;
     if (!g_failed.load(std::memory_order_relaxed)) node = slot_for(id);
-    const nlohmann::json* tree = node && node->is_object() ? node.get() : &kEmpty;
-    if (build_guarded(tree, out)) {
+    const nlohmann::json* tree = node && node->is_object() ? node.get() : nullptr;
+    if (tree ? build_guarded(tree, out) : empty_guarded(out)) {
         if (!g_drawn.exchange(true)) {
             vp_log("message top: drawn above message %llu", (unsigned long long)id);
             if (!g_failed) cinder_message_top_set(true);
         }
         return out;
     }
-    fail("building the slot faulted");
-    if (tree != &kEmpty && build_guarded(&kEmpty, out)) return out;
-    vp_log("message top: an empty element faulted too");
+    fail(native_page_ready() ? "building the slot faulted" : "the native pages were turned off");
+    if (tree && empty_guarded(out)) return out;
+    static bool told = false;   // main thread
+    if (!told) { told = true; vp_log("message top: an empty element faulted too"); }   // nothing valid to hand back
     return out;
 }
 

@@ -25,6 +25,7 @@
 #include "core/settings.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "platform/mac/guard_mac.h"
 #include <atomic>
 #include <chrono>
@@ -230,7 +231,7 @@ void add_tooltip(uint64_t* stack, const std::string& clock, const std::string& t
         vp_log("header: the time's tooltip is not in stack slot %d any more, plugin tooltips in message headers off", slot);
         return;
     }
-    std::string full = tip + "\n" + tips.substr(0, 1000);
+    std::string full = tip + "\n" + utf8_cut(tips, 1000);
     alignas(8) uint8_t ours[24] = {};
     if (!cinder_smolstr_make(ours, full.data(), full.size())) return;
     uint8_t* live = (uint8_t*)stack[slot];

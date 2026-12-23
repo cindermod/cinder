@@ -216,6 +216,27 @@ the JavaScript and host contract. Native UI, permissions and device behavior nee
 | Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `vpcore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
 | User | `src/userplugins/<name>/` | `%LOCALAPPDATA%\Cinder\userplugins\<name>.js` or `<name>\index.js` (plain JS, ES module) |
 
+**Cinder asks before a user plugin runs**, once for each new file and again whenever the file or one it
+imports has changed. A yes counts from the next start of Discord. The plugins that were in the folder
+when Cinder began to ask count as allowed. The answers are in `user-plugins.json` next to
+`settings.json`; if that file is missing or damaged, Cinder asks again. A user plugin:
+- is on only when the user switched it on: `enabledByDefault`, `required` and `hidden` do nothing;
+- is not loaded at all while it is off. Switching it on loads it, switching it off stops it, and its
+  code is gone after a restart;
+- can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
+  (`import("./" + name)`) is refused, because nobody was asked about that file;
+- can't use the name of a built-in plugin.
+
+With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
+you can change your plugin and just restart.
+
+People share the log, so it never has the name of a user plugin's file, nor the text of an error that a plugin throws. An
+error has its kind, a reason if it is a known one, and the line: `user plugin 3 of 5: TypeError, not a function`, then
+`at user plugin 3 of 5:12`. The number counts the `.js` files and the folders with an `index.js` by name; on Windows
+`dir /b` lists them that way (Explorer puts folders first and sorts numbers its own way). It belongs to that start of
+Discord: after you add or remove a file, an older log counts differently. The question before a
+plugin runs, and the page of one you haven't allowed, say which number it has.
+
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins
 are loaded as-is, so they must be JavaScript (no JSX: call `Menu.MenuItem({ id, label, action })`).
 When a plugin needs native hooks (drawing into Phoenix's UI every frame, work on every keystroke),
@@ -343,7 +364,8 @@ Imports use Vencord's paths. What exists:
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
 resolves to `{ ok, status, body, text }`, `body` parsed from JSON. A failed request (non-2xx or
 network) rejects; the status of a failed request is not available yet. `url` is relative to the
-API root (`/users/@me`); requests are only sent once Phoenix has made one of its own. A `body` that
+API root (`/users/@me`); requests are only sent once Phoenix has made one of its own. The routes that sign in
+(`/auth/...` and a few more) are refused, and `http*` handlers aren't asked about them. A `body` that
 is a `FormData` (or a `Blob`, sent as its `file` field) goes out as `multipart/form-data`, the way
 Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, filename }]` option,
 with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
@@ -550,13 +572,26 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `gatewaySend: { PRESENCE_UPDATE(d) {...} }` (Cinder only): commands Phoenix sends to the
   gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
   `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be
-  dropped.
+  dropped. Your presence goes out in two of them: `PRESENCE_UPDATE`, and `IDENTIFY` (`d.presence`) at
+  every login. A plugin that hides something there handles both and has `protects: ["activities"]`. It returns
+  the changed `d`, or nothing when there is nothing to hide; any other answer (`null`, a promise) counts
+  as a failure. When it
+  couldn't check a presence (not started yet, failed, over 0.1 s), it goes out without any activities.
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
   `METHOD /path` with every id written as `:id` (invite codes as `:code`). `body` is parsed JSON (or the raw string),
   `req` is `{ method, path, route, status, askedPath }`; for a GET, `path` ends with its query
   (`/gifs/search?q=cat&media_format=mp4&locale=en-US`), which Cinder reads from where Phoenix
   keeps it. Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
+- `httpGuards: { "POST /channels/:id/messages"(body, req) { return body.attachments?.length > 0; } }`
+  (Cinder only, for a plugin with `protects`): whether a request body has anything for it to
+  protect. Return `false` and the request isn't held back for it when its handler fails, runs out
+  of time or the plugin isn't running; anything else (or no guard) counts as something to protect.
+- `httpRefusable: ["POST /science"]` (Cinder only, for a plugin with `protects`): routes whose
+  request may go as `{}` (which Discord turns down) when the plugin can't do its work on it: its
+  handler fails or runs out of time, the call is cut off while it is due, or it is on but not
+  running. Only for requests nobody waits for (NoTrack's analytics and metrics); no note is shown.
+  Without it, such a request goes as it came, without the plugin's changes.
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
@@ -664,9 +699,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   while another run in the channel still holds a file under the same option name is refused.
   The option's name as a bare word anywhere outside a `name:value` token counts, so quote other
   values that contain it (`text:"my file"`). A Cinder command takes precedence over a bot's slash command with the same name
-  typed in full. Enter sends a Cinder command even while Phoenix's command picker is open, except
-  when the picker shows a match for the name (it matches loosely: `/artist` lists `/gif`): then
-  Enter picks that match, so type a space after the name.
+  typed in full, also while Phoenix's command picker highlights another one (it matches loosely:
+  `/preview a` lists `/mix`). The bot's command is still there with the arrow keys, Tab or a click.
+  On a build where Cinder's log says "a highlighted bot command goes first", Enter picks the
+  highlighted row instead, and a space after the name does not change that: press Escape first.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `userColor(kind, { guildId, userId, name })` (Cinder only): a name colour where Phoenix uses its
@@ -675,7 +711,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   Phoenix's highlight). Where Phoenix only paints text, you get the `name` it shows and match it
   yourself: `"mention"` (a user mention's "@Name" in chat and the message box), `"roleHeader"`
   (a member list group header's name) and `"typing"` (a name in "X is typing..."), all in the
-  open channel's server. Asked while Phoenix draws, so keep it fast; answers are kept 3 seconds.
+  open channel's server. A mention of a role looks the same to you as one of a person. Asked while
+  Phoenix draws, so only look the answer up (it has 10 ms, other work of yours included); make lists
+  in a timer. Answers are kept 3 seconds. Return `null` while you don't know yet: you are asked again
+  at the next frame, and `requestRedraw()` brings one.
   `GuildMemberStore.getMember(...).colorString` / `colorRoleId` / `colorStrings` and roles'
   `colorString` are there as in Vencord.
 - `stickerToDraft(channelId)` (Cinder only): asked when you pick a sticker in the sticker picker and
@@ -692,10 +731,18 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   answers it as if nothing changed), and the note says so. A refused message's files are at Discord
   already by then (uploaded first, with the names the upload gave them), but no message shows them.
   Where the host can stop a request (a phone), it isn't sent.
-  A plugin that protects something (`definePlugin({ protects: "..." })`) runs first; when its
+  A plugin that protects something runs first (`definePlugin({ protects: ["file names"] })`, with one or more of
+  `file names`, `message text`, `typing`, `tracking`, `activities`; a text of your own works here too, but not on
+  phones). A user plugin's `protects` counts only once Cinder has loaded it: what Discord sends in the first moments of
+  its start, a login perhaps, goes out without it. When its
   listener fails, takes over 5 s, or the plugin was switched off and on while the message was sent,
   the message isn't sent either (kept in the box at Enter, refused on the request). An ordinary
-  listener that fails or is too slow loses only its own changes. Not checked at all: forum posts,
+  listener that fails or is too slow loses only its own changes. While such a plugin is switched
+  on but not running (its start hasn't come yet, failed or ran out of time), what it checks is held
+  back too: Cinder knows this from its `httpRequest` / `httpBlock` routes and from
+  `onBeforeMessageSend` / `onBeforeMessageEdit` given as fields. A listener that it adds only in
+  `start()` (`addMessagePreSendListener`) can't be known then, so give such a plugin a route of
+  its own (the field, or an `httpRequest` handler). Not checked at all: forum posts,
   threads started with a message, and the text of slash commands (#408).
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts

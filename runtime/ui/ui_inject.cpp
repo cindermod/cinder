@@ -820,8 +820,8 @@ float fixed_height(const nlohmann::json& n, int depth) {
         if (h < 0) return -1;
         sum += h;
     }
-    float gap = st.value("gap", 0.0f);
-    if (c->size() > 1) sum += gap * (float)(c->size() - 1);
+    auto gap = st.find("gap");   // null for a gap that was no number in JavaScript
+    if (c->size() > 1 && gap != st.end() && gap->is_number()) sum += gap->get<float>() * (float)(c->size() - 1);
     return sum + edge_sum(st, "p") + margins;
 }
 }  // namespace
@@ -891,6 +891,16 @@ bool ui_inject_box_text(const void* handle, void* app, std::string* out) {
     const char* p = nullptr;
     size_t n = 0;
     if (!g_entity_read || !handle || !app || !read_text_raw((const uint8_t*)handle, app, &p, &n)) return false;
+    out->assign(n, '\0');
+    return copy_guarded(out->data(), p, n);
+}
+
+// What the message box of a ChatPaneView holds right now (UI thread, cx = its Context). ui_inject_draft
+// is only as new as the last chat bar built. False: not that view on this build, or not readable.
+bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!g_entity_read || !pane || !cx || !read_draft_raw((void*)pane, cx, &p, &n)) return false;
     out->assign(n, '\0');
     return copy_guarded(out->data(), p, n);
 }

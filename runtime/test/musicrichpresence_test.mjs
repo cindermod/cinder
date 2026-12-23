@@ -52,6 +52,7 @@ const sharingUpdate = (proto, partial = false) => C.flux("USER_SETTINGS_PROTO_UP
 const send = (activities = [], status = "online", op = 3) => {
     const presence = { status, since: 0, activities, afk: false };
     const text = C.intercept(`send:${op}`, JSON.stringify({ op, d: op === 2 ? { token: "t", presence } : presence }));
+    if (text.startsWith("HOLD")) return [];   // a plugin that protects them couldn't check: the core sends none (core/presence_guard.h)
     const d = text ? JSON.parse(text).d : op === 2 ? { presence } : presence;
     return (op === 2 ? d.presence : d).activities;
 };
