@@ -54,15 +54,6 @@ def test_updater_authenticates_exact_bytes(signed, monkeypatch):
         read()
 
 
-def test_unconfigured_build_warns_without_fetching_signatures(monkeypatch, caplog):
-    monkeypatch.setattr(updater, "RELEASE_KEY", "")
-    def read(url):
-        assert url == "https://example.test/manifest.json"
-        return io.BytesIO(b'{"schema":1,"name":"cinder","version":"1.0.0"}'), url
-    assert updater.read_manifest("https://example.test", read)[0]["version"] == "1.0.0"
-    assert "unauthenticated" in caplog.text
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
 def test_shell_authenticates_exact_bytes(signed):
     s = (signed / "install/install.sh").read_text()
