@@ -53,7 +53,8 @@ ROLES = {
     ("CinderInstaller", "macos", "zip"): "installer",
 }
 SCRIPTS = ("install.sh", "install.ps1")
-DISCORD_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+\.dl2\.discordapp\.net/distro/phoenix/[^\s?#]+")
+# Discord's package servers: the rule of the installers and tools/discord_manifests.py (tools/test_package_address.py)
+DISCORD_URL_RE = re.compile(r"https://(?:[a-z0-9-]+\.dl2|dl)\.discordapp\.net/distro/phoenix/(?!.*\.\.)[A-Za-z0-9._/-]+")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 
 
@@ -118,7 +119,7 @@ def check_compat(compat):
             if not VERSION_RE.fullmatch(str(b.get("cinder", ""))):
                 raise ValueError(f"compat.json {key} {v}: cinder must be the oldest Cinder version (X.Y.Z)")
             if "url" in b and not DISCORD_URL_RE.fullmatch(b["url"]):
-                raise ValueError(f"compat.json {key} {v}: url must be https://*.dl2.discordapp.net/distro/phoenix/...")
+                raise ValueError(f"compat.json {key} {v}: url must be https://*.dl2.discordapp.net/distro/phoenix/... or https://dl.discordapp.net/distro/phoenix/...")
             if "url" in b and (not re.fullmatch(r"[0-9a-f]{64}", str(b.get("sha256", ""))) or not isinstance(b.get("size"), int)):
                 raise ValueError(f"compat.json {key} {v}: a build with a url needs its sha256 and size")
         pin = entry.get("pin")

@@ -31,7 +31,8 @@
 #
 # Everything comes from one place, CINDER_BASE_URL (manifest.txt, the release files, this script),
 # over HTTPS only, and every file is checked against the SHA-256 the manifest lists. Phoenix comes
-# from Discord's own servers (https://*.dl2.discordapp.net/distro/phoenix/ only), checked the same way.
+# from Discord's own servers (only https://*.dl2.discordapp.net/distro/phoenix/ and
+# https://dl.discordapp.net/distro/phoenix/), checked the same way.
 #
 # The whole script is one function called on the last line, so a download cut short never runs.
 
@@ -1239,13 +1240,25 @@ supported() {
 
 # ===================================================================== Phoenix
 
-# Discord's package host only, so a manifest can never point a download anywhere else.
+# Discord's package servers only, so a manifest can never point a download anywhere else. Discord's feed names either
+# of the two for the same package. install.ps1, make_manifest.py and tools/discord_manifests.py have the same rule
+# (tools/test_package_address.py compares them).
 discord_url_ok() {
    case $1 in https://*) ;; *) return 1 ;; esac
    h=${1#https://}
    h=${h%%/*}
-   case $h in *[!A-Za-z0-9.-]* | '') return 1 ;; *.dl2.discordapp.net) ;; *) return 1 ;; esac
-   case ${1#https://"$h"} in /distro/phoenix/*) return 0 ;; *) return 1 ;; esac
+   case $h in
+      dl.discordapp.net) ;;
+      *.dl2.discordapp.net) case ${h%.dl2.discordapp.net} in *[!a-z0-9-]* | '') return 1 ;; esac ;;
+      *) return 1 ;;
+   esac
+   case ${1#https://"$h"} in *[!A-Za-z0-9._/-]* | *..*) return 1 ;; /distro/phoenix/?*) return 0 ;; *) return 1 ;; esac
+}
+
+# passed_over WHAT URL: a Discord build that isn't offered because of its address. Said, not only logged.
+passed_over() {
+   printf '%s\n' "skipping $1: $2 is not an address of Discord's package servers" >>"$log"
+   warn "Left out $1: Cinder doesn't know the address Discord gave for it. Please report this."
 }
 
 # url_channel URL: the channel a Discord package belongs to, from its address.
@@ -1282,7 +1295,7 @@ phoenix_offers() {
    case $arch in x86_64) cdn_arch=x64 ;; *) cdn_arch=arm64 ;; esac
    awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k { print ($7 == 1 ? 0 : 1) "\t" $0 }' "$man" | sort -n | cut -f2- |
       while IFS='	' read -r _ _ v size sha url _; do
-         discord_url_ok "$url" || continue
+         discord_url_ok "$url" || { passed_over "Phoenix $v" "$url"; continue; }
          supported "$v" && ok=1 || ok=0
          printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" "$(url_channel "$url")" >>"$offers"
       done
@@ -1293,9 +1306,10 @@ phoenix_offers() {
       url=$(printf '%s' "$full" | json_field url)
       sha=$(printf '%s' "$full" | json_field package_sha256)
       v=$(printf '%s' "$full" | sed -n 's/.*"host_version": *\[\([^]]*\)\].*/\1/p' | tr -d ' ' | tr , .)
-      discord_url_ok "$url" || { vlog "skipping $ch: $url is not on Discord's package host"; continue; }
+      [ -n "$url" ] || { vlog "skipping $ch: no package in Discord's answer"; continue; }
+      discord_url_ok "$url" || { passed_over "Discord's latest $ch version" "$url"; continue; }
       case ${url#https://*/} in distro/phoenix/"$ch"/*) ;; *) vlog "skipping $ch: $url is not a package of this channel"; po_wrong="$po_wrong $ch"; continue ;; esac
-      grep -q "|$v|$url|" "$offers" && continue
+      grep -q "|$v|https://[^/|]*/${url#https://*/}|" "$offers" && continue   # the same package, whichever server it is on
       if supported "$v"; then t="supported by Cinder $release" ok=1; else t="not tested with Cinder yet" ok=0; fi
       printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s|%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" "$ch" >>"$offers"
    done

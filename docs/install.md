@@ -359,7 +359,9 @@ when a Phoenix the script installed is older than the tested pin, the script off
    `https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=..&platform=win|linux|osx&arch=x64|arm64`
    (`full.url`, `full.package_sha256`, `full.host_version`; size from a HEAD request).
 
-Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` URLs are accepted. The download is its own
+Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` and `https://dl.discordapp.net/distro/phoenix/...` URLs are
+accepted: Discord names either server for the same package. A build with another address is left out, and the installer
+says so. The download is its own
 step with a progress bar, then size and SHA-256 are checked. A `.distro` is a brotli-compressed tar
 whose app is under `files/`, unpacked with `tar --strip-components=1 files` (`tar.exe` on Windows)
 after a brotli decoder:
