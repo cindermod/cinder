@@ -405,7 +405,9 @@ the script reads without Python: Discord starts without Cinder, with one notific
 counted (a full or read-only disk, no Python) starts Discord without Cinder at once, for that start
 only: the count would never get to its limit. (Windows does the opposite with a count it can't write;
 there Discord's own window asks.) No failed write keeps Discord from starting. There is no question
-as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
+as on Windows (a notification cannot ask); `cinder --status` shows it. Notifications go through
+notify-send, else to the desktop's notification service with `gdbus`, else into a small window
+(kdialog, zenity); in a terminal the text is printed too. Nothing waits for them. Each start without Cinder
 (paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
 2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
 

@@ -135,6 +135,7 @@ def test_a_failure_is_not_repeated_by_the_starts_that_waited():
         time.sleep(0.5)
         w.write("go")
         w.done(a, b, c)
+        w.until(lambda: w.log("notify"))
         log = w.log()
         assert log.count("scan") == 1 and len([x for x in log if x.startswith("notify")]) == 1
         assert sorted(w.log("discord")) == sorted(f"discord stock {x}" for x in LINKS)     # c had nothing to open
@@ -203,7 +204,8 @@ def test_a_start_that_never_gets_done_holds_nobody_up_for_long():
         t0 = time.monotonic()
         w.done(b)
         assert time.monotonic() - t0 < 8
-        assert w.log() == ["scan", "notify Cinder is still getting ready", f"discord stock {LINKS[1]}"]
+        w.until(lambda: w.log("notify"))        # (sent beside the start, which doesn't wait for it)
+        assert sorted(w.log()) == [f"discord stock {LINKS[1]}", "notify Cinder is still getting ready", "scan"]
         assert "another start is still getting Cinder ready" in open(w.path("data", "launcher.log")).read()
 
 

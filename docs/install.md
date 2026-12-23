@@ -86,6 +86,8 @@ after you sign in again if the folder is new. Until then, use the full path, for
   newer build when the release brings one. A PTB or Canary app moves to the newest build of its own channel, if the
   release supports it. That copy doesn't update itself, and Cinder doesn't look for new Discord
   builds in the background. A copy you installed yourself is yours to update.
+- Discord stops connecting with a build that is too old. Cinder then tells you, and offers the new build the next time
+  you open Discord. `cinder --update-discord` asks for it right away.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
   downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well.
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
@@ -132,7 +134,7 @@ own installation. **Uninstall Cinder** removes Cinder.
 
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
 downloaded only changes with `cinder --update`, or when you run
-`sh ~/.local/share/cinder/install.sh --check-update` and accept a newer build.
+`cinder --update-discord` and accept a newer build. When Discord says that its build has expired, Cinder asks by itself.
 
 When a compatible Cinder release becomes available, the question changes.
 

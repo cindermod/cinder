@@ -344,7 +344,9 @@ def shell_home(t):
             "phoenix": phoenix, "runtime": runtime, "desktop_id": "none"}
     launcher = linux.write_launcher(conf, root)
     env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "CINDER_DATA_DIR")}
-    env.update(T=t, HOME=t, PATH="/usr/bin:/bin")   # (no notify-send)
+    for k in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY"):   # (no notification)
+        env.pop(k, None)
+    env.update(T=t, HOME=t, PATH="/usr/bin:/bin")
     return types.SimpleNamespace(root=root, launcher=launcher, env=env, t=t, key=linux.stamp(phoenix, runtime))
 
 

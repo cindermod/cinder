@@ -4,7 +4,7 @@ touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time, types
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -940,7 +940,7 @@ def test_launcher_explains_why_discord_opens_without_cinder():
         os.chmod(root, 0o755)
         # Stand-ins for Linux stat, the notification service and both commands.
         write(os.path.join(h.home, "stat"), '#!/bin/sh\n[ "$1" = -c ] && exec id -u\necho "$(id -u):755"\n', 0o755)
-        write(os.path.join(h.home, "notify-send"), '#!/bin/sh\necho "$*"\n', 0o755)
+        write(os.path.join(h.home, "notify-send"), f'#!/bin/sh\necho "$*" >>"{h.home}/said"\n', 0o755)
         bin = write(os.path.join(h.home, "discord"), '#!/bin/sh\necho "Discord $*"\n', 0o755)
         cli = write(os.path.join(h.home, "cli"), '#!/bin/sh\necho "cli $*"\n', 0o755)
         conf = {"python": "/bin/sh", "cli": cli, "phoenix": bin, "runtime": "/missing",
@@ -949,7 +949,12 @@ def test_launcher_explains_why_discord_opens_without_cinder():
         env = dict(os.environ, PATH=h.home + os.pathsep + os.environ["PATH"])
         out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
         assert out.returncode == 0 and "Discord link" in out.stdout
-        assert "private" in out.stdout and f"Run {linux.cinder_command(conf)} --status" in out.stdout and "chmod 700 -- " in out.stderr
+        said = os.path.join(h.home, "said")
+        for _ in range(100):        # (nobody waits for the notification)
+            if os.path.exists(said):
+                break
+            time.sleep(0.05)
+        assert "private" in open(said).read() and f"Run {linux.cinder_command(conf)} --status" in open(said).read() and "chmod 700 -- " in out.stderr
         status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
         assert status.returncode == 1 and not status.stdout and status.stderr == out.stderr
         assert shlex.split(status.stderr.splitlines()[1]) == ["chmod", "700", "--", root]

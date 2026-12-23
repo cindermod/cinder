@@ -151,9 +151,26 @@ def log(msg):
         print(f"cinder: {msg}", file=sys.stderr)
 
 
+# A desktop notification with the title $1 and the text $2, for the launcher script and notify(): notify-send; without it
+# the desktop's notification service itself (gdbus is part of glib, so it is nearly everywhere); else a small window.
+NOTIFY = r"""quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/[\\']/\\\\&/g")"; }
+      notify-send -a Cinder "$1" "$2" ||
+      { { [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -S "${XDG_RUNTIME_DIR:-}/bus" ]; } &&   # (else it would start a bus)
+      gdbus call --session --timeout 5 --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+         --method org.freedesktop.Notifications.Notify "'Cinder'" 'uint32 0' "''" "$(quoted "$1")" "$(quoted "$2")" \
+         '@as []' '@a{sv} {}' 'int32 -1'; } ||
+      { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && {
+         kdialog --title "$1" --passivepopup "$2" 15 || zenity --info --title="$1" --text="$2" --no-markup --timeout=20
+      }; }"""
+
+
 def notify(title, body):
-    if shutil.which("notify-send"):
-        subprocess.call(["notify-send", "-a", "Cinder", title, body], stderr=subprocess.DEVNULL)
+    """Never waited for: a notification service that hangs must not hold up Discord."""
+    if sys.stderr is not None and sys.stderr.isatty():
+        log(f"{title}: {body}")
+    with contextlib.suppress(OSError):
+        subprocess.Popen(["sh", "-c", NOTIFY, "sh", title, body], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def load_conf(root):
@@ -368,6 +385,38 @@ def phoenix_expired(phoenix):
         return False
     run = tail.rfind(b'"step":"logging')
     return b"This build has expired" in tail[run:] or b'"build expired' in tail[run:]
+
+
+def expiry_advice(root):
+    """What the user can do about an expired Discord."""
+    conf = load_conf(root)
+    if owned_phoenix(root) and not conf.get("source") and os.path.isfile(os.path.join(root, "install.sh")):
+        return f"Get the current one: {cinder_command(conf)} --update-discord"
+    folder = phoenix_root(conf.get("phoenix") or "") or "its folder"
+    return f"Update your copy of Discord in {folder} the way you installed it"
+
+
+def tell_expired(root, tell=None):
+    """--expired, run by the shell launcher once Discord is up and its log speaks of an expired build: says it (at most
+    once in 18 hours). runtime/expired: Discord's stat, and "offer" when the next start can ask for a newer one."""
+    ph = load_conf(root).get("phoenix") or ""
+    if not phoenix_expired(ph):
+        return 0
+    mark, now = os.path.join(root, "runtime", "expired"), file_stamp(ph)
+    offer = "--update-discord" in expiry_advice(root)
+    with contextlib.suppress(OSError):
+        with open(mark) as f:
+            if f.readline().strip() == now and time.time() - os.path.getmtime(mark) < 18 * 3600:
+                return 0
+
+    def write():
+        with open(mark, "w") as f:
+            f.write(f"{now}\n{'offer' if offer else ''}\n")
+    could_write(write)
+    log("Discord says that this build has expired")
+    (tell or notify)("This version of Discord has expired", "Discord no longer lets it connect. "
+                     + ("Quit Discord and open it again: Cinder then offers the new version. Or: " if offer else "") + expiry_advice(root))
+    return 0
 
 
 def phoenix_release(phoenix):
@@ -873,12 +922,15 @@ def _scan(phoenix, exe_sha, cache, cache_path, report):
     return m, errors
 
 
+def file_stamp(path):
+    """`stat -Lc '%s %Y %i'`."""
+    st = os.stat(path)
+    return f"{st.st_size} {int(st.st_mtime)} {st.st_ino}"
+
+
 def stamp(phoenix, runtime):
-    """What the shell launcher compares before its fast path: `stat -Lc '%s %Y %i'` of both."""
-    def one(p):
-        st = os.stat(p)
-        return f"{st.st_size} {int(st.st_mtime)} {st.st_ino}"
-    return f"{one(phoenix)}|{one(runtime)}"
+    """What the shell launcher compares before its fast path: file_stamp of both."""
+    return f"{file_stamp(phoenix)}|{file_stamp(runtime)}"
 
 
 def ldd_says(so):
@@ -1213,6 +1265,13 @@ export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be th
 # What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
 # send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
 note() {{ mktemp "$rt/say.XXXXXX" 2>/dev/null || echo /dev/null; }}
+# A notification, never waited for. In a terminal the text goes there too.
+tell() {{
+   [ -t 2 ] && printf 'cinder: %s: %s\n' "$1" "$2" >&2
+   ( {{
+      {notify}
+   }} </dev/null >/dev/null 2>&1 9>&- & )
+}}
 say() {{ [ "$1" = /dev/null ] || {{ "$py" "$clean" "$data" <"$1" 2>/dev/null; rm -f "$1"; }}; }}
 # Handle sharing before any update, scan or launch. Arguments after -- belong to Discord.
 for arg in "$@"; do
@@ -1239,7 +1298,7 @@ if [ -n "$advice" ]; then
    case "${{1:-}}" in
       --status|--doctor|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
    esac
-   notify-send -a Cinder "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder." 2>/dev/null
+   tell "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder."
    exec "$bin" "$@" 9>&-   # (the lock below, when this script is here again)
 fi
 [ -d "$rt" ] || (umask 077 && mkdir -p "$rt") 2>/dev/null
@@ -1268,19 +1327,19 @@ stock() {{
    exec "$bin" "$@"
 }}
 # What can wait until Discord (process $1) is up, at the lowest priority: Cinder's own release check (linux_update.py;
-# every 6 hours, and at once when the Updater page asked), and a look for a newer signed map when this start's
-# symbols come from one older than this Cinder (refresh_map; for the next start). (9>&-: the lock below is not for them.)
+# every 6 hours, and at once when the Updater page asked), whether Discord says that its build has expired (then it
+# never connects, tell_expired), and a look for a newer signed map when this start's symbols come from one older than
+# this Cinder (refresh_map; for the next start). (9>&-: the lock below is not for them.)
 later() {{
    ( {{
-      asked=
-      [ -f "$data/install.sh" ] && [ -f "$data/update-request.json" ] && asked=1
-      [ -n "$asked" ] || {{ sleep {check_delay}; kill -0 "$1" || exit 0; }}
       low=
       nice -n 19 true && low="nice -n 19"
       ionice -c 3 true && low="ionice -c 3 $low"
-      if [ -f "$data/install.sh" ] && {{ [ -n "$asked" ] || [ -z "$(find "$data/update.json" -mmin -{check_mins})" ]; }}; then
-         quietly --update-check
-      fi
+      [ -f "$data/install.sh" ] && [ -f "$data/update-request.json" ] && quietly --update-check
+      sleep {check_delay}
+      tail -c 524288 {discord_log} | grep -Eq 'This build has expired|"build expired' && quietly --expired
+      kill -0 "$1" || exit 0
+      [ -f "$data/install.sh" ] && [ -z "$(find "$data/update.json" -mmin -{check_mins})" ] && quietly --update-check
       if [ -f "$rt/map-refresh" ] && [ -n "$(find "$rt/map-refresh" -mmin +360)" ]; then quietly --refresh-map; fi
    }} </dev/null >/dev/null 2>&1 9>&- & )
 }}
@@ -1333,6 +1392,11 @@ have=
 again=
 [ -f "$rt/check-failed" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ] &&
    [ -n "$(find "$rt/check-failed" -mmin +360 2>/dev/null)" ] && touch "$rt/check-failed" 2>/dev/null && again=1
+# Discord said that this build has expired: the same check offers the new one.
+if [ -f "$rt/expired" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
+   if [ "$(sed -n 1p "$rt/expired")" != "$bin_is" ]; then rm -f "$rt/expired"
+   elif [ "$(sed -n 2p "$rt/expired")" = offer ]; then again=1; fi
+fi
 # One start at a time gets Cinder ready (the check and the scan below). The lock is this script's fd 9;
 # it stays held over its own exec (CINDERLAUNCH_LOCK is then this process), until unlock or its end.
 unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
@@ -1352,7 +1416,7 @@ if {{ [ "$want" != "$have" ] || [ -z "$whole" ] || [ -n "$again" ]; }} && [ "${{
       said=$(note)
       echo "cinder: another start is still getting Cinder ready after {start_wait} s: Discord starts without it" >"$said"
       say "$said"
-      notify-send -a Cinder "Cinder is still getting ready" "Discord opens without it this time." 2>/dev/null
+      tell "Cinder is still getting ready" "Discord opens without it this time."
       stock "$@"
    fi
    export CINDERLAUNCH_LOCK=$$
@@ -1399,7 +1463,7 @@ fi
 # the scan failed in itself, too often for this Phoenix and runtime. Said at most once in 18 hours.
 if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    if [ -z "$(find "$rt/told" -mmin -1080 2>/dev/null)" ]; then
-      notify-send -a Cinder "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates; now: $cinder --retry" 2>/dev/null
+      tell "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates; now: $cinder --retry"
       (: >"$rt/told") 2>/dev/null   # (a shell of its own: where it can't be written, dash would end this one before Discord starts)
    fi
    stock "$@"
@@ -1413,7 +1477,7 @@ if [ -z "$ready" ] && {{ [ "$want" != "$have" ] || [ -z "$whole" ]; }}; then
       0) [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] || [ "$want" = "$(cat "$rt/stamp" 2>/dev/null)" ] ||
             {{ printf '%s' "$want" >"$rt/start.ready"; }} 2>/dev/null ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
-      *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: $cinder --status" 2>/dev/null
+      *) tell "Cinder could not start" "Starting Discord without it. Details: $cinder --status"
          stock "$@" ;;
    esac
 fi
@@ -1593,7 +1657,8 @@ def write_launcher(conf, root):
                            runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK,
                            crash_codes=" | ".join(str(rc) for rc in (RUST_PANIC, *(128 + s for s in CRASH_SIGNALS))),
-                           relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60, check_delay=CHECK_DELAY, net_secs=NET_SECS)
+                           relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60, check_delay=CHECK_DELAY, net_secs=NET_SECS,
+                           notify=NOTIFY, discord_log=q(PHOENIX_LOG))
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
     put_file(launcher, body, 0o755)
@@ -2019,7 +2084,7 @@ APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "libc
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
     linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
-RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "stamp", "stamp.retry",
+RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "expired", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "start.lock", "start.stock", "start.ready", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
 START_MARKS = ("start.lock", "start.stock", "start.ready")   # all there is in runtime when the first start of all failed
 RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}")   # what a helper of the launcher said (mktemp), when it was killed before it was logged
@@ -2299,6 +2364,13 @@ def update(root):
     os.execvp("sh", ["sh", script] + (["--dev"] if load_conf(root).get("dev") else []))
 
 
+def update_discord(root):
+    """--update-discord: the one-line installer asks Discord for a newer build of the copy it downloaded, then the user."""
+    if "--update-discord" not in expiry_advice(root):
+        sys.exit(f"cinder: Cinder did not download this Discord, so it does not update it. {expiry_advice(root)}.")
+    os.execvpe("sh", ["sh", os.path.join(root, "install.sh"), "--check-update"], dict(os.environ, CINDER_DATA_DIR=root))
+
+
 # ------------------------------------------------------------------ status and doctor
 
 def share_hint(conf):
@@ -2327,7 +2399,7 @@ def status(root):
         # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
         print(f"             Discord build {phoenix_release(ph) or 'sha256-' + ph_hash[:12]}")
         if phoenix_expired(ph):
-            print("             EXPIRED: Discord says this build has expired and no longer connects; update your Phoenix install")
+            print(f"             EXPIRED: Discord says this build has expired and no longer connects. {expiry_advice(root)}")
         try:
             cache = json.load(open(os.path.join(root, "symbols-cache.json")))
             hit = cache.get(ph_hash)
@@ -2497,7 +2569,7 @@ def doctor(root):
     if not os.path.isfile(ph):
         print(f"  MISS  Discord (Phoenix): {ph or 'none'} not found: pass --phoenix PATH to install-linux.sh")
     elif phoenix_expired(ph):
-        print(f"  MISS  Discord (Phoenix): Discord says this build has expired; update your Phoenix install")
+        print(f"  MISS  Discord (Phoenix): Discord says this build has expired. {expiry_advice(root)}")
     else:
         print(f"  ok    Discord (Phoenix): {ph}")
     launcher = launcher_path(conf)
@@ -2558,6 +2630,9 @@ def main():
     ap.add_argument("--scan-only", action="store_true", help="write the symbol map, don't start Discord")
     ap.add_argument("--rescan", action="store_true", help="ignore the symbol cache")
     ap.add_argument("--refresh-map", action="store_true", help=argparse.SUPPRESS)   # the launcher's background look
+    ap.add_argument("--expired", action="store_true", help=argparse.SUPPRESS)   # the launcher, once Discord is up
+    ap.add_argument("--update-discord", action="store_true", help="a Discord the one-line installer downloaded: look for "
+                    "a newer build, and ask before installing it")
     ap.add_argument("--exited", nargs=3, metavar=("STAMP", "RC", "SECS"), help=argparse.SUPPRESS)   # the launcher
     ap.add_argument("--relink", action="store_true", help=argparse.SUPPRESS)                        # the launcher
     ap.add_argument("--update-now", action="store_true", help="a release install: check for a new Cinder now and "
@@ -2589,6 +2664,10 @@ def main():
     private_root(root)
     if a.update:
         return update(root)
+    if a.update_discord:
+        return update_discord(root)
+    if a.expired:
+        return tell_expired(root)
     if a.exited:
         try:
             rc, secs = int(a.exited[1]), int(a.exited[2])

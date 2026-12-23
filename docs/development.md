@@ -166,7 +166,7 @@ A scan failure or a two-minute timeout starts regular Discord. Two failed scans 
 same build, or two crashes within 90 seconds of startup, can keep Cinder off until
 an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
 reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
-update Phoenix first. The next launch checks the new build.
+update Phoenix first: `cinder --update-discord` for a copy the installer downloaded. The next launch checks the new build.
 
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
 before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).

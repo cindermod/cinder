@@ -173,7 +173,11 @@ def test_the_normal_discord_opens_when_the_scan_fails_too():
             said, told = ([], []) if without else (["notify Getting Discord ready. It opens in a moment."],
                                                    ["notify Starting Discord without it. Details: "
                                                     + linux.cinder_command({"launcher": w.launcher}) + " --status"])
-            assert w.log() == [*said, "scan", *told, f"discord stock {LINK}"]
+            for _ in range(100):        # (that one is sent beside the start, which doesn't wait for it)
+                if len(w.log()) > len(said) + len(told) + 1:
+                    break
+                time.sleep(0.05)
+            assert w.log()[:len(said) + 1] == [*said, "scan"] and sorted(w.log()) == sorted([*said, "scan", *told, f"discord stock {LINK}"])
             return secs
     for without in ((), ("notify-send",)):
         in_time(SECS + 6, lambda: start(without))
