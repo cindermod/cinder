@@ -62,6 +62,12 @@ Try-Dir 'a link to nowhere' "$top\to nowhere\x" $null
 Try-Dir 'a link in it that leads out' "$cinder\out\x" $null
 Try-Dir 'a file' "$top\a file" $null
 Try-Dir 'no folder at all' 'HKCU:\Software' $null
+$used = @(Get-PSDrive | ForEach-Object { $_.Name }) + @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1) })
+$free = @([char[]](90..65) | ForEach-Object { "$_" } | Where-Object { $_ -notin $used })
+if ($free.Count) {
+    Try-Dir 'a drive that is not there' "$($free[0]):\x" $null
+    Check 'and it says that it cannot tell' ("$($script:said)" -match "^Setup can't tell what folder $($free[0]):\\x is, ")
+} else { 'SKIP: a drive that is not there (every letter is in use)' }
 Try-Dir "PTB's normal place" "$cinder\ptb\phoenix" "$cinder\ptb\phoenix" 'ptb'
 Try-Dir "stable's folder for PTB" "$cinder\phoenix" $null 'ptb'
 $small = (New-Object -ComObject Scripting.FileSystemObject).GetFolder("$cinder\app").ShortPath
@@ -77,12 +83,13 @@ foreach ($t in @('asks again', "$cinder\app`r`n`"$top\else`"`r`n", "$top\else", 
 # a network folder: this PC's own disk by another name (without the right to open it: can't be told), and any other
 Try-Dir 'a network folder' ('\\localhost\' + $cinder[0] + '$' + $cinder.Substring(2) + '\app\x') $null
 function Real-Folder([string]$Path) { if ($Path -like "$cinder*") { return $Path } else { return $script:real } }
+# (the folder is on a drive that is there: only where it really leads is made up)
 foreach ($r in '\\?\UNC\server\share\x', '\\server\share\x') {
     $script:real = $r
-    Try-Dir "a real path like $r" 'X:\x' $null
+    Try-Dir "a real path like $r" "$top\x" $null
     Check 'and it says so' ("$($script:said)" -match 'network folder')
 }
-foreach ($r in 'D:\x', '\\?\Volume{00000000-0000-0000-0000-000000000000}\x') { $script:real = $r; Try-Dir "a real path like $r" 'X:\x' 'X:\x' }
+foreach ($r in 'D:\x', '\\?\Volume{00000000-0000-0000-0000-000000000000}\x') { $script:real = $r; Try-Dir "a real path like $r" "$top\x" "$top\x" }
 
 # A Discord that is in app already, or beside it, and no -Dir: nothing is downloaded, nothing is changed. -CheckUpdate -Gui
 # downloads only with Update-OwnedPhoenix; -Update, -Repair, -Channel and an install only with Do-Install.
@@ -93,7 +100,14 @@ $script:Steps = New-Object Collections.ArrayList
 function Banner { }
 function Load-Manifest { throw 'it went on' }
 function Step { throw 'it went on' }
-function Listing { @(Get-ChildItem -LiteralPath $script:CinderHome -Recurse -Force | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks)" }) -join "`n" }
+# Every folder by its name, every file by its name, time, size and content. Not the time of a folder: Windows can write that a
+# moment after something was made in it, so it would change here without anybody touching anything.
+function Listing {
+    @(Get-ChildItem -LiteralPath $script:CinderHome -Recurse -Force | ForEach-Object {
+        if ($_.PSIsContainer) { "folder $($_.FullName)" }
+        else { $all = [IO.File]::ReadAllBytes($_.FullName); "file $($_.FullName) $([IO.File]::GetLastWriteTimeUtc($_.FullName).Ticks) $($all.Length) $([Convert]::ToBase64String($all))" }
+    }) -join "`n"
+}
 function Try-Owned([string]$Name, [string]$In, [bool]$Stops) {
     $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N'))
     $owned = Join-Path $script:CinderHome $In
