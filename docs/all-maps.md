@@ -20,8 +20,8 @@ canary moved to 2.0.102109 and nobody has a map for it: Windows x64, Linux x64, 
 1. **Looks up** stable, ptb and canary for Windows, Linux and Mac, x64 and arm64, in Discord's own manifest feed.
 2. **Skips what is done.** A map is made again when Discord changed the build, or when the finders changed. If the new map says the same as the old one, the old one stays, with its signature. A map that another key than this Cinder's (`patcher/map_pubkey.py`) signed is made again, too.
 3. **Downloads** Discord's package from Discord's own servers and checks its sha256. A download that was cut off goes on where it stopped, also in the next run. A package that is there already is used again.
-4. **Unpacks and scans** in a process of its own, runs the static check, and measures time and peak memory.
-5. **Compares** with the map it replaces, or with the newest older build's, and says what was lost and which plugins that touches. A lost function isn't always a lost feature, because some have a second way, so it says "may not work".
+4. **Unpacks and scans** in a process of its own, runs the static check, and measures time and peak memory. A map that lacks a [must-have](patch-maps.md#must-haves) is not good enough: it goes to `experimental/`, and the report says what people would lose.
+5. **Compares** with the last good map of the same system: the one it replaces, or the newest older build's that has every must-have, from its own channel first. It says what was lost and which plugins that touches. A lost function isn't always a lost feature, because some have a second way, so it says "may not work".
 6. **Puts the map away.**
 
 Builds nobody has a map for come first, then the systems most people use. One failure never stops the others.
@@ -53,7 +53,7 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 | | |
 | --- | --- |
 | `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json`, and `finders.txt`: which finders made them, for the check [before a release](patch-maps.md#before-a-release) |
-| `experimental/` | maps that failed the static check |
+| `experimental/` | maps that failed the static check or lack a must-have |
 | `waiting/`, `rejected/`, `finder-patches/` | with `--ai`: maps no AI has answered yet, maps it said no to, and its changes to the finders |
 | `excerpts/` | a little code around each symbol, to compare the next build with |
 | `replaced/` | the maps that newer ones took the place of |

@@ -167,6 +167,7 @@ def copy_tree(dest, edits):
         for fn in os.listdir(os.path.join(REPO, folder)):
             if fn.endswith(".py") and not fn.startswith("test_"):
                 shutil.copyfile(os.path.join(REPO, folder, fn), os.path.join(dest, folder, fn))
+    shutil.copyfile(os.path.join(REPO, "tools", "map_exceptions.json"), os.path.join(dest, "tools", "map_exceptions.json"))
     if is_rust(edits):
         shutil.copytree(os.path.join(REPO, "scanner"), os.path.join(dest, "scanner"),
                         ignore=shutil.ignore_patterns("target", "tests"))
@@ -359,8 +360,10 @@ def accept(new, old, names=(), wrong=()):
     if not new:
         return ["no map came of it"]
     out = []
-    if new.get("status") != "verified-static":
-        out.append(f"the static check failed: {str((new.get('checks') or {}).get('static'))[:500]}")
+    import mapneeds
+    static = str((new.get("checks") or {}).get("static"))
+    if new.get("status") != "verified-static" and not static.startswith(mapneeds.PREFIX):     # one fix need not find everything
+        out.append(f"the static check failed: {static[:500]}")
     if old:
         for kind in ("symbols", "fields"):
             for n, was in old.get(kind, {}).items():
