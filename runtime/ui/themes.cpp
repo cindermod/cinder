@@ -22,6 +22,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/utf8_text.h"
+#include "ui/data_folder.h"
 #include "ui/native_page.h"
 #include "ui/theme_table.h"
 #include "ui/themes.h"
@@ -656,7 +657,7 @@ bool repaint(void* app) {
 
 std::wstring themes_dir() {
     std::wstring base = native_page_cinder_dir();
-    return base.empty() ? base : base + L"\\themes";
+    return base.empty() ? base : data_folder(base, L"themes");
 }
 
 bool themes_init(uint8_t* /*exe*/) {
