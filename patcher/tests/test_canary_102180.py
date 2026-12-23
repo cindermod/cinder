@@ -259,6 +259,53 @@ def test_a_context_read_with_an_index_is_no_field():
         P._menu_ctx_message(only, 0x6000)
 
 
+# ---- the new notice bar's constructor
+
+BANNER = [("push", "rbp"), ("push", "rsi"), ("push", "rdi"), ("push", "rbx"), ("sub", "rsp, 0xa8"), ("lea", "rbp, [rsp + 0x80]"),
+          ("mov", "bl, r9b"), ("mov", "dil, r8b"), ("mov", "rsi, rcx"), ("call", "0x9800"), *[("nop", "")] * 8,
+          ("mov", "rax, qword ptr [rbp + 0x70]"),
+          ("xor", "eax, eax"), ("mov", "byte ptr [rsi + 0x148], al"), ("mov", "byte ptr [rsi + 0x149], dil"),
+          ("mov", "byte ptr [rsi + 0x14a], bl"), ("mov", "cx, 0xfffe"), ("mov", "word ptr [rsi + 0x40], cx"),
+          ("mov", "word ptr [rsi + 0x70], cx"), ("mov", "qword ptr [rsi + 0x130], rax"), ("mov", "rax, rsi"), ("ret", "")]
+ATTACH = [("lea", "rax, [rip + 0x100]"), ("mov", "qword ptr [rdx + 0x130], rcx"), ("mov", "qword ptr [rdx + 0x138], rax"), ("ret", "")]
+
+
+def banner_img(monkeypatch, banner=BANNER, attach=ATTACH, table=(0, 0x10, 8, 0x7000, 0x7000, 0x7000)):
+    import struct
+    img = Img({0x1000: [("call", "0x6000"), ("call", "0x2000"), ("call", "0x3000"), ("ret", "")], 0x2000: banner,
+               0x3000: attach, 0x6000: [("ret", "")]}, struct.pack("<6Q", *table[:3], *(0x140000000 + t for t in table[3:])))
+    img.base, img.rva_to_off = 0x140000000, lambda rva: 0
+    monkeypatch.setattr(P, "_notice_render", lambda i: (0x1000, 0x1000))
+    monkeypatch.setattr(P, "sym_shown_notice_dismiss_click", lambda i: 0x7000)
+    monkeypatch.setattr(P, "rip_target", lambda x: 0x8000)
+    return img
+
+
+def test_the_new_notice_bar(monkeypatch):
+    assert P.sym_global_banner_new(banner_img(monkeypatch)) == 0x2000
+
+
+@pytest.mark.parametrize("old, new, why", [
+    ("byte ptr [rsi + 0x149], dil", "byte ptr [rsi + 0x14a], dil", "0x149"),   # the kind elsewhere
+    ("byte ptr [rsi + 0x149], dil", "byte ptr [rsi + 0x149], al", "0x149"),    # not the argument
+    ("cx, 0xfffe", "cx, 0xffff", "0x40, "),                                     # another "no button"
+    ("qword ptr [rsi + 0x130], rax", "qword ptr [rsi + 0x138], rax", "0x130"),
+    ("rax, qword ptr [rbp + 0x70]", "rax, qword ptr [rbp + 0x78]", "5 arguments"),
+])
+def test_a_new_notice_bar_of_another_form(monkeypatch, old, new, why):
+    code = [(m, new if o == old else o) for m, o in BANNER]
+    assert code != BANNER
+    with pytest.raises(P.PatchError, match=why):
+        P.sym_global_banner_new(banner_img(monkeypatch, code))
+
+
+def test_the_close_button_has_to_be_the_known_one(monkeypatch):
+    for how in (dict(table=(0, 0x10, 8, 0x7100, 0x7100, 0x7100)), dict(table=(0, 0x18, 8, 0x7000, 0x7000, 0x7000)),
+                dict(attach=ATTACH[:2] + ATTACH[3:])):
+        with pytest.raises(P.PatchError, match="found 0"):
+            P.sym_global_banner_new(banner_img(monkeypatch, **how))
+
+
 # ---- one finder never ends the scan
 
 def broken(img, *rva):

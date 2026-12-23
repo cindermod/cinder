@@ -1835,6 +1835,7 @@ SYMBOLS = [
     ("tokio_try_current", sym_tokio_try_current, "discord.exe"),
     ("tokio_enter", lambda img: _tokio(img)["enter"], "discord.exe"),
     ("rust_dealloc", sym_rust_dealloc, "discord.exe"),
+    ("global_banner_new", lambda img: sym_global_banner_new(img), "discord.exe"),
 ]
 
 
@@ -4268,6 +4269,78 @@ def sym_message_notice_new(img):
             hits.append(t)
     if len(hits) != 1:
         raise PatchError(f"expected 1 message_notice_new, found {len(hits)}")
+    return hits[0]
+
+
+def _banner_layout(img, f):
+    """Why f isn't GlobalBanner's constructor with the layout known from 2.0.101989 and 2.0.102180, or None:
+    (out, String* id, u8 kind, bool, String* text) stores kind at +0x149, the bool at +0x14a, no promotion
+    look (+0x148), no buttons (0xfffe at +0x40 and +0x70) and no close button (+0x130)."""
+    out, regs, stored = None, {"r8": "kind", "r9": "flag"}, {}
+    for x in img.disasm(*img.func_of(f)):
+        ops = x.op_str.split(", ")
+        if x.mnemonic == "call":
+            regs = {r: v for r, v in regs.items() if r not in ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11")}
+        if x.mnemonic not in ("mov", "xor", "movabs") or len(ops) != 2:
+            continue
+        dst, src = ops
+        if out is None and x.mnemonic == "mov" and src == "rcx" and "[" not in dst:
+            out = dst
+            continue
+        value = 0 if x.mnemonic == "xor" and dst == src else int(src, 0) if re.fullmatch(r"-?(0x[0-9a-f]+|\d+)", src) \
+            else regs.get(_reg64(src)) if x.mnemonic != "xor" else None
+        if (m := re.fullmatch(r"(\w+) ptr \[(\w+) \+ (0x[0-9a-f]+)\]", dst)):
+            if m[2] == out:
+                stored[int(m[3], 16)] = (m[1], value)
+        elif "[" not in dst:
+            regs[_reg64(dst)] = value
+    want = {0x149: ("byte", "kind"), 0x14a: ("byte", "flag"), 0x148: ("byte", 0), 0x40: ("word", 0xfffe),
+            0x70: ("word", 0xfffe), 0x130: ("qword", 0)}
+    wrong = [f"+{at:#x}" for at, what in want.items() if stored.get(at) != what]
+    if wrong:
+        return "its layout is another one at " + ", ".join(wrong)
+    # The 5th is loaded right at the start, which _stack_args leaves out: from the frame's size here.
+    code = [(x.mnemonic, x.op_str) for x in img.disasm(*img.func_of(f))]
+    sub, base = (next((int(m[1], 16) for n, o in code[:16] if n == want and (m := re.fullmatch(form, o))), None)
+                 for want, form in (("sub", r"rsp, (0x[0-9a-f]+)"), ("lea", r"rbp, \[rsp \+ (0x[0-9a-f]+)\]")))
+    if sub is None or base is None:
+        return "its start has another form"
+    first = sub + 8 * sum(n == "push" for n, _ in code[:16]) - base + 0x28
+    above = {int(m[1], 16) for _, o in code for m in re.finditer(r"\[rbp \+ (0x[0-9a-f]+)\]", o)}
+    return None if {a for a in above if a >= first} == {first} else "it does not take 5 arguments"
+
+
+def sym_global_banner_new(img):
+    """The constructor of Discord's new notice bar, a GlobalBanner of 0x150 bytes. 2.0.102180 always draws the
+    shown notice with it. 2.0.101989 has both, and Discord's experiment 2026-11-mana-global-banner chooses.
+    In the notice's renderer: the constructor, then the function that puts the close button in (+0x130 and
+    +0x138, a closure whose call is shown_notice_dismiss_click)."""
+    import struct
+    r, site = _notice_render(img)
+    calls = [int(x.op_str, 16) for x in img.disasm(*img.func_of(r))
+             if x.address > site and x.mnemonic == "call" and x.op_str.startswith("0x")]
+    click, hits, why = None, [], {}
+    for f, attach in zip(calls, calls[1:]):
+        try:
+            if img.func_of(f)[0] != f or img.func_of(attach)[0] != attach:
+                continue
+        except PatchError:
+            continue
+        ins = list(img.disasm(*img.func_of(attach)))
+        puts = {m[1] for x in ins if x.mnemonic == "mov" and (m := re.match(r"qword ptr \[r\w+ \+ (0x13[08])\], r", x.op_str))}
+        if puts != {"0x130", "0x138"}:
+            continue
+        click = click or sym_shown_notice_dismiss_click(img)
+        tables = [img.rva_to_off(rip_target(x)) for x in ins if x.mnemonic == "lea" and "rip" in x.op_str]
+        if not any(struct.unpack("<6Q", bytes(img.data[t:t + 48])) == (0, 0x10, 8, *[img.base + click] * 3) for t in tables):
+            continue
+        if (no := _banner_layout(img, f)):
+            why[f] = no
+        else:
+            hits.append(f)
+    if len(hits) != 1:
+        raise PatchError(f"expected 1 global_banner_new, found {len(hits)}"
+                         + "".join(f"; {f:#x}: {no}" for f, no in why.items()))
     return hits[0]
 
 
