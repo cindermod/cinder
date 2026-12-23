@@ -4,7 +4,8 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_uninstall_setup.ps1
 # It really deletes, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual machine
 # made for this whose user is called "cinder".
-if ($env:GITHUB_ACTIONS -ne 'true' -and ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
+if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:USERNAME -eq 'runneradmin') -and
+    ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
     'refused: only on GitHub Actions, or in a virtual machine for tests with the user "cinder"'; exit 2
 }
 $ErrorActionPreference = 'Stop'

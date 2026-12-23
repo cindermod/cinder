@@ -5,7 +5,7 @@ import fnmatch, os, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "launcher"))
+sys.path[:0] = [str(ROOT / "launcher"), str(ROOT / "launcher/tests")]
 import updater  # noqa: E402
 
 PS = (ROOT / "install/install.ps1").read_text(encoding="utf-8-sig")
@@ -365,3 +365,25 @@ def test_what_belongs_to_the_user_is_never_matched():
               "settings.json.bak", "launcher.json.mine.tmp", "launcher.json.broken-mine", "launcher.json.broken-1000", "vpcore.log.10", "datastore.json.bad-mine"):
         assert not gone(n, purge=True), n
     assert all(gone(n, purge=True) for n in ("settings.json", "settings.json.tmp", "userplugins", "themes", "vpcore.log", "launcher.log.1"))
+
+
+def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch):
+    """GITHUB_ACTIONS alone can be set on any PC, and a runner of one's own sets it too."""
+    import only_vm
+    said = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "USERNAME": "runneradmin"}
+    monkeypatch.delenv("CINDER_TEST_VM", raising=False)
+    for n, v in said.items():
+        monkeypatch.setenv(n, v)
+    allowed = only_vm.allowed.__wrapped__   # (without its cache)
+    assert allowed()
+    for n, v in said.items():
+        monkeypatch.setenv(n, "somebody")
+        assert not allowed(), n
+        monkeypatch.delenv(n)
+        assert not allowed(), n
+        monkeypatch.setenv(n, v)
+    guard = ("if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:USERNAME -eq 'runneradmin') -and\n"
+             "    ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {\n")
+    for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder"):
+        text = (ROOT / f"install/tests/test_{n}.ps1").read_text(encoding="utf-8-sig")
+        assert guard in text and all(x.startswith("#") for x in text[:text.index(guard)].splitlines()), n

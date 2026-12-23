@@ -714,7 +714,7 @@ powershell -File install/tests/test_restore_shortcuts.ps1                       
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 ```
 
-The tests that really install, uninstall or delete refuse to start unless it is GitHub Actions, or a virtual machine made
+The tests that really install, uninstall or delete refuse to start unless it is one of GitHub's own runners, or a virtual machine made
 for this whose user is called `cinder` (the ones under `launcher/tests` also want `CINDER_TEST_VM=1`).
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
