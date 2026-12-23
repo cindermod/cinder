@@ -78,7 +78,9 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
 - **Ported hooks.** `runtime/platform/win_arm64/` holds the ports, starting with the gateway
   (`gateway_arm64.cpp`, from `platform/mac/gateway_mac.cpp`) and the REST traffic hooks
   (`http_arm64.cpp`, from `http_mac.cpp`), then Cinder's own REST requests (`rest_arm64.cpp`, from
-  `rest_mac.cpp`; only with `on`, and only with the map's `rest_opts_size`). Their call and hook thunks
+  `rest_mac.cpp`; only with `on`, and only with the map's `rest_opts_size`), and the "Cinder Settings"
+  category in the settings sidebar (`settings_entry_arm64.cpp`, from `settings_entry_mac.cpp`; its pages
+  are empty until Cinder's own pages are ported). Their call and hook thunks
   (`abi_arm64.asm`, assembled with `armasm64`: a result pointer goes to x8, the arguments from x0)
   let the detours keep the Windows shape. `CINDER_ARM64_HOOKS` chooses what they do: unset or
   `off` installs nothing; `passthru` hooks the same functions, only forwards, and logs counts and

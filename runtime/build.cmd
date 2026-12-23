@@ -105,7 +105,7 @@ rem (armasm64: no inline assembly there). The thunks' object stays out of %O%\ob
 rem cl_build.py keeps to its own objects.
 set AOBJ=
 if /i "%MACHINE%"=="ARM64" (
-  set HS=%HS% platform\win_arm64\abi_arm64.cpp platform\win_arm64\gateway_arm64.cpp platform\win_arm64\http_arm64.cpp platform\win_arm64\rest_arm64.cpp
+  set HS=%HS% platform\win_arm64\abi_arm64.cpp platform\win_arm64\gateway_arm64.cpp platform\win_arm64\http_arm64.cpp platform\win_arm64\rest_arm64.cpp platform\win_arm64\settings_entry_arm64.cpp
   mkdir %O%\asm 2>nul
   armasm64 -nologo platform\win_arm64\abi_arm64.asm -o %O%\asm\abi_arm64.obj >%O%\asm.log 2>&1 || (type %O%\asm.log & exit /b 1)
   set AOBJ= %O%\asm\abi_arm64.obj

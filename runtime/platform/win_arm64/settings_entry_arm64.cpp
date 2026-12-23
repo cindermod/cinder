@@ -1,0 +1,233 @@
+// The "Cinder Settings" category in Phoenix's User Settings sidebar on Windows ARM64: the port of
+// platform/mac/settings_entry_mac.cpp (read core/settings_entry.cpp first for the idea). Cinder
+// borrows the Staff Only category, which only staff accounts see: its header and its two pages
+// other than Developer Options become "Cinder Settings", "Cinder" and "Plugins".
+//
+// This first step has the sidebar only: the borrowed pages' bodies are Phoenix's Empty case (their
+// entries in the body dispatcher's jump table are set to that of page 1, which is drawn elsewhere).
+// Cinder's own page contents (native pages) come later.
+//
+// The arm64 shape is the mac's (docs/mac-ui-abi.md); the map's win arm64 finders
+// (patcher/winarm64_symbols.py) check what this file relies on:
+//   - title(out: x8, page: w0) and header(out: x8, category: x0) return through x8: hooked through
+//     arm64_hook_sret (out first), originals called through its thunk.
+//   - header's out is {u32 kind, SmolStr at +8}; kind 2 is what Phoenix uses for this category.
+//   - visible(page: w0, gates: x1) -> bool, a plain leaf.
+//   - the category table: 0x40-byte entries, pages ptr at +0x30, len at +0x38; Developer Options
+//     is page 24 (the finder checks it in title's own jump table).
+//   - the dispatcher's jump table: u16 entries, page 1's being the Empty case.
+// CINDER_ARM64_HOOKS: off, nothing; passthru, hooked, forwards only and logs how often each hook ran
+// and whether the header saw the borrowed category; on, the category.
+#if defined(_M_ARM64)
+#include <windows.h>
+#include "platform/win_arm64/abi_arm64.h"
+#include "core/hook_batch.h"
+#include "core/symbols.h"
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <optional>
+#include <string>
+
+#include "core/log.h"
+
+namespace {
+constexpr int kMaxPages = 2;
+const char* const kNames[kMaxPages] = {"Cinder", "Plugins"};
+const char* const kIcons[kMaxPages] = {"Fire", "PuzzlePiece"};
+const char kHeader[] = "Cinder Settings";
+constexpr uint8_t kDevOptions = 24;   // a page of the borrowed category (the patcher checks this id)
+constexpr int kPages = 31;            // Phoenix's settings pages
+
+using Visible = bool (*)(uint32_t page, uint64_t gates);
+using Title = void* (*)(uint8_t* out, uint64_t page);                 // arm64_sret_thunk: out to x8
+using Header = void* (*)(uint8_t* out, const uint8_t* category);      // same
+Visible g_visible = nullptr;
+Title g_title = nullptr;
+Header g_header = nullptr;
+
+bool g_pass = false;
+const uint8_t* g_category = nullptr;   // the borrowed category's table entry
+uint8_t g_pages[kMaxPages] = {};
+int g_npages = 0;
+uint16_t* g_jump = nullptr;            // body dispatcher's u16 table
+uint16_t* g_icons = nullptr;
+
+std::atomic<bool> g_active{false};     // hooks in, mode on; until then every hook passes through
+std::atomic<int> g_mode{0};            // 0 = not known yet, 1 = Cinder pages
+std::atomic<long> g_n_visible{0}, g_n_title{0}, g_n_header{0}, g_n_ours{0};
+
+int index_of(uint32_t page) {
+    for (int i = 0; i < g_npages; i++) if (g_pages[i] == (uint8_t)page) return i;
+    return -1;
+}
+
+void write_smol(uint8_t* out, const char* s) {   // inline SmolStr: length byte, then the bytes
+    size_t n = strlen(s);
+    memset(out, 0, 24);
+    out[0] = (uint8_t)n;
+    memcpy(out + 1, s, n);
+}
+
+// Index of a Phoenix icon by name (icon_names: the enum's names from variant 1, space separated).
+int icon_index(const char* name) {
+    const uint8_t* p = cinder_symbol_opt("icon_names");
+    uint8_t *lo = nullptr, *hi = nullptr;
+    if (!p || !arm64_exe_range(&lo, &hi) || p < lo || p >= hi) return -1;
+    std::string buf((size_t)(hi - p < 64 * 1024 ? hi - p : 64 * 1024), '\0');
+    if (!arm64_safe_read(buf.data(), p, buf.size())) return -1;
+    int idx = 1;
+    std::string cur;
+    for (size_t i = 0; i < buf.size(); i++) {
+        uint8_t c = (uint8_t)buf[i];
+        if (c == ' ' || c < 0x20 || c > 0x7e) {
+            if (!cur.empty()) {
+                if (cur == name) return idx;
+                idx++;
+            }
+            cur.clear();
+            if (c != ' ') break;
+        } else {
+            cur += (char)c;
+        }
+    }
+    return -1;
+}
+
+bool patch_u16(uint16_t* at, uint16_t v) {   // Phoenix's read-only data
+    DWORD old;
+    if (!VirtualProtect(at, 2, PAGE_READWRITE, &old)) return false;
+    *at = v;
+    VirtualProtect(at, 2, old, &old);
+    return true;
+}
+
+// The first time a borrowed page's visibility is asked: icons and empty bodies for Cinder's pages.
+// An account that already sees them (staff) still gets the Cinder category, or Cinder would have no
+// settings UI there.
+void decide(bool real_visible) {
+    int expect = 0;
+    if (!g_mode.compare_exchange_strong(expect, 1)) return;
+    if (real_visible) vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
+    for (int i = 0; i < g_npages; i++) {
+        int icon = icon_index(kIcons[i]);
+        if (g_icons && icon >= 0 && !patch_u16(g_icons + g_pages[i], (uint16_t)icon))
+            vp_log("settings entry: icon of page %d not set", g_pages[i]);
+        if (!patch_u16(g_jump + g_pages[i], g_jump[1]))
+            vp_log("settings entry: body case of page %d not changed", g_pages[i]);
+    }
+    vp_log("settings entry: Cinder category on (%d pages)", g_npages);
+}
+
+bool ours() { return g_active && g_mode == 1; }
+
+void count(std::atomic<long>& n, const char* what) {
+    long v = ++n;
+    if (g_pass && (v == 1 || v == 64 || v == 4096))
+        vp_log("settings entry: passthru: %s %ld (visible %ld, title %ld, header %ld, borrowed category %ld)", what, v,
+               g_n_visible.load(), g_n_title.load(), g_n_header.load(), g_n_ours.load());
+}
+
+bool hook_visible(uint32_t page, uint64_t gates) {
+    bool r = g_visible(page, gates);
+    count(g_n_visible, "visible");
+    if (!g_active || index_of(page & 0xff) < 0) return r;
+    decide(r);
+    return g_mode == 1 ? true : r;
+}
+
+void* hook_title(uint8_t* out, uint64_t page) {
+    count(g_n_title, "title");
+    int i = ours() ? index_of((uint32_t)page & 0xff) : -1;
+    if (i < 0) return g_title(out, page);
+    write_smol(out, kNames[i]);
+    return out;
+}
+
+void* hook_header(uint8_t* out, const uint8_t* category) {
+    if (category == g_category) g_n_ours++;
+    count(g_n_header, "header");
+    if (category != g_category || !ours()) return g_header(out, category);
+    memset(out, 0, 8);
+    *(uint32_t*)out = 2;
+    write_smol(out + 8, kHeader);
+    return out;
+}
+
+// The category holding Developer Options (Staff Only), and its pages other than that one.
+bool find_category() {
+    const uint8_t* table = cinder_symbol_unchecked("settings_category_table");
+    uint8_t *lo = nullptr, *hi = nullptr;
+    if (!table || !arm64_exe_range(&lo, &hi)) return false;
+    auto in_image = [&](const void* p) { return (const uint8_t*)p >= lo && (const uint8_t*)p < hi; };
+    uint8_t buf[0x40 * 8];
+    if (!arm64_safe_read(buf, table, sizeof buf)) return false;
+    for (int k = 0; k < 8 && !g_category; k++) {
+        const uint8_t* e = buf + 0x40 * k;
+        const uint8_t* pages = *(const uint8_t* const*)(e + 0x30);
+        size_t n = *(const size_t*)(e + 0x38);
+        if (!in_image(pages) || n == 0 || n > kPages) break;
+        uint8_t list[kPages];
+        if (!arm64_safe_read(list, pages, n)) break;
+        bool has = false;
+        for (size_t i = 0; i < n; i++) has |= list[i] == kDevOptions;
+        if (!has) continue;
+        g_category = table + 0x40 * k;
+        for (size_t i = 0; i < n && g_npages < kMaxPages; i++)
+            if (list[i] != kDevOptions && list[i] < kPages) g_pages[g_npages++] = list[i];
+    }
+    return g_category && g_npages > 0;
+}
+
+// The dispatcher's table sends page 1 (drawn elsewhere) to a case of its own, and Cinder's pages to
+// others: otherwise it is not the table this file knows.
+bool check_layout() {
+    g_jump = (uint16_t*)cinder_symbol("settings_page_dispatch_table");
+    g_icons = (uint16_t*)cinder_symbol_opt("settings_page_icons");
+    uint16_t jump[kPages];
+    if (!g_jump || !arm64_safe_read(jump, g_jump, sizeof jump)) return false;
+    for (int i = 0; i < g_npages; i++)
+        if (jump[g_pages[i]] == jump[1]) return false;   // already Empty
+    return true;
+}
+}  // namespace
+
+bool settings_entry_arm64_on() { return ours(); }
+
+void settings_entry_arm64_install() {
+    const Arm64Hooks mode = arm64_hooks_mode();
+    if (mode == Arm64Hooks::off) return;
+    g_pass = mode == Arm64Hooks::passthru;
+    static const char* const kSyms[] = {"settings_page_title", "settings_page_visible", "settings_category_header",
+                                        "settings_page_dispatch_table", "settings_category_table"};
+    for (const char* s : kSyms)
+        if (!cinder_symbol_opt(s)) { vp_log("settings entry: %s missing, no Cinder category", s); return; }
+    if (!find_category() || !check_layout()) {
+        vp_log("settings entry: layout not recognised (%d pages, table %p), no Cinder category", g_npages, (void*)g_jump);
+        return;
+    }
+    {
+        // all or nothing: a title without its header is a half category. Passthru: each on its own,
+        // so each reports for itself.
+        std::optional<HookUnit> unit;
+        if (!g_pass) unit.emplace();
+        bool t = arm64_hook_sret("settings_page_title", (void*)&hook_title, (void**)&g_title);
+        bool h = arm64_hook_sret("settings_category_header", (void*)&hook_header, (void**)&g_header);
+        bool v = cinder_hook("settings_page_visible", (void*)&hook_visible, (void**)&g_visible);
+        if (!(t && h && v)) {
+            vp_log("settings entry: a hook failed (title %d, header %d, visible %d)%s", t, h, v,
+                   g_pass ? "" : ", no Cinder category");
+            if (!g_pass) return;
+        }
+    }
+    if (g_pass) {
+        vp_log("settings entry: in passthru (pages %d, %d)", g_pages[0], g_npages > 1 ? g_pages[1] : -1);
+        return;
+    }
+    g_active = true;
+    // queued and then not written: off again
+    for (const char* s : {"settings_page_title", "settings_category_header", "settings_page_visible"})
+        cinder_hooks_when_out(cinder_symbol(s), [] { g_active = false; });
+    vp_log("settings entry: pages %d, %d (body: empty for now)", g_pages[0], g_npages > 1 ? g_pages[1] : -1);
+}
+#endif
