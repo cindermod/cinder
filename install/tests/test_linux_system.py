@@ -165,3 +165,29 @@ run_step 1 {1}'''
     assert "detail" not in r.stderr and "earlier" not in r.stderr
     r = functions(path, script.format(tmp_path, "two"))
     assert r.returncode == 1 and "Get Cinder ready failed\n" in r.stderr and "tar: broken" in r.stderr
+
+
+def test_uninstall_names_the_discord_of_an_unfinished_install(tmp_path):
+    """A first install that failed has no install.conf, but Discord's app is there, with Cinder's mark."""
+    home = tmp_path / "home"
+    phoenix = home / ".local" / "opt" / "cinder-phoenix"
+    phoenix.mkdir(parents=True)
+    (phoenix / ".cinder-phoenix").write_text("1.2.3\n")
+    env = {**os.environ, "HOME": str(home), "CINDER_TEST_HOME": str(home), "CINDER_TEST_OS": "linux", "CINDER_TEST_ARCH": "x86_64",
+           "CINDER_TEST_NO_TTY": "1", "CINDER_TEST_LOG": str(tmp_path / "log")}
+    for gone in ("XDG_DATA_HOME", "CINDER_DATA_DIR"):
+        env.pop(gone, None)
+
+    def uninstall():
+        r = subprocess.run(["/bin/sh", INSTALL_SH, "--uninstall", "--dry-run", "--yes"], capture_output=True, text=True, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return " ".join(r.stdout.replace("│", " ").replace("|", " ").split())
+    stays = "Discord's app that Cinder downloaded stays in ~/.local/opt/cinder-phoenix."
+    out = uninstall()
+    assert "Nothing to do" in out and stays in out
+    (home / ".local" / "bin").mkdir()
+    (home / ".local" / "bin" / "cinder").write_text("#!/bin/sh\n")
+    out = uninstall()
+    assert "Cinder is uninstalled" in out and stays in out
+    (phoenix / ".cinder-phoenix").unlink()                                      # somebody else's folder
+    assert "cinder-phoenix" not in uninstall()

@@ -2739,10 +2739,13 @@ do_uninstall() {
    phoenix_leftovers
    find_phoenix
    show_facts
+   # (a first install that failed leaves no record: the folder has a mark that Cinder downloaded it)
+   if [ "$os" = linux ] && [ -z "$prev_owned" ] && cinders_phoenix "${dir_arg:-$owned_default}"; then prev_owned=${dir_arg:-$owned_default}; fi
    # (install.conf can be missing too: anything still there of Cinder's is something to do)
    [ -n "$installed_version" ] || [ -f "$bindir/cinder" ] 2>/dev/null || [ -d "$home/Applications/Cinder.app" ] ||
       { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
-      { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
+      { [ -n "$prev_owned" ] && [ -n "$tty_in" ] && [ -z "$keep_phoenix" ]; } ||
+      { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; [ -z "$prev_owned" ] || say "  $(phoenix_stays)"; return 0; }
    # (linux.py refuses this too; here before the first step has changed anything)
    [ "$os" = linux ] && [ -n "$purge" ] && [ -L "$state_dir" ] &&
       die "$(tilde "$state_dir") is a link, and --purge does not delete through a link. Nothing was removed. Uninstall without --purge, then look into the folder it leads to: it can hold other files too. Remove only what you know is Cinder's, and the link."
@@ -2774,13 +2777,16 @@ do_uninstall() {
    section "Done"
    box "Cinder is uninstalled${dry_run:+ (dry run: nothing changed)}" \
       "Discord's own files were never changed." \
-      "$([ -n "$purge" ] && echo "Settings and plugins were deleted." || echo "Settings and plugins stay in $(tilde "$state_dir")")"
+      "$([ -n "$purge" ] && echo "Settings and plugins were deleted." || echo "Settings and plugins stay in $(tilde "$state_dir")")" \
+      "$([ -z "$prev_owned" ] || [ -n "$remove_owned" ] || phoenix_stays)"
    # files Cinder did not put into its own folders (linux.py remove_folder leaves them)
    if [ "$os" = linux ] && [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
       du_own=$(cd "$state_dir" 2>/dev/null && find app app.new app.old app.prev app.failed updates runtime ! -type d 2>/dev/null | head -n 10)
       [ -z "$du_own" ] || say "  Still in $(tilde "$state_dir"), Cinder did not put it there: $(printf '%s' "$du_own" | tr '\n' ',' | sed 's/,/, /g')"
    fi
 }
+
+phoenix_stays() { printf '%s' "Discord's app that Cinder downloaded stays in $(tilde "$prev_owned")."; }
 
 same_folder() { [ "$1" = "$2" ] || { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" && pwd -P)" = "$(cd "$2" && pwd -P)" ]; }; }
 
