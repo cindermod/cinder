@@ -44,9 +44,11 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "install"))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
+sys.path.append(os.path.join(REPO, "patcher"))
 import check_linux_abi  # noqa: E402
 import make_manifest  # noqa: E402
 import mapbehind  # noqa: E402
+import net  # noqa: E402
 import sign_release  # noqa: E402
 from installer_runtime import QJS_MARK, has_probes, runtime_evidence  # noqa: E402
 import version as cinder_version  # noqa: E402
@@ -738,7 +740,7 @@ class GitHub:
         req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
         req.add_unredirected_header("Authorization", f"Bearer {self._token}")
         try:
-            resp = urllib.request.urlopen(req, timeout=600)
+            resp = urllib.request.urlopen(req, timeout=600, context=net.context())   # (as in discord_manifests.py)
         except urllib.error.HTTPError as e:
             try:
                 msg = json.loads(e.read().decode() or "{}").get("message", "")
