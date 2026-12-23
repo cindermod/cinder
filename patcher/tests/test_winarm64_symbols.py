@@ -311,8 +311,12 @@ def inline_route(flags, x5_before=None):
             body += [("add", "x9, x5, #0x2b5"), ("mov", "w8, #1"), (m, "w8, [x9]")]
         else:
             body.append((m, f"wzr, [x5, #{off:#x}]"))
-    body += [("str", "x22, [x5, #0x2b8]"), ("str", "x2, [x5, #0x2c0]"), ("str", "x5, [x5, #0x2d0]"),
-             ("strb", "wzr, [x5, #0x2e8]"), ("mov", "x0, x22"), ("mov", "x4, xzr")]
+    canary = any(off > 0x2b8 for off, _ in flags)
+    if canary:      # the options' +0x2b8 starts as 0; the future's own fields from +0x2e0
+        body += [("str", "xzr, [x5, #0x2b8]"), ("str", "x22, [x5, #0x2e0]"), ("str", "x2, [x5, #0x2e8]")]
+    else:
+        body += [("str", "x22, [x5, #0x2b8]"), ("str", "x2, [x5, #0x2c0]"), ("str", "x5, [x5, #0x2d0]")]
+    body += [("strb", "wzr, [x5, #0x2f0]"), ("mov", "x0, x22"), ("mov", "x4, xzr")]
     head = [("add", f"x5, x19, #{x5_before:#x}")] if x5_before is not None else []
     return head + body + [("bl", f"#{REQ:#x}"), ("ret", "")]
 
@@ -335,3 +339,16 @@ def test_rest_opts_size_from_inline_defaults():
         W.rest_opts_size(opts_funcs(passed), 0x100, REQ)
     with pytest.raises(M.MachOError, match="reads allow"):                           # a fill the old reads rule out
         W.rest_opts_size(opts_funcs(inline_route(ptb), late=False), 0x100, REQ)
+    # a 0x2e0 build whose late flags are zeroed in whole words: its byte fields end at +0x2b8, and
+    # rounding up would say 0x2b8, too short; +0x2b8 is then an options field (zero), not the future's
+    wide = [("str", "xzr, [x5, #0x2b8]") if o == "x22, [x5, #0x2b8]" else (m, o) for m, o in inline_route(ptb)]
+    with pytest.raises(M.MachOError, match=r"stores a zero at \+0x2b8"):
+        W.rest_opts_size(opts_funcs(wide), 0x100, REQ)
+    vec = inline_route(ptb)[:-2] + [("add", "x8, x5, #0x2c0"), ("stp", "q0, q0, [x8]"), ("bl", f"#{REQ:#x}"), ("ret", "")]
+    with pytest.raises(M.MachOError, match=r"stores a zero at \+0x2c0"):           # through a register made from x5
+        W.rest_opts_size(opts_funcs(vec), 0x100, REQ)
+    # one filler that stores the future's first field elsewhere: the others show where the options end
+    quiet = [(m, o) for m, o in inline_route(ptb) if o not in ("x22, [x5, #0x2b8]",)]
+    assert W.rest_opts_size(opts_funcs(quiet, inline_route(ptb)), 0x100, REQ) == 0x2b8
+    with pytest.raises(M.MachOError, match="no route stores a field"):
+        W.rest_opts_size(opts_funcs(quiet), 0x100, REQ)

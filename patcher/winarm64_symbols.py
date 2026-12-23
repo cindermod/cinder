@@ -417,20 +417,23 @@ def _route_sizes(c, request, limit=96):
     return out
 
 
-_SUBWORD = re.compile(r"^w(?:\d+|zr), \[(x\d+)(?:, #(-?0x[0-9a-f]+|-?\d+))?\]$")
+_STORE = re.compile(r"^((?:[wxq](?:\d+|zr), )+)\[(x\d+)(?:, #(-?0x[0-9a-f]+|-?\d+))?\]$")
 _WIDTH = {"strb": 1, "sturb": 1, "strh": 2, "sturh": 2}
 
 
 def _inline_ends(c, request, lo=0x2a0, hi=0x2e0, limit=200):
-    """{end: [call sites]}: routes that write RequestOpts' defaults inline (ARM64 Phoenix copies
-    none: the routes build their options in place, then call rest_request with x5 pointing at
-    them). The end of the last byte or halfword field they write through x5 (or a register made
-    from it with `add xN, x5, #imm`) at +lo..+hi: past the 0x2a0 layout's end, the byte fields of
-    the 0x2b8 layout end at +0x2b8 (+0x2b5..+0x2b7), the 0x2e0 layout's at +0x2d7 (+0x2c8, +0x2d5,
-    +0x2d6). What the future keeps after the options there is in whole registers (path, client,
-    the options' address). A route whose x5 is made right before the call (a finished struct
-    passed on) says nothing."""
-    out = {}
+    """[(call site, end, live, zeros)]: routes that write RequestOpts' defaults inline (ARM64
+    Phoenix copies none: the routes build their options in place, then call rest_request with x5
+    pointing at them). Stores through x5 or a register made from it (`add xN, x5, #imm`), up to
+    the call:
+    - end: where the last byte or halfword field they write at +lo..+hi ends. Past the 0x2a0
+      layout's end, the byte fields of the 0x2b8 layout end at +0x2b8 (+0x2b5..+0x2b7), the 0x2e0
+      layout's at +0x2d7 (+0x2c8, +0x2d5, +0x2d6);
+    - live: offsets where a whole register that isn't zero is stored: the future keeps its own
+      fields after the options that way (path, client, the options' address);
+    - zeros: offsets where xzr or a vector register (zeroed fields, as in the options) is stored.
+    A route whose x5 is made right before the call (a finished struct passed on) says nothing."""
+    out = []
     for f in c.caller_funcs(request):
         ins = c.ins(f)
         for k, x in enumerate(ins):
@@ -441,23 +444,30 @@ def _inline_ends(c, request, lo=0x2a0, hi=0x2e0, limit=200):
                 if _writes(ins[j], "x5"):
                     start = j + 1
                     break
-            regs, end = {"x5": 0}, 0
+            regs, end, live, zeros = {"x5": 0}, 0, set(), set()
             for y in ins[start:k]:
-                mm = _SUBWORD.match(y.op_str) if y.mnemonic in _WIDTH else None
-                if mm and mm.group(1) in regs:
-                    off = regs[mm.group(1)] + (int(mm.group(2), 0) if mm.group(2) else 0)
-                    if lo <= off < hi:
-                        end = max(end, off + _WIDTH[y.mnemonic])
+                ms = _STORE.match(y.op_str) if y.mnemonic in ("str", "stur", "stp") or y.mnemonic in _WIDTH else None
+                if ms and ms.group(2) in regs:
+                    off = regs[ms.group(2)] + (int(ms.group(3), 0) if ms.group(3) else 0)
+                    if y.mnemonic in _WIDTH:
+                        if lo <= off < hi:
+                            end = max(end, off + _WIDTH[y.mnemonic])
+                        continue
+                    for r in ms.group(1).rstrip(", ").split(", "):
+                        if r.startswith("q") or r in ("xzr", "wzr"):
+                            zeros.add(off)
+                        elif r.startswith("x"):
+                            live.add(off)
+                        off += 16 if r.startswith("q") else 8 if r[0] == "x" else 4
                     continue
                 ma = _ADDR.match(y.op_str) if y.mnemonic == "add" else None
-                dests = y.op_str.split(", ")[:2 if y.mnemonic == "ldp" else 1]
-                for d in dests:
-                    if d != "x5":
+                for d in y.op_str.split(", ")[:2 if y.mnemonic == "ldp" else 1]:
+                    if d != "x5" and not y.mnemonic.startswith("st"):
                         regs.pop(d, None)
                 if ma and ma.group(2) in regs and ma.group(3) and ma.group(1) != "x5":
                     regs[ma.group(1)] = regs[ma.group(2)] + int(ma.group(3), 0)
             if end:
-                out.setdefault(end, []).append(x.address)
+                out.append((x.address, end, live, zeros))
     return out
 
 
@@ -474,7 +484,8 @@ def rest_opts_size(c, encode, request=None):
     before rest_request, and every such copy must have the same size. That size must also be one
     rest_encode_body's reads allow (_encode_sizes). ARM64 Phoenix copies none (2.0.102170): its routes
     fill the options in place, and the end of the byte fields they write past +0x2a0 tells the
-    layout (_inline_ends; the smallest size the reads allow from there). All routes that show
+    layout (_inline_ends; the smallest size the reads allow from there, where a route must store a
+    field of the future's own from a live register and none a zero). All routes that show
     either must agree. Without rest_request, only the reads: exactly
     one layout must match them, which tells 0x2a0 alone (0x2b8 and 0x2e0 are read alike).
     MachOError otherwise (the field stays out of the map: the runtime then makes no requests of
@@ -485,9 +496,21 @@ def rest_opts_size(c, encode, request=None):
             raise M.MachOError(f"rest_opts_size: layouts matching rest_encode_body's reads: {[hex(h) for h in allowed]}")
         return allowed[0]
     sizes = set(_route_sizes(c, request))
-    for end in _inline_ends(c, request):
+    fills = {}
+    for site, end, live, zeros in _inline_ends(c, request):
         fits = [s for s in sorted(allowed) if s >= end]
-        sizes.add(fits[0] if fits else end)
+        fills.setdefault(fits[0] if fits else end, []).append((site, live, zeros))
+    # Where the options end, the future's own fields begin, stored from live registers. A rounded-up
+    # end that falls inside the options (a bigger layout whose late fields are zeroed in whole words)
+    # shows as a zero stored at or past it: refused, the size would be too short.
+    for size, routes in fills.items():
+        for site, _, zeros in routes:
+            if any(size <= z < 0x2e0 for z in zeros):
+                raise M.MachOError(f"rest_opts_size: the route at {site:#x} stores a zero at "
+                                   f"+{min(z for z in zeros if z >= size):#x}, inside what would be the options past +{size:#x}")
+        if not any(size in live for _, live, _ in routes):
+            raise M.MachOError(f"rest_opts_size: no route stores a field of the future's own at +{size:#x}, where the options would end")
+        sizes.add(size)
     if len(sizes) != 1:
         raise M.MachOError(f"rest_opts_size: callers of rest_request copy or fill RequestOpts of sizes {sorted(map(hex, sizes))}")
     size = sizes.pop()
