@@ -32,6 +32,7 @@
 #include "third_party/stb/stb_image.h"
 #pragma GCC diagnostic pop
 
+#include "core/log.h"
 #include "platform/linux/os.h"
 
 namespace {
@@ -50,7 +51,7 @@ const Webp& webp() {
     std::call_once(once, [] {
         void* h = dlopen("libwebp.so.7", RTLD_NOW | RTLD_LOCAL);
         if (!h) h = dlopen("libwebp.so", RTLD_NOW | RTLD_LOCAL);
-        if (!h) return;
+        if (!h) { vp_log("image: libwebp not found, WebP pictures can't be decoded"); return; }
         lib.get_info = (decltype(lib.get_info))dlsym(h, "WebPGetInfo");
         lib.decode_rgba = (decltype(lib.decode_rgba))dlsym(h, "WebPDecodeRGBA");
         lib.free_ = (decltype(lib.free_))dlsym(h, "WebPFree");   // libwebp 0.5+; else plain free

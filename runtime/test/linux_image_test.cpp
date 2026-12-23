@@ -3,6 +3,7 @@
 // must: TIFF, garbage, a cut-off file, images over 4096 wide, too many bytes. The images were made
 // with ImageMagick (magick -size 3x2 xc:'rgba(255,0,0,0.5)' -fill blue -draw 'point 1,0' -strip ...).
 // Run: runtime/test/linux_image_test.sh (Linux only).
+#include <dlfcn.h>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -148,7 +149,26 @@ static bool refused(const std::string& b) {
     return !os_decode_image(b, w, h, rgba);
 }
 
-int main() {
+// The second run (NO_WEBP): dlopen finds nothing, as on a system without libwebp.
+static bool g_no_webp = false;
+static int g_dlopens = 0;
+extern "C" void* test_dlopen(const char* name, int flags) {
+    g_dlopens++;
+    return g_no_webp ? nullptr : dlopen(name, flags);
+}
+static std::string g_log;
+void vp_log(const char* fmt, ...) { g_log += std::string(fmt) + "\n"; }
+
+static int without_webp() {
+    check("no libwebp: a WebP is refused, twice", refused(bytes(kWebp)) && refused(bytes(kWebp)));
+    check("no libwebp: looked for once (two names), and said once", g_dlopens == 2 && g_log == "image: libwebp not found, WebP pictures can't be decoded\n");
+    check("no libwebp: a PNG still decodes", decodes(bytes(kPng), 128, 0));
+    printf("\n%d/%d passed\n", n - bad, n);
+    return bad ? 1 : 0;
+}
+
+int main(int argc, char**) {
+    if (argc > 1) { g_no_webp = true; return without_webp(); }
     check("PNG: size, pixels, half alpha (straight, not premultiplied)", decodes(bytes(kPng), 128, 0));
     check("GIF: first frame", decodes(bytes(kGif), 255, 0));
     check("BMP", decodes(bytes(kBmp), 255, 0));
@@ -161,6 +181,7 @@ int main() {
     check("PNG 5000 wide refused (over 4096, before decoding)", refused(bytes(kBigPng)));
     check("WebP 5000 wide refused (over 4096, from its header)", refused(bytes(kBigWebp)));
     check("over 64 MB refused", refused(std::string((64u << 20) + 1, '\0')));
+    check("nothing logged with libwebp there", g_log.empty());
     printf("\n%d/%d passed\n", n - bad, n);
     return bad ? 1 : 0;
 }
