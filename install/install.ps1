@@ -1595,6 +1595,7 @@ function Do-Install {
         Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings stay), then install it."
     }
     Find-Phoenix
+    Assert-NotInBuilds
     Show-Facts
     if ($script:Man.missing -contains $script:OsArch) {
         Section 'Not available yet'
@@ -1844,6 +1845,14 @@ function Discord-InApp {
 function Assert-NoDiscord {
     $p = Discord-InApp
     if ($p) { throw "A copy of Discord's app is, or may be, in $p or a folder in there, and Cinder replaces and deletes files there. Move that folder somewhere else, then run this again. Cinder's program was not changed" }
+}
+# Cinder makes its copies of Discord in builds and deletes old ones there, so it never uses a Discord that is in there itself
+# (an earlier -Dir): the launcher would not build with it (patcher/buildinfo.py overlap).
+function Assert-NotInBuilds {
+    if (-not $script:Phx) { return }
+    $at = Real-Folder $script:Phx; $builds = Real-Folder $script:BuildsDir
+    if (-not $at -or -not $builds -or -not "$at\".StartsWith("$builds\", [StringComparison]::OrdinalIgnoreCase)) { return }
+    throw "Discord's app is in $($script:Phx), and Cinder makes its own copies in $($script:BuildsDir), so it can't use it there. Move that folder somewhere else, then run this again with -Phoenix and its new place. Nothing was changed"
 }
 # app.new, swapped in at the end (a failure leaves the installed Cinder working), like CinderInstaller.
 function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {

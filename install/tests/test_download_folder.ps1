@@ -13,7 +13,7 @@ Set-StrictMode -Version 2
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 foreach ($want in 'Full-Folder', 'In-Folder', 'Real-Folder', 'Dir-Problem', 'Check-Dir', 'Raw-Path', 'Is-Link', 'Is-Marked', 'Is-Phoenix', 'Is-Recorded', 'Has-Phoenix', 'Discord-InApp',
-    'Assert-NoDiscord', 'Do-Install', 'Update-OwnedPhoenix') {
+    'Assert-NoDiscord', 'Assert-NotInBuilds', 'Do-Install', 'Update-OwnedPhoenix') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $want }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $want"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -110,5 +110,15 @@ function Try-Owned([string]$Name, [string]$In, [bool]$Stops) {
 }
 foreach ($d in 'app\discord', 'app', 'app.prev\discord', 'app.old\a\b', 'app.setup\discord') { Try-Owned "Discord in $d" $d $true }
 Try-Owned 'Discord in the normal place' 'phoenix' $false
+# An earlier -Dir in builds: an install says to move it.
+$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Real-Folder' }, $true)
+. ([scriptblock]::Create($f.Extent.Text))
+$script:BuildsDir = Join-Path $top 'moved\builds'
+New-Item -ItemType Directory -Force -Path "$($script:BuildsDir)\mine", "$top\moved\builds2" | Out-Null
+foreach ($t in @("$($script:BuildsDir)\mine", $true), @("$top\moved\builds2", $false), @("$top\moved", $false)) {
+    $script:Phx = $t[0]; $why = ''
+    try { Assert-NotInBuilds } catch { $why = "$_" }
+    Check "Discord in $($t[0])" (($why -match 'Move that folder somewhere else') -eq $t[1])
+}
 "what the test made is in $top"
 exit $fail

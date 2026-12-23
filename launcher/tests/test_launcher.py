@@ -304,7 +304,7 @@ def test_no_build_with_discords_app_in_it_is_deleted(tmp_path, capsys):
     assert sorted(os.listdir(out)) == ["phoenix-2.0.4.partial", "phoenix-2.0.5", "phoenix-2.0.7"]
 
 
-def test_nothing_is_built_or_pruned_where_discord_is(tmp_path):
+def test_nothing_is_built_or_pruned_where_discord_is(tmp_path, monkeypatch):
     import update
     discord, builds = tmp_path / "Discord", tmp_path / "builds"
     for v in ("2.0.5", "2.0.6", "2.0.7"):
@@ -314,6 +314,9 @@ def test_nothing_is_built_or_pruned_where_discord_is(tmp_path):
         assert buildinfo.overlap(str(a), str(b))
     cinder.prune(str(discord), keep=1, protect=(), source=str(discord))
     assert update.build(source=str(discord), out=str(discord), version="2.0.7", force=True) == 1
+    monkeypatch.setattr(cinder, "report_progress", lambda *a: None)
+    ok, why = cinder.run_patcher(str(discord), str(tmp_path), "phoenix-2.0.7", None, False)   # (what the window shows)
+    assert not ok and f"Move the folder {discord} somewhere else" in why, why
     assert len(os.listdir(discord)) == 3
 
 

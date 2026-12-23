@@ -1228,7 +1228,12 @@ std::wstring install_app(bool desktop) {
     Launcher now = read_launcher(S.channel);
     std::string cfg = settings_of(S.channel, now, &known);
     // (only when it is known which folder is meant)
-    if (now.known && known && find_phoenix(S.channel, cfg).version.empty()) return L"!Nothing was changed: Discord's new desktop app is not there any more. Open Discord once, then try again.";
+    auto discord = find_phoenix(S.channel, cfg);
+    std::wstring at = final_path(discord.dir) + L"\\", builds = final_path(builds_dir());
+    if (!discord.version.empty() && !builds.empty() && _wcsnicmp(at.c_str(), (builds + L"\\").c_str(), builds.size() + 1) == 0)   // (an earlier install.ps1 -Dir)
+        return L"!Nothing was changed: Discord's app is in " + discord.dir + L", and Cinder makes its own copies in " + builds_dir() +
+               L", so it can't use it there. Move that folder somewhere else, then run install.ps1 with -Phoenix and its new place.";
+    if (now.known && known && discord.version.empty()) return L"!Nothing was changed: Discord's new desktop app is not there any more. Open Discord once, then try again.";
     // Not app.new: an update that goes in meanwhile puts its own files there.
     std::wstring app = app_dir(), fresh = app + L".setup", old = app + L".old", prev = app + L".prev";
     post_status(L"Unpacking Cinder...");

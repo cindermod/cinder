@@ -193,6 +193,14 @@ def test_the_installer_looks_for_discord_again_before_it_replaces_anything():
     assert first < cpp.index('clear(L"app.setup");') < cpp.index("remember_phoenix(&big))") < again < cpp.index('L"app.old"', again) < cpp.index("MoveFileExW(exe_in_app")
 
 
+def test_a_discord_in_builds_is_named_before_anything_is_changed():
+    """The launcher does not build with one (buildinfo.overlap), so both installers say to move it."""
+    does = body(PS, "function Do-Install {")
+    assert does.index("Find-Phoenix") < does.index("Assert-NotInBuilds") < does.index("Download-Step")
+    cpp = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert cpp.index("final_path(builds_dir())") < cpp.index("make_dirs(") and "with -Phoenix and its new place" in cpp
+
+
 def test_each_run_of_the_script_starts_afresh():
     """With irm | iex the class stays in the session."""
     assert "public static void Start() { halted = null; seen.Clear(); }" in PS

@@ -301,7 +301,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     looked for on its own (access_edits). A build without the runtime always scans."""
     step = progress or (lambda pct, text: None)
     if buildinfo.overlap(source, out):   # (old builds are deleted in out: never where Discord's own are)
-        print(f"nothing is built: {out} and Discord's own folder {source} are the same, or one is in the other")
+        # (the launcher shows a line with FAILED in its window)
+        print(f"[build] FAILED: Discord's app is in {source}, and Cinder makes its own copies in {out}, so it can't use it there. "
+              f"Move the folder {source} somewhere else, then run install.ps1 with -Phoenix and its new place.")
         return 1
     if version:
         name = buildinfo.folder_name(version)
