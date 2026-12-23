@@ -205,7 +205,7 @@ bool find_category() {
 // Builds whose set_page stores it through a conversion call (2.0.101966 and later) have no
 // settings_set_page in the map; there the dispatcher must read it from its state argument
 // (`ldrb wN, [xS, #off]`, xS = x0 or a copy of it) before its jump. And the dispatcher's table
-// must send page 1 (drawn elsewhere) to the Empty case (entry 0).
+// must send page 1 (drawn elsewhere) to the Empty case (entry 0), a case several pages share.
 bool check_layout() {
     int64_t off = cinder_field("settings_page_off", -1);
     if (off <= 0 || off >= 0x1000) return false;
@@ -216,19 +216,28 @@ bool check_layout() {
         for (int i = 0; i < 16 && !seen; i++) seen = sp[i] == want;
         g_set_page_flags = seen;
     } else if (const uint32_t* d = (const uint32_t*)cinder_symbol("settings_page_dispatch")) {
-        uint32_t state = 1u;   // registers holding the state argument: x0, and copies of it
+        // Registers holding the state argument: x0, and copies of it. A call ends x0..x17 (the
+        // caller-saved ones), and the search ends at the first indirect jump (the page switch).
+        uint32_t state = 1u;
         for (int i = 0; i < 0x80 && !seen; i++) {
             uint32_t w = d[i];
-            if ((w & 0xFFE0FFE0u) == 0xAA0003E0u) {   // mov xD, xM (orr xD, xzr, xM)
+            if ((w & 0xFFFFFC1Fu) == 0xD61F0000u) break;                                  // br xN
+            if ((w & 0xFC000000u) == 0x94000000u || (w & 0xFFFFFC1Fu) == 0xD63F0000u) {   // bl, blr
+                state &= ~0x3FFFFu;
+            } else if ((w & 0xFFE0FFE0u) == 0xAA0003E0u) {   // mov xD, xM (orr xD, xzr, xM)
                 uint32_t bit = 1u << (w & 31);
                 state = (state >> ((w >> 16) & 31)) & 1u ? state | bit : state & ~bit;
-            } else if ((w & 0xFFFFFC00u) == (0x39400000u | (g_page_off << 10)))   // ldrb wN, [xS, #off]
+            } else if ((w & 0xFFFFFC00u) == (0x39400000u | (g_page_off << 10))) {   // ldrb wN, [xS, #off]
                 seen = (state >> ((w >> 5) & 31)) & 1u;
+            }
         }
     }
     if (!seen) return false;
     g_jump = (uint16_t*)cinder_symbol("settings_page_dispatch_table");
     if (!g_jump || g_jump[1] != 0) return false;
+    int shared = 0;   // the Empty case is one several pages share (the table covers pages 0..28)
+    for (int p = 0; p < 29; p++) shared += g_jump[p] == 0;
+    if (shared < 3) return false;
     for (int i = 0; i < g_npages; i++)
         if (g_jump[g_pages[i]] == 0) return false;   // already Empty: not the table we know
     return true;
