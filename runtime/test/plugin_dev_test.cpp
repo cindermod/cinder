@@ -59,6 +59,7 @@ int main(int argc, char** argv) {
     dir = argv[1];
     if (mode == "off") {   // without the variable: nothing is watched, a yes counts from the next start
         save("a.js", plugin("Alpha", "one"));
+        plat::write_file_atomic(dir / "plugin-dev.log", "from a start with it\n");
         cinder_settings_init(dir / "settings.json");
         plat::write_file_atomic(dir / "user-plugins.json", "{\"format\": 1, \"plugins\": {}}");
         check("starts", cinder_js_init(dir / "userplugins"));
@@ -70,7 +71,7 @@ int main(int argc, char** argv) {
         wait_ms(2500);
         check("off: nothing runs", started() == "[]", started());
         check("off: a new file isn't looked at", question("b/index.js").empty() && !on_page("Beta"));
-        check("off: no plugin-dev.log", text("plugin-dev.log").empty());
+        check("off: no plugin-dev.log, and the last one is gone", !std::filesystem::exists(dir / "plugin-dev.log"));
         printf("%d/%d passed\n", all - bad, all);
         fflush(stdout);
         _exit(bad ? 1 : 0);

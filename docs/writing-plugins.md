@@ -75,7 +75,8 @@ others put into their [user plugins folder](#where-plugins-live).
 - Cinder looks at the user plugins folder a few times a second. A new plugin is asked about at once, a plugin that you
   have allowed is loaded again when its file changes, without another question, and a deleted one stops;
 - what `console` gets and the full text of errors are also written to `plugin-dev.log` in [Cinder's folder](#cinders-folder).
-  **Don't share that file**: other than `vpcore.log` it can have messages and names in it. It starts anew with each Discord;
+  **Don't share that file**: other than `vpcore.log` it can have messages and names in it. It starts anew with each
+  Discord, and a start without dev mode deletes it;
 - Cinder says that it is on. Started without the variable, Discord asks again about a plugin that was changed meanwhile.
 
 You still need to restart Discord when you add or remove a setting (its value works at once, only its place on the plugin's

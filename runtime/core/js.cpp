@@ -2087,6 +2087,9 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     if (g_plugin_dev) {
         g_dev_log = plat::write_file_atomic(plugin_dev_log_path(), "plugin-dev.log: for whoever writes a plugin. DON'T SHARE IT: errors are in it with their full text.\n");
         vp_log("js: plugin development is on: user plugins load again when they change%s", g_dev_log ? "; errors in full in plugin-dev.log, which is not for sharing" : "");
+    } else {
+        std::error_code gone;   // the last one's messages and names don't stay on the disk
+        std::filesystem::remove(plugin_dev_log_path(), gone);
     }
     // Without cinder.js there is no __cinder to call: g_ctx is cleared again (after the scope, whose
     // promise jobs may still log through it), so every entry point sees JS plugins as off.
