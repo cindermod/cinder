@@ -2390,7 +2390,7 @@ void cinder_js_gateway_event(const std::string& type, GatewayText& frame) {
     // Each call has the budget the whole job had: a handler that ran before runs now.
     // This runs on Phoenix's gateway thread: the text (megabytes for READY) is shared with MessageLogger, and
     // looked through on the JS thread.
-    js_post(jsq(), [type, kept = frame.kept(), shown] {
+    js_post(jsq(), [type, kept = frame.kept(), shown]() mutable {
         std::shared_ptr<const std::string> text;
         g_mu.without([&] { text = shown(kept); });
         if (!text || g_mu.dead()) return;
@@ -2417,6 +2417,7 @@ void cinder_js_gateway_event(const std::string& type, GatewayText& frame) {
         // What reading it took is free again, but glibc keeps such memory for itself: given back to the system, on
         // Cinder's background thread, after MessageLogger's own reading of it.
         text.reset();
+        kept.reset();
         cinder_defer([] { malloc_trim(0); });
 #endif
     }, true);
