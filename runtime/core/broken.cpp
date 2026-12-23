@@ -120,7 +120,7 @@ const BrokenList& cinder_broken() { return current(); }
 void cinder_broken_apply(const std::filesystem::path& dir) {
     if (cinder_safe_mode()) {   // no native.cpp of a plugin goes in either
         cinder_native_patches_skip(cinder_plugin_blocked);
-        vp_log("safe mode (CINDER_SAFE=1): every optional plugin is off for this start");
+        vp_log("safe mode (cinder --safe, or CINDER_SAFE=1): every optional plugin is off for this start");
     }
     try {
         if (dir.empty()) return;

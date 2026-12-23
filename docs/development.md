@@ -174,10 +174,11 @@ an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Ph
 reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
 update Phoenix first: `cinder --update-discord` for a copy the installer downloaded. The next launch checks the new build.
 
-To find out whether a plugin breaks Discord, quit it and run `CINDER_SAFE=1 cinder`. Every plugin that
+To find out whether a plugin breaks Discord, quit it and run `cinder --safe`. Every plugin that
 can be switched off is off for that start, and the files in your plugins folder aren't run. Their pages say so.
 Your choices stay as they are and count again at the next start without it. If Discord is fine then, switch
-off half of your plugins and start normally to narrow it down.
+off half of your plugins and start normally to narrow it down. (The launcher clears a `CINDER_SAFE` that was
+set before it, so the variable alone only works without the launcher.)
 
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
 before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
