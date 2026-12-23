@@ -188,6 +188,7 @@ def now_iso(t=None):
 
 # "0.3.1+1a2b3c4-dirty"; no / or \, and no dot at the end (Windows drops it from a folder name)
 VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:[+-][0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+DISCORD_BUILD_RE = re.compile(r"phoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?")   # as is_build_name in installer.cpp
 
 
 def parse_version(v):
@@ -1411,11 +1412,32 @@ def _settle(paths):
 
 # ---------------------------------------------------------------- swap and roll back
 
+def _discord_in(folder):
+    """The first folder in FOLDER (or that one) that has a copy of Discord's app, or can't be read; None without one. The same
+    signs as the installers' is_phoenix: the marker, Discord's own state, .cinder-keep, or a build. No link is followed."""
+    if _is_link(folder) or not os.path.isdir(folder):
+        return None
+    try:
+        with os.scandir(folder) as it:
+            names = {e.name.lower(): e.path for e in it}
+    except OSError:
+        return folder
+    if names.keys() & {".cinder-phoenix", ".cinder-keep"} or os.path.isfile(os.path.join(folder, "install-state", "phoenix.toml")) or any(
+            DISCORD_BUILD_RE.fullmatch(n) and os.path.isdir(p) for n, p in names.items()):
+        return folder
+    return next(filter(None, map(_discord_in, names.values())), None)
+
+
 def swap_in(paths, version, *, expected=None):
     """updates\\<v>\\app -> app.new -> app, the old app kept as app.prev. On any failure app is as
     it was. Returns True when the old app was moved to app.prev."""
     src = os.path.join(paths.stage(version), "app")
     new = paths.app + ".new"
+    # Somebody can have put Discord's app in there with install.ps1 -Dir. It goes with the old app, so nothing does.
+    for folder in (paths.app, paths.prev, new, paths.app + ".failed"):
+        found = _discord_in(folder)
+        if found:
+            raise OSError(f"A copy of Discord's app is in {found}. Move it somewhere else, then update again.")
     shutil.rmtree(new, ignore_errors=True)
     _copy_tree(src, new)
     # Check the copy before adding the existing local uninstaller or moving app.
@@ -1454,6 +1476,9 @@ def roll_back(paths):
     if not os.path.isdir(paths.prev):
         return False
     bad = paths.app + ".failed"
+    if _discord_in(bad):
+        _warn("app.prev is not put back: a copy of Discord's app is in %s", _discord_in(bad))
+        return False
     shutil.rmtree(bad, ignore_errors=True)
     with way_back(paths):
         if os.path.isdir(paths.app):
@@ -1468,7 +1493,8 @@ def roll_back(paths):
             if os.path.isdir(paths.app):
                 return False
             copy_back(paths)   # last resort: never no app\
-    shutil.rmtree(bad, ignore_errors=True)
+    if not _discord_in(bad):   # (put into the new app since)
+        shutil.rmtree(bad, ignore_errors=True)
     return True
 
 
@@ -1820,6 +1846,7 @@ def confirmed(paths):
         build = installed_build(paths)
         if read_json(paths.record).get("version") not in (None, build):   # cut short just before it was written
             set_installed(paths, build)
-        shutil.rmtree(paths.prev, ignore_errors=True)
+        if not _discord_in(paths.prev):
+            shutil.rmtree(paths.prev, ignore_errors=True)
         return True
     return False

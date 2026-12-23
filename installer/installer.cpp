@@ -1184,6 +1184,9 @@ void read_access() { S.access = !says_false(cinder_home() + L"\\launcher.json", 
 namespace newest { std::wstring too_old(const std::wstring& own, const std::wstring& installed); }   // newest.h
 
 // Result text: prefix "!" marks an error, "+" a success.
+bool is_phoenix(const OpenFolder& dir);   // (both below)
+bool has_phoenix(const OpenFolder& dir);
+
 std::wstring install_app(bool desktop) {
     std::wstring elsewhere, wrong = check_home(true, OpenFolder(home_known() ? cinder_home() : L""), &elsewhere);
     if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
@@ -1207,6 +1210,12 @@ std::wstring install_app(bool desktop) {
     wrong = check_home(true, home, &elsewhere);   // (the one that is held from here on: it can be a new one)
     if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
     auto clear = [&](const wchar_t* name) { return remove_tree(home, home.find(name)); };
+    // Somebody can have put a copy of Discord's app in there with install.ps1 -Dir. It would go with the old app, so nothing does.
+    for (const wchar_t* d : {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new", L"app.setup"}) {
+        OpenFolder dir(home, home.find(d), false);
+        if (dir.open() && has_phoenix(dir))
+            return L"!Nothing was changed: a copy of Discord's app is, or may be, in " + dir.path + L" or a folder in there. Move it somewhere else, then try again.";
+    }
     clear(L"app.setup");
     Entry there = home.find(L"app.setup");
     if (!halted.empty() || there.link() || !make_dirs(fresh)) return L"!Setup could not create the folder " + fresh;
@@ -1441,7 +1450,6 @@ bool app_names(const std::wstring& app, std::vector<std::wstring>* names) {
     return true;
 }
 
-bool is_phoenix(const OpenFolder& dir);   // (below)
 struct AnyCase { bool operator()(const std::wstring& a, const std::wstring& b) const { return _wcsicmp(a.c_str(), b.c_str()) < 0; } };
 // Removes the files in dir (which is before, seen from the app folder) that are in names, and the folders on the way to them
 // when nothing else is in there. Adds what could not go to *stuck, and what is not Cinder's to *left, as paths inside the app

@@ -1505,6 +1505,7 @@ function Show-Facts {
 }
 
 function Do-Install {
+    Assert-NoDiscord
     Banner 'installer - windows'
     Load-Manifest
     if (Older-Release) {
@@ -1751,6 +1752,13 @@ function Close-Cinder {
 }
 
 # app.new, swapped in at the end (a failure leaves the installed Cinder working), like CinderInstaller.
+# (somebody can have put a copy of Discord's app in there with -Dir: it would go with the old app, so nothing does)
+function Assert-NoDiscord {
+    foreach ($d in $CinderApps + 'app.new') {
+        $p = Join-Path $script:CinderHome $d
+        if (-not (Is-Link $p) -and [IO.Directory]::Exists($p) -and (Has-Phoenix $p)) { throw "A copy of Discord's app is, or may be, in $p or a folder in there. Move it somewhere else, then try again. Cinder's program was not changed" }
+    }
+}
 function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     $new = $script:AppDir + '.new'; $old = $script:AppDir + '.old'
     $stage = Stage-App $Zip
@@ -1759,6 +1767,7 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     Act "copy the new files to $new, move $($script:AppDir) aside, move $new into place" {
         New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null
         [void](Linked-Elsewhere -Install)   # (Main has looked, but this can be a new folder)
+        Assert-NoDiscord
         Remove-Whole $new
         Copy-Item -LiteralPath $stage $new -Recurse
         Remove-Whole $old
