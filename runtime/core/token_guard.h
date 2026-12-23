@@ -35,11 +35,13 @@ inline size_t space(std::string_view s, size_t i) {
 }
 // The end of the string that starts at i (its quote), or npos.
 inline size_t string_end(std::string_view s, size_t i) {
-    for (i++; i < s.size(); i++) {
-        if (s[i] == '\\') i++;
-        else if (s[i] == '"') return i + 1;
+    for (size_t from = i + 1;;) {
+        size_t q = s.find('"', from), b = q;
+        if (q == std::string_view::npos) return q;
+        while (b > from && s[b - 1] == '\\') b--;
+        if ((q - b) % 2 == 0) return q + 1;
+        from = q + 1;
     }
-    return std::string_view::npos;
 }
 // The end of the value that starts at i, or npos. It follows brackets and strings only: what is in
 // between is for a real parser.
@@ -117,6 +119,39 @@ inline bool read_frame(std::string_view s, Frame* f) {
     }
     return true;
 }
+// Which event a frame is (its own "t", not one further in), in *type: "(no t)" for a command without
+// one. False when it isn't clear; JavaScript doesn't get such a frame.
+inline bool event_type(std::string_view frame, std::string* type) {
+    Frame f;
+    *type = "(no t)";
+    if (!read_frame(frame, &f)) return false;
+    if (f.t.size() >= 2 && f.t[0] == '"') *type = detail::key_name(f.t);
+    if (type->size() > 64) type->resize(64);
+    return true;
+}
+// Half of a pair that a plugin cut in two ("\ud83d" alone, as JSON.stringify writes it) isn't text to
+// every reader: U+FFFD in its place, so that the rest of the answer counts.
+inline void mend_halves(std::string* s) {
+    auto unit = [&](size_t i) -> int {   // of a \uXXXX at i, or -1
+        if (i + 6 > s->size() || (*s)[i] != '\\' || (*s)[i + 1] != 'u') return -1;
+        int v = 0;
+        for (size_t k = i + 2; k < i + 6; k++) {
+            char c = (*s)[k];
+            int d = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
+            if (d < 0) return -1;
+            v = v * 16 + d;
+        }
+        return v;
+    };
+    for (size_t i = s->find('\\'); i != std::string::npos; i = s->find('\\', i)) {
+        int a = unit(i);
+        if (a < 0xd800 || a > 0xdfff) { i += 2; continue; }
+        int b = a < 0xdc00 ? unit(i + 6) : -1;
+        if (b >= 0xdc00 && b <= 0xdfff) { i += 12; continue; }
+        s->replace(i, 6, "\\ufffd");
+        i += 6;
+    }
+}
 
 namespace detail {
 struct Fixed { std::string_view key; std::string value; };   // d.<key> has to be `value`; "": not there
@@ -144,6 +179,7 @@ inline int hide(std::string* text, std::string_view key, std::string* secret) {
     std::vector<Member> v;
     if (!read_frame(*text, &f) || f.d.size() != 1 || !members(*text, f.d[0], {key}, &v) || v.size() > 1) return -1;
     if (v.empty() || (*text)[v[0].at] != '"') return 0;   // (null)
+    if (std::string_view(*text).substr(v[0].at, v[0].end - v[0].at) == kHidden) return 0;   // (hidden already)
     *secret = text->substr(v[0].at, v[0].end - v[0].at);
     text->replace(v[0].at, v[0].end - v[0].at, kHidden);
     if (secret->size() > 2 && text->find(secret->substr(1, secret->size() - 2)) != std::string::npos) return -1;
@@ -161,26 +197,37 @@ inline bool hide_command(int op, std::string* text, std::string* secret) {
 // What JavaScript answered, on its way out. False: send Phoenix's own text.
 inline bool restore_command(int op, std::string* answer, const std::string& secret) {
     Frame f;
+    mend_halves(answer);
+    if (!nlohmann::json::accept(*answer)) return false;
     if (!read_frame(*answer, &f) || f.op != std::to_string(op)) return false;
     return !command_has_token(op) || (!secret.empty() && detail::fix(answer, f, {{"token", secret}}));
 }
 
 // A READY on its way to JavaScript: a new token taken out. False: JavaScript must not get it.
-// (looked for as text first: READY can be megabytes, and it has one only now and then)
 inline bool hide_ready(std::string* text, std::string* secret) {
     secret->clear();
-    return text->find("auth_token") == std::string::npos || detail::hide(text, "auth_token", secret) >= 0;
+    return detail::hide(text, "auth_token", secret) >= 0;
 }
 // An event as handlers changed it, on its way to Phoenix. A handler changes what is in an event, not
 // which one it is. `came`: as Discord sent it. False: Phoenix gets that one.
-inline bool restore_event(std::string_view came, std::string* answer) {
+// *shown: the same event for JavaScript, where that has to be another text than Phoenix's, else "".
+inline bool restore_event(std::string_view came, std::string* answer, std::string* shown) {
+    shown->clear();
     Frame was, now;
-    if (!read_frame(came, &was) || !read_frame(*answer, &now) || was.op != now.op || was.t != now.t) return false;
-    if (was.t != "\"READY\"") return true;
+    if (!read_frame(came, &was) || !read_frame(*answer, &now) || was.op != now.op) return false;
+    std::string type, type_now;
+    if (!event_type(came, &type) || !event_type(*answer, &type_now) || type != type_now) return false;
+    if (type != "READY") return true;
     std::vector<Member> v;
     if (was.d.size() != 1 || !members(came, was.d[0], {"auth_token", "resume_gateway_url"}, &v)) return false;
     std::vector<detail::Fixed> what = {{"resume_gateway_url", ""}, {"auth_token", ""}};   // both as they came
     for (const Member& m : v) what[m.key == "auth_token"].value = came.substr(m.at, m.end - m.at);
+    if (what[1].value.size() > 1 && what[1].value[0] == '"') {
+        *shown = *answer;
+        std::vector<detail::Fixed> hidden = what;
+        hidden[1].value = kHidden;
+        if (!detail::fix(shown, now, hidden)) return false;
+    }
     return detail::fix(answer, now, what);
 }
 
@@ -202,23 +249,26 @@ inline void hide_answer(std::string* text) {
     for (size_t k = v.size(); k-- > 0;) text->replace(v[k].at, v[k].end - v[k].at, kHidden);
 }
 
-// A path as a server may read it: escapes decoded, "." and empty parts gone, no query.
+// A path as a server may read it, or whoever makes an address of it: escapes decoded, "." and empty
+// parts gone, ".." followed, no query.
 inline std::string plain_path(std::string_view path) {
     std::string s, out;
-    path = path.substr(0, path.find('?'));
+    path = path.substr(0, path.find_first_of("?#"));
     auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; };
     for (size_t i = 0; i < path.size(); i++) {
         if (path[i] == '%' && i + 2 < path.size() && hex(path[i + 1]) >= 0 && hex(path[i + 2]) >= 0) {
             s += (char)(hex(path[i + 1]) * 16 + hex(path[i + 2]));
             i += 2;
-        } else s += path[i];
+        } else if (path[i] == '\\') s += '/';
+        else if (path[i] != '\t' && path[i] != '\n' && path[i] != '\r') s += path[i];
     }
     for (size_t i = 0; i <= s.size();) {
         size_t e = s.find('/', i);
         if (e == std::string::npos) e = s.size();
         std::string part = s.substr(i, e - i);
         for (char& c : part) if (c >= 'A' && c <= 'Z') c += 32;
-        if (!part.empty() && part != ".") out += "/" + part;
+        if (part == "..") out.erase(out.empty() ? 0 : out.rfind('/'));
+        else if (!part.empty() && part != ".") out += "/" + part;
         i = e + 1;
     }
     return out;
@@ -226,13 +276,15 @@ inline std::string plain_path(std::string_view path) {
 
 // Changes to the account itself (name, password, picture): the answer has a new token.
 inline bool route_is_account(std::string_view method, std::string_view path) { return method != "GET" && plain_path(path) == "/users/@me"; }
-// Routes that sign in, approve a login elsewhere or change how to sign in, or say where the gateway
-// is. BetterSessions reads the list of sessions, which has none of that.
+// Routes that sign in, approve a login elsewhere, prove who is there or change how to sign in, close
+// the account, or say where the gateway is. BetterSessions reads the list of sessions, which has none of that.
 inline bool route_is_private(std::string_view method, std::string_view path) {
     const std::string p = plain_path(path);
     auto in = [&](std::string_view dir) { return p.size() >= dir.size() && p.compare(0, dir.size(), dir) == 0 && (p.size() == dir.size() || p[dir.size()] == '/'); };
     if (in("/auth")) return !(method == "GET" && p == "/auth/sessions");
-    return in("/gateway") || in("/users/@me/remote-auth") || in("/users/@me/mfa");
+    for (std::string_view dir : {"/gateway", "/mfa", "/phone-verifications", "/users/@me/remote-auth", "/users/@me/mfa", "/users/@me/phone",
+                                 "/users/@me/email", "/users/@me/disable", "/users/@me/delete"}) if (in(dir)) return true;
+    return false;
 }
 // The same for a handler's key, "req:POST /auth/login" (or "res:", "block:", "url:"), and the path.
 inline bool key_is_private(std::string_view key, std::string_view path) {
@@ -241,5 +293,10 @@ inline bool key_is_private(std::string_view key, std::string_view path) {
     std::string_view method = key.substr(c + 1, sp - c - 1);
     for (std::string_view p : {key.substr(sp + 1), path}) if (route_is_private(method, p) || route_is_account(method, p)) return true;
     return false;
+}
+// Somebody logs out. Cinder's stores have to know (js/cinder/stores.js currentLogin), so JavaScript is
+// told that it happens: without the body, and with no say in it.
+inline bool key_is_logout(std::string_view key, std::string_view path) {
+    return key == "req:POST /auth/logout" && plain_path(path) == "/auth/logout";
 }
 }  // namespace token_guard

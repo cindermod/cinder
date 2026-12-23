@@ -14,6 +14,7 @@
 #include <unordered_map>
 
 #include "core/log.h"
+#include "core/token_guard.h"
 
 namespace {
 std::unordered_map<std::string, unsigned> g_event_counts, g_rewrite_counts;
@@ -22,18 +23,12 @@ std::deque<std::string> g_kept;   // replacement frames, newest at the back
 std::mutex g_kept_mu;
 constexpr size_t kKeptFrames = 4096;
 
-std::string event_name(const uint8_t* p, size_t len) {
-    const char key[] = "\"t\":\"";
-    size_t lim = len < 4096 ? len : 4096;
-    const char* s = (const char*)p;
-    for (size_t i = 0; i + sizeof(key) - 1 < lim; i++) {
-        if (memcmp(s + i, key, sizeof(key) - 1) == 0) {
-            size_t b = i + sizeof(key) - 1, e = b;
-            while (e < lim && s[e] != '"' && e - b < 64) e++;
-            return std::string(s + b, e - b);
-        }
-    }
-    return "(no t)";
+// The event's name; *clear (if given): whether the frame says it plainly (core/token_guard.h).
+std::string event_name(const uint8_t* p, size_t len, bool* clear = nullptr) {
+    std::string name;
+    bool ok = token_guard::event_type({(const char*)p, len}, &name);
+    if (clear) *clear = ok;
+    return name;
 }
 
 thread_local bool g_injecting = false;   // our own injected frame: already final
@@ -61,19 +56,24 @@ long long frame_seq(const uint8_t* p, size_t len) {
 }
 
 const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
-    std::string name = event_name(ptr, len);
+    bool clear = false;
+    std::string name = event_name(ptr, len, &clear);
     unsigned n;
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
     if (n <= 3 || (n & (n - 1)) == 0)  // first few, then powers of two
         vp_log("gateway: %s #%u (%zu bytes)", name.c_str(), n, len);
     auto t0 = std::chrono::steady_clock::now();
-    std::string js = cinder_js_gateway_rewrite(name, ptr, len);
+    // What Phoenix gets and what JavaScript gets are two texts where Phoenix's has something in it that
+    // isn't for plugins: shown is that event as they may see it, "" where the two are one.
+    std::string js, shown;
+    if (clear) js = cinder_js_gateway_rewrite(name, ptr, len, &shown);
     if (!js.empty()) {
         ptr = (const uint8_t*)js.data(); len = js.size();
         name = event_name(ptr, len);
     }
     auto t1 = std::chrono::steady_clock::now();
-    cinder_js_gateway_event(name, ptr, len);
+    if (!shown.empty()) cinder_js_gateway_event(name, (const uint8_t*)shown.data(), shown.size());
+    else if (clear) cinder_js_gateway_event(name, ptr, len);
     auto t2 = std::chrono::steady_clock::now();
     std::string repl = msglog_on_event(name, ptr, len);
     if (g_diag) {

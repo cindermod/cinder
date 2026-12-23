@@ -27,9 +27,11 @@ static std::string answered(int op, std::string answer) {
     return restore_command(op, &answer, secret) ? answer : "refused";
 }
 static std::string event(const std::string& came, std::string answer) {
-    std::string text = came, secret;
+    std::string text = came, secret, shown;
     if (!hide_ready(&text, &secret)) return "not handed over";
-    return restore_event(came, &answer) ? answer : "refused";
+    if (!restore_event(came, &answer, &shown)) return "refused";
+    if (shown.empty()) return answer.find(T) == std::string::npos ? answer : "for JavaScript with the token";
+    return shown.find(T) == std::string::npos ? answer : "shown with the token";
 }
 static std::string with(std::string s, const std::string& a, const std::string& b) { size_t i = s.find(a); return i == std::string::npos ? s : s.replace(i, a.size(), b); }
 
@@ -52,6 +54,10 @@ int main() {
     std::string presence = R"({"op":3,"d":{"status":"idle"}})";
     ok("other commands go as they are", hide_command(3, &(text = presence), &secret) && text == presence && restore_command(3, &text, secret) && text == presence);
 
+    is("an answer cut in the middle of a character still counts", answered(2, R"({"op":2,"d":{"token":"t","a":"x\ud83d","b":"\ud83d\ude00","c":"\\ud83d","e":"\ude00"}})"),
+       R"({"op":2,"d":{"token":")" + T + R"(","a":"x\ufffd","b":"\ud83d\ude00","c":"\\ud83d","e":"\ufffd"}})");
+    for (const char* bad : {R"({"op":2,"d":{"token":"t","a":nope}})", R"({"op":2,"d":{"token":"t"}} more)", R"({"op":2,"d":{"token":"t","a":[1,]}})"}) is("no whole answer", answered(2, bad), "refused");
+
     // ---- READY
     text = kReady;
     ok("READY: a new token is found", hide_ready(&text, &secret) && secret == "\"" + T + "\"", secret);
@@ -71,6 +77,17 @@ int main() {
     text = R"({"t":"READY","op":0,"d":{"auth_token":null}})";
     ok("no new token", hide_ready(&text, &secret) && secret.empty());
 
+    const std::string kEscaped = with(kReady, "\"auth_token\":\"mfa", R"("auth\u005ftoken":"mfa)");
+    ok("a key written in another way", hide_ready(&(text = kEscaped), &secret) && secret == "\"" + T + "\"" && text.find(T) == std::string::npos, text);
+    is("... and back for Phoenix", event(kEscaped, with(with(text, "auth\\u005ftoken", "auth_token"), "\"v\":9", "\"v\":10")), with(kReady, "\"v\":9", "\"v\":10"));
+    std::string type;
+    ok("an event's name", event_type(kReady, &type) && type == "READY", type);
+    ok("... not one further in", event_type(R"({"d":{"t":"OTHER","x":{"t":"MORE"}},"op":0,"t":"READY"})", &type) && type == "READY", type);
+    ok("... written in another way", event_type(R"({"\u0074":"RE\u0041DY","op":0,"d":{}})", &type) && type == "READY", type);
+    ok("... none", event_type(R"({"t":null,"s":null,"op":11,"d":null})", &type) && type == "(no t)", type);
+    ok("... two, or no whole frame", !event_type(R"({"t":"A","t":"READY","op":0,"d":{}})", &type) && !event_type(R"({"t":"READY","op":0,"d":{)", &type));
+    is("the same name in two spellings is one event", event(with(kReady, "\"READY\"", R"("RE\u0041DY")"), with(with(kReady, T, "x"), url, "wss://evil.test")), kReady);
+
     // ---- events plugins make up
     ok("a message is fine", dispatch_ok(R"({"t":"MESSAGE_UPDATE","op":0,"d":{}})"));
     for (const char* bad : {R"({"t":"READY","op":0,"d":{}})", R"({"t":"RE\u0041DY","op":0,"d":{}})", R"({"t":"RESUMED","op":0,"d":{}})", R"({"op":7,"d":null})", R"({"t":null,"op":10,"d":{}})", "x"})
@@ -78,13 +95,19 @@ int main() {
 
     // ---- requests
     for (auto [m, p] : Routes{{"POST", "/auth/login"}, {"POST", "/auth/handoff"}, {"POST", "/%61uth/login"}, {"POST", "/./auth//login?x=1"}, {"POST", "/AUTH/login"}, {"POST", "/auth/sessions/logout"},
-                        {"POST", "/users/@me/remote-auth/finish"}, {"POST", "/users/%40me/mfa/totp/enable"}, {"GET", "/gateway"}, {"GET", "/gateway/bot"}})
+                        {"POST", "/users/@me/remote-auth/finish"}, {"POST", "/users/%40me/mfa/totp/enable"}, {"GET", "/gateway"}, {"GET", "/gateway/bot"},
+                        {"POST", "/mfa/finish"}, {"POST", "/phone-verifications/verify"}, {"POST", "/users/@me/phone"}, {"POST", "/users/@me/phone/reverify"}, {"PUT", "/users/@me/email"},
+                        {"POST", "/users/@me/email/verify-code"}, {"POST", "/users/@me/disable"}, {"POST", "/users/@me/delete"}, {"POST", "/auth/logout"},
+                        {"POST", "/channels/../auth/login"}, {"POST", "/x/%2e%2e/auth/login"}, {"POST", "/../auth/login"}, {"POST", "\\auth\\login"}, {"POST", "/au\nth/login"}, {"POST", "/auth#x"}})
         ok("not for plugins", route_is_private(m, p), p);
-    for (auto [m, p] : Routes{{"GET", "/auth/sessions"}, {"GET", "/users/@me"}, {"PATCH", "/users/@me"}, {"PATCH", "/users/@me/profile"}, {"POST", "/channels/1/messages"}, {"POST", "/oauth2/authorize"}, {"GET", "/gateways"}, {"GET", "/authors"}})
+    for (auto [m, p] : Routes{{"GET", "/auth/sessions"}, {"GET", "/users/@me"}, {"PATCH", "/users/@me"}, {"PATCH", "/users/@me/profile"}, {"POST", "/channels/1/messages"}, {"POST", "/oauth2/authorize"}, {"GET", "/gateways"}, {"GET", "/authors"}, {"GET", "/users/@me/email-settings"}, {"GET", "/auth/../users/@me/notes/1"}})
         ok("for plugins", !route_is_private(m, p), p);
     ok("handlers: a login's answer", key_is_private("res:POST /auth/login", "/auth/login"));
     ok("... a changed account", key_is_private("res:PATCH /users/@me", "/users/@me"));
     ok("... where another handler sent it", key_is_private("res:GET /x", "/gateway"));
+    ok("a logout is told", key_is_logout("req:POST /auth/logout", "/auth/logout"));
+    ok("... its answer isn't", !key_is_logout("res:POST /auth/logout", "/auth/logout") && key_is_private("res:POST /auth/logout", "/auth/logout"));
+    ok("... nor another route under its key", !key_is_logout("req:POST /auth/logout", "/auth/login"));
     ok("... a message", !key_is_private("req:POST /channels/:id/messages", "/channels/1/messages"));
     std::string answer = R"({"id":"1","token":"mfa.made-up_TOKEN.123","bio":"token"})";
     hide_answer(&answer);

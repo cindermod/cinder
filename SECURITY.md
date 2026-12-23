@@ -144,9 +144,11 @@ If anything below is not true, that is a vulnerability: please report it.
   (`runtime/core/token_guard.h`) does that before the text reaches JavaScript, and puts the real
   token back only in its own place, on the connection Phoenix sends it on. It also keeps a new token
   in READY and the answer to a changed account away from plugins, never asks plugins about the
-  routes that sign in, refuses those routes to plugins' own requests, and keeps the gateway's
-  address as Discord sent it. This is about the token. A plugin can still act as you: it reads your
-  messages and sends requests through Discord's client. Install only plugins you trust.
+  routes that sign in, change how to sign in or close the account (they only learn that you log out),
+  refuses those routes to plugins' own requests, and keeps the gateway's address as Discord sent it. This is about the token. A plugin can still act as you: it reads your
+  messages and sends requests through Discord's client. That includes what you can do with a click in
+  Discord, such as allowing another app to use your account, joining servers or changing your profile.
+  Install only plugins you trust.
 - **Plugin requests:** a plugin's `fetch` is refused when a header name is not a plain token or a
   header value holds CR, LF or NUL, so a plugin cannot add headers or a body that way. Discord API
   paths (`RestAPI`, rewritten request URLs) refuse `..` and, before the query, `%2e`, `%2f` and

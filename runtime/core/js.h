@@ -29,8 +29,9 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
-// Returns the replacement frame, or "" to leave it unchanged.
-std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len);
+// Returns the replacement frame, or "" to leave it unchanged. *shown: the replacement as plugins may
+// see it, "" where that is the same text (core/token_guard.h).
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown);
 // CINDER_DIAG: rewrites that waited for the JS lock and the longest wait (other events, READY) since
 // the last call, and how many gave up (the frame went on unchanged) since start.
 void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready_max_ms, unsigned* skipped);

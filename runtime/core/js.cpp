@@ -1809,8 +1809,11 @@ std::string cinder_js_open_link(const std::string& url) {
 // it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
                            const std::string& asked) {
-    if (!cinder_js_wants(key) || token_guard::key_is_private(key, path)) return {};
+    if (!cinder_js_wants(key)) return {};
+    const bool logout = token_guard::key_is_logout(key, path);
+    if (!logout && token_guard::key_is_private(key, path)) return {};
     JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
+    if (logout) { call_cinder("http", {key, "/auth/logout", "0", "{}", ""}); return {}; }
     return call_cinder("http", {key, path, std::to_string(status), body, asked});
 }
 
@@ -1831,6 +1834,7 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     if (!token_guard::hide_command(op, &text, &secret)) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 3) vp_log("js: gateway command %d not handed to plugins, its token wasn't where it should be", op);
+        if (op == 2) cinder_health("startup", "IDENTIFY", false, "went on without the plugins: it isn't as expected");
         return {};
     }
     {
@@ -1841,8 +1845,10 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     if (!token_guard::restore_command(op, &res, secret)) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 3) vp_log("js: gateway command %d goes out as Discord made it, the plugins' answer is none", op);
+        if (op == 2) cinder_health("startup", "IDENTIFY", false, "went on without the plugins: their answer can't be sent");
         return {};
     }
+    if (op == 2) cinder_health("startup", "IDENTIFY", true);
     return res;
 }
 
@@ -1886,7 +1892,8 @@ static bool wanted_now(const std::string& type) {
     return wanted_locked(type, true);
 }
 
-std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
+    shown->clear();
     if (!g_ctx) return {};
     bool ready = js_carries_session(type), held = ready && g_startup.running();
     bool rewrites = false;
@@ -1937,7 +1944,8 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     }
     if (res.empty()) return {};
     if (res != "DROP") {
-        if (token_guard::restore_event(std::string_view((const char*)frame, len), &res)) return res;
+        if (token_guard::restore_event(std::string_view((const char*)frame, len), &res, shown)) return res;
+        shown->clear();
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 3) vp_log("js: %s goes to Phoenix as it came, the plugins' answer is another event or none", type.c_str());
         return {};
