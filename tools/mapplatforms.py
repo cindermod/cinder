@@ -15,6 +15,7 @@ statically only (no ARM64 runtime yet, no device check). A platform with more th
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -338,6 +339,38 @@ class Win(Platform):
         return folder
 
 
+SOURCE_MARK = b"cinder-scan-source:"      # scanner/src/main.rs
+OTHER_SOURCE = "was built from other source than this checkout's"
+
+
+def scanner_source(repo):
+    """The checksum of scanner/'s source in this checkout, as scanner/build.rs puts it into cinder-scan, or None
+    when it isn't there (a copy without scanner/)."""
+    top = os.path.join(repo, "scanner")
+    files = ["Cargo.lock"]
+    for folder, _, names in os.walk(os.path.join(top, "src")):
+        rel = os.path.relpath(folder, top).replace(os.sep, "/")
+        files += [f"{rel}/{n}" for n in names if n.endswith(".rs")]
+    if len(files) == 1:
+        return None
+    h = hashlib.sha256()
+    try:
+        for name in sorted(files):
+            with open(os.path.join(top, *name.split("/")), "rb") as f:
+                data = f.read().replace(b"\r\n", b"\n")
+            h.update(f"{name}\0{len(data)}\0".encode() + data)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def built_from(program):
+    """The checksum of the source that a cinder-scan was built from, or None: it is from before they had one."""
+    with open(program, "rb") as f:
+        found = re.search(re.escape(SOURCE_MARK) + rb"([0-9a-f]{64})", f.read())
+    return found[1].decode() if found else None
+
+
 class Linux(Platform):
     """Linux x64: the Phoenix binary is never patched (the runtime is preloaded), so a map is its
     symbols and fields only, with no edits. The scan is the Rust cinder-scan when this host has it,
@@ -360,19 +393,21 @@ class Linux(Platform):
     def native(self):
         """(path or None, why not): the cinder-scan helper, from $CINDER_SCAN, else PATH, else
         scanner/target/release in this checkout. As patcher/linux.py's scanner_binary does, a
-        $CINDER_SCAN that isn't a file is passed over (checks.scanner says what ran)."""
+        $CINDER_SCAN that isn't a file is passed over (checks.scanner says what ran). So is a cinder-scan
+        that was built from other source than this checkout's: it has other finders than the ones that the
+        map would be noted for (mapbehind.finders)."""
         exe = "cinder-scan.exe" if os.name == "nt" else "cinder-scan"
         env = os.environ.get("CINDER_SCAN", "").strip()
-        if env and os.path.isfile(env):
-            return os.path.abspath(env), ""
-        found = shutil.which(exe)
-        if found:
-            return found, ""
-        built = os.path.join(REPO, "scanner", "target", "release", exe)
-        if os.path.isfile(built):
-            return built, ""
-        named = f"CINDER_SCAN={env} is not a file, " if env else ""
-        return None, f"{named}no {exe} on PATH or in scanner/target/release"
+        places = [os.path.abspath(env) if env and os.path.isfile(env) else None, shutil.which(exe),
+                  os.path.join(REPO, "scanner", "target", "release", exe)]
+        source, other = scanner_source(REPO), []
+        for path in places:
+            if path and os.path.isfile(path):
+                if source is None or built_from(path) == source:
+                    return path, ""
+                other.append(f"{path} {OTHER_SOURCE}")
+        named = f"CINDER_SCAN={env} is not a file, " if env and not places[0] else ""
+        return None, named + (", ".join(dict.fromkeys(other)) or f"no {exe} on PATH or in scanner/target/release")
 
     def python_ok(self):
         import importlib.util
@@ -445,8 +480,8 @@ class Linux(Platform):
         return names, syms, fields, [tuple(e) for e in errors + ferrors]
 
     def scanner_id(self, kind, helper):
-        """What made the map, for its checks: the helper's sha256 (cinder-scan has no --version), or
-        the patcher's hash as linux.py keys its scan cache by."""
+        """What made the map, for its checks: the helper's sha256, or the
+        patcher's hash as linux.py keys its scan cache by."""
         import patchmap
         if kind == "cinder-scan":
             return f"cinder-scan sha256:{patchmap.sha256_file(helper)}"

@@ -69,6 +69,12 @@ def _version(text):
     return [int(n) for n in re.match(r"[\d.]*", text)[0].split(".") if n]
 
 
+def other_scanner():
+    """Why the cinder-scan that is here isn't used, or ""."""
+    why = mapplatforms.PLATFORMS["linux"].native()[1]
+    return why if mapplatforms.OTHER_SOURCE in why else ""
+
+
 def native():
     """The cinder-scan this machine uses, or None."""
     return mapplatforms.PLATFORMS["linux"].native()[0]
@@ -161,10 +167,11 @@ def look(root_path, targets=(), state=None, feed=None):
         there = here[name]
         say(there, f"Python package {name}", "" if there else f"missing or too old: {without}")
     helper, cargo = native(), mapfix.cargo()
+    other = "" if helper else other_scanner()
     if helper:
         say(True, "cinder-scan", helper)
     else:
-        say(None, "cinder-scan", "not here: Linux maps take minutes and over 2 GB instead of seconds and 0.7 GB. "
+        say(None, "cinder-scan", (other or "not here") + ": Linux maps take minutes and over 2 GB instead of seconds and 0.7 GB. "
             + ("It can be built here" if cargo else "Building it needs Rust (https://rustup.rs) and a C compiler"))
     say(True if cargo else None, "Rust", cargo or "not here: only needed to build cinder-scan and for --ai to change Linux finders")
     total, free = hostinfo.memory()
