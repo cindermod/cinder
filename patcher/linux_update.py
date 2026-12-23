@@ -602,6 +602,12 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restar
     tell = tell or lx.notify
     if after_pid:
         wait_exit(after_pid)
+        # Auxiliary processes outlive the main PID. Give them time to exit without
+        # holding up the check that consumes the page's restart request.
+        phoenix = lx.load_conf(root).get("phoenix")
+        end = time.monotonic() + 20
+        while phoenix and lx.discord_running(phoenix) and time.monotonic() < end:
+            time.sleep(0.25)
     with _update_lock(paths, timeout=10 if after_pid else 0) as acquired:
         if not acquired:
             return 0

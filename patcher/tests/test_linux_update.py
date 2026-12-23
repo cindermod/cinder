@@ -6,7 +6,7 @@ list is read. On Linux the launcher script's two calls are run too, with a stand
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+import contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -763,6 +763,186 @@ def test_update_now_and_the_mode_from_the_command_line():
     with contextlib.suppress(SystemExit):
         LU.want(c.root, c.lx(), opener=Web().open)
         raise AssertionError("a checkout install was offered a release")
+
+
+def test_one_round_at_a_time():
+    h = Home("auto")
+    w = Web()
+    with U.file_lock(h.paths.lock):
+        assert h.tick(w, now=1000) == 0 and not w.asked   # another round runs
+    h.tick(w, now=1000)
+    assert w.asked and h.state()["state"] == "staged"
+
+
+SHOWN = {"version": "0.15.0", "build": NEW}   # what the Updater page sends with Update now and Restart
+
+
+def test_install_clicked_while_busy_finishes_without_another_start():
+    for request, build in ((SHOWN, NEW), (SHOWN, REPLACEMENT), ({}, NEW)):
+        h = Home("notify")
+        h.tick(Web(), now=1000)
+        click = Web(build=build)
+
+        def install():
+            U.write_json(h.paths.request, {"action": "install", **request})
+            h.tick(click, now=1001 + LU.CHECK_EVERY)   # the check started by the Updater page
+            assert not click.asked and os.path.isfile(h.paths.request)
+
+        w = Racing(install, build=build)
+        h.tick(w, now=1000 + LU.CHECK_EVERY)
+        assert not os.path.exists(h.paths.request)
+        st = h.state()
+        if request == SHOWN and build == NEW:
+            assert st["state"] == "staged" and st["wanted_for"] == SHOWN
+            assert staged_build(h) == NEW
+        else:
+            assert st["state"] == "available" and not st.get("wanted") and not st.get("wanted_for")
+            assert not os.path.exists(h.paths.stage("0.15.0"))
+            assert h.apply(now=1002 + LU.CHECK_EVERY) == 0 and not h.runs
+
+
+def test_a_repeated_click_during_the_follow_up_does_not_start_a_third_check():
+    h = Home("notify")
+    h.tick(Web(), now=1000)
+
+    class DoubleClick(Web):
+        def open(self, url, timeout=60):
+            if url == BASE + "/manifest.json" and self.asked.count(url) < 2:
+                U.write_json(h.paths.request, {"action": "install", **SHOWN})
+            return super().open(url, timeout)
+
+    w = DoubleClick()
+    h.tick(w, now=1000 + LU.CHECK_EVERY)
+    assert w.asked.count(BASE + "/manifest.json") == 2 and not os.path.exists(h.paths.request)
+    assert h.state()["state"] == "staged" and h.state()["wanted_for"] == SHOWN
+
+
+def test_restart_marks_the_release_without_a_check():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged"
+    w = Web()
+    U.write_json(h.paths.request, {"action": "restart", **SHOWN})
+    h.tick(w, now=1060)   # (the Updater page's Restart: Discord is closing to install it)
+    assert not w.asked and h.state()["state"] == "staged" and not os.path.exists(h.paths.request)
+    assert h.state().get("wanted_for") == SHOWN
+
+
+def test_a_restart_for_another_build_than_the_staged_one_installs_nothing():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    # the page was drawn for +replacement (a check saw it), and update.json went back to +def
+    U.write_json(h.paths.request, {"action": "restart", "version": "0.15.0", "build": REPLACEMENT})
+    h.tick(Web(), now=1060)
+    assert not h.state().get("wanted") and h.state()["state"] == "staged"
+    assert h.apply(now=1070) == 0 and not h.runs
+
+
+def helper_line(start):
+    """A /bin/sh line of updater_native.cpp: what comes before each, then the one that begins with start."""
+    with open(os.path.join(REPO, "runtime", "core", "updater_native.cpp"), encoding="utf-8") as f:
+        native = f.read()
+    line = ""
+    for at in (native.index("kRunLogged ="), native.index(start, native.index("kRunLogged +"))):
+        line += "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', re.match(r'(?:[^"]*"(?:[^"\\]|\\.)*")+?;', native[at - 1:], re.S)[0])).replace('\\"', '"')
+    return line
+
+
+SAYS = ("import json, sys\nprint(json.dumps(sys.argv[1:]))\n"
+        "print('from https://site.example/SECRET in /home/SECRET/x', file=sys.stderr)\n"  # private-check: ok, made up
+        "open(__file__ + '.ran', 'w').close()\n")
+
+
+def run_helpers(t):
+    """Runs both lines in the folder t, with a stand-in for linux.py. Returns what linux.py was started with."""
+    if not shutil.which("sh"):
+        raise unittest.SkipTest("no sh")
+    with subprocess.Popen([sys.executable, "-c", ""]) as p:   # (a process that is gone: Discord has closed)
+        p.wait()
+    data, app = os.path.join(t, "da ta"), os.path.join(t, "a b")
+    os.makedirs(data, exist_ok=True)
+    cli = write(os.path.join(app, "linux.py"), SAYS)
+    shutil.copy(os.path.join(REPO, "patcher", "buildinfo.py"), app)
+    launcher = write(os.path.join(app, "cinder"), b"#!/bin/sh\n: >\"$0.ran\"\n")
+    os.chmod(launcher, 0o755)
+    for start, more in (('"run --update-check', []), ('"while kill -0', [str(p.pid), launcher, "0.15.0", NEW])):
+        said = subprocess.run(["sh", "-c", helper_line(start), sys.executable, cli.replace(os.sep, "/"), data, *more],
+                              capture_output=True, text=True, timeout=60)
+        assert said.returncode == 0 and "SECRET" not in said.stdout + said.stderr, said
+        assert os.path.exists(cli + ".ran"), start     # whatever happens to the log
+        os.remove(cli + ".ran")
+    assert os.path.exists(launcher + ".ran")           # and Discord comes back
+    return ["--update-check"], ["--apply-staged", "--after-pid", str(p.pid), "--restart-for", "0.15.0", NEW]
+
+
+def test_the_helpers_of_the_updater_page_write_a_clean_log():
+    with tempfile.TemporaryDirectory() as t:
+        want = run_helpers(t)
+        with open(os.path.join(t, "da ta", "launcher.log"), encoding="utf-8") as f:
+            text = f.read()
+        lines = text.replace("\r", "").splitlines(keepends=True)
+        assert lines[0] == linux.buildinfo.LOG_FIRST and "SECRET" not in text, text
+        assert [json.loads(line) for line in lines if line.startswith("[")] == list(want), text
+        assert text.count("https://site.example in /home/~/x") == 2, text  # private-check: ok, made up
+        assert os.listdir(os.path.join(t, "da ta", "runtime")) == []
+
+
+def test_the_helpers_of_the_updater_page_never_write_through_a_link():
+    for link in (os.link, os.symlink):
+        with tempfile.TemporaryDirectory() as t:
+            mine = write(os.path.join(t, "mine.txt"), "my own letter\n")
+            os.makedirs(os.path.join(t, "da ta"))
+            try:
+                link(mine, os.path.join(t, "da ta", "launcher.log"))
+            except OSError:
+                continue       # (Windows without the right to make one)
+            run_helpers(t)
+            with open(mine, encoding="utf-8") as f:
+                assert f.read() == "my own letter\n"
+            assert os.listdir(os.path.join(t, "da ta", "runtime")) == []
+
+
+def test_an_update_from_the_page_goes_on_without_a_log():
+    for blocked in ("launcher.log/x", "runtime"):      # a folder where the log should be; no folder for what is said
+        with tempfile.TemporaryDirectory() as t:
+            write(os.path.join(t, "da ta", *blocked.split("/")), "in the way\n")
+            run_helpers(t)
+            with open(os.path.join(t, "da ta", *blocked.split("/")), encoding="utf-8") as f:
+                assert f.read() == "in the way\n"
+            assert os.path.isdir(os.path.join(t, "da ta", "launcher.log")) == (blocked != "runtime")
+
+
+def test_restart_waits_for_the_rest_of_discord():
+    h = staged_home()
+    seen = iter([True, True, False])
+    lx = h.lx()
+    lx.discord_running = lambda p: next(seen, False)
+    saved = LU.wait_exit
+    LU.wait_exit = lambda pid, **k: None
+    try:
+        assert LU.apply_staged(h.root, lx, run=h.install, now=2000, after_pid=12345, tell=lambda *a: None) == LU.EXIT_RELAUNCH
+    finally:
+        LU.wait_exit = saved
+    assert len(h.runs) == 1 and h.read("app", "VERSION").strip() == NEW
+
+
+def test_restart_installs_no_stage_of_another_build():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged" and h.state().get("wanted_for") == {"version": "0.15.0", "build": NEW}
+    saved = LU.wait_exit
+
+    def closing(pid, **k):   # while Discord closes, a check finds the release under another build
+        U.update_state(h.paths, lambda st: st.update(latest_build=REPLACEMENT))
+    LU.wait_exit = closing
+    try:
+        assert LU.apply_staged(h.root, h.lx(), run=h.install, now=2000, after_pid=12345, tell=lambda *a: None) == 0
+    finally:
+        LU.wait_exit = saved
+    assert not h.runs and h.read("app", "VERSION").strip() == OLD
 
 
 # ---------------------------------------------------------------- linux.py around it
