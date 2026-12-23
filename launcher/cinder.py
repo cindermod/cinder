@@ -345,8 +345,23 @@ def run_key(build_dir):
     if not isinstance(info, dict):
         info = {}
     src = ((info.get("sources") or {}).get(buildinfo.app_exe(build_dir)) or "-")[:16]
-    return "|".join((os.path.normcase(os.path.abspath(build_dir)), src, str(info.get("runtime_sha256") or "-")[:16],
-                     str(info.get("patcher_sha256") or "-")[:16]))
+    key = "|".join((os.path.normcase(os.path.abspath(build_dir)), src, str(info.get("runtime_sha256") or "-")[:16],
+                    str(info.get("patcher_sha256") or "-")[:16]))
+    off = off_list("mark", os.path.basename(build_dir).removeprefix("phoenix-"))   # turned something off: count anew
+    return f"{key}|{off}" if off else key
+
+
+def off_list(what, *args):
+    """brokenlist.begin or brokenlist.mark for the folder the runtime uses (plat::data_dir: one for all
+    channels). None when that doesn't work: a list never keeps Discord from starting."""
+    try:
+        import brokenlist
+        home = os.environ.get("CINDER_DATA_DIR") or os.path.join(LOCAL, "Cinder")
+        if os.path.isabs(home) and os.path.isdir(home):
+            return getattr(brokenlist, what)(home, *args)
+    except Exception as e:
+        log.warning("off list: %s", type(e).__name__)
+    return None
 
 
 def is_crash_exit(rc):
@@ -704,6 +719,7 @@ def launch(a):
                 start_stock(src, a, f"Cinder is paused for Discord {ver}. It will turn back on when you install a compatible Cinder update", tell=True)
         return 0
     with_runtime = not a.gate_only
+    asking = off_list("begin") if with_runtime and not a.build_only else None   # beside the check of the build
     if a.gate_only:   # Discord with only its access gate opened, in a folder of its own
         dst = os.path.join(a.out, "gate", name)
     phash = buildinfo.patcher_hash()
@@ -767,6 +783,8 @@ def launch(a):
 
     if a.build_only:
         return 0
+    if asking:
+        asking.wait()
     key = run_key(dst)
     exe = app_exe_path(dst)
     crash = load_state()["crashes"].get(key)
@@ -838,6 +856,8 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             return rc
         log.info("crashed %d times at start, trying with Cinder again (asked)", n)
         update_state(lambda st: st["crashes"].pop(key, None))
+        if asking := off_list("begin"):   # maybe a list that turns off what crashed is out by now
+            asking.wait()
         proc = start_detached(exe, a.discord_args)
     return rc
 

@@ -242,7 +242,8 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
 - **Unpack:** the linux-x64 `.distro` is a brotli tar like Windows'. Only `files/bin/discord-phoenix` is written, matched exactly (so a case variant never lands on it on a case-insensitive host). Links are skipped and never followed: a binary that is a symlink or hardlink in the tar leaves no binary, and the scan says so. Absolute paths, `..`, empty parts and drive letters are never written.
 - **Scan:** `cinder-scan scan bin/discord-phoenix --out … --errors … --sha256 … --progress` when the host has it, else `patcher/phxpatch.py`'s Linux finders in this Python, as `linux.py` runs them (they need numpy, capstone and pefile: `patcher/requirements-scan.txt`). The two write the same map for a build (`scanner/tests/golden.sh`).
   - `cinder-scan` is looked for in `$CINDER_SCAN`, then on `PATH` (`cinder-scan`, or `cinder-scan.exe` on Windows), then in `scanner/target/release`. As in `linux.py`, a `$CINDER_SCAN` that isn't a file is passed over; `checks.scanner` shows what ran.
-  - `checks.scanner` says which one ran: `cinder-scan sha256:<the helper's sha256>` (it has no `--version`), or `python phxpatch patcher:<hash of patcher/*.py>`, the hash `linux.py` keys its scan cache by.
+  - A `cinder-scan` that was built from other source than this checkout's is passed over too, because it has other finders. The program carries a checksum of its source (`cinder-scan --version`; `scanner/build.rs`), and one from before it did counts as other source. `allmaps.py doctor` says so, and `doctor --install` builds it again.
+  - `checks.scanner` says which one ran: `cinder-scan sha256:<the helper's sha256>`, or `python phxpatch patcher:<hash of patcher/*.py>`, the hash `linux.py` keys its scan cache by.
   - A required symbol (`cinder_symbols.required("l")`) that isn't found, or a field finder that fails, fails the scan and makes no map, as a required symbol does on Windows. An optional symbol that isn't found goes into `missing`.
 - **Static gate:** the binary's stock sha256, and each symbol's `head` at its RVA in the binary as the scanners read it: each PT_LOAD at its address, and `.rela.dyn`'s `R_X86_64_RELATIVE` relocations applied for a load base of 0 (`mapplatforms.LoadedElf`, plain Python). Without the relocations, a head in the GOT (such as `gateway_utf8_got`) would read as zeros.
 - The stock folder is named `phoenix-<build>` as on Windows: the binary doesn't name its build.
@@ -318,11 +319,29 @@ A map is a snapshot of what the finders knew when it was made. When a later Cind
 - **An older map never replaces a newer one.** `mapapply.supersedes`: a map takes another's place only if its `made` isn't earlier, it doesn't lack a symbol the other's finders looked for, and it is better in one of the two. Without `made` in either map, the one whose finders looked for more wins.
 - **What this doesn't see:**
   - A **field** finder that is new. Maps don't record the fields that weren't found, so a missing field can't be told from an unknown one. When a release adds a field for a plugin and no symbol, rebuild the maps by hand.
-  - A **better finder** for a symbol in `missing`. The map isn't stale, so nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update.
+  - A **better finder** for a symbol in `missing`. The map isn't stale, so nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update. The check [before a release](#before-a-release) does see it, and a new field too.
 
 To see which published maps to rebuild, run `mappipeline.py stale <tree>`; the job writes the same list to `last-run.json`. How to rebuild one is in [map-schedule.md](map-schedule.md#rebuilding-stale-maps).
 
-Tests: `patcher/tests/test_stale_maps.py`.
+### Before a release
+
+A release must not go out while its maps are behind its finders: its new features would stay off for everybody. `tools/release.py --draft` therefore reads the published maps and stops when one is behind (`tools/mapbehind.py`). Both ways to be behind count: a symbol the map's finders never looked for, and finders that got better, which only a new scan shows.
+
+1. Make the maps again from the release's commit, for the builds below: `python tools/allmaps.py --root <a new folder>`, which puts them into `maps/` there, or `mappipeline.py build` or `fetch`. `finders.txt` beside the maps says which finders made each map. Maps made by another commit's finders don't count, unless the finders are the same. A map with an AI's fix in it ([ai-maps.md](ai-maps.md)) doesn't count either: the fix has to be in the release's finders first.
+2. `python tools/release.py --dist DIST --maps https://cinder.inimi.dev/maps --new-maps <the folder with the maps>` compares them with the published ones. This is a dry run that reads the maps from that server. It says what would stop a draft, and ends with exit code 0 also then. `--maps` can name another address or a folder to try something out. `--draft` doesn't take it: a draft always looks at the maps users get.
+3. A map that says the same stays as it is, with its signature. Each one that differs is signed and published first, then the release.
+
+| Map | Behind, or not there |
+| --- | --- |
+| The newest stable build, for every system the release has a file for | no draft |
+| The newest PTB build of those systems | no draft, unless `--allow-ptb-behind` is given |
+| Canary, and systems the release has no file for | only a note |
+
+On Linux, stable can be the same program as an earlier PTB and use its map. Without a map of its own, the newest PTB map up to the stable build of the other systems counts as stable's. The check knows only builds that have a map. It can't tell that Discord has released a newer one since.
+
+Any change to a finder file asks for a new scan, also one that changes nothing in the maps. If a map can't be read from the server, there is no draft either.
+
+Tests: `patcher/tests/test_stale_maps.py`, `tools/test_mapbehind.py`.
 
 ## Hosted maps
 
@@ -345,3 +364,26 @@ maps/<channel>-<platform>-<arch>-<build>.json      signed maps only, byte for by
   - Everything is read in a background thread that is given up after `HOSTED_DEADLINE` (5 s, on Windows 20 s, where a scan takes minutes) in all, DNS included, with at most 1 MiB for the index and 16 MiB for a map. Any error (no network, DNS, TLS, HTTP 404/500, a bad index) just means no hosted map.
   - A hosted map that passes, and supersedes the local one if there is one, is written to the local cache (`<builds>/maps` or `<data dir>/maps`) as `map_name`, where the next lookup finds it. Only the verified bytes are written.
 - Tests: `patcher/tests/test_hosted_maps.py` and `tools/test_mappublish.py` serve their tree from 127.0.0.1; `patcher/tests/conftest.py` turns the default server off for every other test.
+
+## The off list
+
+`https://cinder.inimi.dev/maps/broken.json` says what a new Discord version broke, so that only this is off until a Cinder update fixes it. It is one signed file for all versions. It can only turn things off and holds no addresses.
+
+```
+{"format": 1, "kind": "cinder-broken", "made": 1767225600, "entries": [
+  {"platform": "windows", "build": "2.0.101321", "plugins": ["PinDMs"], "features": [], "symbols": ["dm_sort_key"],
+   "why": "Discord changed its list of chats", "fixed_in": "0.56.0"}
+], "signature": "ed25519:..."}
+```
+
+- **An entry** counts for one platform and one Discord version. `plugins` are off, and the hooks in their own `native.cpp` stay out. Hooks that Cinder always puts in for several plugins stay in: RoleColorEverywhere works through the voice rows and the painting of text, ForceOwnerCrown through the member rows, MessageLogger through the painting of text, LoadingQuotes through the loading screen. For such a plugin the entry must name the hook's symbols too, or a crash in it goes on. `offlist.py` says so and gives the symbols (`HOOKS` in `tools/mapimpact.py`); they turn that part off for every plugin that uses it. When it knows no shared hook for a plugin, it says that too. It can also miss a shared hook when it names others, so check the plugin's source before you sign. The hooks of Cinder's own connection to Discord, web requests, toasts and notice bar always stay in, whatever the list says. `symbols` are treated as if the finders had not found them, so whatever hooks or calls them is off. `features` (the names in `runtime/js/cinder.js`) are "missing" for plugins: one that only works through them is off, but no hook is removed, so name the hook's symbols too. `why` is what people read. From Cinder `fixed_in` on, the entry no longer counts.
+- **More later:** an entry with a `type` other than `off` is ignored. A new key that narrows an entry down needs a new `type`, because older versions of Cinder would not see it.
+- **Never off:** Settings, Updater, NoTrack and what they need, toasts and the text under Discord's settings list among it. The runtime refuses them whatever the list says (`runtime/core/broken.cpp`).
+- **Signing:** `python tools/offlist.py sign LIST.json` says in plain words what is turned off and where, then asks for the map key. There is no other way, and it never uses a stored key. The signed bytes are `cinder-broken-1`, a line feed and the canonical JSON, so a signed list never passes as a map or a map as a list. LIST.json is always the whole list: what isn't in it comes back on. `show` says the same without signing.
+- **The time:** only a list with a later `made` replaces one, so a list signed with a clock that runs ahead would shut out those after it. `sign` refuses when the PC's clock is more than a day off the map server's, or more than a day behind the list in use. When the server can't be asked and the list in use is more than a day old, or there is none, it wants `--time-is-right`.
+- **Publishing:** `mappipeline.py publish` takes `broken.json` from the maps folder along.
+- **The launcher** (`launcher/brokenlist.py`, Windows) asks each time it starts Discord, and again after a crash right after the start. It waits 2 seconds at most, mostly beside other work, and keeps a later answer for the next start. After a try without an answer in time, starts within the next hour still ask, but wait only 0.3 seconds. It takes a list only when it is signed and newer (`made`) than the one it has. When the server can't be reached or has no list, the one it has stays, so taking something back on needs a new list. It writes `blocked.json` for the runtime.
+- **When it counts:** from Discord's next start. What people have switched on stays saved, and comes back by itself.
+- **Turn it off:** `CINDER_MAP_URL=off`. Then nothing is asked and nothing is off.
+- Linux and macOS don't ask for the list yet.
+- Tests: `launcher/tests/test_brokenlist.py`, `tools/test_offlist.py`, `runtime/test/broken_test.cpp`, `runtime/test/off_test.mjs`.

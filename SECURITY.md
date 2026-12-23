@@ -97,6 +97,19 @@ If anything below is not true, that is a vulnerability: please report it.
   Discord build, a deleted cache) can be given an old one: it still fits that exact Discord build,
   but may lack symbols, which turns those features off, and a mistake a later map fixed is back.
   Cinder's log names the symbols a map was never searched for.
+- **The off list:** on Windows the launcher asks `https://cinder.inimi.dev/maps/broken.json` each time it starts
+  Discord, and again after a crash right after the start. The request says nothing but the file's name and the
+  program's; the list for every version is one file, and `CINDER_MAP_URL=off` turns this off. The list can only turn
+  plugins and parts of Cinder off, for one Discord version, and never Settings, Updater, NoTrack or what they need. It
+  counts only when it is signed with the map key, by a person who types it in (`tools/offlist.py`), and its signature
+  can't be used for a map or the other way round. An older list never replaces a newer one. A
+  signature doesn't expire, though: a PC that has no list yet (a new install, a deleted folder) can be given an old one
+  by whoever controls the server or the network. That turns off what an earlier list turned off, for the Discord version
+  it names, or leaves out what a later one added. They can also withhold a new list, but not change one. A list that is
+  damaged, too big, unsigned or missing changes nothing, and Discord starts at most 2 seconds later for it (0.3 seconds
+  in the hour after the server didn't answer). The runtime reads the checked list from Cinder's
+  own folder (`blocked.json`) without checking the signature again, as it reads `settings.json`: a program that can
+  write there can turn plugins off either way. A plugin that protects something is named in the notice when it is off.
 - **Linux data privacy** uses an owner-only data directory. Existing custom directories must
   be owned by the current user with mode 0700. For an existing custom folder, run
   `cinder --status` for the exact command. Only change permissions on a directory dedicated

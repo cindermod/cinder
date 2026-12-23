@@ -13,6 +13,7 @@ import cinder  # noqa: E402
 import buildinfo  # noqa: E402
 
 PHASH = "p" * 64
+os.environ["CINDER_MAP_URL"] = "off"   # no test asks the real server (launcher/brokenlist.py)
 
 
 # cinder.py takes its single-instance locks (launcher, watcher, state file) with msvcrt. Off Windows
@@ -1639,6 +1640,65 @@ def test_use_channel_moves_the_launcher_files():
         cinder.use_channel("stable")
     assert cinder.CINDER_HOME == os.path.join(cinder.LOCAL, "Cinder") and cinder.LNK_NAME == "Cinder"
     assert cinder.DISCORD_SOURCE == buildinfo.DEFAULT_SOURCE
+
+
+class _Asking:
+    def __init__(self, does):
+        self.does = does
+
+    def wait(self):
+        self.does()
+
+
+def test_the_off_list_is_asked_for_before_discord_starts_and_after_a_crash(tmp_path):
+    import brokenlist
+    e = Env(tmp_path)
+    make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())
+    home = str(tmp_path / "home" / "Cinder")
+    os.makedirs(home)
+    seen = []
+
+    def begin(folder):
+        seen.append(("asked", folder))
+        return _Asking(lambda: seen.append(("waited", len(e.started))))
+    with mock.patch.dict(os.environ), mock.patch.object(cinder, "LOCAL", str(tmp_path / "home")), \
+            mock.patch.object(brokenlist, "begin", begin):
+        os.environ.pop("CINDER_DATA_DIR", None)
+        assert e.run() == 0
+        assert seen == [("asked", home), ("waited", 0)] and len(e.started) == 1
+        seen.clear()
+        assert e.run("--stock") == 0 and seen == []            # Discord without Cinder: nothing to ask
+        # crashed twice in a row, and the user wants Cinder again: asked before that try
+        assert e.run() == 0
+        e.confirm(3221225477)
+        assert e.run() == 0
+        seen.clear()
+        e.answer, before = 7, len(e.started)                    # IDNO
+        e.confirm([3221225477, None])
+        assert seen == [("asked", home), ("waited", before)] and len(e.started) == before + 1
+
+
+def test_a_list_that_fails_never_keeps_discord_from_starting(tmp_path):
+    import brokenlist
+    e = Env(tmp_path)
+    make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())
+    os.makedirs(str(tmp_path / "home" / "Cinder"))
+    with mock.patch.object(cinder, "LOCAL", str(tmp_path / "home")), \
+            mock.patch.object(brokenlist, "begin", mock.Mock(side_effect=RuntimeError)), \
+            mock.patch.object(brokenlist, "mark", mock.Mock(side_effect=RuntimeError)):
+        assert e.run() == 0
+    assert e.started == [os.path.join(e.build, "Discord.exe")]
+
+
+def test_a_new_off_list_starts_the_crash_count_anew(tmp_path):
+    import brokenlist
+    e = Env(tmp_path)
+    make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())
+    os.makedirs(str(tmp_path / "home" / "Cinder"))
+    with mock.patch.object(cinder, "LOCAL", str(tmp_path / "home")):
+        old = cinder.run_key(e.build)
+        with mock.patch.object(brokenlist, "mark", lambda home, build: "abcd" if build == "2.0.7" else ""):
+            assert cinder.run_key(e.build) == old + "|abcd"
 
 
 def test_the_paused_update_question_writes_an_install_request_only_on_yes(tmp_path):
