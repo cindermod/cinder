@@ -4,7 +4,7 @@ hints where it cannot (install/install.sh and install-linux.sh are standalone sh
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import glob, hashlib, os, re, subprocess, sys, tempfile, unittest
+import hashlib, os, re, subprocess, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -179,6 +179,7 @@ def test_the_deb_needs_no_venv():
     deps = [d.strip() for d in make_deb.DEPENDS.split(",")]
     assert not any("venv" in d for d in deps), deps
     assert "python3-brotli | brotli" in deps, deps   # Discord's package needs a decoder
+    assert "openssh-client" in deps, deps            # ssh-keygen checks the release's signature
 
 
 def test_one_sha256_file():
@@ -196,11 +197,11 @@ def test_one_sha256_file():
 
 def test_patcher_hashes_keep_their_values():
     """One hasher, two file lists, each keying its own cache (symbols-cache.json; build.json): the
-    digests are what they were before the hasher was shared, so no install rescans or rebuilds."""
+    digests are plain SHA-256 over name, NUL, content, so another hasher is no reason to rescan or rebuild."""
     h = hashlib.sha256()
-    for path in sorted(glob.glob(os.path.join(PATCHER, "*.py"))):
-        with open(path, "rb") as f:
-            h.update(os.path.basename(path).encode() + b"\0" + f.read())
+    for name in linux.app_modules():
+        with open(os.path.join(PATCHER, name), "rb") as f:
+            h.update(name.encode() + b"\0" + f.read())
     saved = linux.scanner_binary
     try:
         linux.scanner_binary = lambda: None

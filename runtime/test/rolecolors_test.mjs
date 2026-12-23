@@ -10,6 +10,9 @@ const C = bootCinder({
 }, { allowErrors: /roleHeaderNames: Error/ });   // the check that throws
 const { default: Colors } = await bundle("plugins/roleColorEverywhere");
 C.sync();
+const timers = [];
+globalThis.setTimeout = fn => timers.push(fn);
+globalThis.clearTimeout = () => {};
 const wanted = () => { const s = C.userColorTexts(); return s && JSON.parse(s); };
 check("no server open: no headers", wanted(), { headers: [] });
 
@@ -20,11 +23,12 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
         { id: "r2", name: "Plain", hoist: true, color: 0, position: 2 }, { id: "r3", name: "Hidden", color: 0x123456, position: 3 }] }],
     merged_members: [[]], relationships: [],
 } }));
+timers.length = 0;
 C.setSelected("c1", "g1");
 check("hoisted roles with a colour", wanted(), { headers: ["Mods"] });
 // (the plugin makes its lists in a timer, and says "?", not known yet, until then)
 check("the first paint is told: not known yet", C.userColor("roleHeader", "", "", "Mods"), "?");
-await new Promise(resolve => setTimeout(resolve, 100));
+while (timers.length) timers.shift()();
 check("which it colours", C.userColor("roleHeader", "", "", "Mods"), String(0xabcdef));
 stored.set("RoleColorEverywhere.memberList", false);
 check("none with that setting off", wanted(), { headers: [] });

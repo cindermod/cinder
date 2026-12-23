@@ -20,8 +20,8 @@ Asset names say what they are and for which os-arch (os-arch as the installers n
   cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder) + VERSION
   vpcore-windows-<arch>.dll              the Windows runtime
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
-  cinder-linux-<arch>.tar.gz             libcinder.so + cinder-scan (static) + the patcher (patcher/*.py) + VERSION
-                                         + LICENSE + THIRD_PARTY_NOTICES.md
+  cinder-linux-<arch>.tar.gz             libcinder.so + cinder-scan (static) + the patcher (linux.py's
+                                         app_modules) + VERSION + LICENSE + THIRD_PARTY_NOTICES.md
   CinderInstaller-macos-<arch>.zip       "Cinder Installer.app" (carries Cinder.app), driven by its CLI
 
 Windows and Linux use x86_64 / aarch64, macOS arm64 / x86_64. Today's builds are windows-x86_64
@@ -37,7 +37,7 @@ https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--n
 short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
 update notice; older installers ignore them.
 """
-import argparse, datetime, glob, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
+import argparse, datetime, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.join(REPO, "patcher"))
 from buildinfo import sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
 sys.path.insert(0, HERE)
 import dl_page  # noqa: E402
+from linux import app_modules  # noqa: E402  (what linux.py --install copies)
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
 ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
                       r"\.(?P<ext>zip|dll|exe|tar\.gz)")
@@ -206,8 +207,8 @@ def collect(dist):
             # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
             for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
                 t.add(os.path.join(REPO, doc), doc)
-            for py in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))):
-                t.add(py, "patcher/" + os.path.basename(py))
+            for name in app_modules(os.path.join(REPO, "patcher")):
+                t.add(os.path.join(REPO, "patcher", name), "patcher/" + name)
             # The self-update's shared half (patcher/linux_update.py imports it from next to itself)
             upd = os.path.join(REPO, "launcher", "updater.py")
             if os.path.isfile(upd):

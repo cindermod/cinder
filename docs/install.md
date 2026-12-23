@@ -45,9 +45,11 @@ open at the end. See [Modes](#modes) to override that choice.
 
 | System | Command |
 |---|---|
-| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli` |
-| Fedora | `sudo dnf install curl python3 tar brotli` |
-| Arch | `sudo pacman -S --needed curl python tar brotli` |
+| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli openssh-client` |
+| Fedora | `sudo dnf install curl python3 tar brotli openssh` |
+| Arch | `sudo pacman -S --needed curl python tar brotli openssh` |
+
+`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
@@ -155,7 +157,7 @@ pure Python, the same bytes for the same inputs).
 
 The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
-(`python3`, `python3-brotli | brotli`, `curl | wget`, `tar`, `zenity`), so the installer never has to ask for
+(`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`), so the installer never has to ask for
 sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
@@ -192,7 +194,7 @@ exists yet.
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|
 | windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, licenses/), `vpcore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
-| linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, cinder-scan, patcher/*.py, VERSION, LICENSE, THIRD_PARTY_NOTICES.md) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ on the machine; cinder-scan (the scanner) is a static binary |
+| linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, cinder-scan, the patcher modules Linux uses, VERSION, LICENSE, THIRD_PARTY_NOTICES.md) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ on the machine; cinder-scan (the scanner) is a static binary |
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
 
@@ -650,7 +652,7 @@ the draft and the `/dl` upload are published by hand.
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
      (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
-     which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
+     which is harmless). HTTPS only. The folder has to be signed first (docs/updater.md, "Signing a release").
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
 
@@ -699,9 +701,9 @@ that drops the x bit.
 What several files need is kept in one place where they can share code:
 - `sha256_file` is `patcher/buildinfo.py`'s; `linux.py` and `install/make_manifest.py` import it.
 - `patcher_hash` is one hasher in `buildinfo.py` over two file lists, because each list keys its own
-  cache. `linux.py` hashes every patcher module for `symbols-cache.json`. The Windows and macOS
-  builds hash `buildinfo.PATCHER_FILES` for `build.json`: the modules their scan runs, which the frozen
-  `Cinder.exe` ships. One list would make every install rescan or rebuild once for nothing.
+  cache. `linux.py` hashes the modules the Linux app is made of (`app_modules`) for
+  `symbols-cache.json`. The Windows and macOS builds hash `buildinfo.PATCHER_FILES` for `build.json`:
+  the modules their scan runs, which the frozen `Cinder.exe` ships. One list would make every install rescan or rebuild once for nothing.
   `test_pkg_hints.py` pins both digests.
 - Package hints: `linux.py` `PKGS`/`INSTALL_CMD` is the table. `install.sh` (`pkg_names`, `pkg_cmd`)
   and `install-linux.sh` (`pkgs_for`) are standalone shell, so they keep their own

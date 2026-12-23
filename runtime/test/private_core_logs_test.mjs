@@ -36,6 +36,7 @@ const KNOWN = {
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],
+    "core/settings.cpp": ["using_now"],
     "core/settings_entry.cpp": ["s"],
     "core/symbols.cpp": ["name", "what"],
     "core/updater_native.cpp": ["action.c_str()", 'req.contains("build") ? build.c_str() : ""', "mode.c_str()", "state.c_str()",

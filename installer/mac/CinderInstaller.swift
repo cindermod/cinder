@@ -433,7 +433,10 @@ let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userp
 let ourNames = ["progress.txt", "progress.txt.tmp", ".log." + String(repeating: "[0-9A-Za-z]", count: 6), "progress-detail.txt",
                 "stock-allowed", "takeover.json", "takeover.json.tmp", "takeover.json.broken", "takeover.json.broken-[1-9]",
                 "takeover.json.broken-[1-9][0-9]", "build-result.txt", "wait-cancel", "launcher.lock"]
-let dataNames = ["settings.json", "settings.json.tmp", "datastore.json", "datastore.json.tmp",
+// settings.json.damaged-<unix time in milliseconds>-<0 to 99> is what the runtime keeps of settings it can't read.
+let damaged = "settings.json.damaged-" + String(repeating: "[0-9]", count: 13)
+let dataNames = ["settings.json", "settings.json.tmp", damaged + "-[0-9]", damaged + "-[1-9][0-9]",
+                 "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp",
                  "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "notification-log.json",
                  "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "import-vencord.json",
                  "import-vencord.imported.json", "vpcore.log", "vpcore.log.1", "launcher.log", "launcher.log.1", "install.log",

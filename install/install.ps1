@@ -61,6 +61,7 @@ foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes',
 }
 foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Variable -Name $n -Value ([string]$Bound[$n]) }
 
+$ReleaseKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
 $CinderDefaultBase = 'https://cinder.inimi.dev/dl'
 $CinderBaseUrl = if ($env:CINDER_BASE_URL) { $env:CINDER_BASE_URL } else { $CinderDefaultBase }
 if ($CinderBaseUrl -match '^file:///?(.+)$') { $CinderBaseUrl = $Matches[1] }
@@ -964,6 +965,23 @@ function Get-Text([string]$Url) {
     try { return (New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() } finally { $resp.Close() }
 }
 
+# A small file as it is, byte for byte; more than $Max bytes is an error.
+function Get-Bytes([string]$Url, [int]$Max) {
+    $src = Resolve-Source $Url
+    $resp = $null
+    if ($src.ContainsKey('file')) { $in = [IO.File]::OpenRead($src.file) }
+    else { Log "GET $Url"; $resp = Open-Url $src.fetch; $in = $resp.GetResponseStream() }
+    $all = New-Object IO.MemoryStream
+    try {
+        $buf = New-Object byte[] 65536
+        while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            $all.Write($buf, 0, $n)
+            if ($all.Length -gt $Max) { throw "more than $Max bytes" }
+        }
+    } finally { $in.Dispose(); if ($resp) { $resp.Close() } }
+    return , $all.ToArray()
+}
+
 function Head-Size([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return (Get-Item -LiteralPath $src.file).Length }
@@ -1010,14 +1028,155 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
     }
 }
 
+# ---- the release's signature, for a Windows without ssh-keygen (it is an optional part). Ed25519 as in RFC 8032,
+# checking only: everything here is public. launcher/tests/test_installer_signature.py has the official test vectors.
+function Ed-Int([byte[]]$B) { return New-Object Numerics.BigInteger (, [byte[]]($B + [byte]0)) }   # little-endian, never negative
+function Ed-Mod($A) { $r = [Numerics.BigInteger]::Remainder($A, $EdP); if ($r.Sign -lt 0) { $r += $EdP }; return $r }
+function Ed-Inv($A) { return [Numerics.BigInteger]::ModPow($A, $EdP - 2, $EdP) }
+function Ed-Add($P, $Q) {
+    $a = ($P[1] - $P[0]) * ($Q[1] - $Q[0]) % $EdP; $b = ($P[1] + $P[0]) * ($Q[1] + $Q[0]) % $EdP
+    $c = 2 * $P[3] * $Q[3] % $EdP * $EdD % $EdP; $d = 2 * $P[2] * $Q[2] % $EdP
+    $e = $b - $a; $f = $d - $c; $g = $d + $c; $h = $b + $a
+    return , @(($e * $f % $EdP), ($g * $h % $EdP), ($f * $g % $EdP), ($e * $h % $EdP))
+}
+function Ed-Mul($S, $P) {
+    $q = @([Numerics.BigInteger]::Zero, [Numerics.BigInteger]::One, [Numerics.BigInteger]::One, [Numerics.BigInteger]::Zero)
+    while ($S.Sign -gt 0) { if (-not $S.IsEven) { $q = Ed-Add $q $P }; $P = Ed-Add $P $P; $S = [Numerics.BigInteger]::Divide($S, 2) }
+    return , $q
+}
+# The point of 32 bytes. $null when they are none, or not in the one form that is allowed.
+function Ed-Point([byte[]]$B) {
+    $c = [byte[]]$B.Clone(); $odd = $c[31] -shr 7; $c[31] = $c[31] -band 127; $y = Ed-Int $c
+    if ($y -ge $EdP) { return $null }
+    $x2 = Ed-Mod (($y * $y - 1) * (Ed-Inv (Ed-Mod ($EdD * $y * $y + 1))))
+    $x = [Numerics.BigInteger]::ModPow($x2, ($EdP + 3) / 8, $EdP)
+    if ((Ed-Mod ($x * $x - $x2)).Sign) { $x = $x * $EdI % $EdP }
+    if ((Ed-Mod ($x * $x - $x2)).Sign -or ($x.IsZero -and $odd)) { return $null }
+    if ([int](-not $x.IsEven) -ne $odd) { $x = $EdP - $x }
+    return , @($x, $y, [Numerics.BigInteger]::One, ($x * $y % $EdP))
+}
+function Test-Ed25519([byte[]]$Public, [byte[]]$Message, [byte[]]$Signature) {
+    if ($Public.Length -ne 32 -or $Signature.Length -ne 64) { return $false }
+    # (the functions above see these four: they are only called from here)
+    $EdP = [Numerics.BigInteger]::Pow(2, 255) - 19
+    $EdL = [Numerics.BigInteger]::Pow(2, 252) + [Numerics.BigInteger]::Parse('27742317777372353535851937790883648493')
+    $EdD = Ed-Mod (-121665 * (Ed-Inv ([Numerics.BigInteger]121666)))
+    $EdI = [Numerics.BigInteger]::ModPow(2, ($EdP - 1) / 4, $EdP)
+    $a = Ed-Point $Public; $r = Ed-Point $Signature[0..31]; $s = Ed-Int $Signature[32..63]
+    if ($null -eq $a -or $null -eq $r -or $s -ge $EdL) { return $false }
+    $sha = [Security.Cryptography.SHA512]::Create()
+    try { $k = [Numerics.BigInteger]::Remainder((Ed-Int $sha.ComputeHash([byte[]]($Signature[0..31] + $Public + $Message))), $EdL) }
+    finally { $sha.Dispose() }
+    $base = Ed-Point ([byte[]](@(0x58) + @(0x66) * 31))
+    $left = Ed-Mul $s $base; $right = Ed-Add $r (Ed-Mul $k $a)
+    return (Ed-Mod ($left[0] * $right[2] - $right[0] * $left[2])).IsZero -and (Ed-Mod ($left[1] * $right[2] - $right[1] * $left[2])).IsZero
+}
+
+# (PowerShell's own -ceq and -cne ignore NUL and some other characters in text)
+function Same-Bytes([byte[]]$A, [byte[]]$B) { return [string]::Equals([BitConverter]::ToString($A), [BitConverter]::ToString($B), [StringComparison]::Ordinal) }
+
+# $Count fields of an SSH signature, each with its length in front, and nothing after them.
+function Read-SshFields([byte[]]$B, [int]$Count) {
+    $all = New-Object Collections.ArrayList; $at = 0
+    for ($i = 0; $i -lt $Count; $i++) {
+        if ($B.Length - $at -lt 4) { throw 'cut short' }
+        $n = [long]$B[$at] * 16777216 + [long]$B[$at + 1] * 65536 + [long]$B[$at + 2] * 256 + $B[$at + 3]; $at += 4
+        if ($n -gt $B.Length - $at) { throw 'cut short' }
+        $part = New-Object byte[] $n; [Array]::Copy($B, $at, $part, 0, $n); [void]$all.Add($part); $at += $n
+    }
+    if ($at -ne $B.Length) { throw 'something after the end' }
+    return , $all
+}
+
+# Throws unless $Signature is what `ssh-keygen -Y sign -n $Space` makes of $Data with the key $Key
+# (OpenSSH's PROTOCOL.sshsig, the same checks as verify_manifest in launcher/updater.py).
+function Assert-SshSignature([byte[]]$Data, [byte[]]$Signature, [string]$Space, [string]$Key) {
+    $armor = '\A-----BEGIN SSH SIGNATURE-----\r?\n([A-Za-z0-9+/=\r\n]+)\n-----END SSH SIGNATURE-----\s*\z'
+    if ([Text.Encoding]::ASCII.GetString($Signature) -cnotmatch $armor) { throw 'not an SSH signature' }
+    $blob = [Convert]::FromBase64String($Matches[1])
+    if ($blob.Length -lt 11 -or -not (Same-Bytes $blob[0..9] ([byte[]](83, 83, 72, 83, 73, 71, 0, 0, 0, 1)))) { throw 'not a version 1 SSH signature' }
+    $f = Read-SshFields ([byte[]]$blob[10..($blob.Length - 1)]) 5   # key, purpose, reserved, hash, signature
+    # The signature names its own key, purpose and hash: none of them is taken on trust.
+    if (-not (Same-Bytes $f[0] ([Convert]::FromBase64String(($Key -split ' ')[1])))) { throw 'made with another key' }
+    $ascii = [Text.Encoding]::ASCII; $sha512 = Same-Bytes $f[3] $ascii.GetBytes('sha512')
+    if (-not (Same-Bytes $f[1] $ascii.GetBytes($Space)) -or $f[2].Length -or -not ($sha512 -or (Same-Bytes $f[3] $ascii.GetBytes('sha256')))) { throw 'made for something else' }
+    $public = Read-SshFields $f[0] 2; $raw = Read-SshFields $f[4] 2
+    foreach ($kind in $public[0], $raw[0]) { if (-not (Same-Bytes $kind $ascii.GetBytes('ssh-ed25519'))) { throw 'not an Ed25519 signature' } }
+    $sha = if ($sha512) { [Security.Cryptography.SHA512]::Create() } else { [Security.Cryptography.SHA256]::Create() }
+    try { $digest = $sha.ComputeHash($Data) } finally { $sha.Dispose() }
+    $signed = New-Object IO.MemoryStream
+    $signed.Write([Text.Encoding]::ASCII.GetBytes('SSHSIG'), 0, 6)
+    foreach ($part in $f[1], $f[2], $f[3], $digest) {
+        $n = [BitConverter]::GetBytes([int]$part.Length); [Array]::Reverse($n)
+        $signed.Write($n, 0, 4); $signed.Write($part, 0, $part.Length)
+    }
+    if (-not (Test-Ed25519 $public[1] $signed.ToArray() $raw[1])) { throw 'not made for this release' }
+}
+
 # ---- the release manifest
+
+# Windows' own ssh-keygen. A 32-bit PowerShell finds the real System32 under the name Sysnative.
+function Ssh-Keygen {
+    $dir = [Environment]::SystemDirectory
+    if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { $dir = Join-Path $env:SystemRoot 'Sysnative' }
+    return Join-Path $dir 'OpenSSH\ssh-keygen.exe'
+}
+
+# Whether it can check signatures: OpenSSH before 8.1 has no -Y.
+function Can-SshVerify([string]$Exe) {
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return $false }
+    $i = New-Object Diagnostics.ProcessStartInfo $Exe, '-Y x'
+    $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardError = $true
+    try { $proc = [Diagnostics.Process]::Start($i) } catch { Log "ssh-keygen doesn't start: $($_.Exception.Message)"; return $false }
+    try { return $proc.StandardError.ReadToEnd() -notmatch "option -- '?Y" } finally { $proc.Dispose() }
+}
+
+function Get-VerifiedManifest {
+    if ($CinderBaseUrl -notmatch '^https://') { return Get-Text (Join-Url 'manifest.json') }
+    if (-not $ReleaseKey) { throw 'this script has no release key, so it can not check a release' }
+    $verifier = Ssh-Keygen
+    $allowed = Join-Path $script:Work 'release-allowed'
+    $sig = Join-Path $script:Work 'manifest.json.sig'
+    [IO.File]::WriteAllText($allowed, "cinder $ReleaseKey" + [char]10, [Text.Encoding]::ASCII)
+    $bytes = Get-Bytes (Join-Url 'manifest.json') 4194304
+    $sigBytes = Get-Bytes (Join-Url 'manifest.json.sig') 16384
+    if (-not (Can-SshVerify $verifier)) {
+        Log 'no ssh-keygen that can check signatures: checking the release signature here'
+        try { Assert-SshSignature $bytes $sigBytes 'cinder-release-json' $ReleaseKey }
+        catch { throw "Release signature verification failed: $($_.Exception.Message)" }
+        return [Text.Encoding]::UTF8.GetString($bytes)
+    }
+    [IO.File]::WriteAllBytes($sig, $sigBytes)
+    # PowerShell pipelines recode strings. Feed the original manifest bytes directly to OpenSSH.
+    # In a console set to UTF-8, .NET Framework would write a byte order mark before them.
+    $proc = New-Object Diagnostics.Process
+    $console = [Console]::InputEncoding
+    $mark = $console.GetPreamble().Length -gt 0
+    try {
+        if ($mark) { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false }
+        $proc.StartInfo.FileName = $verifier
+        $proc.StartInfo.Arguments = "-Y verify -f ""$allowed"" -I cinder -n cinder-release-json -s ""$sig"""
+        $proc.StartInfo.UseShellExecute = $false
+        $proc.StartInfo.CreateNoWindow = $true
+        $proc.StartInfo.RedirectStandardInput = $true
+        [void]$proc.Start()
+        try { $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length) }
+        finally { $proc.StandardInput.BaseStream.Close() }
+        if (-not $proc.WaitForExit(15000)) { $proc.Kill(); throw 'Release verification timed out' }
+        if ($proc.ExitCode -ne 0) { throw 'Release signature verification failed' }
+    } finally { $proc.Dispose(); if ($mark) { [Console]::InputEncoding = $console } }
+    return [Text.Encoding]::UTF8.GetString($bytes)
+}
+
 function Load-Manifest {
     Check-Base
-    try { $script:Man = (Get-Text (Join-Url 'manifest.json')) | ConvertFrom-Json }
+    try { $script:Man = (Get-VerifiedManifest) | ConvertFrom-Json }
+    catch [System.OperationCanceledException] { throw }      # (Fail has said it)
     catch { Fail "could not read the Cinder manifest at $(Join-Url 'manifest.json'): $($_.Exception.Message)" }
     if ($script:Man.schema -ne 1 -or $script:Man.name -ne 'cinder') { Fail 'Setup stopped because the release file is not a valid Cinder manifest (schema 1).' }
     $script:Release = $script:Man.version
     $script:ReleaseBuild = $script:Man.build
+    if ($script:Release -notmatch '^\d+\.\d+\.\d+\z') { Fail 'Setup stopped because the release has no valid version number.' }
     Log "manifest: Cinder $($script:Release) ($($script:ReleaseBuild))"
 }
 
@@ -1044,6 +1203,13 @@ function Needs-NewCinder([string]$Installed, [string]$Need) {
     $mine = ($Installed -split '[+-]')[0]
     if ($mine -notmatch '^\d+\.\d+\.\d+$' -or $Need -notmatch '^\d+\.\d+\.\d+$') { return $false }
     return -not (Version-Ge $mine $Need)
+}
+
+# This release is older than the installed Cinder. A signature never runs out, so an old release that is
+# offered again still has a good one: only this comparison keeps it from going over a newer Cinder.
+function Older-Release {
+    $mine = ([string]$script:InstalledVersion -split '[+-]')[0]
+    return $mine -match '^\d+\.\d+\.\d+\z' -and -not (Version-Ge $script:Release $mine)
 }
 
 function Supported([string]$Build) {
@@ -1273,6 +1439,11 @@ function Show-Facts {
 function Do-Install {
     Banner 'installer - windows'
     Load-Manifest
+    if (Older-Release) {
+        $said = "Cinder $($script:InstalledVersion) is installed. The download server offers an older one ($($script:Release))"
+        if ($Update) { Section 'Up to date'; Say "  $said, so nothing changes."; return }
+        Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings stay), then install it."
+    }
     Find-Phoenix
     Show-Facts
     if ($script:Man.missing -contains $script:OsArch) {
@@ -1834,7 +2005,7 @@ function Remove-Cinder {
     foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'), (Join-Path $script:CinderHome 'updates'), "$($script:AppDir).prev", "$($script:AppDir).new", "$($script:AppDir).failed")) {
         if (Test-Path -LiteralPath $d) { Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force } }
     }
-    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
+    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
         $p = Join-Path $script:CinderHome $f
         if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
     }
@@ -1861,6 +2032,10 @@ function Do-CheckUpdate {
     if (-not $script:Record.Count) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
     Load-Manifest
+    if (Older-Release) {   # what it says about Discord is older than this Cinder too: no reason to pause or ask
+        Say "Cinder $($script:InstalledVersion) is installed. The download server offers an older one ($($script:Release)), so nothing changes."
+        return
+    }
     Find-Phoenix
     $current = $script:PhxVersion
     $offered = $null
@@ -1889,7 +2064,7 @@ function Do-CheckUpdate {
         $cfg = $script:LCfg
         # -Gui never installs: if only the new release supports $target, Cinder stays paused for it and
         # the launcher's updater is asked to check; it asks the user before installing that release
-        # (the release manifest is not signed yet; TODO: may ask for 'install' again once it is) and
+        # even with a valid signature, and
         # unpauses once it is in.
         if ($Gui -and (Needs-NewCinder $script:InstalledVersion $c.cinder)) {
             if (-not $cfg['pin']) { $cfg['paused'] = $target }

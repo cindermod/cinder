@@ -480,8 +480,9 @@ class Linux(Platform):
         return names, syms, fields, [tuple(e) for e in errors + ferrors]
 
     def scanner_id(self, kind, helper):
-        """What made the map, for its checks: the helper's sha256, or the
-        patcher's hash as linux.py keys its scan cache by."""
+        """What made the map, for its checks: the helper's sha256, or
+        a hash over every patcher module, the finders included. (Not the hash linux.py keys its scan
+        cache by: that one covers only the modules of the Linux app.)"""
         import patchmap
         if kind == "cinder-scan":
             return f"cinder-scan sha256:{patchmap.sha256_file(helper)}"
