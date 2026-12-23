@@ -177,7 +177,7 @@ Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
 | --- | --- | --- | --- |
 | `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, Linux). When a new Discord build appears (macOS). To download a release | The file's name | The Updater plugin's settings, `cinder --updates off` on Linux |
 | `https://cinder.inimi.dev/maps` | A new Discord build, or a map that is out of date (Windows, Linux) | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off` |
-| `https://discord.com/api/updates` and `https://*.dl2.discordapp.net` | The installer looks for or downloads Phoenix | The version's name | Have Discord install Phoenix |
+| `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix | The version's name | Have Discord install Phoenix |
 
 As with any download, the server also sees your IP address and the name of the program that asks. No account
 data, messages, ids or plugin lists are sent.

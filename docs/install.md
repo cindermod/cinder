@@ -45,9 +45,11 @@ open at the end. See [Modes](#modes) to override that choice.
 
 | System | Command |
 |---|---|
-| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli` |
-| Fedora | `sudo dnf install curl python3 tar brotli` |
-| Arch | `sudo pacman -S --needed curl python tar brotli` |
+| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli openssh-client` |
+| Fedora | `sudo dnf install curl python3 tar brotli openssh` |
+| Arch | `sudo pacman -S --needed curl python tar brotli openssh` |
+
+`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
@@ -155,7 +157,7 @@ pure Python, the same bytes for the same inputs).
 
 The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
-(`python3`, `python3-brotli | brotli`, `curl | wget`, `tar`, `zenity`), so the installer never has to ask for
+(`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`), so the installer never has to ask for
 sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
@@ -359,7 +361,9 @@ when a Phoenix the script installed is older than the tested pin, the script off
    `https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=..&platform=win|linux|osx&arch=x64|arm64`
    (`full.url`, `full.package_sha256`, `full.host_version`; size from a HEAD request).
 
-Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` URLs are accepted. The download is its own
+Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` and `https://dl.discordapp.net/distro/phoenix/...` URLs are
+accepted: Discord names either server for the same package. A build with another address is left out, and the installer
+says so. The download is its own
 step with a progress bar, then size and SHA-256 are checked. A `.distro` is a brotli-compressed tar
 whose app is under `files/`, unpacked with `tar --strip-components=1 files` (`tar.exe` on Windows)
 after a brotli decoder:
@@ -574,12 +578,22 @@ the draft and the `/dl` upload are published by hand.
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
    `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
+   The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
+   `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand. After the
+   first release, add `--older ../rel/online`, a copy of the tree that is online now, so that it lists the older
+   versions. Give the draft the same `--older`: `SHA256SUMS` covers the page.
+
+   Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
+   download yet.
 4. **Check** before the draft:
    - no MISSING line and no Warnings. Every asset that records its build must say
      `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
      in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
      installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
      uncommitted changes has to be built again;
+   - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
+     ([before a release](patch-maps.md#before-a-release)). Stop when one is behind: it has to be signed and published
+     before the release;
    - the notes read well (edit them on the draft if needed);
    - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
      (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
@@ -591,7 +605,7 @@ the draft and the `/dl` upload are published by hand.
 
    ```
    git worktree add ../cinder-release origin/main && cd ../cinder-release
-   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft --signed ../rel/dl --tested CODE
+   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft --new-maps ../rel/maps --signed ../rel/dl --tested CODE
    ```
 
    It takes the time and `--min-updater` from the signed release, makes the release again and stops when a byte differs
@@ -611,7 +625,9 @@ the draft and the `/dl` upload are published by hand.
      github.com/cindermod/cinder;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
-   - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
+   - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings;
+   - a published patch map is behind this commit's finders. Add `--new-maps DIR` with the maps made again from this
+     commit ([before a release](patch-maps.md#before-a-release)).
 
    Then it creates a DRAFT
    release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
@@ -620,7 +636,7 @@ the draft and the `/dl` upload are published by hand.
 7. **Publish, by hand**:
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
-     The website has no download button yet.
+     The website has no download button yet; https://cinder.inimi.dev/dl/ shows the page from step 3.
    - The one-line installers and Cinder's updater read only the `/dl` tree
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`), so a release is
      not out for existing installs until the `/dl` tree is uploaded. CinderInstaller.exe reads only the
@@ -628,7 +644,7 @@ the draft and the `/dl` upload are published by hand.
    - Keep a copy of the `/dl` tree that is online now, so it can be put back as a whole. Files that are
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
-     (the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
+     (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
      which is harmless). HTTPS only. The folder has to be signed first (docs/updater.md, "Signing a release").
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.

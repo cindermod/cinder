@@ -32,7 +32,8 @@
 # detail is always written to install.log.
 #
 # Everything comes from CINDER_BASE_URL over HTTPS and is checked against the manifest's SHA-256;
-# Phoenix only from https://*.dl2.discordapp.net/distro/phoenix/, checked the same way.
+# Phoenix only from https://*.dl2.discordapp.net/distro/phoenix/ and https://dl.discordapp.net/distro/phoenix/,
+# checked the same way.
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local
 # folder (or file:///C:/folder) with a release in it; such a base is never saved.
 # This file is ASCII on purpose: Windows PowerShell 5.1 reads a script without a BOM as ANSI.
@@ -878,8 +879,16 @@ function Join-Url([string]$Rel) {
     return Join-Path $CinderBaseUrl ($Rel -replace '/', '\')
 }
 
+# Discord's package servers only: its feed names either of the two for the same package. install.sh, make_manifest.py and
+# tools/discord_manifests.py have the same rule (tools/test_package_address.py compares them).
 function Discord-UrlOk([string]$Url) {
-    return $Url -match '^https://[A-Za-z0-9.-]+\.dl2\.discordapp\.net/distro/phoenix/[^?#\s]+$'
+    return $Url -cmatch '^https://(?:[a-z0-9-]+\.dl2|dl)\.discordapp\.net/distro/phoenix/[A-Za-z0-9._/-]+\z' -and -not $Url.Contains('..')
+}
+
+# A Discord build that isn't offered because of its address: said, not only logged.
+function Say-PassedOver([string]$What, [string]$Url) {
+    Log "skipping $What`: $Url is not an address of Discord's package servers"
+    Say "  Left out $What`: Cinder doesn't know the address Discord gave for it. Please report this."
 }
 
 # A URL's stand-in under CINDER_FIXTURES (dry run only).
@@ -1020,18 +1029,42 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
 }
 
 # ---- the release manifest
+
+# Windows' own ssh-keygen. A 32-bit PowerShell finds the real System32 under the name Sysnative.
+function Ssh-Keygen {
+    $dir = [Environment]::SystemDirectory
+    if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { $dir = Join-Path $env:SystemRoot 'Sysnative' }
+    return Join-Path $dir 'OpenSSH\ssh-keygen.exe'
+}
+
+# Whether it can check signatures: OpenSSH before 8.1 has no -Y.
+function Can-SshVerify([string]$Exe) {
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return $false }
+    $i = New-Object Diagnostics.ProcessStartInfo $Exe, '-Y x'
+    $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardError = $true
+    try { $proc = [Diagnostics.Process]::Start($i) } catch { Log "ssh-keygen doesn't start: $($_.Exception.Message)"; return $false }
+    try { return $proc.StandardError.ReadToEnd() -notmatch "option -- '?Y" } finally { $proc.Dispose() }
+}
+
 function Get-VerifiedManifest {
     if ($CinderBaseUrl -notmatch '^https://') { return Get-Text (Join-Url 'manifest.json') }
     if (-not $ReleaseKey) { throw 'this script has no release key, so it can not check a release' }
-    $verifier = Join-Path ([Environment]::SystemDirectory) 'OpenSSH\ssh-keygen.exe'
+    $verifier = Ssh-Keygen
+    if (-not (Can-SshVerify $verifier)) {
+        Fail 'Setup stopped because this Windows has no ssh-keygen that can check a release (OpenSSH 8.1 or newer). Add "OpenSSH Client" under Settings > System > Optional features and run setup again.'
+    }
     $allowed = Join-Path $script:Work 'release-allowed'
     $sig = Join-Path $script:Work 'manifest.json.sig'
     [IO.File]::WriteAllText($allowed, "cinder $ReleaseKey" + [char]10, [Text.Encoding]::ASCII)
     $bytes = Get-Bytes (Join-Url 'manifest.json') 4194304
     [IO.File]::WriteAllBytes($sig, (Get-Bytes (Join-Url 'manifest.json.sig') 16384))
     # PowerShell pipelines recode strings. Feed the original manifest bytes directly to OpenSSH.
+    # In a console set to UTF-8, .NET Framework would write a byte order mark before them.
     $proc = New-Object Diagnostics.Process
+    $console = [Console]::InputEncoding
+    $mark = $console.GetPreamble().Length -gt 0
     try {
+        if ($mark) { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false }
         $proc.StartInfo.FileName = $verifier
         $proc.StartInfo.Arguments = "-Y verify -f ""$allowed"" -I cinder -n cinder-release-json -s ""$sig"""
         $proc.StartInfo.UseShellExecute = $false
@@ -1042,13 +1075,14 @@ function Get-VerifiedManifest {
         finally { $proc.StandardInput.BaseStream.Close() }
         if (-not $proc.WaitForExit(15000)) { $proc.Kill(); throw 'Release verification timed out' }
         if ($proc.ExitCode -ne 0) { throw 'Release signature verification failed' }
-    } finally { $proc.Dispose() }
+    } finally { $proc.Dispose(); if ($mark) { [Console]::InputEncoding = $console } }
     return [Text.Encoding]::UTF8.GetString($bytes)
 }
 
 function Load-Manifest {
     Check-Base
     try { $script:Man = (Get-VerifiedManifest) | ConvertFrom-Json }
+    catch [System.OperationCanceledException] { throw }      # (Fail has said it)
     catch { Fail "could not read the Cinder manifest at $(Join-Url 'manifest.json'): $($_.Exception.Message)" }
     if ($script:Man.schema -ne 1 -or $script:Man.name -ne 'cinder') { Fail 'Setup stopped because the release file is not a valid Cinder manifest (schema 1).' }
     $script:Release = $script:Man.version
@@ -1104,7 +1138,8 @@ function Phoenix-Offers {
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if ($d -and $script:Side -eq 'stable') {   # the release's tested builds are stable's
         foreach ($b in $d.Value.builds.PSObject.Properties) {
-            if (-not $b.Value.PSObject.Properties['url'] -or -not (Discord-UrlOk $b.Value.url)) { continue }
+            if (-not $b.Value.PSObject.Properties['url']) { continue }
+            if (-not (Discord-UrlOk $b.Value.url)) { Say-PassedOver "Phoenix $($b.Name)" $b.Value.url; continue }
             $offers += [pscustomobject]@{ Label = "Phoenix $($b.Name) (tested with Cinder: $($b.Value.status))"; Version = $b.Name
                 Url = $b.Value.url; Sha = $b.Value.sha256; Size = [long]$b.Value.size; Supported = (Supported $b.Name)
                 Pinned = ($b.Name -eq $d.Value.pin); Channel = 'pinned' }
@@ -1115,10 +1150,12 @@ function Phoenix-Offers {
     foreach ($ch in $chs) {
         try { $j = (Get-Text "$($DiscordApi)?channel=$ch&platform=win&arch=$cdn") | ConvertFrom-Json } catch { Log "latest $ch`: $($_.Exception.Message)"; continue }
         $url = $j.full.url
-        if (-not (Discord-UrlOk $url)) { Log "skipping $ch`: $url is not on Discord's package host"; continue }
+        if (-not $url) { Log "skipping $ch`: no package in Discord's answer"; continue }
+        if (-not (Discord-UrlOk $url)) { Say-PassedOver "Discord's latest $ch version" $url; continue }
         if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
         $v = ($j.full.host_version -join '.')
-        if ($offers | Where-Object { $_.Url -eq $url }) { continue }
+        $at = $url -replace '^https://[^/]+'   # the same package, whichever of the servers it is on
+        if ($offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at }) { continue }
         $sup = Supported $v
         $t = if ($sup) { "supported by Cinder $($script:Release)" } else { 'not tested with Cinder yet' }
         $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $j.full.package_sha256

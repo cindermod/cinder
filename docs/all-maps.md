@@ -18,7 +18,7 @@ canary moved to 2.0.102109 and nobody has a map for it: Windows x64, Linux x64, 
 ## What it does for each build
 
 1. **Looks up** stable, ptb and canary for Windows, Linux and Mac, x64 and arm64, in Discord's own manifest feed.
-2. **Skips what is done.** A map is made again when Discord changed the build, or when the finders changed. If the new map says the same as the old one, the old one stays, with its signature.
+2. **Skips what is done.** A map is made again when Discord changed the build, or when the finders changed. If the new map says the same as the old one, the old one stays, with its signature. A map that another key than this Cinder's (`patcher/map_pubkey.py`) signed is made again, too.
 3. **Downloads** Discord's package from Discord's own servers and checks its sha256. A download that was cut off goes on where it stopped, also in the next run. A package that is there already is used again.
 4. **Unpacks and scans** in a process of its own, runs the static check, and measures time and peak memory.
 5. **Compares** with the map it replaces, or with the newest older build's, and says what was lost and which plugins that touches. A lost function isn't always a lost feature, because some have a second way, so it says "may not work".
@@ -42,14 +42,20 @@ A target starts to work by itself when `tools/mapplatforms.py` gets an adapter f
 
 Phones aren't in the table yet. They need another kind of check.
 
+## With an AI
+
+`python tools/allmaps.py --ai` waits for an AI, which then has to approve every map and can mend what the finders missed: [ai-maps.md](ai-maps.md).
+
 ## Where everything is
 
 In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 
 | | |
 | --- | --- |
-| `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json` |
+| `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json`, and `finders.txt`: which finders made them, for the check [before a release](patch-maps.md#before-a-release) |
 | `experimental/` | maps that failed the static check |
+| `waiting/`, `rejected/`, `finder-patches/` | with `--ai`: maps no AI has answered yet, maps it said no to, and its changes to the finders |
+| `excerpts/` | a little code around each symbol, to compare the next build with |
 | `replaced/` | the maps that newer ones took the place of |
 | `report.md`, `report.json` | the last run |
 | `logs/` | the last scan of each build |
@@ -66,7 +72,7 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 
 Everything that comes from the internet is treated as if somebody else could have written it (`tools/discord_manifests.py`, `tools/mapplatforms.py`):
 
-- **Addresses:** the manifests only from `updates.discord.com`, packages only from `*.dl2.discordapp.net`, always over https. A redirect to anywhere else isn't followed.
+- **Addresses:** the manifests only from `updates.discord.com`, packages only from `*.dl2.discordapp.net` and `dl.discordapp.net` (there only below `/distro/phoenix/`), always over https. A redirect to anywhere else isn't followed.
 - **The manifest:** the build number, the sha256, the size and the address are checked before anything uses them. A manifest of more than 1 MB is refused.
 - **Downloads** stop at the size in the manifest, and never go over 1 GB.
 - **Unpacking** counts as it goes. It stops at 20 times the package's size or 4 GB, at a file of 2 GB, and at 100,000 files. Discord's largest package today is 0.36 GB and unpacks to 1.0 GB. Only ordinary files are written, never outside the folder. A package with parts that Discord's don't have is refused.
@@ -87,7 +93,7 @@ python tools/allmaps.py clean --older-than 7d --yes       # for a timer
 
 It deletes the folders of runs and packages whole, with everything in them, so don't keep files of your own in there. It only takes folders that carry the tool's marker with their own random name.
 
-**The maps are unsigned.** The maintainer signs all of them at once, with one password:
+**The maps are unsigned.** The maintainer signs all of them at once:
 
 ```
 python tools/mappipeline.py sign --all <root>/maps
@@ -105,12 +111,22 @@ Nothing in `allmaps.py` signs, publishes or knows a key. It never touches the Di
 | 1 | one or more don't; the report says which and why |
 | 3 | another run is going on in that folder |
 | 4 | the run itself stopped with an error |
+| 5 | with `--ai`: the AI left or never came; what is open waits for the next run |
 
 A build that failed isn't scanned again until its finders change, because the answer would be the same. The exit code stays 1. What can pass by itself (no network, no memory, a full disk) is tried again in the next run.
 
-## Needs
+## What the machine needs
 
-Python 3.11 or newer, `brotli` 1.2 or newer, and the packages in `patcher/requirements-scan.txt`. For Linux maps also `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`. Without it, the Python scan runs. It takes minutes and more than 2 GB.
+```
+python tools/allmaps.py doctor              # what is there and what is missing
+python tools/allmaps.py doctor --install    # offers to get it, one question each
+```
+
+- Python 3.11 or newer, `brotli` 1.2 or newer, and the packages in `patcher/requirements-scan.txt`.
+- For Linux maps `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`, from the same source as this checkout (another one is passed over). Without it the Python scan runs, which takes minutes and more than 2 GB.
+- `doctor --install` installs Python packages for your user only, and builds `cinder-scan` when Rust is there. It never asks for admin rights.
+
+**Memory decides how many scans run at once.** A scan begins when what it needs fits beside the others, with 700 MB to spare. What it needs is what the same kind of scan took on this machine before, with the same scanner (`cinder-scan` or Python). One scan always runs, also with little memory, and the script says when that will be slow. `--jobs N` sets an upper limit.
 
 It runs on Windows, Linux and macOS, and every target can be made on every one of them.
 

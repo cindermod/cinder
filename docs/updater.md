@@ -138,7 +138,7 @@ needs its own signature, so releases don't use it.
    interval.
 4. Builds with a pinned release key authenticate remote manifests before parsing. The launcher and
    `install.ps1` check the signature of `manifest.json`, `install.sh` that of `manifest.txt`. The
-   launcher does it itself; the two scripts need OpenSSH's `ssh-keygen` with `-Y` on the machine and
+   launcher does it itself; the two scripts need OpenSSH's `ssh-keygen` 8.1 or newer on the machine and
    stop without it. A release that was downloaded with another key, or before there was one, is downloaded
    again. "What a signature proves" below has the limits.
 5. A download never reads more than the manifest's size for the file.

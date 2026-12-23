@@ -76,6 +76,9 @@ def publishable(path, pubkey, min_status="verified-static"):
     ok, why = mapverify.live_ok(m)              # verified/supported only with a passing live launch
     if not ok:
         return None, f"no live evidence: {why}"
+    ok, why = mapverify.ai_ok(m)
+    if not ok:
+        return None, why
     return m, None
 
 

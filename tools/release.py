@@ -13,18 +13,24 @@ adds a prebuilt file from another machine (PATH=NAME renames it, e.g.
 OUT (default: a new temp folder) gets:
 
     OUT/dl/        install/make_manifest.py's release folder: install.sh, install.ps1,
-                   manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
+                   index.html, manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
                    https://cinder.inimi.dev/dl serves.
     OUT/assets/    the GitHub release assets (the same bytes as dl/<version>/) and SHA256SUMS
     OUT/notes.md   release notes from the commit titles since the previous v* tag
 
---dry-run (the default) prints the plan and touches no network. --dl-out DIR copies OUT/dl to DIR
+--dry-run (the default) prints the plan and touches no network, except with --maps ADDRESS, which reads
+the patch maps from there. --dl-out DIR copies OUT/dl to DIR
 (new or empty), ready for rsync; it does not rsync. --draft creates a DRAFT release on GitHub
 (token from GITHUB_TOKEN, never printed), uploads the assets and downloads each one back to check
 its size and SHA-256. It needs the /dl folder that was tested and signed (install/sign_release.py), makes
 the same release again and stops when a byte differs. Its manifests and signatures become assets too:
 CinderInstaller.exe finds a newer release through them. Publishing the draft is done by hand on GitHub. Tag: v<version>, version
 from tools/version.py.
+
+A draft also needs published patch maps that aren't behind this commit's finders (tools/mapbehind.py):
+--new-maps DIR has the maps made again from this commit, to compare with. A draft always reads the maps
+from the address that every Cinder uses. A dry run looks at maps only with --maps WHERE, which can be
+another address or a folder. It says what would stop a draft, and still ends with exit code 0.
 
 Standard library only.
 """
@@ -40,6 +46,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
 import check_linux_abi  # noqa: E402
 import make_manifest  # noqa: E402
+import mapbehind  # noqa: E402
 import sign_release  # noqa: E402
 from installer_runtime import QJS_MARK, runtime_evidence  # noqa: E402
 import version as cinder_version  # noqa: E402
@@ -340,7 +347,7 @@ def release_notes(version, messages, prev, names, base_url="https://cinder.inimi
               "```", f"curl -fsSL {base_url}/install.sh | sh      # Linux (x86-64), macOS (Apple silicon)",
               f"irm {base_url}/install.ps1 | iex          # Windows (x64)", "```", "",
               "Or download a file below: " + ", ".join(f"`{n}`" for n in names) + ".",
-              "The files are not signed. Check them against `SHA256SUMS`."]
+              "`manifest.json` and `manifest.txt` are signed. They have the checksum of every file."]
     return "\n".join(lines) + "\n"
 
 
@@ -559,7 +566,8 @@ def build(args):
     # notes / notes_url: what the update notice and the Updater page show of this release.
     manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released,
                                   min_updater=getattr(args, "min_updater", None), notes=update_notes(messages),
-                                  notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}")
+                                  notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
+                                  older=getattr(args, "older", None))
     shutil.rmtree(stage)
     os.makedirs(assets)
     rows = []
@@ -637,7 +645,7 @@ def print_plan(plan, args, out=sys.stdout):
     p(f"  {r['name']:<38} {r['size']:>10} bytes  sha256 {r['sha256']}  (sums of the files above)")
     p()
     p(f"/dl tree (install.sh / install.ps1 read it): {plan['dl']}")
-    p("  install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
+    p("  index.html, install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
       f"{plan['version']}/ ({len(plan['assets']) - 1} files)")
     if plan["manifest_missing"]:
         p(f"  the installers say 'not available yet' on: {', '.join(plan['manifest_missing'])}")
@@ -822,6 +830,32 @@ def local_problems(plan, args):
     return problems
 
 
+def map_report(plan, args):
+    """[(level, map, why)]: how the published patch maps are behind this commit's finders. For a draft always
+    the ones users get: another place can be up to date while theirs is behind."""
+    where = mapbehind.mapapply.DEFAULT_MAP_BASE if args.draft else args.maps
+    return mapbehind.check(where, args.new_maps or [], [r["name"] for r in plan["assets"]], plan["version"])
+
+
+def map_problems(rows, args):
+    """The rows of map_report that stop a draft."""
+    stop = {mapbehind.MUST} | (set() if args.allow_ptb_behind else {mapbehind.PTB})
+    return [f"patch map {name}: {why}" + (" (or --allow-ptb-behind)" if level == mapbehind.PTB else "")
+            for level, name, why in rows if level in stop]
+
+
+def print_maps(rows, args, out=None):
+    out = out or sys.stdout
+    print("Patch maps that are behind this commit's finders:" if rows else
+          "Patch maps: the published ones are up to date with this commit's finders.", file=out)
+    stop = map_problems(rows, args)
+    for row in rows:
+        print(f"  {'STOPS A DRAFT' if map_problems([row], args) else 'only a note  '}  {row[1]}: {row[2]}", file=out)
+    if stop:
+        print("  docs/patch-maps.md, \"Before a release\", says what to do."
+              + ("" if args.draft else " This is a dry run, so it ends with exit code 0 all the same."), file=out)
+
+
 def github_repo_of(url):
     """owner/name of a github.com remote URL (https, ssh:// or git@github.com:owner/name), else None."""
     url = url.strip()
@@ -952,15 +986,20 @@ def main(argv=None):
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", metavar="X.Y.Z",
                     help="installed launchers older than this only report the release (docs/updater.md)")
+    ap.add_argument("--older", metavar="DIR", help="a copy of the /dl tree that is online now: the download page lists its versions")
     ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
                     help="the time in the manifest (UTC, default: now); the same one again gives the same files")
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="print the plan, no network (the default)")
+    mode.add_argument("--dry-run", action="store_true", help="print the plan, no network except with --maps ADDRESS (the default)")
     mode.add_argument("--draft", action="store_true", help="create a DRAFT GitHub release and upload the assets")
     ap.add_argument("--signed", metavar="DIR", help="for --draft: the /dl folder that was tested and signed")
     ap.add_argument("--tested", metavar="CODE", help="for --draft: that folder's code (install/sign_release.py look)")
     ap.add_argument("--dl-out", metavar="DIR", help="also lay out the /dl tree in DIR (new or empty), ready to rsync")
     ap.add_argument("--allow-missing", action="store_true", help="--draft even when some assets are missing")
+    ap.add_argument("--maps", metavar="WHERE", help="for a dry run: look at the patch maps in this folder or at this address "
+                                                    f"(read from there). A draft always looks at {mapbehind.mapapply.DEFAULT_MAP_BASE}")
+    ap.add_argument("--new-maps", action="append", metavar="DIR", help="maps made again from this commit (repeatable)")
+    ap.add_argument("--allow-ptb-behind", action="store_true", help="--draft even when a PTB patch map is behind")
     ap.add_argument("--repo", default=GITHUB_REPO, help=f"default: {GITHUB_REPO}")
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):   # commit titles may hold characters a Windows console code page lacks
@@ -970,6 +1009,10 @@ def main(argv=None):
         ap.error("--released must be a UTC time like 2026-01-31T12:00:00Z")   # (`python -c` on Windows adds a \r)
     if args.version and not make_manifest.VERSION_RE.fullmatch(args.version):
         ap.error("--version must be X.Y.Z")
+
+    if args.draft and args.maps is not None:
+        ap.error("--maps is for a dry run: a draft always looks at the maps users get, "
+                 f"{mapbehind.mapapply.DEFAULT_MAP_BASE}")
 
     gh = branch = None
     if args.draft:
@@ -1009,6 +1052,15 @@ def main(argv=None):
     if args.dl_out:
         copy_dl(plan, args.dl_out)
     print_plan(plan, args)
+    maps = []
+    if args.draft or args.maps:
+        maps = map_report(plan, args)
+        print()
+        print_maps(maps, args)
+    elif args.new_maps:
+        print("\nPatch maps: not looked at. --new-maps also needs --maps in a dry run.")
+    else:
+        print("\nPatch maps: not looked at (--maps does, a draft always does).")
     if not args.draft:
         return 0
 
@@ -1018,7 +1070,7 @@ def main(argv=None):
         print(f"error: {e}", file=sys.stderr)
         return 1
     try:
-        problems = local_problems(plan, args) + remote_problems(plan, args, gh, branch)
+        problems = local_problems(plan, args) + map_problems(maps, args) + remote_problems(plan, args, gh, branch)
         if problems:
             print("not making the draft:", file=sys.stderr)
             for x in problems:
