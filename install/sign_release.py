@@ -76,6 +76,11 @@ def pin(root, public):
 def look(root, folder):
     """The folder's code: the SHA-256 of its SHA256SUMS. ValueError unless every file is there, unchanged and
     listed in it, both manifests say the same about them, and the programs in it know this checkout's key."""
+    return examine(root, folder)[0]
+
+
+def examine(root, folder):
+    """look's code, and the bytes of both manifests that were checked for it."""
     folder = Path(folder)
     if not (folder / SUMS).is_file():
         raise ValueError(f"{folder} is not a release folder (it has no {SUMS})")
@@ -96,12 +101,13 @@ def look(root, folder):
     there -= {SUMS} | {name + ".sig" for name in SIGNED}
     if there != set(listed):
         raise ValueError(f"other files than {SUMS} lists: {', '.join(sorted(there ^ set(listed)))}")
+    manifests = {name: (folder / name).read_bytes() for name in SIGNED}
     for name, sha in listed.items():
-        if make_manifest.sha256_file(folder / name) != sha:
+        if (hashlib.sha256(manifests[name]).hexdigest() if name in manifests else make_manifest.sha256_file(folder / name)) != sha:
             raise ValueError(f"{name} was changed")
 
-    m = json.loads((folder / "manifest.json").read_bytes().decode("utf-8"))
-    if (folder / "manifest.txt").read_bytes() != make_manifest.manifest_text(m).encode("utf-8"):
+    m = json.loads(manifests["manifest.json"].decode("utf-8"))
+    if manifests["manifest.txt"] != make_manifest.manifest_text(m).encode("utf-8"):
         raise ValueError("manifest.txt and manifest.json don't say the same")
     for f in m["files"]:
         if listed.get(f["url"]) != f["sha256"] or (folder / f["url"]).stat().st_size != f["size"]:
@@ -119,13 +125,15 @@ def look(root, folder):
                 source = t.extractfile("patcher/updater.py").read().decode("utf-8")
             if pin_in(source, "RELEASE_KEY")[1] != key:
                 raise ValueError(f"the updater in {f['name']} knows another key than this checkout")
-    return hashlib.sha256(raw).hexdigest()
+    return hashlib.sha256(raw).hexdigest(), manifests
 
 
 def same(root, folder, tested):
-    code = look(root, folder)
+    """The bytes of both manifests, once the folder is the one that was tested."""
+    code, manifests = examine(root, folder)
     if code != tested.strip().lower():
         raise ValueError(f"this is a whole release, but not the one that was tested (its code is {code})")
+    return manifests
 
 
 # ---- the private key
@@ -274,12 +282,12 @@ def compare(seed, key):
         raise ValueError("this is not Cinder's release key")
 
 
-def write_signatures(folder, seed, key):
-    """manifest.json.sig and manifest.txt.sig, once both are checked."""
+def write_signatures(folder, seed, key, manifests=None):
+    """manifest.json.sig and manifest.txt.sig, once both are checked. manifests: their bytes, if not what is there now."""
     compare(seed, key)
     done = {}
     for name, namespace in SIGNED.items():
-        data = (folder / name).read_bytes()
+        data = manifests[name] if manifests else (folder / name).read_bytes()
         done[name + ".sig"] = signature(seed, data, namespace)
         verify(key, data, done[name + ".sig"], namespace)
     for name, sig in done.items():
@@ -308,10 +316,17 @@ def sign(root, folder, tested, ask=ask):
     print("The folder is exactly the one that was tested.")
     seed = seed_of(ask())
     try:
-        write_signatures(folder, seed, pins(root))
+        manifests = same(root, folder, tested)         # again: somebody may have changed it in the meantime
+        try:
+            write_signatures(folder, seed, pins(root), manifests)
+            check(root, folder, tested)
+        except BaseException:                          # nothing signed stays behind
+            for name in SIGNED:
+                for end in (".sig", ".sig.new"):
+                    (folder / (name + end)).unlink(missing_ok=True)
+            raise
     finally:
         del seed
-    check(root, folder, tested)
 
 
 def main(argv=None):

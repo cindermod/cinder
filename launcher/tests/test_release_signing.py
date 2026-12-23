@@ -190,6 +190,44 @@ def test_a_key_that_is_not_cinders_signs_nothing(release):
         assert unsigned(r.folder)
 
 
+@pytest.mark.parametrize("change", ["manifest.json", "vpcore", "another release"])
+def test_a_folder_that_changes_while_the_key_is_asked_for_is_not_signed(release, change):
+    r = release
+    code = S.look(r.root, r.folder)
+
+    def ask():
+        path = next(r.folder.rglob("vpcore*")) if change == "vpcore" else r.folder / "manifest.json"
+        path.write_bytes(path.read_bytes() + b" ")
+        if change == "another release":
+            sums_again(r.folder)
+        return key_text(r.seed)
+    with pytest.raises(ValueError, match="not the one that was tested" if change == "another release" else "was changed"):
+        S.sign(r.root, r.folder, code, ask=ask)
+    assert unsigned(r.folder)
+
+
+@pytest.mark.parametrize("when", ["signature", "check"])
+def test_a_folder_that_changes_while_it_is_signed_keeps_no_signature(release, monkeypatch, when):
+    """What is signed are the bytes that were checked, never what is there by then."""
+    r = release
+    code, path = S.look(r.root, r.folder), r.folder / "manifest.json"
+    checked, signed, real = path.read_bytes(), [], getattr(S, when)
+
+    def changed(*args):
+        if when == "signature":
+            signed.append(args[1])
+        else:
+            assert (r.folder / "manifest.json.sig").is_file()
+            updater.verify_manifest(checked, (r.folder / "manifest.json.sig").read_bytes(), key=r.key)
+        path.write_bytes(checked.replace(b"1.0.0+abc", b"1.0.0+bad"))
+        return real(*args)
+    monkeypatch.setattr(S, when, changed)
+    with pytest.raises(ValueError, match="manifest.json was changed"):
+        S.sign(r.root, r.folder, code, ask=lambda: key_text(r.seed))
+    assert when == "check" or signed[0] == checked
+    assert unsigned(r.folder)
+
+
 def test_a_damaged_signature_is_noticed(release):
     r = release
     code = S.look(r.root, r.folder)
@@ -213,6 +251,21 @@ def test_the_command_says_what_happened_and_never_the_key(release, monkeypatch, 
     assert not any(line in out.out for line in key_text(r.seed).splitlines())
     assert S.main(["check", str(r.folder), "--tested", code]) == 0
     assert capsys.readouterr().out.startswith("ALL GOOD: ")
+
+
+def test_a_reserved_field_that_is_not_empty_is_refused():
+    """OpenSSH keeps it for later. With something in it, a signature could mean something else by then."""
+    seed, data, kind = os.urandom(32), b"{}", b"ssh-ed25519"
+    for reserved, good in ((b"", True), (b"x", False), (b"\0", False)):
+        about = string(b"cinder-release-json") + string(reserved) + string(b"sha512")
+        raw = ed25519.sign(seed, b"SSHSIG" + about + string(hashlib.sha512(data).digest()))
+        blob = b"SSHSIG\0\0\0\1" + string(string(kind) + string(ed25519.public_key(seed))) + about + string(string(kind) + string(raw))
+        sig = b"-----BEGIN SSH SIGNATURE-----\n" + base64.encodebytes(blob) + b"-----END SSH SIGNATURE-----\n"
+        if good:
+            updater.verify_manifest(data, sig, key=public_line(seed))
+        else:
+            with pytest.raises(ValueError, match="made for something else"):
+                updater.verify_manifest(data, sig, key=public_line(seed))
 
 
 def test_key_check_only_says_whether_it_is_the_right_key(release, monkeypatch, capsys):
@@ -241,3 +294,52 @@ def test_nothing_that_was_pasted_is_left_for_the_shell(monkeypatch, capsys, past
     assert not waiting
     assert (S.seed_of(got) if pasted else got) == (S.seed_of(key) if pasted else key.split("\n")[1])
     assert capsys.readouterr().out == "Key: \n"
+
+
+PS_CHECK = r"""param([string]$Folder, [string]$ReleaseKey)
+$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
+. (Join-Path $Folder 'functions.ps1')
+$script:Work = Join-Path $Folder 'work'; $CinderBaseUrl = 'https://example.test'
+function Join-Url($Rel) { return Join-Path $Folder "dl\$Rel" }
+function Get-Bytes($Path, $Max) { return , [IO.File]::ReadAllBytes($Path) }
+function Fail($Text) { throw [System.OperationCanceledException]::new($Text) }
+function Log($Text) { }
+if (Test-Path -LiteralPath (Join-Path $Folder 'no-ssh')) { function Ssh-Keygen { return Join-Path $Folder 'no such program.exe' } }
+$before = [Console]::InputEncoding.CodePage
+try { Load-Manifest; $r = "taken $($script:Release)" } catch { $r = "refused: $($_.Exception.Message)" }
+"$before $([Console]::InputEncoding.CodePage) $r"
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="install.ps1 is Windows'")
+@pytest.mark.parametrize("folder", ["System32", "SysWOW64"])
+@pytest.mark.parametrize("codepage", [437, 65001])
+def test_install_ps1_takes_a_signed_release_in_every_console(release, tmp_path, folder, codepage):
+    """.NET puts a byte order mark before what a program reads when the console is set to UTF-8, and the 32-bit
+    PowerShell sees another System32."""
+    r, windows = release, Path(os.environ["SystemRoot"])
+    if not (windows / "System32/OpenSSH/ssh-keygen.exe").is_file():
+        pytest.skip("this Windows has no ssh-keygen")
+    S.write_signatures(r.folder, r.seed, r.key)
+    text = (ROOT / "install/install.ps1").read_bytes().decode("utf-8")
+    (tmp_path / "functions.ps1").write_text(text[text.index("function Ssh-Keygen {"):text.index("function Asset(")]
+                                            + "function Check-Base { }\n", encoding="ascii")
+    (tmp_path / "check.ps1").write_text(PS_CHECK, encoding="ascii")
+    (tmp_path / "work").mkdir()
+    exe = windows / folder / "WindowsPowerShell/v1.0/powershell.exe"
+
+    def run():
+        command = (f'chcp {codepage} >nul & "{exe}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{tmp_path / "check.ps1"}"'
+                   f' -Folder "{tmp_path}" -ReleaseKey "{r.key}"')
+        out = subprocess.run(f'cmd /d /s /c "{command}"', capture_output=True, timeout=120, stdin=subprocess.DEVNULL,
+                             creationflags=subprocess.CREATE_NO_WINDOW)      # (a console of its own)
+        return out.stdout.decode("utf-8", "replace").strip().splitlines()[-1]
+    assert run() == f"{codepage} {codepage} taken 1.0.0"
+    manifest = r.folder / "manifest.json"
+    good = manifest.read_bytes()
+    manifest.write_bytes(good + b" ")
+    assert "Release signature verification failed" in run()
+    manifest.write_bytes(good)
+    (tmp_path / "no-ssh").touch()
+    said = run()
+    assert "refused: Setup stopped because this Windows has no ssh-keygen" in said and "could not read" not in said
