@@ -147,11 +147,16 @@ if Phoenix changes it.
 | Command | What it does |
 | --- | --- |
 | `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
+| `cinder -- [ARGS...]` | The same, for arguments that look like Cinder's own. In a terminal, a near miss such as `--updtae` is refused. |
+| `cinder --safe` | Start once with `CINDER_SAFE=1`, which tells the runtime to leave optional plugins off. Goes past a remembered crash and isn't counted. Discord must be closed. |
+| `cinder --help`, `--help-dev`, `--version` | The options for users, all options of `linux.py`, and the version. |
 | `cinder --status` | Show paths, versions and the last scan result. |
 | `cinder --doctor` | Check desktop helpers and get package suggestions. |
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
+| `cinder --repair` | Install the same Cinder again. `--mode replace` or `alongside` and `--channel stable`, `ptb` or `canary` go to the release installer, also on their own. |
+| `cinder --update-discord` | Release install: look for a newer build of the Discord the installer downloaded, and ask. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
 | `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes and user plugins. Add `--purge` to remove those too. |
@@ -167,7 +172,7 @@ A scan failure or a two-minute timeout starts regular Discord. Two failed scans 
 same build, or two crashes within 90 seconds of startup, can keep Cinder off until
 an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
 reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
-update Phoenix first. The next launch checks the new build.
+update Phoenix first: `cinder --update-discord` for a copy the installer downloaded. The next launch checks the new build.
 
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
 before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).

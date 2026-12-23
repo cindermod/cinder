@@ -23,7 +23,7 @@ Both modes keep your original Discord installation. Pick the one that matches ho
 | Mode | Open Discord with Cinder | Open regular Discord |
 |---|---|---|
 | **Alongside** | Open **Cinder**. | Quit Cinder and use your usual Discord shortcut. |
-| **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. On Linux: `sh ~/.local/share/cinder/install.sh --repair --mode alongside`. |
+| **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. On Linux: `cinder --mode alongside`. |
 
 The Windows graphical installer creates a separate Cinder shortcut. In PowerShell, a first
 Stable install defaults to Replace. Choose `-Mode Alongside` to keep your usual shortcut.
@@ -67,7 +67,7 @@ Which one it is depends on the Discord you have:
 | Your Discord | What the installer does |
 |---|---|
 | From Discord's `.deb`, your distribution, Flatpak or Snap | Leaves it alone. It downloads Discord's new app to `~/.local/opt/cinder-phoenix` and adds **Cinder** to your app menu (Alongside). |
-| Discord's new app (Phoenix), in [a folder it searches](#what-each-system-gets-today), also beside another Discord | Uses that copy. **Discord** in your app menu opens it with Cinder (Replace). |
+| Discord's new app (Phoenix), in [a folder it searches](#what-each-system-gets-today), also beside another Discord | Uses that copy. **Discord** in your app menu opens it with Cinder (Replace). Beside another Discord the entry is called **Discord (Cinder)**. |
 | None | Downloads Discord's new app. **Discord** in your app menu opens it with Cinder (Replace). |
 
 Cinder can't be loaded into the Flatpak or Snap Discord, or into the regular Discord from a package. They
@@ -86,8 +86,12 @@ after you sign in again if the folder is new. Until then, use the full path, for
   newer build when the release brings one. A PTB or Canary app moves to the newest build of its own channel, if the
   release supports it. That copy doesn't update itself, and Cinder doesn't look for new Discord
   builds in the background. A copy you installed yourself is yours to update.
+- Discord stops connecting with a build that is too old. Cinder then tells you, and offers the new build the next time
+  you open Discord. `cinder --update-discord` asks for it right away.
+- `cinder --help` lists everything the command can do. `cinder --safe` opens Discord without your plugins once, to find
+  out whether one of them is the problem. `cinder --repair` installs the same Cinder again.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
-  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well.
+  downloaded Discord goes too (`--keep-phoenix` keeps it), and keeps your Cinder settings. `cinder --purge` deletes those as well.
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
 If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
@@ -132,7 +136,7 @@ own installation. **Uninstall Cinder** removes Cinder.
 
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
 downloaded only changes with `cinder --update`, or when you run
-`sh ~/.local/share/cinder/install.sh --check-update` and accept a newer build.
+`cinder --update-discord` and accept a newer build. When Discord says that its build has expired, Cinder asks by itself.
 
 When a compatible Cinder release becomes available, the question changes.
 
@@ -482,6 +486,10 @@ target Phoenix's floor, GLIBC 2.35: `runtime/tools/build_linux_release.sh`) woul
 starting at all. Instead the scan fails, the launcher shows "Cinder could not start" and starts
 Discord without Cinder, and `cinder --status` names what is missing. Nothing is stamped, so the next
 start checks again and a fixed runtime (`cinder --update`) is picked up.
+
+Discord loads a copy of the runtime (`<data>/runtime/libcinder.so`), which is on the disk itself before
+the stamp is written. A copy that is not as long as the installed runtime is made again at the next start.
+`cinder --retry`, and a crash right after the start, compare the whole file.
 
 The scan itself is `cinder-scan`, a static binary in `<data>/app` (`scanner/`, Rust; a few seconds).
 How it can fail, and what happens then:

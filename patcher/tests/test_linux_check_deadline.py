@@ -23,6 +23,7 @@ SCAN = """#!/bin/sh
 if [ "$1" = "$PATCHER/buildinfo.py" ]; then exec "$PYTHON" "$@"; fi
 [ "$1" = "$PATCHER/linux.py" ] && [ "$2" = --scan-only ] || exit 0
 echo scan >>"$T/log"
+echo "$CINDERLAUNCH_NET_SECS" >"$T/left"
 [ "$(cat "$T/result")" = ok ] || exit 1
 : >"$T/data/runtime/libcinder.so"
 printf '%s|%s' "$(stat -Lc '%s %Y %i' "$T/phoenix/discord")" "$(stat -Lc '%s %Y %i' "$T/libcinder.so")" >"$T/data/runtime/stamp"
@@ -30,7 +31,7 @@ printf '%s|%s' "$(stat -Lc '%s %Y %i' "$T/phoenix/discord")" "$(stat -Lc '%s %Y 
 DISCORD = """#!/bin/sh
 how=stock; case "${LD_PRELOAD:-}" in *libcinder.so*) how=cinder ;; esac
 unset LD_PRELOAD
-echo "discord $how $*" >>"$T/log"
+echo "discord $how $*${CINDERLAUNCH_NET_SECS:+ time left}" >>"$T/log"
 """
 STALL = "sleep 60"
 TRICKLE = "while :; do printf x; sleep 0.2; done"
@@ -64,8 +65,12 @@ class World:
         sh = sh[:pinned.start(1)] + KEY + sh[pinned.end(1):]
         self.write("data/install.sh", sh.replace("\nCHECK_NET_SECS=10 ", f"\nCHECK_NET_SECS={SECS} "))
         self.write("data/install.conf", f"version=1.0.0\nphoenix={self.path('phoenix')}\ndiscord_build=2.0.0\n")
+        self.data = data
+        self.write_launcher()
+
+    def write_launcher(self):
         self.launcher = linux.write_launcher({"python": self.path("python"), "cli": os.path.join(PATCHER, "linux.py"), "phoenix": self.path("phoenix/discord"),
-                                              "runtime": self.path("libcinder.so"), "launcher": self.path("home/cinder")}, data)
+                                              "runtime": self.path("libcinder.so"), "launcher": self.path("home/cinder")}, self.data)
 
     def path(self, name):
         return os.path.join(self.tmp, name)
@@ -149,6 +154,7 @@ def test_a_network_that_never_answers_only_costs_the_deadline():
             said = [] if "notify-send" in without else ["notify Getting Discord ready. It opens in a moment."]
             assert w.log() == [*said, "scan", f"discord cinder {LINK}"], (how, without, w.log())
             assert "Discord starts without this check" in w.read("data/launcher.log")
+            assert w.read("left") == "0\n"      # nothing more for the look for a map: one deadline for both
             assert f"no answer within {SECS} s" in w.note
             assert not os.listdir(w.path("tmp"))
             assert not w.running(), (how, without)      # the download has ended with it
@@ -167,7 +173,11 @@ def test_the_normal_discord_opens_when_the_scan_fails_too():
             said, told = ([], []) if without else (["notify Getting Discord ready. It opens in a moment."],
                                                    ["notify Starting Discord without it. Details: "
                                                     + linux.cinder_command({"launcher": w.launcher}) + " --status"])
-            assert w.log() == [*said, "scan", *told, f"discord stock {LINK}"]
+            for _ in range(100):        # (that one is sent beside the start, which doesn't wait for it)
+                if len(w.log()) > len(said) + len(told) + 1:
+                    break
+                time.sleep(0.05)
+            assert w.log()[:len(said) + 1] == [*said, "scan"] and sorted(w.log()) == sorted([*said, "scan", *told, f"discord stock {LINK}"])
             return secs
     for without in ((), ("notify-send",)):
         in_time(SECS + 6, lambda: start(without))
@@ -181,8 +191,39 @@ def test_a_failure_right_away_waits_for_nothing():
             if secs < SECS:         # (a slower one may well have said that it takes a moment)
                 time.sleep(2.5)     # nor does it say so afterwards
                 assert w.log() == ["scan", f"discord cinder {LINK}"] and w.note
+                assert w.read("left") in ("4\n", "3\n", "2\n")
             return secs
     in_time(SECS, start)
+
+
+def test_the_launcher_says_how_long_the_check_may_take():
+    with world() as w:
+        saved, linux.NET_SECS = linux.NET_SECS, 2
+        try:
+            w.write_launcher()
+        finally:
+            linux.NET_SECS = saved
+        w.net(STALL)
+        w.start()
+        assert "no answer within 2 s" in w.note, w.note
+
+
+def test_a_check_without_an_answer_is_made_again_hours_later():
+    """The build is scanned by then, and the check only ran before a scan: nothing ever asked again."""
+    with world() as w:
+        w.net(FAIL)
+        w.start()
+        asked = w.read("net")
+        assert asked and w.note
+        w.start()
+        assert w.read("net") == asked       # not at every start
+        old = time.time() - 7 * 3600
+        os.utime(w.path("data/runtime/check-failed"), (old, old))
+        w.start()
+        again = w.read("net")
+        assert len(again) > len(asked)
+        w.start()
+        assert w.read("net") == again and w.log().count("scan") == 1 and w.log().count(f"discord cinder {LINK}") == 4
 
 
 def test_a_saved_pause_still_counts():
@@ -204,14 +245,14 @@ def test_an_answer_clears_the_note_and_discords_own_list_has_the_same_deadline()
             os.makedirs(w.path("phoenix/bin"))
             w.write("phoenix/bin/discord-phoenix", "\x7fELF")
             w.write("data/runtime/check-failed", "old\n")
-            w.net('case $url in *.sig) cat "$T/manifest.sig" ;; *) sleep 2.5; cat "$T/manifest" ;; esac', STALL)
+            w.net('case $url in *.sig) cat "$T/manifest.sig" ;; *) sleep 1.5; cat "$T/manifest" ;; esac', STALL)
             secs = w.start()
             assert secs >= SECS - 1
             assert "discord.com" in w.read("net") and not w.note
             assert "Discord 2.0.1 is supported by Cinder 1.0.0" in w.read("data/launcher.log")
             assert w.log()[1:] == ["scan", f"discord cinder {LINK}"] and w.log()[0].startswith("notify Getting")
             return secs
-    in_time(SECS + 2, start)     # one deadline for both, not one each
+    in_time(SECS + 1, start)     # one deadline for both, not one each
 
 
 def test_a_check_by_hand_has_no_deadline():

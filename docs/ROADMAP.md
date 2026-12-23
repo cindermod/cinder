@@ -82,7 +82,7 @@ Milestones overlap; within each, items are in priority order.
 6. **Safe mode**: two quick crashes in a row start Discord with plugins off, and say so; also
    `cinder --safe`.
    *Status:* #93 (merged) falls back to plain Discord after a crash loop or a known-failed build;
-   plugins-off safe mode is still to do.
+   `cinder --safe` on Linux sets `CINDER_SAFE=1` for one start. Plugins off after a crash loop is still to do.
 
 ### M2. Platform parity (the largest block)
 

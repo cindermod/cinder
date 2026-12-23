@@ -79,10 +79,72 @@ def test_a_kill_from_outside_leaves_the_count():
     with temp_root() as h:
         calls, tell = told()
         linux.exited(h.root, KEY, 139, 1, tell)
-        for rc in (128 + 15, 128 + 9, 128 + 2, 128 + 1):
+        for rc in (128 + 15, 128 + 2, 128 + 1):
             assert linux.exited(h.root, KEY, rc, 4, tell) == 0
         assert state(h.root)["crashes"][KEY]["count"] == 1 and not calls
         assert linux.exited(h.root, KEY, 139, 1, tell) == linux.EXIT_STOCK   # still in a row
+
+
+def test_a_discord_that_hangs_and_is_killed_three_times_starts_without_cinder():
+    """"Force quit" is SIGKILL. The third one in a row is enough, but no Discord is started right after it."""
+    with temp_root() as h:
+        calls, tell = told()
+        for n in (1, 2):
+            assert linux.exited(h.root, KEY, 137, 20, tell) == 0
+            assert state(h.root)["crashes"][KEY]["kills"] == n and linux.read_stock(h.root) is None
+        assert linux.exited(h.root, KEY, 143, 5, tell) == 0     # logging out says nothing about it
+        assert linux.exited(h.root, KEY, 137, 20, tell) == 0
+        key, why = linux.read_stock(h.root)
+        assert key == KEY and "force-closed 3 times right after starting with Cinder" in why, why
+        assert [t for t, _ in calls] == ["Discord will start without Cinder"], calls
+    with temp_root() as h:      # one that ran long, or a good start in between, doesn't count
+        for rc, secs in ((137, 20), (137, 20), (137, linux.CRASH_SECS), (137, 20), (137, 20), (0, 200), (137, 20)):
+            linux.exited(h.root, KEY, rc, secs, told()[1])
+        assert state(h.root)["crashes"][KEY]["kills"] == 1 and linux.read_stock(h.root) is None
+
+
+def test_a_crash_that_cannot_be_remembered_is_enough():
+    """A full or read-only disk (here: folders where the files would be): the count would never get to its limit."""
+    with temp_root() as h:
+        os.makedirs(os.path.join(h.root, linux.STATE + ".new"))
+        calls, tell = told()
+        assert linux.exited(h.root, KEY, 139, 3, tell) == linux.EXIT_STOCK
+        assert len(calls) == 1 and "disk is full" in calls[0][1], calls
+        for rc in (137, 143, 0):
+            assert linux.exited(h.root, KEY, rc, 3, tell) == 0      # nothing to say, and no error
+    with temp_root() as h:      # the count can be written, runtime/stock can't
+        os.makedirs(os.path.join(h.root, "runtime", linux.STOCK + ".new"))
+        linux.exited(h.root, KEY, 139, 3, told()[1])
+        assert linux.exited(h.root, KEY, 139, 3, told()[1]) == linux.EXIT_STOCK
+
+
+def test_a_failed_write_leaves_no_half_state_file():
+    with temp_root() as h:
+        real, os.replace = os.replace, lambda *a: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+        try:
+            assert linux.exited(h.root, KEY, 139, 3, told()[1]) == linux.EXIT_STOCK
+        finally:
+            os.replace = real
+        assert os.listdir(h.root) == []
+
+
+def test_a_crash_with_a_damaged_copy_makes_the_next_start_copy_it_again():
+    with temp_root() as h:
+        ph, so, rt = os.path.join(h.home, "discord"), os.path.join(h.home, "libcinder.so"), os.path.join(h.root, "runtime")
+        os.makedirs(rt)
+        for p, text in ((ph, ""), (so, "good"), (os.path.join(rt, "libcinder.so"), "good"), (os.path.join(rt, "stamp"), "x")):
+            with open(p, "w") as f:
+                f.write(text)
+        linux.save_conf(h.root, {"phoenix": ph, "runtime": so})
+        key = linux.stamp(ph, so)
+        linux.exited(h.root, key, 135, 3, told()[1])
+        assert os.path.exists(os.path.join(rt, "stamp"))
+        with open(os.path.join(rt, "libcinder.so"), "w") as f:
+            f.write("bad!")
+        linux.exited(h.root, "another", 135, 3, told()[1])      # another Discord's: says nothing about this copy
+        assert os.path.exists(os.path.join(rt, "stamp"))
+        linux.exited(h.root, key, 135, 3, told()[1])
+        assert not os.path.exists(os.path.join(rt, "stamp"))
 
 
 def test_a_new_discord_or_cinder_starts_counting_again():
@@ -236,7 +298,7 @@ def test_launcher_text():
     with tempfile.TemporaryDirectory() as t:
         conf["launcher"] = os.path.join(t, "cinder")
         text = open(linux.write_launcher(conf, t)).read()
-    assert "--retry) shift; rm -f \"$rt/stock\" \"$rt/told\" \"$data/launcher-state.json\" ;;" in text
+    assert '\n      rm -f "$rt/stock" "$rt/told" "$data/launcher-state.json"\n' in text
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
     # Keep the crash handler's status before logging, then use it to decide whether to restart stock.
     exited = text[text.index('--exited "$want" "$rc" "$secs"'):].splitlines()
@@ -282,7 +344,9 @@ def shell_home(t):
             "phoenix": phoenix, "runtime": runtime, "desktop_id": "none"}
     launcher = linux.write_launcher(conf, root)
     env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "CINDER_DATA_DIR")}
-    env.update(T=t, HOME=t, PATH="/usr/bin:/bin")   # (no notify-send)
+    for k in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY"):   # (no notification)
+        env.pop(k, None)
+    env.update(T=t, HOME=t, PATH="/usr/bin:/bin")
     return types.SimpleNamespace(root=root, launcher=launcher, env=env, t=t, key=linux.stamp(phoenix, runtime))
 
 
@@ -313,6 +377,47 @@ def test_shell_crashes_then_stock_then_retry():
         rc, runs = start(s, "segv", "--retry")
         assert rc == 128 + signal.SIGSEGV and len(runs) == 1 and "preload=none" not in runs[0], runs
         assert state(s.root)["crashes"][s.key]["count"] == 1 and linux.read_stock(s.root) is None
+
+
+def test_shell_discord_opens_in_every_fallback_on_a_disk_that_cannot_be_written():
+    """Folders where the launcher writes its files: every write fails, as on a read-only or full disk (also for root)."""
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        rt = os.path.join(s.root, "runtime")
+        linux.write_stock(s.root, s.key, "why")
+        os.remove(os.path.join(rt, "told"))
+        os.makedirs(os.path.join(rt, "told"))
+        old = time.time() - 100 * 3600
+        os.utime(os.path.join(rt, "told"), (old, old))
+        rc, runs = start(s, "ok", "link")
+        assert rc == 0 and runs == ["ran preload=none args=link"], (rc, runs)
+    with tempfile.TemporaryDirectory() as t:    # the first crash can't be counted: Discord opens without Cinder
+        s = shell_home(t)
+        os.makedirs(os.path.join(s.root, linux.STATE + ".new"))
+        for _ in range(2):
+            rc, runs = start(s, "segv", "link")
+            assert rc == 0 and len(runs) == 2 and runs[1] == "ran preload=none args=link", (rc, runs)
+    with tempfile.TemporaryDirectory() as t:    # nor when the report fails altogether
+        s = shell_home(t)
+        text = open(s.launcher).read()
+        with open(s.launcher, "w") as f:
+            f.write(text.replace(f"py={sys.executable}", "py=/bin/false"))
+        rc, runs = start(s, "segv", "link")
+        assert rc == 0 and len(runs) == 2 and runs[1] == "ran preload=none args=link", (rc, runs)
+        rc, runs = start(s, "exit3")            # not a crash: its status comes back as ever
+        assert rc == 3 and len(runs) == 1, (rc, runs)
+
+
+def test_shell_retry_copies_a_damaged_runtime_again():
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        copy, stamp = (os.path.join(s.root, "runtime", n) for n in ("libcinder.so", "stamp"))
+        start(s, "ok", "--retry")
+        assert os.path.exists(stamp)
+        with open(copy, "wb") as f:
+            f.write(b"\x7fELG")      # as long as the good one
+        start(s, "ok", "--retry")
+        assert not os.path.exists(stamp)
 
 
 def test_shell_passes_the_exit_status_and_clears_the_count():

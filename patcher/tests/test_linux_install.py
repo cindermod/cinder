@@ -4,7 +4,7 @@ touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time, types
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -162,7 +162,7 @@ def test_release_install_carries_the_scanner_and_no_venv():
         app = linux.app_dir(h.root)
         assert os.access(os.path.join(app, linux.SCANNER), os.X_OK)
         conf = linux.load_conf(h.root)
-        assert conf["python"] == sys.executable
+        assert conf["python"] == linux.lasting_python()
         assert not os.path.exists(os.path.join(h.root, "venv"))
         assert [sys.executable, conf["cli"], "--scan-only"] in h.calls
 
@@ -493,6 +493,74 @@ def test_a_lost_record_is_not_nothing_to_do():
             assert open(cmd).read() == "# the user's own\n" and not os.path.exists(entry)
             assert open(os.path.join(apps, "my.discord.desktop")).read() == "[Desktop Entry]\nName=Mine\n"
             assert not os.path.exists(backup) and not os.path.exists(saved)
+
+
+def test_an_install_that_cannot_run_here_changes_nothing():
+    if os.name != "posix":
+        raise unittest.SkipTest("runs ldd")
+    with temp_home() as h:
+        ldd = write(os.path.join(h.home, "tools", "ldd"), "#!/bin/sh\necho \"$1: /lib/libc.so.6: version \\`GLIBC_9.9' not found (required by $1)\"\n", 0o755)
+        os.environ["PATH"] = os.path.dirname(ldd) + ":" + os.environ["PATH"]
+        try:
+            fake_install(h, checkout=False)
+        except SystemExit as e:
+            assert "GLIBC_9.9" in str(e.code) and "Nothing was changed" in str(e.code), e.code
+        else:
+            raise AssertionError("it was installed")
+        assert not os.path.exists(os.path.join(h.home, ".local", "bin", "cinder")) and not os.path.exists(linux.apps_dir())
+        assert not os.path.exists(os.path.join(h.root, "linux.json"))
+
+
+def test_the_menu_does_not_get_two_discords():
+    with temp_home() as h:
+        entry = os.path.join(linux.apps_dir(), "com.discord.libdiscord.desktop")
+        saved, linux.regular_discord = linux.regular_discord, lambda: None
+        try:
+            linux.write_desktop(h.root, "/bin/cinder", {})
+            assert "\nName=Discord\n" in open(entry).read()
+        finally:
+            linux.regular_discord = saved
+        write(os.path.join(linux.apps_dir(), "discord.desktop"), "[Desktop Entry]\nName=Discord\nExec=/usr/bin/discord\n")
+        linux.write_desktop(h.root, "/bin/cinder", {})
+        text = open(entry).read()
+        assert "\nName=Discord (Cinder)\n" in text and linux.is_ours(entry)
+        # keys of the entry itself come before its first action
+        assert text.index("Actions=safe;") < text.index("[Desktop Action safe]") and '\nExec="/bin/cinder" --safe\n' in text
+
+
+def test_links_stay_with_the_regular_discord_alongside():
+    if os.name != "posix":
+        raise unittest.SkipTest("runs sh")
+    for now, kept in (("discord.desktop", True), ("com.discord.libdiscord.url-handler.desktop", False), ("", False)):
+        with temp_home() as h:
+            tool = write(os.path.join(h.home, "tools", "xdg-mime"), f"#!/bin/sh\necho {now}\n", 0o755)
+            os.environ["PATH"] = os.path.dirname(tool)
+            linux.write_desktop(h.root, "/bin/cinder", {"desktop_id": "none"})
+            want = [["xdg-mime", "default", now, "x-scheme-handler/discord"]] if kept else []
+            assert [c for c in h.calls if c[0] == "xdg-mime"] == want, h.calls
+
+
+def test_the_launcher_gets_a_python_that_stays():
+    if not os.path.exists("/usr/bin/python3"):
+        raise unittest.SkipTest("no /usr/bin/python3")
+    saved = sys.prefix, sys.executable
+    try:
+        sys.prefix = "/home/me/venv"
+        sys.executable = "/home/me/venv/bin/python3"
+        ok = subprocess.run(["/usr/bin/python3", "-c", "import sys; sys.exit(sys.version_info < (3, 9))"]).returncode == 0
+        assert linux.lasting_python() == ("/usr/bin/python3" if ok else sys.executable)
+        sys.prefix, sys.executable = sys.base_prefix, "/usr/local/bin/python3"
+        assert linux.lasting_python() == "/usr/local/bin/python3"
+    finally:
+        sys.prefix, sys.executable = saved
+
+
+def test_the_downloaded_discord_is_found_without_its_record():
+    with temp_home() as h:
+        assert linux.owned_phoenix(h.root) is None
+        folder = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
+        write(os.path.join(folder, ".cinder-phoenix"), "2.0.1\nstable\n")
+        assert linux.owned_phoenix(h.root) == folder
 
 
 def test_a_second_install_adds_a_backup_and_never_replaces_the_first():
@@ -940,7 +1008,7 @@ def test_launcher_explains_why_discord_opens_without_cinder():
         os.chmod(root, 0o755)
         # Stand-ins for Linux stat, the notification service and both commands.
         write(os.path.join(h.home, "stat"), '#!/bin/sh\n[ "$1" = -c ] && exec id -u\necho "$(id -u):755"\n', 0o755)
-        write(os.path.join(h.home, "notify-send"), '#!/bin/sh\necho "$*"\n', 0o755)
+        write(os.path.join(h.home, "notify-send"), f'#!/bin/sh\necho "$*" >>"{h.home}/said"\n', 0o755)
         bin = write(os.path.join(h.home, "discord"), '#!/bin/sh\necho "Discord $*"\n', 0o755)
         cli = write(os.path.join(h.home, "cli"), '#!/bin/sh\necho "cli $*"\n', 0o755)
         conf = {"python": "/bin/sh", "cli": cli, "phoenix": bin, "runtime": "/missing",
@@ -949,7 +1017,12 @@ def test_launcher_explains_why_discord_opens_without_cinder():
         env = dict(os.environ, PATH=h.home + os.pathsep + os.environ["PATH"])
         out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
         assert out.returncode == 0 and "Discord link" in out.stdout
-        assert "private" in out.stdout and f"Run {linux.cinder_command(conf)} --status" in out.stdout and "chmod 700 -- " in out.stderr
+        said = os.path.join(h.home, "said")
+        for _ in range(100):        # (nobody waits for the notification)
+            if os.path.exists(said):
+                break
+            time.sleep(0.05)
+        assert "private" in open(said).read() and f"Run {linux.cinder_command(conf)} --status" in open(said).read() and "chmod 700 -- " in out.stderr
         status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
         assert status.returncode == 1 and not status.stdout and status.stderr == out.stderr
         assert shlex.split(status.stderr.splitlines()[1]) == ["chmod", "700", "--", root]

@@ -382,7 +382,9 @@ Discord the user starts keeps the handler.
 Linux never patches Phoenix (LD_PRELOAD plus a per-build scan), so a
 Discord update cannot break the install, only change what the scan finds. The launcher sees a new
 build by its stamp, runs `install.sh --check-update --gui`, rescans, and starts plain Discord on a
-failed scan or an unloadable runtime (#86). The `.deb` "cinder-setup" (#89) runs
+failed scan or an unloadable runtime (#86). All the network may take before Discord opens is 4 s
+(`NET_SECS`), shared by that check and the look for a signed map. A check that got no answer is made
+again at the first start 6 hours later. The `.deb` "cinder-setup" (#89) runs
 `install.sh --window` from its menu entry on first use.
 
 Crash detection and the failed-scan memo (work plan 2) are in the launcher script
@@ -390,15 +392,22 @@ Crash detection and the failed-scan memo (work plan 2) are in the launcher scrip
 (signals to the script go on to it, its exit status comes back; Ctrl+C becomes a SIGTERM, since a
 background child ignores SIGINT), and how it ended goes to `linux.py --exited STAMP RC SECS` when it
 was within 90 s and not 0, or when there is a count to clear. A crash is a crash signal (SIGSEGV,
-SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS) or a Rust panic's 101; SIGTERM, SIGINT, SIGHUP
-and SIGKILL are ended from outside. The key is the launcher's stamp (`stat` of Phoenix and the
+SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS) or a Rust panic's 101; SIGTERM, SIGINT and SIGHUP
+are ended from outside (logging out, Ctrl+C) and count for nothing. SIGKILL has a count of its own
+(`kills`, 3 in a row): most desktops' "Force quit" sends it, so that is how a Discord that hangs at
+start ends. The third one only turns Cinder off for later starts; no Discord opens right after it. The key is the launcher's stamp (`stat` of Phoenix and the
 runtime), so a Discord or Cinder update starts counting anew. `launcher-state.json` holds `crashes`
 and `failed` (a `ScanFailed`: cinder-scan hung, exited with an error or wrote something unreadable;
 the scanner killed, missing or not runnable, and a runtime the system cannot load, are not
 remembered). At the limit (2 in a row) `linux.py` writes `runtime/stock` (the stamp and why), which
 the script reads without Python: Discord starts without Cinder, with one notification a day
-(`runtime/told`), until the stamp changes or `cinder --retry` deletes both. There is no question
-as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
+(`runtime/told`), until the stamp changes or `cinder --retry` deletes both. A crash that can't be
+counted (a full or read-only disk, no Python) starts Discord without Cinder at once, for that start
+only: the count would never get to its limit. (Windows does the opposite with a count it can't write;
+there Discord's own window asks.) No failed write keeps Discord from starting. There is no question
+as on Windows (a notification cannot ask); `cinder --status` shows it. Notifications go through
+notify-send, else to the desktop's notification service with `gdbus`, else into a small window
+(kdialog, zenity); in a terminal the text is printed too. Nothing waits for them. Each start without Cinder
 (paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
 2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
 
@@ -417,8 +426,9 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   This detects local damage. Release authenticity still depends on the manifest.
 - If a crash left `app/` missing, the launcher uses the previous copy of the CLI to restore
   the app under the same lock before running any checks.
-- check and stage: `linux.py --update-check` in the background (Discord is not held up) when
-  `update.json` is older than 6 hours or a request is waiting. Mode "auto" (or an "install"
+- check and stage: `linux.py --update-check` in the background, at the lowest priority, 20 s after
+  Discord was started (not when it is gone by then) and when `update.json` is older than 6 hours. A
+  waiting request is handled as soon as Discord was started. Mode "auto" (or an "install"
   request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
   `updates/<version>/`, checks size and SHA-256, unpacks the bundle there (refusing links and
   paths outside), `staged.json` last. Mode "notify" (the default) says a new release once with

@@ -45,6 +45,20 @@ def install_linux_sh(path):
                           env={"PATH": path}).stdout.strip()
 
 
+def test_an_image_based_fedora_gets_its_own_command():
+    if os.name == "nt":
+        return
+    saved = os.environ.get("PATH", ""), linux.OSTREE
+    with tempfile.TemporaryDirectory() as t:
+        try:
+            os.environ["PATH"], linux.OSTREE = stub_path(t, "dnf"), t
+            assert linux.install_hint(["python"]) == "rpm-ostree install python3"
+            linux.OSTREE = os.path.join(t, "none")
+            assert linux.install_hint(["python"]) == "sudo dnf install python3"
+        finally:
+            os.environ["PATH"], linux.OSTREE = saved
+
+
 def test_package_hints_agree():
     """linux.py PKGS/INSTALL_CMD, install.sh (pkg_hint, the prerequisites offer) and install-linux.sh
     name the same packages and the same command for each package manager."""

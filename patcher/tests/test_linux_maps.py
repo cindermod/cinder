@@ -7,7 +7,7 @@ test_linux_scan.py's.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_maps.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import base64, contextlib, hashlib, io, json, os, platform, sys, tempfile, time, unittest
+import base64, contextlib, hashlib, io, json, os, platform, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -75,6 +75,68 @@ def start(t, phoenix, cache):
     with contextlib.redirect_stderr(err):
         linux.prepare(phoenix, runtime, root)
     return root, err.getvalue()
+
+
+@runs_scanner
+def test_the_copy_is_on_the_disk_before_the_stamp_says_so():
+    """A power cut right after an update must not leave a stamp beside a runtime that was never written out."""
+    with world() as t:
+        phoenix, cache = fake_phoenix(t)
+        rt = os.path.join(os.path.dirname(cache), "runtime")
+        real, synced = linux.sync, []
+        linux.sync = lambda p: synced.append((os.path.relpath(p, rt), os.path.exists(os.path.join(rt, "stamp")))) or real(p)
+        try:
+            start(t, phoenix, cache)
+        finally:
+            linux.sync = real
+        assert synced == [("libcinder.so.new", False), ("vp-symbols.json.new", False), (".", False)], synced
+        assert os.path.exists(os.path.join(rt, "stamp"))
+
+
+def test_what_the_launcher_waits_for_the_network_is_shared():
+    """CINDERLAUNCH_NET_SECS is what install.sh's check left over: the look for a map takes that, and a second one the rest."""
+    asked, saved = [], mapapply.find_map
+
+    def find(expect, dirs, hosted=False, deadline=None, **kw):
+        asked.append((hosted, deadline))
+        time.sleep(0.2)
+        return None, None, []
+    mapapply.find_map = find
+    try:
+        for secs in ("1", "0", "60", None):
+            linux.NET_LEFT[:] = []
+            os.environ.pop("CINDERLAUNCH_NET_SECS", None)
+            if secs:
+                os.environ["CINDERLAUNCH_NET_SECS"] = secs
+            for _ in range(2):
+                linux._find_signed("/x/discord", "0" * 64, "/x", hosted=True)
+        linux._find_signed("/x/discord", "0" * 64, "/x", hosted=True, deadline=60)      # the look in the background
+    finally:
+        mapapply.find_map = saved
+        linux.NET_LEFT[:] = []
+        os.environ.pop("CINDERLAUNCH_NET_SECS", None)
+    first, second, none, still_none, much, _, alone, _, background = asked
+    assert first == (True, 1.0) and second[0] and second[1] < 0.9
+    assert not none[0] and not still_none[0]
+    assert much == (True, mapapply.HOSTED_DEADLINE) and alone == (True, None) and background == (True, 60)
+
+
+@runs_scanner
+def test_a_start_with_everything_cached_loads_no_network_code_and_runs_ldd_once():
+    with world() as t:
+        phoenix, cache = fake_phoenix(t)
+        root, _ = start(t, phoenix, cache)
+        ldd = os.path.join(t, "bin", "ldd")
+        os.makedirs(os.path.dirname(ldd))
+        with open(ldd, "w") as f:
+            f.write(f'#!/bin/sh\necho x >>"{t}/ldd-runs"\n')
+        os.chmod(ldd, 0o755)
+        code = ("import os, sys; sys.path.insert(0, sys.argv[1]); import linux; linux.prepare(*sys.argv[2:5]); "
+                "print([m for m in ('urllib.request', 'ssl', 'http.client') if m in sys.modules])")
+        r = subprocess.run([sys.executable, "-c", code, os.path.dirname(linux.__file__), phoenix, os.path.join(t, "libcinder.so"), root],
+                           env={**os.environ, "PATH": os.path.dirname(ldd) + ":" + os.environ["PATH"]}, capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout == "[]\n", r
+        assert runs(t) == 1 and open(os.path.join(t, "ldd-runs")).read() == "x\n"
 
 
 def put_map(root, m):
