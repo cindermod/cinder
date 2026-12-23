@@ -12,6 +12,9 @@
 // Settings, plugin data and themes stay unless "Also delete my settings" is ticked.
 // The official Discord install is never touched.
 //
+// When it opens to install, it looks for a newer release on GitHub and offers that one's installer
+// (newest.h). Without one, or without internet, it is the installer it always was.
+//
 // Channels (as install.ps1 -Channel): Cinder for Discord PTB or Canary is a Cinder of its own beside
 // stable's, in Cinder\ptb (or Cinder\canary): app, builds and the launcher's files there, "Cinder PTB"
 // shortcuts, sign-in entry and Apps & Features entry (key Cinder-ptb). Cinder.exe there knows its
@@ -34,6 +37,8 @@
 #include <dwmapi.h>
 #include <gdiplus.h>
 #include <compressapi.h>
+#include <winhttp.h>
+#include <bcrypt.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -49,6 +54,8 @@
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "cabinet.lib")
 #pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "bcrypt.lib")
 
 namespace {
 
@@ -62,8 +69,9 @@ constexpr COLORREF kBg = RGB(0x31, 0x33, 0x38), kCard = RGB(0x2b, 0x2d, 0x31), k
 constexpr UINT kMsgDone = WM_APP + 1;     // worker finished; lParam: heap std::wstring* result text
 constexpr UINT kMsgStatus = WM_APP + 2;   // worker progress; lParam: heap std::wstring*
 constexpr UINT kMsgPercent = WM_APP + 3;  // worker progress; wParam: 0..100, or -1 for "unknown"
+constexpr UINT kMsgNewest = WM_APP + 4;   // newest.h; wParam: what
 
-enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kChStable, kChPtb, kChCanary, kBtnCount };
+enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kChStable, kChPtb, kChCanary, kThisOne, kBtnCount };
 
 // Discord's channels, as install.ps1 -Channel: stable, ptb, canary (index = Btn - kChStable).
 constexpr int kChannels = 3;
@@ -214,7 +222,8 @@ bool inflate(const uint8_t* d, size_t n, std::vector<uint8_t>* out) {
 }
 
 // Unpacks the payload under dir. Paths are checked: relative, no "..", no drive or colon.
-bool unpack(const std::wstring& dir, std::wstring* err) {
+// wrote: gets the path of every file, before it is written.
+bool unpack(const std::wstring& dir, std::wstring* err, std::vector<std::wstring>* wrote = nullptr) {
     const uint8_t* d;
     size_t n;
     std::vector<uint8_t> buf;
@@ -243,6 +252,7 @@ bool unpack(const std::wstring& dir, std::wstring* err) {
         for (auto& c : rel) if (c == L'/') c = L'\\';
         std::wstring path = dir + L"\\" + rel;
         make_dirs(path.substr(0, path.find_last_of(L'\\')));
+        if (wrote) wrote->push_back(path);
         if (!write_file(path, d + at, (size_t)size)) { *err = L"could not write " + rel; return false; }
         at += (size_t)size;
     }
@@ -619,6 +629,8 @@ void refresh() {
     S.version = payload_version();
 }
 
+#include "newest.h"
+
 void start(bool install) {
     if (S.busy) return;
     if (install && S.phoenix.empty()) {
@@ -774,13 +786,18 @@ void paint(HWND w) {
         row(L"Discord's new app", S.phoenix.empty() ? L"not found in Discord's folder" : S.phoenix, S.phoenix.empty() ? kDangerHot : kText);
         row(L"Cinder on this PC", S.installed.empty() ? L"not installed" : display_version(S.installed), kText);
         row(L"This installer", display_version(S.version), kText);
+        S.btn[kThisOne] = {};
+        if (newest::offered()) {
+            S.btn[kThisOne] = {card.right - px(136), cy - px(25), card.right - px(12), cy + px(1)};
+            draw_button(g, dc, kThisOne, L"Install this one", kButton, kButtonHot);
+        }
         y = card.bottom + px(20);
 
         int bw = (rc.right - 2 * m - px(24)) / 3, bh = px(38);
         S.btn[kInstall] = {m, y, m + bw, y + bh};
         S.btn[kUninstall] = {m + bw + px(12), y, m + 2 * bw + px(12), y + bh};
         S.btn[kLaunch] = {m + 2 * bw + px(24), y, rc.right - m, y + bh};
-        draw_button(g, dc, kInstall, S.installed.empty() ? L"Install" : L"Repair / Update", kAccent, kAccentHot);
+        draw_button(g, dc, kInstall, newest::offered() ? L"Get Cinder " + newest::shown() : S.installed.empty() ? L"Install" : L"Repair / Update", kAccent, kAccentHot);
         draw_button(g, dc, kUninstall, L"Uninstall", kDanger, kDangerHot);
         draw_button(g, dc, kLaunch, L"Start Cinder", kButton, kButtonHot);
         y += bh + px(14);
@@ -794,7 +811,7 @@ void paint(HWND w) {
         std::wstring st = S.busy ? S.status + L"" : S.status;
         if (st.empty())
             st = S.uninstall_mode ? L"Click Uninstall to remove Cinder. Discord itself is never changed."
-                                  : kGateNote;
+                                  : newest::offered() ? newest::note() + L" " + kGateNote : kGateNote;
         if (S.busy && S.pct >= 0) {   // known progress: the track fills up
             RECT track{m, y, rc.right - m, y + px(6)};
             round_rect(g, kBox, track, px(3));
@@ -829,7 +846,8 @@ int hit(POINT p) {
 void click(int b) {
     if (b < 0 || !enabled(b)) return;
     switch (b) {
-    case kInstall: start(true); break;
+    case kInstall: newest::offered() ? newest::get() : start(true); break;
+    case kThisOne: start(true); break;
     case kUninstall: start(false); break;
     case kLaunch: launch(); break;
     case kDesktop: S.desktop = !S.desktop; break;
@@ -881,6 +899,7 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         InvalidateRect(w, nullptr, FALSE);
         return 0;
     }
+    case kMsgNewest: newest::message(wp, lp); return 0;
     case kMsgPercent:
         S.pct = (int)(INT_PTR)wp;
         InvalidateRect(w, nullptr, FALSE);
@@ -905,6 +924,7 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE:
+        if (newest::stop()) return 0;   // a download: it ends first, then the window closes
         if (S.busy) return 0;   // finish first: a half-done install is worse than waiting
         break;
     case WM_DESTROY: PostQuitMessage(0); return 0;
@@ -919,8 +939,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return 1;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     // One installer at a time.
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\CinderInstaller");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (!newest::only_one()) {
         if (HWND other = FindWindowW(L"CinderInstaller", nullptr)) SetForegroundWindow(other);
         return 0;
     }
@@ -963,6 +982,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     SetWindowPos(S.wnd, nullptr, mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - ww) / 2,
                  mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - wh) / 2, ww, wh, SWP_NOZORDER);
     ShowWindow(S.wnd, SW_SHOW);
+    if (!S.uninstall_mode) newest::look();
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -970,6 +990,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
         DispatchMessageW(&msg);
     }
     Gdiplus::GdiplusShutdown(gdiplus);
-    if (mutex) CloseHandle(mutex);
+    newest::finish();
     return 0;
 }
