@@ -389,12 +389,12 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         CHECK(found.size() == 1);
         for (const auto& copy : found) fs::remove(copy, ec);
         CHECK(file_json(good)["settings"] == saved);
+        const auto before = fs::last_write_time(good, ec);
         cinder_settings_init(path);
         CHECK(cinder_settings_warning().empty());
-        CHECK(soon([&] {            // (nothing to read while it is being replaced)
-            auto now = file_json(good);
-            return now.is_object() && now["settings"] != saved;
-        }));
+        // (by its time: on Windows the file can't be replaced while this test has it open to read it)
+        CHECK(soon([&] { const auto now = fs::last_write_time(good, ec); return !ec && now != before; }));
+        CHECK(file_json(good)["settings"] != saved);
         CHECK(!file_json(good)["settings"].contains("_cinderRecoveryId"));
         CHECK(file_json(good)["settings"]["plugins"]["Cinder"]["welcomeSeen"] == true);
         return;
