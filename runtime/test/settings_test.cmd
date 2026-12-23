@@ -2,6 +2,7 @@
 rem Builds and runs test\settings_test.cpp on Windows, in a new folder under runtime\out that stays. MSVC.
 rem   settings_test.cmd            (settings_test.sh has more: a full disk and a read-only folder)
 setlocal
+call "%~dp0..\..\installer\tests\only_vm.cmd" || exit /b 2
 cd /d "%~dp0.."
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 || exit /b 1
 if not exist out mkdir out

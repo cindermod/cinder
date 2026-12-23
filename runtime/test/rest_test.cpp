@@ -22,6 +22,17 @@ const void* cinder_bytes_static_vtable() { static int v; return &v; }
 bool cinder_rest_hooks_on() { return true; }
 uint32_t cinder_rest_future_size() { return 64; }
 int64_t cinder_field(const char*, int64_t otherwise) { return otherwise; }
+// The rule of core/http.cpp's bytes_drop, with this program as Phoenix's image: the Bytes' vtable and its drop (slot 4) both
+// lie in it, or there is no drop to call. (http.cpp itself can't be linked: this test has its own cinder_rest_poll_raw.)
+void* cinder_bytes_drop_checked(const uint64_t* b) {
+    const uint64_t lo = (uint64_t)GetModuleHandleW(nullptr);
+    const uint64_t hi = lo + ((const IMAGE_NT_HEADERS*)(lo + ((const IMAGE_DOS_HEADER*)lo)->e_lfanew))->OptionalHeader.SizeOfImage;
+    auto inside = [&](uint64_t p) { return p >= lo && p < hi; };
+    const uint64_t vt = b[0];
+    if (!inside(vt) || (vt & 7) || !inside(vt + 5 * 8)) return nullptr;
+    const uint64_t drop = ((const uint64_t*)vt)[4];
+    return inside(drop) ? (void*)drop : nullptr;
+}
 
 // ---- Phoenix. A client is its ArcInner: the count first, then something to know it by.
 struct Client { int64_t count = 1; int name; };
@@ -36,6 +47,10 @@ static void phoenix_asks(Client* c) {   // a new request of Phoenix's own on its
 static void* const* g_kept = nullptr;   // as rest_request does: the address it was given, not what is there
 static int g_started = 0, g_polls = 0, g_read[3], g_dropped = 0;
 static void (*g_between)() = nullptr;
+static int g_bodies_freed = 0;
+static void free_body(void* data, const uint8_t* ptr, size_t len) { g_bodies_freed += data == &g_bodies_freed && len == 2 && !memcmp(ptr, "{}", 2); }
+static void* g_bytes_vtable[5] = {nullptr, nullptr, nullptr, nullptr, (void*)&free_body};
+static void** g_body_vtable = g_bytes_vtable;
 static uint8_t* fake_request(void* client, void*, const char*, size_t, void*, void*) {
     static uint8_t future[64];
     g_started++; g_polls = 0;
@@ -51,11 +66,10 @@ void* cinder_rest_poll_raw(int64_t* out, uint8_t*, void*) {
         out[0] = -2;
         return out;
     }
-    static void* vtable[5] = {nullptr, nullptr, nullptr, nullptr, (void*)+[](void*, const uint8_t*, size_t) {}};
     memset(out, 0, 0x88);
     *(uint16_t*)((uint8_t*)out + 0x60) = 204;
     uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
-    body[0] = (uint64_t)vtable; body[1] = (uint64_t)""; body[2] = 0;
+    body[0] = (uint64_t)g_body_vtable; body[1] = (uint64_t)"{}"; body[2] = 2; body[3] = (uint64_t)&g_bodies_freed;
     return out;
 }
 void cinder_rest_future_drop_raw(uint8_t*) { g_dropped = read_name(); }
@@ -69,11 +83,11 @@ uint8_t* cinder_symbol(const char* n) {
 }
 
 static int g_status;
-static std::string g_error;
+static std::string g_error, g_answer;
 static bool change(uint64_t number, uint64_t asked = 1000) {   // false: it has to wait
-    Job j{4, "/channels/1", "", [](int status, std::string, std::string error) { g_status = status; g_error = error; }, "", number, asked};
+    Job j{4, "/channels/1", "", [](int status, std::string body, std::string error) { g_status = status; g_answer = body; g_error = error; }, "", number, asked};
     g_started = 0; g_read[0] = g_read[1] = g_read[2] = g_dropped = 0;
-    g_status = -1; g_error.clear();
+    g_status = -1; g_error.clear(); g_answer.clear(); g_bodies_freed = 0;
     return run(j);
 }
 static bool all_as(int name) { return g_read[0] == name && g_read[1] == name && g_read[2] == name && g_dropped == name; }
@@ -90,6 +104,19 @@ int main() {
     uint64_t number = g_who.may_ask(g_now);
     change(number);
     check("a change goes out", g_status == 204 && g_started == 1 && all_as(1));
+    check("... its answer is read, and freed once with Phoenix's own drop", g_answer == "{}" && g_error.empty() && g_bodies_freed == 1);
+    // An answer that isn't Phoenix's Bytes: a vtable outside its image, and one inside it whose drop is outside.
+    void** elsewhere = (void**)HeapAlloc(GetProcessHeap(), 0, sizeof g_bytes_vtable);
+    if (!elsewhere) return 1;
+    memcpy(elsewhere, g_bytes_vtable, sizeof g_bytes_vtable);
+    g_body_vtable = elsewhere;
+    change(number);
+    check("a vtable outside Phoenix: the answer is left alone, and nothing of it is called", g_answer.empty() && g_error == "unreadable response" && g_bodies_freed == 0);
+    static void* odd[5] = {nullptr, nullptr, nullptr, nullptr, elsewhere};
+    g_body_vtable = odd;
+    change(number);
+    check("a drop outside Phoenix: the same", g_answer.empty() && g_error == "unreadable response" && g_bodies_freed == 0);
+    g_body_vtable = g_bytes_vtable;
 
     // The change is on its way, and Phoenix asks for something with another client: the change stays with its own.
     g_between = [] { phoenix_asks(&g_b); };

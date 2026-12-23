@@ -2,7 +2,7 @@
 // and with 0x40-byte glyphs (map symbols display_name_paint and display_name_paint_40) hands the icon
 // painter each glyph's byte, place and room, draws under the mask the painter was entered with, and
 // leaves a name in several lines alone. The file is included, for its hooks; the rest is stubbed below.
-//   cl /nologo /EHsc /std:c++20 /I. /Ithird_party\minhook\include test\display_name_test.cpp   (from runtime\; Windows)
+//   test\display_name_test.cmd   (only in a virtual machine for tests)
 #include "../ui/display_name.cpp"
 #include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 #include <cstdarg>
