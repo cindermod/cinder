@@ -120,7 +120,7 @@ export const ContextMenuApi: {
 };
 export const Clipboard: { copy(text: string): void; readonly SUPPORTS_COPY: boolean };
 export const ClipboardUtils: typeof Clipboard;
-/** @deprecated Not here: use Date, or `<Timestamp>`. */
+/** @deprecated Not here: `npm install moment` and import it from there, or use DateUtils or `<Timestamp>`. */
 export const moment: undefined;
 
 type ToastType = "message" | "success" | "failure" | (string & {});

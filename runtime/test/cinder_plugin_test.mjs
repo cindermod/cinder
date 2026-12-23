@@ -72,6 +72,25 @@ r = run("check", "copied");
 ok("check: a copied plugin's style sheet is a hint", r.status === 0 && r.out.includes('[css] index.ts:1: "./style.css" is left out') && r.out.includes("Types: no errors"), r.out);
 r = run("build", "copied", "--out", "copied.js");
 ok("build: it says so, and the rest is in the file", r.status === 0 && r.out.includes('"./style.css" is left out') && read("copied.js").includes("Some help") && read("copied.js").includes("false, true)") && !/IS_WEB|from "~/.test(read("copied.js")) && !read("copied.js").includes(cwd), r.out);
+// What of a plugin from Vencord loads and then isn't there, and what tsc says worse than the check.
+mkdirSync(at("ported"));
+const ported = (names, body) => writeFileSync(at("ported", "index.ts"), `import type { VoiceState } from "@vencord/discord-types";
+import definePlugin, { type PluginNative } from "@utils/types";
+import { ${names} } from "@webpack/common";
+const Native = VencordNative.pluginHelpers.Ported as PluginNative<typeof import("./native")>;
+export default definePlugin({ name: "Ported", description: "", authors: [],
+    flux: { VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) { for (const s of voiceStates) void Native.write(s.userId); } },
+    start() { ${body} } });
+`);
+writeFileSync(at("ported", "native.ts"), 'import type { IpcMainInvokeEvent } from "electron";\nimport { writeFile } from "fs/promises";\nexport const write = (_: IpcMainInvokeEvent, text: string) => writeFile("a", text);\n');
+ported("moment", "console.log(moment);");
+result = JSON.parse(run("check", "ported", "--json").out);
+check("check: native.ts and moment are hints", [result.ok, result.types, result.diagnostics.map(d => d.code).sort()], [true, [], ["native", "undefined-export"]]);
+ported("Alerts, ChannelStore", "const n: number = ''; console.log(Alerts, ChannelStore, n);");
+r = run("check", "ported");
+ok("check: what [import] says better isn't said twice", r.status === 1 && r.out.includes("1 type error:") && r.out.includes("TS2322") && !/TS2305|TS2307/.test(r.out) && r.out.includes('has no Alerts. Ask with confirmAction from @utils/discord.'), r.out);
+ported("Alerts", "console.log(Alerts);");
+ok("check: ... nor called no error", run("check", "ported").out.startsWith("Types: only the imports below."));
 check("wrong commands", [run("chekc").status, run("build", "nowhere").status, run("dev", "port", "--nonsense").status, run("--help").status], [2, 2, 2, 0]);
 check("dev: no data folder, none is made", [run("dev", "port", "--data", at("nothing")).status, existsSync(at("nothing"))], [2, false]);
 

@@ -74,9 +74,20 @@ function typeErrors(plugin, signal) {
         child.stdout.on("data", d => { out += d; });
         child.stderr.on("data", d => { out += d; });
         child.on("error", fail);
-        child.on("close", code => done(code === 0 ? [] : out.trim().split(/\r?\n/)));
+        // (native.ts never runs here: readPlugin says so, and what Node lacks in it helps nobody)
+        child.on("close", code => done(code === 0 ? [] : without(out.trim().split(/\r?\n/), first => /^native[/.]/.test(first))));
     }).finally(() => { if (made) rmSync(made, { recursive: true, force: true }); });
 }
+// tsc's lines without the errors (each with its indented lines) that `drop` says yes to.
+function without(lines, drop) {
+    let dropped = false;
+    return lines.filter(l => !(dropped = /^\s/.test(l) ? dropped : drop(l)));
+}
+// Whether [import] says it already, there with what to use instead.
+const saidBetter = problems => first => {
+    const [, module, name] = /error TS(?:2307|2305|2724): (?:Cannot find module '([^']+)'|.*? has no exported member(?: named)? '([^']+)')/.exec(first) ?? [];
+    return problems.some(p => p.code === "import" && (module ? p.message.includes(`module "${module}"`) : name && p.message.includes(` has no ${name}.`)));
+};
 const errorCount = lines => { const n = lines.filter(l => /^\S.*error TS\d+/.test(l)).length || 1; return `${n} type error${n === 1 ? "" : "s"}`; };
 
 // ---- new --------------------------------------------------------------------------------------------
@@ -156,12 +167,13 @@ async function buildPlugin(plugin, { out }) {
 
 // ---- check ------------------------------------------------------------------------------------------
 async function check(plugin, { json: asJson, "no-types": noTypes }) {
-    const types = noTypes ? null : await typeErrors(plugin);
+    const all = noTypes ? null : await typeErrors(plugin);
     const result = await checkPlugin(plugin);
+    const types = all && without(all, saidBetter(result.diagnostics));
     const ok = result.ok && !types?.length;
     if (asJson) say(JSON.stringify({ ok, types: types ?? [], diagnostics: result.diagnostics, profiles: result.profiles }));
     else {
-        say(!types ? "Types: not checked." : types.length ? `${errorCount(types)}:\n${types.map(l => "  " + l).join("\n")}\n` : "Types: no errors.");
+        say(!types ? "Types: not checked." : types.length ? `${errorCount(types)}:\n${types.map(l => "  " + l).join("\n")}\n` : all.length ? "Types: only the imports below." : "Types: no errors.");
         say(reportText(result));
         say(ok ? "\nOK" : "\nNot OK yet: see above.");
     }

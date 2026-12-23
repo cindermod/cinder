@@ -153,7 +153,7 @@ function hints(source, loader, parse, elsewhere) {
     if (!all.length) return unavailable("its code could not be taken apart.");
     const warnings = new Map(), imports = bindings(all[0]);
     const warn = (code, message) => warnings.set(message, { code, message });
-    const patch = () => warn("webpack-patch", "Replace webpack source patches or code finders with a supported Cinder hook or store.");
+    const patch = () => warn("webpack-patch", "Replace webpack source patches or code finders with a supported Cinder hook or store: \"Your patch did X, use Y\" in docs/writing-plugins.md.");
     for (const list of all) for (let i = 0; i < list.length; i++) {
         const word = list[i], args = list[i + 1];
         if (typeof word !== "string" || args?.open !== "(") continue;

@@ -50,7 +50,7 @@ export interface FluxHandlers {
     MESSAGE_DELETE?(action: { type: string; id: string; channelId: string; guildId?: string; [field: string]: any }): unknown;
     MESSAGE_DELETE_BULK?(action: { type: string; ids: string[]; channelId: string; guildId?: string; [field: string]: any }): unknown;
     CHANNEL_SELECT?(action: { type: string; channelId: string | null; guildId: string | null; [field: string]: any }): unknown;
-    VOICE_STATE_UPDATES?(action: { type: string; voiceStates: (Partial<VoiceState> & { userId: string; channelId: string | null; oldChannelId?: string | null; [field: string]: any })[]; [field: string]: any }): unknown;
+    VOICE_STATE_UPDATES?(action: { type: string; voiceStates: (VoiceState & { oldChannelId?: string; [field: string]: any })[]; [field: string]: any }): unknown;
     [event: string]: ((action: any) => unknown) | undefined;
 }
 
@@ -63,6 +63,9 @@ export interface Keybind {
     shift?: boolean;
     alt?: boolean;
 }
+
+/** @deprecated The type of a native.ts, for a cast. Cinder doesn't run one: its functions are undefined. */
+export type PluginNative<Exports> = { [K in keyof Exports]: Exports[K] extends (event: any, ...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never };
 
 export type UserColorKind = "author" | "voice" | "mention" | "roleHeader" | "typing";
 

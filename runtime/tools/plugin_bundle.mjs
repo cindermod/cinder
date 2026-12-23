@@ -1,13 +1,15 @@
 // A plugin's source for the tools that check and build it (check-plugin.mjs, cinder-plugin.mjs): where it
 // starts, what it imports that Cinder doesn't have (all of it at once, each with what to do instead), and
 // the module in one piece. Nothing of the plugin runs here.
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { builtinModules, SourceMap } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { build, transform } from "esbuild";
 import { BOOT_IMPORTS, R } from "./core_facts.mjs";
 import { pluginBuildOptions, vencordImports } from "./plugin_syntax.mjs";
 
+// Where a Vencord plugin has its Node side.
+const NATIVE_TS = ["native.ts", "native/index.ts"];
 export const INDEX = ["index.tsx", "index.ts", "index.jsx", "index.js"];
 const LOADERS = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "jsx" };
 const MAX_FILE = 256 * 1024, MAX_ALL = 4 * 1024 * 1024;
@@ -66,8 +68,12 @@ const INSTEAD = {
     "electron": "Phoenix is not Electron: openUrl from @utils/misc opens links, copyToClipboard from @utils/clipboard copies",
     "react": "hooks are in @webpack/common. Only types come from react (import type)", "react-dom": "Phoenix has no DOM",
     "@webpack/common/ReactDOM": "Phoenix has no DOM",
+    "@webpack/common/Alerts": "ask with confirmAction from @utils/discord",
+    "@components/PluginSettings/components": "import makeRange from @utils/types",
     "@webpack/common/useContext": "hand the value on as a prop", "@webpack/common/createContext": "hand the value on as a prop",
 };
+// Here and undefined, so a plugin loads and stops at the first use.
+const EMPTY = { moment: 'run npm install moment in the plugin\'s folder and import it from "moment", or use DateUtils or Timestamp from @webpack/common' };
 const NODE = "Plugins don't run in Node: use fetch, DataStore from @api/DataStore and the other modules of Cinder";
 
 function instead(id) {
@@ -202,6 +208,9 @@ export async function readPlugin({ entry, root }, { confine = false } = {}) {
     });
     // Without problems only: the hints are about a plugin that can run.
     const [plain] = problems.size ? [] : await run({ entryPoints: [entry], format: "esm", target: "esnext", jsx, jsxFactory, jsxFragment, define, plugins: plugins(false, false) });
+    const taken = [...(plain?.text ?? "").matchAll(/^import \{([^}]*)\} from "@webpack\/common";/gm)].flatMap(m => m[1].split(",").map(n => n.trim().split(" ")[0]));
+    for (const name of new Set(taken)) if (Object.hasOwn(EMPTY, name)) notes.set(name, { code: "undefined-export", message: `"@webpack/common" has no ${name}: it is undefined. ${sentence(EMPTY[name])}` });
+    if (INDEX.includes(basename(entry)) && NATIVE_TS.some(f => existsSync(join(root, f)))) notes.set("native", { code: "native", message: `native.ts is left out, and its functions are undefined. ${NODE}.` });
     const line = m => +/^\S+?:(\d+): /.exec(m)?.[1] || 0, file = m => /^(\S+?):\d+: /.exec(m)?.[1] ?? "";
     const inOrder = [...problems.values()].sort(({ message: a }, { message: b }) => file(a) < file(b) ? -1 : file(a) > file(b) ? 1 : line(a) - line(b));
     return { problems: inOrder, notes: [...notes.values()], files: [...files], code: code?.text, map: map?.text, plain: plain?.text };
