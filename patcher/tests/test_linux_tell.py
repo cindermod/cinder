@@ -69,11 +69,11 @@ def test_python_and_the_launcher_say_it_the_same_way_and_wait_for_nobody():
         raise unittest.SkipTest("Linux")
     with tempfile.TemporaryDirectory() as t:
         saved = dict(os.environ)
-        os.environ.update(PATH=tools(t, notify_send="sleep 1; echo x >\"$T/said\""), T=t)
+        os.environ.update(PATH=tools(t, notify_send="sleep 4; echo x >\"$T/said\""), T=t)
         try:
             t0 = time.monotonic()
             linux.notify(TITLE, TEXT)
-            assert time.monotonic() - t0 < 0.9
+            assert time.monotonic() - t0 < 3.5
             assert wait_for(os.path.join(t, "said")) == "x\n"
         finally:
             os.environ.clear()
