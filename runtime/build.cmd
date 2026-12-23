@@ -100,8 +100,18 @@ if %HOOKS%==minhook (
 ) else (
   set HS=platform\win_arm64\minhook_detours.cpp %DT%\detours.cpp %DT%\modules.cpp %DT%\disasm.cpp %DT%\image.cpp %DT%\creatwth.cpp %DT%\disolx86.cpp %DT%\disolx64.cpp %DT%\disolia64.cpp %DT%\disolarm.cpp %DT%\disolarm64.cpp
 )
+rem Windows ARM64's ported Phoenix hooks (compiled with the rest) and their call thunks
+rem (armasm64: no inline assembly there). The thunks' object stays out of %O%\obj, which
+rem cl_build.py keeps to its own objects.
+set AOBJ=
+if /i "%MACHINE%"=="ARM64" (
+  set HS=%HS% platform\win_arm64\abi_arm64.cpp platform\win_arm64\gateway_arm64.cpp platform\win_arm64\http_arm64.cpp
+  mkdir %O%\asm 2>nul
+  armasm64 -nologo platform\win_arm64\abi_arm64.asm -o %O%\asm\abi_arm64.obj >%O%\asm.log 2>&1 || (type %O%\asm.log & exit /b 1)
+  set AOBJ= %O%\asm\abi_arm64.obj
+)
 python tools\cl_build.py %DEV% --obj %O%\obj --rsp %O%\obj\objs.rsp --flags "%CF%" core\*.cpp ui\*.cpp plugins\*\*.cpp out\gen\js_bundle.cpp %HS% || exit /b 1
-set OBJS=%O%\qjs\quickjs.obj %O%\qjs\libregexp.obj %O%\qjs\libunicode.obj %O%\qjs\dtoa.obj
+set OBJS=%O%\qjs\quickjs.obj %O%\qjs\libregexp.obj %O%\qjs\libunicode.obj %O%\qjs\dtoa.obj%AOBJ%
 rem x64 links as before (no /MACHINE); ARM64 says so, to fail early on a stray x64 object
 set LM=
 if not %MACHINE%==x64 set LM= /MACHINE:%MACHINE%

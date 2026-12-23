@@ -60,6 +60,11 @@ struct PluginDef {
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
     bool file_name = false;   // a user plugin that has not run yet: its name is its file's, which the log must not have
+#if defined(_M_ARM64)
+    // Windows ARM64: why the plugin can't run here (js/cinder.js describe(): unusable, with its
+    // notes), or nullptr. Its card says so and its switch stays off.
+    const char* arm64_off = nullptr;
+#endif
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);
@@ -92,6 +97,9 @@ void cinder_log_native_patches_skipped(const char* why);
 // Whether a plugin has a native side (a NativePatch or a NativeHelper): Cinder's plugin page says
 // when that is off (Windows ARM64).
 bool cinder_plugin_has_native(const std::string& plugin);
+// Sets (why: the reason) or clears (nullptr) a plugin's arm64_off by name: core/js.cpp after the
+// hooks went in (Windows ARM64).
+void cinder_plugin_set_arm64_off(const std::string& plugin, const char* why);
 #endif
 
 // A function a plugin's native.cpp offers to its index.ts, like an export of a Vencord plugin's
