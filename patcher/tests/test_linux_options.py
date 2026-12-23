@@ -100,6 +100,14 @@ def test_repair_mode_and_channel_go_to_the_installer():
         assert rc == 2 and "invalid choice" in err and not runs(s)
 
 
+def test_keep_phoenix_alone_does_not_start_discord():
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        linux.save_conf(s.root, {"phoenix": os.path.join(t, "discord"), "runtime": os.path.join(t, "libcinder.so")})
+        rc, out, err = run(s, "--keep-phoenix")
+        assert rc == 1 and "goes with --uninstall" in err and not runs(s), (rc, err)
+
+
 def test_an_install_that_is_not_complete_names_the_installer():
     with temp_root() as h:
         try:
@@ -135,6 +143,28 @@ def test_safe_mode_is_for_one_start_and_counts_for_nothing():
         rc, said = start(s, "segv", "--safe")
         assert rc == 0 and len(said) == 2 and said[1] == "ran preload=none safe=no args=", said
         assert state(s.root) is None and linux.read_stock(s.root) is None
+
+
+def test_safe_mode_outlives_an_update_of_cinder_before_the_start():
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        discord = os.path.join(t, "discord")
+        with open(discord) as f:
+            text = f.read()
+        with open(discord, "w") as f:
+            f.write(text.replace("args=$*", "safe=${CINDER_SAFE:-no} args=$*"))
+        with open(os.path.join(s.root, "runtime", "stamp"), "w") as f:
+            f.write(linux.stamp(discord, os.path.join(t, "libcinder.so")))
+        update = os.path.join(s.root, "update.json")
+        with open(update, "w") as f:
+            f.write('{"state": "staged"}')
+        cli = os.path.join(t, "cli.py")     # the new release goes in, and the launcher starts again
+        with open(cli, "w") as f:
+            f.write(f"import os, sys\nif '--apply-staged' in sys.argv:\n    os.remove({update!r})\n    sys.exit({linux.EXIT_RELAUNCH})\n"
+                    "sys.exit(1)\n")
+        edit(s, f"cli={os.path.join(PATCHER, 'linux.py')}\n", f"cli={cli}\n")
+        rc, said = start(s, "ok", "--safe", "link")
+        assert rc == 0 and not os.path.exists(update) and said[0].endswith("safe=1 args=link"), said
 
 
 def test_safe_mode_while_discord_is_open_would_change_nothing():

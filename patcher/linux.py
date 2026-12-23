@@ -1348,7 +1348,8 @@ case "${{1:-}}" in
          tell "Discord is still open" "Quit Discord first, then start it in safe mode."
          exit 1
       fi
-      safe=1 ;;
+      safe=1
+      export CINDERLAUNCH_SAFE=1 ;;   # (this script can be here again before Discord starts)
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
    # A loaded copy of the runtime that isn't the installed one (damaged) is made again too.
    --retry)
@@ -1453,9 +1454,9 @@ fi
 unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
    [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
    exec 9>&-
-   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_NET_SECS CINDERLAUNCH_SAFE
+   # (Discord inherits the rest, and starts this script when it restarts itself: a new start, with checks of its own)
+   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_NET_SECS CINDERLAUNCH_SAFE CINDERLAUNCH_CHECKED
 }}
-[ -n "$safe" ] && export CINDERLAUNCH_SAFE=1   # (this script can be here again before Discord starts)
 waited="${{CINDERLAUNCH_WAITED:-}}" ready=
 unset CINDERLAUNCH_WAITED
 if {{ [ "$want" != "$have" ] || [ -z "$whole" ] || [ -n "$again" ]; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
@@ -2801,6 +2802,8 @@ def main():
     if a.help:
         print(HELP)
         return 0
+    if a.keep_phoenix and not a.uninstall:   # (else it would go on and start Discord)
+        sys.exit("cinder: --keep-phoenix goes with --uninstall or --purge. Nothing was changed.")
 
     root = data_dir()
     problem = unsafe_base(root)   # before anything is written or deleted
