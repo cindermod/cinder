@@ -33,6 +33,7 @@
 #include "ui/modal_queue.h"
 #include "ui/redraw_plan.h"
 #include "ui/refresh_gate.h"
+#include "ui/themes.h"
 
 #include "core/log.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
@@ -355,7 +356,8 @@ void drain() {
                         else modal_requeue_open(g_requests, requeued, std::move(r));
                         retry_soon();
                     } else {
-                        vp_log("modal: UI request dropped (no workspace handle yet)");
+                        static bool said = false;
+                        if (!said) { said = true; vp_log("modal: UI request dropped (no workspace handle yet)"); }
                         if (!r.fn) closed_unopened(r.key);
                     }
                     continue;
@@ -686,6 +688,7 @@ void modal_capture(void* window, void* app) {
     if (!window || !app) return;
     g_window = window;
     g_app = app;
+    struct After { void* app; ~After() { themes_first_frame(app); } } after{app};   // it needs the message window made below
     if (handoff_ok() && g_open) return;
     static bool checked = false;
     if (checked) return;

@@ -24,6 +24,8 @@ bool shiki_code_color(const float* c, float* out) {
     out[0] = 0.75f;
     return true;
 }
+std::string themes_header_color(uint32_t) { return {}; }
+void native_page_request_redraw() {}
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
 void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 void vp_log(const char*, ...) {}
@@ -50,8 +52,9 @@ struct Runs {
         return *this;
     }
 };
-static const uint8_t* draw(const std::string& t, const Runs& r) {
-    return render_line_runs((const uint8_t*)t.data(), t.size(), r.b.data(), r.n);
+static const uint8_t* draw(const std::string& t, const Runs& r, float x = 0, float y = 0) {
+    const float origin[2] = {x, y};
+    return render_line_runs((const uint8_t*)t.data(), t.size(), r.b.data(), r.n, origin, 16);
 }
 static const float* color(const uint8_t* runs, size_t i, size_t at = kRunColor) { return (const float*)(runs + i * kRunSize + at); }
 static bool red(const float* c) { return c[0] == kRedH && c[1] == kRedS && c[2] == kRedL && c[3] == 1.0f; }
@@ -103,7 +106,7 @@ int main() {
         }
         check(!draw("hello" + mark(Deleted), plain), "one not drawn for long is let go");
     }
-    check(!draw("", plain) && !render_line_runs((const uint8_t*)"a", 1, nullptr, 0), "no text, no runs");
+    check(!draw("", plain) && !render_line_runs((const uint8_t*)"a", 1, nullptr, 0, nullptr, 0), "no text, no runs");
 
     {   // names: only asked for while a plugin colours names
         const Runs mention = Runs().add(4, 0.632f, 1.0f, 0.831f);
@@ -119,7 +122,28 @@ int main() {
         check(r && color(r, 0)[1] == 1.0f && color(r, 1)[2] == 0.68f, "a typing name does, the rest does not");
         r = draw("Admins", header);
         check(r && color(r, 0)[1] == 1.0f, "a role header does");
-        check(!draw("@Bob", mention) && !draw("Members", header), "a name without a colour changes nothing");
+        // Discord's own dark theme since 2.0.101989: #a7b2ff.
+        r = draw("@Ada", Runs().add(4, 0.6458f, 1.0f, 0.8275f));
+        check(r && color(r, 0)[0] > 0.33f && color(r, 0)[0] < 0.34f, "so does one in the newer colour");
+        check(!draw("@Ada", Runs().add(4, 0.5924f, 0.8767f, 0.7137f)), "a link that starts with @ keeps its colour");
+        mention_color::theme(0xe08a3cff);
+        r = draw("@Ada", Runs().add(4, 0.0793f, 0.7257f, 0.5569f));
+        check(r && color(r, 0)[0] > 0.33f && color(r, 0)[0] < 0.34f, "and one in the colour of the current theme");
+        check(!draw("@Bob", Runs().add(4, 0.0793f, 0.7257f, 0.5569f)) && !draw("Members", header), "a name without a colour changes nothing");
+        const Runs tinted = Runs().add(6, 0.6667f, 0.1626f, 0.6020f);   // #8989aa
+        const Runs chat = Runs().add(6, 0.6667f, 0.04f, 0.95f);
+        check(!draw("Admins", chat, 300, 100) && !draw("\xE2\x80\x94 3", chat, 300, 122) && !draw("Admins", chat, 300, 144),
+              "a message that looks like a count teaches no colour");
+        check(!draw("Admins", tinted, 300, 100), "whole chat line keeps its color");
+        draw("Admins", tinted, 900, 100);
+        check(!draw(" \xE2\x80\x94 3", tinted, 948, 100), "the count of a header keeps its grey");
+        r = draw("Admins", tinted, 900, 100);
+        check(r && color(r, 0)[1] == 1.0f, "a header in a theme's tinted grey is coloured from then on");
+        check(!draw("Admins", tinted, 300, 100), "whole chat line keeps its color, once a header was seen");
+        check(!draw("Admins", header) && !draw("Admins", Runs().add(6, 0.6429f, 0.0435f, 0.6843f)) && !draw("Admins", Runs().add(6, 0.6458f, 0.0412f, 0.6157f)) &&
+              !draw("Admins", Runs().add(6, 0, 0, 0.95f)), "then no muted text, channel or message with a role's name");
+        header_color::theme_changed();
+        check(!draw("Admins", tinted, 300, 100), "whole chat line keeps its color, after a change of theme");
         g_names = false;
     }
     {   // code blocks

@@ -14,6 +14,7 @@
 //   state+0x30  usize  line count when inline (<2), else SmallVec capacity
 //   state+0x38  inline line (count < 2) | heap ptr to lines
 //   state+0x40  heap line count
+//   state+0x7c  bit 0: the bounds are valid; +0x80 x, +0x84 y, +0x90 line height, f32
 //   line (0x38 bytes): +0x08 runs ptr, +0x10 runs len, +0x18 text (SmolStr, 24 B), +0x30 Arc layout
 //   run  (0x5c bytes): +0x48 u32 len, +0x4c Hsla {h, s, l, a} as f32
 // The patcher only resolves text_paint when the 0x38/0x5c strides are present.
@@ -21,6 +22,8 @@
 // Linux has no such hook (gpui inlines the paints into their callers). There core/inline_icons.cpp's
 // paint_line hook sees every line with its text and the same runs, and asks render_line_runs for the
 // runs to draw it with: a recoloured copy, so the cached ones stay as Phoenix made them.
+#include "core/header_color.h"
+#include "core/mention_color.h"
 #include "core/word_mark.h"
 #include <windows.h>
 #include "core/seh.h"
@@ -33,11 +36,13 @@
 #include "core/prehook.h"
 #include "core/inline_icons.h"
 #include "core/settings.h"
+#include "ui/themes.h"
 #include "MinHook.h"
 
 #include "core/log.h"
 int32_t role_colors_name(const char* kind, const char* name, size_t n);   // ui/role_colors.cpp
 bool role_colors_names();                              // the same: whether any plugin colours names
+void native_page_request_redraw();                     // ui/native_page.cpp
 bool shiki_active();                                   // plugins/shikiCodeblocks/native.cpp
 bool shiki_code_color(const float* c, float* out);
 
@@ -70,12 +75,8 @@ bool line_text(const uint8_t* s, const uint8_t** p, size_t* n) {
 thread_local const uint8_t* g_span_text = nullptr;
 thread_local const uint8_t* g_span_layout = nullptr;
 
-// RoleColorEverywhere's chat mentions: Phoenix paints a user mention's "@Name" as its own text in
-// the mention colour (hsl 0.632, 1.0, 0.831 in the dark theme, read live from the runs). Text that
-// starts with "@" and still has that colour gets the colour plugins give the name.
-bool is_mention_color(const float* c) {
-    return c[0] > 0.62f && c[0] < 0.645f && c[1] > 0.95f && c[2] > 0.80f && c[2] < 0.86f;
-}
+// RoleColorEverywhere's chat mentions: Phoenix paints a user mention's "@Name" as its own text in the theme's
+// mention colour. Text that starts with "@" and has that colour (core/mention_color.h) gets the colour plugins give the name.
 void rgb_to_hsl(int32_t rgb, float* h, float* s, float* l) {
     float r = ((rgb >> 16) & 255) / 255.0f, g = ((rgb >> 8) & 255) / 255.0f, b = (rgb & 255) / 255.0f;
     float mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
@@ -88,11 +89,14 @@ void rgb_to_hsl(int32_t rgb, float* h, float* s, float* l) {
     else *h = (r - g) / d + 4;
     *h /= 6;
 }
-volatile LONG g_mentions = 0;
+volatile LONG g_mentions = 0, g_other_at = 0;
 bool recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     if (!runs || nruns == 0 || nruns > 4) return false;
     float* first = (float*)(runs + kRunColor);
-    if (!is_mention_color(first)) return false;
+    if (!mention_color::is(first)) {
+        if (InterlockedIncrement(&g_other_at) <= 3) vp_log("render: \"@\" text in another colour (%.3f %.3f %.3f)", first[0], first[1], first[2]);
+        return false;
+    }
     int32_t rgb = role_colors_name("mention", (const char*)t + 1, n - 1);
     if (rgb <= 0) return false;
     float h, sat, l;
@@ -101,7 +105,7 @@ bool recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
         uint8_t* run = runs + i * kRunSize;
         float orig[4];
         memcpy(orig, run + kRunColor, sizeof orig);
-        if (!is_mention_color(orig)) continue;
+        if (!mention_color::is(orig)) continue;
         for (size_t o = 0; o + 16 <= kRunSize; o += 4) {   // every copy of the colour (underline etc.)
             float* c = (float*)(run + o);
             if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
@@ -112,8 +116,6 @@ bool recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     return true;
 }
 
-// RoleColorEverywhere's member list role headers: Phoenix paints a group header's name in a grey.
-// Grey text that names a hoisted role gets the colour plugins give it.
 // TypingTweaks' role colours: Phoenix paints "Name is typing..." as one text whose name is its own
 // run, brighter than the rest (read live: name l 0.94, text l 0.68). Each such run gets the colour
 // plugins give the name. Only the one-user case was seen live; several names are assumed to be
@@ -150,9 +152,24 @@ bool recolor_typing(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     return changed;
 }
 
-volatile LONG g_headers = 0;
-bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
-    if (!runs || nruns == 0 || nruns > 4) return false;
+// RoleColorEverywhere's member list role headers: a text that names a hoisted role and has the headers' colour
+// (core/header_color.h) gets the colour plugins give it.
+volatile LONG g_headers = 0, g_header_colors = 0;
+thread_local header_color::Row g_row;
+bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, const header_color::Place* at) {
+    if (!runs || nruns == 0 || nruns > 4) { g_row.other(); return false; }
+    float* first = (float*)(runs + kRunColor);
+    if (g_row.painted((const char*)t, n, first, at, [](const char* name, size_t len) { return role_colors_name("roleHeader", name, len) > 0; })) {
+        uint32_t rgba = header_color::rgba_of(first);
+        std::string tokens = themes_header_color(rgba);
+        if (InterlockedIncrement(&g_header_colors) <= 6) vp_log("render: role headers have the colour #%06x (%s)", rgba >> 8, tokens.c_str());
+    }
+    if (header_color::count((const char*)t, n)) {
+        // Linux: a header's name is only coloured where one was seen. This one was painted before that was known.
+        const header_color::Place* seen = g_row.header();
+        if (seen && seen->any_line && header_color::add_column(seen->x)) native_page_request_redraw();
+        return false;
+    }
     // Phoenix paints the name and the " — N" count as separate texts; "Name — N" in one text is
     // matched too. JS only answers for names of the open server's hoisted roles.
     size_t dash = n;
@@ -160,10 +177,10 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
         if (t[i] == ' ' && t[i + 1] == 0xE2 && t[i + 2] == 0x80 && t[i + 3] == 0x94 && t[i + 4] == ' ') { dash = i; break; }
     if (dash < n) for (size_t i = dash + 5; i < n; i++) if (t[i] < '0' || t[i] > '9') return false;   // "Name — 12"
     if (t[0] == ' ' || memchr(t, '\n', dash)) return false;
-    float* first = (float*)(runs + kRunColor);
-    if (first[1] > 0.15f) return false;   // Phoenix's header grey only
+    if (!header_color::is(first, at)) return false;
     int32_t rgb = role_colors_name("roleHeader", (const char*)t, dash);
     if (rgb <= 0) return false;
+    header_color::confirm(first);
     float h, sat, l;
     rgb_to_hsl(rgb, &h, &sat, &l);
     for (size_t i = 0; i < nruns; i++) {
@@ -176,17 +193,19 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
             c[0] = h; c[1] = sat; c[2] = l;
         }
     }
-    if (InterlockedIncrement(&g_headers) <= 2) vp_log("render: role header coloured (%06x)", rgb);
+    if (InterlockedIncrement(&g_headers) <= 2) vp_log("render: role header coloured (%06x, %s)", rgb, at ? "place known" : "no place");
     return true;
 }
 
-// Rewrites the colours of the runs of one painted text; true if any run changed.
-bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
+// Rewrites the colours of the runs of one painted text; true if any run changed. at: where it is, null for a text that is
+// part of a message or whose place isn't known.
+bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, const header_color::Place* at) {
     if (!runs || !nruns || nruns > 4096 || n > (1u << 20)) return false;
     bool changed = false;
+    if (n > 100 || (n && t[0] == '@')) g_row.other();
     if (n >= 12 && n <= 400 && !memcmp(t + n - 9, "typing...", 9)) changed = role_colors_names() && recolor_typing(t, n, runs, nruns);
     else if (n >= 2 && n <= 100 && t[0] == '@') changed = role_colors_names() && recolor_mention(t, n, runs, nruns);
-    else if (n >= 1 && n <= 100) changed = role_colors_names() && recolor_header(t, n, runs, nruns);
+    else if (n >= 1 && n <= 100) changed = role_colors_names() && recolor_header(t, n, runs, nruns, at);
     // ShikiCodeblocks: code block tokens in the theme's colours (plugins/shikiCodeblocks/native.cpp).
     if (shiki_active()) {
         for (size_t i = 0; i < nruns; i++) {
@@ -234,14 +253,15 @@ bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     return true;
 }
 
-void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
+void recolor(const uint8_t* text, uint8_t* runs, size_t nruns, const header_color::Place* at = nullptr) {
     const uint8_t* t; size_t n;
-    if (line_text(text, &t, &n)) recolor_text(t, n, runs, nruns);
+    if (line_text(text, &t, &n)) recolor_text(t, n, runs, nruns, at);
+    else g_row.other();
 }
 
 // Keep the cached line layout immutable. Repainting an edit label must not rescale it.
-void recolor_line(uint8_t* line) {
-    recolor(line + kLineText, *(uint8_t**)(line + kLineRuns), *(size_t*)(line + kLineRunsLen));
+void recolor_line(uint8_t* line, const header_color::Place* at = nullptr) {
+    recolor(line + kLineText, *(uint8_t**)(line + kLineRuns), *(size_t*)(line + kLineRunsLen), at);
 }
 
 // ShapedLine: {text (SmolStr), layout Arc, runs SmallVec<[DecorationRun; 32]> (data at +0x20, capacity at +0xba0)}.
@@ -288,7 +308,10 @@ void on_text_paint_inner(uintptr_t ctx, uintptr_t state, uintptr_t entry_rsp) {
         if (n > 100000) return;
         InterlockedIncrement(&g_calls);
         InterlockedExchangeAdd(&g_lines, (LONG)n);
-        for (size_t i = 0; i < n; i++) recolor_line(lines + i * kLineSize);
+        // Bounds, as core/inline_icons.cpp reads them. Messages don't come here but as ctx 1 and 3.
+        header_color::Place at{*(float*)(st + 0x80), *(float*)(st + 0x84), *(float*)(st + 0x90)};
+        const bool placed = n == 1 && (st[0x7c] & 1);
+        for (size_t i = 0; i < n; i++) recolor_line(lines + i * kLineSize, placed ? &at : nullptr);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         if (InterlockedIncrement(&g_faults) <= 3) vp_log("render: fault reading a text layout (ignored)");
     }
@@ -315,12 +338,14 @@ bool render_install(int kind, const char* name, uint8_t* target) {
     return g_ok;
 }
 
-#ifdef __linux__
-const uint8_t* render_line_runs(const uint8_t* t, size_t n, const uint8_t* runs, size_t nruns) {
+#if defined(__linux__) || defined(CINDER_PAINT_LINES)   // (test/header_paint_test.cpp has it on every system)
+const uint8_t* render_line_runs(const uint8_t* t, size_t n, const uint8_t* runs, size_t nruns, const float* origin, float line) {
     if (!t || !n || !runs || !nruns || nruns > 4096) return nullptr;
     static std::vector<uint8_t> copy;   // UI thread only; paint_line reads it before the next line
     copy.assign(runs, runs + nruns * kRunSize);
-    return recolor_text(t, n, copy.data(), nruns) ? copy.data() : nullptr;
+    header_color::Place at{};
+    if (origin) at = {origin[0], origin[1], line, true};   // WrappedLine's paint is inlined: also a message's
+    return recolor_text(t, n, copy.data(), nruns, origin ? &at : nullptr) ? copy.data() : nullptr;
 }
 #endif
 
