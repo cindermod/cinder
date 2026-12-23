@@ -506,6 +506,7 @@ void cinder_plugin_settings_drop(const char* name) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_path.empty()) return;
     reload_locked(true);
+    if (g_linked) return;   // as in cinder_setting_set: never written through the link, and not later either
     auto p = g_settings.find("plugins");
     if (p == g_settings.end() || !p->is_object() || !p->contains(name)) return;
     p->erase(name);
@@ -588,6 +589,22 @@ bool cinder_settings_export_to(const fs::path& file) {
     if (!valid_backup(json::parse(text, nullptr, false)) || !plat::write_file_atomic(file, text)) return false;
     std::string saved;
     return read_complete(file, saved) && saved == text;
+}
+
+fs::path cinder_settings_copy_before_import() {
+    fs::path dir;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        dir = g_path.parent_path();
+    }
+    const auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    for (int i = 0; i < 100; i++) {   // never over a copy made before
+        const fs::path file = dir / ("cinder-settings-before-import-" + std::to_string(secs) + (i ? "-" + std::to_string(i) : "") + ".json");
+        std::error_code ec;
+        const bool there = fs::exists(fs::symlink_status(file, ec));
+        if (!there) return cinder_settings_export_to(file) ? file : fs::path();
+    }
+    return {};
 }
 
 bool cinder_settings_import(const json& backup) {

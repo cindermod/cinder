@@ -818,24 +818,9 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 // settingsBackup(): the settings as they are now, in a new file next to settings.json, in the form
 // Import Settings takes back. The file's path once it was read back whole, else false.
 JSValue n_settings_backup(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    const std::filesystem::path dir = g_user_dir.parent_path();
-    std::string text, copy;
-    if (!cinder_settings_flush() || !plat::read_file(dir / "settings.json", text)) {
-        vp_log("settings: no copy made, settings.json could not be saved or read");
-        return JS_FALSE;
-    }
-    json now = json::parse(text, nullptr, false);
-    if (!now.is_object()) { vp_log("settings: no copy made, settings.json is damaged"); return JS_FALSE; }
-    const std::string out = json{{"cinder", 1}, {"settings", now}}.dump(4);
-    const auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    std::filesystem::path file;
-    std::error_code ec;
-    for (int i = 0; i < 100; i++) {   // never over a copy made before
-        file = dir / ("cinder-settings-before-import-" + std::to_string(secs) + (i ? "-" + std::to_string(i) : "") + ".json");
-        if (!std::filesystem::exists(file, ec)) break;
-    }
-    if (ec || std::filesystem::exists(file, ec) || !plat::write_file_atomic(file, out) || !plat::read_file(file, copy) || copy != out) {
-        vp_log("settings: the copy could not be written");
+    const std::filesystem::path file = cinder_settings_copy_before_import();
+    if (file.empty()) {
+        vp_log("settings: no copy made before an import, settings.json could not be saved or read, or the copy not written");
         return JS_FALSE;
     }
     const std::string path = ustr(file);

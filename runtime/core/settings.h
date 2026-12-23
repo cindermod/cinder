@@ -48,6 +48,8 @@ std::string cinder_settings_warning();
 // Both directions use the same versioned Cinder backup format. Vencord imports are separate.
 bool cinder_settings_export(nlohmann::json& out);
 bool cinder_settings_export_to(const std::filesystem::path& file);
+// The same in a new file next to settings.json, before an import changes them: its path, empty when none was made.
+std::filesystem::path cinder_settings_copy_before_import();
 bool cinder_settings_import(const nlohmann::json& backup);
 
 // Changes whenever the settings do (reload or set); cheap to poll.
