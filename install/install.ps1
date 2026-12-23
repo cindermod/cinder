@@ -123,6 +123,7 @@ $script:Steps = New-Object System.Collections.ArrayList
 $script:Man = $null; $script:Release = $null; $script:ReleaseBuild = $null; $script:PickPhx = $null
 $script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
+$script:Away = $null; $script:OwnDir = $null   # Linked-Elsewhere's answer; -Dir as a full path
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
 $script:PlanTop = -1
 $script:PlanExtra = 0   # lines under the status line (the scan's list)
@@ -672,6 +673,18 @@ function Act([string]$What, [scriptblock]$Do, [string]$Real) {
     & $Do
 }
 
+# A path as a full one. One that doesn't say its drive counts from PowerShell's current folder: Windows and .NET would take the
+# folder of the process, which is another one. So this is done once, and only the full path is used. Empty when there is none.
+function Full-Path([string]$Path) {
+    $full = '^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])'
+    try {
+        if ($Path -notmatch $full) { $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) }
+        if ($Path -notmatch $full) { return '' }   # (the registry has folders for PowerShell too)
+        $Path = [IO.Path]::GetFullPath($Path)
+        return $(if ($Path.Length -gt 3) { $Path.TrimEnd('\') } else { $Path })
+    } catch { return '' }
+}
+
 function Init-Paths {
     if ($TestHome -and -not $DryRun) { throw '-TestHome is for -DryRun only' }
     if ($TestHome) {
@@ -679,6 +692,8 @@ function Init-Paths {
         $script:RoamingAppData = Join-Path $TestHome 'AppData\Roaming'
         $script:DesktopDir = Join-Path $TestHome 'Desktop'
     } else {
+        # every path below starts here: never at a drive's root or in the current folder
+        if ("$env:LOCALAPPDATA" -notmatch '^([A-Za-z]:\\|\\\\)[^\\]' -or -not (Test-Path -LiteralPath $env:LOCALAPPDATA -PathType Container)) { throw 'Windows does not say where your app data is (LOCALAPPDATA)' }
         $script:LocalAppData = $env:LOCALAPPDATA
         $script:RoamingAppData = $env:APPDATA
         $script:DesktopDir = [Environment]::GetFolderPath('Desktop')
@@ -691,11 +706,14 @@ function Init-Paths {
     $script:BuildsDir = Join-Path $script:CinderHome 'builds'
     $script:DiscordDir = Join-Path $script:LocalAppData (@{ stable = 'Discord'; ptb = 'DiscordPTB'; canary = 'DiscordCanary' }[$script:Side])
     $script:AppExe = @{ stable = 'Discord.exe'; ptb = 'DiscordPTB.exe'; canary = 'DiscordCanary.exe' }[$script:Side]
-    $script:OwnedDefault = if ($Dir) { $Dir } else { Join-Path $script:CinderHome 'phoenix' }
+    $script:OwnDir = $(if ($Dir) { Full-Path $Dir })
+    if ($Dir -and -not $script:OwnDir) { throw "-Dir $Dir is not a folder on a drive" }
+    $script:OwnedDefault = if ($script:OwnDir) { $script:OwnDir } else { Join-Path $script:CinderHome 'phoenix' }
     $script:RecordPath = Join-Path $script:CinderHome 'install.json'
     $script:LauncherCfg = Join-Path $script:CinderHome 'launcher.json'
     $script:UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
     $script:RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $script:RunOnceKey = $script:RunKey + 'Once'
     $script:ProtoRoot = 'HKCU:\Software\Classes\discord'
     $script:ProtoKey = "$($script:ProtoRoot)\shell\open\command"
     $script:ProtoIcon = "$($script:ProtoRoot)\DefaultIcon"
@@ -716,6 +734,7 @@ function Lock-Held([string]$Path) {
 # app.prev a self-update kept. Not while the self-update holds update.lock: it finishes or rolls back
 # by itself.
 function App-Leftovers {
+    if ($script:Away) { return }   # (Main: somebody else's folder)
     if (Test-Path -LiteralPath $script:AppDir) { return }
     foreach ($aside in "$($script:AppDir).old", "$($script:AppDir).prev") {
         if (-not (Test-Path -LiteralPath (Join-Path $aside 'Cinder.exe'))) { continue }
@@ -740,7 +759,38 @@ function Get-RegValue([string]$Key, [string]$Name) {
 
 function Read-Json([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    try { return Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json } catch { return $null }
+    try {   # (not Get-Content: without a mark Windows PowerShell 5.1 reads UTF-8 as the system's code page)
+        $text = [IO.File]::ReadAllText($Path)
+        if ($text -match '^\s*\{') { return $text | ConvertFrom-Json }
+    } catch { }
+    return $null
+}
+
+# A field of a record's entry, $null when it is not there (a record can be incomplete).
+function Prop($Obj, [string]$Name) {
+    if ($Obj -is [hashtable]) { return $Obj[$Name] }
+    if ($null -ne $Obj -and $Obj.PSObject.Properties[$Name]) { return $Obj.$Name }
+    return $null
+}
+
+# Saves a file before something takes its place, as patcher/keep.py: a backup is written once, read back, and
+# never written over. Names gives the name to try for 0, 1, 2, ...; returns the copy's path. When it cannot be
+# written it throws, and the caller changes nothing.
+function Keep-Once([string]$Src, [string]$Folder, [scriptblock]$Names, [string[]]$Reserved = @()) {
+    [void][IO.Directory]::CreateDirectory($Folder)
+    $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($Src))
+    for ($n = 0; $n -lt 1000; $n++) {
+        $to = Join-Path $Folder (& $Names $n)
+        # (a name the record has is that shortcut's, also when its file is gone)
+        if ($Reserved -contains $to -or (Test-Path -LiteralPath $to)) { continue }
+        try { $f = New-Object IO.FileStream $to, ([IO.FileMode]::CreateNew) } catch { if (Test-Path -LiteralPath $to) { continue }; throw }
+        try {
+            try { $b = [Convert]::FromBase64String($want); $f.Write($b, 0, $b.Length); $f.Flush($true) } finally { $f.Dispose() }
+            if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($to)) -cne $want) { throw "the backup $to does not read back as it was written" }
+        } catch { $why = $_; try { [IO.File]::Delete($to) } catch { }; throw $why }   # this run's own, unfinished
+        return $to
+    }
+    throw "too many backups in $Folder"
 }
 
 # install.json / launcher.json are written whole; a dry run only logs what they would hold.
@@ -769,6 +819,20 @@ function Detect-System {
     $script:ArchHow = 'PROCESSOR_ARCHITECTURE'
     $script:Record = To-Hash (Read-Json $script:RecordPath)
     $script:LCfg = To-Hash (Read-Json $script:LauncherCfg)
+    # A broken file is read as empty and gets replaced: a copy stays. What was taken over is then found
+    # by looking at the shortcuts and discord:// themselves (Restore-EntryPoints).
+    foreach ($f in @(@($script:RecordPath, $script:Record), @($script:LauncherCfg, $script:LCfg))) {
+        if ($script:Away -or $f[1].Count -or -not (Test-Path -LiteralPath $f[0]) -or (Read-Json $f[0])) { continue }
+        $leaf = Split-Path -Leaf $f[0]
+        Act "keep the unreadable $($f[0]) as $leaf.broken" { [void](Keep-Once $f[0] $script:CinderHome { param($n) "$leaf.broken" + $(if ($n) { "-$n" }) }) }
+    }
+    if ($script:Away) { $script:Record = @{}; $script:LCfg = @{}; $script:InstalledVersion = $null; return }   # (Main: somebody else's folder)
+    # (written by an install.ps1 that took a -Dir as it was typed)
+    foreach ($f in @(@($script:Record, 'phoenix_owned'), @($script:LCfg, 'source'))) {
+        if (-not $f[0][$f[1]]) { continue }
+        $full = Full-Path ([string]$f[0][$f[1]])
+        if ($full) { $f[0][$f[1]] = $full } else { $f[0].Remove($f[1]) }
+    }
     $script:InstalledVersion = $null
     $vt = Join-Path $script:AppDir 'version.txt'
     if (Test-Path -LiteralPath $vt) { $script:InstalledVersion = (Get-Content -LiteralPath $vt -Raw).Trim() }
@@ -794,10 +858,10 @@ function Pe-Arch([string]$Path) {
 function App-Exe([string]$Folder) {
     try {
         $n = [string]((Get-Content -LiteralPath (Join-Path $Folder 'discord-packaging.json') -Raw -ErrorAction Stop | ConvertFrom-Json).runtime_executable)
-        if ($n -and $n -eq (Split-Path -Leaf $n) -and $n -match '\.exe$' -and (Test-Path -LiteralPath (Join-Path $Folder $n))) { return $n }
+        if ($n -and $n -eq (Split-Path -Leaf $n) -and $n -match '\.exe$' -and (Test-Path -LiteralPath (Join-Path $Folder $n) -PathType Leaf)) { return $n }
     } catch { }
     foreach ($n in @($script:AppExe, 'Discord.exe', 'DiscordPTB.exe', 'DiscordCanary.exe')) {
-        if ($n -and (Test-Path -LiteralPath (Join-Path $Folder $n))) { return $n }
+        if ($n -and (Test-Path -LiteralPath (Join-Path $Folder $n) -PathType Leaf)) { return $n }
     }
     return $script:AppExe
 }
@@ -808,7 +872,7 @@ function Phoenix-Builds([string]$Source) {
     if (-not $Source -or -not (Test-Path -LiteralPath $Source)) { return @() }
     $out = @()
     foreach ($d in Get-ChildItem -LiteralPath $Source -Directory -ErrorAction SilentlyContinue) {
-        if ($d.Name -match '^phoenix-(\d+)\.(\d+)\.(\d+)$' -and (Test-Path -LiteralPath (Join-Path $d.FullName (App-Exe $d.FullName)))) {
+        if ($d.Name -match '^phoenix-(\d+)\.(\d+)\.(\d+)$' -and (Test-Path -LiteralPath (Join-Path $d.FullName (App-Exe $d.FullName)) -PathType Leaf)) {
             $out += [pscustomobject]@{ Name = $d.Name; Version = $d.Name.Substring(8); Key = [version]$d.Name.Substring(8) }
         }
     }
@@ -832,8 +896,8 @@ function Find-Phoenix {
     $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
     $cands = @()
     if ($Phoenix) {
-        $p = $Phoenix
-        if ((Split-Path -Leaf $p) -match '^phoenix-\d') { $p = Split-Path $p }
+        $p = Full-Path $Phoenix
+        if ($p -and (Split-Path -Leaf $p) -match '^phoenix-\d') { $p = Split-Path $p }
         $cands += , @($p, '-Phoenix')
     }
     if ($script:LCfg['source']) { $cands += , @($script:LCfg['source'], 'launcher.json') }
@@ -1305,7 +1369,8 @@ function Install-Phoenix([string]$Package) {
     if (-not (Test-Path -LiteralPath $tarExe)) { $tarExe = 'tar' }
     Wait-Process-Ticking (Start-Process $tarExe -ArgumentList '-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files' -NoNewWindow -PassThru) 'unpacking (tar)'
     if (-not (Test-Path -LiteralPath (Join-Path $un (App-Exe $un)))) { throw "The Discord download is missing $(App-Exe $un). Run the installer again." }
-    $target = if ($Dir) { $Dir } elseif ($script:PhxOwned) { $script:PhxOwned } else { $script:OwnedDefault }
+    $target = if ($script:OwnDir) { $script:OwnDir } elseif ($script:PhxOwned) { $script:PhxOwned } else { $script:OwnedDefault }
+    if (-not $DryRun) { (Get-Place $target).Dispose() }   # (what is deleted below has to be in this very folder)
     if ((Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath (Join-Path $target '.cinder-phoenix')) -and
         (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
         throw "$target contains other files. Setup left them untouched. Use -Dir to choose an empty folder."
@@ -1313,7 +1378,7 @@ function Install-Phoenix([string]$Package) {
     $dest = Join-Path $target "phoenix-$($o.Version)"
     Act "create $target and move the unpacked Phoenix to $dest" {
         New-Item -ItemType Directory -Force -Path $target | Out-Null
-        if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+        Remove-Whole $dest $target
         Move-Item -LiteralPath $un $dest
         [IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix'), "$($o.Version)`n$($o.Channel)`n")
     }
@@ -1321,7 +1386,7 @@ function Install-Phoenix([string]$Package) {
         New-Item -ItemType Directory -Force -Path (Join-Path $target 'install-state') | Out-Null
         Set-Content -LiteralPath (Join-Path $target 'install-state\phoenix.toml') -Value "next = `"$($o.Version)`"" -Encoding ASCII
         # older builds this script installed (Cinder's launcher keeps its own copies)
-        foreach ($b in Phoenix-Builds $target) { if ($b.Version -ne $o.Version) { Remove-Item -LiteralPath (Join-Path $target $b.Name) -Recurse -Force -ErrorAction SilentlyContinue } }
+        foreach ($b in Phoenix-Builds $target) { if ($b.Version -ne $o.Version) { Remove-Unused "$($target.TrimEnd('\'))\$($b.Name)" $target } }
     }
     $script:Phx = $target; $script:PhxOwned = $target; $script:PhxVersion = $o.Version; $script:PhxChannel = $o.Channel
 }
@@ -1583,15 +1648,18 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     Copy-Item -LiteralPath $Dll (Join-Path $stage 'vpcore.dll')
     [IO.File]::WriteAllText((Join-Path $stage 'version.txt'), $script:ReleaseBuild)
     Act "copy the new files to $new, move $($script:AppDir) aside, move $new into place" {
-        if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null
+        [void](Linked-Elsewhere -Install)   # (Main has looked, but this can be a new folder)
+        Remove-Whole $new
         Copy-Item -LiteralPath $stage $new -Recurse
-        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
+        Remove-Whole $old
         if (Test-Path -LiteralPath $script:AppDir) { Move-Item -LiteralPath $script:AppDir $old }
         try { Move-Item -LiteralPath $new $script:AppDir }
         catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
-        Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
-        foreach ($f in "$($script:AppDir).prev", (Join-Path $script:CinderHome 'update.json')) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }   # a fresh app: no self-update state to roll back
+        # a fresh app: no self-update state to roll back either (a folder called update.json is somebody else's)
+        foreach ($f in $old, "$($script:AppDir).prev") { Remove-Unused $f }
+        $state = Join-Path $script:CinderHome 'update.json'
+        if (Test-Path -LiteralPath $state -PathType Leaf) { Remove-Unused $state }
     }
     Act "save this installer as $($script:CinderHome)\install.ps1" { Copy-Item -LiteralPath $Ps1 (Join-Path $script:CinderHome 'install.ps1') -Force }
 }
@@ -1613,14 +1681,13 @@ function Read-Shortcut([string]$Lnk) {
 
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
 # Discord (its Electron host or a Phoenix), and the discord:// handler.
+$DiscordLnks = { @($script:ProgramsDir, (Join-Path $script:ProgramsDir 'Discord Inc'), $script:DesktopDir, $script:TaskbarDir) | ForEach-Object { Join-Path $_ 'Discord.lnk' } }
 function Discord-Shortcuts {
     if ($script:Side -ne 'stable') { return @() }   # a PTB/canary Cinder takes over nothing
-    $dirs = @($script:ProgramsDir, (Join-Path $script:ProgramsDir 'Discord Inc'), $script:DesktopDir, $script:TaskbarDir)
     $stock = @($script:DiscordDir + '\')
     if ($script:PhxOwned) { $stock += $script:PhxOwned + '\' }
     $out = @()
-    foreach ($d in $dirs) {
-        $l = Join-Path $d 'Discord.lnk'
+    foreach ($l in & $DiscordLnks) {
         if (-not (Test-Path -LiteralPath $l)) { continue }
         $s = Read-Shortcut $l
         if (-not $s) { continue }
@@ -1634,7 +1701,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     # Switching or repairing: what the last install took over goes back first.
     Restore-EntryPoints
     Save-ProtoBefore
-    $script:Takeover = @()
+    $script:Takeover = @($script:Record['takeover'])   # what could not be put back
     Save-Takeover
     New-Shortcut (Join-Path $script:ProgramsDir "$($script:LnkName).lnk") $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null
     $dl = Join-Path $script:DesktopDir "$($script:LnkName).lnk"
@@ -1648,8 +1715,10 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     $n = 0
     foreach ($s in @(Discord-Shortcuts)) {
         $n++
-        $backup = Join-Path $bk "shortcut-$n.lnk"
-        Act "back up $($s.path) to $backup" { New-Item -ItemType Directory -Force -Path $bk | Out-Null; Copy-Item -LiteralPath $s.path $backup -Force }
+        $backup = Join-Path $bk "shortcut-$n.lnk"   # (or the next free one)
+        $taken = @($script:Takeover | Where-Object { (Prop $_ 'kind') -eq 'shortcut' } | ForEach-Object { [string](Prop $_ 'backup') } | Where-Object { $_ })
+        Act "back up $($s.path) to $backup" { $script:Kept = Keep-Once $s.path $bk { param($k) "shortcut-$($k + 1).lnk" } $taken }
+        if (-not $DryRun) { $backup = $script:Kept }
         $icon = if ($s.info.icon -and $s.info.icon -notmatch '^,') { $s.info.icon } else { "$($s.info.target),0" }
         $script:Takeover += @{ kind = 'shortcut'; path = $s.path; backup = $backup }
         Save-Takeover
@@ -1685,24 +1754,101 @@ function Save-Takeover {
     if ($script:GateNow) { $script:Record['gate'] = $script:GateNow }
     if ($script:PhxOwned) { $script:Record['phoenix_owned'] = $script:PhxOwned }
     Save-Json $script:RecordPath $script:Record
+    # (nothing is taken over that the record does not name)
+    if (-not $DryRun -and @((To-Hash (Read-Json $script:RecordPath))['takeover']).Count -ne @($script:Takeover).Count) { throw "$($script:RecordPath) could not be saved" }
 }
 
 
+# What starts Discord itself: @{ target; args; dir; icon }, or $null when it is not installed. Its own
+# shortcuts start Discord\Discord.exe.
+function Discord-Own {
+    $ico = Join-Path $script:DiscordDir 'app.ico'
+    $icon = if (Test-Path -LiteralPath $ico -PathType Leaf) { "$ico,0" } else { $null }
+    $exe = Join-Path $script:DiscordDir $script:AppExe; $update = Join-Path $script:DiscordDir 'Update.exe'
+    if (Test-Path -LiteralPath $exe -PathType Leaf) { return @{ target = $exe; args = ''; dir = $script:DiscordDir; icon = $icon } }
+    if (Test-Path -LiteralPath $update -PathType Leaf) { return @{ target = $update; args = "--processStart $($script:AppExe)"; dir = $script:DiscordDir; icon = $icon } }
+    $v = Current-Build $script:DiscordDir
+    if (-not $v) { return $null }
+    $dir = Join-Path $script:DiscordDir "phoenix-$v"
+    return @{ target = (Join-Path $dir (App-Exe $dir)); args = ''; dir = $dir; icon = $icon }
+}
+
 # Puts back what install.json says was taken over, each only while it still points at Cinder
-# (Discord may have rewritten it since; then Discord's version stays).
+# (Discord may have rewritten it since; then Discord's version stays). A shortcut whose backup is gone
+# starts Discord itself. One that cannot be put back, or cannot be read (then it is not known to be
+# Cinder's), is left alone and stays in the record, with why in $script:NotBack.
+# The record can be broken, incomplete or missing: Discord's shortcuts that open Cinder count too.
+# A backup is used only when it is a shortcut that can be read, and deleted only when it is in Cinder's own
+# takeover folder.
+$script:NotBack = @()
+$script:Kept = $null
+function Check-ShortcutBackup([string]$Path) {
+    $f = Get-Item -LiteralPath $Path -Force
+    if (-not $f.PSIsContainer -and $f.Length -gt 0 -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $s = Read-Shortcut $Path
+        if ($s -and $s.target -and ($DryRun -or $s.target -ine (Join-Path $script:AppDir 'Cinder.exe'))) { return }
+    }
+    throw "its backup $Path cannot be read: put a working copy there, or move it away"
+}
+function Remove-Backup([string]$Path) {
+    $f = Get-Item -LiteralPath $Path -Force
+    if ($f.PSIsContainer -or $f.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        $f.DirectoryName -ine [IO.Path]::GetFullPath((Join-Path $script:CinderHome 'takeover'))) { return }
+    Remove-Item -LiteralPath $Path -Force
+}
+function Taken-Shortcuts {
+    if ($script:Side -ne 'stable') { return @() }
+    $exe = Join-Path $script:AppDir 'Cinder.exe'
+    return @(& $DiscordLnks | Where-Object { (Test-Path -LiteralPath $_) -and ($s = Read-Shortcut $_) -and $s.target -ieq $exe })
+}
+# Src over To, whole or not at all: written beside it first, under a name nobody has yet. When that fails, only
+# the file this call made is removed.
+function Copy-Whole([string]$Src, [string]$To) {
+    $b = [IO.File]::ReadAllBytes($Src)
+    $new = "$To.$([Guid]::NewGuid().ToString('N')).cinder-new"
+    $f = New-Object IO.FileStream $new, ([IO.FileMode]::CreateNew)   # (fails when something has the name)
+    try {
+        try { $f.Write($b, 0, $b.Length); $f.Flush($true) } finally { $f.Dispose() }
+        Move-Item -LiteralPath $new $To -Force
+    } catch { $why = $_; try { [IO.File]::Delete($new) } catch { }; throw $why }
+}
+
 function Restore-EntryPoints {
     Restore-Protocol
-    $list = $script:Record['takeover']
-    if (-not $list) { return }
+    $script:NotBack = @()
+    $list = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' -and (Prop $_ 'path') } |
+        ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup') } })
+    foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = '' } } }
     $exe = Join-Path $script:AppDir 'Cinder.exe'
+    $kept = @()
     foreach ($t in $list) {
         if ($t.kind -eq 'shortcut') {
-            $now = Read-Shortcut $t.path
-            if ($now -and $now.target -ine $exe -and -not $DryRun) { "left $($t.path): it no longer points at Cinder"; continue }
-            if (Test-Path -LiteralPath $t.backup) { Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Item -LiteralPath $t.backup -Force } }
+            try {
+                if (Test-Path -LiteralPath $t.path) { [IO.File]::OpenRead($t.path).Dispose() }   # in use: it would read as no shortcut at all
+                $now = Read-Shortcut $t.path
+                if ((Test-Path -LiteralPath $t.path) -and -not ($now -and $now.target) -and -not $DryRun) {
+                    throw 'it cannot be read, so it is not known where it points: delete it if you do not need it'
+                }
+                $saved = $t.backup -and (Test-Path -LiteralPath $t.backup)
+                if ($now -and $now.target -ine $exe -and -not $DryRun) {
+                    "left $($t.path): it no longer points at Cinder$(if ($saved) { "; the original stays in $($t.backup)" })"
+                    continue
+                }
+                if ($saved) {
+                    Check-ShortcutBackup $t.backup
+                    # whole or not at all; and the backup goes only once the original is back
+                    Act "restore $($t.path) from $($t.backup)" { Copy-Whole $t.backup $t.path }
+                    try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "$($t.path) is back, but its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
+                    continue
+                }
+                $own = Discord-Own
+                if (-not $own) { throw "its backup is gone and Discord is not installed: install Discord, or delete this shortcut" }
+                "$($t.path): its backup is gone, so it starts $($own.target)"
+                New-Shortcut $t.path $own.target $own.args $own.dir 'Discord' $own.icon
+            } catch { $kept += $t; $script:NotBack += "$($t.path): $($_.Exception.Message)"; "could not put back $($t.path): $($_.Exception.Message)" }
         }
     }
-    $script:Record['takeover'] = @()
+    $script:Record['takeover'] = $kept
 }
 
 # discord:// as it is now: @{ command; icon; existed }.
@@ -1713,6 +1859,8 @@ function Proto-Now {
 }
 
 function Into-Cinder([string]$Value) {
+    # (not Cinder\ptb or Cinder\canary, another channel's own Cinder, for stable's)
+    if ($script:Side -eq 'stable' -and $Value -match ([regex]::Escape($script:CinderHome) + '\\(ptb|canary)\\')) { return $false }
     return [bool]($Value -and $Value.IndexOf($script:CinderHome, [StringComparison]::OrdinalIgnoreCase) -ge 0)
 }
 
@@ -1729,34 +1877,60 @@ function Save-ProtoBefore {
 
 function Proto-Before {
     $b = $script:Record['protocol_before']
-    if ($b) { if ($b -is [hashtable]) { return $b }; return To-Hash $b }
+    if ($null -ne (Prop $b 'existed')) { return @{ command = (Prop $b 'command'); icon = (Prop $b 'icon'); existed = $b.existed } }
     # an install.json from before protocol_before: the takeover entry knew the command
     foreach ($t in @($script:Record['takeover'])) {
-        if ($t -and $t.kind -eq 'protocol') { return @{ command = $t.old; icon = $null; existed = -not $t.created } }
+        if ((Prop $t 'kind') -eq 'protocol' -and $null -ne (Prop $t 'created')) { return @{ command = (Prop $t 'old'); icon = $null; existed = -not $t.created } }
     }
     return $null
 }
 
+# The default value of a key under discord://, and the keys above it as far as nothing else is in them.
+# (Remove-ItemProperty cannot remove a default value)
+function Remove-ProtoValue([string]$Key) {
+    $k = (Get-Item -LiteralPath $Key).OpenSubKey('', $true)
+    try { $k.DeleteValue('', $false) } finally { $k.Close() }
+    while ($Key -ine $script:ProtoRoot) {
+        $k = Get-Item -LiteralPath $Key; $more = $k.SubKeyCount + $k.ValueCount; $k.Close()
+        if ($more) { return }
+        Remove-Item -LiteralPath $Key
+        $Key = Split-Path $Key
+    }
+}
+
 # discord:// back to what it was before Cinder, wherever it points into Cinder's folder now: the
 # handler a Replace install set, or the one Discord's exe registered from Cinder\builds. A value
-# anything else wrote since (Discord's own install) stays.
+# anything else wrote since (Discord's own install) stays: the command and the icon are looked at one by
+# one, and without anything to put back only the one that points here goes.
 function Restore-Protocol {
     $n = Proto-Now
     $cmdOurs = Into-Cinder $n.command; $iconOurs = Into-Cinder $n.icon
     if (-not $cmdOurs -and -not $iconOurs) { return }
     $b = Proto-Before
+    if (-not $b) {   # not recorded (or the record is lost): what Discord registers for itself
+        $own = Discord-Own
+        if ($own -and -not $own.args) { $b = @{ command = "`"$($own.target)`" --url -- `"%1`""; icon = "`"$($own.target)`",0"; existed = $true } }
+    }
     if (-not $b -or -not $b.existed) {
-        Act "remove the discord:// handler (it points into $(Short $script:CinderHome); there was none before Cinder)" {
-            Remove-Item -LiteralPath $script:ProtoRoot -Recurse -Force }
+        $which = @($(if ($cmdOurs) { 'command' }), $(if ($iconOurs) { 'icon' }) | Where-Object { $_ }) -join ' and '
+        Act "remove the discord:// $which (it points into $(Short $script:CinderHome), and there was none before Cinder or Discord is not installed)" {
+            if ($cmdOurs) { Remove-ProtoValue $script:ProtoKey }
+            if ($iconOurs) { Remove-ProtoValue $script:ProtoIcon }
+            # nothing below it any more, and no value of anybody else's: what is left only says "a link", and opens nothing
+            $root = Get-Item -LiteralPath $script:ProtoRoot
+            $more = $root.SubKeyCount -or ($root.GetValueNames() | Where-Object { $_ -notin '', 'URL Protocol' })
+            $root.Close()
+            if (-not $more) { Remove-Item -LiteralPath $script:ProtoRoot }
+        }
         return
     }
     if ($cmdOurs) {
         if ($null -ne $b.command) { Act "restore discord:// to $($b.command)" { Set-ItemProperty -LiteralPath $script:ProtoKey -Name '(default)' -Value $b.command } }
-        else { Act "remove the discord:// command (it points into $(Short $script:CinderHome))" { Remove-Item -LiteralPath (Split-Path $script:ProtoKey) -Recurse -Force } }
+        else { Act "remove the discord:// command (it points into $(Short $script:CinderHome))" { Remove-ProtoValue $script:ProtoKey } }
     }
     if ($iconOurs) {
         if ($null -ne $b.icon) { Act "restore the discord:// icon to $($b.icon)" { Set-ItemProperty -LiteralPath $script:ProtoIcon -Name '(default)' -Value $b.icon } }
-        else { Act "remove the discord:// icon (it points into $(Short $script:CinderHome))" { Remove-Item -LiteralPath $script:ProtoIcon -Recurse -Force } }
+        else { Act "remove the discord:// icon (it points into $(Short $script:CinderHome))" { Remove-ProtoValue $script:ProtoIcon } }
     }
 }
 
@@ -1874,10 +2048,22 @@ function Do-Uninstall {
     Banner 'uninstall - windows'
     Find-Phoenix
     Show-Facts
+    if (-not $DryRun) { Start-Remover }   # (when it can't be, before anything is changed)
+    # (Cinder's folder is a link to somebody else's: only the link goes, and nothing in there is read)
+    $away = Linked-Elsewhere
+    if ($away) { $script:Record = @{}; $script:PhxOwned = $script:Phx = $null }
     # (.setup: CinderInstaller.exe was cut off in a first install)
-    if (-not $script:InstalledVersion -and -not (Test-Path -LiteralPath $script:AppDir) -and -not (Test-Path -LiteralPath "$($script:AppDir).setup") -and -not $script:Record.Count) {
-        Section 'Nothing to do'; Say '  Cinder is not installed.'; return
+    $left = $away -or (Test-Path -LiteralPath "$($script:AppDir).setup") -or (Test-Path -LiteralPath $script:RecordPath) -or @(Taken-Shortcuts).Count -or (Into-Cinder (Proto-Now).command) -or (Into-Cinder (Proto-Now).icon) -or
+        $null -ne (Get-RegValue $script:UninstallKey 'UninstallString')   # (all that an uninstall that stopped at its last step left)
+    if (-not $script:InstalledVersion -and -not (Test-Path -LiteralPath $script:AppDir) -and -not $script:Record.Count -and -not $left) {
+        # (an uninstall that could delete neither this script nor put its entry back: only the script is left of it.
+        # Nothing else is looked at here, so a copy of Discord's app that was kept stays)
+        $last = Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.ps1') -PathType Leaf
+        if ($last) { Remove-UninstallEntry }
+        Section 'Nothing to do'
+        Say "  Cinder is not installed.$(if ($last -and -not $DryRun) { ' The script an earlier uninstall left behind is gone now.' })"; return
     }
+    if (-not $script:Record.Count -and $script:PhxOwned) { $script:Record['phoenix_owned'] = $script:PhxOwned }   # (by its marker)
     $owned = $script:Record['phoenix_owned']
     $removeOwned = $false
     if ($owned -and -not $KeepPhoenix) {
@@ -1889,50 +2075,664 @@ function Do-Uninstall {
     $sEntry = Step "Restore Discord shortcuts and links"
     $sRm = Step "Remove Cinder$(if ($Purge) { ' and its settings' })"
     if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
+    $sLast = Step 'Remove the uninstall entry'
     Draw-Plan 'Uninstalling'
     Run-Step $sClose { Close-Cinder }
-    Run-Step $sEntry { Restore-EntryPoints }
-    Run-Step $sRm { Remove-Cinder }
+    Run-Step $sEntry {
+        Restore-EntryPoints
+        # before anything is removed: the record and this script are what a second try needs
+        if ($script:NotBack.Count) { throw ($script:NotBack -join '; ') + '. Then uninstall again; nothing was deleted' }
+    }
+    Run-Step $sRm {
+        if ($away) { Act "remove the link $($script:CinderHome)" { Remove-Ours $script:CinderHome (Split-Path $script:CinderHome) } }
+        Remove-Cinder
+    }
     if ($removeOwned) {
         Run-Step $sPx {
-            if (-not (Test-Path -LiteralPath (Join-Path $owned '.cinder-phoenix'))) { "$owned has no Cinder marker; left alone"; return }
-            Act "remove $owned" { Remove-Item -LiteralPath $owned -Recurse -Force }
+            if (-not $DryRun) { (Get-Place $owned).Dispose() }   # (this very folder, from the marker on)
+            if (-not (Test-Path -LiteralPath (Join-Path $owned '.cinder-phoenix') -PathType Leaf)) { "$owned has no Cinder marker; left alone"; return }
+            Remove-OwnedPhoenix $owned
         }
     }
+    Run-Step $sLast { Remove-UninstallEntry }   # last: with anything still in the way, this is where a second try starts
     End-Plan
     Section 'Done'
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
+    if ($away) { Say "  Cinder's folder was a link. Only the link was removed: the files are still in $away" }
+    if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
+    if ($script:StayedInApp) { Say "  These files stay, as Cinder did not put them there: $($script:StayedInApp)" }
+    foreach ($p in $script:NotOurs) { if (Test-Path -LiteralPath $p) { Say "  Stays, as Cinder gives nothing such a name: $(Short $p)" } }
+    foreach ($p in $script:KeptPhoenix) { if (Test-Path -LiteralPath $p) { Say "  Discord's app stays: $(Short $p)" } }
+    if ($script:StayedInPhoenix) { Say "  Left where Cinder had put Discord's app, as it is not Cinder's: $($script:StayedInPhoenix)" }
 }
 
-# As CinderInstaller.exe's do_uninstall, plus what this script adds.
-function Remove-Cinder {
-    $n = $script:LnkName
-    Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n -ErrorAction SilentlyContinue }
-    foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
-        if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
+# A Phoenix this script downloaded: only what it and Discord's updater put there. Anything else in the
+# folder (-Dir can be any folder) stays, and then the folder too.
+# With -Dir that is a folder the user chose, so the name alone does not make something Cinder's: Discord's builds and
+# install-state are folders, the marker is a file, and none of them is a link. A build has exactly the name Discord gives
+# it, or one that Cinder gives a build (patcher/update.py): phoenix-2.0.9.photos is a folder of the user's.
+function Remove-OwnedPhoenix([string]$Folder) {
+    if ($Folder.Length -gt 3) { $Folder = $Folder.TrimEnd('\') }
+    if (Is-Link $Folder) { $script:StayedInPhoenix = "$Folder (it is a link)"; return }
+    # (the marker last, and only when nothing else is left: a second try, and the uninstall of CinderInstaller.exe that goes on
+    # after this one, know by it that this isn't a folder of Cinder's to delete as a whole)
+    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force | Sort-Object { $_.Name -eq '.cinder-phoenix' })) {
+        if ($e.Name -eq '.cinder-phoenix' -and -not $DryRun -and @(Get-ChildItem -LiteralPath $Folder -Force).Count -gt 1) { continue }
+        if ($e.Name -notmatch '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
+        if ((Is-Link $e.FullName) -or $e.PSIsContainer -eq ($e.Name -eq '.cinder-phoenix')) { continue }
+        Act "remove $($e.FullName)" { Remove-Ours "$Folder\$($e.Name)" $Folder }
     }
-    Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
-    foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'), (Join-Path $script:CinderHome 'updates'), "$($script:AppDir).prev", "$($script:AppDir).new", "$($script:AppDir).setup", "$($script:AppDir).old", "$($script:AppDir).failed")) {
-        if (Test-Path -LiteralPath $d) { Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force } }
+    Remove-EmptyFolder $Folder
+    if (-not $DryRun -and (Test-Path -LiteralPath $Folder)) { $script:StayedInPhoenix = "${Folder}: " + ((Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object { $_.Name } | Where-Object { $_ -ne '.cinder-phoenix' } | Sort-Object) -join ', ') }
+}
+
+# -Dir can be any folder, also one deep in Cinder's own. So before a folder of Cinder's goes as a whole: is a copy of
+# Discord's app in it, at any depth? Known by what every copy has in it, and by the record. The record can write the path
+# another way (a short name, through a link), so its folder is also known by its times: those are the same however
+# the path is written. At worst a folder too many stays.
+# (The paths go to Windows with \\?\ in front, which takes every name as it is written: without it a space or a dot at the end
+# of the last one is dropped, and "x" answers for "x ".)
+function Raw-Path([string]$Path) {
+    if ($Path -match '^[A-Za-z]:\\') { return "\\?\$Path" }
+    if ($Path -match '^\\\\[^?]') { return '\\?\UNC' + $Path.Substring(1) }
+    return $Path
+}
+function Is-Marked([string]$Folder) {
+    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml', '.cinder-keep') { if ([IO.File]::Exists((Raw-Path "$Folder\$f"))) { return $true } }
+    return $false
+}
+function Is-Phoenix([string]$Folder) {
+    if (Is-Marked $Folder) { return $true }
+    # (without its marker and state, by a build in it: Cinder's own are only in builds)
+    try {
+        if ($Folder.TrimEnd('\') -ne (Join-Path $script:CinderHome 'builds') -and
+            @([IO.Directory]::GetDirectories((Raw-Path $Folder)) | Where-Object { [IO.Path]::GetFileName($_) -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }).Count) { return $true }
+    } catch { }
+    return (Is-Recorded $Folder)
+}
+function Is-Recorded([string]$Folder) {
+    $times = { param($d) "$([IO.Directory]::GetCreationTimeUtc($d).Ticks) $([IO.Directory]::GetLastWriteTimeUtc($d).Ticks)" }
+    $mine = & $times (Raw-Path $Folder)
+    foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
+        try { if ($p -and [IO.Directory]::Exists($p) -and (& $times $p) -eq $mine) { return $true } } catch { }
     }
-    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
-        $p = Join-Path $script:CinderHome $f
-        if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
+    return $false
+}
+# (a link: whether the way to a recorded copy leads through it; what it points at is never touched)
+function Has-Phoenix([string]$Folder) {
+    foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
+        try { if ($p -and ([IO.Path]::GetFullPath($p).TrimEnd('\') + '\').StartsWith($Folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::Exists($p)) { return $true } } catch { }
     }
-    if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
-        # everything else under Cinder (settings, plugin data, themes) except a Phoenix it installed
-        foreach ($e in Get-ChildItem -LiteralPath $script:CinderHome -Force) {
-            if ($e.FullName -ieq $script:Record['phoenix_owned']) { continue }
-            if ($script:Side -eq 'stable' -and ($e.Name -ieq 'ptb' -or $e.Name -ieq 'canary')) { continue }   # their own Cinder
-            if ($e.Name -ieq 'install.ps1') { continue }
-            Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
+    if (Is-Link $Folder) { return $false }
+    if (Is-Phoenix $Folder) { return $true }
+    try { $in = [IO.Directory]::GetDirectories((Raw-Path $Folder)) } catch { return $true }   # (can't be read: nobody knows)
+    foreach ($d in $in) { if (Has-Phoenix "$Folder\$([IO.Path]::GetFileName($d))") { return $true } }
+    return $false
+}
+# Deletes a folder of Cinder's, but not a copy of Discord's app in it, nor the folders on the way there.
+function Remove-Tree([string]$Folder) {
+    if (-not (Has-Phoenix $Folder)) { Act "remove $Folder" { Remove-Ours $Folder }; return }
+    if ((Is-Link $Folder) -or (Is-Phoenix $Folder)) { $script:KeptPhoenix += $Folder; return }
+    foreach ($e in @(Get-ChildItem -LiteralPath (Raw-Path $Folder) -Force -ErrorAction Stop)) {
+        $path = "$Folder\$($e.Name)"
+        if ($e.PSIsContainer) { Remove-Tree $path } else { Act "remove $path" { Remove-Ours $path } }
+    }
+}
+# Deletes one file, link or folder of Cinder's inside $Top (Cinder's folder), by CinderInstaller.exe's rules (its OpenFolder and
+# remove_ours): from $Top down, one name at a time, each folder held open so that nobody can put another one in its place.
+# Whether something is a link says the list of its folder, and a link is never entered. A copy of Discord's app stays, whatever
+# was found before. When something isn't what was listed, nothing more is deleted, by this or any later call.
+# -Empty: only a folder with nothing in it, and no error when there is.
+function Remove-Ours([string]$Path, [string]$Top, [switch]$Empty) {
+    Load-Remover
+    if (-not $Top) { $Top = $script:CinderHome }
+    try { $keep = @([CinderRemover2]::Remove($Top, $Path, [bool]$Empty)) } catch { throw $_.Exception.GetBaseException().Message }
+    if ($keep.Count) { $script:KeptPhoenix += $keep }
+}
+# The same for one that has to be gone, as something takes its place: moved to a folder that is still there, it would end up in it.
+function Remove-Whole([string]$Path, [string]$Top) {
+    Remove-Ours $Path $Top
+    if (Is-There $Path) { throw "$Path is still there: it has something in it that this script does not delete, like a copy of Discord's app. Move that somewhere else, then try again" }
+}
+# And for one that can stay when a program still uses it.
+function Remove-Unused([string]$Path, [string]$Top) {
+    try { Remove-Ours $Path $Top } catch { if ([CinderRemover2]::Halted) { throw }; Log "left behind: $_" }
+}
+function Is-There([string]$Path) {
+    try { [void][IO.File]::GetAttributes((Raw-Path $Path)); return $true } catch [IO.FileNotFoundException] { return $false } catch [IO.DirectoryNotFoundException] { return $false } catch { return $true }
+}
+# A folder as it is now, held open until Dispose(): Real (without any link), Linked, Files, Folders. For the rest of this run the
+# path has to lead to this very folder, or nothing is deleted there.
+function Get-Place([string]$Folder) {
+    Load-Remover
+    try { return [CinderRemover2]::Look($Folder) } catch { throw $_.Exception.GetBaseException().Message }
+}
+# Each run starts afresh: with irm | iex the class stays in the user's session, with what an earlier run stopped at.
+function Start-Remover { Load-Remover; [CinderRemover2]::Start() }
+# (A class can't be loaded twice in a session: the number in its name goes up with every change in it.)
+function Load-Remover {
+    if ('CinderRemover2' -as [type]) { return }
+    try { Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
+
+public static class CinderRemover2 {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct Info { public uint Attributes; public long Created, Accessed, Written; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle h, out Info info);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int kind, IntPtr data, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle h, int kind, byte[] data, uint size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder path, uint size, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    static extern uint GetFileAttributesW(string path);
+
+    const uint Delete = 0x10000, ListFolder = 1, ReadAttributes = 0x80, WriteAttributes = 0x100, ShareReadWrite = 3, ShareAll = 7, Existing = 3,
+               Backup = 0x02000000, NoFollow = 0x00200000, None = 0xffffffff, ReadOnly = 1, Directory = 0x10, Reparse = 0x400;
+    static string halted;   // the path where something wasn't what it was listed as
+    public static bool Halted { get { return halted != null; } }
+    // The folders that were opened by their path in this run, and which ones they were: the path has to lead to the same one every time.
+    static readonly Dictionary<string, string> seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    public static void Start() { halted = null; seen.Clear(); }
+    static void Stop() {
+        if (halted != null) throw new IOException(halted + " was changed by something else at the same time, or is not what it looks like. Nothing more was deleted. Look at that folder");
+    }
+    // Anything else would count from the folder of the process, which isn't PowerShell's.
+    public static bool IsFull(string p) { return Regex.IsMatch(p ?? "", @"\A([A-Za-z]:\\|\\\\[^\\?.]|\\\\\?\\([A-Za-z]:|UNC)\\)"); }
+
+    // Every name as it is written, however long the path: without this Windows drops a space or a dot at the end of the last one.
+    static string Raw(string p) {
+        if (p.StartsWith(@"\\?\", StringComparison.Ordinal)) return p;
+        return p.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC" + p.Substring(1) : @"\\?\" + p;
+    }
+    static string Final(SafeFileHandle h) {
+        var b = new StringBuilder(32768);
+        uint n = GetFinalPathNameByHandleW(h, b, (uint)b.Capacity, 0);
+        if (n == 0) n = GetFinalPathNameByHandleW(h, b, (uint)b.Capacity, 2);   // (a drive without a letter)
+        return n > 0 && n < b.Capacity ? b.ToString() : "";
+    }
+    // Where a path really is, with every link on the way resolved. Empty when Windows doesn't say.
+    public static string Final(string path) {
+        using (var h = CreateFileW(Raw(path), 0, ShareAll, IntPtr.Zero, Existing, Backup, IntPtr.Zero)) return h.IsInvalid ? "" : Final(h);
+    }
+
+    class Entry {
+        public string Name;
+        public uint Attributes;
+        public bool Folder { get { return (Attributes & Directory) != 0; } }   // (also a link to one)
+        public bool Link { get { return (Attributes & Reparse) != 0; } }
+    }
+    // Deletes an open file, link or empty folder.
+    static bool Dispose(SafeFileHandle h, uint attributes) {
+        if (SetFileInformationByHandle(h, 21, BitConverter.GetBytes(0x1 | 0x2 | 0x10), 4)) return true;   // (delete now, also when it is read-only)
+        int why = Marshal.GetLastWin32Error();
+        if (why != 87 && why != 50 && why != 1) return false;
+        if ((attributes & ReadOnly) != 0) {   // (an older Windows, or a drive that isn't NTFS)
+            var basic = new byte[40];
+            BitConverter.GetBytes((attributes & ~ReadOnly) != 0 ? attributes & ~ReadOnly : 0x80u).CopyTo(basic, 32);
+            SetFileInformationByHandle(h, 0, basic, 40);
+        }
+        return SetFileInformationByHandle(h, 4, new byte[] { 1 }, 1);
+    }
+    // A folder, held open: nobody else can rename or delete it until this is closed.
+    class Folder : IDisposable {
+        public readonly string Path, Real = "";
+        public bool Gone;
+        public string Id = "";      // which folder it is, whatever its path
+        public readonly string At;   // its path for Windows
+        SafeFileHandle handle;
+        uint attributes;
+        bool deletes;
+        public bool Open { get { return handle != null; } }
+        public Folder(string top) {   // (it may be a link: Linked-Elsewhere and Is-Link have looked)
+            if (!IsFull(top)) throw new ArgumentException(top + " is not a full path. Nothing was deleted");
+            string full = System.IO.Path.GetFullPath(top + "\\"), was;
+            Path = full.TrimEnd('\\');
+            At = full.Length > 3 ? Path : full;
+            bool known = seen.TryGetValue(Path, out was);
+            Try(At, ListFolder | ReadAttributes, Backup);
+            if (!Open) { if (Gone && known) halted = Path; return; }
+            Real = Final(handle).TrimEnd('\\');
+            if (Real == "" || !Look() || (attributes & Directory) == 0) { Dispose(); return; }
+            if (!known) seen[Path] = Id + " " + Real;
+            else if (was != Id + " " + Real) { halted = Path; Dispose(); }
+        }
+        public Folder(Folder top, Entry e, bool delete) {
+            Path = At = top.Path + "\\" + e.Name;
+            Gone = !e.Folder || e.Link;
+            if (Gone || !top.Open || halted != null) return;
+            if (delete) { deletes = true; Try(Path, Delete | WriteAttributes | ListFolder | ReadAttributes, Backup | NoFollow); }
+            if (!Open && !Gone) { deletes = false; Try(Path, ListFolder | ReadAttributes, Backup | NoFollow); }   // (what is in there can still go)
+            if (!Open) return;
+            Real = Final(handle);
+            if (Real == top.Real + "\\" + e.Name && Look() && (attributes & Directory) != 0 && (attributes & Reparse) == 0) return;
+            halted = Path;
+            Dispose();
+        }
+        void Try(string path, uint access, uint flags) {
+            handle = CreateFileW(Raw(path), access, ShareReadWrite, IntPtr.Zero, Existing, flags, IntPtr.Zero);
+            if (!handle.IsInvalid) return;
+            int why = Marshal.GetLastWin32Error();
+            Gone = why == 2 || why == 3;
+            Dispose();
+        }
+        bool Look() {
+            Info i;
+            if (!GetFileInformationByHandle(handle, out i)) return false;
+            attributes = i.Attributes;
+            Id = Number(i);
+            return true;
+        }
+        public void Dispose() { if (handle != null) handle.Dispose(); handle = null; }
+        // What is in it. all: that is really everything.
+        public List<Entry> In(out bool all) {
+            var found = new List<Entry>();
+            all = false;
+            if (!Open) return found;
+            IntPtr data = Marshal.AllocHGlobal(65536);
+            try {
+                for (int kind = 15; ; kind = 14) {   // (from the start, then on)
+                    if (!GetFileInformationByHandleEx(handle, kind, data, 65536)) { all = Marshal.GetLastWin32Error() == 18; return found; }
+                    for (int at = 0; ; ) {
+                        string name = Marshal.PtrToStringUni(IntPtr.Add(data, at + 68), Marshal.ReadInt32(data, at + 60) / 2);
+                        if (name != "." && name != "..") found.Add(new Entry { Name = name, Attributes = (uint)Marshal.ReadInt32(data, at + 56) });
+                        int next = Marshal.ReadInt32(data, at);
+                        if (next == 0) break;
+                        at += next;
+                    }
+                }
+            } finally { Marshal.FreeHGlobal(data); }
+        }
+        public List<Entry> In() { bool all; return In(out all); }
+        public Entry Find(string name) {
+            Entry other = null;
+            foreach (Entry e in In()) {
+                if (e.Name == name) return e;
+                if (string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)) other = e;
+            }
+            return other;
+        }
+        // Deletes one file, one link (never what it leads to) or one empty folder in it. False when it is still there.
+        public bool Erase(Entry e) {
+            if (!Open || halted != null) return false;
+            string path = Path + "\\" + e.Name;
+            uint access = Delete | ReadAttributes | ((e.Attributes & ReadOnly) != 0 ? WriteAttributes : 0);
+            using (var h = CreateFileW(Raw(path), access, ShareAll, IntPtr.Zero, Existing, Backup | NoFollow, IntPtr.Zero)) {
+                if (h.IsInvalid) return Marshal.GetLastWin32Error() == 2;
+                Info i;
+                if (GetFileInformationByHandle(h, out i) && Final(h) == Real + "\\" + e.Name && ((i.Attributes & Directory) != 0) == e.Folder &&
+                    (!e.Folder || ((i.Attributes & Reparse) != 0) == e.Link)) return CinderRemover2.Dispose(h, i.Attributes);
+                halted = path;
+                return false;
+            }
+        }
+        // Deletes the folder itself, when nothing is in it.
+        public bool Remove() {
+            bool ok = Open && deletes && halted == null && CinderRemover2.Dispose(handle, attributes);
+            Dispose();
+            return ok || Gone;
         }
     }
-    # this script's own copy goes last (it may be what is running)
-    $self = Join-Path $script:CinderHome 'install.ps1'
-    if (Test-Path -LiteralPath $self) { Act "remove $self" { Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue } }
+
+    static string Number(Info i) { return i.Volume.ToString("x") + "-" + i.IndexHigh.ToString("x") + "-" + i.IndexLow.ToString("x"); }
+    // What Get-Place returns.
+    public sealed class Place : IDisposable {
+        public readonly string Real;            // empty when it can't be opened, or isn't there
+        public readonly bool Linked, All;       // All: Files and Folders are really everything
+        public readonly string[] Files, Folders;
+        readonly Folder folder;
+        internal Place(string path) {
+            folder = new Folder(path);
+            Real = folder.Real;
+            using (var h = CreateFileW(Raw(folder.At), ReadAttributes, ShareAll, IntPtr.Zero, Existing, Backup | NoFollow, IntPtr.Zero)) {
+                var i = new Info();
+                bool there = !h.IsInvalid && GetFileInformationByHandle(h, out i);
+                Linked = there && (i.Attributes & Reparse) != 0;
+                if (folder.Open && !Linked && Number(i) != folder.Id) halted = folder.Path;
+            }
+            var files = new List<string>();
+            var folders = new List<string>();
+            foreach (Entry e in folder.In(out All)) (e.Folder ? folders : files).Add(e.Name);
+            Files = files.ToArray();
+            Folders = folders.ToArray();
+        }
+        public void Dispose() { folder.Dispose(); }
+    }
+    public static Place Look(string path) {
+        var place = new Place(path);
+        if (halted != null) place.Dispose();
+        Stop();
+        return place;
+    }
+
+    // As Is-Phoenix and Has-Phoenix, without the record: a copy that only the record knows was marked before (Mark-Recorded).
+    static bool IsDiscord(Folder dir) {
+        foreach (string f in new[] { @"\.cinder-phoenix", @"\install-state\phoenix.toml", @"\.cinder-keep" }) {
+            uint a = GetFileAttributesW(Raw(dir.Path + f));
+            if (a != None && (a & Directory) == 0) return true;
+        }
+        foreach (Entry e in dir.In())
+            if (e.Folder && Regex.IsMatch(e.Name, @"\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return true;
+        return false;
+    }
+    static bool HasDiscord(Folder dir) {
+        if (IsDiscord(dir)) return true;
+        bool all;
+        List<Entry> list = dir.In(out all);
+        if (!all) return true;   // (can't be read: nobody knows)
+        foreach (Entry e in list) {
+            if (!e.Folder || e.Link) continue;
+            using (var sub = new Folder(dir, e, false)) if (sub.Open ? HasDiscord(sub) : !sub.Gone) return true;
+        }
+        return false;
+    }
+    static void Tree(Folder top, Entry e, bool look, List<string> kept, ref string stuck) {
+        string path = top.Path + "\\" + e.Name;
+        if (!e.Folder || e.Link) { if (!top.Erase(e) && stuck == null) stuck = path; return; }
+        using (var dir = new Folder(top, e, true)) {
+            if (!dir.Open) { if (!dir.Gone && stuck == null) stuck = path; return; }
+            bool has = look && HasDiscord(dir);
+            if (has && IsDiscord(dir)) { kept.Add(path); return; }
+            foreach (Entry one in dir.In()) Tree(dir, one, has, kept, ref stuck);
+            if (!has && !dir.Remove() && stuck == null) stuck = path;
+        }
+    }
+    // Deletes path, which is somewhere in the folder top. Returns the copies of Discord's app in there: those stay.
+    public static string[] Remove(string top, string path, bool empty) {
+        if (!path.StartsWith(top.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException(path + " is not in " + top);
+        var kept = new List<string>();
+        var open = new List<Folder>();
+        string stuck = null;
+        try {
+            var at = new Folder(top);
+            open.Add(at);
+            if (!at.Open) { if (at.Gone && halted == null) return kept.ToArray(); stuck = top; }
+            string[] names = path.Substring(top.TrimEnd('\\').Length + 1).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; stuck == null && halted == null; i++) {
+                Entry e = at.Find(names[i]);
+                if (e == null) break;   // (gone already)
+                if (i == names.Length - 1) {
+                    if (!empty) Tree(at, e, true, kept, ref stuck);
+                    else if (e.Folder && !e.Link) at.Erase(e);
+                    break;
+                }
+                at = new Folder(at, e, false);
+                open.Add(at);
+                if (!at.Open) { stuck = at.Path; break; }
+            }
+        } finally { for (int i = open.Count; i-- > 0; ) open[i].Dispose(); }
+        Stop();
+        if (stuck != null) throw new IOException(stuck + " could not be deleted: a program still uses it, or it is protected");
+        return kept.ToArray();
+    }
+}
+'@
+    } catch {
+        $what = $(if ($Uninstall) { "uninstall Cinder here. Delete $($script:CinderHome)\install.ps1 (only that file), then start CinderInstaller.exe from Cinder's download page and choose Uninstall" }
+            else { "install or update Cinder here, as it could not uninstall it either. Use CinderInstaller.exe from Cinder's download page" })
+        throw "Windows PowerShell does not compile the part of this script that deletes files ($($_.Exception.Message.Split("`n")[0].Trim())). So this script cannot $what. Nothing was changed"
+    }
+}
+
+# Cinder's folder can be a link that somebody made to have it on another drive. What is in there is only Cinder's when that is
+# a folder of its own and has Cinder in it: no drive, nothing Windows or an account keeps its own things in, nor a folder above
+# one. Returns where the link leads to when it isn't; an install (-Install) stops then, and it also takes a folder with nothing
+# but what an uninstall leaves. As CinderInstaller.exe's check_home. The folder is held open while it is looked at, and
+# [CinderRemover2] deletes nothing in it later when the path leads to another one than now.
+function Linked-Elsewhere([switch]$Install) {
+    $root = Join-Path $script:LocalAppData 'Cinder'; $above = $null; $at = $null
+    try {
+        foreach ($d in @($root, $script:CinderHome | Select-Object -Unique)) {
+            if ($DryRun -and -not (Is-Link $d)) { continue }   # (nothing is deleted then)
+            $above = $at; $at = $null
+            $at = Get-Place $d
+            if (-not $at.Linked) {
+                if ($above -and $at.Real -and $at.Real -ne "$($above.Real)$($d.Substring($root.Length))") { throw "$root was changed by something else at the same time. Nothing was changed" }
+                continue
+            }
+            if (-not (Is-SharedPlace $at.Real) -and ((Holds-Cinder $at.Real) -or (Holds-Cinder $script:CinderHome) -or ($Install -and (Holds-Settings $at)))) { continue }
+            $to = $(if (-not $at.Real) { 'something that cannot be opened' } else { $at.Real -replace '^\\\\\?\\UNC\\', '\\' -replace '^\\\\\?\\', '' })
+            if ($Install -or $d -ne $script:CinderHome) { throw "$d is a link to $to, and that is not a folder of Cinder's. Nothing was changed" }
+            return $to
+        }
+    } finally { foreach ($p in $above, $at) { if ($p) { $p.Dispose() } } }
+}
+function Holds-Cinder([string]$Folder) {
+    foreach ($f in 'app\Cinder.exe', 'app\CinderInstaller.exe', 'CinderInstaller.removing.exe', 'launcher-state.json') { if ([IO.File]::Exists((Raw-Path "$Folder\$f"))) { return $true } }
+    return $false
+}
+# What an uninstall leaves: the runtime's log is in it, or nothing but Cinder's names. An empty folder is that too.
+function Holds-Settings($Place) {
+    if ($Place.Files -contains 'vpcore.log') { return $true }
+    $dirs = 'userplugins', 'themes'
+    return $Place.All -and -not @($Place.Files | Where-Object { $_ -in $dirs -or -not (Is-CinderName $_ ($CinderData + 'install.json', 'install.ps1')) }).Count -and
+        -not @($Place.Folders | Where-Object { $_ -notin ($dirs + $CinderLeft) }).Count
+}
+function Is-SharedPlace([string]$Real) {
+    if ($Real -notmatch '^\\\\\?\\' -or $Real.EndsWith('\') -or $Real -match '^\\\\\?\\UNC\\[^\\]+(\\[^\\]*)?$') { return $true }
+    $known = @('UserProfile', 'LocalApplicationData', 'ApplicationData', 'CommonApplicationData', 'Windows', 'System', 'SystemX86', 'ProgramFiles', 'ProgramFilesX86',
+        'DesktopDirectory', 'MyDocuments', 'MyPictures', 'MyMusic', 'MyVideos', 'StartMenu', 'Programs', 'Startup', 'Fonts', 'CommonDocuments' | ForEach-Object { [Environment]::GetFolderPath($_) })
+    $known += $script:LocalAppData, $env:PUBLIC, $env:OneDrive
+    if ($env:USERPROFILE) { $known += "$env:USERPROFILE\Downloads", "$env:USERPROFILE\Saved Games", "$env:USERPROFILE\AppData\LocalLow" }
+    foreach ($k in $known) {
+        $k = $(if ($k) { [CinderRemover2]::Final($k) })
+        if ($k -and ($k.TrimEnd('\') + '\').StartsWith($Real + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+# Deletes a folder only when nothing is in it.
+function Remove-EmptyFolder([string]$Folder) {
+    if (Test-Path -LiteralPath $Folder) { Act "remove $Folder if it is empty" { try { [IO.Directory]::Delete($Folder, $false) } catch { } } }
+}
+
+# What an uninstall removes from Cinder's folder without -Purge, besides app, install.json and this
+# script: the same names as CinderInstaller.exe's kOurDirs and kOurFiles
+# (launcher/tests/test_uninstall_lists.py compares them). Settings, plugins, themes and the logs of the
+# launcher and the runtime stay. takeover goes only when it is empty: what is still in it was not given back.
+$CinderDirs = 'builds', 'updates', 'app.new', 'app.setup'
+# app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
+# their list, which comes with every release (install/make_manifest.py), and these.
+$CinderApps = 'app', 'app.prev', 'app.old', 'app.failed'
+$CinderAppFiles = 'Cinder.exe', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'cinder-files.txt'
+$CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock', 'open.lock', 'waiting.lock',
+    'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
+    'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
+    # written beside a file and renamed over it: left behind when that was cut short
+    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
+    'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
+    'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new',
+    '.log-<guid>',
+    # one that could not be read, kept beside the new one
+    'launcher.json.broken', 'launcher.json.broken-<n>', 'install.json.broken', 'install.json.broken-<n>'
+# What the runtime keeps there, removed with -Purge (as patcher/linux.py's DATA_NAMES). Anything else stays,
+# and the message names it: Cinder's folder also has things that are not Cinder's, like the key a developer's
+# PC signs patch maps with (map-signing, tools/mapkey.py).
+# The folders that an uninstall can leave besides userplugins and themes: the other channels', and what a stopped install leaves.
+$CinderLeft = 'phoenix', 'takeover', 'ptb', 'canary', 'app.new', 'app.setup'
+$CinderData = 'settings.json', 'settings.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
+    'msglog.jsonl', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
+    'import-vencord.json', 'import-vencord.imported.json', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
+    'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
+# Whether this is one of these names. What changes in a name is exactly as Cinder writes it, so that no name somebody
+# gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
+# <n> a number up to 999. The same rules as CinderInstaller.exe's matches().
+function Is-CinderName([string]$Name, [string[]]$Names) {
+    foreach ($n in $Names) {
+        $r = [regex]::Escape($n).Replace('<mkstemp>', '(?-i:[0-9a-z_]{8})').Replace('<guid>', '(?-i:[0-9a-f]{32})').Replace('<seconds>', '[0-9]{10}').Replace('<n>', '[1-9][0-9]{0,2}')
+        if ($Name -match "\A$r\z") { return $true }
+    }
+    return $false
+}
+$script:StayedBehind = ''
+$script:KeptPhoenix = @()   # Remove-Tree: copies of Discord's app in a folder of Cinder's
+$script:StayedInPhoenix = ''
+$script:StayedInApp = ''
+
+function Is-Link([string]$Path) {
+    try { return [bool]([IO.File]::GetAttributes((Raw-Path $Path)) -band [IO.FileAttributes]::ReparsePoint) } catch { return $false }
+}
+
+# The files Cinder put into its app folder, "/" between the parts, the list itself last (a second try needs
+# it). Lines that are not a plain path inside the folder don't count.
+function App-Names([string]$Folder) {
+    $listed = @(); $list = Join-Path $Folder 'cinder-files.txt'
+    if ([IO.File]::Exists($list)) { $listed = @([IO.File]::ReadAllLines($list)) }
+    $part = '[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]'
+    return @($listed | Where-Object { $_ -match "^$part(/$part)*\z" -and $_ -notin $CinderAppFiles }) + $CinderAppFiles
+}
+
+# What is in a folder, as paths inside it. A folder is only named when it is empty, linked or can't be read.
+function Files-In([string]$Folder, [string]$Before = '') {
+    foreach ($e in @(Get-ChildItem -LiteralPath (Raw-Path $Folder) -Force)) {
+        $name = "$Before$($e.Name)"
+        if (-not $e.PSIsContainer -or (Is-Link "$Folder\$($e.Name)")) { $name; continue }
+        $in = @(try { Files-In "$Folder\$($e.Name)" "$name\" } catch { })
+        if ($in.Count) { $in } else { $name }
+    }
+}
+
+# Removes Cinder's own files from its app folder, then the folder if nothing else is in it. Never looks
+# through a link. What stays is added to $script:StayedInApp.
+function Remove-App([string]$Folder) {
+    $top = Split-Path $Folder
+    if (Is-Link $Folder) { Remove-Ours $Folder $top; return }
+    $dirs = @{}
+    foreach ($n in App-Names $Folder) {
+        $p = $Folder; $parts = $n.Split('/'); $linked = $false
+        for ($i = 0; $i -lt $parts.Count - 1 -and -not $linked; $i++) {
+            $p = Join-Path $p $parts[$i]
+            if (Is-Link $p) { $linked = $true } else { $dirs[$p] = $true }
+        }
+        $p = Join-Path $p $parts[-1]
+        if (-not $linked -and [IO.File]::Exists($p)) { Remove-Ours $p $top }
+    }
+    foreach ($d in @($dirs.Keys | Sort-Object Length -Descending)) { Remove-Ours $d $top -Empty }
+    $left = @(Files-In $Folder)
+    if ($left.Count -eq 0) {
+        Remove-Ours $Folder $top -Empty   # (what somebody puts in there meanwhile stays)
+        if (-not (Is-There $Folder)) { return }
+        $left = @(Files-In $Folder)
+        if ($left.Count -eq 0) { throw "$Folder could not be deleted: a program still uses it" }
+    }
+    $more = $(if ($left.Count -gt 10) { " and $($left.Count - 10) more" })
+    $script:StayedInApp += "$(if ($script:StayedInApp) { '; ' })${Folder}: $(($left | Select-Object -First 10) -join ', ')$more"
+}
+
+# A copy of Discord's app that only the record knows (no marker, no state) gets a mark of its own before anything is deleted:
+# the record goes with this uninstall, and CinderInstaller.exe, which goes on after it, and a second try don't have it then.
+function Mark-Recorded([string]$In) {
+    try { $sub = [IO.Directory]::GetDirectories((Raw-Path $In)) } catch { return }   # (can't be read: Has-Phoenix keeps it)
+    foreach ($d in $sub | ForEach-Object { "$In\$([IO.Path]::GetFileName($_))" }) {
+        if (Is-Link $d) { continue }
+        if ((Is-Recorded $d) -and -not (Is-Marked $d)) {
+            Act "mark $d as a folder to keep" { [IO.File]::WriteAllText((Raw-Path "$d\.cinder-keep"), "Discord's app was put into this folder with install.ps1 -Dir. Cinder's uninstall leaves a folder with this file alone.`r`n") }
+        }
+        Mark-Recorded $d
+    }
+}
+# Cinder's own names in one of its folders ($CinderDirs, app): the builds, the releases (launcher/updater.py _stage_entry) and
+# what a release has in app (installer/build.py). Whatever else is in there is somebody else's. As CinderInstaller.exe's is_ours_in.
+function Is-OursIn([string]$In, [string]$Name, [bool]$Folder) {
+    if ($In -eq 'builds') { return $Folder -and $Name -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }
+    if ($In -eq 'updates') { return $Folder -and $Name -cmatch '\A(\.new-|\.old-)?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\.new|\.old)?\z' }
+    if ($Folder) { return $Name -in '_internal', 'licenses' }
+    return $Name -in 'Cinder.exe', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'cinder-files.txt'
+}
+# Deletes what is Cinder's in its folder $In, and the folder when nothing else is in it. The rest is named at the end.
+function Remove-Named([string]$In) {
+    $dir = Join-Path $script:CinderHome $In
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }   # (a file of that name is not Cinder's folder)
+    if (Is-Link $dir) { Act "remove $dir" { Remove-Ours $dir }; return }
+    if (Is-Phoenix $dir) { $script:KeptPhoenix += $dir; return }
+    foreach ($e in @(Get-ChildItem -LiteralPath (Raw-Path $dir) -Force -ErrorAction Stop)) {
+        $path = "$dir\$($e.Name)"
+        if (-not (Is-OursIn $In $e.Name $e.PSIsContainer)) { $script:NotOurs += $path }
+        elseif ($e.PSIsContainer) { Remove-Tree $path }
+        else { Act "remove $path" { Remove-Ours $path } }
+    }
+    Remove-EmptyFolder $dir
+}
+function Remove-Cinder {
+    $script:NotOurs = @()
+    # (only when there is one to mark: it looks at every folder)
+    if (@($script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) -and -not (Is-Marked $_) }).Count) { Mark-Recorded $script:CinderHome }
+    $n = $script:LnkName
+    if ($null -ne (Get-RegValue $script:RunKey $n)) { Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n } }
+    # left by a self-update cut short between its two renames (launcher/updater.py way_back)
+    $once = 'CinderUpdate' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
+    if ($null -ne (Get-RegValue $script:RunOnceKey $once)) { Act "remove $($script:RunOnceKey)\$once" { Remove-ItemProperty -LiteralPath $script:RunOnceKey -Name $once } }
+    foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
+        if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
+    }
+    $script:StayedInApp = ''
+    foreach ($d in $CinderApps) {
+        $p = Join-Path $script:CinderHome $d
+        if (Test-Path -LiteralPath $p -PathType Container) { Act "remove Cinder's files in $p" { Remove-App $p } }
+    }
+    foreach ($d in $CinderDirs) { Remove-Named $d }
+    foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force -File -ErrorAction SilentlyContinue)) {
+        if (-not (Is-CinderName $e.Name $CinderFiles)) { continue }
+        Act "remove $($e.FullName)" { Remove-Ours "$($script:CinderHome)\$($e.Name)" }
+    }
+    $bk = Join-Path $script:CinderHome 'takeover'
+    Remove-EmptyFolder $bk
+    if (-not $DryRun -and (Test-Path -LiteralPath $bk)) { $script:StayedBehind = 'takeover' }
+    if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
+        foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force)) {
+            if (-not (Is-CinderName $e.Name $CinderData)) { continue }
+            # (a folder called settings.json, or a file called themes, is somebody else's)
+            if ($e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')) { continue }
+            if ($e.PSIsContainer) { Remove-Tree "$($script:CinderHome)\$($e.Name)" } else { Act "remove $($e.FullName)" { Remove-Ours "$($script:CinderHome)\$($e.Name)" } }
+        }
+        $script:StayedBehind = (@(Get-ChildItem -LiteralPath $script:CinderHome -Force | ForEach-Object { $_.Name } |
+            Where-Object { $_ -notin (@('install.ps1', 'install.json', 'ptb', 'canary', 'phoenix') + $CinderApps) -and -not $DryRun } | Sort-Object) -join ', ')
+    }
+}
+
+# What a second try needs, once nothing is left to do: the record, this script's own copy (it may be what is
+# running) and, last of all, the entry in Windows' settings that starts it.
+# Windows' settings start this script through the entry, so there is never an entry without its script. The record goes
+# first (a second try does without), then the entry, then the script, and when the script stays its entry comes back.
+function Remove-UninstallEntry {
+    $json = Join-Path $script:CinderHome 'install.json'; $ps = Join-Path $script:CinderHome 'install.ps1'
+    if (Test-Path -LiteralPath $json -PathType Leaf) { Act "remove $json" { Remove-Ours $json } }
+    $entry = $null
+    if (Test-Path -LiteralPath $script:UninstallKey) {
+        $k = Get-Item -LiteralPath $script:UninstallKey
+        $entry = @($k.GetValueNames() | ForEach-Object { @{ name = $_; value = $k.GetValue($_, $null, 'DoNotExpandEnvironmentNames'); kind = $k.GetValueKind($_) } })
+        $k.Close()
+        Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force }
+    }
+    if (Test-Path -LiteralPath $ps -PathType Leaf) {
+        try { Act "remove $ps" { Remove-Ours $ps } }
+        catch {
+            $why = $_.Exception.Message
+            if ($null -ne $entry) {
+                try {
+                    Act "put $($script:UninstallKey) back" {
+                        New-Item -Path $script:UninstallKey -Force | Out-Null
+                        $k = (Get-Item -LiteralPath $script:UninstallKey).OpenSubKey('', $true)
+                        try { foreach ($v in $entry) { $k.SetValue($v.name, $v.value, $v.kind) } } finally { $k.Close() }
+                    }
+                } catch { throw "$why. Everything else of Cinder is gone, also from the apps in Windows' settings: delete $ps yourself" }
+            }
+            throw $why
+        }
+    }
+    if ($Purge -and -not (Is-Link $script:CinderHome)) { Remove-EmptyFolder $script:CinderHome }   # (of a linked folder the link stays)
 }
 
 # ===================================================================== Discord update check
@@ -1941,7 +2741,7 @@ function Remove-Cinder {
 # supported by a Cinder release? Supported: update Cinder if needed and patch it. Not: ask
 # (pause Cinder / skip the update / uninstall). State: launcher.json (paused, pin), install.json.
 function Do-CheckUpdate {
-    if (-not $script:Record.Count) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
+    if (-not $script:Record.Count -and -not (Test-Path -LiteralPath $script:RecordPath) -and -not $script:LCfg['check_update']) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
     Load-Manifest
     if (Older-Release) {   # what it says about Discord is older than this Cinder too: no reason to pause or ask
@@ -2122,6 +2922,9 @@ function Save-Screen([string]$Path) {
 function Main {
     if (-not [Environment]::Is64BitOperatingSystem) { Fail 'Cinder needs 64-bit Windows' }
     Init-Paths
+    # Before anything in Cinder's folder is read or moved, and before a download: an install stops here when it is a link to somebody else's
+    if (-not $DryRun) { Start-Remover }
+    $script:Away = Linked-Elsewhere -Install:(-not $Uninstall)
     $script:Work = Join-Path ([IO.Path]::GetTempPath()) ('cinder-install-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $script:Work | Out-Null
     $script:LogPath = Join-Path $script:Work 'install.log'
@@ -2156,6 +2959,8 @@ catch {
     if ($Verbose) { W $_.ScriptStackTrace 'DarkGray' }
     $rc = 1
 }
+# for CinderInstaller.exe: Discord's shortcuts could not be put back, and nothing was deleted
+if ($rc -eq 1 -and $script:NotBack.Count -and $Uninstall) { $rc = 3 }
 $rc
 }
 $CinderInstallRc = @($CinderInstallRc)[-1]

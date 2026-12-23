@@ -8,8 +8,11 @@
 //   3. copies itself to Cinder\app\CinderInstaller.exe and registers that in Apps & Features,
 //   4. creates the Start Menu (and optionally desktop) shortcut "Cinder",
 //   5. runs "Cinder.exe --build-only" once, so the first start does not have to patch.
-// Uninstall removes the shortcuts, the Apps & Features entry, Cinder\app and Cinder\builds.
-// Settings, plugin data and themes stay unless "Also delete my settings" is ticked.
+// Uninstall removes the shortcuts, the Apps & Features entry, Cinder\app, Cinder\builds and the files
+// the launcher and the installers keep (kOurDirs, kOurFiles). Settings, plugin data, themes and logs
+// stay unless "Also delete my settings" is ticked. An install made by install.ps1 is undone by that
+// script first: only it knows how Discord's own shortcuts and links were. Nothing is deleted before
+// Discord has them back.
 // The official Discord install is never touched.
 //
 // When it opens to install, it looks for a newer release on GitHub and offers that one's installer
@@ -43,6 +46,8 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -103,6 +108,8 @@ struct State {
     int tick = 0;   // progress animation frame while busy
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
     int channel = 0;                  // kChannelId index
+    bool registered = false;          // in Windows' settings: also after an uninstall that something stopped halfway
+    bool leftover = false;            // or only the last files of one are there
     bool offered[kChannels] = {};     // shown in the channel row: its Discord (or its Cinder) is installed
 } S;
 constexpr UINT_PTR kAnimTimer = 1;
@@ -115,7 +122,23 @@ std::wstring env(const wchar_t* name) {
     DWORD n = GetEnvironmentVariableW(name, b, MAX_PATH * 2);
     return n && n < MAX_PATH * 2 ? std::wstring(b, n) : std::wstring();
 }
-std::wstring local_app() { return env(L"LOCALAPPDATA"); }
+bool absolute(const std::wstring& p) { return p.size() >= 4 && ((p[1] == L':' && p[2] == L'\\') || (p[0] == L'\\' && p[1] == L'\\')); }
+// In the one way to write it (no "..", no "/", no "\" at the end): raw() below needs that.
+std::wstring local_app() {
+    std::wstring p = env(L"LOCALAPPDATA");
+    wchar_t full[MAX_PATH * 2];
+    DWORD n = absolute(p) ? GetFullPathNameW(p.c_str(), MAX_PATH * 2, full, nullptr) : 0;
+    if (n && n < MAX_PATH * 2) p.assign(full, n);
+    while (p.size() > 3 && p.back() == L'\\') p.pop_back();
+    return p;
+}
+// A full path (C:\... or \\server\...) to a folder. Without it every path below would start at the drive.
+bool home_known() {
+    std::wstring p = local_app();
+    if (!absolute(p)) return false;
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
 std::wstring cinder_root() { return local_app() + L"\\Cinder"; }
 // The chosen channel's Cinder: stable's is Cinder itself, PTB's Cinder\ptb, canary's Cinder\canary.
 std::wstring cinder_home(int ch) { return ch == 0 ? cinder_root() : cinder_root() + L"\\" + kChannelId[ch]; }
@@ -131,14 +154,28 @@ std::wstring known_folder(REFKNOWNFOLDERID id) {
     CoTaskMemFree(p);
     return r;
 }
-std::wstring start_menu_lnk() { return known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + L".lnk"; }
-std::wstring desktop_lnk() { return known_folder(FOLDERID_Desktop) + L"\\" + lnk_name() + L".lnk"; }
-bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
-std::wstring self_path() {
-    wchar_t b[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, b, MAX_PATH);
-    return std::wstring(b, n);
+// A shortcut in one of Windows' folders; empty when Windows doesn't say where that is (never at a drive's root).
+std::wstring lnk_in(REFKNOWNFOLDERID id, const std::wstring& name) {
+    std::wstring dir = known_folder(id);
+    return absolute(dir) ? dir + L"\\" + name + L".lnk" : L"";
 }
+std::wstring start_menu_lnk() { return lnk_in(FOLDERID_Programs, lnk_name()); }
+std::wstring desktop_lnk() { return lnk_in(FOLDERID_Desktop, lnk_name()); }
+// The path for Windows with \\?\ in front: every name is taken as it is written, however long the path. Without it Windows
+// drops a space or a dot at the end of the last name, but not of the ones before it, and "x" answers for "x ".
+std::wstring raw(const std::wstring& p) {
+    if (!absolute(p) || p.rfind(L"\\\\?\\", 0) == 0) return p;
+    return p[1] == L':' ? L"\\\\?\\" + p : L"\\\\?\\UNC" + p.substr(1);
+}
+bool exists(const std::wstring& p) { return GetFileAttributesW(raw(p).c_str()) != INVALID_FILE_ATTRIBUTES; }
+std::wstring self_path() {
+    std::wstring b(32768, L'\0');
+    b.resize(GetModuleFileNameW(nullptr, b.data(), (DWORD)b.size()));
+    return b;
+}
+// Where this program's file is now: an uninstall and a repair move it, and self_path() doesn't change then.
+std::wstring running = self_path();
+bool uninstalled = false;   // by this window: what is left then is this program's file, which goes when it ends
 
 std::wstring widen(const std::string& s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
@@ -259,23 +296,224 @@ bool unpack(const std::wstring& dir, std::wstring* err, std::vector<std::wstring
 }
 
 // ---- file helpers ---------------------------------------------------------------------------
-bool remove_tree(const std::wstring& dir) {
-    if (!exists(dir)) return true;
-    std::wstring from = dir + L'\0';   // double-NUL terminated
-    SHFILEOPSTRUCTW op{};
-    op.wFunc = FO_DELETE;
-    op.pFrom = from.c_str();
-    op.fFlags = FOF_NO_UI;
-    return SHFileOperationW(&op) == 0 && !exists(dir);
+bool same_name(const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) == 0; }   // as Windows compares them
+
+// Everything that is deleted in Cinder's folder goes through what follows, from the folder down, one name at a time:
+//  - what a folder has in it, and whether that is a link, says the folder's own list. A link is never entered.
+//  - each folder is held open while things in it go, so nobody can move it, delete it or put another one in its place.
+//  - what is opened to be deleted has to be the very thing that was listed, in the very folder that is held.
+// When one of these isn't so, something else is changing the folder at the same time: then nothing more is deleted.
+std::wstring halted;   // the path where that happened
+void halt(const std::wstring& path) { if (halted.empty()) halted = path; }
+
+// Where an open file or folder really is, with every link on the way resolved. Empty when Windows doesn't say.
+std::wstring final_path(HANDLE h) {
+    std::wstring r(32768, L'\0');
+    DWORD n = GetFinalPathNameByHandleW(h, r.data(), (DWORD)r.size(), 0);
+    if (!n) n = GetFinalPathNameByHandleW(h, r.data(), (DWORD)r.size(), VOLUME_NAME_NT);   // (a drive without a letter)
+    r.resize(n < r.size() ? n : 0);
+    return r;
+}
+std::wstring final_path(const std::wstring& p) {
+    HANDLE h = CreateFileW(raw(p).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::wstring r = final_path(h);
+    CloseHandle(h);
+    return r;
 }
 
-bool make_shortcut(const std::wstring& lnk, const std::wstring& target, const std::wstring& dir, const std::wstring& desc) {
+struct Entry {
+    std::wstring name;
+    DWORD attributes = 0;
+    bool folder() const { return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0; }   // (also a link to one)
+    bool link() const { return (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0; }
+};
+
+// Deletes an open file, link or empty folder.
+bool dispose(HANDLE h, DWORD attributes) {
+    FILE_DISPOSITION_INFO_EX ex{FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE};
+    if (SetFileInformationByHandle(h, FileDispositionInfoEx, &ex, sizeof ex)) return true;
+    DWORD why = GetLastError();
+    if (why != ERROR_INVALID_PARAMETER && why != ERROR_NOT_SUPPORTED && why != ERROR_INVALID_FUNCTION) return false;
+    if (attributes & FILE_ATTRIBUTE_READONLY) {   // (an older Windows, or a drive that isn't NTFS)
+        FILE_BASIC_INFO b{};
+        b.FileAttributes = attributes & ~FILE_ATTRIBUTE_READONLY ? attributes & ~FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL;
+        SetFileInformationByHandle(h, FileBasicInfo, &b, sizeof b);
+    }
+    FILE_DISPOSITION_INFO d{TRUE};
+    return SetFileInformationByHandle(h, FileDispositionInfo, &d, sizeof d) != 0;
+}
+
+// A folder, held open for as long as this lives.
+class OpenFolder {
+public:
+    std::wstring path, real;
+    // Cinder's own: it, or a folder above it, may be a link (check_home() looks where to). Never deleted through this.
+    explicit OpenFolder(const std::wstring& at) : path(at) {
+        if (!at.empty()) h_ = CreateFileW(raw(at).c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (open() && ((real = final_path(h_)).empty() || !look() || !(attributes_ & FILE_ATTRIBUTE_DIRECTORY))) close();
+    }
+    // One in a folder that is held: e is from its list. Not open, and gone(), when e isn't a folder, or is a link.
+    OpenFolder(const OpenFolder& in, const Entry& e, bool to_delete = true) : path(in.path + L"\\" + e.name) {
+        gone_ = !e.folder() || e.link();
+        if (gone_ || !in.open() || !halted.empty()) return;
+        for (DWORD access : {(DWORD)(to_delete ? DELETE | FILE_WRITE_ATTRIBUTES : 0), (DWORD)0}) {   // (without it what is in there can still go)
+            h_ = CreateFileW(raw(path).c_str(), access | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            deletes_ = access != 0;
+            if (open()) break;
+            DWORD why = GetLastError();
+            if (why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND) { gone_ = true; return; }
+        }
+        if (!open()) return;
+        real = final_path(h_);
+        if (real == in.real + L"\\" + e.name && look() && (attributes_ & FILE_ATTRIBUTE_DIRECTORY) && !(attributes_ & FILE_ATTRIBUTE_REPARSE_POINT)) return;
+        halt(path);
+        close();
+    }
+    OpenFolder(const OpenFolder&) = delete;
+    OpenFolder& operator=(const OpenFolder&) = delete;
+    ~OpenFolder() { close(); }
+    bool open() const { return h_ != INVALID_HANDLE_VALUE; }
+    // Whether the last name of the path is this very folder, and not a link to it.
+    bool is_at(const std::wstring& p) const {
+        HANDLE h = CreateFileW(raw(p).c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        BY_HANDLE_FILE_INFORMATION a, b;
+        bool same = GetFileInformationByHandle(h, &a) && GetFileInformationByHandle(h_, &b) && !(a.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                    a.dwVolumeSerialNumber == b.dwVolumeSerialNumber && a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
+        CloseHandle(h);
+        return same;
+    }
+    bool gone() const { return gone_; }
+    void close() { if (open()) CloseHandle(h_); h_ = INVALID_HANDLE_VALUE; }
+    // What is in it. False when that isn't all.
+    bool list(std::vector<Entry>* out) const {
+        std::vector<uint64_t> buf(8192);
+        for (auto kind = FileFullDirectoryRestartInfo; open(); kind = FileFullDirectoryInfo) {
+            if (!GetFileInformationByHandleEx(h_, kind, buf.data(), (DWORD)(buf.size() * sizeof buf[0]))) return GetLastError() == ERROR_NO_MORE_FILES;
+            for (const BYTE* p = (const BYTE*)buf.data();;) {
+                auto e = (const FILE_FULL_DIR_INFO*)p;
+                std::wstring name(e->FileName, e->FileNameLength / sizeof(wchar_t));
+                if (name != L"." && name != L"..") out->push_back({name, e->FileAttributes});
+                if (!e->NextEntryOffset) break;
+                p += e->NextEntryOffset;
+            }
+        }
+        return false;
+    }
+    std::vector<Entry> all() const { std::vector<Entry> in; list(&in); return in; }
+    // The entry with that name, in any case; one without a name (no folder, no link) when there is none.
+    Entry find(const std::wstring& name) const {
+        for (const Entry& e : all()) if (same_name(e.name, name)) return e;
+        return {};
+    }
+    // Deletes the folder itself, when nothing is in it. False when it is still there.
+    bool remove() {
+        bool ok = open() && deletes_ && halted.empty() && dispose(h_, attributes_);
+        close();
+        return ok || gone_;
+    }
+private:
+    bool look() {
+        BY_HANDLE_FILE_INFORMATION i;
+        if (!GetFileInformationByHandle(h_, &i)) return false;
+        attributes_ = i.dwFileAttributes;
+        return true;
+    }
+    HANDLE h_ = INVALID_HANDLE_VALUE;
+    DWORD attributes_ = 0;
+    bool gone_ = false, deletes_ = false;
+};
+
+// Deletes one file, one link (never what it leads to) or one empty folder of the folder in. False when it is still there.
+bool erase(const OpenFolder& in, const Entry& e) {
+    if (e.name.empty()) return true;
+    if (!in.open() || !halted.empty()) return false;
+    std::wstring path = in.path + L"\\" + e.name;
+    HANDLE h = CreateFileW(raw(path).c_str(), DELETE | FILE_READ_ATTRIBUTES | (e.attributes & FILE_ATTRIBUTE_READONLY ? FILE_WRITE_ATTRIBUTES : 0),
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    BY_HANDLE_FILE_INFORMATION i;
+    bool same = GetFileInformationByHandle(h, &i) && final_path(h) == in.real + L"\\" + e.name && e.folder() == ((i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) &&
+                (!e.folder() || e.link() == ((i.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0));
+    if (!same) halt(path);
+    bool ok = same && dispose(h, i.dwFileAttributes);
+    CloseHandle(h);
+    return ok;
+}
+
+// Deletes a folder with everything in it. Of a link, at the top or anywhere below, only the link goes. A file or folder that
+// can't go doesn't stop the rest. False when something is still there.
+bool remove_tree(const OpenFolder& in, const Entry& e);
+bool remove_all(OpenFolder& dir) {
+    if (!dir.open()) return dir.gone();
+    for (const Entry& e : dir.all()) remove_tree(dir, e);   // (what isn't in the list or can't go: then the folder isn't empty, and stays)
+    return dir.remove();
+}
+bool remove_tree(const OpenFolder& in, const Entry& e) {
+    if (!e.folder() || e.link()) return erase(in, e);
+    OpenFolder dir(in, e);
+    return remove_all(dir);
+}
+
+// Cinder's folder can be a link that somebody made to have it on another drive. Then what is in there is only Cinder's when
+// that is a folder of its own: no drive, nothing that Windows or an account keeps its own things in, nor a folder above one.
+bool shared_place(const std::wstring& real) {
+    if (real.rfind(L"\\\\?\\", 0) != 0 || real.back() == L'\\') return true;   // (unknown, or the root of a drive)
+    if (real.rfind(L"\\\\?\\UNC\\", 0) == 0 && std::count(real.begin() + 8, real.end(), L'\\') < 2) return true;   // (\\server\share)
+    for (const KNOWNFOLDERID& id : {FOLDERID_Profile, FOLDERID_UserProfiles, FOLDERID_Public, FOLDERID_LocalAppData, FOLDERID_LocalAppDataLow, FOLDERID_RoamingAppData,
+                                    FOLDERID_ProgramData, FOLDERID_Windows, FOLDERID_System, FOLDERID_SystemX86, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86,
+                                    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures, FOLDERID_Music, FOLDERID_Videos, FOLDERID_SavedGames,
+                                    FOLDERID_SkyDrive, FOLDERID_StartMenu, FOLDERID_Programs, FOLDERID_Startup, FOLDERID_Fonts}) {
+        std::wstring known = known_folder(id);
+        known = known.empty() ? known : final_path(known);
+        if (!known.empty() && _wcsnicmp((known + L"\\").c_str(), (real + L"\\").c_str(), real.size() + 1) == 0) return true;
+    }
+    std::wstring mine = final_path(local_app());
+    return mine.empty() || _wcsnicmp((mine + L"\\").c_str(), (real + L"\\").c_str(), real.size() + 1) == 0;
+}
+// real: the folder as Windows itself writes it, no link on the way.
+bool holds_cinder(const std::wstring& real) {
+    for (const wchar_t* f : {L"\\app\\Cinder.exe", L"\\app\\CinderInstaller.exe", L"\\CinderInstaller.removing.exe", L"\\launcher-state.json"})
+        if (!real.empty() && exists(real + f)) return true;
+    return false;
+}
+bool holds_settings(const OpenFolder& dir);
+// The one check before an install or an uninstall touches anything: what is wrong, or nothing. home is Cinder's folder, held
+// open: what is said here is about that very one, and as long as it is held it can't be another one. When it is a link to
+// somewhere that isn't Cinder's, an uninstall gets that place in *elsewhere, and removes the link only.
+std::wstring check_home(bool install, const OpenFolder& home, std::wstring* elsewhere) {
+    if (!home_known()) return L"Windows does not say where your app data is (LOCALAPPDATA).";
+    const std::wstring root = cinder_root(), at = cinder_home();
+    const bool below = at != root;   // PTB's and canary's are in stable's
+    const OpenFolder top(below ? root : L"");
+    for (const OpenFolder* dir : {&top, &home}) {
+        if (dir == &top && !below) continue;
+        const std::wstring& path = dir == &home ? at : root;
+        DWORD a = GetFileAttributesW(raw(path).c_str());
+        if (dir->open() ? dir->is_at(path) : a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        std::wstring to = dir->open() ? dir->real : L"";
+        if (!shared_place(to) && (holds_cinder(to) || holds_cinder(home.real) || (install && holds_settings(*dir)))) continue;
+        to = to.empty() ? L"something that can't be opened" : to.rfind(L"\\\\?\\UNC\\", 0) == 0 ? L"\\" + to.substr(7) : to.rfind(L"\\\\?\\", 0) == 0 ? to.substr(4) : to;
+        if (!install && dir == &home) { *elsewhere = to; return L""; }
+        return path + L" is a link to " + to + L", and that is not a folder of Cinder's.";
+    }
+    if (below && home.open() && home.is_at(at) && !same_name(home.real, top.real + at.substr(root.size()))) return root + L" was changed by something else at the same time.";
+    return L"";
+}
+std::wstring halted_text() { return halted + L" was changed by something else at the same time, or is not what it looks like. Nothing more was deleted."; }
+
+bool make_shortcut(const std::wstring& lnk, const std::wstring& target, const std::wstring& dir, const std::wstring& desc,
+                   const std::wstring& args = L"", const std::wstring& icon = L"") {
     IShellLinkW* sl = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl)))) return false;
+    if (lnk.empty() || FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl)))) return false;
     sl->SetPath(target.c_str());
     sl->SetWorkingDirectory(dir.c_str());
     sl->SetDescription(desc.c_str());
-    sl->SetIconLocation(target.c_str(), 0);
+    sl->SetArguments(args.c_str());
+    sl->SetIconLocation((icon.empty() ? target : icon).c_str(), 0);
     IPersistFile* pf = nullptr;
     bool ok = SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&pf))) && SUCCEEDED(pf->Save(lnk.c_str(), TRUE));
     if (pf) pf->Release();
@@ -495,47 +733,66 @@ std::wstring scan_result() {
 namespace newest { std::wstring too_old(const std::wstring& own, const std::wstring& installed); }   // newest.h
 
 // Result text: prefix "!" marks an error, "+" a success.
-std::wstring do_install(bool desktop) {
+std::wstring install_app(bool desktop) {
+    std::wstring elsewhere, wrong = check_home(true, OpenFolder(home_known() ? cinder_home() : L""), &elsewhere);
+    if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
     // Not app.new: an update that goes in meanwhile puts its own files there.
     std::wstring app = app_dir(), fresh = app + L".setup", old = app + L".old", prev = app + L".prev";
     post_status(L"Unpacking Cinder...");
-    remove_tree(fresh);
-    if (!make_dirs(fresh)) return L"!Setup could not create the folder " + fresh;
+    if (!make_dirs(cinder_home())) return L"!Setup could not create the folder " + cinder_home();
+    OpenFolder home(cinder_home());
+    if (!home.open()) return L"!Setup could not open the folder " + cinder_home();
+    wrong = check_home(true, home, &elsewhere);   // (the one that is held from here on: it can be a new one)
+    if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
+    auto clear = [&](const wchar_t* name) { return remove_tree(home, home.find(name)); };
+    clear(L"app.setup");
+    Entry there = home.find(L"app.setup");
+    if (!halted.empty() || there.link() || !make_dirs(fresh)) return L"!Setup could not create the folder " + fresh;
     std::wstring err;
-    if (!unpack(fresh, &err)) { remove_tree(fresh); return L"!Install failed: " + err; }
+    if (!unpack(fresh, &err)) { clear(L"app.setup"); return L"!Install failed: " + err; }
     std::wstring version = payload_version();
     std::string v8(version.begin(), version.end());
     write_file(fresh + L"\\version.txt", (const uint8_t*)v8.data(), v8.size());
-    if (!CopyFileW(self_path().c_str(), (fresh + L"\\CinderInstaller.exe").c_str(), FALSE) &&
-        _wcsicmp(self_path().c_str(), (app + L"\\CinderInstaller.exe").c_str()) != 0) {
-        remove_tree(fresh);
-        return L"!Setup could not copy the installer. Check your free disk space and try again.";
+    if (!CopyFileW(running.c_str(), (fresh + L"\\CinderInstaller.exe").c_str(), FALSE)) {   // (without it nothing could uninstall Cinder)
+        clear(L"app.setup");
+        return L"!Setup could not copy the installer. Check your free disk space, or download the installer again, and try again.";
     }
     post_status(L"Installing Cinder files...");
     stop_cinder_watcher();
+    if (final_path(cinder_home()) != home.real) return L"!Setup stopped: " + cinder_home() + L" was changed by something else at the same time.";
     // Discord was closed for this, which is what a waiting update waits for: it may have gone in meanwhile.
     // Nobody can put one in from here on. (No app: it was stopped between its two renames, and prev is the Cinder.)
     std::wstring why = newest::too_old(version, exists(app) ? installed_version(S.channel) : app_version(prev));
     if (!why.empty()) {
-        remove_tree(fresh);
+        clear(L"app.setup");
         if (!exists(app)) MoveFileExW(prev.c_str(), app.c_str(), 0);
         start_watcher(app + L"\\Cinder.exe", app);   // it finishes or undoes an update that was stopped here
         return L"!" + why;
     }
-    remove_tree(old);
+    clear(L"app.old");
+    // This program can be the one in app: out of there first, as a running program can be moved but not deleted.
+    const std::wstring exe_in_app = app + L"\\CinderInstaller.exe", moved = cinder_home() + L"\\CinderInstaller.removing.exe";
+    bool out = same_name(running, exe_in_app) && MoveFileExW(exe_in_app.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (out) running = moved;
+    auto back = [&] { if (out && MoveFileExW(moved.c_str(), exe_in_app.c_str(), 0)) running = exe_in_app; };
     if (exists(app) && !MoveFileExW(app.c_str(), old.c_str(), 0)) {
-        remove_tree(fresh);
+        back();
+        clear(L"app.setup");
         return L"!Setup could not replace Cinder's files. Close any open copies of Cinder and try again.";
     }
     if (!MoveFileExW(fresh.c_str(), app.c_str(), 0)) {
         if (exists(old)) MoveFileExW(old.c_str(), app.c_str(), 0);
+        back();
         return L"!Setup could not move Cinder's files into place. Close Cinder and try again.";
     }
-    if (!remove_tree(old)) MoveFileExW(old.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    uninstalled = false;
+    clear(L"app.old");
     // A fresh app: the self-update's way back (app.prev) and its state (an "applying" left by an
     // applier stopped above) belong to the old one; the next watcher must not roll this one back.
-    for (const wchar_t* d : {L"app.prev", L"app.new", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
-    DeleteFileW((cinder_home() + L"\\update.json").c_str());
+    for (const wchar_t* d : {L"app.prev", L"app.new", L"app.failed"}) clear(d);
+    Entry state = home.find(L"update.json");
+    if (!state.folder()) erase(home, state);
+    home.close();
 
     post_status(L"Adding Cinder to the Start Menu...");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -582,44 +839,643 @@ std::wstring do_install(bool desktop) {
     return L"+Cinder is ready. Open \"" + lnk_name() + L"\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan);
 }
 
-std::wstring do_uninstall(bool purge) {
-    post_status(L"Removing Cinder...");
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
-    stop_cinder_watcher();
-    DeleteFileW(start_menu_lnk().c_str());
-    DeleteFileW(desktop_lnk().c_str());
-    RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
-    remove_tree(builds_dir());
-    // The launcher's self-update (launcher/updater.py): stages, the previous app, its state files. app.setup and
-    // app.old: a setup that was cut off.
-    for (const wchar_t* d : {L"updates", L"app.prev", L"app.new", L"app.setup", L"app.old", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
-    for (const wchar_t* f : {L"update.json", L"update.json.lock", L"update-request.json", L"update.lock"})
-        DeleteFileW((cinder_home() + L"\\" + f).c_str());
-    std::wstring app = app_dir();
-    bool running_from_app = _wcsnicmp(self_path().c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
-    if (!running_from_app) remove_tree(app);
-    DeleteFileW((app + L"\\version.txt").c_str());   // what is left of the folder is no Cinder any more
-    if (purge) {
-        // Settings, DataStore, plugin and theme folders: everything else under Cinder.
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW((cinder_home() + L"\\*").c_str(), &fd);
-        if (h != INVALID_HANDLE_VALUE) {
-            do {
-                std::wstring name = fd.cFileName;
-                if (name == L"." || name == L".." || _wcsicmp(name.c_str(), L"app") == 0) continue;
-                // Cinder\ptb and Cinder\canary are their own Cinder installs, not stable's settings.
-                if (S.channel == 0 && (_wcsicmp(name.c_str(), L"ptb") == 0 || _wcsicmp(name.c_str(), L"canary") == 0)) continue;
-                std::wstring p = cinder_home() + L"\\" + name;
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(p);
-                else DeleteFileW(p.c_str());
-            } while (FindNextFileW(h, &fd));
-            FindClose(h);
+std::wstring do_install(bool desktop) {
+    halted.clear();
+    std::wstring said = install_app(desktop);
+    return halted.empty() ? said : said + L"\n" + halted_text();
+}
+
+// What an uninstall removes from Cinder's folder without "purge", besides app: the same names as
+// install.ps1's $CinderDirs and $CinderFiles (launcher/tests/test_uninstall_lists.py compares them).
+// Settings, plugins, themes and the logs of the launcher and the runtime stay. takeover goes only when it is
+// empty: what is still in it was not given back.
+constexpr const wchar_t* kOurDirs[] = {L"builds", L"updates", L"app.new", L"app.setup"};
+// app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
+// their list, which comes with every release (install/make_manifest.py), and these, the list itself last.
+constexpr const wchar_t* kOurApps[] = {L"app", L"app.prev", L"app.old", L"app.failed"};
+constexpr const wchar_t* kAppFiles[] = {L"Cinder.exe", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"cinder-files.txt"};
+constexpr const wchar_t* kOurFiles[] = {
+    L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock", L"open.lock", L"waiting.lock",
+    L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
+    L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico",
+    // written beside a file and renamed over it: left behind when that was cut short
+    L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
+    L"update-request.json.tmp", L"update-request.json.<mkstemp>.tmp", L"update-request.json.<seconds>.<guid>.taking",
+    L"install.json.<mkstemp>.tmp", L"install.ps1.<mkstemp>.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new",
+    L".log-<guid>",
+    // one that could not be read, kept beside the new one
+    L"launcher.json.broken", L"launcher.json.broken-<n>", L"install.json.broken", L"install.json.broken-<n>"};
+// What the runtime keeps there, removed with "purge": the same names as install.ps1's $CinderData. Anything
+// else stays, and the result names it: Cinder's folder also has things that are not Cinder's, like the key
+// a developer's PC signs patch maps with (map-signing, tools/mapkey.py).
+constexpr const wchar_t* kOurData[] = {
+    L"settings.json", L"settings.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
+    L"msglog.jsonl", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
+    L"import-vencord.json", L"import-vencord.imported.json", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
+    L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
+
+// Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)
+// What changes in a name is exactly as Cinder writes it, so that no name somebody gave a file matches: <mkstemp> 8
+// characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time, <n> a number up to 999. The same rules as
+// install.ps1's Is-CinderName. (No file on Windows has a "<" in its name.)
+bool matches(const wchar_t* pattern, const wchar_t* name) {
+    struct Part { const wchar_t *token, *chars; size_t min, max; };
+    static constexpr Part kParts[] = {{L"<mkstemp>", L"0123456789abcdefghijklmnopqrstuvwxyz_", 8, 8}, {L"<guid>", L"0123456789abcdef", 32, 32},
+                                      {L"<seconds>", L"0123456789", 10, 10}, {L"<n>", L"0123456789", 1, 3}};
+    for (; *pattern && *pattern != L'<'; pattern++, name++)
+        if (towlower(*pattern) != towlower(*name)) return false;
+    if (!*pattern) return !*name;
+    for (const Part& p : kParts) {
+        size_t len = wcslen(p.token), n = wcsspn(name, p.chars);
+        if (wcsncmp(pattern, p.token, len) != 0) continue;
+        return n >= p.min && n <= p.max && !(p.min != p.max && *name == L'0') && matches(pattern + len, name + n);
+    }
+    return false;
+}
+
+// One of kOurData, and of its kind (a folder called settings.json, or a file called themes, is somebody else's).
+bool is_data(const Entry& e) {
+    return e.folder() == (same_name(e.name, L"userplugins") || same_name(e.name, L"themes")) &&
+           std::any_of(std::begin(kOurData), std::end(kOurData), [&](const wchar_t* p) { return matches(p, e.name.c_str()); });
+}
+// The folders that an uninstall can leave besides those, the other channels' and what a stopped install leaves: install.ps1's $CinderLeft.
+constexpr const wchar_t* kLeftDirs[] = {L"phoenix", L"takeover", L"ptb", L"canary", L"app.new", L"app.setup"};
+// Whether a folder is what an uninstall leaves: the runtime's log is in it, or nothing but Cinder's names. An empty one is that too.
+bool holds_settings(const OpenFolder& dir) {
+    std::vector<Entry> in;
+    bool all = dir.list(&in);
+    if (std::any_of(in.begin(), in.end(), [](const Entry& e) { return !e.folder() && same_name(e.name, L"vpcore.log"); })) return true;
+    return all && std::all_of(in.begin(), in.end(), [](const Entry& e) {
+        if (is_data(e)) return true;
+        if (!e.folder()) return same_name(e.name, L"install.json") || same_name(e.name, L"install.ps1");
+        return std::any_of(std::begin(kLeftDirs), std::end(kLeftDirs), [&](const wchar_t* d) { return same_name(d, e.name); });
+    });
+}
+
+std::wstring path_leaf(const std::wstring& p) { return p.substr(p.find_last_of(L'\\') + 1); }
+
+// Deletes the files (not folders) in a folder that match name, as matches() has it. Returns those it could not, one per line.
+std::wstring delete_files(const OpenFolder& dir, const std::wstring& name) {
+    std::wstring stuck;
+    for (const Entry& e : dir.all())
+        if (!e.folder() && matches(name.c_str(), e.name.c_str()) && !erase(dir, e)) stuck += L"\n" + dir.path + L"\\" + e.name;
+    return stuck;
+}
+
+// A plain path inside a folder: no empty part, none that ends in a dot or space, no drive.
+bool plain_path(const std::wstring& rel) {
+    size_t from = 0;
+    for (size_t i = 0; i <= rel.size(); i++) {
+        if (i < rel.size() && rel[i] != L'\\') {
+            if (rel[i] < 32 || wcschr(L"/:*?\"<>|", rel[i])) return false;
+            continue;
+        }
+        if (i == from || rel[i - 1] == L'.' || rel[i - 1] == L' ') return false;
+        from = i + 1;
+    }
+    return true;
+}
+
+// The files Cinder put into its app folder, the list itself last (a second try needs it). False when there is
+// a list that can't be read.
+bool app_names(const std::wstring& app, std::vector<std::wstring>* names) {
+    std::wstring list = app + L"\\cinder-files.txt";
+    std::string text;
+    HANDLE h = CreateFileW(raw(list).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        char buf[4096];
+        DWORD n = 0;
+        BOOL ok;
+        while ((ok = ReadFile(h, buf, sizeof buf, &n, nullptr)) && n && text.size() < (1 << 20)) text.append(buf, n);
+        CloseHandle(h);
+        if (!ok) return false;
+    } else if (exists(list)) return false;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = std::min(text.find('\n', at), text.size());
+        std::wstring rel = widen(text.substr(at, end - at));
+        at = end + 1;
+        if (!rel.empty() && rel.back() == L'\r') rel.pop_back();
+        for (auto& c : rel) if (c == L'/') c = L'\\';
+        if (plain_path(rel) && std::none_of(std::begin(kAppFiles), std::end(kAppFiles), [&](const wchar_t* f) { return _wcsicmp(f, rel.c_str()) == 0; })) names->push_back(rel);
+    }
+    names->insert(names->end(), std::begin(kAppFiles), std::end(kAppFiles));
+    return true;
+}
+
+struct AnyCase { bool operator()(const std::wstring& a, const std::wstring& b) const { return _wcsicmp(a.c_str(), b.c_str()) < 0; } };
+// Removes the files in dir (which is before, seen from the app folder) that are in names, and the folders on the way to them
+// when nothing else is in there. Adds what could not go to *stuck, and what is not Cinder's to *left, as paths inside the app
+// folder; a folder only when it is empty, linked or can't be read. keep is this program's file when it is still in there.
+void remove_listed(const OpenFolder& dir, const std::wstring& before, const std::set<std::wstring, AnyCase>& names, const std::wstring& keep,
+                   std::wstring* stuck, std::vector<std::wstring>* left) {
+    std::vector<Entry> in;
+    if (!dir.list(&in)) *stuck += L"\n" + dir.path;
+    for (const Entry& e : in) {
+        std::wstring rel = before + e.name, path = dir.path + L"\\" + e.name;
+        if (same_name(path, keep) || same_name(rel, L"cinder-files.txt")) continue;   // (the list goes last)
+        if (!e.folder() && names.count(rel)) {
+            if (!erase(dir, e)) *stuck += L"\n" + path;
+        } else if (!e.folder() || e.link()) {
+            left->push_back(rel);
+        } else {
+            auto next = names.lower_bound(rel + L"\\");
+            bool ours = next != names.end() && _wcsnicmp(next->c_str(), (rel + L"\\").c_str(), rel.size() + 1) == 0;
+            size_t had = left->size();
+            OpenFolder sub(dir, e, ours);
+            if (sub.open()) remove_listed(sub, rel + L"\\", names, keep, stuck, left);
+            else if (ours && !sub.gone()) *stuck += L"\n" + path;
+            if (left->size() == had && !sub.gone() && !(ours && sub.remove())) left->push_back(rel);
         }
     }
-    if (running_from_app) {
-        // This installer lives in Cinder\app: remove that folder once this process has exited. The
-        // helper waits on its pid (a fixed delay lost the race whenever the window stayed open), then
-        // removes app; with purge also the then empty Cinder folder (not recursive).
+}
+
+// Removes Cinder's own files from its app folder (name, in Cinder's), then the folder if nothing else is in it. Never looks
+// through a link. keep is this program's file when it is still in there: it can't go yet. Returns what could
+// not be removed, one per line, and adds what is not Cinder's to stayed.
+std::wstring remove_app(const OpenFolder& home, const std::wstring& name, const std::wstring& keep, std::wstring* stayed) {
+    Entry e = home.find(name), list;
+    std::wstring app = home.path + L"\\" + e.name;
+    if (!e.folder()) return L"";   // (a file of that name is not Cinder's)
+    if (e.link()) return erase(home, e) ? L"" : L"\n" + app;
+    OpenFolder dir(home, e);
+    if (!dir.open()) return dir.gone() ? L"" : L"\n" + app;
+    std::vector<std::wstring> names, left;
+    if (!app_names(app, &names)) return L"\n" + app + L"\\cinder-files.txt";
+    std::wstring stuck;
+    remove_listed(dir, L"", {names.begin(), names.end()}, keep, &stuck, &left);
+    if (!stuck.empty()) return stuck;   // (with the list, for the second try)
+    list = dir.find(L"cinder-files.txt");
+    if (list.folder()) left.push_back(list.name);
+    else if (!erase(dir, list)) return L"\n" + app + L"\\cinder-files.txt";
+    if (left.empty()) return !exists(keep) && !dir.remove() ? L"\n" + app : L"";
+    *stayed += (stayed->empty() ? L"" : L"; ") + app + L": ";
+    for (size_t i = 0; i < left.size() && i < 10; i++) *stayed += (i ? L", " : L"") + left[i];
+    if (left.size() > 10) *stayed += L" and " + std::to_wstring(left.size() - 10) + L" more";
+    return L"";
+}
+
+// install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and
+// discord:// back from the record in install.json, which goes away below. Returns its exit code: 0 when it
+// finished; with anything else nothing more is deleted (3: something could not be put back). "purge" is done here afterwards (the script could not delete this running program); it only
+// tells the script to take along a copy of Discord's app that it downloaded.
+DWORD undo_script_install(bool purge) {
+    std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
+                       cinder_home() + L"\\install.ps1\" -Uninstall -Yes" + (purge ? L"" : L" -KeepPhoenix") +
+                       (S.channel ? std::wstring(L" -Channel ") + kChannelId[S.channel] : L"");
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cinder_root().c_str(), &si, &pi)) return 1;
+    DWORD code = 1;
+    if (WaitForSingleObject(pi.hProcess, 5 * 60 * 1000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
+    else GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code;
+}
+
+// Whether an install.ps1 knows .cinder-keep. An older one deletes builds, updates, app and takeover as a whole, with a copy
+// of Discord's app that somebody put in there: it is never started, and what it would do is done here. *read: it could be read.
+bool script_keeps(const std::wstring& path, bool* read) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    *read = f != INVALID_HANDLE_VALUE;
+    if (!*read) return false;
+    std::string s;
+    char buf[4096];
+    DWORD n = 0;
+    BOOL ok;
+    while ((ok = ReadFile(f, buf, sizeof buf, &n, nullptr)) && n) s.append(buf, n);
+    CloseHandle(f);
+    *read = ok != FALSE;
+    return s.find(".cinder-keep") != std::string::npos;
+}
+
+// What starts Discord itself, as install.ps1 Discord-Own; target empty: Discord is not installed.
+struct Own { std::wstring target, args, dir, icon; };
+Own discord_own() {
+    auto file = [](const std::wstring& p) {
+        DWORD a = GetFileAttributesW(p.c_str());
+        return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+    };
+    std::wstring dir = local_app() + L"\\" + kDiscordDir[S.channel], exe = kDiscordExe[S.channel], ico = dir + L"\\app.ico";
+    if (!file(ico)) ico.clear();
+    if (file(dir + L"\\" + exe)) return {dir + L"\\" + exe, L"", dir, ico};
+    if (file(dir + L"\\Update.exe")) return {dir + L"\\Update.exe", L"--processStart " + exe, dir, ico};
+    std::wstring v = find_phoenix(S.channel), build = dir + L"\\phoenix-" + v;
+    return !v.empty() && file(build + L"\\" + exe) ? Own{build + L"\\" + exe, L"", build, ico} : Own{};
+}
+
+// Discord's own shortcuts that open Cinder now, whatever install.json says (it can be broken or gone).
+std::vector<std::wstring> taken_shortcuts() {
+    std::vector<std::wstring> out;
+    if (S.channel != 0) return out;   // a PTB/canary Cinder takes over nothing
+    std::wstring programs = known_folder(FOLDERID_Programs), exe = app_dir() + L"\\Cinder.exe";
+    for (const std::wstring& dir : {programs, programs + L"\\Discord Inc", known_folder(FOLDERID_Desktop),
+                                    known_folder(FOLDERID_RoamingAppData) + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"}) {
+        if (!absolute(dir)) continue;   // (Windows didn't say where that is)
+        std::wstring lnk = dir + L"\\Discord.lnk";
+        IShellLinkW* sl = nullptr;
+        IPersistFile* pf = nullptr;
+        wchar_t to[MAX_PATH * 2] = L"";
+        if (exists(lnk) && SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl))) &&
+            SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&pf))) && SUCCEEDED(pf->Load(lnk.c_str(), STGM_READ)) &&
+            sl->GetPath(to, MAX_PATH * 2, nullptr, SLGP_RAWPATH) == S_OK && _wcsicmp(to, exe.c_str()) == 0)
+            out.push_back(lnk);
+        if (pf) pf->Release();
+        if (sl) sl->Release();
+    }
+    return out;
+}
+
+bool contains(const std::wstring& in, const std::wstring& what) {   // in any case
+    return std::search(in.begin(), in.end(), what.begin(), what.end(), [](wchar_t a, wchar_t b) { return towlower(a) == towlower(b); }) != in.end();
+}
+
+// discord:// opens something in this Cinder's folder (Cinder.exe, or a build: Discord registers itself), or has its
+// icon from there. Either can be somebody else's by now, so each is looked at, and changed, on its own.
+const std::wstring kLink = L"Software\\Classes\\discord", kLinkCommand = kLink + L"\\shell\\open\\command", kLinkIcon = kLink + L"\\DefaultIcon";
+bool link_taken(const std::wstring& key) {
+    wchar_t now[2048];
+    DWORD n = sizeof now;
+    if (RegGetValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, now, &n) != ERROR_SUCCESS) return false;
+    auto has = [&](const std::wstring& what) { return contains(now, what); };
+    return has(cinder_home() + L"\\") && !(S.channel == 0 && (has(cinder_home() + L"\\ptb\\") || has(cinder_home() + L"\\canary\\")));
+}
+
+// How many keys are in a key, and values other than these; -1 without the key.
+int reg_left(const std::wstring& key, std::initializer_list<const wchar_t*> but = {}) {
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) return -1;
+    DWORD keys = 0, values = 0;
+    RegQueryInfoKeyW(k, nullptr, nullptr, nullptr, &keys, nullptr, nullptr, &values, nullptr, nullptr, nullptr, nullptr);
+    for (const wchar_t* n : but)
+        if (values && RegQueryValueExW(k, n, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) values--;
+    RegCloseKey(k);
+    return (int)(keys + values);
+}
+
+// Removes the default value of a key under discord://, and the keys above it as far as nothing else is in them.
+void remove_link(std::wstring key) {
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, key.c_str(), L"");
+    for (; key.size() > kLink.size() && reg_left(key) == 0; key.resize(key.rfind(L'\\')))
+        if (RegDeleteKeyW(HKEY_CURRENT_USER, key.c_str()) != ERROR_SUCCESS) return;
+    // (what is left then only says "a link", and opens nothing)
+    if (reg_left(kLink, {L"", L"URL Protocol"}) == 0) RegDeleteKeyW(HKEY_CURRENT_USER, kLink.c_str());
+}
+
+// Gives Discord whatever still opens Cinder: its shortcuts start its own exe again, and so does
+// discord:// (without Discord Cinder's part of it goes). Returns what could not be done, one line each.
+std::wstring give_back() {
+    std::wstring left;
+    Own own = discord_own();
+    for (const std::wstring& lnk : taken_shortcuts()) {
+        if (own.target.empty()) { left += L"\n" + lnk + L": install Discord, or delete this shortcut."; continue; }
+        make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon);
+    }
+    if (!own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
+    for (const std::wstring& key : {kLinkCommand, kLinkIcon}) {
+        if (!link_taken(key)) continue;
+        if (own.target.empty() || !own.args.empty()) remove_link(key);   // Discord registers it again when it starts
+        else {
+            std::wstring to = L"\"" + own.target + (key == kLinkCommand ? L"\" --url -- \"%1\"" : L"\",0");
+            RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, REG_SZ, to.c_str(), (DWORD)((to.size() + 1) * sizeof(wchar_t)));
+        }
+        if (link_taken(key)) left += L"\ndiscord:// links still open Cinder: they could not be changed.";
+    }
+    return left;
+}
+
+// The last of an uninstall: the record, the entry in Windows' settings, and install.ps1, which that entry starts for an
+// install made by it. Never an entry without what it starts: when install.ps1 stays, its entry comes back.
+std::wstring remove_entry(const OpenFolder& home) {
+    std::wstring stuck = delete_files(home, L"install.json"), key = uninstall_key();
+    if (!stuck.empty()) return stuck;
+    struct Value { std::wstring name; DWORD type; std::vector<BYTE> data; };
+    std::vector<Value> values;
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_READ, &k) == ERROR_SUCCESS) {
+        wchar_t name[256];
+        std::vector<BYTE> data(65536);
+        for (DWORD i = 0;; i++) {
+            DWORD n = 256, size = (DWORD)data.size(), type = 0;
+            LSTATUS rc = RegEnumValueW(k, i, name, &n, nullptr, &type, data.data(), &size);
+            if (rc == ERROR_NO_MORE_ITEMS) break;
+            if (rc == ERROR_SUCCESS) values.push_back({name, type, {data.begin(), data.begin() + size}});
+            else if (rc != ERROR_MORE_DATA) break;
+        }
+        RegCloseKey(k);
+    }
+    LSTATUS entry = RegDeleteKeyW(HKEY_CURRENT_USER, key.c_str());
+    if (entry != ERROR_SUCCESS && entry != ERROR_FILE_NOT_FOUND) return L"\nits line in Windows' apps list";
+    stuck = delete_files(home, L"install.ps1");
+    if (!stuck.empty() && entry == ERROR_SUCCESS)
+        for (const Value& v : values) RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), v.name.c_str(), v.type, v.data.data(), (DWORD)v.data.size());
+    return stuck;
+}
+
+// install.ps1 -Dir puts Discord's app into any folder, also one deep in Cinder's own. So before a folder of Cinder's goes
+// as a whole: is a copy of Discord's app in it, at any depth? Known by what every copy has in it, so it doesn't matter how a
+// record writes its path. What can't be read counts: nobody knows then. Links are not followed. (As install.ps1's Has-Phoenix.)
+// Without its marker and state (a cut-off download) it is known by a build in it: Cinder's own are only in builds.
+bool is_build_name(const std::wstring& name);
+bool is_marked(const std::wstring& dir) {
+    for (const wchar_t* f : {L"\\.cinder-phoenix", L"\\install-state\\phoenix.toml", L"\\.cinder-keep"}) {
+        DWORD a = GetFileAttributesW(raw(dir + f).c_str());
+        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) return true;
+    }
+    return false;
+}
+bool is_phoenix(const OpenFolder& dir) {
+    if (is_marked(dir.path)) return true;
+    std::vector<Entry> in;
+    if (same_name(dir.path, builds_dir()) || !dir.list(&in)) return false;
+    return std::any_of(in.begin(), in.end(), [](const Entry& e) { return e.folder() && is_build_name(e.name); });
+}
+bool has_phoenix(const OpenFolder& dir) {
+    if (is_phoenix(dir)) return true;
+    std::vector<Entry> in;
+    if (!dir.list(&in)) return true;
+    for (const Entry& e : in) {
+        if (!e.folder() || e.link()) continue;
+        OpenFolder sub(dir, e, false);
+        if (sub.open() ? has_phoenix(sub) : !sub.gone()) return true;
+    }
+    return false;
+}
+// Deletes a file or folder of Cinder's, but not a copy of Discord's app in it, nor the folders on the way there: those are
+// added to *kept. Of a link only the link goes. False when something of Cinder's is still there.
+bool remove_ours(const OpenFolder& in, const Entry& e, std::wstring* kept) {
+    if (!e.folder() || e.link()) return erase(in, e);
+    OpenFolder dir(in, e);
+    if (!dir.open()) return dir.gone();
+    if (!has_phoenix(dir)) return remove_all(dir);
+    if (is_phoenix(dir)) { *kept += L"\n" + dir.path; return true; }
+    std::vector<Entry> all;
+    bool done = dir.list(&all);
+    for (const Entry& one : all) done = remove_ours(dir, one, kept) && done;
+    return done;
+}
+
+// A build's folder: "phoenix-2.0.9", or with an ending that Cinder gives it, .partial, .old-<seconds> and .old-<seconds>-<n>
+// (patcher/update.py). No other ending: that is a folder of the user's. The same rule as install.ps1's Remove-OwnedPhoenix.
+bool is_build_name(const std::wstring& name) {
+    static const std::wregex re(LR"(phoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?)", std::regex::icase);
+    return std::regex_match(name, re);
+}
+
+// Cinder's own names in one of its folders (kOurDirs, app): the builds, the releases (launcher/updater.py _stage_entry) and
+// what a release has in app (installer/build.py). Whatever else is in there is somebody else's. As install.ps1's Is-OursIn.
+bool is_ours_in(const std::wstring& in, const std::wstring& name, bool folder) {
+    if (in == L"builds") return folder && is_build_name(name);
+    if (in == L"updates") {
+        static const std::wregex re(LR"((\.new-|\.old-)?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\.new|\.old)?)");
+        return folder && std::regex_match(name, re);
+    }
+    static const std::vector<std::wstring> folders = {L"_internal", L"licenses"},
+        files = {L"Cinder.exe", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"LICENSE", L"THIRD_PARTY_NOTICES.md", L"cinder-files.txt"};
+    const auto& names = folder ? folders : files;
+    return std::any_of(names.begin(), names.end(), [&](const std::wstring& n) { return _wcsicmp(n.c_str(), name.c_str()) == 0; });
+}
+// Deletes what is Cinder's in its folder name, and the folder when nothing else is in it. The rest is added to *theirs.
+// False when something of Cinder's is still there.
+bool remove_named(const OpenFolder& home, const std::wstring& name, std::wstring* kept, std::wstring* theirs) {
+    Entry e = home.find(name);
+    if (!e.folder()) return true;            // (a file of that name is not Cinder's)
+    if (e.link()) return erase(home, e);     // the link only
+    OpenFolder dir(home, e);
+    if (!dir.open()) return dir.gone();
+    if (is_phoenix(dir)) { *kept += L"\n" + dir.path; return true; }
+    std::vector<Entry> all;
+    bool done = dir.list(&all);
+    for (const Entry& one : all) {
+        if (!is_ours_in(name, one.name, one.folder())) *theirs += L"\n" + dir.path + L"\\" + one.name;
+        else done = remove_ours(dir, one, kept) && done;
+    }
+    dir.remove();   // only when empty
+    return done;
+}
+
+// Every text that a JSON file has under name, at any depth. False when the file is there and can't be read.
+bool json_texts(const std::wstring& path, const std::string& name, std::vector<std::wstring>* out) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return !exists(path);
+    std::string s;
+    char buf[4096];
+    DWORD n = 0;
+    BOOL ok;
+    while ((ok = ReadFile(f, buf, sizeof buf, &n, nullptr)) && n) s.append(buf, n);
+    CloseHandle(f);
+    const std::string key = "\"" + name + "\"", space = " \t\r\n";
+    for (size_t at = s.find(key); at != std::string::npos; at = s.find(key, at + 1)) {
+        size_t i = s.find_first_not_of(space, at + key.size());
+        if (i == std::string::npos || s[i] != ':') continue;
+        i = s.find_first_not_of(space, i + 1);
+        if (i == std::string::npos || s[i] != '"') continue;   // (null)
+        size_t end = i + 1;
+        while (end < s.size() && s[end] != '"') end += s[end] == '\\' ? 2 : 1;
+        if (end >= s.size()) continue;
+        std::wstring raw = widen(s.substr(i + 1, end - i - 1)), text;
+        for (size_t k = 0; k < raw.size(); k++) {
+            if (raw[k] != L'\\' || k + 1 >= raw.size()) { text += raw[k]; continue; }
+            if (raw[++k] == L'u' && k + 4 < raw.size()) { text += (wchar_t)wcstoul(raw.substr(k + 1, 4).c_str(), nullptr, 16); k += 4; }
+            else text += raw[k];   // (a path has no control characters)
+        }
+        out->push_back(text);
+    }
+    return ok != FALSE;
+}
+// A copy of Discord's app that only the records know (no marker, no state) gets a mark of its own before anything is deleted:
+// install.ps1 takes the records away before this program goes on, and a second try has none either. Returns what is in the way.
+std::wstring mark_recorded(const std::wstring& home) {
+    std::vector<std::wstring> paths;
+    for (auto [file, name] : {std::pair{L"\\install.json", "phoenix_owned"}, std::pair{L"\\launcher.json", "source"}})
+        if (!json_texts(home + file, name, &paths)) return home + file;
+    for (const std::wstring& p : paths) {
+        DWORD a = GetFileAttributesW(p.c_str());
+        if (p.size() < 4 || !(p[1] == L':' || p[1] == L'\\') || a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        std::wstring full(32768, L'\0');   // (a record can be written with "/" or a "\\" at the end)
+        full.resize(GetFullPathNameW(p.c_str(), (DWORD)full.size(), full.data(), nullptr));
+        std::wstring at = final_path(full), top = final_path(home);   // the one way to write it, whatever its case, short names and links
+        if (at.empty() || top.empty()) return p;
+        if (_wcsnicmp(at.c_str(), (top + L"\\").c_str(), top.size() + 1) != 0 || is_marked(at)) continue;
+        static const char why[] = "Discord's app was put into this folder with install.ps1 -Dir. Cinder's uninstall leaves a folder with this file alone.\r\n";
+        if (!write_file(at + L"\\.cinder-keep", (const uint8_t*)why, sizeof why - 1)) return p;
+    }
+    return L"";
+}
+
+// Puts a file's data on the disk now: after a power cut a copy can have its name and size, and nothing in it.
+bool flush_file(const std::wstring& path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool ok = FlushFileBuffers(h) != 0;
+    CloseHandle(h);
+    return ok;
+}
+
+std::wstring do_uninstall(bool purge) {
+    post_status(L"Removing Cinder...");
+    halted.clear();
+    OpenFolder held(home_known() ? cinder_home() : L"");   // (not open either when there is no such folder: then only what is outside it goes)
+    std::wstring elsewhere, wrong = check_home(false, held, &elsewhere);
+    if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
+    const bool own = elsewhere.empty();   // else Cinder's folder is a link to somebody else's: nothing in there is read, moved or deleted
+    std::wstring app = app_dir(), home = cinder_home(), self = self_path();
+    if (!own) held.close();
+    if (own && !held.open() && exists(home)) return L"!" + lnk_name() + L" is not uninstalled: " + home + L" could not be opened. Nothing was changed. Close programs that use it, then uninstall again.";
+    // Apps & Features starts the copy in Cinder\app. A running program can be moved but not deleted:
+    // out of the way, so that app can go now. The helper at the end removes the moved file.
+    bool in_app = own && _wcsnicmp(self.c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
+    std::wstring blocked = own ? mark_recorded(home) : L"";
+    if (!blocked.empty()) return L"!" + lnk_name() + L" is not uninstalled: " + blocked + L" could not be read or written. Nothing was changed. Close programs that use it, then uninstall again.";
+    std::wstring last = self;   // what the helper removes: only ever this one file
+    const std::wstring moved = home + L"\\CinderInstaller.removing.exe", spare = moved + L".new", entry_exe = app + L"\\CinderInstaller.exe";
+    if (in_app) {
+        SetCurrentDirectoryW(env(L"SystemRoot").c_str());
+        // Out of the way, and a copy in its place: the entry in Windows' settings starts something at nearly any time, also when
+        // this program is ended halfway. ReplaceFileW is two renames, not one step: ended between them, this program is under
+        // its other name, the copy is there as well, and any installer finishes the uninstall. Without room for a copy it goes
+        // on without one. (What has the copy's name already goes first, itself also when it is a link: nothing is written over it.)
+        Entry before = held.find(path_leaf(spare));
+        bool copied = erase(held, before) && CopyFileW(self.c_str(), spare.c_str(), TRUE) && flush_file(spare);
+        bool out = copied && ReplaceFileW(self.c_str(), spare.c_str(), moved.c_str(), REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr);
+        if (!out) out = MoveFileExW(self.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+        if (!exists(self) && copied) MoveFileExW(spare.c_str(), self.c_str(), 0);
+        Entry after = held.find(path_leaf(spare));
+        if (!after.folder()) erase(held, after);
+        if (!out) {
+            // After a repair in this window, moved can be this very program, and self the new copy, which nothing runs. Else
+            // stop while everything is still there: what is in app could not all go, and the entry starts the next try.
+            HANDLE h = CreateFileW(self.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+            bool runs = h == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_NOT_FOUND;
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            if (runs || !exists(moved))
+                return L"!" + lnk_name() + L" is not uninstalled: this program could not be moved to " + moved + L". Nothing was changed. Close other Cinder installers, or restart Windows, then uninstall again.";
+        }
+        last = running = moved;
+    }
+    // First give Discord its shortcuts and links back: the script by its record, then whatever still
+    // opens Cinder (a record can be broken or missing, or the script gone). When that fails nothing is
+    // deleted: the app, the record, the backups and the script are what a second try needs.
+    stop_cinder_watcher();   // (it would take them over again)
+    HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    DWORD script = 0;   // (0 also without one)
+    bool has_script = own && exists(home + L"\\install.ps1"), readable = true, old_script = has_script && !script_keeps(home + L"\\install.ps1", &readable) && readable;
+    if (halted.empty() && has_script && readable && !old_script && (exists(home + L"\\install.json") || !taken_shortcuts().empty())) script = undo_script_install(purge);
+    std::wstring left = !readable ? L"\n" + home + L"\\install.ps1 could not be read." : script ? L"\nDetails: " + home + L"\\install.log" : give_back();
+    if (SUCCEEDED(com)) CoUninitialize();
+    // Back where the uninstall entry in Windows' settings names it, so that it can start a second try. Also when this
+    // copy ran from elsewhere and the one in app is gone, or when the script took the entry with it.
+    auto back_in_app = [&] {
+        Entry there = held.find(L"app");
+        if (!held.open() || final_path(home) != held.real || there.link() || (!there.name.empty() && !there.folder())) return;   // (nothing is put into somebody else's folder)
+        const std::wstring& exe = in_app ? self : entry_exe;
+        wchar_t starts[2048] = L"";
+        DWORD n = sizeof starts;
+        bool entry = RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"UninstallString", RRF_RT_REG_SZ, nullptr, starts, &n) == ERROR_SUCCESS;
+        bool ours = entry && contains(starts, exe);
+        if (entry && !in_app && !ours && !old_script) return;   // (it starts install.ps1, which is still there)
+        if (!exists(app)) make_dirs(app);
+        // (this program takes the place of its copy)
+        if (in_app && MoveFileExW(last.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING)) running = exe;
+        else if (!exists(exe)) CopyFileW(running.c_str(), exe.c_str(), TRUE);
+        if ((!entry || (old_script && !ours)) && exists(exe)) register_uninstall(exe, payload_version());   // (never an old script again)
+    };
+    if (!left.empty()) {
+        back_in_app();
+        return L"!" + lnk_name() + L" is not uninstalled yet: Discord's own shortcuts or links could not be given back." +
+               (exists(app + L"\\Cinder.exe") ? L" Cinder is still installed." : L"") + left + L"\nThen uninstall again.";
+    }
+    auto stopped = [&] {
+        back_in_app();
+        return L"!" + lnk_name() + L" is not completely uninstalled. " + halted_text() + L" Look at that folder, then uninstall again.";
+    };
+    if (!halted.empty()) return stopped();
+    std::wstring stuck;   // what could not be removed, mostly as something still uses it
+    std::wstring discords;   // copies of Discord's app in a folder of Cinder's: they stay
+    std::wstring theirs;     // and so does what has none of Cinder's names in there
+    auto gone = [&](const OpenFolder& in, const Entry& e) {
+        if (!remove_ours(in, e, &discords)) stuck += L"\n" + in.path + L"\\" + e.name;
+    };
+    auto gone_file = [&](const OpenFolder& in, const std::wstring& name) {
+        Entry e = in.find(name);
+        if (!e.folder()) gone(in, e);
+    };
+    auto gone_lnk = [&](const std::wstring& lnk) {
+        if (!lnk.empty() && !DeleteFileW(lnk.c_str()) && exists(lnk)) stuck += L"\n" + lnk;
+    };
+    LSTATUS run = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
+    if (run != ERROR_SUCCESS && run != ERROR_FILE_NOT_FOUND) stuck += L"\nthe sign-in entry " + lnk_name() + L" (Task Manager, Startup apps)";
+    // left by a self-update cut short between its two renames (launcher/updater.py way_back)
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+                       (std::wstring(L"CinderUpdate") + (S.channel ? std::wstring(L"-") + kChannelId[S.channel] : L"")).c_str());
+    gone_lnk(start_menu_lnk());
+    gone_lnk(desktop_lnk());
+    for (const wchar_t* n : {L" (try again)", L" (access gate only)"}) gone_lnk(lnk_in(FOLDERID_Programs, lnk_name() + n));
+    if (!own) {   // Cinder's folder is a link to somebody else's: the link goes, and nothing else
+        OpenFolder above(home.substr(0, home.find_last_of(L'\\')));
+        Entry link = above.find(path_leaf(home));
+        if (!above.open() || !link.link() || !erase(above, link)) stuck += L"\n" + home;
+    }
+    for (const wchar_t* d : kOurDirs)
+        if (!remove_named(held, d, &discords, &theirs)) stuck += L"\n" + home + L"\\" + d;
+    Entry takeover = held.find(L"takeover");
+    if (takeover.folder()) erase(held, takeover);   // only when empty
+    for (const wchar_t* f : kOurFiles) stuck += delete_files(held, f);
+    if (!same_name(running, moved)) gone_file(held, path_leaf(moved));
+    gone_file(held, path_leaf(spare));   // (both from one that was ended halfway)
+    std::wstring in_apps;   // files in there that are not Cinder's
+    for (const wchar_t* d : kOurApps) stuck += remove_app(held, d, entry_exe, &in_apps);   // (what the entry starts goes after it)
+    std::wstring stayed = exists(home + L"\\takeover") ? L"takeover" : L"";
+    if (purge) {
+        stayed.clear();
+        for (const Entry& e : held.all()) {
+            if (is_data(e)) gone(held, e);
+            else if (same_name(e.name, L"phoenix") && e.folder() && !e.link()) {
+                // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there (folders,
+                // and the marker is a file; anything else with such a name, or a link, is not from them)
+                OpenFolder phoenix(held, e);
+                if (!phoenix.open() && !phoenix.gone()) stuck += L"\n" + phoenix.path;
+                Entry marker = phoenix.find(L".cinder-phoenix");
+                if (marker.name.empty() || marker.folder() || marker.link()) continue;
+                size_t before = stuck.size();
+                for (const Entry& part : phoenix.all())
+                    if (part.folder() && !part.link() && (is_build_name(part.name) || same_name(part.name, L"install-state"))) gone(phoenix, part);
+                // (the marker last, and only when nothing else is left: a second try, and every other look at the folder,
+                // knows by it that this isn't a folder of Cinder's to delete as a whole)
+                if (stuck.size() == before && phoenix.all().size() == 1) {
+                    gone(phoenix, marker);
+                    phoenix.remove();   // only when empty
+                }
+            }
+        }
+        for (const Entry& e : held.all())
+            if (!same_name(path_leaf(running), e.name) && std::none_of(std::begin(kOurApps), std::end(kOurApps), [&](const wchar_t* d) { return same_name(d, e.name); }) &&
+                !same_name(e.name, L"install.json") && !same_name(e.name, L"install.ps1") && !same_name(e.name, L"ptb") && !same_name(e.name, L"canary")) stayed += (stayed.empty() ? L"" : L", ") + e.name;
+    }
+    if (!stayed.empty()) stayed = L"\nLeft in " + home + L", as they are not Cinder's or were not given back: " + stayed;
+    if (!in_apps.empty()) stayed += L"\nThese files stay, as Cinder did not put them there: " + in_apps;
+    if (!theirs.empty()) stayed += L"\nThese stay, as they do not have a name that Cinder gives:" + theirs;
+    if (!discords.empty()) stayed += L"\nDiscord's app stays in:" + discords;
+    // Last of all what a second try needs: the record, the script and the entry in Windows' settings.
+    if (halted.empty() && stuck.empty()) stuck = remove_entry(held);
+    if (halted.empty() && stuck.empty()) {
+        Entry e = held.find(L"app");
+        OpenFolder in(held, e);
+        gone_file(in, path_leaf(entry_exe));
+        if (in.open()) in.remove();   // only when empty
+    }
+    if (!halted.empty()) return stopped();
+    if (!stuck.empty()) {
+        back_in_app();
+        return L"!" + lnk_name() + L" is not completely uninstalled. These could not be removed, mostly because a program still uses them. Close it, then uninstall again." + stuck;
+    }
+    const bool whole = purge && held.open() && held.real == final_path(home.substr(0, home.find_last_of(L'\\'))) + L"\\" + path_leaf(held.real);   // (of a linked folder the link stays)
+    held.close();
+    uninstalled = true;
+    if (own && (in_app || same_name(running, moved))) {
+        // This installer's own file goes once this process has exited, and nothing else. The helper waits on its pid (a fixed delay lost the race whenever
+        // the window stayed open); with purge it also removes the then empty Cinder folder (not
+        // recursive).
         auto ps_quote = [](const std::wstring& s) {   // a PowerShell '...' literal: double every quote
             std::wstring r = L"'";
             for (wchar_t c : s) {
@@ -628,12 +1484,12 @@ std::wstring do_uninstall(bool purge) {
             }
             return r + L"'";
         };
-        std::wstring script = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
-                              L" -ErrorAction SilentlyContinue; Remove-Item -LiteralPath " + ps_quote(app) +
-                              L" -Recurse -Force -ErrorAction SilentlyContinue";
-        if (purge) script += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
+        std::wstring helper = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
+                              L" -ErrorAction SilentlyContinue; Remove-Item -LiteralPath " + ps_quote(running) +
+                              L" -Force -ErrorAction SilentlyContinue";
+        if (whole) helper += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
         std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
-                           script + L"\"";
+                           helper + L"\"";
         STARTUPINFOW si{sizeof si};
         PROCESS_INFORMATION pi{};
         // CREATE_NO_WINDOW, not DETACHED_PROCESS: powershell.exe without a console exits at once.
@@ -641,10 +1497,11 @@ std::wstring do_uninstall(bool purge) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
-    } else if (purge) {
-        RemoveDirectoryW(cinder_home().c_str());
+    } else if (whole) {
+        RemoveDirectoryW(raw(home).c_str());
     }
-    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed.";
+    if (!own) stayed += L"\nCinder's folder was a link. Only the link was removed: the files are still in " + elsewhere;
+    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed." + stayed;
 }
 
 struct Job { bool install; bool flag; };
@@ -657,9 +1514,19 @@ DWORD WINAPI worker(LPVOID p) {
     return 0;
 }
 
+// The last files of an uninstall that something stopped: this program under one of its two names, or install.ps1. Not this
+// program's own file after an uninstall in this window, which goes when the window closes.
+bool has_leftover(int ch) {
+    for (const wchar_t* f : {L"\\app\\CinderInstaller.exe", L"\\CinderInstaller.removing.exe", L"\\install.ps1"}) {
+        std::wstring p = cinder_home(ch) + f;
+        if (exists(p) && !(uninstalled && same_name(p, running))) return true;
+    }
+    return false;
+}
+
 void refresh() {
     // Offer the channels whose Discord is installed, and any with a Cinder to repair or remove.
-    for (int c = 0; c < kChannels; c++) S.offered[c] = !find_phoenix(c).empty() || !installed_version(c).empty();
+    for (int c = 0; c < kChannels; c++) S.offered[c] = !find_phoenix(c).empty() || !installed_version(c).empty() || has_leftover(c);
     if (!S.offered[S.channel]) {   // the default (stable) when nothing else is: the "not installed" message
         int first = 0;
         while (first < kChannels && !S.offered[first]) first++;
@@ -668,6 +1535,8 @@ void refresh() {
     }
     S.phoenix = find_phoenix(S.channel);
     S.installed = installed_version(S.channel);
+    S.registered = RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"UninstallString", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+    S.leftover = has_leftover(S.channel);
     S.version = payload_version();
 }
 
@@ -768,8 +1637,8 @@ void draw_mark(Gdiplus::Graphics& g, int cx, int cy, int s) {
 bool enabled(int b) {
     if (S.busy) return false;
     if (b >= kChStable && b <= kChCanary) return S.offered[b - kChStable];
+    if (b == kUninstall || b == kPurge) return !S.installed.empty() || S.registered || S.leftover;
     if (b == kLaunch) return !S.installed.empty() && exists(app_dir() + L"\\Cinder.exe");
-    if (b == kUninstall || b == kPurge) return !S.installed.empty();
     return true;
 }
 

@@ -911,6 +911,223 @@ def test_shell_applies_then_starts_again_and_checks_in_the_background():
         assert calls.count("--apply-staged") == 2 and "--update-check" in calls, calls
 
 
+def _updates(h):
+    return sorted(os.listdir(h.paths.updates)) if os.path.isdir(h.paths.updates) else []
+
+
+@contextlib.contextmanager
+def unreadable(h, nth):
+    """Only the nth open of update.json fails, as after a moment of wrong permissions. Yields the count of opens."""
+    seen = [0]
+
+    def locked(path, *args, **kwargs):
+        if path == h.paths.state:
+            seen[0] += 1
+            if seen[0] == nth:
+                raise PermissionError(13, "Permission denied", path)
+        return open(path, *args, **kwargs)
+    U.open = locked
+    try:
+        yield seen
+    finally:
+        del U.open
+
+
+def _yes(h):
+    U.write_json(h.paths.config, {"updates": "notify"})
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+
+
+def _cut_short(h):
+    """An install that was killed right after the new release was in."""
+    def killed(cmd, env):
+        h.install(cmd, env)
+        raise SystemExit("killed")
+    try:
+        LU.apply_staged(h.root, h.lx(), run=killed, now=1500, tell=lambda *a: None)
+    except SystemExit:
+        pass
+    assert h.state()["state"] == "applying"
+
+
+def _fails(h):
+    h.install_rc = 1
+
+
+READERS = {   # name: (what comes before, the run whose opens fail one after the other)
+    "check not due": (None, lambda h: h.tick(Web(), now=2000)),
+    "check": (None, lambda h: h.tick(Web(), now=1000 + LU.CHECK_EVERY)),
+    "yes": (_yes, lambda h: h.tick(Web(), now=2000)),
+    "start": (None, lambda h: h.apply(now=2000)),
+    "failed install": (_fails, lambda h: h.apply(now=2000)),
+    "start after a cut": (_cut_short, lambda h: h.apply(now=2000)),
+    "check after a cut": (_cut_short, lambda h: h.tick(Web(), now=2000)),
+}
+
+
+def _ready(h):
+    """Whether the download is complete, and what is installed."""
+    return LU.staged(h.paths, "0.15.0") is not None, LU.installed_build(h.root)
+
+
+def test_an_update_record_that_cannot_be_read_never_costs_the_download():
+    for name, (before, run) in READERS.items():
+        for nth in range(1, 60):
+            h = staged_home()
+            if before:
+                before(h)
+            with unreadable(h, nth) as seen:
+                run(h)
+            if seen[0] < nth:   # it needs no more opens than that
+                break
+            where = (name, nth, h.state(), _updates(h))
+            whole, have = _ready(h)
+            recorded = h.state()["state"] == "idle" and have == NEW
+            assert whole or recorded, where   # (also after an install whose end is not recorded)
+            assert h.state().get("latest") and h.state().get("checked_at"), where   # not written over with an empty one
+            assert os.path.isdir(h.app), where
+            if name in ("check not due", "check", "yes"):
+                assert LU.staged(h.paths, "0.15.0", NEW), where
+            if name == "yes":   # the user's yes counts in this round or in the next one
+                assert h.state().get("wanted") or os.path.exists(h.paths.request), where
+            # the next starts and checks: nothing is lost, and it goes in
+            h.install_rc = 0
+            U.write_json(h.paths.config, {"updates": "auto"})
+            for i in range(2, 6):
+                if h.state()["state"] == "idle" and LU.installed_build(h.root) in (NEW, REPLACEMENT):
+                    break
+                assert h.state()["state"] != "idle" and os.path.isdir(h.app), (where, h.state())
+                h.tick(Web(build=REPLACEMENT if name == "other build" else NEW), now=1000 + i * LU.CHECK_EVERY)
+                h.apply(now=1001 + i * LU.CHECK_EVERY)
+            else:
+                raise AssertionError((where, h.state()))
+            assert U.read_json(os.path.join(h.root, "linux.json"))["version"] == LU.installed_build(h.root), where
+        else:
+            raise AssertionError(f"{name} opens update.json again and again")
+        assert nth > 1, name
+
+
+def test_a_record_that_stays_unreadable_changes_nothing():
+    for name, (before, run) in READERS.items():
+        h = staged_home()
+        if before:
+            before(h)
+        with open(h.paths.state, "rb") as f:
+            record = f.read()
+        stage, runs = _ready(h), len(h.runs)
+
+        def denied(path, *args, **kwargs):
+            if path == h.paths.state:
+                raise PermissionError(13, "Permission denied", path)
+            return open(path, *args, **kwargs)
+        U.open = denied
+        try:
+            assert run(h) != LU.EXIT_RELAUNCH, name
+        finally:
+            del U.open
+        with open(h.paths.state, "rb") as f:
+            assert f.read() == record, name
+        assert _ready(h) == stage and len(h.runs) == runs, name
+        assert os.path.exists(h.paths.request) == (name == "yes"), name
+
+
+def _asked():
+    """Mode notify, 0.15.0 found and shown, and the user clicked Install for it."""
+    h, w = Home(), Web()
+    h.tick(w, now=1000)
+    assert h.state()["state"] == "available" and not h.state().get("wanted")
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+    return h, w
+
+
+def _downloads(w):
+    return sum(url.endswith(".tar.gz") for url in w.asked)
+
+
+def test_a_click_outlives_a_record_that_cannot_be_read():
+    # update.json fails before the request is taken (1), right after it (2), and at each later read
+    for nth in range(1, 60):
+        h, w = _asked()
+        with unreadable(h, nth) as seen:
+            h.tick(w, now=1001)
+        if seen[0] < nth:
+            break
+        if nth <= 2:
+            assert U.read_json(h.paths.request)["build"] == NEW and _downloads(w) == 0, nth
+        h.tick(w, now=1002)
+        h.tick(w, now=1000 + LU.RETRY_EVERY + 5)   # (a download that failed is tried again then)
+        assert h.state()["state"] == "staged" and staged_build(h) == NEW, (nth, h.state())
+        assert _downloads(w) == (1 if nth <= 2 else _downloads(w)), nth
+        assert not os.path.exists(h.paths.request) and not [n for n in os.listdir(h.root) if n.endswith(LU.TAKING)], nth
+        before = _downloads(w)
+        h.tick(w, now=1000 + LU.RETRY_EVERY + 6)
+        assert _downloads(w) == before, nth   # once: the click is used up
+    assert 2 < nth < 59
+
+
+def test_a_newer_click_is_not_replaced_by_the_one_given_back():
+    for newer in ({"action": "check"}, {"action": "install", "version": "0.15.0", "build": REPLACEMENT}):
+        h, w = _asked()
+        seen = [0]
+
+        def locked(path, *args, **kwargs):
+            if path == h.paths.state:
+                seen[0] += 1
+                if seen[0] == 2:   # the request is taken; the user clicks again before the read fails
+                    assert not os.path.exists(h.paths.request)
+                    U.write_json(h.paths.request, newer)
+                    raise PermissionError(13, "Permission denied", path)
+            return open(path, *args, **kwargs)
+        U.open = locked
+        try:
+            h.tick(w, now=1001)
+        finally:
+            del U.open
+        assert U.read_json(h.paths.request) == newer
+        assert not [n for n in os.listdir(h.root) if n.endswith(LU.TAKING)]
+        w = Web(build=REPLACEMENT)
+        h.tick(w, now=1002)
+        wanted = newer["action"] == "install"
+        assert h.state()["state"] == ("staged" if wanted else "available") and _downloads(w) == wanted, h.state()
+
+
+def test_a_click_given_back_without_links_never_replaces_a_newer_one():
+    older, newer = {"action": "install", "version": "0.15.0", "build": NEW}, {"action": "check"}
+    link, exists = os.link, os.path.exists
+    for when in ("none", "before", "after the link failed", "just before it is written", "after"):
+        h, asked = Home(), []
+
+        def no_links(src, dst):
+            asked.append(dst)
+            if when == "after the link failed":
+                U.write_json(h.paths.request, newer)
+            raise PermissionError(1, "Operation not permitted")
+
+        def looked(path):   # (a look at whether there is one is not enough: the click comes right after it)
+            there = exists(path)
+            if when == "just before it is written" and path == h.paths.request:
+                U.write_json(h.paths.request, newer)
+            return there
+
+        def opened(path, *args, **kwargs):
+            if when == "just before it is written" and path == h.paths.request and not exists(path):
+                U.write_json(h.paths.request, newer)
+            return open(path, *args, **kwargs)
+        if when == "before":
+            U.write_json(h.paths.request, newer)
+        os.link, os.path.exists, U.open = no_links, looked, opened
+        try:
+            U.give_back_request(h.paths, older)
+        finally:
+            os.link, os.path.exists = link, exists
+            del U.open
+        if when == "after":
+            U.write_json(h.paths.request, newer)
+        assert asked == [h.paths.request], when
+        assert U.read_json(h.paths.request) == (older if when == "none" else newer), when
+        assert not [n for n in os.listdir(h.root) if n.endswith(LU.TAKING)], when
+
+
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     failed = 0
     for name, fn in list(globals().items()):

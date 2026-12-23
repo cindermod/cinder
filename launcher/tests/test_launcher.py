@@ -11,8 +11,11 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cinder  # noqa: E402
 import buildinfo  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "patcher", "tests"))
+import faults  # noqa: E402
 
 PHASH = "p" * 64
+cinder.updater.set_run_once = lambda name, command: None   # never the real RunOnce key
 
 
 # cinder.py takes its single-instance locks (launcher, watcher, state file) with msvcrt. Off Windows
@@ -422,6 +425,12 @@ def test_a_launcher_during_an_install_starts_stock_and_says_so(tmp_path):
     with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
          mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "idle"}):
         assert not cinder.installing_now(a)                      # a lock without an install under way
+    for held in (True, False):                                   # an unreadable record: the lock alone says it
+        with mock.patch.object(cinder.updater, "lock_held", lambda p: held), \
+             mock.patch.object(cinder.updater, "load_state", side_effect=cinder.updater.StateUnreadable(13, "held")), \
+             mock.patch.object(cinder, "start_detached", lambda *x, **k: None), \
+             mock.patch.object(cinder, "message_box", lambda *x, **k: None):
+            assert cinder.installing_now(a) == held
 
 
 def test_watch_on_a_restart_runs_only_the_update_round(tmp_path):
@@ -475,6 +484,9 @@ def test_idle_wakes_for_a_request_and_for_a_staged_restart_only(tmp_path):
         assert cinder.idle(10, step=0.1) == "restart"
         cinder.updater.write_json(paths.request, {"action": "check"})
         assert cinder.idle(10, step=0.1) == "request"
+        with mock.patch.object(cinder.updater, "load_state", side_effect=cinder.updater.StateUnreadable(13, "held")):
+            assert cinder.idle(0.3, step=0.1) is None            # a round could do nothing now: the request waits
+        assert os.path.exists(paths.request)
 
 
 def test_launch_no_install(tmp_path):
@@ -973,6 +985,68 @@ class FakeLnk:
 STOCK = r"C:\Users\u\AppData\Local\Discord"
 
 
+def test_the_first_shortcut_backup_is_never_replaced(tmp_path):
+    rec, exe = _lnks(tmp_path)
+    path, backup = rec["takeover"][1]["path"], rec["takeover"][1]["backup"]
+    write(backup, "the user's own")
+    fake = FakeLnk()
+    for i, n in enumerate(("one", "two", "one")):                # Discord's updater writes it again and again
+        write(path, STOCK + rf"\{n}\Discord.exe")
+        assert _retake(tmp_path, rec, exe, fake) == [path] and open(path).read() == exe, i
+    folder = os.path.dirname(backup)
+    assert {f: open(os.path.join(folder, f)).read() for f in os.listdir(folder)} == {
+        "shortcut-1.lnk": "the user's own", "shortcut-1.lnk.kept-1": STOCK + r"\one\Discord.exe",
+        "shortcut-1.lnk.kept-2": STOCK + r"\two\Discord.exe"}
+
+
+def test_every_step_of_taking_a_shortcut_back_fails_once(tmp_path):
+    """The user's original stays as it is, Discord's new file is there whole or saved, "taken" is only said when
+    it is, and a later round finishes."""
+    for mode in faults.MODES:
+        n = 0
+        while True:
+            n += 1
+            home = tmp_path / f"{mode}-{n}"
+            home.mkdir()
+            rec, exe = _lnks(home)
+            path, backup = rec["takeover"][1]["path"], rec["takeover"][1]["backup"]
+            write(backup, "the user's own")
+            write(path, STOCK + r"\Discord.exe")
+            cinder._LNK_RETRY.clear()
+            done = None
+            with faults.Faults(str(home), n, mode) as f:
+                try:
+                    done = _retake(home, rec, exe, FakeLnk())
+                except OSError:
+                    done = []
+            if len(f.steps) < n:
+                break
+            where = f"{mode}, step {n}: {f.steps[n - 1]}"
+            saved = [open(os.path.join(os.path.dirname(backup), x)).read() for x in os.listdir(os.path.dirname(backup))
+                     if not x.endswith(cinder.keep.PART)]
+            assert open(backup).read() == "the user's own", where
+            assert STOCK + r"\Discord.exe" in [open(path).read(), *saved], where
+            if done:
+                assert open(path).read() == exe, where
+            cinder._LNK_RETRY.clear()
+            if open(path).read() == STOCK + r"\Discord.exe":
+                assert _retake(home, rec, exe, FakeLnk()) == [path], where
+        assert n > 5, n
+
+
+def test_a_shortcut_that_cannot_be_saved_is_left_alone(tmp_path):
+    rec, exe = _lnks(tmp_path)
+    path = write(rec["takeover"][1]["path"], STOCK + r"\Discord.exe")
+
+    def fails(*a):
+        raise OSError(28, "No space left on device")
+    with mock.patch.object(cinder.keep, "keep", fails):
+        assert _retake(tmp_path, rec, exe, FakeLnk()) == []
+    assert open(path).read() == STOCK + r"\Discord.exe"
+    cinder._LNK_RETRY.clear()
+    assert _retake(tmp_path, rec, exe, FakeLnk()) == [path]
+
+
 def _retake(tmp_path, rec, exe, fake):
     return cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write,
                                    state_path=str(tmp_path / "launcher-state.json"))
@@ -986,7 +1060,7 @@ def test_shortcut_discord_rewrote_is_taken_back(tmp_path):
     write(path, STOCK + r"\Update.exe")                          # Discord's updater wrote it again
     assert _retake(tmp_path, rec, exe, fake) == [path]
     assert open(path).read() == exe and fake.writes[0][3].startswith(STOCK)    # Discord's icon kept
-    assert open(rec["takeover"][1]["backup"]).read() == STOCK + r"\Update.exe"   # uninstall puts it back
+    assert open(rec["takeover"][1]["backup"]).read() == STOCK + r"\Update.exe"   # (there was none: uninstall puts it back)
     fake.reads.clear()
     assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == [path]      # Cinder's file read once, recorded
     fake.reads.clear()
