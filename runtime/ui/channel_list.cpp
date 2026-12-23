@@ -5,7 +5,8 @@
 // ArcInner<str>*, len). The ElementId holds a key SmolStr at +0x10 ("ch-name" for channel rows,
 // "cat-name" for categories) and the channel id at +8. The name Arc is moved in, as in the message
 // header's author name producer (ui/message_header.cpp): a plugin's name goes in as a new Arc<str>
-// from Phoenix's allocator and the caller's reference is released here.
+// from Phoenix's allocator and the caller's reference is released here. The arguments are the same on 2.0.101989,
+// 2.0.102154 and 2.0.102155; the patcher checks how both callers fill them (sym_channel_list_label).
 // See docs/research-text-injection.md (section 3).
 //
 // Only voice channel rows build their name this way. Text channel rows come from a sidebar item
@@ -204,7 +205,7 @@ bool channel_list_install() {
     int rows = 0;   // bit 1 voice rows, bit 2 text rows (channelListRows in JS)
     if (target) {
         st = MH_CreateHook(target, (void*)&label_hook, (void**)&g_orig);
-        if (st == MH_OK) st = cinder_enable_hook(target);
+        if (st == MH_OK) st = cinder_enable_hook(target, "channel_list_label");
         vp_log("channel list: name label hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
         if (st == MH_OK) rows |= 1;
     } else vp_log("channel list: name label not found on this build, plugin names on voice rows off");

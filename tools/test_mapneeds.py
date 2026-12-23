@@ -503,6 +503,8 @@ def a_log(platform, without=(), more=()):
     ("NOT in: shown_notice_get @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "notices"}), ("NOT in: workspace_lookup @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "modals"}),
     ("NOT in: ui_site_settings_footer @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "version"}),
     ("NOT in: message_menu_item @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "menu"}), ("NOT in: rest_future_poll @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "requests"}),
+    ("NOT in: menu_emoji_click @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "emojimenu"}),
+    ("NOT in: channel_list_label @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "voicerows"}),
     ("NOT in: gateway_parse_b @ +0x20: MH_ERROR_MEMORY_PROTECT; off again with them: gateway_parse_a @ +0x10", {"hooks", "gateway"})])
 def test_startcheck_a_hook_that_didnt_go_in(said, off):
     group = "hooks: batch Cinder: "
@@ -518,6 +520,16 @@ def test_startcheck_takes_only_the_last_start():
         assert {state for state, _ in startcheck.check(log, "win").values()} == {"ready"}
     # one that ended at once isn't covered by the good one before it
     assert startcheck.check(a_log("win") + "12:00:03.000 start: Cinder 1.0.0\n", "win")["hooks"][0] == "no word"
+
+
+@pytest.mark.parametrize("piece, said, feature", [
+    ("menus: emoji menu: ready", "menus: no plugin items in the emoji menu on this build (not found: menu_emoji_open, menu_emoji_click)", "emojimenu"),
+    ("channel list: name label hook ", "channel list: name label not found on this build, plugin names on voice rows off", "voicerows"),
+    ("channel list: name label hook ", "channel list: name label hook @ +0x10: MH_ERROR_UNSUPPORTED_FUNCTION", "voicerows")])
+def test_startcheck_names_what_the_newer_menus_lack(piece, said, feature):
+    found = startcheck.check(a_log("win", {piece}, (said,)), "win")
+    assert found.pop(feature) == ("off", said) and {state for state, _ in found.values()} == {"ready"}
+    assert startcheck.check(a_log("win", {piece}), "win")[feature][0] == "no word"
 
 
 def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
@@ -582,7 +594,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway"} if platform == "win" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)
