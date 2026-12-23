@@ -228,6 +228,24 @@ def test_a_folder_that_changes_while_it_is_signed_keeps_no_signature(release, mo
     assert unsigned(r.folder)
 
 
+def test_a_signature_that_can_not_be_deleted_keeps_no_other(release, monkeypatch):
+    r = release
+    code, real = S.look(r.root, r.folder), Path.unlink
+
+    def unlink(path, *args, **kw):
+        if path.name == "manifest.json.sig":
+            raise PermissionError("in use")
+        return real(path, *args, **kw)
+
+    def changed(*args):
+        raise ValueError("vpcore was changed")
+    monkeypatch.setattr(S, "check", changed)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(ValueError, match="vpcore was changed. Delete manifest.json.sig by hand"):
+        S.sign(r.root, r.folder, code, ask=lambda: key_text(r.seed))
+    assert [p.name for p in r.folder.rglob("*.sig*")] == ["manifest.json.sig"]
+
+
 def test_a_damaged_signature_is_noticed(release):
     r = release
     code = S.look(r.root, r.folder)

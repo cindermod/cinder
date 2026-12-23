@@ -320,10 +320,15 @@ def sign(root, folder, tested, ask=ask):
         try:
             write_signatures(folder, seed, pins(root), manifests)
             check(root, folder, tested)
-        except BaseException:                          # nothing signed stays behind
-            for name in SIGNED:
-                for end in (".sig", ".sig.new"):
-                    (folder / (name + end)).unlink(missing_ok=True)
+        except BaseException as e:                     # nothing signed stays behind
+            left = []
+            for name in [name + end for name in SIGNED for end in (".sig", ".sig.new")]:
+                try:
+                    (folder / name).unlink(missing_ok=True)
+                except OSError:                        # the others still have to go
+                    left.append(name)
+            if left:
+                raise ValueError(f"{e or 'cancelled'}. Delete {' and '.join(left)} by hand, it could not be removed") from e
             raise
     finally:
         del seed
