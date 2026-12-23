@@ -12,7 +12,8 @@ import tempfile
 
 REAL = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
 NAMES = ("cinder", "discord", "discordptb", "discordcanary", "discord-phoenixdata", "libdiscord")
-_GUARDED = tuple(os.path.normcase(os.path.abspath(os.path.join(REAL, n))) for n in NAMES)
+# (Windows takes any case for one folder: so does the guard, also where the system running the tests doesn't)
+_GUARDED = tuple(os.path.normcase(os.path.abspath(os.path.join(REAL, n))).lower() for n in NAMES)
 _EVENTS = {"open", "os.listdir", "os.scandir", "os.mkdir", "os.remove", "os.rename", "os.rmdir", "os.link", "os.symlink",
            "os.truncate", "os.utime", "os.chmod", "shutil.rmtree", "shutil.copyfile", "shutil.move", "sqlite3.connect"}
 
@@ -26,7 +27,7 @@ def guarded(path):
         path = os.fsdecode(path)
     if not isinstance(path, (str, os.PathLike)):
         return False
-    p = os.path.normcase(os.path.abspath(os.fspath(path)))
+    p = os.path.normcase(os.path.abspath(os.fspath(path))).lower()
     return any(p == g or p.startswith(g + os.sep) for g in _GUARDED)
 
 
