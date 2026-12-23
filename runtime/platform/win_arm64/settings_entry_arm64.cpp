@@ -3,9 +3,10 @@
 // borrows the Staff Only category, which only staff accounts see: its header and its two pages
 // other than Developer Options become "Cinder Settings", "Cinder" and "Plugins".
 //
-// This first step has the sidebar only: the borrowed pages' bodies are Phoenix's Empty case (their
-// entries in the body dispatcher's jump table are set to that of page 1, which is drawn elsewhere).
-// Cinder's own page contents (native pages) come later.
+// The borrowed pages' bodies: first Phoenix's Empty case (their entries in the body dispatcher's jump
+// table are set to that of page 1, which is drawn elsewhere), then, in mode on and where the map has
+// the widgets (ui/native_page.cpp), Cinder's own pages built in a hook on the dispatcher; if a page
+// can't be built the original runs and shows the Empty case.
 //
 // The arm64 shape is the mac's (docs/mac-ui-abi.md); the map's win arm64 finders
 // (patcher/winarm64_symbols.py) check what this file relies on:
@@ -17,6 +18,8 @@
 //     is page 24 (the finder checks it in title's own jump table).
 //   - the dispatcher's jump table: u8 or u16 entries (the map's settings_jump_width), case = base
 //     + 4 * entry, page 1's being the Empty case, the one the most pages share.
+//   - the dispatcher(out: x8, state: x0, data, vtable, window, cx) returns through x8 too (the
+//     mac's shape); the page byte is at state + settings_page_off (the map's field).
 // CINDER_ARM64_HOOKS: off, nothing; passthru, hooked, forwards only and logs how often each hook ran
 // and whether the header saw the borrowed category; on, the category.
 #if defined(_M_ARM64)
@@ -24,6 +27,7 @@
 #include "platform/win_arm64/abi_arm64.h"
 #include "core/hook_batch.h"
 #include "core/symbols.h"
+#include "ui/native_page.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -43,9 +47,12 @@ constexpr int kPages = 31;            // Phoenix's settings pages
 using Visible = bool (*)(uint32_t page, uint64_t gates);
 using Title = void* (*)(uint8_t* out, uint64_t page);                 // arm64_sret_thunk: out to x8
 using Header = void* (*)(uint8_t* out, const uint8_t* category);      // same
+using Dispatch = void* (*)(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx);   // same
 Visible g_visible = nullptr;
 Title g_title = nullptr;
 Header g_header = nullptr;
+Dispatch g_dispatch = nullptr;
+int64_t g_page_off = 0;                // state + this: the page shown (field settings_page_off)
 
 bool g_pass = false;
 const uint8_t* g_category = nullptr;   // the borrowed category's table entry
@@ -136,6 +143,7 @@ void decide(bool real_visible) {
         if (g_icons && icon >= 0 && !patch_data(g_icons + g_pages[i], &v, 2))
             vp_log("settings entry: icon of page %d not set", g_pages[i]);
     }
+    native_page_set_staff_visible(real_visible);
     if (real_visible) vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
     g_mode = 1;
     vp_log("settings entry: Cinder category on (%d pages)", g_npages);
@@ -177,6 +185,36 @@ void* hook_header(uint8_t* out, const uint8_t* category) {
     *(uint32_t*)out = 2;
     write_smol(out + 8, kHeader);
     return out;
+}
+
+// The settings body: Cinder's pages from Phoenix's widgets; otherwise (or if building one fails) the
+// original, whose jump table sends the borrowed pages to the Empty case.
+void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
+    if (ours() && native_page_widgets()) {
+        int i = index_of(state[g_page_off]);
+        if (i >= 0 && native_page_build(i, out, window, cx)) return out;
+    }
+    return g_dispatch(out, state, data, vt, window, cx);
+}
+
+// The native pages and the body hook (mode on, in the same batch as the sidebar hooks). Without
+// them the category still shows, with empty pages.
+void install_pages() {
+    g_page_off = cinder_field_opt("settings_page_off", kNoField);
+    if (g_page_off < 0x100 || g_page_off >= 0x2000) {
+        vp_log("settings entry: page offset not in the map, Cinder pages stay empty");
+        return;
+    }
+    if (!cinder_symbol_opt("settings_page_dispatch") || !native_page_init(cinder_exe_base())) {
+        vp_log("settings entry: native pages off, Cinder pages stay empty");
+        return;
+    }
+    if (!arm64_hook_sret("settings_page_dispatch", (void*)&hook_dispatch, (void**)&g_dispatch)) {
+        vp_log("settings entry: body hook failed, Cinder pages stay empty");
+        return;
+    }
+    native_page_set_themes_inline(true);   // two pages: the themes go at the end of the Cinder page
+    vp_log("settings entry: Cinder pages from Phoenix's widgets (page byte +%#llx)", (unsigned long long)g_page_off);
 }
 
 // The category holding Developer Options (Staff Only), and its pages other than that one.
@@ -266,6 +304,7 @@ void settings_entry_arm64_install() {
     // queued and then not written: off again
     for (const char* s : {"settings_page_title", "settings_category_header", "settings_page_visible"})
         cinder_hooks_when_out(cinder_symbol(s), [] { g_active = false; });
-    vp_log("settings entry: pages %d, %d (body: empty for now)", g_pages[0], g_npages > 1 ? g_pages[1] : -1);
+    install_pages();
+    vp_log("settings entry: pages %d, %d", g_pages[0], g_npages > 1 ? g_pages[1] : -1);
 }
 #endif

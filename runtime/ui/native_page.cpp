@@ -20,6 +20,9 @@ typedef unsigned long DWORD;
 #include <windows.h>
 #include "core/seh.h"
 #include "core/wpath.h"
+#if defined(_M_ARM64)
+#include "platform/win_arm64/abi_arm64.h"
+#endif
 #ifdef _WIN32
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -2864,6 +2867,7 @@ bool native_page_init(uint8_t* exe) {
         char sym[64];
         snprintf(sym, sizeof sym, "ui_%s", kFns[i]);
         uint8_t* p = cinder_symbol_opt(sym);
+        const bool phoenix = p != nullptr;   // Phoenix's own function (not a stand-in of Cinder's)
         if (p) {
             from_map++;
 #ifndef _WIN32
@@ -2880,11 +2884,22 @@ bool native_page_init(uint8_t* exe) {
             p = (uint8_t*)&div_flex_col;
         } else if (i == F_ALLOC && (g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc"))) {
             p = (uint8_t*)&win_alloc;
+#if defined(_M_ARM64)
+        } else if (i == F_WNDPROC) {
+            // Only the x64 baseline reads the redraw token off it; on ARM64 the redraws need the
+            // map's fields (ui_redraw_msg, ui_redraw_token) and the pages work without them.
+#endif
 #endif
         } else if (i == F_SW_LABEL && (g_sw_inner_label = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_label"))) {
             p = (uint8_t*)&sw_label_inlined;
+#if defined(_M_ARM64)
+            if (!(g_sw_inner_label = (SwInnerStr)arm64_sret_thunk((void*)g_sw_inner_label))) return false;
+#endif
         } else if (i == F_SW_DESC && (g_sw_inner_desc = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_description"))) {
             p = (uint8_t*)&sw_desc_inlined;
+#if defined(_M_ARM64)
+            if (!(g_sw_inner_desc = (SwInnerStr)arm64_sret_thunk((void*)g_sw_inner_desc))) return false;
+#endif
         } else if (i == F_SPACING) {
             vp_log("native page: spacing not found, using 4px steps");
         } else if (i == F_DEFERRED_ANY) {
@@ -2906,6 +2921,19 @@ bool native_page_init(uint8_t* exe) {
             vp_log("native page: %s not found on this build, native pages off", kFns[i]);
             return false;
         }
+#if defined(_M_ARM64)
+        // Windows ARM64: Phoenix's functions return their value through x8 (as on macOS), the calls
+        // here pass the out pointer first: a thunk in between. Not for the ones that return a plain
+        // value (C ABI), nor the window procedure, which is only read.
+        const bool c_abi = i == F_SPACING || i == F_ENTITY_GET || i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL ||
+                           i == F_ALLOC || i == F_WNDPROC;
+        if (phoenix && !c_abi && !(p = (uint8_t*)arm64_sret_thunk(p))) {
+            vp_log("native page: out of call thunks, native pages off");
+            return false;
+        }
+#else
+        (void)phoenix;
+#endif
         g_fn[i] = p;
     }
     vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT);
@@ -2916,7 +2944,11 @@ bool native_page_init(uint8_t* exe) {
     // the entity and the placeholder for each size they write. 0x310 when the map has no field
     // (maps made before the field existed); 0x328 on canary 2.0.102155 (grown at the end).
     if (g_text_fields) {
+#if defined(_M_ARM64)
+        int64_t ti = cinder_field_opt("ui_text_input_size", -1);   // no older maps here: the field or nothing
+#else
         int64_t ti = cinder_field_opt("ui_text_input_size", (int64_t)kInput);
+#endif
         if (!text_input_size_ok(ti)) {
             vp_log("native page: TextInput is %#llx bytes on this build, a size not proven, no text fields",
                    (unsigned long long)ti);
