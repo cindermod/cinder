@@ -13,7 +13,7 @@
 static const char* const ID[] = {"100000000000000001", "100000000000000002"};
 
 // What really happens: accounts 0 and 1, their connections, and which account's REST client asked last.
-struct Conn { int ws, who; bool ready = false; int number = 1; std::string session; uint64_t began = 0; };
+struct Conn { int ws = 0, who = 0; bool ready = false; int number = 1; std::string session; uint64_t began = 0; };
 struct World {
     std::unique_ptr<Connections> c = std::make_unique<Connections>();
     std::mt19937 r;
@@ -47,7 +47,9 @@ struct World {
         return next_ws++;
     }
     void login(int who, int ws) {
-        Conn w{ws, who};
+        Conn w;
+        w.ws = ws;
+        w.who = who;
         w.began = now;
         w.number = last_number[who];   // its heartbeats may go on with the old session's number until READY
         live.push_back(w);
@@ -62,7 +64,12 @@ struct World {
         say((missed ? "missed" : "READY") + std::to_string(w.ws) + name(w.who));
     }
     void resume(int who, int ws) {
-        Conn w{ws, who, true, last_number[who], last[who]};
+        Conn w;
+        w.ws = ws;
+        w.who = who;
+        w.ready = true;
+        w.number = last_number[who];
+        w.session = last[who];
         live.push_back(w);
         send(ws, 6, "{\"token\":\"x\",\"session_id\":\"" + last[who] + "\",\"seq\":5}");
         say("resume" + std::to_string(ws) + name(who));
@@ -130,7 +137,8 @@ static long two_accounts(unsigned seed, bool rough, long* steps, long* allowed) 
         switch (w.below(7)) {
         case 0: if (!w.on(who) || (rough && w.below(4) == 0)) w.login(who, w.address(rough)); break;
         case 1: case 2: if (slow && w.below(4)) { w.wait(w.below(40'000)); break; }
-            for (Conn& c : w.live) if (!c.ready && c.who == who) { w.ready(c, w.now - c.began > kReadyMs || (rough && w.below(8) == 0)); break; } break;
+            for (Conn& c : w.live) if (!c.ready && c.who == who) { w.ready(c, w.now - c.began > kReadyMs || (rough && w.below(8) == 0)); break; }
+            break;
         case 3: if (w.below(3) == 0) for (size_t k = 0; k < w.live.size(); k++) if (w.live[k].who == who) {
                 const bool told = !rough || w.below(3) != 0;
                 if (rough && told && !w.live[k].ready && w.now - w.live[k].began <= kReadyMs && w.below(3) == 0) w.late.push_back({w.now + (uint64_t)w.below(4000), World::frame(who, "late" + std::to_string(i))});
