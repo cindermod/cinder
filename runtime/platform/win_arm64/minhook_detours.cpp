@@ -80,7 +80,7 @@ std::unordered_map<void*, Hook> g_hooks;
 // The other threads, for patch(): fixed arrays, so nothing is allocated while they are stopped.
 HANDLE g_threads[kMaxThreads];
 HANDLE g_held[kMaxThreads];
-unsigned long long g_stops = 0;                   // times the other threads were stopped (the test)
+unsigned long long g_stops = 0;                   // patch() calls: writes under one stop (the test)
 
 // One target and the bytes to write over it, for patch().
 struct Write {
@@ -322,6 +322,7 @@ MH_STATUS patch(const Write* w, int n, bool* written) {
     constexpr int kRounds = 3;
     *written = false;
     if (n <= 0 || n > kMaxBatch) return MH_UNKNOWN;
+    g_stops++;                                    // one write, however many rounds it takes
     const ULONGLONG start = GetTickCount64();
     // every page a target touches, once (x64: 5 bytes may cross into the next page)
     uint8_t* pages[2 * kMaxBatch];
@@ -352,7 +353,6 @@ MH_STATUS patch(const Write* w, int n, bool* written) {
         int n = open_threads(start, &why);                                        // phase A
         if (n < 0) { st = why == ListError::too_many ? MH_ERROR_MEMORY_ALLOC : MH_UNKNOWN; break; }
         int held = 0;                                                              // phase B
-        g_stops++;
         for (int i = 0; i < n && why == ListError::none; i++) {
             if (GetTickCount64() - start > kBudgetMs) { why = ListError::over_budget; break; }
             if (SuspendThread(g_threads[i]) != (DWORD)-1) g_held[held++] = g_threads[i];   // else: it has ended
@@ -508,6 +508,7 @@ MH_STATUS remove_locked(void* target) {
     set_cell(h.cell, h.real);                     // calls still in flight go to the trampoline
     h.enabled = false;                            // so it is, also if the bytes can't go back now
     if (!h.patched) {                             // never enabled: the target is as it was
+        set_cell(h.cell, h.target);               // as below: the gate (never freed) reaches the target
         g_hooks.erase(it);
         return MH_OK;
     }
@@ -623,7 +624,8 @@ MH_STATUS WINAPI MH_ApplyQueued(VOID) {
     return st;                                    // MH_OK, or a page's protection not set back
 }
 
-// For test/minhook_detours_test.cpp: how often the other threads have been stopped.
+// For test/minhook_detours_test.cpp: how many writes under a stop of the other threads were made (a
+// write that has to try again, x64 only, counts once).
 unsigned long long cinder_hook_layer_stops() {
     std::lock_guard<std::mutex> lk(g_mu);
     return g_stops;

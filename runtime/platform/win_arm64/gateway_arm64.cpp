@@ -297,7 +297,8 @@ void ws_next_c(void* out, void* state, void* cx) {
         return;
     }
     capture_waker(cx);
-    if (q[0] != kWsPending || !inject_pending()) return;
+    // (no decoder: on_message's hook didn't go in after all, nothing injected may be handed out)
+    if (q[0] != kWsPending || !g_decode_text || !inject_pending()) return;
     if (g_empty_sent && GetTickCount64() - g_empty_at < 5000) return;   // one in flight
     q[0] = g_ws_message; q[1] = kMsgBinary;                              // Ready(message: Binary(Vec { cap, ptr, len }))
     q[2] = 0; q[3] = (int64_t)(uintptr_t)kEmptyMessage; q[4] = 0; q[5] = 0;   // cap 0: never freed
