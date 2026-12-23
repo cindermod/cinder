@@ -408,7 +408,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     if (!read_map(module_dir(self) + L"/vp-symbols.json", &json)) return;
     cinder_symbols_load(std::move(json), exe);
     g_map_loaded = true;
-    if (MH_Initialize() != MH_OK) return;
+    if (MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return;
     g_mh_ready = true;
 #if !defined(_M_ARM64)   // x64 hooks (see vp_main)
     loading_quotes_install();
@@ -508,7 +508,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_symbols_load(std::move(json), exe);
     }
 #endif
-    if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
+    if (!g_mh_ready) {   // Linux: platform/linux/keys.cpp may have done it already
+        MH_STATUS st = MH_Initialize();
+        if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) { vp_log("MH_Initialize failed"); return 0; }
+    }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
 #if defined(_M_ARM64)
@@ -752,6 +755,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
     if (second) return;
+    { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }
