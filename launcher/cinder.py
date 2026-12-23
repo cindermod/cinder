@@ -167,7 +167,7 @@ def is_paused(cfg, name):
 def allowed_by(cfg, name):
     """Why Cinder may patch this Discord build (launcher.json "allowed", {version: why}), or None: "list"
     (the release's list has it), "map" (a signed patch map fits it; then only with one), "try" (the user
-    said so), "install" (an installer that the user ran), "release" (the server offers an older Cinder)."""
+    said so), "install" (an installer that the user ran)."""
     v = cfg.get("allowed")
     return v.get(name.removeprefix("phoenix-")) if isinstance(v, dict) else None
 
@@ -531,6 +531,7 @@ def start_detached(exe, args=()):
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+EXIT_PAUSED = 3   # --build-only --allow-build: nothing was built, Cinder is paused (updater.EXIT_REPORTED is 2)
 NO_MAP = "no signed patch map fits this Discord now"   # run_patcher's reason for a build that needs one
 
 
@@ -823,7 +824,7 @@ def launch(a):
             pause(name)
             if not a.build_only:
                 start_stock(src, a, paused_why, tell=True)
-            return 0
+            return EXIT_PAUSED if a.build_only and a.allow_build else 0   # an installer says so
         if ok:
             update_state(lambda st: st["failed"].pop(dst, None))
         else:
@@ -1017,14 +1018,16 @@ def stop_when_bad(a, cfg, name, now=None):
 
 def check_before_start(a):
     """The watcher checks a new Discord build (install.ps1 -CheckUpdate). When none runs, do it here, or
-    Discord would start without Cinder for good."""
-    cfg = load_config()
-    name = pick_build(a.source, cfg)
-    if a.stock or a.gate_only or a.build_only or a.force or not name or is_paused(cfg, name):
+    Discord would start without Cinder for good. A second start meanwhile waits for that check's answer."""
+    if a.stock or a.gate_only or a.build_only or a.force:
         return
-    if may_build(cfg, name, os.path.join(a.out, name)) or updater.lock_held(os.path.join(CINDER_HOME, "watch.lock")):
-        return
-    run_check_update(cfg["check_update"])
+
+    def script():
+        cfg = load_config()
+        name = pick_build(a.source, cfg)
+        return None if not name or is_paused(cfg, name) or may_build(cfg, name, os.path.join(a.out, name)) else cfg["check_update"]
+    if script() and not updater.lock_held(os.path.join(CINDER_HOME, "watch.lock")):
+        run_check_update(script, wait=CHECK_TIMEOUT)
 
 
 LIST_RETRY = 900       # seconds until the list of Discord versions is asked for again after a failure
@@ -1421,7 +1424,27 @@ def save_app_access(on):
             updater.write_json(path, cfg)
 
 
-def run_check_update(script):
+CHECK_TIMEOUT = 3600   # seconds an install.ps1 -CheckUpdate may take, with its question
+
+
+def run_check_update(script, wait=0):
+    """check_update(script), one at a time, or the user would be asked twice. script: its path, or a
+    function that says it (None: no check is needed any more) once no other check runs. While another
+    one runs, this starts none and returns None, after at most `wait` seconds for that one's end."""
+    lock = os.path.join(CINDER_HOME, "check.lock")
+    try:
+        with single_instance(lock, timeout=0):
+            script = script() if callable(script) else script
+            return check_update(script) if script else None
+    except TimeoutError:
+        log.info("another check of Discord's version is running")
+    if wait:
+        with contextlib.suppress(TimeoutError), single_instance(lock, timeout=wait):
+            pass
+    return None
+
+
+def check_update(script):
     """install.ps1 -CheckUpdate -Gui: asks with a window when no Cinder release supports the new build.
     Returns its exit code: 0 when the check worked, whatever it said; None when it didn't run to its end."""
     if not os.path.isfile(script):
@@ -1432,7 +1455,7 @@ def run_check_update(script):
     log.info("watch: %s", " ".join(cmd))
     try:
         rc = subprocess.call(cmd, creationflags=0x08000000, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3600)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=CHECK_TIMEOUT)
         log.info("watch: update check exited %d", rc)
         return rc
     except (OSError, subprocess.SubprocessError) as e:

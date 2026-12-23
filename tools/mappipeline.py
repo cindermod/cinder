@@ -209,10 +209,19 @@ def write_index(out):
     return maps
 
 
-def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=None, scan=None, timer=None):
+def earlier_map(target, folders):
+    """The newest map for exactly this Discord in folders, or None: what it removes, the next one does too."""
+    found = [m for f in folders if os.path.isdir(f) for path, m in folder_maps(f)
+             if os.path.basename(path) == map_name(target) and map_name(m["discord"]) == map_name(target)]
+    return max(found, key=made, default=None)
+
+
+def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=None, scan=None, timer=None, before=(), restore=()):
     """Scan, build, gate and write one map. Returns (path, map). Raises NotScannable for a target
     no adapter can scan yet. scan: overrides the adapter's scan (tests). timer: a Timer that times
-    the scan and the map + static gate (default: a new one, printing to stderr)."""
+    the scan and the map + static gate (default: a new one, printing to stderr). before: folders with
+    maps that this one may take the place of, besides out: their "removed" goes on, but for the names in
+    restore (a finder that found a wrong address finds the right one now)."""
     timer = timer or Timer()
     target = f"{channel}-{platform}-{arch}-{os.path.basename(os.path.normpath(stock)).replace('phoenix-', '', 1)}"
     plat = mapplatforms.adapter(platform, arch, need_scan=scan is None)
@@ -231,7 +240,12 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
         with timer.phase(target, "map + static gate") as note:
             with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
                 info = json.load(f)
-            m = pm.build_map(folder, platform, arch, channel, cinder_min)
+            build = os.path.basename(os.path.normpath(stock)).replace("phoenix-", "", 1)
+            last = earlier_map({"channel": channel, "platform": platform, "arch": arch, "build": build}, (out, *before))
+            if last and last.get("removed"):
+                last = {**last, "removed": [n for n in last["removed"] if n not in restore]}
+                print(f"{target}: still removed, as in the map before: {', '.join(last['removed']) or 'nothing'}", file=sys.stderr)
+            m = pm.build_map(folder, platform, arch, channel, cinder_min, earlier=last)
             edited = {e["file"] for e in m["edits"]}
             for rel, h in m["files"].items():           # symbols-only platforms leave files unpatched
                 if h["patched_sha256"] is None and rel not in edited:
@@ -499,6 +513,9 @@ def main(argv=None):
     b.add_argument("--arch", default="x64")
     b.add_argument("--cinder-min", required=True)
     b.add_argument("--out", required=True)
+    b.add_argument("--before", action="append", default=[], metavar="DIR", help="a folder with the map that this one replaces, "
+                   "when that isn't in --out: what it removes stays removed")
+    b.add_argument("--restore", action="append", default=[], metavar="NAME", help="a removed symbol or field that is right now")
     b.add_argument("--work", help="where the scan writes (default: a temp folder, removed after)")
     f = sub.add_parser("fetch", help="download the latest builds and make their maps")
     f.add_argument("--channels", default=",".join(CHANNEL_DIRS))
@@ -598,7 +615,7 @@ def main(argv=None):
         print(f"{path}: verified (unsigned: sign it next)")
         return 0
     if a.cmd == "build":
-        path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work)
+        path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work, before=a.before, restore=a.restore)
         print(f"{path}: {m['status']} ({m['checks']['static']})")
         ram = peak_ram_mb()
         if ram:

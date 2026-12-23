@@ -129,6 +129,12 @@ def test_build_map():
             assert False, "only what is there can be removed"
         except ValueError as e:
             assert "not_there" in str(e)
+        # what the map before removed stays removed, also what this scan didn't find or report at all
+        last = {"removed": ["gateway_peek", "old_field", "old_symbol"], "missing": ["gateway_peek", "old_symbol", "other"]}
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0", removed=["row_message_id"], earlier=last)
+        assert m["removed"] == ["gateway_peek", "old_field", "old_symbol", "row_message_id"] and m["symbols"] == m["fields"] == {}
+        assert m["missing"] == ["gateway_peek", "menu_user_kind_build", "old_symbol"]
+        assert "removed" not in pm.build_map(d, "win", "x64", "stable", "0.36.0", earlier={"missing": ["gateway_peek"]})
         info = json.load(open(os.path.join(d, "build.json")))
         write(os.path.join(d, "build.json"), json.dumps({**info, "status": "failed"}).encode())
         try:

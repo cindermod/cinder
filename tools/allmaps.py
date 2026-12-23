@@ -350,7 +350,7 @@ def worker(spec_path):
                 "names": spec["try"]}, spec.get("edits") or [], spec["cargo"])}
         else:
             path, m = mp.make_map(spec["stock"], spec["channel"], spec["cinder_min"], spec["out"], spec["platform"],
-                                  spec["arch"], spec["scratch"], scan, timer)
+                                  spec["arch"], spec["scratch"], scan, timer, before=spec.get("before") or ())
             answer = {"map": path, "excerpts": _excerpts(m, spec)}
     except MemoryError:
         answer = {"error": "not enough memory", "again": True}
@@ -420,6 +420,7 @@ def scan(t, root, run, args, stock, run_worker, **fix):
     job = _job(run, name + "-scan")
     spec = {k: t[k] for k in ("channel", "platform", "arch", "name")} | fix | {
         "cinder_min": args.cinder_min, "stock": stock, "scratch": os.path.join(job, "scan"), "out": os.path.join(job, "out"),
+        "before": [root.maps, root.waiting],              # the map this one may replace
         "cargo": os.path.join(root.work, "cargo-target")}
     spec_path, log_path = os.path.join(job, "spec.json"), os.path.join(job, "log.txt")
     with open(spec_path, "x", encoding="utf-8") as f:

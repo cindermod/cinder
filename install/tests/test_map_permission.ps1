@@ -10,7 +10,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -and ((Get-CimInstance Win32_ComputerSystem).
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
-foreach ($name in 'Version-Ge', 'Needs-NewCinder', 'Older-Release', 'Compat', 'Supported', 'To-Hash', 'Allowed-By', 'Allow', 'Pin-Works', 'Do-CheckUpdate') {
+foreach ($name in 'Version-Ge', 'Needs-NewCinder', 'Older-Release', 'Compat', 'Supported', 'To-Hash', 'Allowed-By', 'Allow', 'Get-NewDiscord', 'Pin-Works', 'Do-CheckUpdate') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -25,7 +25,7 @@ function Gui-Note($Text) { $script:Did += 'told' }
 function Do-Uninstall { $script:Did += 'uninstall' }
 function Do-Install { $script:Did += 'install' }
 function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = '2.0.8' } }
-function Update-OwnedPhoenix { $script:Did += 'download' }
+function Update-OwnedPhoenix { $script:Did += 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
 function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
 function Gui-Choice($Text, $Try) { $script:Did += "asked$(if ($Try) { ' with try' })"; return $script:Answer }
 
@@ -39,11 +39,12 @@ $script:Fails = 0
 # What it is told: $Status in the release's list ('' = not listed), whether a map fits, and the answer to the question.
 # With: launcher.json (cfg), install.json (record), the Discord versions that are there and built (there), and who made the
 # install (by): 'script'; 'exe' (CinderInstaller.exe: no record, launcher.json names the script); 'owned' (Cinder
-# downloaded Discord itself: 2.0.7 is there and in the list, 2.0.8 is out).
+# downloaded Discord itself: 2.0.7 is there and in the list, or bad there (old), 2.0.8 is out; its download fails: fails).
 # Want: what it did, then launcher.json's paused, pin and allowed, and install.json's tried and skipped.
 function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     $by = $With['by']
-    $builds = @{ '2.0.7' = @{ status = 'ok'; cinder = '1.0.0' } }
+    $builds = @{ '2.0.7' = @{ status = $(if ($With['old']) { $With['old'] } else { 'ok' }); cinder = '1.0.0' } }
+    $script:Comes = -not $With['fails']
     if ($Status) { $builds['2.0.8'] = @{ status = $Status; cinder = $(if ($Status -eq 'bad') { $null } else { '1.0.0' }) } }
     $script:Man = @{ discord = @{ 'windows-x86_64' = @{ unlisted = 'pause'; builds = $builds } } } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
     $script:Map = $Map; $script:Answer = $Answer; $script:Did = @(); $script:Said = @()
@@ -52,7 +53,7 @@ function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     if ($With['record']) { $script:Record += $With['record'] }
     if ($by -eq 'exe') { $script:LCfg['check_update'] = 'X' } else { $script:Record['version'] = '1.0.0' }
     $script:PhxOwned = $by -eq 'owned'; $script:PhxVersion = $(if ($script:PhxOwned) { '2.0.7' } else { '2.0.8' })
-    $script:There = $(if ($With['there']) { $With['there'] } else { @($script:PhxVersion) })
+    $script:There = @(if ($With['there']) { $With['there'] } else { $script:PhxVersion })
     $script:Release = $(if ($With['offers']) { $With['offers'] } else { '1.0.0' })
     Do-CheckUpdate | Out-Null
     $a = $script:LCfg['allowed']; if ($a -isnot [hashtable]) { $a = To-Hash $a }
@@ -94,7 +95,22 @@ Check 'exe: known bad wins over a map'            'bad' $true  1 'asked; paused 
 # Discord 2.0.8 isn't there yet, so nothing allows it: it is looked at again once it is
 Check 'own Discord: a map fits, it comes'         ''    $true  1 'map-check, download; 2.0.7 by list' @{ by = 'owned' }
 Check 'own Discord: try it'                       ''    $false 4 'map-check, asked with try, download; 2.0.7 by list; tried 2.0.8' @{ by = 'owned' }
-Check 'own Discord: tried, but it did not come'   ''    $false 1 'download; 2.0.7 by list; tried 2.0.8' @{ by = 'owned'; record = $tried }
+Check 'own Discord: tried, but it did not come'   ''    $false 1 'download; 2.0.7 by list; tried 2.0.8' @{ by = 'owned'; record = $tried; fails = $true }
 Check 'own Discord: the pause of the old one'     'bad' $true  2 'asked; 2.0.7 by list; skipped 2.0.8' @{ by = 'owned'; cfg = @{ paused = '2.0.7' } }
-Check 'an older release on the server'            'bad' $false 1 '; 2.0.8 by release' @{ offers = '0.9.0' }
+# The one that runs is paused: that pause stays until the new one is really there
+$old = @{ by = 'owned'; old = 'bad'; cfg = @{ paused = '2.0.7' } }; $fails = $old + @{ fails = $true }
+Check 'own, paused: a map fits, it comes'         ''    $true  1 'map-check, download' $old
+Check 'own, paused: a map fits, it fails'         ''    $true  1 'map-check, download; paused 2.0.7' $fails
+Check 'own, paused: pause the new one, it comes'  ''    $false 1 'map-check, asked with try, download; paused 2.0.8' $old
+Check 'own, paused: pause the new one, it fails'  ''    $false 1 'map-check, asked with try, download; paused 2.0.7' $fails
+Check 'own, paused: try it, it comes'             ''    $false 4 'map-check, asked with try, download; tried 2.0.8' $old
+Check 'own, paused: try it, it fails'             ''    $false 4 'map-check, asked with try, download; paused 2.0.7; tried 2.0.8' $fails
+
+# The server offers a release older than the installed one: what it lists doesn't count, and it allows nothing
+$older = @{ offers = '0.9.0' }
+Check 'older release, no map: nothing'            ''    $false 1 'map-check' $older
+Check 'older release, a map fits'                 ''    $true  1 'map-check; 2.0.8 by map' $older
+Check 'older release: a map entry stays'          ''    $false 1 '; 2.0.8 by map' ($older + @{ cfg = @{ allowed = @{ '2.0.8' = 'map' } } })
+Check 'older release: a pause stays'              ''    $true  1 '; paused 2.0.8' ($older + @{ cfg = $on })
+Check 'older release that calls it bad, no map'   'bad' $false 1 'map-check' $older
 exit $script:Fails

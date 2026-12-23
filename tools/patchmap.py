@@ -124,10 +124,11 @@ def _in_folder(folder, rel):
     return os.path.join(folder, *rel.replace("\\", "/").split("/"))
 
 
-def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None, removed=()):
+def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None, removed=(), earlier=None):
     """A map (with "signature": null) from a patcher output folder (build.json, vp-symbols.json and
     the patched files). removed: symbols and fields that are wrong: they are left out, and builds that
-    have them from an older map or a scan lose them."""
+    have them from an older map or a scan lose them. earlier: the map this one takes the place of: what that
+    one removed stays removed, or a build that never took that map would refuse this one."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {STATUSES}")
     with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
@@ -175,6 +176,12 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
             missing = sorted({*missing, name})
         elif fields.pop(name, None) is None and name not in missing:
             raise ValueError(f"{name!r} can't be removed: the build has no such symbol or field")
+    stay = set((earlier or {}).get("removed") or ()) - set(removed)
+    for name in stay:                       # (this scan may not have found it at all)
+        if symbols.pop(name, None) or name in earlier.get("missing", ()):
+            missing = sorted({*missing, name})
+        fields.pop(name, None)
+    removed = sorted({*removed, *stay})
     m = {
         "format": FORMAT,
         "status": status,
@@ -185,7 +192,7 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
         "symbols": symbols,
         "fields": fields,
         "missing": missing,
-        **({"removed": sorted(set(removed))} if removed else {}),
+        **({"removed": removed} if removed else {}),
         # when the finders ran. Signed: it says which of two maps for a build is newer (mapapply.supersedes)
         "made": int(os.path.getmtime(os.path.join(folder, "build.json"))),
         "checks": checks or {},

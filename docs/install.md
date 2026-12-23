@@ -489,11 +489,13 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
 - Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`; on
   Windows also a build that isn't listed when a [signed patch map](patch-maps.md#installing-from-a-map)
   fits it exactly. While Cinder is paused for a build, the watcher looks for such a map every 6 hours).
-  On Windows the answer goes into `launcher.json` as `"allowed": {"<build>": "list" | "map" | "try" | "install" |
-  "release"}`, and the launcher patches a new build only once it is there (`may_build`), or when Cinder ran on that
+  On Windows the answer goes into `launcher.json` as `"allowed": {"<build>": "list" | "map" | "try" | "install"}`, and the launcher patches a new build only once it is there (`may_build`), or when Cinder ran on that
   build before. So when the check fails (no connection), Discord starts without Cinder and the watcher tries
-  again every round. The installers allow the build they set up (`Cinder.exe --build-only --allow-build`). A
-  Discord that the check itself downloaded gets a check of its own in the next round.
+  again every round. The installers allow the build they set up (`Cinder.exe --build-only --allow-build`); exit
+  code 3 says that Cinder paused itself instead, as the patch map it needs didn't fit. A
+  Discord that the check itself downloaded gets a check of its own in the next round, and a pause for the one before
+  it stays until the new one is there. Only one check runs at a time (`check.lock`). When the
+  server offers a release older than the installed one, its list doesn't count: a new Discord then needs a map that fits.
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
   On Linux and macOS, `install.sh` asks for confirmation with `[y/N]` in a terminal or **Update**
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.
