@@ -421,3 +421,26 @@ def test_page_switch():
     assert W._page_switch(ins(head)) == (0x529a, 0x1170)
     assert W._page_switch(ins([(m, "x9, x1, #0xff" if m == "and" else o) for m, o in head])) is None   # not w0
     assert W._page_switch(ins([(m, "w12, [x10, x8, lsl #1]" if m == "ldrh" else o) for m, o in head])) is None
+
+
+def test_settings_dispatch_width(monkeypatch):
+    """The table's entries as the dispatcher loads them: u16 (stable 2.0.102170) or u8 (canary 2.0.102180)."""
+    def disp(load, entries, width, tbl=0x9000):
+        f = Fake({0x5000: (0x400, [("ldrb", "w8, [x22, #0x3e8]"), ("adrp", "x9, #0x9000"), ("add", "x9, x9, #0"),
+                                   ("adr", "x10, #0x5020"), (load[0], load[1]), ("add", "x10, x10, x11, lsl #2"),
+                                   ("br", "x10")])})
+        raw = b"".join(e.to_bytes(width, "little") for e in entries)
+        f.img = SimpleNamespace(rva_to_off=lambda r: r - tbl, data=raw, func_of=lambda a: (0x5000, 0x5400))
+        f.memo["fn:_page_change"] = (0, 0, 0x3e8, 0x1e0)
+        f.memo["fn:_dispatch"] = (0x5000, tbl, 0x5020)
+        return f
+    pages = [9, 0, 0, 0, 0, 0, 7, 8] + [0] * 23
+    assert W._dispatch(disp(("ldrh", "w11, [x9, x8, lsl #1]"), pages, 2))[3] == 2
+    assert W._dispatch(disp(("ldrb", "w11, [x9, x8]"), pages, 1))[3] == 1
+    with pytest.raises(M.MachOError, match="no u8 or u16 table load"):
+        W._dispatch(disp(("ldrh", "w11, [x9, x7, lsl #1]"), pages, 2))
+    # canary's u8 table read as u16 (what the mac finder alone allows): entry 3 is 0x5274
+    with pytest.raises(M.MachOError, match=r"pages \[3\] lie outside"):
+        W._dispatch(disp(("ldrh", "w11, [x9, x8, lsl #1]"), [171, 0, 0, 0, 0, 0, 0x74, 0x52] + [0] * 54, 1))
+    with pytest.raises(M.MachOError, match="page 1's case"):
+        W._dispatch(disp(("ldrb", "w11, [x9, x8]"), [0, 9] + [0] * 29, 1))

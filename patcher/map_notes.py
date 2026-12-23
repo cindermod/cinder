@@ -58,6 +58,7 @@ FIELDS = {
     "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0, 0x2b8 and 0x2e0)",
     "settings_page_off": "settings HostState: offset of the selected page (set_page no longer stores it itself)",
     "settings_prev_off": "settings HostState: offset of the previous page (on_page_changed compares against it)",
+    "settings_jump_width": "settings body dispatcher: bytes per jump-table entry, 1 or 2 (a size, not an offset)",
     "menu_user_by_kind": "user menu: 1 if it is built kind by kind, 0 if one function with its own "
                          "collector builds it (a flag)",
     "ui_switch_size": "Switch widget: size of a Switch",

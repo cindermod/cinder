@@ -23,6 +23,7 @@ fields() works out struct sizes the runtime needs from the code that uses them:
   before rest_request, checked against rest_encode_body's reads of its opts argument.
 - settings_page_off, settings_prev_off: the page byte set_page's conversion stores, and the one
   page_changed compares it with.
+- settings_jump_width: the body dispatcher's table entries, 1 or 2 bytes.
 
 Each locator takes the mac_ui_symbols context (c.img is the PeArm64Image) and returns an rva or
 raises MachOError. find() runs the ones the mac finders left out.
@@ -531,6 +532,45 @@ def _page_change(c):
     return out[0]
 
 
+def _dispatch(c):
+    """(dispatcher, table, base, width): the mac finder's body dispatcher, checked here for what the
+    runtime writes into its table. The table load right after the page byte's is
+    `ldrh wN, [table, xI, lsl #1]` (u16 entries, stable 2.0.102170) or `ldrb wN, [table, xI]` (u8,
+    canary 2.0.102180); every page's case (base + 4 * entry) lies inside the dispatcher; and page 1's
+    case (drawn elsewhere: the Empty element) is the one the most pages share."""
+    key = "fn:win_dispatch"
+    if key in c.memo:
+        return c.memo[key]
+    page = _page_change(c)[2]
+    f, tbl, base = U._dispatch(c)
+    ins, width = c.ins(f), None
+    for k, x in enumerate(ins):
+        if x.mnemonic == "ldrb" and x.op_str.endswith(f", #{page:#x}]"):
+            idx = x.op_str.split(",")[0].replace("w", "x")
+            for y in ins[k + 1:k + 8]:
+                if y.mnemonic == "ldrh" and y.op_str.endswith(f", {idx}, lsl #1]"):
+                    width = 2
+                elif y.mnemonic == "ldrb" and re.match(rf"^w\d+, \[x\d+, {idx}\]$", y.op_str):
+                    width = 1
+                if y.mnemonic == "br" or width:
+                    break
+            if width:
+                break
+    if width is None:
+        raise M.MachOError(f"settings_page_dispatch: no u8 or u16 table load after the page byte at {f:#x}")
+    o = c.img.rva_to_off(tbl)
+    raw = bytes(c.img.data[o:o + width * SETTINGS_PAGES])
+    entries = [int.from_bytes(raw[i:i + width], "little") for i in range(0, len(raw), width)]
+    beg, end = c.img.func_of(f)
+    outside = [p for p, e in enumerate(entries) if not beg <= base + 4 * e < end]
+    if outside:
+        raise M.MachOError(f"settings_page_dispatch: the cases of pages {outside[:6]} lie outside {f:#x}..{end:#x}")
+    if entries.count(entries[1]) != max(entries.count(e) for e in entries):
+        raise M.MachOError(f"settings_page_dispatch: page 1's case ({entries[1]}) is not the most shared one")
+    c.memo[key] = (f, tbl, base, width)
+    return c.memo[key]
+
+
 def _after(first, fn):
     """fn(c) once first(c) has put what the mac finder hangs off where it looks it up."""
     def run(c):
@@ -548,9 +588,9 @@ SETTINGS_LOCATORS = {
     "settings_category_header": settings_category_header,
     "settings_set_page": lambda c: _page_change(c)[1],
     "settings_page_changed": lambda c: _page_change(c)[0],
-    "settings_page_dispatch": _after(_page_change, U.settings_page_dispatch),
-    "settings_page_dispatch_table": _after(_page_change, U.settings_page_dispatch_table),
-    "settings_page_dispatch_base": _after(_page_change, U.settings_page_dispatch_base),
+    "settings_page_dispatch": lambda c: _dispatch(c)[0],
+    "settings_page_dispatch_table": lambda c: _dispatch(c)[1],
+    "settings_page_dispatch_base": lambda c: _dispatch(c)[2],
 }
 
 
@@ -774,6 +814,11 @@ def fields(img, syms, problems):
     if "settings_set_page" in syms:     # the page byte and the one page_changed compares it with
         try:
             _, _, out["settings_page_off"], out["settings_prev_off"] = _page_change(c)
+        except M.MachOError as e:
+            problems.append(f"fields: win arm64: {e}")
+    if "settings_page_dispatch_table" in syms:     # what the runtime writes into it: u8 or u16 entries
+        try:
+            out["settings_jump_width"] = _dispatch(c)[3]
         except M.MachOError as e:
             problems.append(f"fields: win arm64: {e}")
     return out
