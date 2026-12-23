@@ -3098,34 +3098,92 @@ def _smol_funcs(img, text):
 _TEXT_SIZES = bytes.fromhex("000080410000b041")
 
 
-def sym_msg_text_build(img):
-    """fn(parent node, &env) -> node: adds a message's text (and what follows it) to the content
-    column under the author header; env+8 points at MessageContentProps (message id at +0x1f8 on
-    2.0.101321 and 2.0.101652, fields.py content_props_message_id). The one function called by
-    the message body builder (the only function using "age-verification-retry"), directly
-    (2.0.101652) or through a thunk (2.0.101321), that sets the text's font sizes 16 and 22 as one
-    immediate. 0x6baa7f2 on 2.0.101321, 0x6fdcfb6 on 2.0.101652."""
-    bodies = funcs_referencing(img, "age-verification-retry")
-    if len(bodies) != 1:
-        raise PatchError(f"msg_text_build: expected 1 message body builder, found {len(bodies)}")
-    b, e = bodies.pop()
-    hits = set()
-    for t in set(_calls_in(img, b, e)):
+def _message_text(img):
+    """{"fn", "id"}: msg_text_build(parent node, &env) -> node, which adds a message's text (and what
+    follows it) to the content column under the author's header (ui/message_top.cpp), and where
+    MessageContentProps, at env + 8, has the message's id.
+
+    There is one function that starts with `mov rax, [env]; cmp byte ptr [rax], 0; je` (nothing to
+    show), sets the text's font sizes 16 and 22 as one immediate and 14 as another, and hands the
+    message's id on: `mov rdx, qword ptr [props + ID]` before a call. Until 2.0.101652 the message body
+    builder ("age-verification-retry") called it; on 2.0.101989 that was split up, so it is not asked
+    here. 0x6baa7f2 on 2.0.101321, 0x6fdcfb6 on 2.0.101652 (id at +0x1f8 on all)."""
+    cache = img.__dict__.setdefault("_message_text", {})
+    if cache:
+        return cache
+    starts = set()
+    for m in re.finditer(re.escape(_TEXT_SIZES), _text_bytes(img)):
         try:
-            tb, te = img.func_of(t)
+            starts.add(img.func_of(img.text_rva + m.start()))
         except PatchError:
+            pass
+    hits = set()
+    for b, e in starts:
+        ins = img.disasm(b, e)
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        k = next((k for k, o in enumerate(ops[:20]) if o == ("mov", "rax, qword ptr [rdx]")), None)
+        if k is None or ops[k + 1] != ("cmp", "byte ptr [rax], 0") or ops[k + 2][0] != "je" \
+                or not any(m == "mov" and o.startswith("dword ptr [") and o.endswith(", 0x41600000") for m, o in ops):
             continue
-        if tb != t:
-            continue
-        for c in [t] if te - tb >= 0x80 else _calls_in(img, tb, te):
-            try:
-                cb, ce = img.func_of(c)
-            except PatchError:
+        ids = _handed_on(ins, _props_of_env(ins))
+        if len(ids) == 1:
+            hits.add((b, ids.pop()))
+    fn, at = _one(hits, "msg_text_build")
+    # message_top.cpp passes on the four in registers. A fifth would be read from Cinder's stack.
+    if _stack_args(img, fn) != 4:
+        raise PatchError(f"msg_text_build: {fn:#x} reads more than the registers' arguments ({_stack_args(img, fn)})")
+    cache.update(fn=fn, id=at)
+    return cache
+
+
+def _props_of_env(ins):
+    """{(k, reg)}: where a function loads env's second qword, the props, into a register: from a copy of
+    env + 8 it made in its frame, 16 bytes at a time (2.0.101652) or with rep movsq (2.0.101989)."""
+    slots, vec, out = {"[rdx + 8]"}, set(), set()
+    for k, x in enumerate(ins[:60]):
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic in ("movups", "movaps"):
+            if src == "xmmword ptr [rdx + 8]":
+                vec.add(dst)
+            elif src in vec:
+                slots.add(dst.partition("ptr ")[2])
+            else:
+                vec.discard(dst)
+        elif x.mnemonic == "rep movsq":
+            before = [(y.mnemonic, y.op_str) for y in ins[max(0, k - 8):k]]
+            to = next((m[1] for op, o in before if op == "mov" and (m := re.match(r"rdi, (\w+)$", o))), None)
+            if ("add", "rdx, 8") in before and ("mov", "rsi, rdx") in before and to:
+                slots |= {f"[{to}]"} | {o.partition(", ")[2] for op, o in before if op == "lea" and o.startswith(to + ", ")}
+        elif x.mnemonic == "mov" and src.startswith("qword ptr ") and src[len("qword ptr "):] in slots:
+            out.add((k, dst))
+    return out
+
+
+def _handed_on(ins, props):
+    """{offset}: the qwords far into the props that go to a call as its second argument, `mov rdx, qword
+    ptr [props + N]` with nothing writing rdx or the props' register before the call."""
+    out = set()
+    for start, reg in props:
+        for k in range(start + 1, len(ins)):
+            dst, _, src = ins[k].op_str.partition(", ")
+            if dst == reg and ins[k].mnemonic not in ("cmp", "test", "push"):
+                break
+            m = re.match(rf"qword ptr \[{reg} \+ (0x[0-9a-f]{{3}})\]$", src)
+            if ins[k].mnemonic != "mov" or dst != "rdx" or not m:
                 continue
-            o = img.rva_to_off(cb)
-            if cb == c and _TEXT_SIZES in bytes(img.data[o:o + ce - cb]):
-                hits.add(c)
-    return _one(hits, "msg_text_build")
+            for y in ins[k + 1:k + 40]:
+                if y.mnemonic == "call":
+                    out.add(int(m[1], 16))
+                if y.mnemonic in ("call", "ret") or y.mnemonic.startswith("j") or y.op_str.partition(", ")[0] in ("rdx", "edx", "dl"):
+                    break
+    return out
+
+
+def sym_msg_text_build(img):
+    return _message_text(img)["fn"]
+
+
+DERIVED_FIELDS["content_props_message_id"] = lambda img: _message_text(img)["id"]
 
 
 def _node_api(img):
@@ -3184,8 +3242,40 @@ def _node_api(img):
     keyed = _one(keyed, "node api: keyed element call in its wrapper")
     if len(_callers(img, keyed)) < 10 or len(_callers(img, add_cached)) < 50 or len(_call_sites(img, new_node)) < 500:
         raise PatchError("node api: a found call is not as widely used as the node API is")
+    # message_top.cpp makes the block and the element itself, in buffers of 0x200 and 0x400 bytes.
+    sizes = {"block": _moved_bytes(img, keyed), "element": _moved_bytes(img, add_cached)}
+    if sizes["block"] > 0x200 or sizes["element"] > 0x400:
+        raise PatchError(f"node api: the block has {sizes['block']:#x} bytes and the element {sizes['element']:#x}, "
+                         "more than message_top.cpp has room for")
+    img._node_api_sizes = sizes
     img._node_api = {"new_node": new_node, "add_cached": add_cached, "keyed_element": keyed}
     return img._node_api
+
+
+def _node_sizes(img):
+    """{"block", "element"}: how many bytes keyed_element and add_cached move out of what they are given."""
+    _node_api(img)
+    return img._node_api_sizes
+
+
+def _moved_bytes(img, fn, below=False):
+    """The size of the one large struct a small function moves: `mov r8d, N; ..; call memcpy`, or
+    `mov ecx, N; ..; rep movsb` (movsq: N times 8). 2.0.101321's add_cached has its first call do it."""
+    ins, sizes = img.disasm(*img.func_of(fn)), set()
+    for k, x in enumerate(ins):
+        m = re.match(r"(r8d|ecx), (0x[0-9a-f]+)$", x.op_str) if x.mnemonic == "mov" else None
+        if not m:
+            continue
+        move = next((y.mnemonic for y in ins[k + 1:k + 8] if y.mnemonic == "call" or y.mnemonic.startswith("rep movs")), "")
+        n = int(m[2], 16)
+        if (m[1] == "r8d") == (move == "call") and move:
+            n *= 8 if move == "rep movsq" else 1
+            if n >= 0x80:
+                sizes.add(n)
+    first = next((int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")), None)
+    if not sizes and first is not None and not below:
+        return _moved_bytes(img, first, below=True)
+    return _one(sizes, f"node api: the size {fn:#x} moves")
 
 
 _APP_API_CHAT =("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"

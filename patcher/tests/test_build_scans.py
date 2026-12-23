@@ -53,6 +53,7 @@ EXPECTED = {
         "derived": {
             "window_content_masks": None,
             "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
+            "content_props_message_id": 0x1f8,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
             "settings_prev_off": 0x1d0, "ui_button_size": 0x330, "ui_button_slot": 0x2c0,
             "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
@@ -89,6 +90,7 @@ EXPECTED = {
         "derived": {
             "window_content_masks": 0x2cd0,
             "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
+            "content_props_message_id": 0x1f8,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
             "settings_prev_off": 0x1c0, "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
             "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8, "render_image_shift": 0,
@@ -130,6 +132,7 @@ EXPECTED = {
             "channel_list_click": 0x3c14e66, "channel_list_label": 0x3be9db6,
             "menu_emoji_open": 0x11faacc1, "menu_emoji_click": 0x11fb8670, "menu_emoji_build": 0x7bcb25d,
             "composer_sticker_draft": 0x79b2ccc,
+            "msg_text_build": 0x7e68cfc,
             "sound_play": 0x9b7c214, "sound_send": 0x9b7cc9d,
             "voice_sound_play": 0x9b7d674, "voice_sound_loop": 0x9b7bafc,
             "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
@@ -145,6 +148,7 @@ EXPECTED = {
         "derived": {
             "window_content_masks": 0x2e68,
             "idle_timer_ms": 0x20, "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
+            "content_props_message_id": 0x1f8,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
             "settings_prev_off": 0x1e0, "ui_style_box": 0x448, "theme_def_id": 0xc24, "ui_element_id": 0x3c8, "menu_user_by_kind": 1,
             "ui_redraw_msg": 0x404, "ui_redraw_token": 0x1b20, "render_image_shift": 8,
