@@ -565,8 +565,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     http_install();
     { extern void rest_install(); rest_install(); }
     {
-        extern bool cinder_rest_hooks_on(); extern bool cinder_url_rewrites_on();   // core/http.cpp
-        for (const char* f : {"http.request", "http.response", "http.block", "message.send"}) cinder_feature(f, cinder_rest_hooks_on());
+        extern bool cinder_rest_hooks_on(); extern bool cinder_rest_bodies_on(); extern bool cinder_url_rewrites_on();   // core/http.cpp
+        for (const char* f : {"http.response", "http.block"}) cinder_feature(f, cinder_rest_hooks_on());
+        for (const char* f : {"http.request", "message.send"}) cinder_feature(f, cinder_rest_bodies_on());
         cinder_feature("http.url", cinder_rest_hooks_on() && cinder_url_rewrites_on());
     }
     if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') {
@@ -649,10 +650,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
     // channel, text, len) and its send-path caller handles the outcome the same way.
     {
-        extern bool composer_install(); extern bool cinder_rest_hooks_on();
+        extern bool composer_install(); extern bool cinder_rest_bodies_on();
         const bool at_enter = composer_install();
         cinder_feature("composer.refuse", at_enter);
-        cinder_feature("commands", at_enter || cinder_rest_hooks_on());   // else out of the outgoing request (js/cinder.js httpBody)
+        cinder_feature("commands", at_enter || cinder_rest_bodies_on());   // else out of the outgoing request (js/cinder.js httpBody)
     }
     // A picked sticker, sent or put in the message box: only on the builds it lists itself.
     { extern bool composer_sticker_install(); cinder_feature("composer.stickerToDraft", composer_sticker_install()); }

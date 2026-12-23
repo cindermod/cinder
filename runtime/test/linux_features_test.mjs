@@ -25,6 +25,8 @@ const vpcore = read("core/vpcore.cpp");
 for (const m of vpcore.matchAll(/cinder_feature\("([\w.]+)"/g)) recorded.add(m[1]);
 for (const m of vpcore.matchAll(/for \(const char\* \w+ : \{([^}]*)\}\) cinder_feature\((.)/g))
     for (const [, f] of m[1].matchAll(/"([\w.]+)"/g)) recorded.add(m[2] === "(" ? `menu.${f}` : f);
+for (const f of ["http.request", "message.send", "commands"])   // a body can only be changed, or a command kept back, where the body's own hook is in
+    ok(`${f}: needs the hook on a request's body`, vpcore.split("\n").some(l => l.includes(`"${f}"`) && l.includes("cinder_feature(") && l.includes("cinder_rest_bodies_on()")));
 const C0 = bootCinder({ now: () => 1000 });
 check("core/vpcore.cpp records each of them, and nothing cinder.js doesn't know", [Object.keys(FEATURE_SYMBOLS).filter(f => !recorded.has(f)), [...recorded].filter(f => !C0.host.features().includes(f) && !f.startsWith("hook."))], [[], []]);
 
