@@ -1814,6 +1814,7 @@ MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_a
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "start.lock", "start.stock", "start.ready", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
+START_MARKS = ("start.lock", "start.stock", "start.ready")   # all there is in runtime when the first start of all failed
 RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}")   # what a helper of the launcher said (mktemp), when it was killed before it was logged
 
 
@@ -1843,9 +1844,11 @@ def our_folders(root):
         updates = bool(stages(root))
     except OSError:
         updates = True   # (it cannot be read: remove_folder says so)
+    # (names anybody could give a file: they only count beside an install)
+    installed = has(".", "linux.json") or has("app", *APP_LAST)
     return {d for d in APP_FOLDERS if has(d, *APP_LAST)} | \
         ({"updates"} if updates else set()) | \
-        ({"runtime"} if has("runtime", *RUNTIME_FILES[-4:]) else set()) | \
+        ({"runtime"} if has("runtime", *RUNTIME_FILES[-4:]) or (has("runtime", *START_MARKS) and installed) else set()) | \
         ({"venv"} if is_old_scanner_venv(os.path.join(root, "venv")) else set()) | \
         ({"venv" + REMOVING} if is_folder(os.path.join(root, "venv" + REMOVING)) else set())
 
