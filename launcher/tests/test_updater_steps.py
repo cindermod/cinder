@@ -91,7 +91,8 @@ def chosen(name, steps, hits, short):
     """(mode, number, step) of every fault to make. After each mode it says how many there were and which
     ones the code never came to (pytest -s shows it). hits: the caller adds the number of each step that failed. short(mode, step): whether the short list has it."""
     for mode in faults.MODES:
-        every = [(n, step) for n, step in enumerate(steps, 1) if mode != "half" or step.startswith("write ")]
+        every = [(n, step) for n, step in enumerate(steps, 1)      # (nothing is ever written into a lock file)
+                 if mode != "half" or step.startswith("write ") and not step.endswith(".lock")]
         some = [(n, step) for n, step in every if not SHORT or short(mode, step)]
         hits.clear()
         for n, step in some:
