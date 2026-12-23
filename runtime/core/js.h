@@ -34,8 +34,9 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len);
 // A presence (op 2, 3) went out as it came although it should have been changed: logs it and tells the user.
 void cinder_js_presence_unchecked(int op, const char* why);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
-// Returns the replacement frame, or "" to leave it unchanged.
-std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len);
+// Returns the replacement frame, or "" to leave it unchanged. *shown: the replacement as plugins may
+// see it, "" where that is the same text (core/token_guard.h).
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown);
 // CINDER_DIAG: rewrites that waited for the JS lock and the longest wait (other events, READY) since
 // the last call, and how many gave up (the frame went on unchanged) since start.
 void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready_max_ms, unsigned* skipped);
