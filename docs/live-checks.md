@@ -87,6 +87,26 @@ several lines, one with a spoiler in an embed, and an image marked as spoiler.
 8. Plugin off: the ones it opened are hidden again, Ctrl+click does nothing.
 The log has `spoilers: hook MH_OK`.
 
+## AccountPanelServerProfile
+Windows, 2.0.101989. In a server, then in a DM. The account row is the line bottom left with your avatar,
+name, status and the mute, deafen and settings buttons.
+1. Plugin on: right-click your name. A menu with "View Server Profile" opens at the mouse, and it opens
+   your profile in that server. In a DM the item is there but disabled.
+2. The row sits exactly where it does with the plugin off, and so does the channel list above it.
+3. At 100 %, 125 % and 150 % Windows scaling, each of these does the same as with the plugin off:
+   - a left click on the avatar or the name opens the account popout, and its status menu works;
+   - a left click on mute, deafen and settings, and Tab and Enter on them;
+   - a middle click opens no menu.
+   A right-click anywhere on the row, its top edge too, opens the plugin's menu.
+4. In a voice channel, the panel with the channel's name, disconnect and the camera and screen buttons
+   shows above the row. Right: a right-click on the row opens the menu, on that panel it opens none,
+   and all the panel's buttons work with a left click. Wrong: the menu opens from the panel, a button
+   there does nothing, or the row no longer opens the menu. Leave the call: as in step 1.
+5. With SpotifyControls on and a song playing: its player and the menu both work.
+6. Under an open modal or popout: no menu. Plugin off: no menu, without a restart.
+The log has `ui: right-click layer over the account panel's row is in (64 px)` once, when the panel is
+first drawn with the plugin on, and no `right-click layer failed`.
+
 ## StickerPaste
 Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
