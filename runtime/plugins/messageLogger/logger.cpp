@@ -148,6 +148,19 @@ size_t kept_attachments(const json& full) {
     return n;
 }
 
+// Discord gives pictures and videos a size.
+bool is_picture(const json& a) {
+    return a.is_object() && a.value("width", json()).is_number() && a.value("height", json()).is_number();
+}
+
+// Those of them that are no picture or video.
+size_t kept_files(const json& full) {
+    size_t n = 0;
+    if (auto at = full.find("attachments"); at != full.end() && at->is_array())
+        for (const json& a : *at) n += a.is_object() && a.contains("_cinder_deleted") && !is_picture(a);
+    return n;
+}
+
 Cached* find(const std::string& id) {
     auto it = g_cache.find(id);
     return it == g_cache.end() ? nullptr : &it->second;
@@ -165,9 +178,29 @@ void set_red(const std::string& id, bool on) {
     if (on) g_red.insert(n);
     else g_red.erase(n);
 }
+// The pictures and videos of the messages an edit took one out of (keep_attachments): under g_red_mu too.
+std::unordered_map<uint64_t, std::vector<GreyAttachment>> g_gone_of;
+bool (*g_can_grey)() = nullptr;
+bool (*g_can_red_row)() = nullptr;
+void note_gone(const std::string& id, const json& full) {
+    const uint64_t n = strtoull(id.c_str(), nullptr, 10);
+    std::vector<GreyAttachment> pictures;
+    bool gone = false;
+    if (auto at = full.find("attachments"); at != full.end() && at->is_array()) {
+        for (const json& a : *at) {
+            if (!is_picture(a)) continue;
+            pictures.push_back({a["width"].get<float>(), a["height"].get<float>(), a.contains("_cinder_deleted")});
+            gone |= pictures.back().removed;
+        }
+    }
+    std::lock_guard<std::mutex> lk(g_red_mu);
+    if (n && gone) g_gone_of[n] = std::move(pictures);
+    else g_gone_of.erase(n);
+}
 
 void put(const std::string& id, json full) {
     set_red(id, false);
+    note_gone(id, full);
     if (Cached* c = find(id)) {
         g_order.erase(c->lru);
         g_cache.erase(id);
@@ -653,11 +686,13 @@ std::string process(const std::string& t, json& frame, std::vector<std::string>&
         if (!d.contains("content") || !d["content"].is_string()) {
             // embed unfurl etc.: merge so the cached copy stays current
             for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
+            note_gone(id, c->full);
             return pass(d, kept);
         }
         std::string before = c->original, after = d["content"].get<std::string>();
         json prev_edited = c->full.value("edited_timestamp", json());   // when `before` was written
         for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
+        note_gone(id, c->full);
         if (before == after) return pass(d, kept);
         c->original = after;
         // Discord's text goes to Phoenix as it is (the frame passes through), so no history is in
@@ -902,6 +937,24 @@ uint32_t msglog_row_tint(uint64_t id) {
     return msglog_overlay() ? 0xF0474726 : 0;   // deleteStyleOverlay.css: hsl(0 85% 61%) at 15%
 }
 
+void msglog_set_can_grey(bool (*can)()) { g_can_grey = can; }
+
+GreyImages msglog_row_images(uint64_t id, std::vector<GreyAttachment>* attachments) {
+    GreyImages which = GreyImages::all;
+    {
+        std::lock_guard<std::mutex> lk(g_red_mu);
+        if (!g_red.count(id)) {
+            auto it = g_gone_of.find(id);
+            if (it == g_gone_of.end()) return GreyImages::none;
+            which = GreyImages::removed;
+            *attachments = it->second;
+        }
+    }
+    return cinder_plugin_enabled("MessageLogger", true) ? which : GreyImages::none;
+}
+
+void msglog_set_can_red_row(bool (*can)()) { g_can_red_row = can; }
+
 std::string msglog_toggle_highlight(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
@@ -928,6 +981,7 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
         g_order.erase(c->lru);
         g_cache.erase(id);
         set_red(id, false);
+        note_gone(id, json::object());
         return dump_frame("MESSAGE_DELETE", d);
     }
     // An edited message (or a deleted one where Cinder cannot take the row away, macOS: it stays
@@ -942,6 +996,7 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
         json left = json::array();
         for (json& a : c->full["attachments"]) if (!a.is_object() || !a.contains("_cinder_deleted")) left.push_back(std::move(a));
         c->full["attachments"] = std::move(left);
+        note_gone(id, c->full);
     }
     if (!c->full.value("_cinder_in_content", false) && !gone) return {};
     c->full.erase("_cinder_in_content");
@@ -960,7 +1015,9 @@ std::string msglog_update_frame(const std::string& id, const std::string& conten
 }
 
 std::string msglog_entries_json(const std::string& channel_id) {
-    const bool overlay = msglog_overlay();   // the row itself is red: no label
+    // The row is red, or all of its text is: no label, as in Vencord.
+    const bool grey = g_can_grey && g_can_grey();
+    const bool shown = msglog_overlay() || (g_styled && g_can_red_row && g_can_red_row());
     std::lock_guard<std::mutex> lk(g_mu);
     json out = json::object();
     for (const auto& [id, c] : g_cache) {
@@ -979,8 +1036,8 @@ std::string msglog_entries_json(const std::string& channel_id) {
         e["timestamp"] = c.full.value("timestamp", json());
         e["firstEditTimestamp"] = c.full.value("_cinder_first_edit", c.full.value("timestamp", json()));
         e["deleted"] = deleted;
-        e["deletedAttachments"] = gone;
-        e["label"] = deleted && !overlay && !c.full.value("_cinder_hl_off", false) && !c.full.value("_cinder_marked", false);
+        e["deletedAttachments"] = grey ? kept_files(c.full) : gone;   // the line under the message: what isn't grey
+        e["label"] = deleted && !shown && !c.full.value("_cinder_hl_off", false) && !c.full.value("_cinder_marked", false);
         out[id] = e;
     }
     return out.dump(-1, ' ', false, json::error_handler_t::replace);

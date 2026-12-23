@@ -11,6 +11,7 @@ pub mod modal;
 pub mod native;
 pub mod navmenus;
 pub mod net;
+pub mod pictures;
 pub mod settings;
 pub mod sites;
 pub mod text;
@@ -152,6 +153,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("click_msg_edit_handler", "menus", clicks::symbol),
     ("click_msg_reply_handler", "menus", clicks::symbol),
     ("chat_pane_type_id", "menus", clicks::symbol),
+    ("paint_image", "native", pictures::symbol),
+    ("div_element_paint", "native", pictures::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first

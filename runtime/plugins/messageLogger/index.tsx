@@ -33,7 +33,7 @@ interface Entry {
     timestamp?: string;            // when it was sent
     firstEditTimestamp?: string;   // when the oldest logged version was written (Vencord's MLMessage)
     deleted: boolean;
-    deletedAttachments?: number;   // pictures and files an edit took out, kept in the message
+    deletedAttachments?: number;   // what an edit took out and nothing shows: files, and pictures where they aren't drawn grey
     label: boolean;   // draw "deleted" (nothing in the message is red: no text, no paint hook, or macOS)
 }
 
@@ -266,7 +266,8 @@ function HistoryModal({ modalProps, message, entry }: { modalProps: any; message
     );
 }
 
-// Vencord marks a deleted picture itself; Phoenix draws it as before, so a line under it says so.
+// Vencord marks a deleted picture itself, and on Linux Cinder can too (ui/grey_images.h). Where nothing shows it, a line under it
+// says so.
 function renderDeleted({ message }: { message: any; }) {
     const entry = entryOf(message);
     const files = entry?.deletedAttachments ?? 0;

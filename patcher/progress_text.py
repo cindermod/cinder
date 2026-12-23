@@ -181,6 +181,7 @@ DESCRIPTIONS = {
     "paint_line": "the code that draws a text line",
     "text_align_x": "the text alignment",
     "paint_image": "the image painter",
+    "div_element_paint": "the painter of a box",
     "display_name_paint": "the styled name painter",
     "display_name_paint_40": "the styled name painter",
     "display_name_glyphs": "the styled name's letters",

@@ -307,14 +307,17 @@ hides a missing redraw.
 
 ## MessageLogger: overlay, bulk deletes, attachments
 Windows and Linux, 2.0.101989, with the alt in a server only the test accounts read.
-1. The alt sends a text and a picture without text, then deletes both: the text turns red, the picture
-   gets the "deleted" label.
+1. The alt sends a text, a picture without text, a link alone and a server emoji alone, then deletes them. Linux:
+   text, link and times turn red, the picture and the emoji grey; the avatar, server tag and role icon keep
+   their colours, and nothing says "deleted". Windows: the text turns red, the others get the "deleted" label.
+   Linux: with the mouse on a grey picture its colours are back, and gone again when it leaves.
 2. Set "The style of deleted messages" to "Red overlay": both rows get a red background over their full
-   width at once, the text has its normal colour, the label is gone. Hovering the row looks normal.
+   width at once, the text has its normal colour, the label is gone (Linux: the pictures stay grey). Hovering the row looks normal.
 3. Right-click one, Toggle Deleted Highlight: the red goes, and comes back the second time. Set the style
    back to "Red text": as in step 1.
 4. A bot (or a ban with "delete the last hour") deletes several of the alt's messages at once: all stay and
    are marked. On Linux some may stay plain until the next event arrives.
-5. The alt edits a message with two pictures and takes one out: both stay, "1 attachment deleted" under it.
+5. The alt edits a message with two pictures and takes one out: both stay. Linux: that one is grey. Windows:
+   "1 attachment deleted" under the message, as for a file on both.
    Clear Message History takes the second one away.
 6. Dismiss a bot's "Only you can see this" answer: it goes.

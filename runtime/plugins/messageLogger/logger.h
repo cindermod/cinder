@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "json.hpp"
+#include "ui/grey_images.h"
 
 struct MsgLogStats {
     size_t cached = 0, in_cache = 0, deletes_logged = 0, deletes_uncached = 0, edits_logged = 0, parse_errors = 0,
@@ -30,6 +31,14 @@ void msglog_set_can_overlay(bool (*can)());
 bool msglog_overlay();
 // The colour behind a message's row, 0xRRGGBBAA, 0 for none. Cheap: asked for every row drawn.
 uint32_t msglog_row_tint(uint64_t id);
+// How a message's pictures are drawn, where that can be chosen (native.cpp says whether; ui/grey_images.h): a deleted
+// message's all without their colours, an edited one's only where an edit took them out, for which attachments gets the
+// message's pictures and videos. Asked while a row is drawn.
+void msglog_set_can_grey(bool (*can)());
+GreyImages msglog_row_images(uint64_t id, std::vector<GreyAttachment>* attachments);
+// Whether all the text of a deleted message's row turns red (render.cpp), its time and links too. Then the "deleted"
+// label isn't needed, whatever the message is made of.
+void msglog_set_can_red_row(bool (*can)());
 // MESSAGE_UPDATE dispatch frame for a cached message with the given content, "" if not cached.
 std::string msglog_update_frame(const std::string& id, const std::string& content);
 

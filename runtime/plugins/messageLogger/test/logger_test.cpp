@@ -343,6 +343,49 @@ int main() {
         check(c["t"] == "MESSAGE_UPDATE" && ids(c) == "1 " && entry("900", "170").is_null(), "clear history takes the deleted ones away");
         message("MESSAGE_CREATE", "171", "41", "mine", json::array({file("1")}));
         check(message("MESSAGE_UPDATE", "171", "41", "mine", json::array()).is_discarded(), "the user's own message: as Discord sends it");
+        {   // Where pictures can be drawn grey (Linux), they are, and nothing says "deleted".
+            static bool can = true;
+            msglog_set_can_grey([] { return can; });
+            msglog_set_can_red_row([] { return can; });
+            auto picture = [&](const char* id, int w) { json a = file(id); a["width"] = w; a["height"] = 30; return a; };
+            // "" where the message keeps its colours, "all", or its pictures' widths with a - on those an edit took out.
+            auto images = [](uint64_t id) {
+                std::vector<GreyAttachment> files;
+                const GreyImages which = msglog_row_images(id, &files);
+                if (which != GreyImages::removed) return std::string(which == GreyImages::all && files.empty() ? "all" : "");
+                std::string s;
+                for (const GreyAttachment& f : files) s += (s.empty() ? "" : " ") + std::string(f.removed ? "-" : "") + std::to_string((int)f.w);
+                return s;
+            };
+            message("MESSAGE_CREATE", "173", "45", "pics", json::array({picture("11", 40), picture("12", 50), file("13")}));
+            check(images(173).empty(), "grey: a message that is there keeps its colours");
+            message("MESSAGE_UPDATE", "173", "45", "pics", json::array({picture("11", 40), file("13")}));
+            check(images(173) == "40 -50", "grey: only the picture an edit took out");
+            check(entry("900", "173")["deletedAttachments"] == 0, "... with no line under the message");
+            message("MESSAGE_UPDATE", "173", "45", nullptr, json::array({picture("11", 40)}));
+            check(entry("900", "173")["deletedAttachments"] == 1 && images(173) == "40 -50", "a file that is no picture still gets the line");
+            msglog_clear_history("173");
+            check(images(173).empty(), "grey: clear history forgets them");
+            message("MESSAGE_CREATE", "174", "45", "", json::array({picture("14", 40)}));
+            check(content_of(del("174")).empty() && images(174) == "all" && entry("900", "174")["label"] == false,
+                  "grey: a deleted picture has no label");
+            can = false;
+            check(entry("900", "174")["label"] == true, "... but one where the row can't turn red");
+            can = true;
+            msglog_toggle_highlight("174");
+            check(images(174).empty(), "grey: toggle highlight gives the colours back");
+            msglog_toggle_highlight("174");
+            settings(R"("deleteStyle":"overlay")");
+            check(images(174) == "all", "grey: with the red overlay too");
+            msglog_set_styled(false);
+            settings("");
+            check(entry("900", "174")["label"] == true, "without red text the label stays: words would have no sign");
+            msglog_set_styled(true);
+            msglog_clear_history("174");
+            check(images(174).empty(), "grey: cleared");
+            msglog_set_can_red_row(nullptr);
+            msglog_set_can_grey(nullptr);
+        }
         settings(R"("logDeletedAttachments":false)");
         message("MESSAGE_CREATE", "172", "45", "x", json::array({file("1")}));
         check(message("MESSAGE_UPDATE", "172", "45", "x", json::array()).is_discarded(), "logDeletedAttachments off: as Discord sends it");
@@ -367,8 +410,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 39 && s.deletes_logged == 25 && s.deletes_uncached == 6 && s.edits_logged == 11 && s.parse_errors == 1 &&
-          s.frames_rewritten == 27 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 41 && s.deletes_logged == 26 && s.deletes_uncached == 6 && s.edits_logged == 11 && s.parse_errors == 1 &&
+          s.frames_rewritten == 30 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};

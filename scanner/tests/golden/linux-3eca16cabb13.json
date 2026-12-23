@@ -476,6 +476,10 @@
     "chat_pane_type_id": {
       "rva": 24076016,
       "head": "7be0f60259e3898ad9590c6f70bbbd26"
+    },
+    "paint_image": {
+      "rva": 368159136,
+      "head": "554157415641554154534881ec680300"
     }
   },
   "fields": {
