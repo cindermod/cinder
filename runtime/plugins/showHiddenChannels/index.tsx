@@ -26,7 +26,7 @@
  */
 
 import { sendBotMessage } from "@api/Commands";
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, savedValue } from "@api/Settings";
 import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
@@ -524,7 +524,7 @@ export default definePlugin({
 
     start() {
         // Cinder stored this choice as "all" / "voice" / "voiceWithUsers" before it used Vencord's values.
-        const old = { all: ChannelFilter.All, voice: ChannelFilter.VoiceChannels, voiceWithUsers: ChannelFilter.VoiceChannelsWithUsers }[settings.store.channelFilter as any];
+        const old = { all: ChannelFilter.All, voice: ChannelFilter.VoiceChannels, voiceWithUsers: ChannelFilter.VoiceChannelsWithUsers }[savedValue("ShowHiddenChannels", "channelFilter") as string];
         if (old !== undefined) settings.store.channelFilter = old;
         running = true;
         selected = { id: null, at: 0, opened: false };
