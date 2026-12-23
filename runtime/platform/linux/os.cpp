@@ -206,9 +206,7 @@ std::string os_pick_file(const std::string& title, std::string& error) {
     return os_pick_file_ex(false, title, "", "", error);
 }
 
-bool os_app_focused() { return false; }
-
-// os_decode_image: platform/linux/image.cpp.
+// os_decode_image: platform/linux/image.cpp. os_app_focused and plugin keybinds: platform/linux/keys.cpp.
 
 // ---------------------------------------------------------------- notify.h
 // notify-send (libnotify). A click on the notification runs on_click, as on Windows: with a
@@ -268,11 +266,6 @@ void cinder_open_url_direct(const std::string& u) {
     const char* a[] = {"xdg-open", u.c_str(), nullptr};
     if (!os_spawn(a)) vp_log("links: xdg-open could not start");
 }
-// Key history comes from Phoenix's window messages on Windows; not tracked on Linux.
-bool cinder_key_pressed_within(int, unsigned) { return false; }
-// Plugin keybinds (core/links.cpp on Windows): not ported, so plugins get no onKeyDown here.
-void cinder_key_want(int, int, bool) {}
-void cinder_set_key_listener(void (*)(int, int, bool)) {}
 
 // ---------------------------------------------------------------- crash log / settings window
 void crashlog_install() {}   // faults outside guarded blocks go to Phoenix's own crash handler

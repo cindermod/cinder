@@ -1099,7 +1099,8 @@ JSValue n_key_pressed_within(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewBool(ctx, cinder_key_pressed_within(vk, (unsigned)ms));
 }
 
-// __native.keyWant(vk, mods, on): count a plugin keybind in or out (core/links.cpp swallows it).
+// __native.keyWant(vk, mods, on): count a plugin keybind in or out (core/links.cpp or
+// platform/linux/keys.cpp swallows it).
 JSValue n_key_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     int32_t vk = 0, mods = 0;
     if (argc < 3 || JS_ToInt32(ctx, &vk, argv[0]) || JS_ToInt32(ctx, &mods, argv[1])) return JS_FALSE;
