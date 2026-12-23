@@ -35,6 +35,7 @@
 
 #include "core/log.h"
 #include "core/log_clean.h"
+#include "core/hook_batch.h"
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys);   // core/js.cpp
 
 namespace {
@@ -490,7 +491,7 @@ bool click_actions_install() {
     if (row_id < 0) { vp_log("clicks: the row's message id offset is unknown on this build, message clicks off"); return false; }
     g_row_id = (size_t)row_id;
     MH_STATUS st = MH_CreateHook(g_fn[S_ROW], (void*)&row_render_hook, (void**)&g_row_orig);
-    if (st == MH_OK) st = MH_EnableHook(g_fn[S_ROW]);
+    if (st == MH_OK) st = cinder_enable_hook(g_fn[S_ROW]);
     vp_log("clicks: row render hook @ +%#llx: %s (shift at window+%#zx, message id at row+%#zx)",
            (unsigned long long)(g_fn[S_ROW] - exe), MH_StatusToString(st), g_shift_off, g_row_id);
     g_on = st == MH_OK;

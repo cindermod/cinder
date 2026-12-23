@@ -10,7 +10,7 @@
 //   5. runs "Cinder.exe --build-only" once, so the first start does not have to patch.
 // Uninstall removes the shortcuts, the Apps & Features entry, Cinder\app, Cinder\builds and the files
 // the launcher and the installers keep (kOurDirs, kOurFiles). Settings, plugin data, themes and logs
-// stay unless "Also delete my settings" is ticked. An install made by install.ps1 is undone by that
+// stay unless "also delete all data" is ticked. An install made by install.ps1 is undone by that
 // script first: only it knows how Discord's own shortcuts and links were. Nothing is deleted before
 // Discord has them back.
 // The official Discord install is never touched.
@@ -1416,19 +1416,22 @@ constexpr const wchar_t* kOurFiles[] = {
 // else stays, and the result names it: Cinder's folder also has things that are not Cinder's, like the key
 // a developer's PC signs patch maps with (map-signing, tools/mapkey.py).
 constexpr const wchar_t* kOurData[] = {
-    L"settings.json", L"settings.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
+    L"settings.json", L"settings.json.tmp", L"settings.json.damaged-<ms>-0", L"settings.json.damaged-<ms>-<nn>",
+    L"settings.json.last-good.json", L"settings.json.last-good.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
     L"msglog.jsonl", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
     L"import-vencord.json", L"import-vencord.imported.json", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
     L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
 
 // Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)
 // What changes in a name is exactly as Cinder writes it, so that no name somebody gave a file matches: <mkstemp> 8
-// characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time, <n> a number up to 999. The same rules as
+// characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time, <ms> one in milliseconds, <n> a number up to 999,
+// <nn> one up to 99 (neither is ever 0). The same rules as
 // install.ps1's Is-CinderName. (No file on Windows has a "<" in its name.)
 bool matches(const wchar_t* pattern, const wchar_t* name) {
     struct Part { const wchar_t *token, *chars; size_t min, max; };
     static constexpr Part kParts[] = {{L"<mkstemp>", L"0123456789abcdefghijklmnopqrstuvwxyz_", 8, 8}, {L"<guid>", L"0123456789abcdef", 32, 32},
-                                      {L"<seconds>", L"0123456789", 10, 10}, {L"<n>", L"0123456789", 1, 3}};
+                                      {L"<seconds>", L"0123456789", 10, 10}, {L"<ms>", L"0123456789", 13, 13},
+                                      {L"<n>", L"0123456789", 1, 3}, {L"<nn>", L"0123456789", 1, 2}};
     for (; *pattern && *pattern != L'<'; pattern++, name++)
         if (towlower(*pattern) != towlower(*name)) return false;
     if (!*pattern) return !*name;
@@ -2106,7 +2109,8 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
         RemoveDirectoryW(raw(home).c_str());
     }
     if (!own) stayed += L"\nCinder's folder was a link. Only the link was removed: the files are still in " + elsewhere;
-    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed." + stayed;
+    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed." +
+           (in_app ? L" Close this window to delete the last files." : L"") + stayed;
 }
 
 struct Job { bool install; bool flag; bool discord_goes; };
@@ -2173,10 +2177,13 @@ void start(bool install) {
         InvalidateRect(S.wnd, nullptr, FALSE);
         return;
     }
-    std::wstring ask = S.channel == 0 ? (S.purge ? L"Uninstall Cinder and delete its settings, plugins, plugin data and themes? This also deletes the data shared with Cinder PTB and Canary."
-                                                 : L"Uninstall Cinder? Your settings, plugins, plugin data and themes will stay on this PC.")
-                                      : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its remaining local files" : L"") +
-                                            L"? Shared settings and plugins will stay on this PC.";
+    // (stable's folder also holds what PTB and Canary share with it; their own folders in it stay)
+    std::wstring ask = S.channel == 0 ? (S.purge ? L"Uninstall Cinder and delete all its data?\n\nThis deletes the settings, plugins, themes, plugin data and logs in " + cinder_home() +
+                                                       L". Other files of yours in it stay; what is in its folders userplugins and themes goes too."
+                                                       L"\n\nCinder PTB and Canary use the same settings, plugins and themes. Their own folders, ptb and canary, stay too."
+                                                 : L"Uninstall Cinder? Your settings, plugins, themes and plugin data stay in " + cinder_home() + L".")
+                                      : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its own files in " + cinder_home() : L"") +
+                                            L"? Settings, plugins and themes are shared with Cinder and stay in " + cinder_root() + L".";
     bool discord_goes = false;
     if (!install && S.purge) {   // the Discord that Cinder downloaded is named, whether it goes too or stays
         kept::Discord d = kept::downloaded(cinder_home());
@@ -2345,7 +2352,7 @@ void paint(HWND w) {
         S.btn[kDesktop] = {m, y, m + px(260), y + px(26)};
         draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
         S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
-        draw_check(g, dc, kPurge, S.purge, L"Delete local data on uninstall");
+        draw_check(g, dc, kPurge, S.purge, S.channel == 0 ? L"Uninstall: also delete all data" : L"Uninstall: also delete its folder");
         S.btn[kAccess] = {};
         if (S.can_access != State::kNo) {
             y += px(30);

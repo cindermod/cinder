@@ -9,6 +9,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 
 bool channel_click_install();
 

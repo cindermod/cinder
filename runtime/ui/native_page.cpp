@@ -239,7 +239,8 @@ const void* const kClickVtable[6] = VTABLE(on_click);
 const void* const kSelectVtable[6] = VTABLE(on_select);
 // Vencord's "Notification Style" (Settings.notifications.useNative), saved as Cinder.notifications.
 const char* const kNotifStyles[3] = {"not-focused", "always", "never"};
-const char* const kNotifLabels[3] = {"Only use Desktop notifications when Discord is not focused",
+// (as js/@api/Notifications.js decides: one that does something when clicked needs a Desktop notification)
+const char* const kNotifLabels[3] = {"Desktop notifications when Discord is not focused, and for those you can click",
                                      "Always use Desktop notifications", "Always use Cinder notifications (Discord's toasts)"};
 int notif_style() {
     nlohmann::json n = cinder_setting("Cinder", "notifications");
@@ -318,7 +319,9 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         return;
     }
     const PluginDef* p = plugin_at(plugin_of(a));
-    if (kind_of(a) == K_ENABLE && p) {
+    if (kind_of(a) == K_ENABLE && p && p->off) {
+        // turned off for this version of Discord: the saved choice stays
+    } else if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
         vp_log("native page: %s enabled -> %d%s", p->name, (int)checked, ok ? "" : " (not saved)");
     } else if (kind_of(a) == K_BOOL && p) {
@@ -333,8 +336,8 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 // ------------------------------------------------------------------ backup & restore
 
 // Vencord's Backup & Restore page: settings as one JSON file. The export has Vencord's backup shape
-// ({"settings": {...}}) plus "cinder": 1; an import of a Cinder backup replaces settings.json (which
-// Cinder re-reads on change), a Vencord backup goes through the importer (same-name plugins get its
+// ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups.
+// A Vencord backup goes through the importer (same-name plugins get its
 // enabled state and matching option values). The file dialogs run on their own thread.
 #ifndef __APPLE__
 std::mutex g_backup_mu;
@@ -355,22 +358,12 @@ std::string read_file(const std::wstring& path, bool* ok) {
     return ss.str();
 }
 
-bool write_file_atomic(const std::wstring& path, const std::string& data) {
-    std::wstring tmp = path + L".tmp";
-    {
-        std::ofstream f(wpath(tmp), std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        f.write(data.data(), (std::streamsize)data.size());
-        if (!f) return false;
-    }
-    return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-}
-
 #ifndef _WIN32
 // A file picked in zenity's or kdialog's dialog, "" when cancelled or there is none.
 std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
     std::string err;
-    std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "", "*.json", err);
+    std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "",
+                                     save ? "*.json" : "*.json settings.json.damaged-*", err);   // (a copy Cinder's note names)
     if (!err.empty()) vp_log("backup: %s", err.c_str());
     return cinder_wide(p);
 }
@@ -381,7 +374,7 @@ std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_n
     HRESULT hr = CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(&dlg));
     if (FAILED(hr)) { vp_log("backup: file dialog unavailable (%08lx)", (unsigned long)hr); return L""; }
-    COMDLG_FILTERSPEC types[] = {{L"JSON files", L"*.json"}, {L"All files", L"*.*"}};
+    COMDLG_FILTERSPEC types[] = {{L"JSON files", save ? L"*.json" : L"*.json;settings.json.damaged-*"}, {L"All files", L"*.*"}};
     dlg->SetFileTypes(2, types);
     dlg->SetDefaultExtension(L"json");
     dlg->SetTitle(title);
@@ -413,7 +406,6 @@ DWORD WINAPI backup_thread(LPVOID param) {
 #ifdef _WIN32
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog is COM
 #endif
-    std::wstring settings = native_page_cinder_dir() + L"\\settings.json";
     if (do_export) {
         SYSTEMTIME t;
         GetLocalTime(&t);
@@ -421,12 +413,8 @@ DWORD WINAPI backup_thread(LPVOID param) {
         swprintf(name, 64, L"cinder-settings-backup-%04u-%02u-%02u.json", t.wYear, t.wMonth, t.wDay);
         std::wstring file = pick_file(true, L"Export Cinder settings", name);
         if (!file.empty()) {
-            bool ok;
-            nlohmann::json cur = nlohmann::json::parse(read_file(settings, &ok), nullptr, false);
-            if (!cur.is_object()) cur = nlohmann::json::object();
-            nlohmann::json out = {{"cinder", 1}, {"settings", cur}};
-            if (write_file_atomic(file, out.dump(4))) set_backup_status("Settings exported.");
-            else set_backup_status("Could not write the file.");
+            set_backup_status(cinder_settings_export_to(wpath(file)) ? "Settings exported."
+                : "Could not export settings. Check settings.json and choose a separate, writable file.");
         }
     } else {
         std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr);
@@ -435,12 +423,15 @@ DWORD WINAPI backup_thread(LPVOID param) {
             std::string text = read_file(file, &ok);
             nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
             if (!ok || !d.is_object()) set_backup_status("That file is not a settings backup.");
-            else if (d.contains("cinder") && d.contains("settings") && d["settings"].is_object() && d["settings"].contains("plugins")) {
-                if (write_file_atomic(settings, d["settings"].dump(4))) set_backup_status("Settings imported.");
-                else set_backup_status("Could not write settings.json.");
+            else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
+                set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
+            else if (d.contains("cinder")) {
+                if (cinder_settings_import(d)) set_backup_status("Settings imported.");
+                else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
             } else {
                 int n = cinder_import_vencord(text);
                 if (n < 0) set_backup_status("That file is not a Cinder or Vencord settings backup.");
+                else if (!cinder_settings_flush()) set_backup_status("Could not save imported settings. Check the Cinder folder.");
                 else set_backup_status("Vencord settings imported into " + std::to_string(n) + " plugin(s).");
             }
         }
@@ -1878,10 +1869,12 @@ std::string backup_status() {
 
 // Vencord's Backup & Restore tab, as a section: Cinder's settings category has no page left for it
 // (it borrows Phoenix's three staff pages, two on macOS).
-void build_backup(DivBuf& root) {
+void build_backup(DivBuf& root, const std::string& warning) {
     DivBuf sec;
     section(sec, "Backup & Restore");
-    info_card(sec, "Warning", {"Importing a settings file will overwrite your current settings."}, true);
+    const char* overwrite = "Importing a settings file will overwrite your current settings.";
+    if (warning.empty()) info_card(sec, "Warning", {overwrite}, true);
+    else info_card(sec, "Settings recovery", {pooled(warning), overwrite}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
     add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.",
@@ -2144,7 +2137,7 @@ void notif_modal(DivBuf& root) {
         if (list.empty()) {
             space(b, 24);
             add_label(b, "No notifications yet.", 16, 600, g_look.text);
-            add_label(b, "Notifications from plugins show up here, and stay until you clear them.", 14, 0, g_look.muted);
+            add_label(b, "Notifications from plugins show up here, the newest 50. A plugin can leave its own out.", 14, 0, g_look.muted);
             return;
         }
         uint32_t bg = themes_token(g_app, "background-base-lower", 0x2b2d31ff);
@@ -2258,6 +2251,11 @@ void cinder_banner(DivBuf& root) {
 // a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
 // own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
 void build_cinder(DivBuf& root) {
+    const std::string warning = cinder_settings_warning();
+    if (!warning.empty()) {
+        info_card(root, "Settings recovery", {pooled(warning)}, true);
+        space(root, 20);
+    }
     cinder_banner(root);
     space(root, 20);
     {
@@ -2285,7 +2283,7 @@ void build_cinder(DivBuf& root) {
     build_notifications(root);
     if (g_themes_inline) { divider(root); build_themes(root, false); }
     divider(root);
-    build_backup(root);
+    build_backup(root, warning);
 }
 
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
@@ -2321,8 +2319,10 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     bool has = !p.options.empty() || !p.components.empty();
     icon_action(head, pooled(std::string("cinder-ex-") + p.name), has ? "Settings" : "CircleInformation",
                 has ? "Settings" : "Info", action(K_EXPAND, i));
-    add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
+    if (p.off) add_label(head, "Off", 14, 600, g_look.muted);   // no switch: the saved choice counts again later
+    else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
     add_div(c, head);
+    if (p.off) add_label(c, p.off, 13, 600, g_look.text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     add_div(r, c);
 }
@@ -2341,6 +2341,7 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
 }
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
+    if (p.off) add_label(c, p.off, 14, 600, g_look.text);
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);

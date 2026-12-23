@@ -22,7 +22,6 @@ export const VENCORD_NOTICE_TYPE = "VencordNotice";
 export const noticesQueue = [];
 export let currentNotice = undefined;
 
-let nextId = 1;
 const text = n => n == null || typeof n === "boolean" ? "" : typeof n === "string" || typeof n === "number" ? String(n)
     : Array.isArray(n) ? n.map(text).join("") : n?.props?.children != null ? text(n.props.children) : "";
 
@@ -52,7 +51,13 @@ export function nextNotice() {
     const n = currentNotice;
     const shown = N.noticeShow?.(n.cinderId, text(n.message), n.buttonText ?? "", COLOUR_INDEX[n.color] ?? 0);
     if (shown) return delivered(n);
-    // No notice bar on this build: a Windows notification instead.
+    // No notice bar on this build: a toast for a notice that asks for one, else a Windows notification.
+    if (n.toast && N.toast?.(text(n.message), 0)) {
+        currentNotice = undefined;
+        delivered(n);
+        if (!currentNotice) nextNotice();
+        return;
+    }
     showNotification({
         title: "Cinder",
         body: text(n.message) + (n.buttonText ? ` (click: ${n.buttonText})` : ""),
@@ -83,9 +88,10 @@ export function showNotice(messageOrNotice, buttonText, onOkClick) {
         ? messageOrNotice
         : buildLegacyNotice(messageOrNotice, buttonText, onOkClick);
 
+    const cinderId = C.noticeId();   // (one counter with the core's own notices: js/cinder.js)
     const fullNotice = {
-        id: String(nextId),
-        cinderId: nextId++,
+        id: String(cinderId),
+        cinderId,
         ...notice,
         // Vencord defaults the button to "Dismiss"; Phoenix's bar has its own Dismiss button, so
         // without buttonText and callback there is no second one.

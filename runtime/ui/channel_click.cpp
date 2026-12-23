@@ -19,6 +19,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_channel_click(uint64_t channel_id, int clicks);   // core/js.cpp
 
 namespace {
@@ -75,7 +76,7 @@ bool channel_click_install() {
     if (!fn) { vp_log("channel click: not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&click_hook, (void**)&g_orig);
     bool made = st == MH_OK;
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     if (st != MH_OK && made) MH_RemoveHook(fn);
     vp_log("channel click: hook %s", MH_StatusToString(st));
     return st == MH_OK;

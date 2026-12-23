@@ -41,6 +41,7 @@ BUNDLE = "cinder-linux-x86_64.tar.gz"
 CHECK_EVERY = U.CHECK_EVERY       # 6 hours; the launcher script gates on update.json's age the same
 RETRY_EVERY = U.RETRY_EVERY
 APPLY_TRIES = U.APPLY_TRIES
+INSTALL_WAIT = 60                 # seconds a start waits for another one that is installing a release (_installing_elsewhere)
 INSTALL_TIMEOUT = 600             # the new release's linux.py --install (copy and one scan: seconds)
 EXIT_RELAUNCH = 6                 # --apply-staged: a new Cinder is in, start the launcher again
 SELF_UPDATE_ENV = "CINDER_SELF_UPDATE"   # set for the new release's --install: keep app.prev and update.json
@@ -577,6 +578,25 @@ def _unpause(root, s):
         _log(f"Cinder {s.get('version')} supports Discord {build}: no longer paused")
 
 
+def _installing_elsewhere(paths):
+    """Another start has update.lock and installs a release, or is about to: wait until it is done. app/ is moved meanwhile,
+    so going on would mean Discord without Cinder. Not for a check, which has the lock too and may download for minutes:
+    update.json doesn't say "staged" then for long. True when this start waited."""
+    end = time.monotonic() + INSTALL_WAIT
+    waited = False
+    while time.monotonic() < end:
+        try:
+            busy = U.load_state(paths).get("state") in ("staged", *U.UNFINISHED) and U.lock_held(paths.lock)
+        except U.StateUnreadable:
+            busy = False
+        if not busy:
+            return waited
+        waited = True
+        time.sleep(0.2)
+    _log(f"another start is still installing a release after {INSTALL_WAIT} s: going on without waiting")
+    return waited
+
+
 def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restart_for=None):
     """--apply-staged: install the staged release if it is due. EXIT_RELAUNCH when a new release is
     in (the launcher starts again from its new script), else 0 (Discord starts as it would have).
@@ -587,21 +607,24 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restar
     tell = tell or lx.notify
     if after_pid:
         wait_exit(after_pid)
-    with _update_lock(paths, timeout=10 if after_pid else 0) as acquired:
+    # (the other start may have written the launcher anew: this one goes on with that)
+    done = EXIT_RELAUNCH if not after_pid and _installing_elsewhere(paths) else 0
+    # (2: a check, or another start that only looks whether it is free, has it for a moment)
+    with _update_lock(paths, timeout=10 if after_pid else 2) as acquired:
         if not acquired:
             return 0
         try:
             _recover(paths, root, lx, now)
             if not release_install(root, lx):
-                return 0
+                return done
             conf = lx.load_conf(root)
             if conf.get("phoenix") and lx.discord_running(conf["phoenix"]):
-                return 0   # this start only hands a link to the running Discord
+                return done   # this start only hands a link to the running Discord
             s = _due(paths, now, restart_for)
         except U.StateUnreadable as e:   # Discord starts as it is, and the next start looks again
             _log(f"{e}; nothing is installed at this start")
-            return 0
-        return _apply(paths, root, lx, s, run, now, tell) if s else 0
+            return done
+        return (_apply(paths, root, lx, s, run, now, tell) if s else 0) or done
 
 
 def _superseded(paths, version, *, recovering=False):

@@ -21,6 +21,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -57,11 +58,13 @@ void start() {
     uint8_t* count = cinder_symbol_opt("profile_roles_count");
     uint8_t* section = cinder_symbol_opt("profile_roles_section");
     if (!count || !section) { vp_log("AlwaysExpandRoles: profile roles not found on this build"); return; }
-    // The section hook first, so the helper never arms a flag nobody clears.
+    // The section hook first, so the helper never arms a flag nobody clears; in the start's batch
+    // the two go in together or not at all.
+    HookUnit unit;
     MH_STATUS st = MH_CreateHook(section, (void*)&section_hook, (void**)&g_section_orig);
-    if (st == MH_OK) st = MH_EnableHook(section);
+    if (st == MH_OK) st = cinder_enable_hook(section);
     if (st == MH_OK) st = MH_CreateHook(count, (void*)&count_hook, (void**)&g_count_orig);
-    if (st == MH_OK) st = MH_EnableHook(count);
+    if (st == MH_OK) st = cinder_enable_hook(count);
     vp_log("AlwaysExpandRoles: hooks %s", MH_StatusToString(st));
 }
 

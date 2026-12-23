@@ -29,20 +29,29 @@ const settings = definePluginSettings({
     },
 });
 
+// The presence without what is switched off, or undefined when it stays as it is.
+function shown(presence: any) {
+    if (!Array.isArray(presence?.activities)) return undefined;
+    const kept = presence.activities.filter((a: any) =>
+        !(a?.type === 0 && !settings.store.showCurrentGame) &&
+        !(a?.type === 2 && !settings.store.showSpotify));
+    return kept.length !== presence.activities.length ? { ...presence, activities: kept } : undefined;
+}
+
 export default definePlugin({
     name: "GameActivityToggle",
-    description: "Toggle your game activity (and Spotify activity) from Cinder Settings",
+    description: "Toggle your game activity (and Spotify activity) from Cinder Settings. When Discord connects before this plugin is ready, others see no activity of yours until the next one starts or your status changes.",
     tags: ["Activity", "Privacy"],
     authors: [Devs.Nuckyz, Devs.RuukuLada],
     settings,
+    protects: ["activities"],   // a presence it couldn't check goes out without activities
 
     gatewaySend: {
-        PRESENCE_UPDATE(d) {
-            if (!Array.isArray(d?.activities)) return;
-            const kept = d.activities.filter(a =>
-                !(a?.type === 0 && !settings.store.showCurrentGame) &&
-                !(a?.type === 2 && !settings.store.showSpotify));
-            if (kept.length !== d.activities.length) return { ...d, activities: kept };
+        // The presence Phoenix connects with: a game that runs at the start, or when a new session begins.
+        IDENTIFY(d) {
+            const presence = shown(d?.presence);
+            return presence && { ...d, presence };
         },
+        PRESENCE_UPDATE: shown,
     },
 });

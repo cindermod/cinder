@@ -343,11 +343,21 @@ Imports use Vencord's paths. What exists:
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
 resolves to `{ ok, status, body, text }`, `body` parsed from JSON. A failed request (non-2xx or
 network) rejects; the status of a failed request is not available yet. `url` is relative to the
-API root (`/users/@me`); requests are only sent once Phoenix has made one of its own. A `body` that
+API root (`/users/@me`); requests are only sent once Phoenix has made one of its own. The routes that sign in
+(`/auth/...` and a few more) are refused, and `http*` handlers aren't asked about them. A `body` that
 is a `FormData` (or a `Blob`, sent as its `file` field) goes out as `multipart/form-data`, the way
 Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, filename }]` option,
 with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
 variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GET are refused.
+
+While two accounts are connected, and after one of them left until Discord's next own request, only
+`GET` is sent: Cinder can't tell yet which of the two a change would be for. That request is very likely
+for the account that is left, not surely. The same goes, for 30 seconds at most, when Discord's requests
+go out with another login although no account signed in. Anything else rejects with `twoAccounts: true` on the error,
+and Cinder tells the user once per plugin (`refused` in the options: your own words for it).
+`twoAccounts()` and `onAccountsChange(fn)` from `cinder/accounts` say when it is so and when it is over.
+`isConnected(id)` from there (`accountConnected(id)` underneath) tells any plugin whether an account
+whose id it already has is signed in here; it never names one.
 
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Blob`, `File`,
 `FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,
@@ -550,13 +560,21 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `gatewaySend: { PRESENCE_UPDATE(d) {...} }` (Cinder only): commands Phoenix sends to the
   gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
   `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be
-  dropped.
+  dropped. Your presence goes out in two of them: `PRESENCE_UPDATE`, and `IDENTIFY` (`d.presence`) at
+  every login. A plugin that hides something there handles both and has `protects: ["activities"]`. It returns
+  the changed `d`, or nothing when there is nothing to hide; any other answer (`null`, a promise) counts
+  as a failure. When it
+  couldn't check a presence (not started yet, failed, over 0.1 s), it goes out without any activities.
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
   `METHOD /path` with every id written as `:id` (invite codes as `:code`). `body` is parsed JSON (or the raw string),
   `req` is `{ method, path, route, status, askedPath }`; for a GET, `path` ends with its query
   (`/gifs/search?q=cat&media_format=mp4&locale=en-US`), which Cinder reads from where Phoenix
   keeps it. Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
+- `httpGuards: { "POST /channels/:id/messages"(body, req) { return body.attachments?.length > 0; } }`
+  (Cinder only, for a plugin with `protects`): whether a request body has anything for it to
+  protect. Return `false` and the request isn't held back for it when its handler fails, runs out
+  of time or the plugin isn't running; anything else (or no guard) counts as something to protect.
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
@@ -692,10 +710,18 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   answers it as if nothing changed), and the note says so. A refused message's files are at Discord
   already by then (uploaded first, with the names the upload gave them), but no message shows them.
   Where the host can stop a request (a phone), it isn't sent.
-  A plugin that protects something (`definePlugin({ protects: "..." })`) runs first; when its
+  A plugin that protects something runs first (`definePlugin({ protects: ["file names"] })`, with one or more of
+  `file names`, `message text`, `typing`, `tracking`, `activities`; a text of your own works here too, but not on
+  phones). A user plugin's `protects` counts only once Cinder has loaded it: what Discord sends in the first moments of
+  its start, a login perhaps, goes out without it. When its
   listener fails, takes over 5 s, or the plugin was switched off and on while the message was sent,
   the message isn't sent either (kept in the box at Enter, refused on the request). An ordinary
-  listener that fails or is too slow loses only its own changes. Not checked at all: forum posts,
+  listener that fails or is too slow loses only its own changes. While such a plugin is switched
+  on but not running (its start hasn't come yet, failed or ran out of time), what it checks is held
+  back too: Cinder knows this from its `httpRequest` / `httpBlock` routes and from
+  `onBeforeMessageSend` / `onBeforeMessageEdit` given as fields. A listener that it adds only in
+  `start()` (`addMessagePreSendListener`) can't be known then, so give such a plugin a route of
+  its own (the field, or an `httpRequest` handler). Not checked at all: forum posts,
   threads started with a message, and the text of slash commands (#408).
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts

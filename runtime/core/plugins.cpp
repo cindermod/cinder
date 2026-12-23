@@ -27,9 +27,12 @@ NativePatch::NativePatch(const char* p, void (*i)(), bool portable) : plugin(p),
     native_patches().push_back(this);
 }
 static bool g_native_installed = false;
+static bool (*g_skip)(const char*) = nullptr;
+void cinder_native_patches_skip(bool (*skip)(const char*)) { g_skip = skip; }
 void cinder_install_native_patches(bool portable_only) {
     std::string waiting;
     for (const NativePatch* n : native_patches()) {
+        if (g_skip && g_skip(n->plugin)) continue;
         if (n->install && (n->portable || !portable_only)) n->install();
         else if (n->install) waiting += std::string(waiting.empty() ? "" : ", ") + n->plugin;
     }

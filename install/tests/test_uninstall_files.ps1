@@ -38,7 +38,8 @@ $ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\Cinder.exe', 'app.se
     'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.ab_d3fgh.tmp', 'update.lock',
     'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.ab_d3fgh.tmp', 'progress.txt',
     '.log-0123456789abcdef0123456789abcdef')
-$users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'themes\a.css')
+$users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'settings.json.damaged-1700000000123-0',
+    'settings.json.last-good.json', 'themes\a.css')
 $never = @('.log-notes.txt', 'notes.txt', 'takeover\not given back.lnk', 'canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')
 
 # (nothing, when the folder is gone)
@@ -106,12 +107,14 @@ try {
         'launcher.json.broken-1000', 'launcher.json.broken.txt', 'update-request.json.mine.taking', '.log-notes.txt', ".log-$hex.txt", ".log-${hex}0", 'my launcher.json'
     Check 'the names of Cinder''s files' (($yes | Where-Object { -not (Is-CinderName $_ $CinderFiles) }) -join ' ') ''
     Check 'no name of somebody else''s' (($no | Where-Object { Is-CinderName $_ ($CinderFiles + $CinderData) }) -join ' ') ''
-    $yes = 'settings.json', 'settings.json.tmp', 'datastore.json.bad-1700000000', 'vpcore.log.1', 'launcher.log.1'
-    $no = 'settings.json.bak', 'settings.json.mine', 'datastore.json.bad-mine', 'datastore.json.bad-17000000001', 'msglog.jsonl.mine', 'vpcore.log.mine', 'vpcore.log.10'
+    $yes = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-1700000000123-0', 'settings.json.damaged-1700000000123-7', 'settings.json.damaged-1700000000123-99',
+        'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'datastore.json.bad-1700000000', 'vpcore.log.1', 'launcher.log.1'
+    $no = 'settings.json.bak', 'settings.json.mine', 'settings.json.damaged-mine', 'settings.json.damaged-1700000000-0', 'settings.json.damaged-1700000000123-07',
+        'settings.json.damaged-1700000000123-100', 'settings.json.damaged-1700000000123-0.txt', 'settings.json.last-good.json.mine', 'datastore.json.bad-mine', 'datastore.json.bad-17000000001', 'msglog.jsonl.mine', 'vpcore.log.mine', 'vpcore.log.10'
     Check 'the names of the settings' (($yes | Where-Object { -not (Is-CinderName $_ $CinderData) }) -join ' ') ''
     Check 'and no copy somebody made of them' (($no | Where-Object { Is-CinderName $_ ($CinderFiles + $CinderData) }) -join ' ') ''
     Run 'stable' $false
-    Check 'the settings, the log and what is not this Cinder stay' (Left) '.log-notes.txt canary datastore.json launcher.log map-signing notes.txt ptb settings.json takeover themes userplugins'
+    Check 'the settings, the log and what is not this Cinder stay' (Left) '.log-notes.txt canary datastore.json launcher.log map-signing notes.txt ptb settings.json settings.json.damaged-1700000000123-0 settings.json.last-good.json takeover themes userplugins'
     Check 'its own sign-in entries go, others stay' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder PTB, Other | CinderUpdate-ptb, Other'
     Check 'the entry, the record and the script were there until the end' $script:before 'True True True'
     Check 'and then its own entry goes' "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath "$reg\Uninstall\Cinder-ptb")" 'False True'

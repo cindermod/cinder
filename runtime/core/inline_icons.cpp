@@ -50,6 +50,7 @@
 
 #include "core/log.h"
 #include "ui/tooltip.h"
+#include "core/hook_batch.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
@@ -676,13 +677,13 @@ void paint_line_install() {
     const char* diag = getenv("CINDER_DIAG");
     g_line_diag = diag && *diag == '1';   // as core/vpcore.cpp reads it
     MH_STATUS st = MH_CreateHook(at, (void*)&paint_line_hook, (void**)&g_line_orig);
-    if (st == MH_OK) st = MH_EnableHook(at);
+    if (st == MH_OK) st = cinder_enable_hook(at);
     vp_log("inline icons: paint_line hook %s%s", MH_StatusToString(st),
            g_align_x ? "" : " (text_align_x missing: icons in left-aligned text only)");
     if (st != MH_OK) return;
     uint8_t* span = cinder_symbol_opt("rich_text_glyph_runs");
     MH_STATUS ss = span ? MH_CreateHook(span, (void*)&span_hook, (void**)&g_span_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (ss == MH_OK) ss = MH_EnableHook(span);
+    if (ss == MH_OK) ss = cinder_enable_hook(span);
     vp_log("inline icons: rich text span hook %s%s", MH_StatusToString(ss),
            ss == MH_OK ? "" : " (icons in rich text spans are left blank)");
 }

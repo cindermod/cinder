@@ -12,12 +12,17 @@ let signedIn = "1", restAs = null;   // whose requests go out: the account signe
 let hold = null, broken = false;   // hold(url): requests whose answer waits for letGo(); broken: no network
 const held = [];
 let enabled = true, remote = null;   // remote: the status GET settings-proto/1 answers with (null: none)
+let accounts = 1, gone = null, bar = true;   // connected accounts, one that isn't any more, and whether there is a notice bar
+const notices = [], toasts = [];
 const C = bootCinder({
+    changesHeld: () => accounts > 1, accountConnected: id => id !== gone,
+    noticeShow: (id, text) => bar && !!notices.push(text), noticeClear: () => { }, toast: text => !!toasts.push(text),
     now: () => now, pluginEnabled: () => enabled, log: (level, msg) => logs.push(String(msg)),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body) => {
         patches.push(`${method} ${url} ${body}`);
         const res = method === "GET" && url === "/users/@me" ? { id: restAs ?? signedIn } : method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: remote === null ? undefined : proto(remote) } : {};
+        if (method !== "GET" && accounts > 1) { setImmediate(() => globalThis.__cinderRestDone(id, "0", "", "two accounts are connected")); return true; }
         const answer = () => globalThis.__cinderRestDone(id, broken ? "0" : "200", broken ? "" : JSON.stringify(res), broken ? "no network" : "");
         if (hold?.(url)) held.push(answer); else setImmediate(answer);
         return true;
@@ -346,5 +351,105 @@ for (const [name, step] of Object.entries({
     await identify("online", []); ready("1", "online");
     check(`a switch ${name}, READY after ${slow} ms, and back: nothing is written`, [before, on2, patched(await after(3000))], [[], [], []]);
 }
+
+// ---- two accounts connected at once: no status can be changed, which is said, and made up for after
+hold = null; broken = false; restAs = null;
+const connected = async n => { accounts = n; C.accountsChanged(); await flush(); await flush(); };
+const fresh = async (id, status, to) => {
+    accounts = 1; gone = null; restAs = null; C.accountsChanged();
+    Plugin.settings.store.statusToSet = to;
+    restart(); ready(id, status); await presence(status, []); await after(3000);
+    notices.length = toasts.length = logs.length = 0;
+};
+const sent = () => patches.filter(p => p.startsWith("PATCH ")).length;
+
+await fresh("1", "online", "invisible");
+await connected(2);
+await presence("online", [GAME]);
+check("two accounts, a game, invisible to set: not even tried", patched(await after(3000)), []);
+check("... it says that you are still visible, in the bar", [notices.length, notices[0]?.startsWith("You are still visible to others:"), toasts.length], [1, true, 0]);
+await presence("online", []); await after(3000); await presence("online", [GAME]); await after(3000);
+check("... once", notices.length, 1);
+check("... with no id in the log", logs.some(l => /two accounts/.test(l)) && !logs.some(l => /"1"|account 1/.test(l)), true);
+await connected(1);
+check("one is left: invisible now", patched(await after(3000)), ["invisible"]);
+setting("invisible"); await presence("invisible", []);
+check("... and online after the game", patched(await after(3000)), ["online"]);
+setting("online");
+await connected(2); notices.length = 0;
+await presence("online", [GAME]); await after(3000);
+check("the next time it is said again", notices.length, 1);
+
+await fresh("1", "online", "dnd");
+await presence("online", [GAME]);
+check("a game: dnd", patched(await after(3000)), ["dnd"]);
+setting("dnd"); await connected(2);
+await presence("dnd", []);
+check("two accounts as the game ends: online isn't put back, and it says so",
+    [patched(await after(3000)), notices.length, /put your status back to Online/.test(notices[0])], [[], 1, true]);
+await connected(1);
+check("... it is when one is left", patched(await after(3000)), ["online"]);
+
+await fresh("1", "online", "dnd");
+await presence("online", [GAME]); hold = whose; await after(3000);
+accounts = 2; patches.length = 0; await letGo();   // the second one came between the question and the change
+check("refused as it is written: said, in the same words", [sent(), notices.length, /couldn't set Do Not Disturb/.test(notices[0])], [1, 1, true]);
+await connected(1);
+check("... and not believed: set when one is left", patched(await after(3000)), ["dnd"]);
+setting("dnd"); await presence("dnd", []);
+check("... with online to put back", patched(await after(3000)), ["online"]);
+
+const heldBy1 = async () => {   // account 1 is on dnd for a game, 2 signs in beside it
+    await fresh("1", "online", "dnd");
+    await presence("online", [GAME]); await after(3000); setting("dnd");
+    await connected(2); ready("2", "idle"); await presence("idle", []);
+    return patched(await after(3000));
+};
+check("another account signs in beside it: nothing is written", await heldBy1(), []);
+gone = "2"; restAs = "1"; remote = "dnd";
+await connected(1);
+check("... it leaves again: the first one gets its online back", patched(await after(3000)), ["online"]);
+
+check("the same", await heldBy1(), []);
+gone = "2"; restAs = "2"; remote = "idle";
+await connected(1);
+check("... requests still go out as the one that is gone: nothing is written", patched(await after(3000)), []);
+restAs = "1"; remote = "dnd";
+check("... until they don't", [patched(await after(30000)), patched(await after(3000))], [[], ["online"]]);
+
+check("the same once more", await heldBy1(), []);
+gone = "1"; restAs = "2"; remote = "idle";
+await connected(1);
+check("... the first one leaves: its status isn't put on the second one", [patched(await after(3000)), patched(await after(30000 * 12))], [[], []]);
+
+await fresh("1", "online", "dnd");
+await connected(2); ready("2", "idle"); await presence("idle", []); await presence("idle", [GAME]);
+check("the second one's game, two accounts", patched(await after(3000)), []);
+gone = "2"; restAs = "2"; remote = "idle";
+await connected(1);
+check("... it is gone, but requests still go out as it: nothing is written", patched(await after(3000)), []);
+restAs = "1"; remote = "online";
+check("... then the game counts for the one that is left", [patched(await after(30000)), patched(await after(3000))], [[], ["dnd"]]);
+
+check("and again", await heldBy1(), []);
+gone = "2"; restAs = "1"; remote = "invisible";
+await connected(1);
+check("... a status picked meanwhile is kept", patched(await after(3000)), []);
+
+check("switched off while it holds the first one's status", await heldBy1(), []);
+notices.length = patches.length = 0;
+enabled = false; C.syncOne("AutoDNDWhilePlaying"); await flush();
+check("... two accounts: it says what you have to do", [sent(), notices.length, /Please change it yourself/.test(notices[0])], [0, 1, true]);
+enabled = true; C.syncOne("AutoDNDWhilePlaying");
+check("switched off when only the second one is left", await heldBy1(), []);
+gone = "1"; restAs = "2"; accounts = 1; patches.length = 0;
+enabled = false; C.syncOne("AutoDNDWhilePlaying"); await flush(); await flush();
+check("... nothing is written on it", sent(), 0);
+enabled = true; C.syncOne("AutoDNDWhilePlaying");
+
+bar = false;
+await fresh("1", "online", "invisible");
+await connected(2); await presence("online", [GAME]); await after(3000);
+check("without a notice bar: a toast", [toasts.length, toasts[0]?.startsWith("You are still visible to others:")], [1, true]);
 
 done();

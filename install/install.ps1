@@ -1730,8 +1730,10 @@ function Do-Install {
     foreach ($k in $script:KeptFiles) { Say "  The files in Cinder's app folder that aren't Cinder's are in $k now." }
     # What this run took over (not what it planned): the box says how Cinder opens now.
     $tookLnk = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' }).Count -gt 0
+    # ... and only the places it changed: with one shortcut on the desktop, the taskbar still opens Discord itself
+    $where = @(Shortcut-Places @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' } | ForEach-Object { $_.path }))
     if ($script:Detailed) {
-        $start = if ($tookLnk) { 'Discord (Start Menu, taskbar, discord:// links) or "Cinder"' }
+        $start = if ($tookLnk) { "Discord ($($where -join ', '), discord:// links) or `"Cinder`"" }
             elseif ($mode -eq 'Replace') { '"Cinder" in the Start Menu, or discord:// links' }
             else { "`"$($script:LnkName)`" in the Start Menu" }
         Box @(
@@ -1746,13 +1748,21 @@ function Do-Install {
     }
     $lines = @("Cinder $($script:Release) is ready$dr")
 
-    $lines += $(if ($tookLnk) { 'Open Discord from the Start Menu or the taskbar, as always.' } else { "Open `"$($script:LnkName)`" from the Start Menu." })
+    $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or '), as always." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
     if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app to finish setup." }
     $lines += "To update: $update"
     $lines += "To remove: Settings > Apps > Installed apps > $($script:LnkName)"
     $lines += "(Windows 10: Settings > Apps > Apps & features > $($script:LnkName))"
 
     Box $lines
+}
+
+# Where these shortcuts are, in words.
+function Shortcut-Places([string[]]$Paths) {
+    $bar = @($Paths | Where-Object { $_ -match '\\User Pinned\\' }); $menu = @($Paths | Where-Object { $_ -match '\\Start Menu\\' -and $_ -notin $bar })
+    if ($menu) { 'the Start Menu' }
+    if ($bar) { 'the taskbar' }
+    if ($Paths.Count -gt $bar.Count + $menu.Count) { 'the desktop' }
 }
 
 # Discord's access gate, said before anything is installed: Discord opens its new desktop app
@@ -2293,7 +2303,7 @@ function Do-Uninstall {
     $script:Steps.Clear()
     $sClose = Step 'Close Discord if it is running with Cinder'
     $sEntry = Step "Restore Discord shortcuts and links"
-    $sRm = Step "Remove Cinder$(if ($Purge) { ' and its settings' })"
+    $sRm = Step "Remove $($script:LnkName)$(if ($Purge) { if ($script:Side -eq 'stable') { ' and its data' } else { ' and its own folder' } })"
     if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
     $sLast = Step 'Remove the uninstall entry'
     Draw-Plan 'Uninstalling'
@@ -2319,7 +2329,7 @@ function Do-Uninstall {
     Section 'Done'
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $lines = @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
-        $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
+        $(Data-Note))
     Box $lines
     if ($away) { Say "  Cinder's folder was a link. Only the link was removed: the files are still in $away" }
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
@@ -2328,6 +2338,16 @@ function Do-Uninstall {
     # (the downloaded one that was to go has a line of its own when something is left of it)
     foreach ($p in $script:KeptPhoenix | Select-Object -Unique) { if ((Test-Path -LiteralPath $p) -and (-not $removeOwned -or (In-Folder $p $owned) -ne $true)) { Say "  Discord's app stays: $(Short $p)" } }
     if ($script:StayedInPhoenix) { Say "  Left where Cinder had put Discord's app, as it is not Cinder's: $($script:StayedInPhoenix)" }
+}
+
+# What happened to the user's data. Cinder PTB and Canary share stable's, one folder up.
+function Data-Note {
+    $did = if ($DryRun) { 'would be' } else { 'were' }
+    if ($script:Side -ne 'stable') {
+        return "$(if ($Purge) { "The files of $($script:LnkName) $did deleted. " })Shared settings, plugins and themes stay in $(Short (Split-Path $script:CinderHome))"
+    }
+    if ($Purge) { return "Settings, plugins, themes and logs $did deleted." }
+    return "Settings, plugins and themes stay in $(Short $script:CinderHome)"
 }
 
 # A folder's full path with no backslash at the end and its short names (LONGNA~1) written out. $null: can't tell.
@@ -2810,16 +2830,18 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
 # PC signs patch maps with (map-signing, tools/mapkey.py).
 # The folders that an uninstall can leave besides userplugins and themes: the other channels', and what a stopped install leaves.
 $CinderLeft = 'phoenix', 'takeover', 'kept-files', 'ptb', 'canary', 'app.new', 'app.setup'
-$CinderData = 'settings.json', 'settings.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
+$CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-0', 'settings.json.damaged-<ms>-<nn>',
+    'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
     'msglog.jsonl', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
     'import-vencord.json', 'import-vencord.imported.json', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
     'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
 # Whether this is one of these names. What changes in a name is exactly as Cinder writes it, so that no name somebody
 # gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
-# <n> a number up to 999. The same rules as CinderInstaller.exe's matches().
+# <ms> one in milliseconds, <n> a number up to 999, <nn> one up to 99 (neither is ever 0). The same rules as CinderInstaller.exe's matches().
 function Is-CinderName([string]$Name, [string[]]$Names) {
     foreach ($n in $Names) {
-        $r = [regex]::Escape($n).Replace('<mkstemp>', '(?-i:[0-9a-z_]{8})').Replace('<guid>', '(?-i:[0-9a-f]{32})').Replace('<seconds>', '[0-9]{10}').Replace('<n>', '[1-9][0-9]{0,2}')
+        $r = [regex]::Escape($n).Replace('<mkstemp>', '(?-i:[0-9a-z_]{8})').Replace('<guid>', '(?-i:[0-9a-f]{32})').Replace('<seconds>', '[0-9]{10}')
+        $r = $r.Replace('<ms>', '[0-9]{13}').Replace('<n>', '[1-9][0-9]{0,2}').Replace('<nn>', '[1-9][0-9]?')
         if ($Name -match "\A$r\z") { return $true }
     }
     return $false
@@ -3195,7 +3217,7 @@ function Gui-Choice([string]$Text) {
         $f.Text = 'Cinder'; $f.Width = 520; $f.Height = 210; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
         $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
         $l = New-Object Windows.Forms.Label
-        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip the update to keep your current version for now.`nUninstall Cinder and update Discord."
+        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip: Cinder stays on. Discord can still update itself.`nUninstall Cinder and update Discord."
         $l.SetBounds(14, 12, 480, 100); $f.Controls.Add($l)
         $i = 0; $picked = @{ n = 1 }   # a reference the button closures share
         foreach ($t in 'Pause Cinder', 'Skip update', 'Uninstall Cinder') {
