@@ -190,7 +190,7 @@ Use a fresh virtual environment outside the repository.
 ```sh
 python3 -m venv "$HOME/.venvs/cinder-build"
 source "$HOME/.venvs/cinder-build/bin/activate"
-python -m pip install numpy capstone pyinstaller
+python -m pip install numpy capstone truststore pyinstaller
 bash runtime/platform/mac/build.sh
 PYTHON="$(command -v python)" bash installer/mac/build.sh
 ```

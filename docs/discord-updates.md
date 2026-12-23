@@ -44,6 +44,15 @@ from there. To add one:
    declared names, and that every name the runtime looks up is declared and not one typo away from
    one.
 
+### The Mac finders are frozen between maps
+
+The Mac launcher takes a signed map only when exactly its own finders made it. It compares one hash
+over `mac_symbols.py`, `macho.py`, `native_anchors.py` and `mac_ui_symbols.py` (`buildinfo.MAC_FINDERS`)
+with the one in the map. So once the maps for a release are made, these four files stay as they are
+until the next maps. Any change to them, even to a comment, puts every Mac back to scanning, and
+nobody sees an error: only `launcher.log` says "made by other Mac finders". When one has to
+change, make and sign the osx maps again before the release.
+
 ## Struct offsets
 
 The runtime was written against 2.0.101321 and reads about 260 fixed struct offsets. 2.0.101652

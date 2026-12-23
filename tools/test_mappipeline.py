@@ -397,6 +397,8 @@ def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
     assert h["patched_sha256"] == h["stock_sha256"]
     assert m["discord"].get("app_build") == ("127764" if platform == "ios" else None)
     assert m["checks"]["scanner"].startswith("python mac finders")
+    import buildinfo
+    assert buildinfo.map_finders(m) == (buildinfo.mac_finders_hash() if platform == "osx" else None)
     # a head that doesn't match fails the gate
     exe = os.path.join(stock, *plat.EXE.split("/"))
     b = bytearray(open(exe, "rb").read())

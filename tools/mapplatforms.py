@@ -780,6 +780,8 @@ class Arm64Symbols(Platform):
         info = {"version": name, "status": "failed" if hard else "ok",
                 "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}",
                 "sources": {exe: sha}, "edits": edits, "errors": hard, "warnings": warnings}
+        if self.name == "osx":           # the Mac launcher compares it with its own (buildinfo.map_finders)
+            info["scanner"] += f" finders:{buildinfo.mac_finders_hash(PATCHER)}"
         if self.app_build(stock):
             info["app_build"] = self.app_build(stock)
         heads = {}
