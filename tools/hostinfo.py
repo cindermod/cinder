@@ -108,10 +108,10 @@ def _run_windows(cmd, log, timeout, env):
                              creationflags=_CREATE_SUSPENDED | subprocess.CREATE_NO_WINDOW)
         in_job = _k32.AssignProcessToJobObject(job, int(p._handle))
         _resume(int(p._handle))
-        try:
-            code = p.wait(timeout)
-        except subprocess.TimeoutExpired:
-            code = None
+        code, end = None, time.monotonic() + timeout
+        while code is None and (left := end - time.monotonic()) > 0:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                code = p.wait(min(0.5, left))         # in short steps: Windows sees Ctrl+C only between two waits
         ok = in_job and _k32.QueryInformationJobObject(job, _EXTENDED_LIMITS, ctypes.byref(limits),
                                                        ctypes.sizeof(limits), None)
         return code, (limits.peak_job // MB if ok else None)
