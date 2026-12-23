@@ -406,7 +406,8 @@ unknown (no size in the manifest and no `curl` for the HEAD request) or `df` giv
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
 default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
-it cannot be undone. `--keep-phoenix` always keeps it.
+it cannot be undone. `--keep-phoenix` always keeps it. `install.ps1 -Uninstall` does the same: it keeps
+the folder with `-Yes`, with redirected input and with `-KeepPhoenix`.
 
 ## Discord's access gate
 
@@ -418,15 +419,25 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   `build.json` says `"gate_open": false`. The access-gate-only mode (as Sunbird has one):
   `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
   runtime. Status per build is the manifest's `gate` flag; on 2.0.101652 the patch is not ported
-  ("read inline on this build"). install.ps1 no longer asks about it or shows it. Before anything is
+  ("read inline on this build"). Before anything is
   installed, it and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
   open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
-  build it will run is false, or the gate choice is not Open; otherwise it says nothing either way),
+  build it will run is false),
   and says what happens to the regular Discord only when there is one (its
   shortcuts or `%LOCALAPPDATA%\Discord\Update.exe` / `Discord.exe`). CinderInstaller.exe does not look
-  the build up and says Cinder "may not be able to change that". `-Gate`, else the last install's
-  choice, else Open still decides.
+  the build up and says Cinder "may not be able to change that".
+  The choice is Open unless the user says otherwise:
+  - install.ps1 asks "If Discord shows "No Access", should Cinder let you in?" (Yes is the default) on a
+    new install, where the manifest's `gate` flag is true. Elsewhere the answer would change nothing on
+    this Discord, so it only says "can't change that". `-Gate Open|Leave` answers it; `-Yes`, `-Update` and
+    `-Repair` don't ask and keep the last choice.
+  - CinderInstaller.exe has the checkbox "Let me in where Discord shows "No Access"", ticked unless the
+    last choice was no. It hands it to `Cinder.exe --build-only --set-app-access on|off`, which saves it in
+    `launcher.json` and, after an install.ps1 install, in `install.json`. If the build's `gate_open` is
+    false, the window says that Cinder can't change that on this version of Discord.
+  - A signed patch map is made without this patch. Where the patch isn't ported, the map is used all the
+    same; where it is, Cinder scans Discord (see [patch-maps.md](patch-maps.md)).
 - Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
   downloaded ("Good to know": the new app is open to some accounts only, "No Access" otherwise, and the
   regular Discord keeps working). It shows for every install, also with a Phoenix the user already

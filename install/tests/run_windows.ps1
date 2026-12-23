@@ -44,6 +44,11 @@ $runs = [ordered]@{
     'win-cu-no-decoder' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     # Discord's own Phoenix at a build with compat gate: true (no "can't change that" there)
     'win-gate'         = @('-Yes', '-TestHome', (Join-Path $Out 'home-windows-gate'))
+    # the "No Access" choice: named here, remembered from the last install (a repair asks nothing), and
+    # made in CinderInstaller.exe's window (launcher.json alone)
+    'win-gate-leave'   = @('-Yes', '-Gate', 'Leave', '-TestHome', (Join-Path $Out 'home-windows-gate'))
+    'win-gate-kept'    = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-left'))
+    'win-gate-window'  = @('-Yes', '-TestHome', (Join-Path $Out 'home-windows-window'))
     # Cinder's Phoenix older than the pinned one: -Repair keeps it, -Update downloads the pinned one
     'win-repair-keep'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-old'))
     'win-update-old'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-old'))
@@ -80,6 +85,16 @@ $dd = Join-Path $gateHome 'AppData\Local\Discord'
 Rename-Item -LiteralPath (Join-Path $dd 'phoenix-2.0.101652') 'phoenix-2.0.101321'
 Set-Content -LiteralPath (Join-Path $dd 'install-state\phoenix.toml') -Value 'next = "2.0.101321"'
 $s = $wsh.CreateShortcut((Join-Path $gateHome 'Desktop\Discord.lnk')); $s.TargetPath = Join-Path $dd 'Discord.exe'; $s.Save()
+# win-gate-window's home: the same, with the choice CinderInstaller.exe saved
+$winHome = Join-Path $Out 'home-windows-window'
+Copy-Item -LiteralPath $gateHome $winHome -Recurse
+New-Item -ItemType Directory -Force -Path (Join-Path $winHome 'AppData\Local\Cinder') | Out-Null
+Set-Content -LiteralPath (Join-Path $winHome 'AppData\Local\Cinder\launcher.json') -Value '{"app_access": false}'
+# win-gate-kept's home: home-windows-installed, installed with -Gate Leave
+$leftHome = Join-Path $Out 'home-windows-left'
+Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') $leftHome -Recurse
+$f = Join-Path $leftHome 'AppData\Local\Cinder\install.json'
+[IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).Replace('"gate": "Open"', '"gate": "Leave"'))
 # win-repair-keep's and win-update-old's home: home-windows-installed with Cinder's Phoenix at
 # 2.0.101321 (older than the pinned 2.0.101652), its records pointing at the copy
 $oldHome = Join-Path $Out 'home-windows-old'
@@ -164,6 +179,14 @@ Lacks 'win-alongside' @('Discord links')
 # that is there is kept, nothing is downloaded
 Has 'win-gate' @($noAccess, 'Your regular Discord stays installed')
 Lacks 'win-gate' @("can't change that", 'get past', "Download Discord's new app", 'Phoenix', 'gate', 'Gate')
+foreach ($name in 'win-gate-leave', 'win-gate-window') {
+    Has $name @('Cinder leaves the "No Access" page as it is, as you chose.')
+    Lacks $name @("can't change that", 'should Cinder let you in', 'Phoenix', 'gate', 'Gate')
+}
+Lacks 'win-gate' @('should Cinder let you in', 'as you chose')   # -Yes asks nothing and takes the default
+# Nobody to ask: the Discord Cinder downloaded stays
+Has 'win-uninstall' @('Keep it (default)')
+Lacks 'win-uninstall' @("Remove the copy of Discord's app")
 # A Phoenix that is there stays on -Repair; -Update moves Cinder's own to the pinned build
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
@@ -202,6 +225,10 @@ foreach ($want in 'GET https://discord.com/api/updates/', 'GET https://stable.dl
 # launcher.json for the watcher to put back.
 $stock = '"C:\stock\Discord.exe" --url -- "%1"'
 $logWant = [ordered]@{
+    'win-gate'        = @('gate: Open; gate patch for 2.0.101321: True')
+    'win-gate-leave'  = @('gate: Leave; gate patch for 2.0.101321: True')
+    'win-gate-window' = @('gate: Leave; gate patch for 2.0.101321: True')
+    'win-gate-kept'   = @('gate: Leave; ')
     'win-uninstall'   = @("restore discord:// to $stock", 'remove the discord:// icon')
     'win-repair-mode' = @("restore discord:// to $stock", 'remove the discord:// icon')
     'win-update'      = @("restore discord:// to $stock", 'set HKCU:\Software\Classes\discord\shell\open\command to', '"url_handler":')

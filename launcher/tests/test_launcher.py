@@ -814,6 +814,54 @@ def test_config_app_access_is_soft(tmp_path):
     assert e.run() == 0 and len(e.patcher_calls) == 1   # the auto build counts as current
 
 
+def access_choice(e, tmp_path, on):
+    """save_app_access with both files in tmp_path; (launcher.json, install.json or None) after it."""
+    record = str(tmp_path / "install.json")
+    with mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "RECORD_PATH", record):
+        cinder.save_app_access(on)
+    return tuple(json.load(open(p, encoding="utf-8")) if os.path.exists(p) else None for p in (e.config, record))
+
+
+def test_set_app_access_keeps_every_other_setting(tmp_path):
+    e = Env(tmp_path)
+    assert access_choice(e, tmp_path, True) == ({"app_access": True}, None)   # no files yet: no install.json made up
+    e.configure(source="X:\\Phoenix", pin="phoenix-2.0.7", app_access=True)
+    write(str(tmp_path / "install.json"), json.dumps({"mode": "Replace", "gate": "Open"}))
+    assert access_choice(e, tmp_path, False) == (
+        {"source": "X:\\Phoenix", "pin": "phoenix-2.0.7", "app_access": False}, {"mode": "Replace", "gate": "Leave"})
+    assert access_choice(e, tmp_path, True)[1]["gate"] == "Open"
+
+
+def test_set_app_access_and_files_it_cannot_read(tmp_path):
+    e = Env(tmp_path)
+    write(e.config, '{"source": "X:')
+    write(str(tmp_path / "install.json"), "{broken")
+    with mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+         mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")):
+        cinder.save_app_access(False)
+        assert json.load(open(e.config)) == {"app_access": False}
+        assert open(e.config + ".broken").read() == '{"source": "X:'
+        assert open(tmp_path / "install.json").read() == "{broken"
+        # there, but it can't be opened: never written over
+        with mock.patch("builtins.open", side_effect=PermissionError(13, "in use")), pytest.raises(PermissionError):
+            cinder.save_app_access(True)
+        assert json.load(open(e.config)) == {"app_access": False}
+
+
+@pytest.mark.parametrize("word, want", [("on", "auto"), ("off", False)])
+def test_set_app_access_counts_for_the_same_run(tmp_path, word, want):
+    e = Env(tmp_path)
+    e.configure(app_access=want is False)
+    seen = []
+    with mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "setup_logging"), \
+         mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+         mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")), \
+         mock.patch.object(cinder, "show_notes"), \
+         mock.patch.object(cinder, "launch", lambda a: seen.append(a.app_access) or setattr(a, "started", None) or 0):
+        assert cinder.main(["--build-only", "--set-app-access", word]) == 0
+    assert seen == [want] and json.load(open(e.config))["app_access"] is (word == "on")
+
+
 def test_config_app_access_change_rebuilds(tmp_path):
     e = Env(tmp_path)
     make_build(e.build, e.src_dir, e.runtime, app_access=True, phash=buildinfo.patcher_hash())

@@ -63,7 +63,7 @@ constexpr UINT kMsgDone = WM_APP + 1;     // worker finished; lParam: heap std::
 constexpr UINT kMsgStatus = WM_APP + 2;   // worker progress; lParam: heap std::wstring*
 constexpr UINT kMsgPercent = WM_APP + 3;  // worker progress; wParam: 0..100, or -1 for "unknown"
 
-enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kChStable, kChPtb, kChCanary, kBtnCount };
+enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kAccess, kChStable, kChPtb, kChCanary, kBtnCount };
 
 // Discord's channels, as install.ps1 -Channel: stable, ptb, canary (index = Btn - kChStable).
 constexpr int kChannels = 3;
@@ -92,6 +92,7 @@ struct State {
     bool busy = false, desktop = false, purge = false, uninstall_mode = false;
     std::wstring status, phoenix, installed, version;
     bool status_error = false, status_ok = false;
+    bool access = true;   // let the user in where Discord shows "No Access" (launcher.json app_access)
     int tick = 0;   // progress animation frame while busy
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
     int channel = 0;                  // kChannelId index
@@ -454,6 +455,30 @@ std::wstring scan_result() {
     return L"Cinder works with this version of Discord " + counts + L".";
 }
 
+// The start of a small text file ("" when it can't be read).
+std::string file_text(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return {};
+    std::string s(1 << 16, '\0');
+    DWORD n = 0;
+    if (!ReadFile(f, s.data(), (DWORD)s.size(), &n, nullptr)) n = 0;
+    CloseHandle(f);
+    s.resize(n);
+    return s;
+}
+
+// Whether a JSON file Cinder wrote says false for key (at its top; not a general reader).
+bool says_false(const std::wstring& path, const char* key) {
+    std::string s = file_text(path), k = std::string("\"") + key + "\"";
+    size_t at = s.find(k);
+    if (at == std::string::npos) return false;
+    at = s.find_first_not_of(" \t\r\n:", at + k.size());
+    return at != std::string::npos && s.compare(at, 5, "false") == 0;
+}
+
+// The "No Access" checkbox: the chosen channel's last choice, on when there is none.
+void read_access() { S.access = !says_false(cinder_home() + L"\\launcher.json", "app_access"); }
+
 // Result text: prefix "!" marks an error, "+" a success.
 std::wstring do_install(bool desktop) {
     std::wstring app = app_dir(), fresh = app + L".new", old = app + L".old";
@@ -502,7 +527,7 @@ std::wstring do_install(bool desktop) {
     DeleteFileW((cinder_home() + L"\\progress-detail.txt").c_str());
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    std::wstring cmd = L"\"" + exe + L"\" --build-only";
+    std::wstring cmd = L"\"" + exe + L"\" --build-only --set-app-access " + (S.access ? L"on" : L"off");
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
         return L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
@@ -529,6 +554,9 @@ std::wstring do_install(bool desktop) {
     if (code != 0)
         return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();
+    // The patcher's own word on this version of Discord (nothing is said where it left no record)
+    if (S.access && says_false(builds_dir() + L"\\phoenix-" + S.phoenix + L"\\build.json", "gate_open"))
+        scan += (scan.empty() ? L"" : L"\n") + std::wstring(L"If you see \"No Access\": Cinder can't change that on this version of Discord.");
     return L"+Cinder is ready. Open \"" + lnk_name() + L"\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan);
 }
 
@@ -788,6 +816,9 @@ void paint(HWND w) {
         draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
         S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
         draw_check(g, dc, kPurge, S.purge, L"Delete local data on uninstall");
+        y += px(30);
+        S.btn[kAccess] = {m, y, rc.right - m, y + px(26)};
+        draw_check(g, dc, kAccess, S.access, L"Let me in where Discord shows \"No Access\" (works on some versions only)");
         y += px(42);
 
         COLORREF sc = S.status_error ? kDangerHot : S.status_ok ? kOk : kText;
@@ -834,12 +865,14 @@ void click(int b) {
     case kLaunch: launch(); break;
     case kDesktop: S.desktop = !S.desktop; break;
     case kPurge: S.purge = !S.purge; break;
+    case kAccess: S.access = !S.access; break;
     case kChStable: case kChPtb: case kChCanary:
         if (S.channel != b - kChStable) {
             S.channel = b - kChStable;
             S.status.clear();
             S.status_error = S.status_ok = false;
             refresh();
+            read_access();
         }
         break;
     }
@@ -936,6 +969,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     Gdiplus::GdiplusStartupInput gin;
     Gdiplus::GdiplusStartup(&gdiplus, &gin, nullptr);
     refresh();
+    read_access();
 
     WNDCLASSEXW wc{sizeof wc};
     wc.lpfnWndProc = wnd_proc;
@@ -955,7 +989,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     DwmSetWindowAttribute(S.wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     COLORREF caption = kTitlebar;
     DwmSetWindowAttribute(S.wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
-    RECT r{0, 0, px(600), px(500)};
+    RECT r{0, 0, px(600), px(530)};
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, S.dpi);
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTOPRIMARY), &mi);

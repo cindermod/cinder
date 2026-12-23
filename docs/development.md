@@ -88,7 +88,7 @@ Run `python launcher\cinder.py --help` for the full list.
 
 `--app-access` applies the patch for Discord's access gate and fails where it isn’t ported. A source
 build leaves the gate alone without it. `install.ps1` turns the patch on in `launcher.json`
-(`"app_access": true`) unless you pass `-Gate Leave`. See [Discord’s access gate](install.md#discords-access-gate).
+(`"app_access": true`) unless you say no or pass `-Gate Leave`, and so does CinderInstaller.exe unless you clear its checkbox. See [Discord’s access gate](install.md#discords-access-gate).
 
 ### Development loop
 

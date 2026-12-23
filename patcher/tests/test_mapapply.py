@@ -252,6 +252,61 @@ def test_installer_build_step_uses_the_map(tmp_path, monkeypatch, capsys):
                               patcher_hash=buildinfo.patcher_hash()) is None
 
 
+@pytest.mark.parametrize("ported", [False, True])
+def test_app_access_auto_takes_the_map_where_the_patch_is_not_ported(tmp_path, monkeypatch, capsys, ported):
+    """The installers' default ("auto"): on a Discord the app-access patch isn't ported to, the map gives
+    the same build as a scan, and the launcher takes it as current. Where the patch fits, maps lack it: scan."""
+    pytest.importorskip("pefile")
+    import buildinfo
+    import update
+    source = tmp_path / "Discord"
+    src = source / f"phoenix-{BUILD}"
+    install(str(src))
+    out = tmp_path / "builds"
+    (out / "maps").mkdir(parents=True)
+    m, patched = make_map()
+    (out / "maps" / mapapply.map_name(EXPECT)).write_text(json.dumps(m))
+    runtime = tmp_path / "vpcore.dll"
+    runtime.write_bytes(b"runtime")
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    monkeypatch.delenv("CINDER_MAP_URL", raising=False)
+    monkeypatch.setattr(update, "map_dirs", lambda o: [os.path.join(o, "maps")])
+    monkeypatch.setattr(update.phxpatch, "Image", lambda path: path)
+
+    def patch(img):
+        assert img == os.path.join(str(src), "Discord.exe")
+        if not ported:
+            raise update.phxpatch.PatchError("read inline on this build; not ported")
+        return []
+
+    class Scanned(Exception):
+        pass
+
+    def scan(*a):
+        raise Scanned
+    monkeypatch.setattr(update.phxpatch, "patch_app_access", patch)
+    monkeypatch.setattr(update.phxpatch, "plan", scan)
+    go = lambda: update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime), app_access="auto")
+    dst = out / f"phoenix-{BUILD}"
+    if ported:
+        with pytest.raises(Scanned):
+            go()
+        assert not dst.exists()
+        return
+    assert go() == 0, capsys.readouterr().out
+    info = json.loads((dst / "build.json").read_text())
+    assert read(dst / "Discord.exe") == patched
+    assert info["app_access"] == "auto" and info["gate_open"] is False and info["patch_map"]
+    launcher = os.path.join(os.path.dirname(os.path.dirname(HERE)), "launcher")
+    monkeypatch.syspath_prepend(launcher)
+    try:
+        import cinder
+    except Exception as e:
+        pytest.skip(f"launcher not importable here: {e}")
+    assert cinder.check_build(str(dst), str(src), runtime=str(runtime), app_access="auto",
+                              patcher_hash=buildinfo.patcher_hash()) is None
+
+
 def test_a_map_build_that_cannot_swap_in_stops_without_a_scan(tmp_path, monkeypatch, capsys):
     """Discord still open with the current build: the map applies, the swap fails ("in use"). The
     build stops there and says to close Discord; no "no signed patch map applies", no local scan

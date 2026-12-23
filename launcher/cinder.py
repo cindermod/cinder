@@ -31,6 +31,7 @@ Usage (pythonw for no console; launcher\\Cinder.cmd does that):
   --gate-only   Discord with only its access gate opened: no Cinder runtime, no plugins
                 (a separate build under <out>\\gate; for when Cinder does not support a build yet).
   --doctor      show local diagnostics and exit. Add --share to omit private details.
+  --set-app-access on|off   write launcher.json's app_access first (CinderInstaller.exe's checkbox).
   --stock       start stock Discord Phoenix.
   --retry       forget remembered build failures and crashes, then start with Cinder.
   Cinder.exe --expand-brotli IN OUT   decompress a brotli file (Discord's .distro package) and exit:
@@ -1199,6 +1200,28 @@ def config_app_access(cfg):
     return "auto" if cfg.get("app_access") is True else False
 
 
+def save_app_access(on):
+    """The installer window's choice: launcher.json's app_access, and install.json's "gate" where
+    install.ps1 wrote one (its updates and repairs go by that). Every other key stays. Raises OSError
+    when it can't be saved: a file that is there but can't be opened is never written over."""
+    for path, key, value in ((RECORD_PATH, "gate", "Open" if on else "Leave"), (CONFIG_PATH, "app_access", on)):
+        try:
+            with open(path, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except FileNotFoundError:
+            cfg = {}
+        except ValueError:
+            cfg = None
+        if path == RECORD_PATH and not (cfg and isinstance(cfg, dict)):
+            continue   # not an install.ps1 install, or a record nothing can read
+        if not isinstance(cfg, dict):   # the launcher takes a broken file as empty; keep it beside the new one
+            shutil.copyfile(path, path + ".broken")
+            cfg = {}
+        if cfg.get(key) != value:
+            cfg[key] = value
+            updater.write_json(path, cfg)
+
+
 def run_check_update(script):
     """install.ps1 -CheckUpdate -Gui: asks with a window when no Cinder release supports the new build."""
     if not os.path.isfile(script):
@@ -1253,6 +1276,7 @@ def parse_args(argv):
                     help="also apply the app-access patch (Discord's access gate); fails where it is not ported")
     ap.add_argument("--gate-only", action="store_true",
                     help="Discord with only its access gate opened (no Cinder runtime, no plugins)")
+    ap.add_argument("--set-app-access", choices=("on", "off"), help=argparse.SUPPRESS)   # CinderInstaller.exe
     ap.add_argument("--stock", action="store_true", help="start stock Discord Phoenix")
     ap.add_argument("--retry", action="store_true",
                     help="forget remembered build failures and crashes, then start with Cinder")
@@ -1399,6 +1423,9 @@ def main(argv=None):
         if not a.build_only and installing_now(a):
             return 0
         with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):
+            if a.set_app_access:
+                save_app_access(a.set_app_access == "on")
+                a.app_access = config_app_access(load_config())
             rc = launch(a)
         show_notes(a)
         if a.started and not a.build_only:

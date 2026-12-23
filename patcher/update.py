@@ -165,9 +165,10 @@ def swap_in(tmp, dst):
     return 0
 
 
-def build_from_map(m, where, src, dst, name, runtime, step):
+def build_from_map(m, where, src, dst, name, runtime, step, app_access=False):
     """Build <dst> from a checked patch map instead of the scan: copy Discord, patch its files with
     the map (mapapply.apply_map checks every hash), add vpcore.dll, vp-symbols.json and build.json.
+    app_access: the setting this build is for (False, or "auto" where the patch isn't ported).
     Returns 0, 1 (nothing swapped in) when the map can't be applied here, or SWAP_IN_USE /
     SWAP_FAILED when the map applied but the swap failed (swap_in): a scan would fail the same swap."""
     import mapapply
@@ -192,7 +193,7 @@ def build_from_map(m, where, src, dst, name, runtime, step):
     info = {
         "version": name,
         "runtime": True,
-        "app_access": False,
+        "app_access": app_access,
         "gate_open": False,
         "scan": None,
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -220,6 +221,16 @@ def build_from_map(m, where, src, dst, name, runtime, step):
             print(f"[{n}] feature off until then: {progress_text.describe(n)}")
     step(100, "Done")
     return 0
+
+
+def access_patch_fits(src):
+    """Whether the app-access patch is ported to the Discord in src (as the scan would find it)."""
+    try:
+        phxpatch.patch_app_access(phxpatch.Image(os.path.join(src, buildinfo.app_exe(src))))
+        return True
+    except phxpatch.PatchError as e:
+        print(f"[app-access] not applied, Discord's access gate stays as it is: {e}")
+        return False
 
 
 def try_map(source, out, name, src):
@@ -258,8 +269,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     summed up in build.json's "scan".
 
     use_maps: first look for a signed patch map for this exact build (try_map; docs/patch-maps.md)
-    and build from it without scanning. Maps are made without the app-access patch, so a build
-    with app_access, or without the runtime, always scans."""
+    and build from it without scanning. Maps are made without the app-access patch, so a build that
+    gets it scans; with "auto" on a Discord it isn't ported to, the map gives the same build. A build
+    without the runtime always scans."""
     step = progress or (lambda pct, text: None)
     if version:
         name = buildinfo.folder_name(version)
@@ -278,11 +290,14 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         print(f"{name} already built ({info['status']})")
         return 0 if info["status"] == "ok" else 1
 
-    if use_maps and not app_access and not no_runtime and os.path.isfile(runtime):
+    if use_maps and app_access in (False, "auto") and not no_runtime and os.path.isfile(runtime):
         m, where = try_map(source, out, name, src)
+        if m is not None and app_access and access_patch_fits(src):
+            print(f"the signed patch map {where} is made without the app-access patch, which fits {name}")
+            m = None
         if m is not None:
             print(f"using the signed patch map {where} for {name} (no scan)")
-            rc = build_from_map(m, where, src, dst, name, runtime, step)
+            rc = build_from_map(m, where, src, dst, name, runtime, step, app_access)
             if rc == 0:
                 return 0
             if rc == SWAP_IN_USE:

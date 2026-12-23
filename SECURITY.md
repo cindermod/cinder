@@ -128,8 +128,8 @@ If anything below is not true, that is a vulnerability: please report it.
   exposure logging unchanged), and nothing is saved or sent: turning the plugin off gives Discord's
   answer again. Changing the list is a change to what plugins can do (see below).
 - **Access gate:** Discord opens Phoenix to some accounts only. On Windows the patcher can change that
-  check in Cinder's copy of Discord. `install.ps1` turns this on (`-Gate Leave` leaves the check as it
-  is), and it only takes effect on versions the patch was made for (`gate` in `install/compat.json`).
+  check in Cinder's copy of Discord. Both Windows installers turn this on unless you say no (a checkbox
+  in the installer window; a question or `-Gate Leave` in `install.ps1`), and it only takes effect on versions the patch was made for (`gate` in `install/compat.json`).
   Linux and macOS have no such patch.
 - **Krisp's signature check:** Krisp, Discord's noise suppression, only runs in a program signed by Discord, and
   Cinder's copy no longer is. On Windows the patcher makes that one check in the copy's `discord_media_core.dll`

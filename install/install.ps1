@@ -22,7 +22,8 @@
 #                  "Cinder PTB" in the Start Menu, and never Discord's shortcuts or discord:// links.
 #                  Its own install.ps1 (in that folder) knows its channel.
 #   -Dir DIR       where a downloaded Phoenix goes (default %LOCALAPPDATA%\Cinder\phoenix)
-#   -Gate Open|Leave   open Discord's access gate where Cinder's patch is ported (default Open)
+#   -Gate Open|Leave   let you in where Discord shows "No Access", on the versions of Discord Cinder
+#                  can do that on, or leave that page alone. Without it: asked, else the last choice, else Open
 #   -Desktop       also a desktop shortcut
 #   -Yes           no questions (defaults); -Verbose every command; -DryRun change nothing
 #   -Detailed      also show what was found, the plan, a menu of Phoenix builds and the mode, and the
@@ -1304,14 +1305,17 @@ function Do-Install {
         else { $mode = 'Replace' }
     }
     $script:ModeNow = $mode
-    # -Gate, else what the last install chose, else Open (where it does nothing, it changes nothing)
+    # -Gate, else the last choice (install.json, or launcher.json alone after CinderInstaller.exe),
+    # else Open (where it does nothing, it changes nothing)
     $gate = $Gate
-    if (-not $gate) { $gate = if ($script:Record['gate']) { $script:Record['gate'] } else { 'Open' } }
-    $script:GateNow = $gate
-    # Whether Cinder gets past Discord's "No Access" screen on the Phoenix it will run (compat's gate)
+    if (-not $gate) {
+        $gate = if ($script:Record['gate']) { $script:Record['gate'] }
+            elseif ($script:LCfg['app_access'] -is [bool] -and -not $script:LCfg['app_access']) { 'Leave' }
+            else { 'Open' }
+    }
+    # Whether Cinder can get past Discord's "No Access" screen on the Phoenix it will run (compat's gate)
     $v = if ($script:WantPhoenix) { $script:PickPhx.Version } else { $script:PhxVersion }
-    $gateWorks = (Compat $v).gate -and $gate -eq 'Open'
-    Log "mode: $mode; gate: $gate; gate patch for $v`: $gateWorks"
+    $gateWorks = (Compat $v).gate
     $desk = [bool]$Desktop -or [bool]$script:Record['desktop']
     $fresh = -not $Update -and -not $Repair
     # Replace takes over the Discord shortcuts there are (Set-EntryPoints): those that start Discord
@@ -1322,7 +1326,17 @@ function Do-Install {
     # The regular Discord: its shortcuts, or its install in %LOCALAPPDATA%\Discord
     $regular = @(Discord-Shortcuts).Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $script:DiscordDir 'Update.exe')) -or
         (Test-Path -LiteralPath (Join-Path $script:DiscordDir $script:AppExe))
-    if ($fresh) { Gate-Note $mode $takes $regular $gateWorks }
+    if ($fresh) {
+        Gate-Note $mode $takes $regular $gateWorks
+        # asked only where the answer changes something on this version of Discord
+        if ($gateWorks -and -not $Gate -and -not $Yes) {
+            $c = Menu 'If Discord shows "No Access", should Cinder let you in?' $(if ($gate -eq 'Leave') { 2 } else { 1 }) @(
+                'Yes', 'No, leave that page as it is')
+            $gate = @('Open', 'Leave')[$c - 1]
+        } elseif ($gateWorks -and $gate -eq 'Leave') { Say-Para 'Cinder leaves the "No Access" page as it is, as you chose.' }
+    }
+    $script:GateNow = $gate
+    Log "mode: $mode; gate: $gate; gate patch for $v`: $gateWorks"
 
     # ---- the plan
     $script:Steps.Clear()
@@ -1409,7 +1423,7 @@ function Do-Install {
 function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, [bool]$GateWorks) {
     Section 'Good to know'
     # "can't change that" only where it is true: on a build where the launcher's app-access patch
-    # works (compat gate: true, gate Open) the note says nothing about it either way.
+    # works (compat gate: true) the note says nothing about it: Do-Install asks.
     $t = "Cinder needs Discord's new desktop app. Only some accounts have access. " +
         "If yours isn't one of them yet, Discord shows `"No Access`" after you log in." +
         $(if (-not $GateWorks) { " On this version of Discord, Cinder can't change that." } else { '' })
@@ -1786,7 +1800,8 @@ function Do-Uninstall {
     $owned = $script:Record['phoenix_owned']
     $removeOwned = $false
     if ($owned -and -not $KeepPhoenix) {
-        $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" 1 @('Remove this copy too (keep your Discord login and data)', 'Keep it')
+        # nobody to ask: keep it, as install.sh does (removing it can't be undone)
+        $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" $(if ($script:Interactive) { 1 } else { 2 }) @('Remove this copy too (keep your Discord login and data)', 'Keep it')
         $removeOwned = ($c -eq 1)
     }
     $script:Steps.Clear()
