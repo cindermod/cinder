@@ -469,7 +469,7 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
     for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder", "swap_recovery", "failed_download", "map_permission", "running_discord"):
         text = (ROOT / f"install/tests/test_{n}.ps1").read_text(encoding="utf-8-sig")
         assert guard in text and all(x.startswith("#") for x in text[:text.index(guard)].splitlines()), n
-    for n in ("kept", "newest", "phoenix"):
+    for n in ("kept", "newest", "phoenix", "wait"):
         text = (ROOT / f"installer/tests/{n}_test.cmd").read_text(encoding="utf-8")
         first = [x for x in text.splitlines() if not x.startswith("rem ")][:3]
         assert first == ["@echo off", "setlocal", 'call "%~dp0only_vm.cmd" || exit /b 2'], n
