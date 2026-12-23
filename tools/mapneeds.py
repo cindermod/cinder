@@ -122,9 +122,9 @@ TAKES = {
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that
-# cinder_min or a later one, so that no older Cinder uses it. None: that Cinder isn't on main yet, so no map may have it.
-# After it landed: python tools/version.py at that commit of main says the number.
-SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): None}}
+# cinder_min or a later one, so that no older Cinder uses it. None: that Cinder's number isn't known yet, so no map may
+# have it. After the change landed, python tools/version.py at that commit of main has to say the number that is here.
+SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0"}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
                          ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}

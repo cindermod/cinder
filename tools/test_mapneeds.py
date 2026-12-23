@@ -267,6 +267,14 @@ def test_a_new_value_needs_the_cinder_that_knows_it(allow, monkeypatch):
     assert mn.missing(m) == {}
 
 
+def test_the_first_cinder_with_canarys_request_options(allow):
+    m = a_map(channel="canary")
+    m["fields"]["rest_opts_size"], m["cinder_min"] = 0x2e0, "0.95.9"
+    assert set(mn.missing(m)) == {"requests"} and "only Cinder 0.96.0 and later take 0x2e0, and the map's cinder_min is 0.95.9" in mn.why_not(m)
+    m["cinder_min"] = "0.96.0"
+    assert mn.missing(m) == {} and mn.why_not(m) is None
+
+
 def test_each_new_value_is_one_the_runtime_takes():
     for system, values in mn.SINCE.items():
         for (field, value), since in values.items():
