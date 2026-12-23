@@ -176,15 +176,6 @@ fn to_return(ins: &[Ins]) -> &[Ins] {
     ins.iter().position(|x| x.mnemonic == "ret").map_or(ins, |end| &ins[..=end])
 }
 
-/// `_lx_does(img, ins)`: what a function does up to its first return: its code and the functions it
-/// calls, those called through the GOT too (`code_of` shows only that there is such a call).
-fn does(s: &Scan, ins: &[Ins]) -> Vec<String> {
-    let ins = to_return(ins);
-    let mut code = code_of(ins);
-    code.extend(s.lx_direct(ins).into_iter().map(|t| format!("{t:#x}")));
-    code
-}
-
 /// `_lx_only_makes_field(ins, at)`: whether an App::new::<FieldState> only makes the field; ins[at] is
 /// its call of FieldState::new. Cinder passes (out, app, window), FieldNew in native_page.cpp: the
 /// third argument has to go on to FieldState::new as it came, and the new state has to go into the
@@ -452,7 +443,7 @@ fn search(s: &Scan) -> R<Native> {
         let ins = s.disasm(fe.0, fe.1)?;
         let calls = s.lx_direct(&ins);
         Ok((!calls.is_empty() && calls[0] == div && calls.iter().take(6).any(|&t| t == spacing) && lx_moves(&ins, sw_size))
-            .then(|| (fe.0, does(s, &ins), s.lx_ncallers(fe.0))))
+            .then(|| (fe.0, code_of(to_return(&ins)), s.lx_ncallers(fe.0))))
     };
     for r in par_map(s.img.pool(), &s.lx_callers(div), row) {
         if let Some(f) = r? { rows.push(f); }
@@ -716,7 +707,9 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     o.sym("ui_text_input_placeholder", ph);
 
     // cx.new(|window, cx| FieldState::new(window, cx)) -> Entity<FieldState>: (out, app, window). Most
-    // callers of the helper add something to the field; the plain one is compiled into many crates.
+    // callers of the helper add something to the field; the plain one is compiled into many crates
+    // (one of them calls its own copies of the entity map's reserve and insert, through the GOT, which
+    // code_of leaves out).
     let named: Vec<(u64, u64)> = s.funcs_referencing("mana_gpui::field_state::FieldState")?.into_iter()
         .filter(|&(b, e)| 0x40 <= e - b && e - b <= 0xc0).collect();
     if named.is_empty() { miss!("ui_field_state_new: no FieldState helper"); }
@@ -732,7 +725,7 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
         let ins = to_return(&body);
         let at = (0..ins.len()).find(|&i| s.lx_direct(&ins[i..=i]).iter().any(|t| thunks.contains(t)));
         if at.is_some_and(|at| only_makes_field(ins, at)) {
-            fsn.push((fe.0, does(s, ins), s.lx_ncallers(fe.0)));
+            fsn.push((fe.0, code_of(ins), s.lx_ncallers(fe.0)));
         }
     }
     let fsn = one_function(fsn, "ui_field_state_new")?;
