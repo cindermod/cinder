@@ -308,6 +308,7 @@ def test_prune_never_removes_protected(tmp_path):
 
 def test_no_build_with_discords_app_in_it_is_deleted(tmp_path, capsys):
     """Somebody put it into the folder of a build with install.ps1 -Dir."""
+    import pytest
     pytest.importorskip("pefile")
     import update
     out = str(tmp_path / "builds")
