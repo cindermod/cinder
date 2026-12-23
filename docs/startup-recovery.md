@@ -85,6 +85,7 @@ This is the same on both systems.
     - **It is there:** check that your user may read it and that no other program holds it, then start Discord with Cinder again. The note names it once Cinder can read it. If it still doesn't, the file itself is probably damaged too.
     - **It isn't there:** this version never had a good start before, or somebody deleted it. Then only the damaged copy is left: a text editor may show what can still be saved, or use a backup of your own.
   - **The note stays** until you have imported a backup or deleted the damaged copy.
+- **`settings.json` is gone:** Cinder starts with its defaults. If there is a good copy from an earlier start, the note on its page names a second copy of it, `settings.json.damaged-...`: choose **Import Settings** and that file. Did you delete `settings.json` on purpose? Then delete that copy too, and the note goes away.
 - **`settings.json` is there but can't be opened** (no permission, or another program holds it): nothing is wrong with the file, so no copy is made and nothing is written. Cinder uses its defaults for now, and its page says that saving is paused. Repair the permissions or close the other program: your settings are back within a few seconds, or at the next start.
 - **It breaks while Discord runs:** your settings in Discord stay as they are, and the broken file is kept as well.
 - **There is no room for the copy:** saving is paused, and the page says so. Changes count until you close Discord.

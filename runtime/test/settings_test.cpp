@@ -434,6 +434,33 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         CHECK(copies(path.parent_path()) == named);
         return;
     }
+    if (mode == "gone" || mode == "gone again") {   // settings.json was deleted: the backup outlives this start and the next
+        if (mode == "gone") CHECK(fs::remove(path));
+        const auto backup = file_bytes(good);
+        cinder_settings_init(path);
+        const auto warning = cinder_settings_warning();
+        CHECK(warning.find("settings.json was gone") != std::string::npos);
+        CHECK(warning.find("settings.json.damaged-") != std::string::npos && warning.find("Import") != std::string::npos);
+        CHECK(cinder_setting("Test", "name").is_null());
+        CHECK(copies(path.parent_path()) == 1);
+        if (mode == "gone") {
+            CHECK(cinder_setting_set_bool("Cinder", "welcomeSeen", true));
+            CHECK(cinder_settings_flush());
+        } else {
+            CHECK(cinder_setting_bool("Cinder", "welcomeSeen", false));
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));     // (a backup is written on another thread)
+        }
+        CHECK(file_bytes(good) == backup);
+        for (const auto& entry : fs::directory_iterator(path.parent_path()))
+            if (entry.path().filename().string().starts_with("settings.json.damaged-")) {
+                CHECK(file_bytes(entry.path()) == backup);
+                if (mode == "gone again") {
+                    CHECK(cinder_settings_import(file_json(entry.path())));
+                    CHECK(cinder_setting("Test", "name") == "personal" && cinder_settings_warning().empty());
+                }
+            }
+        return;
+    }
     if (mode == "unsaved") {        // starts that save nothing: one copy is enough
         std::ofstream(path) << broken;
         cinder_settings_init(path);
@@ -526,7 +553,7 @@ int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc == 3) {
         const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "snapshot", "broken",
-                                     "notice", "restored", "unsafe", "guard", "unsaved", "dismissed", "named", "named again", "truncated", "again",
+                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "dismissed", "named", "named again", "truncated", "again",
 #ifndef _WIN32
                                      "short", "blocked",   // (a full disk and a read-only folder can't be made up on Windows)
 #endif

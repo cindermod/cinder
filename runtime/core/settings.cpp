@@ -209,7 +209,18 @@ fs::path recovered_copy(const json& settings) {
     return fs::is_regular_file(fs::symlink_status(copy, ec)) ? copy : fs::path();
 }
 
+// The bytes of the last good backup, if Import Settings takes them and they are not just the defaults.
+bool read_last_good(const fs::path& file, std::string& bytes) {
+    if (!read_complete(file, bytes)) return false;
+    const auto backup = json::parse(bytes, nullptr, false);
+    return valid_backup(backup) && backup.contains("lastGood") && backup["lastGood"] == true &&
+           backup["settings"] != for_backup(cinder_default_settings());
+}
+
 std::string recovery_notice() {
+    if (std::string kept; read_last_good(g_recovery, kept))     // (keep_last_good)
+        return "settings.json was gone. To go back to the settings of your last good start, use Import Settings and choose " +
+               utf8(g_recovery) + ". This note goes away when you delete that file.";
     std::string text = "Cinder couldn't read settings.json. The original is at " + utf8(g_recovery) +
                        ". This note goes away when you delete that file.";
     std::string saved;
@@ -263,6 +274,16 @@ bool preserve(const std::string& bytes) {
     return false;
 }
 
+// settings.json is gone, but not the backup of the last good start. The next start would replace that with the
+// defaults this one uses, so it is kept like a damaged file first. False when there is nothing to keep.
+void recover(bool preserved);
+bool keep_last_good() {
+    std::string bytes;
+    if (!read_last_good(last_good(g_path), bytes)) return false;
+    recover(preserve(bytes));
+    return true;
+}
+
 void recover(bool preserved) {
     g_blocked = !preserved;
     if (!g_generation) {
@@ -299,6 +320,7 @@ void reload_locked(bool force = false, bool before_write = false) {
         if (g_blocked) { g_warning.clear(); ++g_generation; }
         g_blocked = false;
         g_disk.clear();
+        if (g_generation == 0 && keep_last_good()) return;
         if (g_generation == 0) { g_settings = cinder_default_settings(); ++g_generation; }
         if (!before_write && !g_dirty) {
             auto text = serialized();

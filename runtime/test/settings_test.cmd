@@ -13,6 +13,7 @@ if not defined D exit /b 1
 mkdir "%D%" || exit /b 1
 for %%s in (snapshot broken notice restored) do out\settings_test.exe "%D%\persistent" %%s || exit /b 1
 for %%s in (snapshot broken dismissed) do out\settings_test.exe "%D%\dismissed" %%s || exit /b 1
+for %%s in (snapshot gone "gone again") do out\settings_test.exe "%D%\gone" %%s || exit /b 1
 for %%s in (unsaved unsaved) do out\settings_test.exe "%D%\unsaved" %%s || exit /b 1
 for %%s in (mixed missing linked hardlink collision stays unsafe guard) do out\settings_test.exe "%D%\%%s" %%s || exit /b 1
 for %%s in (named "named again") do out\settings_test.exe "%D%\named" %%s || exit /b 1
