@@ -3600,20 +3600,102 @@ def sym_ui_field_set_value_call(img):
     return min(found)[1]
 
 
+_REG32 = {f"e{r}": f"r{r}" for r in ("ax", "bx", "cx", "dx", "si", "di", "bp", "sp")}
+_REG_LOW = {**{f"{r}l": f"r{r}x" for r in "abcd"}, **{f"{r}h": f"r{r}x" for r in "abcd"}, **{f"{r}x": f"r{r}x" for r in "abcd"},
+            **{r: f"r{r}" for r in ("si", "di", "bp", "sp")}, **{f"{r}l": f"r{r}" for r in ("si", "di", "bp", "sp")}}
+_REG32_OF = {**{v: k for k, v in _REG32.items()}, **{f"r{n}": f"r{n}d" for n in range(8, 16)}}
+_PTR_SIZE = {"zmmword": 64, "ymmword": 32, "xmmword": 16, "qword": 8, "dword": 4, "word": 2, "byte": 1}
+
+
+def _reg64(name):
+    """The 64-bit register a register's name is (a part of)."""
+    m = re.fullmatch(r"(r\d+)[dwb]?", name)
+    return m[1] if m else _REG32.get(name) or _REG_LOW.get(name) or name
+
+
 def _set_value_reads(img, call):
     """How many bytes the set_value closure (call_mut: env in rcx) reads of the Option<String> its env points
     to first. It moves the value out (`mov qword [reg], -1`) and may copy a field behind the String (2.0.102180
-    does, and never uses it)."""
-    ins = list(img.disasm(call, img.func_of(call)[1]))
-    value = next((m[1] for x in ins[:20] if x.mnemonic == "mov" and (m := re.match(r"(r\w+), qword ptr \[rcx\]$", x.op_str))), None)
-    if value is None:
+    does, and never uses it). Every register that points into the env or the value is followed, over copies and
+    jumps, to the end of the function. Where one goes out of sight (stored, handed to a call, used as an index),
+    what is read can't be known: refused."""
+    def lost(x):
+        return PatchError(f"set_value closure: can't follow its value at {x.address:#x} ({x.mnemonic} {x.op_str})")
+
+    def join(a, b, x):
+        if any(a[r] != b[r] for r in a.keys() & b.keys()):
+            raise lost(x)
+        return {**a, **b}
+
+    held, later, end = {"rcx": ("env", 0)}, {}, 0   # held: {register: (what it points into, how far)}
+    for x in img.disasm(call, img.func_of(call)[1]):
+        if x.address in later:
+            held = join(held, later.pop(x.address), x)
+        if x.mnemonic in ("ret", "ud2", "int3"):
+            held = {}
+            continue
+        if x.mnemonic.startswith("j"):
+            if held:
+                to = int(x.op_str, 16) if re.fullmatch(r"0x[0-9a-f]+", x.op_str) else 0
+                if to <= x.address:
+                    raise lost(x)
+                later[to] = join(later.get(to, {}), held, x)
+            if x.mnemonic == "jmp":
+                held = {}
+            continue
+        ops = [o.strip() for o in x.op_str.split(",")] if x.op_str else []
+        into = None   # what the instruction loads or computes from a followed register
+        for o in ops:
+            m = re.fullmatch(r"(?:(\w+) ptr )?(?:\w+:)?\[(.*)\]", o)
+            at = [r for r in map(_reg64, re.findall(r"[a-z]\w*", m[2])) if r in held] if m else []
+            if not at:
+                continue
+            f = re.fullmatch(r"(\w+)(?: ([+-]) (0x[0-9a-f]+|\d+))?", m[2])
+            if not f or x.mnemonic.startswith("rep"):
+                raise lost(x)
+            what, far = held[at[0]]
+            far += int((f[2] or "+") + (f[3] or "0"), 0)
+            if x.mnemonic == "lea":
+                into = (what, far)
+                continue
+            if m[1] not in _PTR_SIZE or far < 0:
+                raise lost(x)
+            if what == "value":
+                end = max(end, far + _PTR_SIZE[m[1]])
+            elif far == 0:
+                if x.mnemonic != "mov" or m[1] != "qword" or o != ops[-1] or _reg64(ops[0]) != ops[0]:
+                    raise lost(x)
+                into = ("value", 0)
+        if x.mnemonic == "call":
+            if any(r in held for r in ("rcx", "rdx", "r8", "r9")) or any(_reg64(o) in held for o in ops):
+                raise lost(x)
+            held = {r: v for r, v in held.items() if r not in ("rax", "r10", "r11")}
+            continue
+        used = [o for o in ops if _reg64(o) in held]
+        if x.mnemonic in ("test", "cmp"):
+            continue
+        writes = x.mnemonic in ("mov", "movabs", "movzx", "movsx", "movsxd", "movq", "movd", "lea", "pop")
+        if x.mnemonic == "xor" and len(ops) == 2 and ops[0] == ops[1]:
+            writes, used = True, []
+        if x.mnemonic == "mov" and len(ops) == 2 and ops[1] in held and ops[0] == _reg64(ops[0]) and "[" not in ops[0]:
+            into, used = held[ops[1]], []
+        if writes and used == ops[:1]:
+            used = []
+        if used:
+            raise lost(x)
+        if writes and "[" not in ops[0]:
+            to = _reg64(ops[0])
+            if to in held and ops[0] not in (to, _REG32_OF.get(to)):
+                raise lost(x)   # a part of the register only
+            held.pop(to, None)
+            if into:
+                held[to] = into
+        elif into:
+            raise lost(x)
+    if later:
+        raise PatchError("set_value closure: it goes on in another function with its value")
+    if not end:
         raise PatchError("set_value closure: it does not take its value from the start of its env")
-    end = 0
-    for x in ins[:40]:
-        for m in re.finditer(r"(xmmword|qword|dword|byte) ptr \[" + value + r"(?: \+ (\w+))?\]", x.op_str):
-            end = max(end, int(m[2] or "0", 0) + {"xmmword": 16, "qword": 8, "dword": 4, "byte": 1}[m[1]])
-        if x.op_str.startswith(value + ",") and end:   # the register holds something else from here on
-            break
     return end
 
 
@@ -11000,6 +11082,18 @@ def symbol_names(img):
     return [name for name, _, file in SYMBOLS if file == here]
 
 
+def failed(err):
+    """The reason to give for a name whose finder ended in anything but a PatchError: something it did not
+    expect in this build. The name is missing then, and the scan goes on. Running out of memory says nothing
+    about the build, so that still ends the scan (a map with holes would be kept)."""
+    if isinstance(err, MemoryError):
+        raise err
+    tb = err.__traceback__
+    while tb.tb_next:
+        tb = tb.tb_next
+    return f"its finder failed: {type(err).__name__}: {err} ({tb.tb_frame.f_code.co_name}, line {tb.tb_lineno})"
+
+
 def symbols(img, progress=None, found=None):
     """progress(done, total, name), if given, is called before each symbol is looked up;
     found(name, rva) after each one that is found (also those found late, through callers)."""
@@ -11017,6 +11111,8 @@ def symbols(img, progress=None, found=None):
                 pass
             except PatchError as err:
                 errors.append((name, str(err)))
+            except Exception as err:
+                errors.append((name, failed(err)))
         return out, errors
     here = file_key(img)
     out, errors, refused = {}, [], set()
@@ -11030,11 +11126,18 @@ def symbols(img, progress=None, found=None):
             errors.append((name, str(err)))
             refused.add(name)
             continue
-        except PatchError as err:
+        except Exception as err:
+            if not isinstance(err, PatchError):   # nobody knows what it met: no other way to the name either
+                errors.append((name, failed(err)))
+                refused.add(name)
+                continue
             # The finder (scan or byte pattern) no longer fits: find the function by the source
             # files and strings it references instead (anchor_rules.py; checked on every build
             # the rules were made on, and every rule must name the same function).
-            rva, why = _anchor(img, name)
+            try:
+                rva, why = _anchor(img, name)
+            except Exception as e:
+                rva, why = None, failed(e)
             if rva is None:
                 errors.append((name, str(err) + (f"; anchors: {why}" if why else "")))
                 continue
@@ -11051,7 +11154,12 @@ def symbols(img, progress=None, found=None):
         known = {k: v["rva"] for k, v in out.items()}
         for name in sorted(todo):
             import anchor_rules
-            rva, _ = anchor_rules.resolve_via(img, VIA[name], known)
+            try:
+                rva, _ = anchor_rules.resolve_via(img, VIA[name], known)
+            except Exception as err:
+                errors = [(n, failed(err) if n == name else e) for n, e in errors]
+                todo.discard(name)
+                continue
             if rva is not None:
                 off = img.rva_to_off(rva)
                 out[name] = {"rva": rva, "head": bytes(img.data[off:off + 16]).hex()}
@@ -11066,9 +11174,9 @@ def symbols(img, progress=None, found=None):
         if name in out:
             try:
                 check(img, out[name]["rva"])
-            except PatchError as err:
+            except Exception as err:
                 del out[name]
-                errors.append((name, str(err)))
+                errors.append((name, str(err) if isinstance(err, PatchError) else failed(err)))
     return out, errors
 
 
@@ -11175,7 +11283,7 @@ def _menu_ctx_message(img, builder):
         raise PatchError("menu_ctx_message: the message menu builder does not load its context")
     loads, ids = Counter(), Counter()
     for k, x in enumerate(ins):
-        m = re.match(r"(r\w+), qword ptr \[" + reg + r" \+ (\w+)\]$", x.op_str) if x.mnemonic == "mov" else None
+        m = re.match(r"(r\w+), qword ptr \[" + reg + r" \+ (0x[0-9a-f]+|\d+)\]$", x.op_str) if x.mnemonic == "mov" else None
         if not m:
             continue
         loads[int(m[2], 0)] += 1

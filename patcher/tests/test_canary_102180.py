@@ -119,6 +119,52 @@ def test_what_the_closure_reads(monkeypatch, more, end):
             P.LAYOUT_CHECKS["ui_update_entity"](img, 0x9000)
 
 
+def value_code(*code):
+    """The closure's start, then `code`, then a return."""
+    return Img({0x3000: [("mov", "rsi, rcx"), ("mov", "rax, qword ptr [rcx]"), ("mov", "rcx, qword ptr [rax]"),
+                         ("mov", "qword ptr [rax], 0xffffffffffffffff"), *code, ("ret", "")]})
+
+
+FAR = ("movups", "xmm0, xmmword ptr [rdi + 0x20]")
+
+
+@pytest.mark.parametrize("code, end", [
+    ([("test", "rax, rax"), ("movups", "xmm0, xmmword ptr [rax + 0x20]")], 0x30),             # a look at the pointer
+    ([("mov", "rdi, rax"), ("mov", "rax, qword ptr [r8 + 0x18]"), FAR], 0x30),                # a copy of it
+    ([("lea", "rdi, [rax + 0x10]"), ("mov", "eax, dword ptr [rdi + 0x14]")], 0x28),           # a pointer into it
+    ([("mov", "rax, qword ptr [rsi]"), ("mov", "rcx, qword ptr [rax + 0x28]")], 0x30),        # taken from the env again
+    ([("mov", "rdi, rax"), ("call", "0x7000"), FAR], 0x30),                                   # kept over a call
+    ([("mov", "rdi, rax"), ("xor", "edi, edi"), FAR], 0x8),                                   # no longer it
+    ([("mov", "rdi, rax"), ("je", "0x301c"), ("ret", ""), FAR], 0x30),                        # behind a jump
+    ([("nop", "")] * 60 + [("mov", "rcx, qword ptr [rax + 0x28]")], 0x30),                    # far down
+])
+def test_the_value_is_followed(code, end):
+    assert P._set_value_reads(value_code(*code), 0x3000) == end
+
+
+@pytest.mark.parametrize("code", [
+    [("mov", "rcx, qword ptr [rax + rdx]")],
+    [("mov", "rcx, qword ptr [rax + rdx*8 + 8]")],
+    [("mov", "rcx, qword ptr [rdx + rax]")],
+    [("mov", "qword ptr [rbp - 8], rax")],
+    [("push", "rax")],
+    [("add", "rax, 0x10")],
+    [("mov", "al, 1")],
+    [("mov", "rcx, rax"), ("call", "0x7000")],
+    [("mov", "rdi, rax"), ("jmp", "0x9000")],
+    [("mov", "rdi, rax"), ("jmp", "0x3000")],
+    [("mov", "rdi, rax"), ("jmp", "rdx")],
+    [("rep movsb", "byte ptr [rdi], byte ptr [rax]")],
+])
+def test_a_value_out_of_sight_is_refused(monkeypatch, code):
+    img = value_code(*code)
+    with pytest.raises(P.PatchError, match="set_value closure"):
+        P._set_value_reads(img, 0x3000)
+    monkeypatch.setattr(P, "sym_ui_field_set_value_call", lambda img: 0x3000)
+    with pytest.raises(P.PatchError):
+        P.LAYOUT_CHECKS["ui_update_entity"](img, 0x9000)
+
+
 # ---- the message menu's builder
 
 LEAF = 0x5000
@@ -202,3 +248,75 @@ def test_the_message_in_the_context(monkeypatch):
     monkeypatch.setattr(fields, "find", lambda img, p, func, spec: 0x38)
     with pytest.raises(P.PatchError, match="would be 0x38"):
         check(ctx_builder(), 0x6000)
+
+
+def test_a_context_read_with_an_index_is_no_field():
+    img = ctx_builder()
+    img.funcs[0x6000][-1:-1] = [I("mov", "rax, qword ptr [r13 + rcx]", 0x6000)] * 40
+    assert P._menu_ctx_message(img, 0x6000) == 0x40
+    only = Img({0x6000: [("mov", "r13, qword ptr [rdx]")] + [("mov", "rax, qword ptr [r13 + rcx]")] * 9})
+    with pytest.raises(P.PatchError, match="menu_ctx_message"):
+        P._menu_ctx_message(only, 0x6000)
+
+
+# ---- one finder never ends the scan
+
+def broken(img, *rva):
+    return int("rdx", 0)
+
+
+def scan(monkeypatch, finders, checks={}, via=lambda *a: (None, None)):
+    import anchor_rules
+    monkeypatch.setattr(P, "SYMBOLS", [(n, f, "discord.exe") for n, f in finders.items()])
+    monkeypatch.setattr(P, "LAYOUT_CHECKS", checks)
+    monkeypatch.setattr(P, "file_key", lambda img: "discord.exe")
+    monkeypatch.setattr(P, "ANCHORS", {"by_anchor": {}, "broken": {}})
+    monkeypatch.setattr(P, "VIA", {"by_via": {}, "broken": {}})
+    monkeypatch.setattr(anchor_rules, "resolve_symbol", broken)
+    monkeypatch.setattr(anchor_rules, "resolve_via", via)
+    img = Img({}, b"\0" * 0x100)
+    img.rva_to_off, img.is_elf = lambda rva: 0, False
+    return P.symbols(img)
+
+
+def missing(img):
+    raise P.PatchError("not here")
+
+
+def test_a_broken_finder_is_a_missing_name(monkeypatch):
+    def via(img, rule, known):
+        raise KeyError("rule")
+    out, errors = scan(monkeypatch, {"broken": broken, "by_anchor": missing, "by_via": missing, "bad_check": lambda img: 0x2000,
+                                     "good": lambda img: 0x1000}, {"bad_check": broken}, via)
+    assert list(out) == ["good"]
+    why = dict(errors)
+    assert len(errors) == 4 and set(why) == {"broken", "by_anchor", "by_via", "bad_check"}
+    assert why["broken"].startswith("its finder failed: ValueError: invalid literal") and "(broken, line " in why["broken"]
+    assert why["by_anchor"].startswith("not here; anchors: its finder failed: ValueError")
+    assert "KeyError" in why["by_via"] and "ValueError" in why["bad_check"]
+
+
+def test_a_broken_finder_on_linux(monkeypatch):
+    monkeypatch.setattr(P, "LINUX_SYMBOLS", [("broken", broken), ("good", lambda img: 0)])
+    img = Img({}, b"\0" * 0x100)
+    img.is_elf = True
+    out, errors = P.symbols(img)
+    assert list(out) == ["good"] and [n for n, _ in errors] == ["broken"] and "ValueError" in errors[0][1]
+
+
+def test_out_of_memory_still_ends_the_scan(monkeypatch):
+    def full(img):
+        raise MemoryError
+    with pytest.raises(MemoryError):
+        scan(monkeypatch, {"full": full, "good": lambda img: 0x1000})
+
+
+def test_a_broken_field(monkeypatch):
+    import fields
+    import native_fields
+    monkeypatch.setattr(native_fields, "FIELDS", {"wide": {"func": "f"}})
+    monkeypatch.setattr(fields, "find", lambda *a: broken(None))
+    monkeypatch.setattr(P, "DERIVED_FIELDS", {"broken": broken, "good": lambda img: 8})
+    out, errors = fields.fields(None, {"f": {"rva": 0x1000}})
+    assert out == {"good": 8} and [n for n, _ in errors] == ["wide", "broken"]
+    assert all("its finder failed: ValueError" in e for _, e in errors)
