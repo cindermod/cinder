@@ -42,6 +42,7 @@ ROLES = {
     "runtime": ("Used by the installer", False),
     "bundle": ("Used by the installer", False),
     "script": ("The script behind the command", False),
+    "debug": ("Only for reading crash reports", False),
 }
 
 STYLE = """

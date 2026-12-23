@@ -21,7 +21,9 @@ Asset names say what they are and for which os-arch (os-arch as the installers n
   vpcore-windows-<arch>.dll              the Windows runtime
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
   cinder-linux-<arch>.tar.gz             libcinder.so + cinder-scan (static) + the patcher (linux.py's
-                                         app_modules) + VERSION + LICENSE + THIRD_PARTY_NOTICES.md
+                                         app_modules) + the menu icon + VERSION + LICENSE + THIRD_PARTY_NOTICES.md
+  libcinder-linux-<arch>.debug.gz        what was stripped from that libcinder.so, to read crash reports with
+                                         (nothing installs it)
   CinderInstaller-macos-<arch>.zip       "Cinder Installer.app" (carries Cinder.app), driven by its CLI
 
 Windows and Linux use x86_64 / aarch64, macOS arm64 / x86_64. Today's builds are windows-x86_64
@@ -37,7 +39,7 @@ https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--n
 short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
 update notice; older installers ignore them.
 """
-import argparse, datetime, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
+import argparse, datetime, gzip, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -47,17 +49,19 @@ sys.path.insert(0, HERE)
 import dl_page  # noqa: E402
 from linux import app_modules  # noqa: E402  (what linux.py --install copies)
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
-ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
-                      r"\.(?P<ext>zip|dll|exe|tar\.gz)")
+ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller|libcinder)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
+                      r"\.(?P<ext>zip|dll|exe|tar\.gz|debug\.gz)")
 # (kind, os, ext) -> role the installers look for
 ROLES = {
     ("cinder", "windows", "zip"): "app",
     ("vpcore", "windows", "dll"): "runtime",
     ("CinderInstaller", "windows", "exe"): "gui-installer",
     ("cinder", "linux", "tar.gz"): "bundle",
+    ("libcinder", "linux", "debug.gz"): "debug",
     ("CinderInstaller", "macos", "zip"): "installer",
 }
 SCRIPTS = ("install.sh", "install.ps1")
+ICON = "dev.inimi.Cinder.svg"   # of the "Cinder" menu entry (install.sh, linux-pkg)
 # Discord's package servers: the rule of the installers and tools/discord_manifests.py (tools/test_package_address.py)
 DISCORD_URL_RE = re.compile(r"https://(?:[a-z0-9-]+\.dl2|dl)\.discordapp\.net/distro/phoenix/(?!.*\.\.)[A-Za-z0-9._/-]+")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
@@ -66,7 +70,6 @@ VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 def elf_interp(path):
     """The program interpreter a 64-bit little-endian x86-64 ELF asks for (PT_INTERP), or "" for a
     static one. Anything else (another machine, a script) stops the build."""
-    import struct
     with open(path, "rb") as f:
         head = f.read(64)
         if len(head) < 64 or head[:6] != b"\x7fELF\x02\x01":
@@ -83,6 +86,30 @@ def elf_interp(path):
                 f.seek(p_offset)
                 return f.read(p_filesz).rstrip(b"\0").decode()
     return ""
+
+
+def elf_sections(data):
+    """{name: its bytes} of a 64-bit little-endian ELF, {} for one without section headers."""
+    shoff, = struct.unpack_from("<Q", data, 40)
+    size, count, names = struct.unpack_from("<HHH", data, 58)
+    if not shoff or size != 64 or names >= count or shoff + size * count > len(data):
+        return {}
+    heads = [struct.unpack_from("<IIQQQQ", data, shoff + size * i) for i in range(count)]
+    table = heads[names][4]
+    out = {}
+    for name, kind, _, _, offset, length in heads:
+        start = table + name
+        out[data[start:data.find(b"\0", start)].decode("latin-1")] = b"" if kind == 8 else data[offset:offset + length]   # 8: SHT_NOBITS
+    return out
+
+
+def build_id(data):
+    """The build id in an ELF's bytes (hex), "" when it has none: a library and its .debug file share it."""
+    note = elf_sections(data).get(".note.gnu.build-id", b"")
+    if len(note) < 16:
+        return ""
+    name, length = struct.unpack_from("<II", note)
+    return note[12 + (name + 3 & ~3):][:length].hex()
 
 
 def cinder_version():
@@ -154,9 +181,39 @@ def linux_bundle_files():
     """[(file in the checkout, name in the bundle)]: the Linux bundle without its two programs and VERSION.
     tools/release.py checks a bundle against the same list."""
     files = [(n, n) for n in ("LICENSE", "THIRD_PARTY_NOTICES.md")]   # Capstone (BSD) wants its notice with cinder-scan
+    files += [("install/linux-pkg/" + ICON, ICON)]
     files += [("patcher/" + n, "patcher/" + n) for n in app_modules(os.path.join(REPO, "patcher"))]
     # The self-update's shared half (patcher/linux_update.py imports it from next to itself)
     return files + [("launcher/updater.py", "patcher/updater.py")]
+
+
+def commit_time():
+    """When this checkout's commit was made: the time of everything in an archive, so that the same build
+    collected twice is the same file. SOURCE_DATE_EPOCH says another."""
+    when = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    if not when:
+        try:
+            when = subprocess.run(["git", "-C", REPO, "log", "-1", "--format=%ct"], capture_output=True, text=True).stdout.strip()
+        except OSError:
+            when = ""
+    return int(when) if when.isdigit() else 0
+
+
+def write_gz(path, data, when, name=""):
+    """data, compressed into path: the same bytes for the same input. name: what `gunzip -N` calls it."""
+    with open(path, "wb") as f, gzip.GzipFile(name, "wb", 9, f, mtime=when) as z:
+        z.write(data)
+
+
+def write_tar_gz(path, files, when):
+    """files: (name, mode, bytes). No owner, one time, the order given."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.USTAR_FORMAT) as t:
+        for name, mode, data in files:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(data), mode, when
+            t.addfile(info, io.BytesIO(data))
+    write_gz(path, raw.getvalue(), when)
 
 
 def collect(dist):
@@ -207,20 +264,28 @@ def collect(dist):
             raise SystemExit(f"{scan} is missing: build it with scanner/build_release.sh")
         if elf_interp(scan):
             raise SystemExit(f"{scan} is dynamically linked ({elf_interp(scan)}); build it with scanner/build_release.sh")
-        _, full = cinder_version()
-        with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
-            t.add(so, "libcinder.so")
-            # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
-            # needs it, but a bundle unpacked by hand should run as it is.
-            t.add(scan, "cinder-scan", filter=lambda ti: (setattr(ti, "mode", 0o755), ti)[1])
-            for src, name in linux_bundle_files():
-                t.add(os.path.join(REPO, *src.split("/")), name)
-            data = (full + "\n").encode()
-            info = tarfile.TarInfo("VERSION")
-            info.size = len(data)
-            info.mode = 0o644
-            t.addfile(info, io.BytesIO(data))
+        with open(so, "rb") as f:
+            lib = f.read()
+        if ".debug_info" in elf_sections(lib):
+            raise SystemExit(f"{so} still has its debug info, which makes every download and update several times larger; "
+                             "build it with runtime/tools/build_linux_release.sh")
+        read = lambda path: open(path, "rb").read()  # noqa: E731
+        # 755 whatever a program's mode here (a checkout without the x bit, a umask): install.sh no longer
+        # needs it, but a bundle unpacked by hand should run as it is.
+        write_tar_gz(os.path.join(dist, "cinder-linux-x86_64.tar.gz"),
+                     [("libcinder.so", 0o755, lib), ("cinder-scan", 0o755, read(scan))]
+                     + [(name, 0o644, read(os.path.join(REPO, *src.split("/")))) for src, name in linux_bundle_files()]
+                     + [("VERSION", 0o644, (cinder_version()[1] + "\n").encode())], commit_time())
         note("cinder-linux-x86_64.tar.gz")
+        if os.path.isfile(so + ".debug"):
+            debug = read(so + ".debug")
+            if not build_id(lib) or build_id(debug) != build_id(lib):
+                raise SystemExit(f"{so}.debug is not from the build of {so}; "
+                                 "make both with runtime/tools/build_linux_release.sh")
+            write_gz(os.path.join(dist, "libcinder-linux-x86_64.debug.gz"), debug, commit_time(), "libcinder.so.debug")
+            note("libcinder-linux-x86_64.debug.gz")
+        else:
+            print(f"  no {so}.debug: crash reports of this build can't be read")
     if not done:
         print("nothing built yet: runtime/out, installer/out and installer/out/mac are empty")
     return done

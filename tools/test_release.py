@@ -4,7 +4,7 @@ Fake assets (shaped like install/tests/make_fixtures.py's), a real run of releas
 --dl-out, and --draft against a fake GitHub on 127.0.0.1. No network, no token needed."""
 import testguard
 testguard.start_alone()   # before the code under test works out its paths
-import contextlib, filecmp, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
+import contextlib, filecmp, gzip, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
 import plistlib, tempfile, threading, types, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,8 +17,9 @@ import make_manifest  # noqa: E402  (release.py put install/ on the path)
 import make_fixtures  # noqa: E402
 
 TOKEN = "ghp_TESTTOKEN_must_never_be_printed"
+MAC = "CinderInstaller-macos-arm64.zip"
 NAMES = ["cinder-windows-x86_64.zip", "vpcore-windows-x86_64.dll", "CinderInstaller-windows-x86_64.exe",
-         "cinder-linux-x86_64.tar.gz", "CinderInstaller-macos-arm64.zip"]
+         "cinder-linux-x86_64.tar.gz", "libcinder-linux-x86_64.debug.gz", MAC]
 VERSION, BUILD, RELEASED = "0.9.0", "0.9.0+fake", "2026-12-18T00:00:00Z"
 HEAD = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
 BUILT = f"{VERSION}+{HEAD[:7]}"   # what the fake assets say they are: this release, this commit
@@ -47,6 +48,21 @@ def linux_elf(template=make_fixtures.ELF_X64, *, library=False, machine=62, inte
     data += template[len(make_fixtures.ELF_X64):]
     struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, base, 0, len(data), len(data), 4096)
     return bytes(data)
+
+
+def with_sections(data, build=b"\1" * 20, **more):
+    """An ELF fixture with a build id and these sections (their names without the dot) behind it."""
+    names, heads, data = b"\0", [bytes(64)], bytearray(data)
+    note = struct.pack("<III", 4, len(build), 3) + b"GNU\0" + build
+    for name, body in (("note.gnu.build-id", note), *more.items(), ("shstrtab", None)):
+        at = len(names)
+        names += b"." + name.encode() + b"\0"
+        body = names if body is None else body
+        heads.append(struct.pack("<IIQQQQIIQQ", at, 1, 0, 0, len(data), len(body), 0, 0, 1, 0))
+        data += body
+    struct.pack_into("<Q", data, 40, len(data))
+    struct.pack_into("<HHH", data, 58, 64, len(heads), len(heads) - 1)
+    return bytes(data) + b"".join(heads)
 
 
 def linux_extras():
@@ -165,7 +181,7 @@ def fake_dist(root, names=NAMES, built=None, qjs=QJS):
                 for n, data in (("libcinder.so", make_fixtures.ELF_X64 + qjs_mark(qjs)), ("patcher/linux.py", b"# fake\n"),
                                 ("VERSION", f"{built}\n".encode())):
                     if n == "libcinder.so":
-                        data = linux_elf(data, library=True)
+                        data = with_sections(linux_elf(data, library=True))
                     info = tarfile.TarInfo(n)
                     info.size = len(data)
                     t.addfile(info, io.BytesIO(data))
@@ -174,6 +190,8 @@ def fake_dist(root, names=NAMES, built=None, qjs=QJS):
                     info.size = len(data)
                     info.mode = 0o755 if n == "cinder-scan" else 0o644
                     t.addfile(info, io.BytesIO(data))
+        elif name == "libcinder-linux-x86_64.debug.gz":
+            buf.write(gzip.compress(with_sections(linux_elf(library=True), debug_info=b"lines")))
         elif name == "CinderInstaller-macos-arm64.zip":
             mac_zip(buf, mac_files(built, qjs_mark(qjs)))
         elif name == "CinderInstaller-windows-x86_64.exe":
@@ -237,6 +255,7 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
                              ("libcinder.so", linux_elf(library=True, machine=183)),
                              ("cinder-scan", linux_elf(interp=True)), ("cinder-scan", linux_elf(needed=True)),
                              ("libcinder.so", linux_elf(library=True, versions=b"GLIBC_2.38")),
+                             ("libcinder.so", with_sections(linux_elf(library=True), debug_info=b"lines")),
                              ("archive", None)):
         with tarfile.open(bundle, "w:gz") as t:
             for name, data in members.items():
@@ -261,6 +280,19 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
                         "--out", str(out), "--dl-out", str(dl))
         assert r.returncode and bad in r.stderr and bundle.name in r.stderr, r.stderr
         assert "Traceback" not in r.stderr and not out.exists() and not dl.exists()
+
+
+def test_debug_info_of_another_build_is_a_warning(tmp_path):
+    dist, _ = fake_dist(str(tmp_path))
+    name = "libcinder-linux-x86_64.debug.gz"
+    found = {n: os.path.join(dist, n) for n in (name, "cinder-linux-x86_64.tar.gz")}
+    assert release.debug_warnings(found) == [] == release.debug_warnings({name: found[name]})
+    for bad, why in ((gzip.compress(with_sections(linux_elf(), build=b"\2" * 20)), "not from the build"),
+                     (gzip.compress(linux_elf()), "not from the build"), (b"no gzip", "cannot be read")):
+        with open(found[name], "wb") as f:
+            f.write(bad)
+        said = release.debug_warnings(found)
+        assert len(said) == 1 and name in said[0] and why in said[0], said
 
 
 def test_staged_linux_bundle_is_checked_again(tmp_path, monkeypatch):
@@ -547,11 +579,11 @@ def test_missing_and_wrong_names(tmp_path):
     assert r.returncode != 0 and "not a release asset name" in r.stderr, r.stderr
     # PATH=NAME renames a prebuilt file to its asset name
     mac = os.path.join(root, "CinderInstaller.zip")
-    open(mac, "wb").write(open(os.path.join(fake_dist(os.path.join(root, "m"))[0], NAMES[4]), "rb").read())
-    r = run_release("--dist", dist, "--asset", f"{mac}={NAMES[4]}", "--compat", compat,
+    open(mac, "wb").write(open(os.path.join(fake_dist(os.path.join(root, "m"))[0], MAC), "rb").read())
+    r = run_release("--dist", dist, "--asset", f"{mac}={MAC}", "--compat", compat,
                     "--out", os.path.join(root, "out-c"), "--version", VERSION)
     assert r.returncode == 0, r.stderr
-    assert os.path.isfile(os.path.join(root, "out-c", "assets", NAMES[4]))
+    assert os.path.isfile(os.path.join(root, "out-c", "assets", MAC))
 
 
 def test_embedded_versions(tmp_path):
@@ -559,7 +591,7 @@ def test_embedded_versions(tmp_path):
     good, _ = fake_dist(os.path.join(root, "good"))
     found = {n: os.path.join(good, n) for n in NAMES}
     for n in NAMES:
-        want = None if n.startswith("vpcore") else BUILT
+        want = None if n.startswith(("vpcore", "libcinder")) else BUILT
         assert release.embedded_version(found[n], n) == want, n
     assert release.version_warnings(found, VERSION, HEAD) == []
 
@@ -833,7 +865,7 @@ def test_draft_refuses_locally(tmp_path):
         mac = os.path.join(release.REPO, "mac", "CinderInstaller.zip")
         open(mac, "w").write("x")
         assert "uncommitted changes (mac/CinderInstaller.zip)" in problems()
-        args.asset = [f"{mac}={NAMES[4]}"]
+        args.asset = [f"{mac}={MAC}"]
         assert release.local_problems(clean, args) == []
         open(os.path.join(release.REPO, "mac", "other.txt"), "w").write("x")
         assert "uncommitted changes (mac/other.txt)" in problems()

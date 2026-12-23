@@ -32,7 +32,7 @@ another address or a folder. It says what would stop a draft, and still ends wit
 
 Standard library only.
 """
-import argparse, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
+import argparse, gzip, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
 import stat, tempfile, urllib.error, urllib.parse, urllib.request, zipfile, zlib
 from xml.parsers.expat import ExpatError
 
@@ -271,6 +271,26 @@ def quickjs_warnings(found, expected):
     return out
 
 
+def debug_warnings(found):
+    """What is wrong with the debug info of the Linux runtime: it only reads crash reports of the build it was
+    stripped from."""
+    out = []
+    for name, path in sorted(found.items()):
+        if not name.startswith("libcinder-linux-"):
+            continue
+        try:
+            with gzip.open(path) as f:
+                build = make_manifest.build_id(f.read())
+        except (OSError, EOFError, struct.error, zlib.error) as e:
+            out.append(f"{name} cannot be read ({e.__class__.__name__})")
+            continue
+        bundle = name.replace("libcinder-", "cinder-").replace(".debug.gz", ".tar.gz")
+        libs = [data for _, data in runtime_binaries(found[bundle], bundle)] if bundle in found else []
+        if not build or any(make_manifest.build_id(data) != build for data in libs):
+            out.append(f"{name} is not from the build of the libcinder.so in {bundle}")
+    return out
+
+
 # ---- release notes --------------------------------------------------------------------------
 
 TITLE_RE = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^()]*)\))?(?P<bang>!)?: (?P<subject>.+)$")
@@ -440,10 +460,13 @@ def check_linux_bundle(path, name):
                     raise SystemExit(f"{name}: missing or invalid {key}")
             for key in ("libcinder.so", "cinder-scan"):
                 with archive.extractfile(members[key]) as file:
-                    try:
-                        check_linux_elf(file.read(), key)
-                    except ValueError as e:
-                        raise SystemExit(f"{name}: {key}: {e}") from e
+                    data = file.read()
+                try:
+                    check_linux_elf(data, key)
+                    if ".debug_info" in make_manifest.elf_sections(data):
+                        raise ValueError("still has its debug info")
+                except ValueError as e:
+                    raise SystemExit(f"{name}: {key}: {e}") from e
     except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
         raise SystemExit(f"{name}: cannot read Linux archive ({e})") from e
 
@@ -582,7 +605,8 @@ def build(args):
     return {
         "version": version, "build": build_id, "tag": tag, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
-        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD")),
+        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
+        + debug_warnings(found),
         "out": out, "dl": dl, "notes": notes,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
     }
