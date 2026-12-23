@@ -2062,18 +2062,19 @@
     // A protecting plugin failed or ran out of time on a request. True when the request must not be
     // sent (a host that can stop it: the message stays where the user typed it); else it is logged
     // and the request goes on without that plugin's changes, as before.
-    function protectFailed(o, key, why) {
+    // then: what the note tells the user to do.
+    function protectFailed(o, key, why, then) {
         const what = protects(o) || "something";
         if (hostFull() && !key.startsWith("res:")) {
             console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
             // A toast for what the user wrote only (a message stays in the box, to send again); a
             // typing or tracking request that is dropped says nothing on screen.
-            if (STOPPABLE.has(key)) stopToast(key, `${o} (protects ${what}) ${why}`);
+            if (STOPPABLE.has(key)) stopToast(key, `${o} (protects ${what}) ${why}`, then);
             return true;
         }
         if (refusable(key)) {
             console.warn(`[${o}] http ${key}: ${why}; refused (an empty body, which Discord turns down), as ${o} protects ${what}`);
-            stopToast(key, `${o} (protects ${what}) ${why}`);
+            stopToast(key, `${o} (protects ${what}) ${why}`, then);
             return true;
         }
         console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
@@ -2095,12 +2096,12 @@
     const REFUSED = "{}";
     // What the host gets for a request that must not go: "CANCEL" where it can stop it, else REFUSED.
     const stopped = () => hostFull() ? "CANCEL" : REFUSED;
-    function stopToast(key, text) {
+    function stopToast(key, text, then = "Try again.") {
         if (!STOPPABLE.has(key) && refusedFor(key)) return;
         const what = key === "req:PATCH /channels/:id/messages/:id" ? "Edit not saved"
             : key === THREAD_KEY ? "Post not made" : key === COMMAND_KEY ? "Command not sent" : "Not sent";
         try {
-            if (realFn("toast")) N.toast(`${what}: ${text}. Try again.`, "failure");
+            if (realFn("toast")) N.toast(`${what}: ${text}. ${then}`, "failure");
         } catch { }
     }
 
