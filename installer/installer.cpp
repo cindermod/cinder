@@ -1357,7 +1357,7 @@ std::wstring install_app(bool desktop) {
         return L"!Setup could not copy the installer. Check your free disk space, or download the installer again, and try again.";
     }
     post_status(L"Installing Cinder files...");
-    bool watched = stop_cinder_watcher();
+    bool watched = stop_cinder_watcher() || S.setup[S.channel];   // (a setup that has just ended by itself would have started one)
     auto watch_again = [&] { if (watched && exists(app + L"\\Cinder.exe")) start_watcher(app + L"\\Cinder.exe", app); };   // (nothing was replaced)
     if (final_path(cinder_home()) != home.real) return L"!Setup stopped: " + cinder_home() + L" was changed by something else at the same time.";
     // Discord was closed for this, which is what a waiting update waits for: it may have gone in meanwhile.
@@ -2631,7 +2631,8 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case kMsgSetup: {   // the setup that went on in the background has ended
-        if (S.busy && ((Setup*)lp)->channel == S.channel) {   // (whether it was stopped is known at the end, and a watcher would be in the way)
+        // (not for the download of a newer installer: that changes nothing here, and ends without kMsgDone)
+        if (S.busy && !newest::O.fetching && ((Setup*)lp)->channel == S.channel) {   // (whether it was stopped is known at the end, and a watcher would be in the way)
             ended_meanwhile.push_back(lp);
             return 0;
         }

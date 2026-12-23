@@ -214,6 +214,11 @@ def test_a_new_start_forgets_a_running_setup_only_once_it_was_stopped():
     done, ended = proc[proc.index("case kMsgDone: {"):proc.index("case kMsgSetup: {")], proc[proc.index("case kMsgSetup: {"):]
     assert done.index("if (wp || setup_stopped) S.setup[S.channel] = (int)wp;") < done.index("PostMessageW(w, kMsgSetup, 1, e)")
     assert ended.index("ended_meanwhile.push_back(lp);") < ended.index("start_watcher(")
+    # only what ends with kMsgDone, which empties that list: "Get Cinder X" makes the window busy too
+    assert "if (S.busy && !newest::O.fetching && ((Setup*)lp)->channel == S.channel) {" in ended
+    # one that ended by itself just before is forgotten too: where nothing was replaced, its watcher starts
+    does = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert does.index("bool watched = stop_cinder_watcher() || S.setup[S.channel];") < does.index("auto watch_again = [&] { if (watched ")
 
 
 def test_a_discord_in_builds_is_named_before_anything_is_changed():
