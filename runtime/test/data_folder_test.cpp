@@ -11,6 +11,7 @@
 
 void vp_log(const char*, ...) {}
 void cinder_open_url_direct(const std::string& url);
+std::string cinder_js_open_link(const std::string&) { return {}; }
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)

@@ -261,12 +261,6 @@ void cinder_notify(const std::string& title, const std::string& body, std::funct
     }).detach();
 }
 
-// ---------------------------------------------------------------- links (core/links.cpp on Windows)
-void cinder_open_url_direct(const std::string& u) {
-    const char* a[] = {"xdg-open", u.c_str(), nullptr};
-    if (!os_spawn(a)) vp_log("links: xdg-open could not start");
-}
-
 // ---------------------------------------------------------------- crash log / settings window
 void crashlog_install() {}   // faults outside guarded blocks go to Phoenix's own crash handler
 void settings_ui_start() {}

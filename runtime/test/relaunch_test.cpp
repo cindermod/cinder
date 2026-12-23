@@ -108,6 +108,28 @@ int main(int argc, char** argv) {
     int st;
     waitpid(p, &st, 0);
     CHECK(slurp(dir + "/launcher").empty());
+    // Links (platform/linux/link_spawn.h): test/relaunch_links.cpp answers for the plugins, by the link.
+    auto opened = [&dir](std::initializer_list<const char*> args, bool fork_exec = false) {
+        char* a[6] = {};
+        int n = 0;
+        for (const char* s : args) a[n++] = (char*)s;
+        unlink((dir + "/opened").c_str());
+        run(a, fork_exec);
+        return slurp(dir + "/opened");
+    };
+    CHECK(opened({"xdg-open", "https://example.com/a?b"}) == "xdg-open https://example.com/a?b\n");
+    CHECK(opened({"xdg-open", "https://spotify.test/x"}) == "xdg-open spotify:x\n");
+    CHECK(opened({"gio", "open", "HTTPS://spotify.test/x"}) == "gio open spotify:x\n");
+    CHECK(opened({(dir + "/xdg-open").c_str(), "http://spotify.test/x"}) == "xdg-open spotify:x\n");
+    CHECK(opened({"xdg-open", "https://stop.test/"}).empty() && opened({"gio", "open", "https://stop.test/"}).empty());
+    CHECK(opened({"xdg-open", "https://bad.test/"}) == "xdg-open https://bad.test/\n");   // file:, --help: not allowed
+    CHECK(opened({"xdg-open", "https://worse.test/"}) == "xdg-open https://worse.test/\n");
+    // Not a link, not an opener, not an opener's only argument: nobody is asked.
+    CHECK(opened({"xdg-open", "/tmp/spotify.test"}) == "xdg-open /tmp/spotify.test\n");
+    CHECK(opened({"firefox", "https://spotify.test/x"}) == "firefox https://spotify.test/x\n");
+    CHECK(opened({"gio", "info", "https://spotify.test/x"}) == "gio info https://spotify.test/x\n");
+    CHECK(opened({"xdg-open", "https://spotify.test/x", "more"}) == "xdg-open https://spotify.test/x more\n");
+    CHECK(opened({"xdg-open", "https://spotify.test/x"}, true) == "xdg-open https://spotify.test/x\n");   // a forked child can't ask
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

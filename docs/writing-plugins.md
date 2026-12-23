@@ -622,7 +622,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open
   instead, `false` to not open it, or nothing. Replacements must use `https:`, `http:`,
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local
-  paths, `file:`, other protocol handlers) is refused and the original link opens.
+  paths, `file:`, other protocol handlers) is refused and the original link opens. On Linux it is
+  asked only when Discord starts the desktop's opener (`xdg-open` and the like) itself: a link that
+  Discord opens through the desktop portal goes past it.
   `__native.keyPressedWithin(vk, ms)` tells whether a key (Windows virtual-key code) is held or
   was pressed in Phoenix within the last `ms`, e.g. to react only to links a hotkey opened (NoF1). On
   Linux only F1 to F24 are remembered; of any other key it tells whether it is held.
