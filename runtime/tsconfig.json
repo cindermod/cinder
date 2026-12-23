@@ -1,0 +1,9 @@
+{
+    // The plugins that come with Cinder, for editors and `npx --prefix runtime/tools tsc -p runtime`. The build
+    // doesn't read this (tools/plugin_syntax.mjs). A port keeps Vencord's text, so it isn't held to noImplicitAny.
+    "extends": "./types/tsconfig.json",
+    "compilerOptions": {
+        "noImplicitAny": false
+    },
+    "include": ["plugins/**/*.ts", "plugins/**/*.tsx"]
+}

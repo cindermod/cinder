@@ -11,8 +11,8 @@
 //
 // A plugin is rebundled only when something its bundle came from changed: out/gen/plugin-stamps/
 // <name>.json keeps the esbuild version and options, the files of every folder the bundle read
-// from (a new file can change what an import resolves to), the tsconfig.json / package.json files
-// esbuild would read above them, and a hash of every file it read.
+// from (a new file can change what an import resolves to), the package.json files esbuild would read
+// above them, and a hash of every file it read.
 import { build, version as esbuildVersion } from "esbuild";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -42,8 +42,8 @@ const folders = (inputs, name) => {
     for (const d of [...dirs].sort()) out[d] ??= listing(join(root, d), false);
     return out;
 };
-// The settings files esbuild reads besides the inputs: tsconfig.json / jsconfig.json / package.json
-// in the folder of each file it read and every folder above: path -> hash, or null where there is none.
+// The settings files esbuild reads besides the inputs: package.json in the folder of each file it
+// read and every folder above: path -> hash, or null where there is none.
 const configs = inputs => {
     const dirs = new Set();
     for (const f of Object.keys(inputs)) for (let d = dirname(resolve(root, f)); !dirs.has(d); d = dirname(d)) {
@@ -51,8 +51,8 @@ const configs = inputs => {
         if (dirname(d) === d) break;
     }
     const out = {};
-    for (const d of [...dirs].sort()) for (const n of ["tsconfig.json", "jsconfig.json", "package.json"]) {
-        const f = join(d, n);
+    for (const d of [...dirs].sort()) {
+        const f = join(d, "package.json");
         out[f] = existsSync(f) ? sha(f) : null;
     }
     return out;

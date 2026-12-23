@@ -32,6 +32,7 @@ export function pluginBuildOptions(root, entry, outfile) {
         external,
         nodePaths: [join(root, "tools", "node_modules")],   // npm libraries plugins import (gifenc, ...)
         mainFields: ["module", "main"],
+        tsconfigRaw: {},   // tsconfig.json is for editors and tsc: its paths lead to types/, and no plugin's changes the build
         jsx: "transform",
         jsxFactory: "__cinder.h",
         jsxFragment: "__cinder.Fragment",

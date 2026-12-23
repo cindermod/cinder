@@ -53,6 +53,14 @@ const unlowered = (await build({ ...prod, supported: {}, write: false, logLevel:
 check("Cinder's build without the lowering: native async/await found (the check above can fail)", nativeAsync(unlowered), [true, true]);
 check("Cinder's build: js/ modules stay imports", /from\s*"@api\//.test(code) || /from\s*"@webpack/.test(code) || /from\s*"cinder\//.test(code), true);
 
+// A plugin's tsconfig.json is for its author's editor: types/ in its paths, "jsx": "preserve".
+const apart = tempDir();
+fs.writeFileSync(path.join(apart, "tsconfig.json"), '{ "compilerOptions": { "jsx": "react-jsx", "paths": { "@utils/*": ["./fake"] } } }');
+fs.writeFileSync(path.join(apart, "fake.ts"), "export const sleep = 'fake';");
+fs.writeFileSync(path.join(apart, "index.tsx"), 'import { sleep } from "@utils/misc"; export const x = <b>{sleep}</b>;');
+const plain = (await build({ ...pluginBuildOptions(R, path.join(apart, "index.tsx"), path.join(apart, "out.js")), write: false })).outputFiles[0].text;
+check("a plugin's own tsconfig.json changes nothing in the build", [/from "@utils\/misc"/.test(plain), plain.includes('__cinder.h("b"')], [true, true]);
+
 C.sync();
 await new Promise(r => setImmediate(r));
 check("a test's own plugin: still its owner after an await", [owners.before, owners.after], ["Awaits", "Awaits"]);
