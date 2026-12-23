@@ -374,7 +374,7 @@ after a brotli decoder:
   `python3-venv`, and the Linux preflight asks for it only then, also before `--check-update` downloads a Discord update. A dry run fetches no module: it says that
   a real run would, and leaves Discord's package packed.
   A bare macOS has none of them: `brew install brotli`.
-- Windows: .NET BrotliStream (PowerShell 7), else pwsh, `brotli` or node, else the release's own
+- Windows: .NET BrotliStream (PowerShell 7), else a pwsh that starts, `brotli` or node, else the release's own
   `Cinder.exe --expand-brotli IN OUT` (the pip `brotli` module, frozen in). A stock Windows has only
   Windows PowerShell 5.1, so that last one is what most people get: install.ps1 downloads and
   SHA-checks the Cinder zip *before* the step "Set up Discord's new app" (and `-CheckUpdate`'s Phoenix

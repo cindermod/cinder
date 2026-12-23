@@ -42,6 +42,8 @@ $runs = [ordered]@{
     # Cinder.exe (the fixtures' stub) unpacks Discord's package, on install and on -CheckUpdate
     'win-no-decoder'   = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-cu-no-decoder' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
+    # a pwsh that is on the PATH and doesn't start: something else unpacks Discord's package
+    'win-bad-pwsh'     = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     # Discord's own Phoenix at a build with compat gate: true (no "can't change that" there)
     'win-gate'         = @('-Yes', '-TestHome', (Join-Path $Out 'home-windows-gate'))
     # the "No Access" choice: named here, remembered from the last install (a repair asks nothing), and
@@ -69,11 +71,16 @@ $runs = [ordered]@{
     'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
 $shellName = Split-Path -Leaf $Shell
+$shellExe = (Get-Command $Shell -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source   # (win-bad-pwsh puts another pwsh before it)
+$badPwsh = Join-Path $Out 'bad-pwsh'
+New-Item -ItemType Directory -Path $badPwsh | Out-Null
+Set-Content -LiteralPath (Join-Path $badPwsh 'pwsh.exe') -Value 'not a program'
 $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
     'win-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }; 'win-cu-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }
     'win-required' = @{ CINDER_TEST_SCAN = (Join-Path $Fixtures 'scan-detail-required.txt') }
     'win-map' = @{ CINDER_MAP_URL = (Join-Path $Fixtures 'fixtures\patch-map.json') }
     'win-swap-cut' = @{ CINDER_TEST_LNK = '1' }
+    'win-bad-pwsh' = @{ PATH = "$badPwsh;$env:PATH" }
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
 $lnkHome = Join-Path $Out 'home-windows-lnk'
@@ -160,7 +167,7 @@ foreach ($name in $runs.Keys) {
     $before = @{}
     foreach ($k in $extra.Keys) { $before[$k] = [Environment]::GetEnvironmentVariable($k); Set-Item "env:$k" $extra[$k] }
     $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-DryRun') + ($runs[$name] | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } })
-    $p = Start-Process $Shell -ArgumentList $argv -PassThru -WindowStyle Minimized
+    $p = Start-Process $shellExe -ArgumentList $argv -PassThru -WindowStyle Minimized
     # back to how it was (CINDER_TEST_SCAN is set for every run)
     foreach ($k in $extra.Keys) { if ($null -eq $before[$k]) { Remove-Item "env:$k" } else { Set-Item "env:$k" $before[$k] } }
     $null = $p.Handle
@@ -241,6 +248,7 @@ Has 'win-dir-own' @("in Cinder's own folder, where Cinder replaces and deletes f
 Has 'win-dir-own' @('\AppData\Local\Cinder\phoenix and move the unpacked Phoenix to') 'log'
 Lacks 'win-dir-else' @("Cinder's own folder", "can't tell")
 Has 'win-dir-else' @('\my discord and move the unpacked Phoenix to') 'log'
+Has 'win-bad-pwsh' @("Set up Discord's new app", 'Open "Cinder" from the Start Menu.')
 Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
 Has 'win-channel' @("Download Discord's new app from Discord")
 foreach ($name in 'win-replace', 'win-no-phoenix', 'win-alongside') {
@@ -297,6 +305,7 @@ foreach ($name in 'win-update-old', 'win-no-phoenix') {
     else { "{0,-18} log lacks 'Phoenix build: Phoenix 2.0.101680'" -f $name }
 }
 
+if ($shellName -like 'powershell*') { $logWant['win-bad-pwsh'] = @('pwsh does not start, so it is not used: ', 'phoenix.distro with ') }   # (PowerShell 7 unpacks by itself)
 foreach ($name in $logWant.Keys) {
     $log = Join-Path $Out "$name.$shellName.log"
     foreach ($want in $logWant[$name]) {
