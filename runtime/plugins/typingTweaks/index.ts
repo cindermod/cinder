@@ -109,4 +109,5 @@ export default definePlugin({
     userColor(kind: string, { userId, name }: { userId?: string; name?: string; }) {
         if (kind === "typing" && settings.store.showRoleColors && name) return typingColor(name, userId);
     },
+    roleHeaderNames: () => [],   // it colours no member list headers
 });

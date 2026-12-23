@@ -10,7 +10,7 @@
 // Separate them with ZWNJ (also used for message history). This gives each selector
 // a base, including an optional tooltip selector immediately after the tag.
 namespace session_marker {
-enum Kind { Icon, Image, Deleted, Edited };
+enum Kind { Icon, Image };   // a message's own text: core/word_mark.h
 inline constexpr char separator[] = "\xe2\x80\x8c";  // U+200C
 inline constexpr size_t digit_bytes = 4 + sizeof(separator) - 1;
 inline void append_digit(std::string& out, unsigned digit) {
@@ -27,7 +27,7 @@ inline std::string make() {
     return tag;
 }
 inline const std::string& tag(Kind kind) {
-    static const std::string tags[] = {make(), make(), make(), make()};
+    static const std::string tags[] = {make(), make()};
     return tags[kind];
 }
 inline bool matches(const uint8_t* t, size_t n, size_t pos, Kind kind) {

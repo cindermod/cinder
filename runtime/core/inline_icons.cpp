@@ -49,6 +49,7 @@
 #include <thread>
 
 #include "core/log.h"
+#include "plugins/messageLogger/render.h"
 #include "ui/tooltip.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
@@ -393,9 +394,14 @@ int collect(uint8_t* st, Draw* out, int cap) {
 
 #ifdef __linux__
 void paint_line_install();
+bool g_line_colours = false;   // every painted line, rich text spans too, passes line_runs
 #endif
 
 }  // namespace
+
+#ifdef __linux__
+bool inline_line_colours() { return g_line_colours; }
+#endif
 
 bool inline_icons_init(uint8_t* exe) {
     uint8_t* p = cinder_symbol_opt("paint_svg");
@@ -641,37 +647,75 @@ void paint_line_icons(void* window, const uint8_t* a) {
 bool g_line_diag = false;
 uint64_t g_diag_calls = 0, g_diag_ns = 0, g_diag_next = 0;
 
-Ret2 paint_line_hook(void* window, const uint8_t* args) {
-    if (g_count.load(std::memory_order_relaxed) || g_have_images.load(std::memory_order_relaxed)) {
-        if (!g_line_diag) paint_line_icons(window, args);
-        else {
-            auto t0 = std::chrono::steady_clock::now();
-            paint_line_icons(window, args);
-            uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-            g_diag_ns += now - (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count();
-            g_diag_calls++;
-            if (now >= g_diag_next) {
-                if (g_diag_next)
-                    vp_log("diag: paint_line hook: %llu calls, %.1f us total, %.0f ns per call",
-                           (unsigned long long)g_diag_calls, g_diag_ns / 1000.0, g_diag_calls ? (double)g_diag_ns / g_diag_calls : 0.0);
-                g_diag_calls = g_diag_ns = 0;
-                g_diag_next = now + 10000000000ull;
-            }
-        }
+// The text of a rich_text span being painted, if the line paint_line was given is its layout.
+bool span_text(const uint8_t* layout, const uint8_t** t, size_t* n) {
+    SEH_TRY {
+        const uint8_t* arc = *(const uint8_t* const*)(g_span + 0x20);
+        return arc && arc + 0x10 == layout && smolstr(g_span + 0x28, t, n);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        if (InterlockedIncrement(&g_faults) <= 3) vp_log("inline icons: fault reading a span's text (ignored)");
+        return false;
     }
-    return g_line_orig(window, args);
+}
+
+// The colour runs to draw the line with (plugins/messageLogger/render.cpp), or null to keep its own.
+// Not guarded: paint_line reads the same fields next, and this may ask JS for a name's colour.
+const uint8_t* line_runs(const uint8_t* a) {
+    const uint8_t* t = *(const uint8_t* const*)(a + 0x48);
+    size_t n = *(const size_t*)(a + 0x50);
+    if (n == 0 && (!g_span || !span_text(*(const uint8_t* const*)(a + 0x08), &t, &n))) return nullptr;
+    return render_line_runs(t, n, *(const uint8_t* const*)(a + 0x10), *(const size_t*)(a + 0x18));
+}
+
+bool g_line_icons = false;   // what drawing icons in a line needs was found
+
+// What the hook does before the line is drawn: its icons, then its colours.
+const uint8_t* before_line(void* window, const uint8_t* args) {
+    if (g_line_icons && (g_count.load(std::memory_order_relaxed) || g_have_images.load(std::memory_order_relaxed)))
+        paint_line_icons(window, args);
+    return line_runs(args);
+}
+
+const uint8_t* before_line_timed(void* window, const uint8_t* args) {
+    auto ns = [] { return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    uint64_t t0 = ns();
+    const uint8_t* runs = before_line(window, args);
+    uint64_t now = ns();
+    g_diag_ns += now - t0;
+    g_diag_calls++;
+    if (now >= g_diag_next) {
+        if (g_diag_next)
+            vp_log("diag: paint_line hook: %llu calls, %.1f us total, %.0f ns per call",
+                   (unsigned long long)g_diag_calls, g_diag_ns / 1000.0, (double)g_diag_ns / g_diag_calls);
+        g_diag_calls = g_diag_ns = 0;
+        g_diag_next = now + 10000000000ull;
+    }
+    return runs;
+}
+
+Ret2 paint_line_hook(void* window, uint8_t* args) {
+    const uint8_t* runs = g_line_diag ? before_line_timed(window, args) : before_line(window, args);
+    if (!runs) return g_line_orig(window, args);
+    // The arguments are the caller's locals: the runs are lent for this call.
+    const uint8_t** slot = (const uint8_t**)(args + 0x10);
+    const uint8_t* own = *slot;
+    *slot = runs;
+    Ret2 r = g_line_orig(window, args);
+    *slot = own;
+    return r;
 }
 
 void paint_line_install() {
     uint8_t* at = cinder_symbol_opt("paint_line");
     int64_t rs = cinder_field("text_run_size", kNoField);
-    if (!at || !g_paint || rs < 0x18 || rs > 0x60 || rs % 8) {
-        vp_log("inline icons: %s, icons in text are left blank",
-               !at ? "paint_line not found on this build" : !g_paint ? "no paint_svg" : "text_run_size not found");
+    if (!at) {
+        vp_log("inline icons: paint_line not found on this build, icons in text are left blank and text keeps its colours");
         return;
     }
-    g_run_size = (size_t)rs;
+    g_line_icons = g_paint && rs >= 0x18 && rs <= 0x60 && rs % 8 == 0;
+    if (g_line_icons) g_run_size = (size_t)rs;
+    else vp_log("inline icons: %s, icons in text are left blank", !g_paint ? "no paint_svg" : "text_run_size not found");
     g_align_x = (AlignX)cinder_symbol_opt("text_align_x");
     const char* diag = getenv("CINDER_DIAG");
     g_line_diag = diag && *diag == '1';   // as core/vpcore.cpp reads it
@@ -684,7 +728,8 @@ void paint_line_install() {
     MH_STATUS ss = span ? MH_CreateHook(span, (void*)&span_hook, (void**)&g_span_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
     if (ss == MH_OK) ss = MH_EnableHook(span);
     vp_log("inline icons: rich text span hook %s%s", MH_StatusToString(ss),
-           ss == MH_OK ? "" : " (icons in rich text spans are left blank)");
+           ss == MH_OK ? "" : " (icons in rich text spans are left blank, their text keeps its colours)");
+    g_line_colours = ss == MH_OK;
 }
 #endif
 
