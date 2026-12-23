@@ -8,6 +8,8 @@ made by older finders keeps the features off, however good the new finders are. 
   scan shows that. So the maps are made again from the release's commit (`allmaps.py`, or `mappipeline.py build`),
   and what they say is compared with the published ones. When it is the same, the published map stays, with
   its signature: nobody has to sign anything.
+On a Mac there is a third: Cinder takes only a map from exactly its own finders (buildinfo.MAC_FINDERS), and
+scans with any other. So a Mac map from other finders than this checkout's is behind, whatever it says.
 
 make_map writes next to its maps which finders made them (finders.txt), so that maps made by another commit's
 finders don't count as new ones. That keeps mistakes out; it is no protection against somebody who writes the
@@ -25,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
+import buildinfo  # noqa: E402
 import mapapply  # noqa: E402
 import mappublish  # noqa: E402
 
@@ -236,6 +239,8 @@ def difference(old, new):
             out.append(f"other values for the {part} {_names(other)}")
         if gone := set(a) - set(b):
             out.append(f"the finders don't find its {part} {_names(gone)} any more")
+    if (old.get("discord") or {}).get("platform") == "osx" and buildinfo.map_finders(old) != buildinfo.map_finders(new):
+        out.append("other Mac finders made it")
     out += [f"other {part}" for part in ("files", "edits") if (old.get(part) or None) != (new.get(part) or None)]
     return "; ".join(out)
 
@@ -251,6 +256,8 @@ def judge(served, new, shipped, version=None):
             continue
         if version and mapapply._version(old.get("cinder_min")) > mapapply._version(version):
             rows.append((level, name, f"it is for Cinder {old['cinder_min']} and later, this is {version}"))
+        if old["discord"]["platform"] == "osx" and buildinfo.map_finders(old) != buildinfo.mac_finders_hash():
+            rows.append((level, name, "other Mac finders than this checkout's made it, so every Mac would scan instead"))
         if lacks := mapapply.not_looked_for(old):
             rows.append((level, name, f"its finders never looked for {_names(lacks)}"))
         elif fresh_map is None:

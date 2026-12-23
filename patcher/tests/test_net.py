@@ -182,8 +182,9 @@ def test_this_computer_may_be_asked_over_http(serve):
     assert net.urlopen(serve(None), timeout=20).read() == b"hello"
 
 
-def test_a_missing_truststore_is_in_the_log_once(monkeypatch, caplog):
-    monkeypatch.setattr(net, "sys", types.SimpleNamespace(platform="win32"))     # (net's alone: ssl reads it too)
+@pytest.mark.parametrize("system", ["win32", "darwin"])
+def test_a_missing_truststore_is_in_the_log_once(monkeypatch, caplog, system):
+    monkeypatch.setattr(net, "sys", types.SimpleNamespace(platform=system))     # (net's alone: ssl reads it too)
     monkeypatch.setitem(sys.modules, "truststore", None)
     monkeypatch.setattr(net, "_said", set())
     with caplog.at_level(logging.WARNING, logger="cinder"):

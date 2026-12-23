@@ -33,11 +33,16 @@ CORE = {"gateway_peek": {"rva": "0x10", "head": "90" * 16}}
 PINS = {"dm_sort_key": {"rva": "0x20", "head": "91" * 16}}
 
 
+def mac_checks(finders=None, **more):
+    return {"static": "gate", "scanner": f"python mac finders patcher:x finders:{finders or am.buildinfo.mac_finders_hash()}"} | more
+
+
 def a_map(t, symbols=None, status="verified-static", missing=(), **more):
     return {"format": 1, "status": status, "discord": {k: t[k] for k in ("build", "platform", "arch", "channel")},
             "cinder_min": "0.39.0", "files": {"Discord.exe": {"stock_sha256": "ab" * 32, "patched_sha256": "cd" * 32}},
             "edits": [], "symbols": CORE | PINS if symbols is None else symbols, "fields": {}, "missing": list(missing),
-            "made": int(time.time()), "checks": {"static": "gate"}, "signature": None} | more
+            "made": int(time.time()), "checks": mac_checks() if t["platform"] == "osx" else {"static": "gate"},
+            "signature": None} | more
 
 
 class Feed:
@@ -543,6 +548,15 @@ def test_impact_names_plugins():
     assert mi.same(new, new | {"signature": "x", "made": 5}) and not mi.same(new, old)
 
 
+def test_mac_maps_from_other_finders_are_not_the_same():
+    """A Mac passes over a map from other finders than its own, so one that says the same must not stay in its place."""
+    at = {"build": "2", "platform": "osx", "arch": "arm64", "channel": "stable"}
+    by = lambda n, **o: a_map({**at, **o}, CORE) | {"checks": {"scanner": f"python mac finders patcher:{'0' * 64}" + n}}
+    one, two = f" finders:{'1' * 64}", f" finders:{'2' * 64}"
+    assert mi.same(by(one), by(one)) and not mi.same(by(one), by(two)) and not mi.same(by(one), by("")) and not mi.same(by(""), by(one))
+    assert mi.same(by(one, platform="ios"), by(two, platform="ios"))
+
+
 def test_every_shared_part_still_has_its_group():
     headings = [h for h, _ in mi.cinder_symbols.GROUPS]
     assert [k for k in mi.USES if not any(h.startswith(k) for h in headings)] == []
@@ -554,3 +568,55 @@ def test_a_package_that_ends_in_the_middle(tmp_path):
     (tmp_path / "x.distro").write_bytes(packed[:len(packed) // 2])
     with pytest.raises(ValueError, match="ends in the middle"):
         am.mapplatforms._Unbrotli(open(tmp_path / "x.distro", "rb"), am.mapplatforms._Limit(100000)).read(100000)
+
+
+ONLY_MAC = ("--channels", "stable", "--platforms", "osx", "--arches", "arm64")
+
+
+@pytest.mark.parametrize("scanner", ["python mac finders patcher:x", "python mac finders patcher:x finders:" + "1" * 64])
+def test_a_mac_map_from_other_finders_is_made_again(tmp_path, monkeypatch, scanner):
+    """Nothing else changed since that map: the same state, the same finders by allmaps' own count."""
+    w = World(tmp_path, monkeypatch, {MAC: "2.0.9"})
+    name = "stable-osx-arm64-2.0.9.json"
+    assert w.run(*ONLY_MAC)[1]["targets"][0]["result"] == "made"
+    path = tmp_path / "root" / "maps" / name
+    good = path.read_text()
+    assert w.run(*ONLY_MAC)[1]["targets"][0]["result"] == "current" and len(w.scans) == 1
+    path.write_text(json.dumps(json.loads(good) | {"checks": {"static": "gate", "scanner": scanner}}))
+    t = w.run("check", *ONLY_MAC)[1]["targets"][0]
+    assert (t["result"], t["why"]) == ("todo", "other Mac finders made it") and len(w.scans) == 1
+    assert w.run(*ONLY_MAC)[1]["targets"][0]["result"] == "made" and len(w.scans) == 2
+    assert am.buildinfo.map_finders(w.read(name)) == am.buildinfo.mac_finders_hash()
+    assert w.run(*ONLY_MAC)[1]["targets"][0]["result"] == "current" and len(w.scans) == 2
+
+
+def test_a_mac_map_with_an_ais_patch_is_not_made_again_on_every_run(tmp_path, monkeypatch):
+    fix = {"ai": {"answer": "approved", "by": "x", "when": "2026-01-01T00:00:00", "reason": "y", "fix": "finder patch 12 for modal_open"}}
+    w = World(tmp_path, monkeypatch, {MAC: "2.0.9"}, scan=lambda t: {"found": a_map(t, checks=mac_checks("1" * 64, **fix))})
+    t = w.run(*ONLY_MAC)[1]["targets"][0]
+    assert t["result"] == "made" and "only once that patch is in the repository" in " ".join(t["notes"])
+    t = w.run(*ONLY_MAC)[1]["targets"][0]
+    assert t["result"] == "current" and "only once that patch is in the repository" in t["why"] and len(w.scans) == 1
+    assert "only once that patch" in (tmp_path / "root" / "report.md").read_text()
+    # An address by hand is no patch, and a patched one from before the hash can't be told apart: both once more.
+    path = tmp_path / "root" / "maps" / "stable-osx-arm64-2.0.9.json"
+    m = json.loads(path.read_text())
+    for checks in (mac_checks("1" * 64, ai=fix["ai"] | {"fix": "addresses by hand for modal_open"}), {"static": "gate", **fix}):
+        path.write_text(json.dumps(m | {"checks": checks}))
+        assert w.run("check", *ONLY_MAC)[1]["targets"][0]["why"] == "other Mac finders made it"
+
+
+@pytest.mark.parametrize("finders, result", [(None, "waiting"), ("1" * 64, "todo"), ("", "todo")])
+def test_a_waiting_mac_map_from_other_finders_is_made_again(tmp_path, monkeypatch, finders, result):
+    w = World(tmp_path, monkeypatch, {MAC: "2.0.9"})
+    w.run(*ONLY_MAC)
+    root, name = tmp_path / "root", "stable-osx-arm64-2.0.9.json"
+    m = w.read(name) | {"checks": {"static": "gate"} if finders == "" else mac_checks(finders)}
+    (root / "maps" / name).unlink()
+    (root / "waiting").mkdir(exist_ok=True)
+    (root / "waiting" / name).write_text(json.dumps(m))
+    sha = Feed({MAC: "2.0.9"})(("stable",), ("osx",), ("arm64",))[0][0]["package_sha256"]
+    (root / "waiting" / am._review_name(name)).write_text(json.dumps(
+        {"finders": "finders 1", "package": sha, "edits": [], "fix": "", "answer": {}, "map": am._whole_sha256(m)}))
+    t = w.run("check", *ONLY_MAC)[1]["targets"][0]
+    assert t["result"] == result and (result == "waiting" or t["why"] == "other Mac finders made it")

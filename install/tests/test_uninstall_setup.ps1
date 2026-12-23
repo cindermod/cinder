@@ -1,13 +1,16 @@
 # Unit test of install.ps1's Remove-Cinder: what a setup that was cut off leaves behind (app.setup, app.old)
-# goes with an uninstall, and what isn't Cinder's program stays. Loads the function from the script's syntax
-# tree and runs it on a temp folder with made-up registry keys, so nothing of an installed Cinder is touched.
+# goes with an uninstall, and what isn't Cinder's program stays. Loads the function, and those it asks where a
+# downloaded Discord is, from the script's syntax tree and runs it on a temp folder with made-up registry keys, so nothing of an installed Cinder is touched.
 #   pwsh -NoProfile -File install/tests/test_uninstall_setup.ps1
 $ErrorActionPreference = 'Stop'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
-$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-Cinder' }, $true)
-if (-not $f) { 'FAIL: install.ps1 has no function Remove-Cinder'; exit 1 }
-. ([scriptblock]::Create($f.Extent.Text))
+foreach ($want in 'Full-Folder', 'In-Folder', 'Holds-Discord', 'Remove-Cinder') {
+    $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $want }, $true)
+    if (-not $f) { "FAIL: install.ps1 has no function $want"; exit 1 }
+    . ([scriptblock]::Create($f.Extent.Text))
+}
+function Log([string]$Text) { }
 function Act([string]$What, [scriptblock]$Do) { & $Do }
 $fail = 0
 function Check([string]$Name, [bool]$Ok) { if ($Ok) { "PASS: $Name" } else { "FAIL: $Name"; $script:fail++ } }

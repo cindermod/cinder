@@ -638,7 +638,8 @@ the draft and the `/dl` upload are published by hand.
    ```
 
    It takes the time and `--min-updater` from the signed release, makes the release again and stops when a byte differs
-   from the signed one: another commit or other files. `manifest.json`, `manifest.txt` and their signatures become assets
+   from the signed one: another commit, other files, or another `--older`. When step 3's dry run had
+   `--older ../rel/online`, add the same here. `manifest.json`, `manifest.txt` and their signatures become assets
    as well, so GitHub and `/dl` have the same list. An older CinderInstaller.exe finds the release through them.
 
    The token needs Contents read and write on cindermod/cinder; it is read from the environment,
