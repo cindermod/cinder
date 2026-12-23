@@ -31,6 +31,7 @@
 #include "MinHook.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 int32_t role_colors_name(const char* kind, const char* name, size_t n);   // ui/role_colors.cpp
 bool shiki_active();                                   // plugins/shikiCodeblocks/native.cpp
 bool shiki_code_color(const float* c, float* out);
@@ -287,7 +288,7 @@ bool render_install(int kind, const char* name, uint8_t* target) {
         return false;
     }
     MH_STATUS st = MH_CreateHook(target, stub, &g_tramps[kind]);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("hook %s: %s", name, MH_StatusToString(st));
     if (st != MH_OK) return false;
     bool first = !g_ok;

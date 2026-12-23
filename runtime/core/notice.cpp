@@ -34,6 +34,7 @@
 #include <string>
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -169,7 +170,7 @@ void hook_dismiss(void* self, void* event, void* window, void* app) {
 
 bool hook(uint8_t* target, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     return st == MH_OK;
 }
 

@@ -171,9 +171,14 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
     int op = op_of(head, len < sizeof head ? len : sizeof head);
     if (op < 0) return orig(out, self, stream, frame);
     if (op == 2 && g_main_ctx.exchange(self) != self) vp_log("gateway out: main gateway is %p (op 2, %zu bytes)", self, len);
-    if (self != g_main_ctx.load() || !g_static_vtable) return orig(out, self, stream, frame);
+    if (self != g_main_ctx.load()) return orig(out, self, stream, frame);
+    if (!g_static_vtable) {
+        if (op == 2) cinder_gateway_identify_sent(ptr, len);   // left as it was
+        return orig(out, self, stream, frame);
+    }
 
-    std::string res = cinder_js_gateway_send(op, ptr, len);
+    std::string res = cinder_js_gateway_out(op, ptr, len);
+    if (op == 2) cinder_gateway_identify_sent(res.empty() ? ptr : (const uint8_t*)res.data(), res.empty() ? len : res.size());
     if (res.empty()) return orig(out, self, stream, frame);
     if (op == 2) {
         unsigned long long changed = capability_change(ptr, len, res);
@@ -387,6 +392,9 @@ void gateway_inject(std::string frame) {
 }
 
 void gateway_out_install() {
+    // From here an IDENTIFY that doesn't pass the hook (not in yet, or not made) leaves unchanged:
+    // the READY after it is partial (core/ready_watch.h).
+    cinder_gateway_identify_watched();
     g_static_vtable = static_vtable();
     if (!g_static_vtable) { vp_log("gateway out: bytes STATIC_VTABLE not found, outgoing rewrites off"); return; }
     void* fns[2] = {(void*)&buffer_frame_a, (void*)&buffer_frame_b};

@@ -6,6 +6,12 @@
 
 // Creates the runtime, evaluates the embedded API and every plugin (built-in + user_dir), and adds
 // them to the plugin registry. Call before the settings window starts (it lists the registry).
+// Before the gateway hooks go in: a READY from here waits for JS to be set up and the plugins to start.
+void cinder_js_expect();
+// The plugins are still being started (from cinder_js_expect or cinder_js_init until cinder_js_start is done).
+bool cinder_js_starting();
+// Waits at most ms for that to end: true when it has (also when JS failed to start).
+bool cinder_js_wait_started(uint32_t ms);
 bool cinder_js_init(const std::filesystem::path& user_dir);
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
@@ -27,7 +33,10 @@ std::string cinder_js_open_link(const std::string& url);
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
                            const std::string& asked = std::string());
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
+// cinder_js_gateway_out is what the gateway hooks call: cinder_js_gateway_send (the plugins) and
+// then, for an IDENTIFY, identify_full (core/identify_state.h).
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len);
+std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
 // Returns the replacement frame, or "" to leave it unchanged.
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len);

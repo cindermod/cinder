@@ -3,9 +3,17 @@
 // parser hooks that call it are per system (core/vpcore.cpp, platform/mac/gateway_mac.cpp).
 #include "core/gateway_events.h"
 #include "core/js.h"
+#include "core/gateway.h"
+#include "core/health.h"
+#include "core/platform.h"
+#include "core/identify_state.h"
+#include "core/ready_watch.h"
 #include "plugins/messageLogger/logger.h"
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 #include <deque>
@@ -38,6 +46,81 @@ std::string event_name(const uint8_t* p, size_t len) {
 
 thread_local bool g_injecting = false;   // our own injected frame: already final
 
+// The session's start (core/ready_watch.h), when the gateway hooks went in (vpcore.cpp), and what
+// the last IDENTIFY asked for (the outgoing hook tells it: cinder_gateway_identify_sent).
+ReadyWatch g_watch;
+std::atomic<uint64_t> g_hooks_in_ms{0};
+std::atomic<bool> g_ready_missed{false}, g_ready_partial{false}, g_recovery_tried{false};
+std::atomic<int> g_ask{(int)SessionAsk::unknown};
+
+// A missed or partial READY, the way back: only with CINDER_RECOVER_READY=1 in Discord's environment
+// (off; not a setting, so that no plugin can switch it on), at most once per run of Discord. Phoenix is handed an Invalid Session (op 9, d false: not resumable)
+// as if Discord had sent it, so it starts a new session with a new IDENTIFY rather than a RESUME
+// (a RESUME gets RESUMED and no new READY), and that IDENTIFY passes Cinder's hooks. Nothing is
+// sent by Cinder itself and the token isn't touched; costs one more IDENTIFY. For a try in the
+// test VM: how Phoenix takes it is not yet seen.
+void maybe_recover(const char* what) {
+    const char* env = getenv("CINDER_RECOVER_READY");
+    if (!env || strcmp(env, "1") != 0) {
+        vp_log("gateway: no recovery of the %s READY (off; CINDER_RECOVER_READY=1 turns it on)", what);
+        return;
+    }
+    if (g_recovery_tried.exchange(true)) {
+        vp_log("gateway: READY %s again, not recovering a second time in this run", what);
+        return;
+    }
+    if (!gateway_can_inject()) {
+        vp_log("gateway: can't recover the %s READY: injection is off on this build", what);
+        return;
+    }
+    vp_log("gateway: recovering the %s READY: handing Phoenix an invalid session (op 9, d false), once", what);
+    gateway_inject("{\"t\":null,\"s\":null,\"op\":9,\"d\":false}");
+}
+
+const char* ask_text(SessionAsk a) {
+    switch (a) {
+        case SessionAsk::none: return "no IDENTIFY passed the hook: it left before it was in";
+        case SessionAsk::cached: return "its IDENTIFY kept Phoenix's cached versions";
+        default: return "";
+    }
+}
+
+void watch_session(const std::string& name, size_t len) {
+    ReadyWatch::Change c;
+    bool no_initial;
+    const SessionAsk ask = (SessionAsk)g_ask.load();
+    {
+        std::lock_guard<std::mutex> lk(g_events_mu);
+        c = g_watch.feed(name, ask);
+        no_initial = g_watch.without_initial_guild();
+    }
+    if (c == ReadyWatch::Change::none) return;
+    const uint64_t in = g_hooks_in_ms.load(), now = plat::now_ms();
+    char after[64] = "(the hooks' time is unknown)";
+    if (in) snprintf(after, sizeof after, "%llu ms after the gateway hooks went in", (unsigned long long)(now - in));
+    using C = ReadyWatch::Change;
+    if (c == C::seen || c == C::seen_again) {
+        g_ready_missed = false;
+        g_ready_partial = false;
+        vp_log("gateway: READY%s, %zu bytes, %s%s", c == C::seen_again ? " of a new session: the plugins have its data now" : "",
+               len, after, c == C::seen && no_initial ? " (no INITIAL_GUILD before it: on 2.0.101989 the hooks may have come between the two)" : "");
+        cinder_health("gateway", "READY", true);
+    } else if (c == C::partial || c == C::partial_again) {
+        g_ready_missed = false;
+        g_ready_partial = true;
+        vp_log("gateway: READY PARTIAL: %s, so Discord left out what it thinks the client has (%zu bytes, %s); "
+               "plugins lack most channels until the next session", ask_text(ask), len, after);
+        cinder_health("gateway", "READY", false, "partial: the IDENTIFY wasn't changed to ask for everything");
+        maybe_recover("partial");
+    } else {
+        g_ready_missed = true;
+        vp_log("gateway: READY MISSED: Discord's session began before Cinder's gateway hooks (first event seen: %s, "
+               "%s); plugins lack its servers, members and roles until the next session", name.c_str(), after);
+        cinder_health("gateway", "READY", false, "missed: the session began before the gateway hooks went in");
+        maybe_recover("missed");
+    }
+}
+
 // CINDER_DIAG: time Cinder spends on each frame on Phoenix's gateway thread, per event type.
 bool g_diag = false;
 struct DiagTime { unsigned n = 0; double total_us = 0, max_us = 0; size_t max_len = 0; };
@@ -62,6 +145,7 @@ long long frame_seq(const uint8_t* p, size_t len) {
 
 const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
     std::string name = event_name(ptr, len);
+    watch_session(name, len);
     unsigned n;
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
     if (n <= 3 || (n & (n - 1)) == 0)  // first few, then powers of two
@@ -126,6 +210,20 @@ const std::string* on_frame(const uint8_t* ptr, size_t len) {
 std::string cinder_gateway_event_name(const uint8_t* p, size_t len) { return event_name(p, len); }
 const std::string* cinder_gateway_frame(const uint8_t* ptr, size_t len) { return on_frame(ptr, len); }
 void cinder_gateway_set_injecting(bool on) { g_injecting = on; }
+void cinder_gateway_hooks_in(uint64_t now_ms) { g_hooks_in_ms = now_ms; }
+bool cinder_gateway_ready_missed() { return g_ready_missed; }
+bool cinder_gateway_ready_partial() { return g_ready_partial; }
+void cinder_gateway_identify_watched() {
+    int unknown = (int)SessionAsk::unknown;
+    g_ask.compare_exchange_strong(unknown, (int)SessionAsk::none);
+}
+void cinder_gateway_identify_sent(const uint8_t* text, size_t len) {
+    const SessionAsk a = identify_asks(std::string((const char*)text, len));
+    g_ask = (int)a;
+    const uint64_t in = g_hooks_in_ms.load(), now = plat::now_ms();
+    vp_log("gateway out: IDENTIFY %s, %llu ms after the gateway hooks went in", a == SessionAsk::all ? "asks for everything" : "keeps the cached versions",
+           (unsigned long long)(in ? now - in : 0));
+}
 const std::string* cinder_gateway_keep(std::string frame) {
     std::lock_guard<std::mutex> lk(g_kept_mu);
     g_kept.push_back(std::move(frame));

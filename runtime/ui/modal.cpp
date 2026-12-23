@@ -34,6 +34,7 @@
 #include "ui/refresh_gate.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                             // ui/ui_inject.cpp
 bool native_page_new_entity(void* out, void* app, void* window);                 // ui/native_page.cpp
@@ -806,7 +807,7 @@ bool modal_install() {
     if (!p) { vp_log("modal: workspace lookup not found on this build, modals off"); return false; }
     find_ws_type(p);
     MH_STATUS st = MH_CreateHook(p, (void*)&lookup_hook, (void**)&g_lookup_orig);
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p);
     vp_log("modal: lookup hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
     uint8_t* kn = cinder_symbol_opt("smol_str_new");
     g_key_new = (KeyNewFn)kn;

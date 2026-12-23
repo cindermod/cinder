@@ -12,7 +12,9 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include "core/gateway_events.h"
 #include "core/js.h"
+#include "core/hook_batch.h"
 #include "core/symbols.h"
 #include "core/log.h"
 void* cinder_bytes_drop_checked(const uint64_t* b);   // core/http.cpp
@@ -50,22 +52,29 @@ void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* fram
     int op = -1;
     if (!read_payload(frame, &ptr, &len, &op)) return orig(out, self, stream, frame);
     if (op == 2) g_main_ctx = self;
-    if (self != g_main_ctx.load() || !g_static_vtable) return orig(out, self, stream, frame);
+    if (self != g_main_ctx.load()) return orig(out, self, stream, frame);
+    // An IDENTIFY as it leaves: what it asks for (core/gateway_events.cpp tells a partial READY by it).
+    auto as_is = [&] {
+        if (op == 2) cinder_gateway_identify_sent(ptr, len);
+        return orig(out, self, stream, frame);
+    };
+    if (!g_static_vtable) return as_is();
 
-    std::string res = cinder_js_gateway_send(op, ptr, len);
-    if (res.empty()) return orig(out, self, stream, frame);
+    std::string res = cinder_js_gateway_out(op, ptr, len);
+    if (res.empty()) return as_is();
     // The old payload is dropped through its own vtable: only one in Phoenix's image is called, so
     // a frame layout that moved on some build leaves the frame as it is instead of jumping astray.
     BytesDrop drop = (BytesDrop)cinder_bytes_drop_checked(frame);
     if (!drop) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 3) vp_log("gateway out: op %d not rewritten, its payload's Bytes vtable is not in Phoenix's image", op);
-        return orig(out, self, stream, frame);
+        return as_is();
     }
 
     uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, res.size());
-    if (!buf) return orig(out, self, stream, frame);
+    if (!buf) return as_is();
     memcpy(buf, res.data(), res.size());
+    if (op == 2) cinder_gateway_identify_sent(buf, res.size());
     drop((void*)frame[3], ptr, len);   // drop the old payload
     frame[0] = (uint64_t)g_static_vtable;
     frame[1] = (uint64_t)buf;
@@ -81,6 +90,12 @@ void* __fastcall hook_b(void* out, void* self, void* stream, uint64_t* frame) { 
 }  // namespace
 
 void gateway_out_install() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    // From here an IDENTIFY that doesn't pass the hook (not in yet, or not made) leaves unchanged:
+    // the READY after it is partial (core/ready_watch.h).
+    cinder_gateway_identify_watched();
     // static_clone: mov rax,rcx; mov [rcx+8],r8; mov [rcx+16],r9; and qword [rcx+24],0; lea rcx,[rip+STATIC_VTABLE]
     if (uint8_t* clone = cinder_symbol("bytes_static_clone")) {
         // the lea follows the zeroing of the fourth field: at +16 (`and`, 5 bytes) or +19 (`mov`, 8 bytes)
@@ -94,6 +109,7 @@ void gateway_out_install() {
         }
     }
     if (!g_static_vtable) { vp_log("gateway out: bytes STATIC_VTABLE not found, outgoing rewrites off"); return; }
+    HookUnit unit;   // a websocket's frames pass one or the other: both or neither
     cinder_hook("ws_buffer_frame_a", (void*)&hook_a, (void**)&g_orig_a);
     cinder_hook("ws_buffer_frame_b", (void*)&hook_b, (void**)&g_orig_b);
 }

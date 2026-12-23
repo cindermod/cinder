@@ -4,6 +4,7 @@
 // leaves a name in several lines alone. The file is included, for its hooks; the rest is stubbed below.
 //   cl /nologo /EHsc /std:c++20 /I. /Ithird_party\minhook\include test\display_name_test.cpp   (from runtime\; Windows)
 #include "../ui/display_name.cpp"
+#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 #include <cstdarg>
 #include <map>
 #include <vector>

@@ -21,7 +21,9 @@ const KNOWN = {
     "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()"],
     "core/crashlog.cpp": ["at"],
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
-    "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()"],
+    // what: maybe_recover() is only called with the literals "missed" and "partial"
+    // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame
+    "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
     "core/js.cpp": ['strncmp(where, "user:", 5) == 0 ? "a user plugin" : where', "what.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()",
         "error.c_str()", "p.name.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
@@ -33,7 +35,9 @@ const KNOWN = {
     "core/rest.cpp": ["error.c_str()"],
     "core/settings.cpp": ["utf8(path).c_str()"],
     "core/settings_entry.cpp": ["s"],
-    "core/symbols.cpp": ["name", "what"],
+    // a hook batch's fixed name, and the names (or addresses) of Cinder's hooks that didn't go in with it
+    // partners.c_str(): built like alone and failed, from hook_label(): a hook's fixed name in Cinder's code and its offset in Discord's exe
+    "core/symbols.cpp": ["name", "what", "r.batch.c_str()", "alone.c_str()", "failed.c_str()", "partners.c_str()"],
     "core/updater_native.cpp": ["action.c_str()", 'req.contains("build") ? build.c_str() : ""', "mode.c_str()", "state.c_str()",
         'str_of(st, "latest", "?").c_str()'],
     "core/vpcore.cpp": ["name.c_str()"],

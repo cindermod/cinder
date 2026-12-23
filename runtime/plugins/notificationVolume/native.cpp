@@ -34,6 +34,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -154,10 +155,11 @@ void start_calls() {
         stubs[i] = make_prehook_stub((void*)&on_sound, (uintptr_t)i, &g_tramps[i]);
         if (!stubs[i]) { vp_log("NotificationVolume: no pre-hook stub, the ring and call sounds keep their volume"); return; }
     }
+    HookUnit unit;   // all of them or none, also when one can't be written in the start's batch
     MH_STATUS st = MH_OK;
     int made = 0;
     for (; made < kKinds && st == MH_OK; made += st == MH_OK) st = MH_CreateHook(fns[made], stubs[made], &g_tramps[made]);
-    for (int i = 0; i < kKinds && st == MH_OK; i++) st = MH_EnableHook(fns[i]);
+    for (int i = 0; i < kKinds && st == MH_OK; i++) st = cinder_enable_hook(fns[i]);
     if (st != MH_OK)
         for (int i = 0; i < made; i++) MH_RemoveHook(fns[i]);   // (disables it first when enabled)
     vp_log("NotificationVolume: ring and call sound hooks %s", MH_StatusToString(st));
@@ -170,7 +172,7 @@ void start() {
     if (!play) { vp_log("NotificationVolume: sound player not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(play, (void*)&play_hook, (void**)&g_play_orig);
     bool made = st == MH_OK;
-    if (st == MH_OK) st = MH_EnableHook(play);
+    if (st == MH_OK) st = cinder_enable_hook(play);
     if (st != MH_OK && made) MH_RemoveHook(play);
     vp_log("NotificationVolume: hook %s", MH_StatusToString(st));
     if (st == MH_OK) start_calls();

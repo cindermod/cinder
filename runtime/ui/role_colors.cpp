@@ -22,6 +22,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
 
@@ -100,7 +101,7 @@ bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
     uint8_t* target = cinder_symbol_opt(sym);
     if (!target) { vp_log("colors: %s not found on this build", sym); return false; }
     MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("colors: %s hook @ +%#llx: %s", sym, (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;
 }

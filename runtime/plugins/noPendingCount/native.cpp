@@ -26,6 +26,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -96,11 +97,12 @@ void start() {
     }
     g_requests = (count_t)requests;
     // Both hooks or none: the total's hook calls the Friends row's original.
+    HookUnit unit;   // (also when one can't be written in the start's batch)
     MH_STATUS st = MH_CreateHook(row, (void*)&row_hook, (void**)&g_row_orig);
     bool made_row = st == MH_OK, made_total = false;
     if (st == MH_OK) { st = MH_CreateHook(total, (void*)&total_hook, (void**)&g_total_orig); made_total = st == MH_OK; }
-    if (st == MH_OK) st = MH_EnableHook(row);
-    if (st == MH_OK) st = MH_EnableHook(total);
+    if (st == MH_OK) st = cinder_enable_hook(row);
+    if (st == MH_OK) st = cinder_enable_hook(total);
     if (st != MH_OK) {
         if (made_total) MH_RemoveHook(total);   // (disables it first when enabled)
         if (made_row) MH_RemoveHook(row);

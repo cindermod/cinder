@@ -27,6 +27,7 @@
 #include "ui/native_page.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_voice_elapsed(long long& ms);   // core/js.cpp
 
 namespace {
@@ -121,9 +122,9 @@ void start() {
     uint8_t* label = cinder_symbol_opt("rtc_status_label");
     if (!panel || !label || !g_dealloc) { vp_log("CallTimer: voice panel not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(label, (void*)&label_hook, (void**)&g_label_orig);
-    if (st == MH_OK) st = MH_EnableHook(label);
+    if (st == MH_OK) st = cinder_enable_hook(label);
     if (st == MH_OK) st = MH_CreateHook(panel, (void*)&panel_hook, (void**)&g_panel_orig);
-    if (st == MH_OK) st = MH_EnableHook(panel);
+    if (st == MH_OK) st = cinder_enable_hook(panel);
     if (st == MH_OK) CloseHandle(CreateThread(nullptr, 0, ticker, nullptr, 0, nullptr));
     vp_log("CallTimer: hooks %s", MH_StatusToString(st));
 }

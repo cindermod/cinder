@@ -36,6 +36,7 @@ bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
 #include "core/http_url.h"
+#include "core/identify_state.h"
 #include "core/http_guard.h"
 #include "core/link_schemes.h"
 #include "quickjs.h"
@@ -356,10 +357,18 @@ JSValue n_http_fallback(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
 // __native.httpGuarded(json): the request routes a protecting plugin is on for (js/cinder.js
 // noteGuarded; core/http_guard.h). Set from JS and read in cinder_js_http, both with the JS lock held.
 std::unordered_map<std::string, std::string> g_http_guarded;
+// A copy of g_http_guarded under a lock of its own: for a request that can't get the JS lock while JS
+// starts (cinder_js_http), which is then refused or changed as for a fault, never sent as it came.
+std::mutex g_http_guarded_copy_mu;
+std::unordered_map<std::string, std::string> g_http_guarded_copy;
 JSValue n_http_guarded(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     bool ok = false;
     auto next = http_guard_parse(argc > 0 ? arg_str(ctx, argv[0]) : std::string(), &ok);
-    if (ok) g_http_guarded = std::move(next);   // (unreadable: kept as it was)
+    if (ok) {   // (unreadable: kept as it was)
+        g_http_guarded = std::move(next);
+        std::lock_guard<std::mutex> lk(g_http_guarded_copy_mu);
+        g_http_guarded_copy = g_http_guarded;
+    }
     return JS_UNDEFINED;
 }
 // Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
@@ -1190,6 +1199,9 @@ void register_plugins() {
     });
     json list = json::parse(call_cinder("describe", {}), nullptr, false);
     if (!list.is_array()) return;
+    // Filled apart and put in place under g_flux_mu: the gateway and REST hooks are in by now, and
+    // Phoenix's threads walk the list (wanted_locked, rewrites_locked) while this runs.
+    std::vector<JsPlugin> plugins;
     for (const json& p : list) {
         PluginDef d{};
         d.name = keep(p.value("name", "?"));
@@ -1221,8 +1233,10 @@ void register_plugins() {
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
         for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
-        g_js_plugins.push_back(std::move(jp));
+        plugins.push_back(std::move(jp));
     }
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    g_js_plugins.swap(plugins);   // (the old, empty one is freed once the lock is let go)
 }
 
 // Starts/stops the JS plugins to match their settings, one call per plugin with a time budget of
@@ -1376,7 +1390,26 @@ static void js_off() {
     js_queue_close(jsq());
 }
 
+// From here a READY waits for the JS runtime and then for the plugins (cinder_js_init, cinder_js_start):
+// the gateway hooks go in before JS is set up (core/vpcore.cpp gateway_hooks). Ended at once when JS
+// fails to start.
+void cinder_js_expect() { g_startup.begin(); }
+bool cinder_js_starting() { return g_startup.running(); }
+bool cinder_js_wait_started(uint32_t ms) {
+    return g_startup.wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms));
+}
+
+static bool js_init(const std::filesystem::path& user_dir);
 bool cinder_js_init(const std::filesystem::path& user_dir) {
+    const uint64_t t0 = plat::now_ms();
+    bool ok = js_init(user_dir);
+    if (!ok) g_startup.end();   // nothing to wait for: a READY waiting goes on at once
+    vp_log("js: runtime %s in %llu ms", ok ? "set up and plugins loaded" : "failed to start",
+           (unsigned long long)(plat::now_ms() - t0));
+    return ok;
+}
+
+static bool js_init(const std::filesystem::path& user_dir) {
     g_user_dir = user_dir;
     g_rt = JS_NewRuntime();
     if (!g_rt) return false;
@@ -1815,9 +1848,36 @@ std::string cinder_js_open_link(const std::string& url) {
 // A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'
 // httpRequest / httpResponse handlers. asked: the URL Phoenix built when a "url:" handler replaced
 // it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
+constexpr uint32_t kHttpStartupWaitMs = 1000;
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
                            const std::string& asked) {
     if (!cinder_js_wants(key)) return {};
+    // While JS starts, the JS lock can be held for seconds (cinder_js_init loads every plugin under
+    // it, a plugin's start may take its 3 s): a request waits at most kHttpStartupWaitMs on Phoenix's
+    // REST worker. Then it goes as for a fault: refused or changed where a protecting plugin that is on
+    // covers its route (core/http_guard.h, from the list cinder.js gave last), else as it came.
+    // Typing has its own hold (core/http.cpp).
+    bool held = false;
+    if (g_startup.running()) {
+        uint32_t us = 0;
+        if (!g_mu.lock_for(kHttpStartupWaitMs, &us)) {
+            std::string fallback;
+            {
+                std::lock_guard<std::mutex> lk(g_http_guarded_copy_mu);
+                fallback = http_guard_default(g_http_guarded_copy, key, body);
+            }
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1) < 3) {
+                const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
+                vp_log("http %s: JS still starting after %u ms, %s", route.c_str(), kHttpStartupWaitMs,
+                       fallback.empty() ? "sent without the plugins" : "sent as the protecting plugins would leave it (or refused)");
+            }
+            if (fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });   // (said once JS is free)
+            return fallback;
+        }
+        held = true;
+    }
+    struct Release { bool on; ~Release() { if (on) g_mu.unlock(); } } release{held};   // (JsScope holds it once more)
     JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
     // Cut off by its time budget, or failed in cinder.js: what cinder.js said holds by then
     // (__native.httpFallback: refused while a protecting plugin is due, else what those left),
@@ -1857,6 +1917,17 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
         res = call_cinder("intercept", {type, std::string((const char*)frame, len)});
     }
     return res == "DROP" ? std::string() : res;   // a command cannot be dropped, only changed
+}
+
+// IDENTIFY asks for everything, here and nowhere else: Phoenix identifies with the versions of what it
+// has cached, and Discord's READY then leaves that out (most channels, roles, the read states), which
+// the plugins' stores expect like on web Discord (identify_full). Done on what goes out, after the
+// plugins' rewrite or without it, so it doesn't wait for JS.
+std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len) {
+    std::string res = cinder_js_gateway_send(op, frame, len);
+    if (op != 2) return res;
+    std::string full = identify_full(res.empty() ? std::string((const char*)frame, len) : res);
+    return full.empty() ? res : full;
 }
 
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
@@ -1900,8 +1971,8 @@ static bool wanted_now(const std::string& type) {
 }
 
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
-    if (!g_ctx) return {};
     bool ready = js_carries_session(type), held = ready && g_startup.running();
+    if (!g_ctx && !held) return {};   // (held: JS is still being set up, READY waits for it below)
     bool rewrites = false;
     if (!held) {
         if (!g_icpt_any) return {};
@@ -1926,6 +1997,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
             cinder_health("startup", type.c_str(), false, "went on before these plugins had started: " + list);
         };
         if (!js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) return {};
+        if (!g_ctx) { g_mu.unlock(); return {}; }   // JS didn't start: nothing to rewrite it
         if (held && !late) {
             vp_log("js: %s waited %llu ms for the plugins to start", type.c_str(), (unsigned long long)(plat::now_ms() - t0));
             cinder_health("startup", type.c_str(), true);

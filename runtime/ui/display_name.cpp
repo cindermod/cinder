@@ -50,6 +50,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 void* modal_app();   // ui/modal.cpp
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp: Cinder's folder
 
@@ -423,9 +424,9 @@ bool display_name_install() {
     void* stub = make_prehook_stub((void*)&on_paint, 0, &g_paint_tramp);
     if (!stub) { vp_log("display name: no pre-hook stub on this platform, off"); return false; }
     MH_STATUS a = MH_CreateHook(glyphs, (void*)&glyphs_hook, (void**)&g_glyphs_orig);
-    if (a == MH_OK) a = MH_EnableHook(glyphs);
+    if (a == MH_OK) a = cinder_enable_hook(glyphs);
     MH_STATUS b = a == MH_OK ? MH_CreateHook(paint, stub, &g_paint_tramp) : MH_ERROR_NOT_EXECUTABLE;
-    if (b == MH_OK) b = MH_EnableHook(paint);
+    if (b == MH_OK) b = cinder_enable_hook(paint);
     vp_log("display name: glyph loop @ +%#llx: %s, painter @ +%#llx: %s, glyphs of %#zx bytes, content masks %s%s",
            (unsigned long long)(glyphs - exe), MH_StatusToString(a), (unsigned long long)(paint - exe), MH_StatusToString(b),
            g_glyph_size, g_mask_ptr ? "known" : "not known (left alone)",
@@ -438,7 +439,7 @@ bool display_name_install() {
         if (!at) { vp_log("display name: %s not in the symbol map, effects painting through it show no icons", names[k]); continue; }
         void* s = make_prehook_stub((void*)&on_glyph, (uintptr_t)k, &g_glyph_tramps[k]);
         MH_STATUS st = s ? MH_CreateHook(at, s, &g_glyph_tramps[k]) : MH_ERROR_MEMORY_ALLOC;
-        if (st == MH_OK) st = MH_EnableHook(at);
+        if (st == MH_OK) st = cinder_enable_hook(at);
         vp_log("display name: %s @ +%#llx: %s", names[k], (unsigned long long)(at - exe), MH_StatusToString(st));
     }
     return true;
