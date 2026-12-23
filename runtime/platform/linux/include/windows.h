@@ -109,6 +109,7 @@ void cinder_fault_handler_install();
 // Reads that use it run inside SEH_TRY, which is a fault guard on Linux (seh.h), so a bad
 // pointer is caught there; this only has to say "readable".
 inline BOOL IsBadReadPtr(const void*, size_t) { return 0; }
+inline BOOL IsBadWritePtr(void*, size_t) { return 0; }
 inline LONG InterlockedIncrement(volatile LONG* p) { return __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST); }
 inline LONG InterlockedDecrement(volatile LONG* p) { return __atomic_sub_fetch(p, 1, __ATOMIC_SEQ_CST); }
 inline unsigned InterlockedIncrement(volatile unsigned* p) { return __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST); }
