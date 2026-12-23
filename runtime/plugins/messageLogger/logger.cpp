@@ -415,7 +415,9 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     // The fallback's history stays in a deleted message only where it was already in its content.
     if (!history_in_content(c->full)) c->full.erase("_cinder_in_content");
     c->full["_cinder_deleted"] = true;
-    c->full["_cinder_marked"] = g_styled;   // the red is in the content (else: index.tsx's label)
+    // Whether the red is in the content; else index.tsx draws its label. A message of only links, emoji
+    // and mentions has no word that takes a mark.
+    c->full["_cinder_marked"] = g_styled && mark_lines(c->original, kMarkDeleted) != c->original;
     json d = clean(c->full);
     d["content"] = content_for(id, c, true);
     json out = {{"t", own ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
