@@ -109,7 +109,7 @@ def pack(tmp_path, monkeypatch):
         (built / name).mkdir(parents=True)
         (built / name / Path(name).stem).write_bytes(b"cinder")
 
-    def run(change=lambda app: None, bundle_id="dev.example.Test", info=INFO, tried=None):
+    def run(change=lambda app: None, bundle_id="dev.example.Test", info=INFO, tried=None, recorder=False):
         def ditto(args, check):
             assert args[:3] == ["ditto", "-x", "-k"] and check
             app = Path(args[-1]) / "Payload/Discord.app"
@@ -119,7 +119,7 @@ def pack(tmp_path, monkeypatch):
             framework(app, "Media.framework", macho(filetype=6))
             change(app)
         monkeypatch.setattr(pkg.subprocess, "run", ditto)
-        return pkg.package(tmp_path / "x.ipa", built, tmp_path / "out", bundle_id, "Discord Test", tried)
+        return pkg.package(tmp_path / "x.ipa", built, tmp_path / "out", bundle_id, "Discord Test", tried, recorder)
 
     run.out = tmp_path / "out"
     return run
@@ -157,6 +157,29 @@ def test_a_test_build_says_what_it_tries(pack, capsys):
     info = plistlib.loads((pack(tried=tried) / "Info.plist").read_bytes())
     assert info["CinderTry"] == tried
     assert capsys.readouterr().err.startswith("TEST BUILD")
+
+
+def test_a_normal_build_has_no_recorder(pack, tmp_path, capsys):
+    with pytest.raises(pkg.PackageError, match="--recorder wants"):
+        pack(recorder=True)
+    binary = tmp_path / "built/CinderLoader.framework/CinderLoader"
+    binary.write_bytes(b"cinder\0CINDER_RECORD_NAME\0")
+    with pytest.raises(pkg.PackageError, match="have the recorder"):
+        pack()
+    assert not pack.out.exists()
+    assert pack(recorder=True).is_dir()
+    assert capsys.readouterr().err.startswith("TEST BUILD")
+
+
+def test_the_recorder_is_only_in_its_own_build():
+    loader = Path(__file__).parent.parent / "runtime/platform/ios/Loader"
+    source = (loader / "Recorder.m").read_text(encoding="utf-8")
+    code = [line for line in source.splitlines() if line.strip() and not line.startswith("//")]
+    assert code[0] == "#if CINDER_RECORDER" and code[-1] == "#endif" and sum(line.startswith("#endif") for line in code) == 1
+    assert pkg.RECORDER.decode() in source
+    ios = loader.parent
+    for path in [*ios.glob("*.yml"), *ios.glob("*.sh"), *(p for p in loader.iterdir() if p.name != "Recorder.m")]:
+        assert "CINDER_RECORDER" not in path.read_text(encoding="utf-8"), path.name
 
 
 def test_nothing_is_tried_without_being_asked_for(pack):

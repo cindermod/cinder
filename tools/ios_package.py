@@ -26,6 +26,8 @@ PHOENIX_NEEDS = {
 }
 # What Loader.m leaves out for now (notReady there).
 NOT_READY = ("gateway.inject", "gateway.rewrite")
+# Only in a loader that was built with CINDER_RECORDER=1 (Loader/Recorder.m).
+RECORDER = b"CINDER_RECORD_NAME"
 # (version, build) the loader was checked with. host.js is bytecode for this engine and jsi.h its interface.
 TESTED = {("359.0", "127764")}
 # Parts of the original that can't be signed with another account, or that only its signature needs.
@@ -138,7 +140,7 @@ def trials(values):
     return tried
 
 
-def convert(out, frameworks, bundle_id, name, tried=None):
+def convert(out, frameworks, bundle_id, name, tried=None, recorder=False):
     """Turn the unpacked original in `out` into the test app. Returns its folder."""
     # An IPA has no links. One could make the steps below write outside `out`.
     if any(path.is_symlink() for path in out.rglob("*")):
@@ -179,13 +181,15 @@ def convert(out, frameworks, bundle_id, name, tried=None):
         info["CinderTry"] = tried
         print("TEST BUILD: tries " + ", ".join(f"{f} with {' and '.join(p)}" for f, p in tried.items())
               + ". Don't give it to anybody else.", file=sys.stderr)
+    if recorder:
+        print("TEST BUILD: has the recorder of request kinds. Don't give it to anybody else.", file=sys.stderr)
     (app / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
     for framework in FRAMEWORKS:
         shutil.copytree(frameworks / framework, app / "Frameworks" / framework, symlinks=True)
     return app.rename(app.with_name(name.replace(" ", "") + ".app"))
 
 
-def package(ipa, frameworks, out, bundle_id, name, tried=None):
+def package(ipa, frameworks, out, bundle_id, name, tried=None, recorder=False):
     if not name.replace(" ", "").isalnum():
         raise PackageError("use letters, digits and spaces in the app name")
     if out.exists():
@@ -197,10 +201,14 @@ def package(ipa, frameworks, out, bundle_id, name, tried=None):
     missing = [f for f in FRAMEWORKS if not (frameworks / f).is_dir()]
     if missing:
         raise PackageError("missing " + ", ".join(missing))
+    has = any(RECORDER in path.read_bytes() for f in FRAMEWORKS for path in (frameworks / f).rglob("*") if path.is_file())
+    if has != recorder:
+        raise PackageError("these frameworks have the recorder of test builds in them; build them without CINDER_RECORDER, or say --recorder"
+                           if has else "--recorder wants frameworks that were built with CINDER_RECORDER=1")
     out.mkdir(parents=True)
     try:
         subprocess.run(["ditto", "-x", "-k", str(ipa), str(out)], check=True)
-        return convert(out, frameworks, bundle_id, name, tried)
+        return convert(out, frameworks, bundle_id, name, tried, recorder)
     except BaseException:
         shutil.rmtree(out, ignore_errors=True)  # nothing half done to install by mistake
         raise
@@ -215,8 +223,9 @@ if __name__ == "__main__":
     parser.add_argument("--name", default="Discord Test")
     parser.add_argument("--try", dest="tried", action="append", metavar="FEATURE=PLUGIN",
                         help="only for our own test builds: switch on a feature that isn't ready, for one plugin (docs/gateway-trial.md)")
+    parser.add_argument("--recorder", action="store_true", help="only for our own test builds: the frameworks have Loader/Recorder.m in them")
     args = parser.parse_args()
     try:
-        print(package(args.ipa, args.frameworks, args.out, args.bundle_id, args.name, trials(args.tried)))
+        print(package(args.ipa, args.frameworks, args.out, args.bundle_id, args.name, trials(args.tried), args.recorder))
     except (PackageError, OSError, subprocess.CalledProcessError, plistlib.InvalidFileException) as exc:
         parser.error(str(exc))
