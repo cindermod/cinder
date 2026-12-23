@@ -734,12 +734,25 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   back too: Cinder knows this from its `httpRequest` / `httpBlock` routes and from
   `onBeforeMessageSend` / `onBeforeMessageEdit` given as fields. A listener that it adds only in
   `start()` (`addMessagePreSendListener`) can't be known then, so give such a plugin a route of
-  its own (the field, or an `httpRequest` handler). Not checked at all: forum posts,
-  threads started with a message, and the text of slash commands (#408), with one exception: when
-  text starting with `/` that isn't a Cinder command is sent on Windows, Enter can't tell a command of
-  Discord or a bot from a message. It asks only the listeners of plugins that protect something: a
-  cancel keeps the text in the box, a change goes only into a message, never into a command. Every
-  other listener is asked on the message request, so never for a command.
+  its own (the field, or an `httpRequest` handler).
+  A protecting plugin's send listener also checks forum posts and slash commands (ordinary ones
+  aren't asked there, as in Vencord). A forum post's first message comes to it as a message would
+  (`channelId` is the forum's); its changes count, and a post it stops isn't made (the note says
+  "Post not made: ..."). A slash command's text options come one at a time, `msg.content` being
+  what was typed into the option and `options.command` (`{ name, option }`) saying which. They are
+  checked, never changed: the text is the bot's, and a changed one can break the command, so a
+  listener that changes it stops the command, as a cancel or a failure does ("Command not sent:
+  ..."). A message, an edit, a post or a command in a shape Cinder doesn't know (a body that isn't
+  a JSON object, an edit whose `content` isn't text, an option without a type, a command inside
+  `payload_json`, a post's text beside its message) is held while a protecting plugin is on, and
+  the log says which kind of shape, never what is in it. An edit without text (only hiding embeds)
+  goes as it is, and so do empty fields (`null`, `""`, `[]`): a command without options, a text
+  option left empty, a thread without a message. An option of a type Discord adds later is held
+  only when it could hold a text. Not checked: a message's poll and embeds, a forum post's title,
+  tags and embeds, what goes to a bot while a command is typed (its suggestions), and bots' forms.
+  On Windows such a listener is also asked at Enter for text starting with `/` that isn't a Cinder command, where
+  Cinder can't tell a command of Discord or a bot from a message: a cancel keeps the text in the box, a change goes only
+  into a message, never into a command. Every other listener is asked on the message request, so never for a command.
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.

@@ -123,6 +123,8 @@ function sentName(channel: string, a: any, nonce: unknown) {
     const name = sentNameAsSlot(channel, a, nonce);
     return name === a.filename ? name : spoilerOf(a.filename) + unmarked(name);
 }
+const renamed = (channel: string, list: any[], nonce: unknown) =>
+    list.map(a => a?.filename ? { ...a, filename: sentName(channel, a, nonce) } : a);
 function sentNameAsSlot(channel: string, a: any, nonce: unknown) {
     const key = nonce !== undefined && nonce !== null && nonce !== "" ? `${channel}/${nonce}/${a.id}/${a.filename}` : "";
     if (key && tried.has(key)) return tried.get(key)!;
@@ -192,6 +194,8 @@ export default definePlugin({
     httpGuards: {
         "POST /channels/:id/attachments": body => on() && Array.isArray(body?.files) && body.files.some(f => typeof f?.filename === "string"),
         "POST /channels/:id/messages": body => Array.isArray(body?.attachments) && body.attachments.some(a => a?.filename),
+        "POST /channels/:id/threads": body => Array.isArray(body?.message?.attachments) && body.message.attachments.some(a => a?.filename),
+        "POST /interactions": body => Array.isArray(body?.data?.attachments) && body.data.attachments.some(a => a?.filename),
     },
 
     httpRequest: {
@@ -210,8 +214,19 @@ export default definePlugin({
         "POST /channels/:id/messages"(body, { path }) {
             if (!Array.isArray(body?.attachments) || !body.attachments.length) return;
             const channel = channelOf(path);
-            const attachments = body.attachments.map(a => a?.filename ? { ...a, filename: sentName(channel, a, body.nonce) } : a);
-            return { ...body, attachments };
+            return { ...body, attachments: renamed(channel, body.attachments, body.nonce) };
+        },
+        // A forum post: its first message comes with it (the files were uploaded to the forum).
+        "POST /channels/:id/threads"(body, { path }) {
+            const m = body?.message;
+            if (!m || typeof m !== "object" || !Array.isArray(m.attachments) || !m.attachments.length) return;
+            return { ...body, message: { ...m, attachments: renamed(channelOf(path), m.attachments, m.nonce ?? body.nonce) } };
+        },
+        // A slash command's file options (uploaded to the channel it is used in, first).
+        "POST /interactions"(body) {
+            const d = body?.data;
+            if (!d || typeof d !== "object" || !Array.isArray(d.attachments) || !d.attachments.length) return;
+            return { ...body, data: { ...d, attachments: renamed(String(body.channel_id ?? ""), d.attachments, body.nonce) } };
         },
     },
     httpResponse: {
