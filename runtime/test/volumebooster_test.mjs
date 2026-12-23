@@ -88,7 +88,7 @@ const bad = [
     b64([0x08, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, ...len(16, entry(1, U1, setting(300, T1)))]),   // an 11-byte varint
     b64([0x00, 0x00, ...len(16, entry(1, U1, setting(300, T1)))]),   // field 0
     b64([...len(16, entry(1, U1, [...key(2, 1), 0, 0, 0, 0, 0, 0, 0x69, 0x40]))]),   // volume as a double
-    // The reviewer's : a varint over 64 bits, a field number over 2^29-1, each before a loud proto
+    // A varint over 64 bits, a field number over 2^29-1, each before a loud proto
     b64([0x08, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02, ...len(16, entry(1, U1, setting(300, T1)))]),
     b64([...vint(536870912, 1), ...len(16, entry(1, U1, setting(300, T1)))]),
     b64([...len(16, entry(1, U1, setting(Infinity, T1)))]), b64([...len(16, entry(1, U1, setting(NaN, T1)))]),
@@ -161,7 +161,7 @@ function reference(bytes) {
     }
     return floats;
 }
-let seed = 7;   // (32-bit LCG; the reviewer found the double-precision one degenerate)
+let seed = 7;   // (32-bit LCG: the double-precision one is degenerate)
 const rand = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return Math.floor(seed / 4294967296 * n); };
 // Valid protos of many shapes: users and streams, repeated keys and field 16s, unknown fields
 // at every level, volumes around 200.
@@ -212,9 +212,9 @@ const sent = patch(1, both);
 check("Phoenix syncs 250% and 400.5%: Discord gets 200 for both", volumes(sent), [`u:${U1}=200@${T1}`, `u:${U2}=150@${T1}`, `s:${ST}=200@${T2}`]);
 await flush();
 check("kept for this account", stored(), { [SELF]: { [`u:${U1}`]: { volume: 250, modifiedAt: String(T1) }, [`s:${ST}`]: { volume: 400.5, modifiedAt: String(T2) } } });
-ok("logged what was sent", logs.some(l => /sent u:111111111111111111 250% as 200%, s:333333333333333333 400.5% as 200%, kept here/.test(l)));
+ok("logged what was sent", logs.some(l => /sent 250% as 200%, 400.5% as 200%, kept here/.test(l)));
 patch(1, plain);
-ok("and a volume Phoenix sent at 200% itself (it capped a boost, or the user chose 200)", logs.some(l => /sent at 200% as Phoenix had them: s:333333333333333333/.test(l)));
+ok("and a volume Phoenix sent at 200% itself (it capped a boost, or the user chose 200)", logs.some(l => /sent at 200% as Phoenix had them: 1$/.test(l)));
 check("other settings protos (2: frecency) untouched", patch(2, both), both);
 check("Discord's answer to the PATCH: our values back", answer("PATCH", 1, sent), both);
 check("a GET answer with no request seen (Phoenix's GETs may skip the request hook): left", answer("GET", 1, sent), sent);
@@ -251,7 +251,7 @@ ready(SELF, around(entry(1, U1, setting(200, T1))));
 // volumebooster_restart_test.mjs (they stop answers being changed until Discord restarts).
 drain();
 
-// The reviewer's : set 255% then 310%, and a late echo of the first change comes after.
+// Set 255% then 310%, and a late echo of the first change comes after.
 const u2 = (v, at) => around(entry(1, U2, setting(v, at)));
 patch(1, u2(255, T1)); patch(1, u2(310, T2)); patch(1, u2(255, T1));   // (the older one sent again too)
 await flush();
@@ -261,7 +261,7 @@ await flush();
 check("and the newer record is not dropped by it", stored()[SELF][`u:${U2}`], { volume: 310, modifiedAt: String(T2) });
 check("the newer echo: 310% back", update(u2(200, T2), true), u2(310, T2));
 
-// The reviewer's : an answer to this account's PATCH arriving after a switch to another account
+// An answer to this account's PATCH arriving after a switch to another account
 // that kept the same id and modified_at.
 drain();
 patch(1, u2(290, T3));
@@ -278,7 +278,7 @@ check("once that batch is answered, B's next answer is changed again", answer("P
 ready(SELF, around(entry(1, U1, setting(200, T1)), entry(1, U2, setting(200, T3))));   // back to this account
 drain();
 
-// The reviewer's : a key's earlier entry over 200 and its later one under: the earlier is still
+// A key's earlier entry over 200 and its later one under: the earlier is still
 // capped on the PATCH Phoenix sends (nothing kept); two volume fields in one entry: both capped.
 const earlierOver = b64([...len(16, entry(1, U2, setting(275, T1))), ...len(16, entry(1, U2, setting(150, T2)))]);
 check("PATCH with 275 then 150 for one key: goes out as 200 then 150", volumes(patch(1, earlierOver)), [`u:${U2}=200@${T1}`, `u:${U2}=150@${T2}`]);
@@ -287,7 +287,7 @@ const twoOut = bytesOf(patch(1, twoFields));
 check("two volume fields in one entry: both go out as 200, 300 kept", [twoOut.join().split("0,0,72,67").length - 1, (await flush(), stored()[SELF]["u:555555555555555555"])], [2, { volume: 300, modifiedAt: String(T3) }]);
 answer("PATCH", 1, earlierOver); answer("PATCH", 1, twoFields);   // (their answers)
 
-// The reviewer's : an entry's value split in two value messages is one value (protobuf merges them).
+// An entry's value split in two value messages is one value (protobuf merges them).
 const splitValue = (...values) => b64(len(16, len(1, [...u64(1, "666666666666666666"), ...values.flatMap(v => len(2, v))])));
 const sv = bytesOf(patch(1, splitValue(f32(2, 280), u64(3, T3))));
 check("value split in two (volume, then modified_at): capped, and kept with its modified_at", [sv.join().split("0,0,72,67").length - 1, (await flush(), stored()[SELF]["u:666666666666666666"])], [1, { volume: 280, modifiedAt: String(T3) }]);
@@ -298,7 +298,7 @@ answer("PATCH", 1, b64(sv)); answer("PATCH", 1, b64(sv2));
 // Without a modified_at a capped volume is sent as 200 but not kept (it could never be matched).
 patch(1, around(entry(1, "444444444444444444", setting(300, null))));
 await flush();
-ok("no modified_at: not kept", !("u:444444444444444444" in stored()[SELF]) && logs.some(l => /444 300% as 200% \(no modified_at: not kept\)/.test(l)));
+ok("no modified_at: not kept", !("u:444444444444444444" in stored()[SELF]) && logs.some(l => /sent 300% as 200% \(no modified_at: not kept\)/.test(l)));
 
 // A proto that doesn't parse: sent as it is, one warning.
 const before = logs.length;

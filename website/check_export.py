@@ -1,11 +1,14 @@
 """Check the actual Next.js output, including page anchors and repository links."""
 from html.parser import HTMLParser
+import json
+import re
 from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUTPUT = HERE / 'out'
+DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
 
 
 class PreviewCheck(HTMLParser):
@@ -39,7 +42,27 @@ class PreviewCheck(HTMLParser):
                 self.links.append((tag, attr, values[attr]))
 
 
+def check_names(page, text, names):
+    # A hidden author must not be in the file at all, also not as data for the scripts. Look for a whole list item,
+    # tag or string: some names are ordinary words.
+    found = re.search(r'(?:>|"|, |>By )(' + '|'.join(map(re.escape, sorted(names))) + r')(?:<|\\?"|, )', text)
+    if found:
+        raise ValueError(f'{page}: contains the plugin author name {found[1]}')
+
+
+def check_authors():
+    names = set(json.loads((HERE / 'generated/authors.json').read_text(encoding='utf-8')).values())
+    # The team introduces itself on the About page, and the project's own name is everywhere.
+    team = json.loads((HERE / 'generated/content.json').read_text(encoding='utf-8'))['team']
+    names -= {'Cinder', *re.findall(r'<h3>(.*?)</h3>', team)}
+    for page in [*OUTPUT.glob('**/*.html'), *OUTPUT.glob('**/*.txt')]:
+        # The license texts name people too.
+        if page.relative_to(OUTPUT).parts[0] != 'static':
+            check_names(page.name, page.read_text(encoding='utf-8'), names)
+
+
 def check_preview():
+    check_authors()
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()
@@ -59,9 +82,14 @@ def check_preview():
         if not {system, system + '-primary', system + '-other'} <= pages['install.html'].ids:
             raise ValueError(f'Missing installer options for {system}')
     for name, page in pages.items():
+        # The header and the footer each have one.
+        if page.links.count(('a', 'href', DISCORD)) < 2:
+            raise ValueError(f'{name}: missing Discord link')
         for tag, attr, link in page.links:
             target = urlsplit(link)
             if tag == 'a' and attr == 'href':
+                if link == DISCORD:
+                    continue
                 if name == 'admin.html' and link == '/api/auth/login':
                     continue
                 if target.scheme == 'mailto' and target.path == 'security@inimi.dev':

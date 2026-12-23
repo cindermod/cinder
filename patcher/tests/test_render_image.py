@@ -8,6 +8,7 @@ check, constructors that disagree; on 2.0.101321, 2.0.101652 and 2.0.101989 when
 machine (as test_build_scans.py finds them): the shift and paint_image's check.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_render_image.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -21,7 +22,6 @@ def ctor(shift, head="zero", alloc=True):
     """RenderImage::new as 2.0.101652 (shift 0) or 2.0.101989 (shift 8, rsi) inline it."""
     s = shift
     if s == 0:
-        reg_rm = 1   # rcx
         code = bytes.fromhex("41b801000000")                                  # mov r8d, 1
         code += bytes.fromhex("4c8981") + struct.pack("<i", 0xf0)              # mov [rcx + 0xf0], r8
         code += bytes.fromhex("c781") + struct.pack("<i", 0x138) + bytes.fromhex("0000803f")
@@ -91,7 +91,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0, 0x9bbbfd0),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0, 0xa926aa0),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 8, 0xb958840),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"), 8, 0xb958840),
 }
 
 

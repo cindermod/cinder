@@ -16,6 +16,7 @@
 
 // core/inline_icons.cpp (icons: platform/mac/decor_mac.cpp; images are not ported)
 std::string inline_image_marker(const std::string&, float, float, float, bool) { return {}; }
+bool inline_image_ready(const std::string&, float, float, float) { return false; }
 // core/links.cpp
 void cinder_open_url_direct(const std::string& url) { plat::open_url(url); }
 bool cinder_key_pressed_within(int, unsigned) { return false; }

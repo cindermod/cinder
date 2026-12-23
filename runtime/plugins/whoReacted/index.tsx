@@ -80,7 +80,7 @@ function fetchReactions(msg: any, emoji: ReactionEmoji, type: number, entry: Rea
         })
         .catch(e => {
             entry.fetched = false;   // try again the next time the menu is opened
-            logger.error("Failed to load reactions:", e?.message ?? e);
+            logger.error("Failed to load reactions:", e);
         })
         .finally(() => sleep(250));
 }

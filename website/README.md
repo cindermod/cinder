@@ -20,7 +20,8 @@ unavailable state. Keep real Discord credentials out of local builds.
 Names and roles come from the runtime credits. The four local Discord portraits
 came from the project team. The landscape, wordmark and flame are original SVGs.
 All assets are local. About links to the team’s profiles and Developers links
-to the source and docs. External links contact a third party only when followed.
+to the source and docs. The Discord invite is in the header, the footer and on a few
+pages; its address is in `components/links.json`. External links contact a third party only when followed.
 Install suggests a desktop using local browser information. An explicit platform
 link wins. Method selection works with native radio buttons even without scripts.
 The home page inlines lookout.svg so night.css can animate its layers together.
@@ -72,6 +73,14 @@ and Pages for site-wide visibility controls if a map is still hidden.
 Choose an owner review or leave it on Automatic to show only the source status.
 Reviews follow the file SHA-256, so a replacement starts with no owner review.
 Notes and visibility follow the build, platform, architecture and channel.
+Under **Authors**, change the displayed name of a plugin author, add a link, or
+choose Anonymous or Hidden. **Plugins** can give one plugin its own author list.
+`build.py` gives each author an id made from the name in the source, so saved
+choices survive a new build. The pages show no authors until the settings have
+loaded, and check_export.py makes sure that the exported pages contain no names.
+The names are still in the public source, the app and the site's scripts.
+Going back to an admin service without these fields needs an older history.json.
+
 Publish changes together or restore a revision in History. An owner review
 cannot promote an unsigned or experimental file into the public list.
 Display settings cannot change map files, signing or executable releases.

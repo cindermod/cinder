@@ -34,5 +34,8 @@ export default definePlugin({
     description: "Save your ears and set a separate volume for notifications and in-app sounds",
     tags: ["Notifications", "Voice"],
     authors: [Devs.philipbry],
-    settings
+    settings,
+
+    // For hosts that read choices (phones).
+    choices: { "sounds.volume": () => settings.store.notificationVolume },
 });
