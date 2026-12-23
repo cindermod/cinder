@@ -41,7 +41,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
+import { pluginBuildOptions, vencordImports } from "../tools/plugin_syntax.mjs";
 import { BOOT_IMPORTS, NATIVE_HELPERS, NATIVE_NAMES, R } from "../tools/core_facts.mjs";
 
 export { BOOT_IMPORTS, NATIVE_HELPERS, NATIVE_NAMES, R };
@@ -119,7 +119,7 @@ const LOADERS = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".js":
 // wrap(p): p with its onLoad results for plugin sources lowered too (the first onLoad wins).
 function pluginLowering(transform, isPlugin) {
     const lower = async (contents, loader, file) => ({
-        contents: (await transform(contents, { loader, sourcefile: file, ...JSX, target: P.target, supported: P.supported })).code,
+        contents: (await transform(contents, { loader, sourcefile: file, ...JSX, target: P.target, supported: P.supported, define: P.define })).code,
         loader: "js", resolveDir: path.dirname(file),
     });
     const filter = /\.[cm]?[jt]sx?$/;
@@ -160,7 +160,7 @@ export async function bundle(specs, { imports = [], plugins = [] } = {}) {
             entryPoints: [entry], bundle: true, format: "esm", outfile: out, platform: P.platform, mainFields: P.mainFields,
             ...JSX, alias, resolveExtensions: [".tsx", ".ts", ".jsx", ".js"], logLevel: "error",
             nodePaths: [path.join(R, "tools", "node_modules")],
-            plugins: [...plugins.map(wrap), lowering, {   // js/cinder/version.js is written by tools/embed_js.py at build time
+            plugins: [...plugins.map(wrap), lowering, vencordImports(R), {   // js/cinder/version.js is written by tools/embed_js.py at build time
                 name: "cinder-version",
                 setup(b) {
                     b.onResolve({ filter: /^cinder\/version$/ }, () => ({ path: "version", namespace: "cinder-test" }));

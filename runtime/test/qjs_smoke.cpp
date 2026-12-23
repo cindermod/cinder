@@ -302,6 +302,11 @@ int main(int argc, char** argv) {
         };
         bool cut = text.size() >= kFluxSlicedFrameBytes && flux_in_slices("READY", text, timed, [] {});
         std::string sliced_log = js("__logs.filter(l => l.startsWith(\"stores: READY\")).join(\"|\")");
+        // (with a cycle collection in it, as the longest slice has one: without, the limit below would hang on where
+        // the heap happened to stand)
+        JSMemoryUsage used;
+        JS_ComputeMemoryUsage(JS_GetRuntime(ctx), &used);
+        JS_SetGCThreshold(JS_GetRuntime(ctx), (size_t)used.malloc_size + 1024 * 1024);
         auto t0 = std::chrono::steady_clock::now();
         call("flux", {"READY", text});
         double whole = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

@@ -55,3 +55,11 @@ export const onceReady: Promise<void>;
 export const wreq: any;
 /** @deprecated Not on Phoenix: always empty. */
 export const cache: Record<string, any>;
+/** @deprecated Not on Phoenix: matches nothing. */
+export const DefaultExtractAndLoadChunksRegex: RegExp;
+/** @deprecated Not on Phoenix: always null. */
+export function findModuleId(...code: (string | RegExp)[]): null;
+/** @deprecated Not on Phoenix: always null. */
+export function findModuleFactory(...code: (string | RegExp)[]): null;
+/** @deprecated Not on Phoenix: always null. */
+export function extract(id: any): null;

@@ -138,3 +138,18 @@ declare const VencordNative: {
 declare var __native: Record<string, (...args: any[]) => any>;
 /** The runtime itself (js/cinder.js). Not for plugins; nothing here is promised to stay. */
 declare var __cinder: any;
+
+// ---- what the build makes, as Vencord's does (tools/plugin_syntax.mjs) ------------------------------
+/** Left out: Phoenix has no CSS. */
+declare module "*.css" { const name: string; export default name; }
+declare module "*.css?managed" { const name: string; export default name; }
+/** A file's text, or with ?base64 its bytes in Base64: `file://help.txt`. */
+declare module "file://*" { const text: string; export default text; }
+declare module "~git-hash" { export { gitHash as default } from "cinder/version"; }
+/** @deprecated Always empty. */
+declare module "~git-remote" { const remote: string; export default remote; }
+declare module "~plugins" { export { plugins as default } from "@api/PluginManager"; export const PluginMeta: Record<string, any>, ExcludedPlugins: Record<string, any>; }
+/** Another plugin's file. */
+declare module "@plugins/*";
+declare const IS_DISCORD_DESKTOP: true, IS_STANDALONE: true, IS_UPDATER_DISABLED: true;
+declare const IS_WEB: false, IS_VESKTOP: false, IS_EXTENSION: false, IS_USERSCRIPT: false, IS_DEV: false, IS_REPORTER: false, IS_ANTI_CRASH_TEST: false;

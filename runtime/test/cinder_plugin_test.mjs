@@ -63,6 +63,15 @@ r = run("check", "port");
 check("check: a folder without a tsconfig.json, and nothing written there", [r.status, readdirSync(at("port"))], [0, ["index.ts"]]);
 writeFileSync(at("port", "tsconfig.json"), "{}");
 check("check: one that knows nothing of Cinder", [run("check", "port").status, read("port", "tsconfig.json")], [0, "{}"]);
+// What Vencord's build makes besides the plugin's files.
+mkdirSync(at("copied"));
+writeFileSync(at("copied", "index.ts"), 'import "./style.css";\nimport hash from "~git-hash";\nimport help from "file://help.txt";\nimport definePlugin from "@utils/types";\n' +
+    'export default definePlugin({ name: "Copied", description: "", authors: [], start() { console.log(hash, help, IS_WEB, IS_DISCORD_DESKTOP); } });\n');
+writeFileSync(at("copied", "help.txt"), "Some help");
+r = run("check", "copied");
+ok("check: a copied plugin's style sheet is a hint", r.status === 0 && r.out.includes('[css] index.ts:1: "./style.css" is left out') && r.out.includes("Types: no errors"), r.out);
+r = run("build", "copied", "--out", "copied.js");
+ok("build: it says so, and the rest is in the file", r.status === 0 && r.out.includes('"./style.css" is left out') && read("copied.js").includes("Some help") && read("copied.js").includes("false, true)") && !/IS_WEB|from "~/.test(read("copied.js")) && !read("copied.js").includes(cwd), r.out);
 check("wrong commands", [run("chekc").status, run("build", "nowhere").status, run("dev", "port", "--nonsense").status, run("--help").status], [2, 2, 2, 0]);
 check("dev: no data folder, none is made", [run("dev", "port", "--data", at("nothing")).status, existsSync(at("nothing"))], [2, false]);
 

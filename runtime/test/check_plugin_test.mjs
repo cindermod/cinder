@@ -52,10 +52,14 @@ for (const path of [example, copy]) {
     check("Android has no verdict", result.profiles.find(p => p.id === "android")?.reason, "No result yet");
 }
 
-for (const [name, specifier] of [["VencordImport", "@api/Styles"], ["NodeImport", "node:fs"]]) {
+for (const [name, specifier] of [["VencordImport", "@api/Themes"], ["NodeImport", "node:fs"]]) {
     const result = report(fixture(name, "start() {}", `import "${specifier}";`), 1);
     ok(name + " identifies the missing module", result.diagnostics.some(d => d.code === "import" && d.message.includes(specifier)), JSON.stringify(result));
 }
+
+const styled = report(fixture("Styled", "start() {}", `import "./style.css"; import hash from "~git-hash"; void hash;`), 0, ["css"]);
+check("a Vencord plugin's style sheet is a hint and no missing module, ~git-hash is neither", styled.diagnostics,
+    [{ code: "css", message: 'Styled.ts:3: "./style.css" is left out. Phoenix has no CSS: give the elements a style prop.' }]);
 
 const pending = report(fixture("Pending", "async onBeforeMessageSend() { await new Promise(() => {}); }"), 1);
 check("unsettled send is diagnosed once", pending.diagnostics.map(d => d.code), ["unanswered"]);
@@ -186,11 +190,26 @@ check("a setting that only native.cpp reads needs no hint", report(folder("nativ
     "native.cpp": 'bool on() { return cinder_setting_bool("Native", "active", true); }',
 })).diagnostics, []);
 
+// What Vencord's build makes besides a plugin's files.
+writeFileSync(join(cwd, "words.txt"), "PRIVATE");
+const others = report(folder("others", {
+    "index.ts": `import text from "file://help.txt";
+import secret from "file://../words.txt";
+import gone from "file://gone.txt";
+import { x } from "@plugins/thereIsNoSuchPlugin/x";
+import plugins from "~plugins";
+import odd from "~odd";
+${plugin("Others", "start() { console.log(text, secret, gone, x, plugins, odd, IS_WEB); }")}`,
+    "help.txt": "Help",
+}), 1).diagnostics.map(d => d.message);
+check("a file's text comes only from the plugin's folder, and what the build makes is known", others.map(m => m.replace(/ is outside.*|\. .*/, "")),
+    ['index.ts:2: "file://../words.txt"', 'index.ts:3: There is no module "file://gone.txt"', 'index.ts:4: There is no module "@plugins/thereIsNoSuchPlugin/x"', 'index.ts:6: There is no module "~odd"']);
+
 // Everything that is missing at once, with where it is and what to do.
 writeFileSync(join(cwd, "secret.ts"), "export const secret = 1;");
 const wanted = report(folder("missing", {
-    "index.tsx": `import "./style.css?managed";
-import { makeLazy } from "@utils/lazy";
+    "index.tsx": `import { useTheme } from "@api/Themes";
+import { HeaderBarButton } from "@api/HeaderBar";
 import { slep, showToast } from "@utils/misc";
 import { x } from "./parts/x";
 import { secret } from "../secret";
@@ -199,12 +218,12 @@ import fs from "node:fs";
 import { useState } from "react";
 import "@api/Setings";
 import "left-pad";
-${plugin("Missing", "start() { makeLazy(slep, showToast, x, secret, fs, useState); }")}`,
+${plugin("Missing", "start() { HeaderBarButton(useTheme, slep, showToast, x, secret, fs, useState); }")}`,
     "parts/x.ts": 'import { foo } from "@utils/discord";\nexport const x = foo;',
 }), 1).diagnostics;
 const says = (place, ...words) => ok(`missing: ${place} ${words[0]}`, wanted.some(d => d.message.startsWith(place + ": ") && words.every(w => d.message.includes(w))), "\n" + wanted.map(d => d.message).join("\n"));
-says("index.tsx:1", "style.css", "style prop");
-says("index.tsx:2", "@utils/lazy", "@webpack/common");
+says("index.tsx:1", "@api/Themes", "style prop");
+says("index.tsx:2", "@api/HeaderBar", "chatBarButton");
 says("index.tsx:3", "slep", "Did you mean sleep?");
 says("index.tsx:3", "showToast", 'Import it from "@webpack/common"');
 says("index.tsx:5", "../secret", "outside the plugin's folder");

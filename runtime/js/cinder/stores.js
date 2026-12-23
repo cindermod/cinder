@@ -473,6 +473,8 @@ export const StickersStore = {
         const { item: s, guild } = stickers.get(id) ?? {};
         return s && { ...s, guild_id: s.guild_id ?? guild.id };
     },
+    getStickersByGuildId: guildId => (guilds.get(guildId)?.stickers ?? []).map(s => ({ ...s, guild_id: guildId })),
+    addChangeListener() { }, removeChangeListener() { }, getName: () => "StickersStore",
 };
 
 function typingEarlyOn(on) {

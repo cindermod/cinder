@@ -16,6 +16,22 @@ export const Settings: {
     /** Changed with setUiElement. */
     readonly uiElements: { chatBarButtons: Record<string, { enabled: boolean }>; messagePopoverButtons: Record<string, { enabled: boolean }> };
 };
+/** The same: here nothing is without its default. */
+export const PlainSettings: typeof Settings;
+export const SettingsStore: {
+    readonly store: typeof Settings;
+    readonly plain: typeof Settings;
+    /** @deprecated A change is saved when it is made. */
+    markAsChanged(): void;
+    /** @deprecated Never calls back here: use onChange of the setting. */
+    addChangeListener(path: string, listener: (...args: any[]) => void): void;
+    /** @deprecated Does nothing here. */
+    removeChangeListener(path: string, listener: (...args: any[]) => void): void;
+    /** @deprecated Never calls back here: use onChange of the setting. */
+    addGlobalChangeListener(listener: (...args: any[]) => void): void;
+    /** @deprecated Does nothing here. */
+    removeGlobalChangeListener(listener: (...args: any[]) => void): void;
+};
 export function useSettings(paths?: readonly string[]): typeof Settings;
 /** Shows or hides a chat bar button (Cinder only). */
 export function setUiElement(kind: "chatBarButtons" | "messagePopoverButtons", id: string, enabled: boolean): void;

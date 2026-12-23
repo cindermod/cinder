@@ -18,9 +18,9 @@
     // be a thrown text or an answer, so it is only named.
     // Modules of Vencord's that Cinder doesn't have, for whoever brings a plugin over.
     const VENCORD_ONLY = new Set(Object.entries({
-        "@api": "HeaderBar MessagePopover NicknameIcons Styles Themes UserSettings index",
-        "@components": "BaseText CheckedTextInput DonateButton ExpandableHeader Icons index",
-        "@utils": "ChangeList Queue css dependencies guards index intlHash lazy lazyReact localStorage margins mergeDefaults native onlyOnce patches settingsSync text updater",
+        "@api": "HeaderBar MessagePopover NicknameIcons Themes index",
+        "@components": "ExpandableHeader TooltipFallback handleComponentFailed index",
+        "@utils": "apng cspViolations dependencies localStorage pluginTargets settingsSync web-metadata index",
         "@webpack": "index patcher types",
         "@vencord": "types",
     }).flatMap(([folder, names]) => names.split(" ").map(n => n === "index" ? folder : `${folder}/${n}`)));
@@ -55,12 +55,16 @@
     // are defined in, added when they are.
     const FILES = new Map(Object.entries({
         "": "@webpack cinder",
-        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
-        "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer margins",
-        "@utils": "Logger clipboard constants discord misc modal react types",
+        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Styles Upload UserSettings index",
+        "@api/Notifications": "notificationLog",
+        "@components": "BaseText Button Card CheckedTextInput CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard ExpandableCard Flex FormSwitch Grid Heading Heart Icons Link List Paragraph PhoenixIcon Span Switch Text TooltipContainer index margins settings",
+        "@components/settings": "DonateButton tabs",
+        "@components/settings/tabs/plugins/components": "Common",
+        "@shared": "debounce onceDefined vencordUserAgent",
+        "@utils": "ChangeList Logger Queue TTLMap clipboard constants css discord guards index intlHash lazy lazyReact margins mergeDefaults misc modal native onlyOnce patches promptToRestart react text types updater web",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins vencordImport welcome",
+        "cinder": "activities canvas collate fallbackNames fileTypes host keys markdown missing offNotice rest stores timers ui url userplugins vencordImport webpackComponents webpackUtils welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -419,6 +423,7 @@
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
         usable: hostUsable, notes: hostNotes, offWanted, absent: absentLine,
+        starts: p => startsItself(p) || entryFeatures(p).size > 0,   // whether it has a way in at all
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------

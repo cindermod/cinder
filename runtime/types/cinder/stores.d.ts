@@ -133,7 +133,7 @@ export interface SpotifyTrack {
 }
 /** What you listen to, from the activity that Discord shows on you. */
 export const SpotifyStore: FluxStore & { getTrack(): SpotifyTrack | null; isPlaying(): boolean; getActivity(): Activity | null };
-export const StickersStore: { getStickerById(id: Id): Sticker | undefined };
+export const StickersStore: FluxStore & { getStickerById(id: Id): Sticker | undefined; getStickersByGuildId(guildId: Id): Sticker[]; getName(): string };
 export const EmojiStore: FluxStore & {
     getCustomEmojiById(id: Id): CustomEmoji | undefined;
     getGuildEmoji(guildId: Id): GuildEmoji[];

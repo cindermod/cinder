@@ -13,7 +13,10 @@ export const Devs = new Proxy(known, {
     get: (t, k) => typeof k !== "string" ? undefined : (t[k] ?? { name: k, id: 0n }),
 });
 export const EquicordDevs = Devs;
-export const SUPPORT_CHANNEL_ID = "0";
+// Vencord's own server, where Cinder has nothing: ids that no server, channel or role has.
+export const SUPPORT_CHANNEL_ID = "0", SUPPORT_CATEGORY_ID = "0", KNOWN_ISSUES_CHANNEL_ID = "0", VENCORD_GUILD_ID = "0", VENBOT_USER_ID = "0";
+export const DONOR_ROLE_ID = "0", CONTRIB_ROLE_ID = "0", REGULAR_ROLE_ID = "0";
+export const SUPPORT_CHANNEL_IDS = [], DevsById = {};
 // The platform the host says it runs on (__native.hostInfo, js/cinder.js "the host"); Windows on a
 // desktop core from before hostInfo. Vencord reads navigator.platform, which Cinder doesn't have.
 const platform = globalThis.__cinder?.host?.platform() ?? "windows";

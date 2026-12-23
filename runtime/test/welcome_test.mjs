@@ -2,8 +2,8 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const settings = new Map();
-async function session({ modal = true, bar = true } = {}) {
-    const slots = new Map(), dialogs = [], closed = [], notices = [], notifications = [], links = [];
+async function session({ modal = true, bar = true, platform, vencord = {} } = {}) {
+    const slots = new Map(), dialogs = [], closed = [], notices = [], notifications = [], links = [], reads = [];
     const C = bootCinder({
         now: () => 1000,
         settingGet: (p, k) => settings.get(p + "." + k),
@@ -14,11 +14,14 @@ async function session({ modal = true, bar = true } = {}) {
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
         notify: (title, body, id) => notifications.push({ title, body, id }),
         openUrl: url => links.push(url),
+        ...(platform && { hostInfo: () => JSON.stringify({ platform }) }),
+        ...(platform === "linux" && { vencordApps: () => Object.keys(vencord).join("\n"), readVencordSettings: app => { reads.push(app); return vencord[app]; } }),
     });
     const api = await bundle("@api/Notices", { imports: BOOT_IMPORTS });
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
     const tree = () => JSON.parse(slots.get("modal:" + dialogs[0]) || "null");
-    return { C, api, dialogs, closed, notices, notifications, links, ready, tree };
+    const page = () => text(JSON.parse(slots.get("import:vencord") || "null"));
+    return { C, reads, page, api, dialogs, closed, notices, notifications, links, ready, tree };
 }
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const text = t => nodes(t).map(x => x.s ?? "").join("");
@@ -73,4 +76,43 @@ s = await session({ modal: false, bar: false });
 s.ready();
 check("system notification when both surfaces are missing", [s.notifications.length, settings.get(key)], [1, "true"]);
 ok("notification includes welcome", s.notifications[0]?.body.includes("Welcome to Cinder"));
+
+// ---- Linux: its own short text, and Vencord's settings, if they are here
+const theirs = JSON.stringify({ plugins: { MadeUp: { enabled: true } } });
+settings.clear();
+s = await session({ platform: "linux" });
+s.ready();
+check("Linux without Vencord: where the plugins are, help, the risk", ["User Settings → Cinder Settings → Plugins", "cinder --doctor", "against Discord's Terms of Service and can put your account at risk", "Vencord", "Vesktop"].map(t => text(s.tree()).includes(t)), [true, true, true, false, false]);
+click(s, "Got it");
+check("... seen", [settings.get(key), s.reads], ["true", []]);
+
+settings.clear();
+s = await session({ platform: "linux", vencord: { Vencord: theirs, Vesktop: theirs } });
+s.ready();
+ok("both are named", text(s.tree()).includes("You also use Vencord and Vesktop."));
+check("their settings aren't read unasked", s.reads, []);
+click(s, "Got it");
+check("... nor when the offer is left", [s.reads, s.page()], [[], ""]);
+settings.clear();
+s = await session({ platform: "linux", vencord: { Vencord: theirs, Vesktop: theirs } });
+s.ready();
+click(s, "Look at my Vesktop plugins");
+check("a click reads that one, and closes the welcome", [s.reads, s.closed, settings.get(key)], [["Vesktop"], ["cinder-welcome"], "true"]);
+ok("... its plugins are on the preview page", s.page().includes("MadeUp"), s.page());
+ok("... a notice says where", s.notices[0]?.message.includes("User Settings → Cinder, under Backup & Restore"));
+check("... and nothing is imported", [...settings.keys()], [key]);
+for (const broken of [undefined, "{"]) {
+    settings.clear();
+    s = await session({ platform: "linux", vencord: { Vencord: broken } });
+    s.ready();
+    click(s, "Look at my Vencord plugins");
+    check("settings that can't be read: said, no page", [s.notices[0]?.message.includes("could not read"), s.page()], [true, ""]);
+}
+settings.clear();
+s = await session({ platform: "linux", vencord: { Vencord: theirs }, modal: false });
+s.ready();
+check("without the dialog the notice offers it", [s.notices[0]?.button, s.reads], ["Look at my Vencord plugins", []]);
+s.C.noticeEvent(s.notices[0].id, "button");
+await new Promise(r => setImmediate(r));
+check("... and its button shows them", [s.reads, s.page().includes("MadeUp")], [["Vencord"], true]);
 done();

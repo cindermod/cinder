@@ -20,7 +20,7 @@ each of them:
 | Core capabilities working (the 52 rows of the platform audit: network, settings, UI elements, menus, composer, input) | ≈ Windows 48, macOS 29, Linux 23 (estimates). Measured: symbols declared, Windows 230, macOS 132, Linux 89 | ≥ 48 on every OS; any row still off says why, in the app |
 | A new Phoenix build, from download to "every locator checked" | one command per OS: `tools/fetch_phoenix.py`, then `cinder-scan check` (Linux) or `patcher/check.py` (Windows, macOS) with `--baseline` (M1.1); porting what it finds missing is still manual. 40–56% of symbols were unresolved on each of the last two updates before fixes. Linux 2.0.101989 is pinned in `compat.json` (#121) and its scan finds 87 of the 89 Linux symbols. | one command per OS, run against every supported build; a supported build is pinned within days |
 | What a user sees when something is off | log lines; `--doctor` on all three (#303) for the install; `cinder --status` on Linux only, and it misses ≈24 off items | every off feature and affected plugin listed in the app and in `--status` on all OSes |
-| A Vencord plugin, unedited, loads in Cinder | ≈ 92 of 188 | ≥ 130 of 188, with a warning for each part Phoenix can't do |
+| A Vencord plugin, unedited, loads in Cinder | 173 of 188, 70 of them with a part Cinder calls (`runtime/test/vencordcompat_test.mjs`) | ≥ 130 of 188, with a warning for each part Phoenix can't do |
 | A developer writes a TypeScript plugin outside the repo | not possible without rebuilding the runtime | type-checked, hot-reloaded, published as a file or link |
 | Updating Cinder | Windows: the Updater page, with rollback (#108, #130). Linux and macOS: from outside the app | in-app updater with release notes; Discord pins follow it |
 | Getting Cinder | Linux: one-line `install.sh`, a `.deb` and an `.rpm`, from a release built by hand. Windows and macOS: GUI installers and `install.ps1`, built by hand. `tools/release.py` drafts a GitHub release from collected builds | a GitHub release per version for Linux, macOS and Windows, built by CI, each artifact with LICENSE and THIRD_PARTY_NOTICES; the installers on all three OSes take Phoenix from Discord's pinned, hash-checked builds and handle Discord's update gate |
@@ -118,10 +118,10 @@ Milestones overlap; within each, items are in priority order.
 
 1. **Typings**: `.d.ts` for `runtime/js/**` plus a `tsconfig` with Vencord's path aliases. Editors
    then resolve every import, and `tsc --noEmit` runs in CI.
-2. **Vencord modules resolve**: stub every Vencord module path plugins import, and add a test that
-   diffs Vencord's export list against `runtime/js` so the gap stays visible. The cheap ones:
-   `@utils/css`, `@components/Icons`, `@utils/guards`, `@api/UserSettings`, `@utils/text`,
-   `IconUtils`, `Constants`. Fix the constants that lie (`IS_WINDOWS` is hardcoded true).
+2. **Vencord modules resolve**: done for 173 of 188 plugins. `runtime/test/vencordcompat_test.mjs`
+   checks a list of what they import against `runtime/js`; `runtime/tools/vencord_imports.mjs` makes the
+   list again from a newer Vencord. Still missing: `@debug/*`, `@utils/apng`, `@api/Themes`, two npm
+   libraries, and `Intl` in the engine. Fix the constants that lie (`IS_WINDOWS` is hardcoded true).
 3. **Say what Phoenix can't do**: when a plugin uses `patches`, `managedStyle`, `startAt`,
    `toolboxActions` or similar fields, log one warning at load and mark the plugin in the list,
    instead of dropping them silently.

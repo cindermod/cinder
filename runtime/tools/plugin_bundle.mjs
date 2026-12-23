@@ -6,7 +6,7 @@ import { builtinModules, SourceMap } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { build, transform } from "esbuild";
 import { BOOT_IMPORTS, R } from "./core_facts.mjs";
-import { pluginBuildOptions } from "./plugin_syntax.mjs";
+import { pluginBuildOptions, vencordImports } from "./plugin_syntax.mjs";
 
 export const INDEX = ["index.tsx", "index.ts", "index.jsx", "index.js"];
 const LOADERS = { ".ts": "ts", ".mts": "ts", ".cts": "ts", ".tsx": "tsx", ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "jsx" };
@@ -56,31 +56,24 @@ export function apiExports() {
 const NO_CSS = "Phoenix has no CSS: give the elements a style prop";
 const NO_WEB = "Phoenix has no webpack modules: use a store or a field of definePlugin instead";
 const INSTEAD = {
-    "@api/Styles": NO_CSS, "@utils/css": NO_CSS, "@api/Themes": NO_CSS,
+    "@api/Themes": NO_CSS,
     "@api/MessagePopover": "add the button to the message's menu, with contextMenus: { message() {} } in definePlugin",
     "@api/HeaderBar": "Cinder has no buttons there. chatBarButton in definePlugin puts one next to the message box",
     "@api/NicknameIcons": "use renderMemberListDecorator or renderMessageDecoration in definePlugin",
-    "@api/UserSettings": "Cinder can't read or change Discord's own settings",
     "@webpack/patcher": NO_WEB, "@webpack/types": NO_WEB,
-    "@utils/lazy": "stores are there from the start, so import them from @webpack/common", "@utils/lazyReact": "import the component directly",
-    "@utils/native": "Cinder has no Node side", "@utils/dependencies": "nothing is downloaded at run time: npm install it, and it is bundled",
-    "@components/Icons": "use <PhoenixIcon name=\"...\"> from @components/PhoenixIcon, or an <svg> of your own",
+    "@utils/dependencies": "nothing is downloaded at run time: npm install it, and it is bundled",
     "@vencord/types": "types come from @utils/types and @vencord/discord-types",
     "electron": "Phoenix is not Electron: openUrl from @utils/misc opens links, copyToClipboard from @utils/clipboard copies",
     "react": "hooks are in @webpack/common. Only types come from react (import type)", "react-dom": "Phoenix has no DOM",
-    "@webpack/common/ReactDOM": "Phoenix has no DOM", "@webpack/common/createRoot": "Phoenix has no DOM: use an API that draws elements, such as renderMessageAccessory",
-    "@webpack/common/zustandCreate": "keep the value in a variable of the plugin, and call requestRedraw() from @utils/misc",
-    "@webpack/common/lodash": "install lodash-es from npm and import what you need, or write it out",
+    "@webpack/common/ReactDOM": "Phoenix has no DOM",
     "@webpack/common/useContext": "hand the value on as a prop", "@webpack/common/createContext": "hand the value on as a prop",
-    "@utils/misc/classNameFactory": NO_CSS, "@utils/css/classNameFactory": NO_CSS,
 };
 const NODE = "Plugins don't run in Node: use fetch, DataStore from @api/DataStore and the other modules of Cinder";
 
 function instead(id) {
     if (Object.hasOwn(INSTEAD, id)) return INSTEAD[id];
-    if (/\.css(\?|$)/.test(id)) return NO_CSS;
     if (id.startsWith("node:") || builtinModules.includes(id)) return NODE;
-    if (/^@?plugins(\/|$)|^\.\.\/_/.test(id)) return "another plugin's files are not there: plugins.<Name> from @api/PluginManager is that plugin's object";
+    if (/^@?plugins(\/|$)|^\.\.\/_/.test(id)) return "only files of plugins that come with Cinder are there: plugins.<Name> from @api/PluginManager is that plugin's object";
     return undefined;
 }
 
@@ -100,7 +93,7 @@ const sentence = s => s[0].toUpperCase() + s.slice(1) + ".";
 
 function missingModule(id) {
     const words = instead(id);
-    if (!/^@(api|utils|components|webpack|vencord)(\/|$)|^cinder\//.test(id))
+    if (!/^@(api|utils|shared|components|webpack|vencord)(\/|$)|^cinder\//.test(id))
         return `There is no module "${id}".` + (words ? ` ${sentence(words)}` : /^[.\/]/.test(id) ? "" : " If it is from npm, install it in the plugin's folder.");
     const like = [...apiModules.keys()].find(m => near(m, id));
     return `Cinder has no module "${id}".` + (words ? ` ${sentence(words)}` : like ? ` Did you mean "${like}"?` : "");
@@ -119,24 +112,47 @@ const place = (root, l) => l?.file ? `${relative(root, resolve(root, l.file.repl
 
 /**
  * Reads the whole plugin and finds what is wrong with its imports and its syntax, every one of them:
- * { problems: [{ code, message }], files, code, map, plain }. code: one script with Cinder's modules in it, for the
- * simulated hosts; plain: the plugin's own files as one module, for the hints.
+ * { problems: [{ code, message }], notes, files, code, map, plain }. notes: like problems, but about what does nothing
+ * here and stops nothing. code: one script with Cinder's modules in it, for the simulated hosts; plain: the plugin's own files as one module, for the hints.
  * confine: files may come only from the plugin's own folder (somebody else's plugin is checked, and it
  * must not get hold of other files here).
  */
 export async function readPlugin({ entry, root }, { confine = false } = {}) {
     const P = pluginBuildOptions(R, "", "");
-    const { jsx, jsxFactory, jsxFragment, supported, target, tsconfigRaw, mainFields } = P;
-    const problems = new Map(), files = new Set();
+    const { jsx, jsxFactory, jsxFragment, supported, target, tsconfigRaw, mainFields, define } = P;
+    const problems = new Map(), notes = new Map(), files = new Set();
     let bytes = 0;
     const problem = (code, message) => problems.set(message, { code, message });
-    const within = file => [root, join(R, "tools", "node_modules")].some(d => { const r = relative(d, file); return r && !r.startsWith(".." + sep) && r !== ".." && !isAbsolute(r); });
+    const within = file => [root, join(R, "plugins"), join(R, "tools", "node_modules")].some(d => { const r = relative(d, file); return r && !r.startsWith(".." + sep) && r !== ".." && !isAbsolute(r); });
     // esbuild tells a resolver which file imports, not in which line.
     const where = (path, file) => {
         const line = readFileSync(file, "utf8").split("\n").findIndex(l => l.includes(`"${path}"`) || l.includes(`'${path}'`));
         return place(root, { file, line: line + 1 });
     };
     const missing = (path, importer) => { problem("import", where(path, importer) + missingModule(path)); return { path, namespace: "missing" }; };
+    const outside = (path, importer) => { problem("import", `${where(path, importer)}"${path}" is outside the plugin's folder.`); return { path, namespace: "missing" }; };
+    const real = path => { try { return realpathSync(path); } catch { return path; } };
+    // What the build makes itself (tools/plugin_syntax.mjs vencordImports, which comes next), looked at first.
+    const generated = {
+        name: "cinder-plugin-generated",
+        setup(b) {
+            b.onResolve({ filter: /\.css(\?.*)?$/ }, ({ path, importer }) => {
+                const message = `${where(path, importer)}"${path}" is left out. ${NO_CSS}.`;
+                notes.set(message, { code: "css", message });
+                return undefined;
+            });
+            b.onResolve({ filter: /^file:\/\// }, ({ path, importer }) => {
+                const file = real(resolve(dirname(importer), path.slice("file://".length).split("?")[0]));
+                if (confine && !within(file)) return outside(path, importer);
+                try { if (statSync(file).isFile()) return undefined; } catch { }
+                return missing(path, importer);
+            });
+            b.onResolve({ filter: /^@plugins\// }, async ({ path, importer, kind }) => {
+                const found = await b.resolve("./" + path.slice("@plugins/".length), { resolveDir: join(R, "plugins"), kind, pluginData: "asked" });
+                return found.errors.length ? missing(path, importer) : within(found.path) ? { path: found.path } : outside(path, importer);
+            });
+        },
+    };
     const pluginFiles = (embed, lower) => ({
         name: "cinder-plugin-files",
         setup(b) {
@@ -145,15 +161,10 @@ export async function readPlugin({ entry, root }, { confine = false } = {}) {
                 const id = path.replace(/\.js$/, "");
                 if (namespace === "api" || apiModules.has(id) || id === "cinder/version") return embed ? { path: id, namespace: "api" } : { path: id, external: true };
                 if (path === entry) return { path: entry };
-                if (instead(path)) return missing(path, importer);
+                if (instead(path) || path.startsWith("~")) return missing(path, importer);
                 const found = await b.resolve(path, { importer, namespace, kind, resolveDir, pluginData: "asked" });
                 if (found.errors.length || found.external) return missing(path, importer);
-                if (confine) {
-                    let real = found.path;
-                    try { real = realpathSync(found.path); } catch { }
-                    if (!within(real)) { problem("import", `${where(path, importer)}"${path}" is outside the plugin's folder.`); return { path, namespace: "missing" }; }
-                }
-                return found;
+                return confine && !within(real(found.path)) ? outside(path, importer) : found;
             });
             b.onLoad({ filter: /.*/, namespace: "missing" }, () => ({ contents: "module.exports = {};", loader: "js" }));
             b.onLoad({ filter: /.*/, namespace: "api" }, ({ path }) => ({ contents: path === "cinder/version" ? VERSION : readFileSync(apiModules.get(path), "utf8") }));
@@ -164,12 +175,13 @@ export async function readPlugin({ entry, root }, { confine = false } = {}) {
                 const loader = LOADERS[extname(path).toLowerCase()];
                 if (!lower || !loader) return { contents, loader: loader ?? "json" };
                 // esbuild's `supported` is for a whole bundle, and Cinder's own modules keep their async (tools/plugin_syntax.mjs).
-                const made = await transform(contents, { loader, jsx, jsxFactory, jsxFragment, supported, target, tsconfigRaw, legalComments: "none", sourcefile: path, sourcemap: "inline", logLevel: "silent" })
+                const made = await transform(contents, { loader, jsx, jsxFactory, jsxFragment, supported, target, tsconfigRaw, define, legalComments: "none", sourcefile: path, sourcemap: "inline", logLevel: "silent" })
                     .catch(e => ({ errors: e.errors }));
                 return made.errors ? { errors: made.errors } : { contents: made.code, loader: "js" };
             });
         },
     });
+    const plugins = (embed, lower) => [generated, vencordImports(R, entry), pluginFiles(embed, lower)];
     const common = { bundle: true, write: false, absWorkingDir: root, platform: "neutral", mainFields, target, tsconfigRaw, nodePaths: [join(R, "tools", "node_modules")], outfile: join(root, "plugin.js"), logLevel: "silent", logLimit: 0 };
     async function run(options) {
         try { return (await build({ ...common, ...options })).outputFiles; }
@@ -186,13 +198,13 @@ export async function readPlugin({ entry, root }, { confine = false } = {}) {
     }
     const [map, code] = await run({
         stdin: { contents: [...BOOT_IMPORTS, entry].map(m => `import ${JSON.stringify(m)};`).join("\n"), resolveDir: root },
-        format: "iife", sourcemap: "external", plugins: [pluginFiles(true, true)],
+        format: "iife", sourcemap: "external", plugins: plugins(true, true),
     });
     // Without problems only: the hints are about a plugin that can run.
-    const [plain] = problems.size ? [] : await run({ entryPoints: [entry], format: "esm", target: "esnext", jsx, jsxFactory, jsxFragment, plugins: [pluginFiles(false, false)] });
+    const [plain] = problems.size ? [] : await run({ entryPoints: [entry], format: "esm", target: "esnext", jsx, jsxFactory, jsxFragment, define, plugins: plugins(false, false) });
     const line = m => +/^\S+?:(\d+): /.exec(m)?.[1] || 0, file = m => /^(\S+?):\d+: /.exec(m)?.[1] ?? "";
     const inOrder = [...problems.values()].sort(({ message: a }, { message: b }) => file(a) < file(b) ? -1 : file(a) > file(b) ? 1 : line(a) - line(b));
-    return { problems: inOrder, files: [...files], code: code?.text, map: map?.text, plain: plain?.text };
+    return { problems: inOrder, notes: [...notes.values()], files: [...files], code: code?.text, map: map?.text, plain: plain?.text };
 }
 
 /** Where a line and column of a bundle are in the plugin's source: "index.tsx:12", or undefined for Cinder's own code. from: the bundle's folder. */

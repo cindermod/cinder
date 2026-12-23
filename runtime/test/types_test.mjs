@@ -21,6 +21,9 @@ const modules = files("js", ".js"), declared = files("types", ".d.ts");
 const { metafile } = await build({ entryPoints: modules.map(m => join(R, "js", m + ".js")), outbase: join(R, "js"), outdir: "out", write: false, metafile: true, format: "esm", logLevel: "error" });
 const exportsOf = { ...GENERATED };
 for (const [file, { exports }] of Object.entries(metafile.outputs)) exportsOf[file.replaceAll("\\", "/").replace(/^.*?out\/(?=@|cinder\/)/, "").slice(0, -3)] = exports;
+// (esbuild doesn't follow `export *` here)
+const everything = m => [...new Set([...exportsOf[m], ...[...readFileSync(join(R, "js", m + ".js"), "utf8").matchAll(/^export \* from "(.+?)"/gm)].flatMap(([, from]) => everything(from).filter(n => n !== "default"))])];
+for (const m of modules) exportsOf[m] = everything(m);
 
 const stub = (m, names) => names.map(n => n === "default" ? "declare const _default: any; export default _default;" : `export const ${n}: any;`).join(" ");
 const undeclared = modules.filter(m => !declared.includes(m));
@@ -86,7 +89,15 @@ import type { Message, User } from "@vencord/discord-types";
 import { ChannelStore, FluxDispatcher, Menu, React, RestAPI, showToast, Toasts, Tooltip, UserStore, useState, useStateFromStores } from "@webpack/common";
 import type { ReactNode } from "react";
 import { hostHas } from "cinder/host";
+import { classNameFactory, isTruthy, LazyComponent } from "@utils/index";
+import { getUserSettingLazy } from "@api/UserSettings";
+import style from "./style.css?managed";
+import help from "file://help.txt";
+import hash from "~git-hash";
 
+const cl = classNameFactory("vc-newcomer-"), developerMode = getUserSettingLazy("appearance", "developerMode");
+const Late = LazyComponent(() => (props: { on?: boolean }) => <i className={cl("late", { on: props.on })}>{[help, hash, style].filter(isTruthy).join()}</i>);
+const old: boolean | undefined = IS_WEB ? undefined : developerMode.getSetting();
 const settings = definePluginSettings({
     greeting: { type: OptionType.STRING, description: "What it says", default: "Hello" },
     times: { type: OptionType.SLIDER, description: "How often", markers: [1, 2, 3], default: 1 },
@@ -135,7 +146,7 @@ export default definePlugin({
     httpResponse: { async "GET /users/:id/profile"(body, req) { return req.status === 200 ? { ...body } : undefined; } },
     keybinds: [{ key: "K", primary: true, shift: true }],
     onKeyDown(e) { if (e.repeat) return; openModal(props => <ModalRoot {...props}><ModalHeader><ModalCloseButton onClick={props.onClose} /></ModalHeader><ModalContent>{place}</ModalContent></ModalRoot>); },
-    renderMessageAccessory: ErrorBoundary.wrap(({ message }) => <Counter user={message.author}>{hostHas("menu.message") ? "yes" : null}</Counter>, { noop: true }),
+    renderMessageAccessory: ErrorBoundary.wrap(({ message }) => <Counter user={message.author}><Late on={old} />{hostHas("menu.message") ? "yes" : null}</Counter>, { noop: true }),
     onBeforeMessageSend(channelId, msg, options) {
         if (ChannelStore.getChannel(channelId)?.isDM()) return;
         msg.content += "!"; options.flags |= 1 << 12;

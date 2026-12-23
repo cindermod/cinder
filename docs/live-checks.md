@@ -248,6 +248,9 @@ Any platform with Cinder's page. Take a copy of settings.json first, and compare
 4. Import Settings with that copy: settings.json is as it was before.
 5. An export as `import-vencord.json` in Cinder's folder, then start Discord: a notice points to the page,
    nothing is changed, and the file is now `import-vencord.read.json`.
+6. Linux, with `~/.config/Vencord/settings/settings.json` there and `welcomeSeen` taken out of Cinder's settings.json: the welcome
+   offers "Look at my Vencord plugins". The button closes it, a notice points to the page, the list is there,
+   and neither settings file has changed. Without that file the welcome has no such button.
 
 ## Translate
 1. Message menu > "Translate" on a message in another language: the translation shows under the

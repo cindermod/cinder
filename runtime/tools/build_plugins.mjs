@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pluginBuildOptions } from "./plugin_syntax.mjs";
+import { inputFile, pluginBuildOptions } from "./plugin_syntax.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const outRoot = join(root, "out", "gen", "plugins");
@@ -95,7 +95,10 @@ for (const [name, entry] of entries) {
     try {
         const { metafile } = await build({ ...options, metafile: true });
         const inputs = {};   // metafile paths are relative to absWorkingDir, with "/"
-        for (const f of Object.keys(metafile.inputs).sort()) inputs[f] = sha(join(root, f));
+        for (const input of Object.keys(metafile.inputs)) {
+            const f = inputFile(input);   // (undefined: made by the build, no file)
+            if (f) inputs[f] = sha(join(root, f));
+        }
         writeFileSync(join(stampRoot, `${name}.json`), JSON.stringify({ key, folders: folders(inputs, name), configs: configs(inputs), inputs }, null, 1));
         n++;
     } catch {

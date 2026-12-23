@@ -143,13 +143,14 @@ function writeWhole(file, text) {
 async function buildPlugin(plugin, { out }) {
     const file = out ? resolve(out) : join(plugin.root, "dist", `${plugin.name}.js`);
     if (existsSync(file) && realpathSync(file) === plugin.entry) throw new Problem("input", `${short(file)} is the plugin's source. Choose another --out.`);
-    const { problems } = await readPlugin(plugin);
+    const { problems, notes } = await readPlugin(plugin);
     if (problems.length) throw new Problem("build", `${short(plugin.entry)} can't be built:\n${list(problems)}`);
     const { outputFiles } = await build({ ...options(plugin, file), write: false });
     mkdirSync(dirname(file), { recursive: true });
     writeWhole(file, outputFiles[0].contents);
     chmodSync(file, 0o644);   // (to give away: unlike the one that dev writes)
     say(`Made ${short(file)} (${(outputFiles[0].contents.length / 1024).toFixed(1)} KiB).`);
+    if (notes.length) say(list(notes));
     if (existsSync(join(plugin.root, "native.cpp"))) say("native.cpp is not in it: only a plugin that is built into Cinder can have C++.");
 }
 
@@ -285,14 +286,14 @@ async function dev(plugin, flags) {
     }
     async function built({ errors, outputFiles }) {
         // esbuild leaves Cinder's modules to Discord, so whether they have what is imported is asked here.
-        const { problems } = await readPlugin(plugin);
+        const { problems, notes } = await readPlugin(plugin);
         if (problems.length || errors.length) return tell(`Not built${written ? ", so Discord keeps the last version" : ""}:\n${problems.length ? list(problems) : errors.map(e => "  " + e.text).join("\n")}`);
         const code = outputFiles.find(f => f.path.endsWith(".js")), map = outputFiles.find(f => f.path.endsWith(".map"));
         let same = false;
         try { same = readFileSync(file, "utf8") === code.text; } catch { }
         if (!same) writeWhole(file, code.contents);
         placeOf = sourcePlace(map.text, plugin.root, dirname(file));
-        tell(same && !written ? "Built. Discord's copy was up to date." : "Built.");
+        tell((same && !written ? "Built. Discord's copy was up to date." : "Built.") + (notes.length && !written ? "\n" + list(notes) : ""));
         written = true;
         void checkTypes();
     }
@@ -301,9 +302,10 @@ For Discord to take changes while it runs, quit it and start it with
   ${process.platform === "win32" ? "set CINDER_PLUGIN_DEV=1 and then Cinder from the same window" : "CINDER_PLUGIN_DEV=1 cinder"}
 The first time, allow the plugin when Cinder asks. If it is off then, switch it on in Cinder's list of plugins.\n`);
     poll();
+    const made = options(plugin, file);
     const watching = await context({
-        ...options(plugin, file), write: false, sourcemap: "external",
-        plugins: [{ name: "cinder-plugin-dev", setup(b) { b.onEnd(r => built(r).catch(e => tell(`Not built: ${e.message}`))); } }],
+        ...made, write: false, sourcemap: "external",
+        plugins: [...made.plugins, { name: "cinder-plugin-dev", setup(b) { b.onEnd(r => built(r).catch(e => tell(`Not built: ${e.message}`))); } }],
     });
     await watching.watch();
     const timer = setInterval(poll, 250);

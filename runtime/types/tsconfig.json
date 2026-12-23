@@ -20,6 +20,7 @@
             "@webpack/*": ["./@webpack/*"],
             "@utils/*": ["./@utils/*"],
             "@api/*": ["./@api/*"],
+            "@shared/*": ["./@shared/*"],
             "@components/*": ["./@components/*"],
             "@vencord/*": ["./@vencord/*"],
             "cinder/*": ["./cinder/*"],

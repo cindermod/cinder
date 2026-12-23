@@ -76,6 +76,16 @@ export function showToast(message, type) {
     Toasts.show(message && typeof message === "object" ? message : { message, type });
 }
 
+// What Vencord finds in the web client's own code, written anew or saying that it isn't there.
+export {
+    ActiveJoinedThreadsStore, ApplicationAssetUtils, ChannelActionCreators, ChannelRouter, ChannelRTCStore, ComponentDispatch, Constants, DateUtils, DisplayProfileUtils, ExpressionPickerStore, Flux,
+    GIFPickerViewStore, GuildChannelStore, GuildReadStateStore, i18n, IconUtils, loadUserSettingsModal, LocaleStore, lodash, match, MediaEngineStore, MessageRequestStore,
+    NotificationSettingsStore, P, RunningGameStore, SettingsRouter, StreamerModeStore, ThemeStore, UploadHandler, UserProfileStore,
+    UserSettingsActionCreators, UserSettingsProtoStore, zustandCreate, zustandPersist,
+} from "cinder/webpackUtils";
+export {
+    Animations, Avatar, Clickable, ColorPicker, createRoot, Dialog, FocusLock, MaskedLink, OAuth2AuthorizeModal, Popout, RoleMemberPopout, ScrollerAuto, ScrollerNone, ScrollerThin, Slider, UserSummaryItem, useToken,
+} from "cinder/webpackComponents";
 export { Parser } from "cinder/markdown";
 export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
 export const ClipboardUtils = Clipboard;
@@ -94,7 +104,7 @@ export const NavigationRouter = {
 export {
     UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore, TypingStore, UserGuildSettingsStore,
-    VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore,
+    VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, StickersStore, UserAffinitiesStore,
 } from "cinder/stores";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.

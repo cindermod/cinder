@@ -5,7 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { R, bootCinder, bundle, check, done, tempDir } from "./harness.mjs";
+import { spawnSync } from "node:child_process";
+import { R, bootCinder, bundle, check, done, ok, tempDir } from "./harness.mjs";
 import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
 
 const C = bootCinder({ now: () => 1000, pluginEnabled: () => true });
@@ -60,6 +61,38 @@ fs.writeFileSync(path.join(apart, "fake.ts"), "export const sleep = 'fake';");
 fs.writeFileSync(path.join(apart, "index.tsx"), 'import { sleep } from "@utils/misc"; export const x = <b>{sleep}</b>;');
 const plain = (await build({ ...pluginBuildOptions(R, path.join(apart, "index.tsx"), path.join(apart, "out.js")), write: false })).outputFiles[0].text;
 check("a plugin's own tsconfig.json changes nothing in the build", [/from "@utils\/misc"/.test(plain), plain.includes('__cinder.h("b"')], [true, true]);
+
+// ---- the build: what Vencord's build gives a plugin besides its files
+const dir = tempDir();
+fs.writeFileSync(path.join(dir, "style.css"), "a { color: red }");
+fs.writeFileSync(path.join(dir, "help.txt"), "help me");
+fs.writeFileSync(path.join(dir, "index.ts"), `
+    import "./style.css"; import style from "./style.css?managed"; import hash from "~git-hash"; import help from "file://help.txt?minify"; import help64 from "file://help.txt?base64"; import plugins from "~plugins";
+    export default [style, hash, help, help64, plugins, IS_WEB, IS_DISCORD_DESKTOP];`);
+const vencords = await build({ ...pluginBuildOptions(R, path.join(dir, "index.ts"), path.join(dir, "out.js")), write: false, logLevel: "silent" });
+// ... and tools/build_plugins.mjs, in a folder of its own: such a plugin is unchanged the next time, until a file of it changes.
+const own = tempDir(), plugin = path.join(own, "plugins", "alice");
+fs.mkdirSync(path.join(own, "tools"), { recursive: true });
+fs.mkdirSync(plugin, { recursive: true });
+fs.cpSync(path.join(R, "js"), path.join(own, "js"), { recursive: true });
+for (const f of ["build_plugins.mjs", "plugin_syntax.mjs", "package.json"]) fs.copyFileSync(path.join(R, "tools", f), path.join(own, "tools", f));
+const esbuildHere = path.join(own, "tools/node_modules/esbuild");   // (esbuild itself stays where it is)
+fs.mkdirSync(esbuildHere, { recursive: true });
+fs.writeFileSync(path.join(esbuildHere, "index.js"), `module.exports = require(${JSON.stringify(path.join(R, "tools/node_modules/esbuild"))});`);
+for (const f of ["style.css", "help.txt"]) fs.copyFileSync(path.join(dir, f), path.join(plugin, f));
+fs.writeFileSync(path.join(plugin, "index.ts"), `import "./style.css"; import help from "file://help.txt"; import hash from "~git-hash"; import definePlugin from "@utils/types";
+    export default definePlugin({ name: "Alice", description: help + hash });`);
+const builds = () => spawnSync(process.execPath, [path.join(own, "tools", "build_plugins.mjs")], { encoding: "utf8" }).stdout.trim();
+const first = builds(), second = builds();
+fs.writeFileSync(path.join(plugin, "help.txt"), "other help");
+check("... with stamps", [first, second, builds()], ["bundled 1 JS plugin(s)", "bundled 0 JS plugin(s), 1 unchanged", "bundled 1 JS plugin(s)"]);
+ok("... its own definition is Cinder's", fs.readFileSync(path.join(own, "out/gen/plugins/alice/index.js"), "utf8").includes('from "@utils/types"'));
+const text = vencords.outputFiles[0].text;
+check("a .css import: built, with a warning for each file", [text.includes("color: red"), vencords.warnings.length, vencords.warnings.every(w => w.text.includes("Phoenix has no CSS"))], [false, 2, true]);
+check("... and only its name is in the bundle", text.includes('"style.css"'), true);
+ok("~git-hash, ~plugins, file:// and the IS_... names", ['from "cinder/version"', 'from "@api/PluginManager"', '"help me"', `"${btoa("help me")}"`, "false,", "true"].every(t => text.includes(t)), text);
+
+check("a test's own plugin: Vencord's IS_... names too", (await bundle({ ts: "export default [IS_WEB, IS_DISCORD_DESKTOP];" })).default, [false, true]);
 
 C.sync();
 await new Promise(r => setImmediate(r));

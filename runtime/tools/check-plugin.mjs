@@ -85,7 +85,7 @@ export async function checkPlugin(plugin, options) {
     if (made.problems.length) return { ok: false, diagnostics: made.problems.map(p => ({ ...p, message: clean(p.message) })), profiles: [] };
     // Settings that the plugin's C++ part reads by their names.
     const native = readdirSync(plugin.root).filter(f => /\.(cpp|h)$/.test(f)).map(f => readFileSync(join(plugin.root, f), "utf8")).join("\n");
-    const diagnostics = diagnose(made.plain, "js", undefined, [...native.matchAll(/"([\w-]+)"/g)].map(m => m[1]));
+    const diagnostics = [...made.notes.map(n => ({ ...n, message: clean(n.message) })), ...diagnose(made.plain, "js", undefined, [...native.matchAll(/"([\w-]+)"/g)].map(m => m[1]))];
     const placeOf = sourcePlace(made.map, plugin.root);
     const profilesRun = profiles.map(({ id, label, info, skip }) => {
         if (skip) return { id, label, status: "skipped", reason: skip, details: [] };
