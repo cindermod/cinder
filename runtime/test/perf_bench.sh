@@ -10,17 +10,15 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 cd "${1:-$here/..}"
-[ -f out/obj/link ] && [ -f out/libcinder.so ] || { echo "run the runtime build first ($PWD/out/libcinder.so is missing)" >&2; exit 2; }
+. "$here/built.inc"
 if [ -n "${CINDER_SANITIZE:-}$(cat out/sanitize 2>/dev/null || true)" ]; then
   echo "skipped: a sanitizer build's times say nothing"
   exit 0
 fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/cinder-perf.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-# The objects libcinder.so was linked from (out/obj may hold others).
-objs=$(tr ' ' '\n' <out/obj/link | grep '\.o$')
 # shellcheck disable=SC2086
-${CXX:-g++} -std=c++20 -O2 -Wall -Wextra -pthread -I. -Iplatform/linux/include -Ithird_party/json "$here/perf_bench.cpp" $objs -ldl -lm -o "$tmp/perf_bench"
+${CXX:-g++} -std=c++20 -O2 -Wall -Wextra -pthread -I. -Iplatform/linux/include -Ithird_party/json "$here/perf_bench.cpp" $BUILT_OBJS -ldl -lm -o "$tmp/perf_bench"
 # As it is released: without the debug information.
 strip --strip-unneeded -o "$tmp/lib.so" out/libcinder.so
 size=$(wc -c <"$tmp/lib.so")

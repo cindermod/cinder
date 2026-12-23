@@ -288,7 +288,7 @@ const std::pair<const char*, double> kLimits[] = {
     {"js_init_cpu_ms", 400}, {"js_start_cpu_ms", 400},
     {"ready_3_6_gateway_cpu_ms", 400}, {"ready_12_gateway_cpu_ms", 1500},
     {"ready_3_6_total_cpu_ms", 2500}, {"ready_12_total_cpu_ms", 8000},
-    {"history50_cpu_ms", 60}, {"menu_us", 20000}, {"menu_unknown_us", 4000}, {"cache_bytes_per_message", 12000},
+    {"history50_cpu_ms", 60}, {"menu_us", 1500}, {"menu_unknown_us", 1500}, {"cache_bytes_per_message", 12000},
 };
 
 }  // namespace

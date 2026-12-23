@@ -1729,15 +1729,45 @@
         return out;
     }
 
+    function menuMessage(messageJson) {
+        const message = JSON.parse(messageJson);
+        return message.content === undefined ? globalThis.__cinder.findMessage?.(message.id) ?? message : message;
+    }
+    // The patches of one plugin for the message menu.
+    function messageEntries(p) {
+        if (!p?.started) return [];
+        const entries = [...(menuPatches.get("message") ?? [])].filter(e => e.plugin === p.name);
+        if (p.contextMenus?.message) entries.push({ plugin: p.name, fn: p.contextMenus.message });
+        return entries;
+    }
     // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
     function messageMenu(pluginName, messageJson) {
-        let message = JSON.parse(messageJson);
-        if (message.content === undefined) message = globalThis.__cinder.findMessage?.(message.id) ?? message;
-        const p = byName.get(pluginName);
-        if (!p?.started) return null;
-        const entries = [...(menuPatches.get("message") ?? [])].filter(e => e.plugin === pluginName);
-        if (p.contextMenus?.message) entries.push({ plugin: pluginName, fn: p.contextMenus.message });
-        if (!entries.length) return null;
+        const entries = messageEntries(byName.get(pluginName));
+        return entries.length ? JSON.stringify(messageMenuOf(pluginName, entries, menuMessage(messageJson))) : null;
+    }
+    // Every running plugin's, in one call: { hide, add } with each item's plugin, null for none. The message is
+    // parsed only when a plugin has a patch, once for each (one can change it). A call cut off by its time budget
+    // is asked again with "rest", which goes on after the plugin that was stuck, or "done", which only gives
+    // what there is: the plugins before it keep their items.
+    let menuRun = null;
+    function messageMenus(messageJson, how) {
+        if (how === "done") return messageMenusMade();
+        if (how !== "rest") menuRun = { messageJson, left: plugins.filter(p => p.started), hide: [], add: [] };
+        while (menuRun?.left.length) {
+            const p = menuRun.left.shift(), entries = messageEntries(p);
+            if (!entries.length || !isEnabled(p)) continue;   // (switched off just now: its stop() is still to come)
+            const made = messageMenuOf(p.name, entries, menuMessage(menuRun.messageJson));
+            menuRun.hide.push(...made.hide);
+            for (const it of made.add) menuRun.add.push({ plugin: p.name, ...it });
+        }
+        return messageMenusMade();
+    }
+    function messageMenusMade() {
+        const run = menuRun;
+        menuRun = null;
+        return run && (run.hide.length || run.add.length) ? JSON.stringify({ hide: run.hide, add: run.add }) : null;
+    }
+    function messageMenuOf(pluginName, entries, message) {
         const children = STOCK_MESSAGE_GROUPS.map(g => el("MenuGroup", { children: g.map(id => ({ ...el("MenuItem", { id }), $stock: true })) }));
         const props = { message, channel: { id: message.channel_id, guild_id: message.guild_id }, navId: "message" };
         const stock = new Set(), added = [];
@@ -1755,7 +1785,7 @@
             const icon = iconName(it.icon);
             return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
-        return JSON.stringify({ hide, add });
+        return { hide, add };
     }
 
     // Every started plugin's items for a menu Phoenix builds natively without stock ids to hide
@@ -3032,7 +3062,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
+        messageMenu, messageMenus, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

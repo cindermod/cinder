@@ -1915,6 +1915,48 @@ static std::string message_text(uint64_t message_id) {
     return text.empty() ? "{\"id\":\"" + id + "\"}" : text;
 }
 
+// The running plugins' part of a message's menu (contextMenus.message or addContextMenuPatch), in one call.
+static void message_menu(MessageMenu& m) {
+    if (!ui_lock()) { m.busy = !g_mu.dead(); return; }
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    std::string res;
+    bool cut = false;
+    {
+        JsScope js(250);
+        res = call_cinder("messageMenus", {message_text(m.message_id)}, &cut);
+    }
+    if (cut) {   // a plugin was stuck: those after it, in less time, and at least those before it
+        cut = false;
+        JsScope js(50);
+        res = call_cinder("messageMenus", {"", "rest"}, &cut);
+    }
+    if (cut) {
+        JsScope js(50);
+        res = call_cinder("messageMenus", {"", "done"});
+    }
+    if (res.empty()) return;
+    json r = json::parse(json_from_js(std::move(res)), nullptr, false);
+    if (!r.is_object()) return;
+    // A value of the wrong type reads as missing (core/menu_items.h): this runs while Phoenix builds the menu.
+    auto hide = r.find("hide"), add = r.find("add");
+    if (hide != r.end() && hide->is_array())
+        for (const json& id : *hide) if (id.is_string()) m.hide.push_back(id.get<std::string>());
+    if (add == r.end() || !add->is_array()) return;
+    for (const json& it : *add) {
+        if (!it.is_object()) continue;
+        MenuJsonItem got = menu_json_item(it);
+        MenuItem item;
+        item.id = std::move(got.id);
+        item.label = std::move(got.label);
+        item.icon = std::move(got.icon);
+        item.danger = got.danger;
+        item.disabled = got.disabled;
+        item.after = std::move(got.after);
+        item.action = [plugin = std::move(got.plugin), id = item.id](uint64_t) { post([plugin, id] { call_cinder("menuAction", {plugin, id}); }); };
+        m.add.push_back(std::move(item));
+    }
+}
+
 void cinder_js_start() {
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
         g_startup.end();
@@ -1928,8 +1970,7 @@ void cinder_js_start() {
     });
     // The lock is taken per plugin, so clicks, menus and REST bodies are not held up for the whole
     // sync; a READY that arrives meanwhile (or since the plugins were loaded) waits for every plugin
-    // to start (g_startup), rather than being rewritten by the few started so far. The message menu
-    // patches below go in after: READY doesn't wait for them.
+    // to start (g_startup), rather than being rewritten by the few started so far.
     uint64_t t0 = plat::now_ms();
     vp_log("js: starting the plugins, %llu ms after they were loaded (Cinder's hooks went in meanwhile)",
            (unsigned long long)(t0 - g_loaded_ms));
@@ -1937,42 +1978,7 @@ void cinder_js_start() {
     sync_plugins();
     g_startup.end();
     vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));
-    // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch).
-    for (const JsPlugin& p : g_js_plugins) {
-        std::string name = p.name;
-        context_menu_add_message_patch(keep(name), [name](MessageMenu& m) {
-            std::string id = std::to_string(m.message_id);
-            json message = json::parse(msglog_message_json(id), nullptr, false);
-            if (!message.is_object()) message = {{"id", id}};
-            std::string res;
-            {
-                JsScope js(250);
-                res = call_cinder("messageMenu", {name, message.dump()});
-            }
-            if (res.empty()) return;
-            json r = json::parse(json_from_js(std::move(res)), nullptr, false);
-            if (!r.is_object()) return;
-            // A value of the wrong type reads as missing (core/menu_items.h): this runs while Phoenix builds the menu.
-            auto hide = r.find("hide"), add = r.find("add");
-            if (hide != r.end() && hide->is_array())
-                for (const json& id : *hide) if (id.is_string()) m.hide.push_back(id.get<std::string>());
-            if (add == r.end() || !add->is_array()) return;
-            for (const json& it : *add) {
-                if (!it.is_object()) continue;
-                MenuJsonItem got = menu_json_item(it);
-                MenuItem item;
-                item.id = std::move(got.id);
-                item.label = std::move(got.label);
-                item.icon = std::move(got.icon);
-                item.danger = got.danger;
-                item.disabled = got.disabled;
-                item.after = std::move(got.after);
-                std::string id = item.id;
-                item.action = [name, id](uint64_t) { post([name, id] { call_cinder("menuAction", {name, id}); }); };
-                m.add.push_back(std::move(item));
-            }
-        }, "js");
-    }
+    context_menu_set_js_patch(message_menu);
     plat::start_thread(1 << 20, js_thread);
 }
 
