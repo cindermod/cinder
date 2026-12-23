@@ -1281,6 +1281,7 @@ function Install-Phoenix([string]$Package) {
     Wait-Process-Ticking (Start-Process $tarExe -ArgumentList '-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files' -NoNewWindow -PassThru) 'unpacking (tar)'
     if (-not (Test-Path -LiteralPath (Join-Path $un (App-Exe $un)))) { throw "The Discord download is missing $(App-Exe $un). Run the installer again." }
     $target = if ($script:OwnDir) { $script:OwnDir } elseif ($script:PhxOwned) { $script:PhxOwned } else { $script:OwnedDefault }
+    if (-not $DryRun) { (Get-Place $target).Dispose() }   # (what is deleted below has to be in this very folder)
     if ((Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath (Join-Path $target '.cinder-phoenix')) -and
         (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
         throw "$target contains other files. Setup left them untouched. Use -Dir to choose an empty folder."
@@ -1288,7 +1289,7 @@ function Install-Phoenix([string]$Package) {
     $dest = Join-Path $target "phoenix-$($o.Version)"
     Act "create $target and move the unpacked Phoenix to $dest" {
         New-Item -ItemType Directory -Force -Path $target | Out-Null
-        if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+        Remove-Whole $dest $target
         Move-Item -LiteralPath $un $dest
         [IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix'), "$($o.Version)`n$($o.Channel)`n")
     }
@@ -1296,7 +1297,7 @@ function Install-Phoenix([string]$Package) {
         New-Item -ItemType Directory -Force -Path (Join-Path $target 'install-state') | Out-Null
         Set-Content -LiteralPath (Join-Path $target 'install-state\phoenix.toml') -Value "next = `"$($o.Version)`"" -Encoding ASCII
         # older builds this script installed (Cinder's launcher keeps its own copies)
-        foreach ($b in Phoenix-Builds $target) { if ($b.Version -ne $o.Version) { Remove-Item -LiteralPath (Join-Path $target $b.Name) -Recurse -Force -ErrorAction SilentlyContinue } }
+        foreach ($b in Phoenix-Builds $target) { if ($b.Version -ne $o.Version) { Remove-Unused "$($target.TrimEnd('\'))\$($b.Name)" $target } }
     }
     $script:Phx = $target; $script:PhxOwned = $target; $script:PhxVersion = $o.Version; $script:PhxChannel = $o.Channel
 }
@@ -1553,15 +1554,18 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     Copy-Item -LiteralPath $Dll (Join-Path $stage 'vpcore.dll')
     [IO.File]::WriteAllText((Join-Path $stage 'version.txt'), $script:ReleaseBuild)
     Act "copy the new files to $new, move $($script:AppDir) aside, move $new into place" {
-        if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null
+        [void](Linked-Elsewhere -Install)   # (Main has looked, but this can be a new folder)
+        Remove-Whole $new
         Copy-Item -LiteralPath $stage $new -Recurse
-        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
+        Remove-Whole $old
         if (Test-Path -LiteralPath $script:AppDir) { Move-Item -LiteralPath $script:AppDir $old }
         try { Move-Item -LiteralPath $new $script:AppDir }
         catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
-        Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
-        foreach ($f in "$($script:AppDir).prev", (Join-Path $script:CinderHome 'update.json')) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }   # a fresh app: no self-update state to roll back
+        # a fresh app: no self-update state to roll back either (a folder called update.json is somebody else's)
+        foreach ($f in $old, "$($script:AppDir).prev") { Remove-Unused $f }
+        $state = Join-Path $script:CinderHome 'update.json'
+        if (Test-Path -LiteralPath $state -PathType Leaf) { Remove-Unused $state }
     }
     Act "save this installer as $($script:CinderHome)\install.ps1" { Copy-Item -LiteralPath $Ps1 (Join-Path $script:CinderHome 'install.ps1') -Force }
 }
@@ -2819,6 +2823,9 @@ function Save-Screen([string]$Path) {
 function Main {
     if (-not [Environment]::Is64BitOperatingSystem) { Fail 'Cinder needs 64-bit Windows' }
     Init-Paths
+    # Before anything in Cinder's folder is read or moved, and before a download: an install stops here when it is a link to somebody else's
+    if (-not $DryRun) { Start-Remover }
+    $script:Away = Linked-Elsewhere -Install:(-not $Uninstall)
     $script:Work = Join-Path ([IO.Path]::GetTempPath()) ('cinder-install-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $script:Work | Out-Null
     $script:LogPath = Join-Path $script:Work 'install.log'

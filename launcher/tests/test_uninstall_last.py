@@ -664,6 +664,83 @@ def test_a_relative_dir_is_powershells(pc):
     assert files(ours) == [".cinder-phoenix", "mine.txt"] and files(other) == names
 
 
+PUT_APP = "Put-App 'x' \"$env:T_TOP\\new.dll\" \"$env:T_TOP\\new.ps1\""
+
+
+def new_app(pc):
+    tree(os.path.join(pc.top, "stage"), "Cinder.exe", "_internal/a.dll")
+    Path(pc.top, "stage", "Cinder.exe").write_text("new")
+    tree(pc.top, "new.dll", "new.ps1")
+
+
+@pytest.mark.parametrize("where", ["", "app.old", "app.new", "app.prev", "app.old/deep", "app.new/deep", "app/deep"])
+def test_an_install_deletes_nothing_behind_a_link(pc, where):
+    new_app(pc)
+    for n in ("app/Cinder.exe", "app.old/Cinder.exe", "app.new/Cinder.exe", "app.prev/Cinder.exe", "update.json"):
+        if not where or not n.startswith(where + "/"):
+            pc.put(n)
+    theirs = someone_elses(pc, ".cinder-phoenix", ".cinder-keep")
+    before = files(theirs)
+    at = os.path.join(pc.home, *where.split("/")) if where else os.path.join(pc.top, "link")
+    with junction(at, theirs):
+        said = pc.steps(PUT_APP)
+        assert said == "done" and files(theirs) == before, said
+        assert files(pc.home) == ["app/Cinder.exe", "app/_internal/a.dll", "app/version.txt", "app/vpcore.dll", "install.ps1"]
+        assert Path(pc.home, "app", "Cinder.exe").read_text() == "new"
+
+
+@pytest.mark.parametrize("where", ["app.old", "app.new"])
+def test_an_install_puts_nothing_into_a_folder_that_stays(pc, where):
+    """A copy of Discord's app is in it, so it isn't deleted: the install stops, and the installed Cinder is as it was."""
+    new_app(pc)
+    theirs = [f"{where}/own/{n}" for n in ("files/Discord.exe", "install-state/phoenix.toml", "mine.txt")]
+    for n in ["app/Cinder.exe", *theirs]:
+        pc.put(n)
+    said = pc.steps(PUT_APP)
+    assert said.startswith("stopped: ") and where + " is still there" in said, said
+    assert [n for n in ["app/Cinder.exe", *theirs] if n not in files(pc.home)] == []
+    assert Path(pc.home, "app", "Cinder.exe").read_text() == "x" and not os.path.exists(os.path.join(pc.home, where, "app.new"))
+
+
+def test_an_install_into_somebody_elses_folder_stops_first(pc):
+    new_app(pc)
+    theirs = someone_elses(pc, "app.old/a.txt", "app.new/a.txt", "app/a.txt")
+    before = files(theirs)
+    os.makedirs(os.path.dirname(pc.home))
+    with junction(pc.home, theirs):
+        said = pc.steps(PUT_APP)
+        assert said.startswith("stopped: ") and "is a link to" in said and files(theirs) == before, said
+
+
+@pytest.mark.parametrize("stays", [False, True])
+def test_the_scripts_new_discord(pc, stays):
+    """Into the folder it made: older builds go, one in use can stay, of a link only the link goes. A build of the same
+    version that isn't deleted stops it: the new one doesn't end up in there."""
+    import io, tarfile
+    own = tree(os.path.join(pc.top, "own"), ".cinder-phoenix", "mine.txt", "phoenix-2.0.8/Discord.exe", "phoenix-2.0.7/Discord.exe", "phoenix-2.0.6/Discord.exe")
+    theirs = someone_elses(pc, "Discord.exe", ".cinder-phoenix")
+    before = files(theirs)
+    with tarfile.open(os.path.join(pc.top, "new.distro"), "w") as t:
+        info = tarfile.TarInfo("files/Discord.exe")
+        info.size = 3
+        t.addfile(info, io.BytesIO(b"new"))
+    os.mkdir(os.path.join(pc.top, "work"))
+    do = "$script:AppExe = 'Discord.exe'; $script:OwnDir = \"$env:T_TOP\\own\"; $script:PickPhx = [pscustomobject]@{ Version = '2.0.10'; Channel = 'stable' }; Install-Phoenix \"$env:T_TOP\\new.distro\""
+    if stays:
+        tree(own, "phoenix-2.0.10/.cinder-keep", "phoenix-2.0.10/mine.txt")
+        said = pc.steps(do)
+        assert said.startswith("stopped: ") and "phoenix-2.0.10 is still there" in said, said
+        assert files(os.path.join(own, "phoenix-2.0.10")) == [".cinder-keep", "mine.txt"] and os.path.exists(os.path.join(own, "phoenix-2.0.8"))
+        return
+    with junction(os.path.join(own, "phoenix-2.0.10"), theirs), junction(os.path.join(own, "phoenix-2.0.9"), theirs), \
+            junction(os.path.join(own, "phoenix-2.0.8", "deep"), theirs), in_use(os.path.join(own, "phoenix-2.0.7", "Discord.exe")):
+        assert pc.steps(do) == "done"
+        assert files(theirs) == before
+        assert files(own) == [".cinder-phoenix", "install-state/phoenix.toml", "mine.txt", "phoenix-2.0.10/Discord.exe", "phoenix-2.0.7/Discord.exe"]
+        assert Path(own, "phoenix-2.0.10", "Discord.exe").read_text() == "new"
+        shutil.rmtree(os.path.join(own, "phoenix-2.0.10"))   # (the test's own new build, so that junction() finds nothing there)
+
+
 @pytest.mark.parametrize("script", [False, True])
 @pytest.mark.parametrize("symbolic", [False, True])
 @pytest.mark.parametrize("where", ["userplugins/mine", "userplugins/a/b/mine", "themes/mine", "builds/phoenix-2.0.7/mine", "updates/0.15.0/mine"])

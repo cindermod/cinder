@@ -160,6 +160,10 @@ def test_install_and_uninstall_look_where_cinders_folder_is():
         does = CPP[CPP.index(start):]
         assert does.index("check_home(") < min(does.index(w) for w in ("make_dirs(", "CopyFileW(", "MoveFileExW(", "exists("))
     assert "if (!home_known())" in CPP[CPP.index("std::wstring check_home("):][:200]
+    ps = body(PS, "function Main {")
+    look = ps.index("$script:Away = Linked-Elsewhere -Install:(-not $Uninstall)")
+    assert ps.index("Init-Paths") < ps.index("if (-not $DryRun) { Start-Remover }") < look < min(ps.index(w) for w in ("New-Item", "App-Leftovers", "Detect-System", "Do-Install"))
+    assert "if ($script:Away) { return }" in body(PS, "function App-Leftovers {")[:80]
 
 
 def test_what_was_checked_is_what_is_emptied():
@@ -175,6 +179,10 @@ def test_what_was_checked_is_what_is_emptied():
     top = PS[PS.index("public Folder(string top) {"):PS.index("public Folder(Folder top, Entry e, bool delete) {")]
     assert 'if (!known) seen[Path] = Id + " " + Real;' in top and 'else if (was != Id + " " + Real) { halted = Path; Dispose(); }' in top
     assert "if (!Open) { if (Gone && known) halted = Path; return; }" in top
+    # the script deletes in Cinder's folder in no other way than through that class (shortcuts, its own temp folder and registry key aside)
+    parts = [PS[PS.index(a):PS.index(b)] for a, b in (("function Install-Phoenix(", "function New-Shortcut("), ("function Remove-OwnedPhoenix(", "function Do-CheckUpdate {"))]
+    assert sorted(set(re.findall(r"Remove-Item -LiteralPath (\S+)", "".join(parts)))) == ["$l", "$script:UninstallKey"]
+    assert sorted(re.findall(r"Remove-Item -LiteralPath (\S+) -Recurse", PS)) == ["$script:UninstallKey", "$script:Work", "$stage"]
 
 
 def test_each_run_of_the_script_starts_afresh():
@@ -209,6 +217,17 @@ def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
         assert f'L"{n}"' in cpp and f"'{n}'" in ps
     files = [re.findall(r'L"([^"]+)"', body(CPP, "bool holds_cinder(")), re.findall(r"'([^']+)'", body(PS, "function Holds-Cinder("))]
     assert [n.replace("\\\\", "\\").lstrip("\\") for n in files[0]] == files[1] and len(files[1]) == 4
+
+
+def test_an_install_moves_nothing_into_a_folder_that_stayed():
+    """Remove-Ours keeps a copy of Discord's app. Moved to a folder that is there, the new one would end up in it."""
+    for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Remove-Whole $old",
+                                                "Move-Item -LiteralPath $script:AppDir $old", "Move-Item -LiteralPath $new $script:AppDir", "Remove-Unused $f"]),
+                         ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Move-Item -LiteralPath $un $dest", "Remove-Unused "])):
+        at = [body(PS, start).index(x) for x in order]
+        assert at == sorted(at), start
+    assert "if (Is-There $Path) { throw " in body(PS, "function Remove-Whole(")
+    assert "if ([CinderRemover2]::Halted) { throw }" in body(PS, "function Remove-Unused(")   # (what changed meanwhile is never passed over)
 
 
 def test_both_know_a_link_by_the_list_and_look_at_nothing_behind_it():
