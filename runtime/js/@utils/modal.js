@@ -86,7 +86,7 @@ export function openModal(render, options = {}) {
 // Discord can be connected (CONNECTION_OPEN) before it has drawn anything, and it takes no modal until then. So what
 // opens by itself at the start waits for that: a try every TRY_MS, TRIES more times. Builds without modals never take one.
 const TRY_MS = 250, TRIES = 40;
-const waiting = new Set();   // the keys that wait
+const waiting = new Map();   // key -> whether that wait still counts (its plugin runs)
 // Phoenix can still drop one that it took: it waits up to 2 s for the workspace (ui/modal.cpp) and then only says "closed",
 // as for a click beside it. So one that closes this early without its own buttons doesn't count as seen.
 const UNSURE_MS = 3000;
@@ -100,11 +100,13 @@ let gaveUp = false;          // waited in vain once: the next ones get one try
  */
 export function openModalWhenReady(render, options = {}) {
     const key = String(options.modalKey ?? `m${nextKey++}`);
-    if (open.has(key) || waiting.has(key)) return key;
-    const owner = C.currentOwner(), start = C.startOf(owner);
+    if (open.has(key) || waiting.get(key)?.()) return key;
+    const owner = C.currentOwner();
+    let start = C.startOf(owner);   // 0 inside the plugin's start(): it gets its number once that is done
     let left = gaveUp ? 0 : TRIES, seen = false;
     const content = props => render({ ...props, onClose() { seen = true; props.onClose(); } });
     const taken = { ...options, onCloseCallback: () => options.onCloseCallback?.(seen) };
+    const runs = () => { start ||= C.startOf(owner); return !!start && C.startOf(owner) === start; };
     const attempt = () => {
         waiting.delete(key);
         if (options.stillWanted && !C.runAs(owner, options.stillWanted)) return;
@@ -115,10 +117,10 @@ export function openModalWhenReady(render, options = {}) {
             if (options.onOpen) C.runAs(owner, options.onOpen);
         } else if (left > 0) {
             left--;
-            waiting.add(key);
+            waiting.set(key, runs);
             setTimeout(() => {
-                if (C.startOf(owner) === start) attempt();
-                else waiting.delete(key);
+                if (waiting.get(key) !== runs) return;   // (another took its place: the plugin was switched off and on)
+                if (runs()) attempt(); else waiting.delete(key);
             }, TRY_MS);
         } else {
             gaveUp = true;
