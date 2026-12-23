@@ -10884,7 +10884,18 @@ def _check_paint_image(img, rva):
                          f"images in text off")
 
 
+def _takes_at_most(name, n):
+    """The runtime's hook of `name` passes on n arguments. A function with more would read the rest from
+    Cinder's stack: refuse it, however it was found."""
+    def check(img, rva):
+        args = _stack_args(img, rva)
+        if args is None or args > n:
+            raise PatchError(f"{name}: {rva:#x} takes {args or 'an unknown number of'} arguments, not up to {n}")
+    return check
+
+
 LAYOUT_CHECKS = {"paint_image": _check_paint_image,
+                 "channel_list_item": _takes_at_most("channel_list_item", 8),
                  **{f"member_row_{kind}": _check_member_row(kind) for kind in "abc"},
                  **{name: _check_theme(name) for name in ("theme_resolve", "theme_rebuild_derived", "theme_builtin")}}
 
