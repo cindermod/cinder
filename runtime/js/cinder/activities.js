@@ -1,9 +1,62 @@
 // Copyright (c) 2026 Cinder contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What plugins need that add an activity of their own to the presence Discord sends (CustomRPC).
+// What plugins need that add an activity of their own to the presence Discord sends (CustomRPC,
+// MusicRichPresence): Discord's asset lookup and its "Share your detected activities" setting.
 import { RestAPI } from "cinder/rest";
 import { currentLogin } from "cinder/stores";
+
+// ---- Discord's fetchAssetIds (ApplicationAssetUtils) ------------------------------------------------
+export const isLink = key => key.startsWith("http:") || key.startsWith("https:");
+// A link with a host and a path: a half-typed one is not sent to Discord.
+const isWholeLink = key => /^https?:\/\/[^/\s]+\.[^/\s]+\/\S+$/.test(key);
+const MAX_FAILED = 500;
+
+// resolve(applicationId, key): what Discord wants as an activity's image. A link becomes "mp:<path>"
+// (one POST /applications/:id/external-assets; a failed link is not asked for again until Discord
+// restarts), the name of an application's asset its id. cache: { get(key), set(key, path) }, where
+// resolved links are kept. known(applicationId, name): the asset's id if it was looked up already.
+export function assetResolver(cache) {
+    const failed = new Set();
+    const byApp = new Map();   // application id -> { name: asset }
+
+    async function fetchAppAssets(appId) {
+        const { body } = await RestAPI.get({ url: `/oauth2/applications/${appId}/assets` });
+        const byName = {};
+        for (const asset of Array.isArray(body) ? body : []) if (asset?.name) byName[asset.name] = asset;
+        byApp.set(appId, byName);
+        return byName;
+    }
+
+    async function resolve(appId, key) {
+        if (isLink(key)) {
+            const cacheKey = `${appId} ${key}`;
+            const cached = cache.get(cacheKey);
+            if (cached) return `mp:${cached}`;
+            if (failed.has(cacheKey)) throw new Error("image link not resolved earlier");
+            if (!isWholeLink(key)) throw new Error("not a whole image link");
+            try {
+                const { body } = await RestAPI.post({ url: `/applications/${appId}/external-assets`, body: { urls: [key] } });
+                const path = (Array.isArray(body) ? body : []).find(a => a?.url === key)?.external_asset_path;
+                if (!path) throw new Error("no external asset for an image link");
+                cache.set(cacheKey, path);
+                return `mp:${path}`;
+            } catch (e) {
+                if (failed.size >= MAX_FAILED) failed.clear();
+                failed.add(cacheKey);
+                throw e;
+            }
+        }
+        // An asset name: the application's asset id, fetched again once when it is not there.
+        let assets = byApp.get(appId);
+        const fresh = !assets;
+        assets ??= await fetchAppAssets(appId);
+        if (!assets[key] && !fresh) assets = await fetchAppAssets(appId);
+        return assets[key]?.id ?? null;
+    }
+
+    return { resolve, known: (appId, key) => byApp.get(appId)?.[key]?.id };
+}
 
 // ---- Activity Sharing -------------------------------------------------------------------------------
 const PRELOADED_STATUS = 11, STATUS_SHOW_CURRENT_GAME = 3;
