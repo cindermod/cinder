@@ -1886,10 +1886,16 @@ def main(argv=None):
             # Never no Discord: offer it without Cinder.
             if message_box(f"Cinder ran into a problem while opening Discord.\n\n{type(e).__name__}: {e}\n\n"
                            f"Start Discord without Cinder?{a.log_details}", MB_YESNO | MB_ICONERROR) == IDYES:
-                with contextlib.suppress(Exception):
+                try:
                     name = buildinfo.pick_version(a.source)
-                    if name:
-                        open_discord(a, app_exe_path(os.path.join(a.source, name)))
+                    if not name:
+                        raise FileNotFoundError(f"There is no Discord in {a.source}")
+                    open_discord(a, app_exe_path(os.path.join(a.source, name)))
+                except Exception as again:
+                    log.error("Discord could not be started without Cinder either:\n%s", traceback.format_exc())
+                    message_box(f"Discord could not be started.\n\n{again}{a.log_details}", MB_OK | MB_ICONERROR)
+                else:
+                    with contextlib.suppress(Exception):
                         pass_on_links(a)
         return 1
 

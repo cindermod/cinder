@@ -832,6 +832,22 @@ def test_launcher_error_offers_discord_without_cinder(tmp_path):
     assert "launcher.log" in boxes[0]
 
 
+def test_a_yes_that_opens_no_discord_is_said(tmp_path):
+    for why in ("denied", "none there"):
+        os.mkdir(tmp_path / why)
+        e = Env(tmp_path / why)
+        boxes, source = [], e.source if why == "denied" else str(tmp_path / "nothing")
+        with mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state), \
+                mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), mock.patch.object(cinder, "use_channel"), \
+                mock.patch.object(cinder, "setup_logging", lambda: None), mock.patch.object(cinder, "launch", lambda a: 1 / 0), \
+                mock.patch.object(cinder, "discord_exe", return_value=None), mock.patch.object(cinder, "installing_now", return_value=False), \
+                mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text) or cinder.IDYES), \
+                mock.patch.object(cinder, "start_detached", side_effect=PermissionError("denied")):
+            assert cinder.main(["--source", source, "--out", e.out, "--runtime", e.runtime]) == 1
+        assert len(boxes) == 2 and boxes[1].startswith("Discord could not be started."), boxes
+        assert ("denied" if why == "denied" else source) in boxes[1]
+
+
 def _launch_without_log(e):
     """The launcher lock still works when just the log is unavailable."""
     home = os.path.dirname(e.state)
