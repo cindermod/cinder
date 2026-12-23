@@ -1,5 +1,6 @@
 """What an uninstall removes from Cinder's app folder on Windows: only the files Cinder put there. Runs the real
-Remove-App of install.ps1, and remove_app of installer.cpp where the C++ compiler is, on folders made here.
+Remove-App of install.ps1, and remove_app of installer.cpp where the C++ compiler is, on folders made here. It really
+deletes, so it runs on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.
 """
 import os, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -11,27 +12,30 @@ sys.path[:0] = [str(ROOT / "install"), str(ROOT / "installer")]
 import build  # noqa: E402
 import make_manifest  # noqa: E402
 
-pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows only")
+pytestmark = [pytest.mark.skipif(os.name != "nt", reason="Windows only"),
+              pytest.mark.skipif(not (os.environ.get("CI") or os.environ.get("CINDER_TEST_VM")), reason="only on CI or in a VM")]
 OURS = ["Cinder.exe", "vpcore.dll", "version.txt", "CinderInstaller.exe", "_internal/base_library.zip", "_internal/a/b/c.pyd", "_internal/a/d.dll"]
 PS = """
 Set-StrictMode -Version 2; $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_PS1, [ref]$null, [ref]$null)
-foreach ($n in 'Is-Link', 'App-Names', 'Files-In', 'Remove-App', 'Remove-Ours', 'Load-Remover', 'Raw-Path', 'Is-There') {
+foreach ($n in 'Is-Link', 'App-Names', 'Files-In', 'Remove-App', 'Remove-Ours', 'Load-Remover', 'Raw-Path', 'Is-There', 'Copies-In', 'Is-Phoenix', 'Is-Marked', 'Is-Recorded') {
     . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text)) }
 $a = $ast.Find({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -eq '$CinderAppFiles' }, $true)
 . ([scriptblock]::Create($a.Extent.Text))
-$script:StayedInApp = ''
+$script:StayedInApp = ''; $script:KeptPhoenix = @(); $script:CinderHome = Split-Path $env:T_APP; $script:Record = @{}; $script:PhxOwned = $script:Phx = $null
 try { Remove-App $env:T_APP } catch { "STUCK $_"; exit }
-"LEFT $($script:StayedInApp)"
+"LEFT $($script:StayedInApp)$($script:KeptPhoenix | ForEach-Object { " DISCORD $_" })"
 """
 CPP = """
 #define wWinMain unused_main
 #include "installer.cpp"
 int wmain(int, wchar_t** argv) {
-    std::wstring app = argv[1], stayed;
+    std::wstring app = argv[1], stayed, discords;
     OpenFolder home(app.substr(0, app.find_last_of(L'\\\\')));
-    std::wstring stuck = !home.open() ? L"not open" : remove_app(home, path_leaf(app), argv[2], &stayed);
+    std::wstring stuck = !home.open() ? L"not open" : remove_app(home, path_leaf(app), argv[2], &stayed, &discords);
     wprintf(L"%ls %ls\\n", stuck.empty() ? L"LEFT" : L"STUCK", stuck.empty() ? stayed.c_str() : stuck.c_str());
+    for (size_t at = 0; (at = discords.find(L'\\n')) != std::wstring::npos;) discords.replace(at, 1, L" DISCORD ");
+    wprintf(L"%ls\\n", discords.c_str());
 }
 """
 

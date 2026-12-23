@@ -44,12 +44,21 @@ $runs = [ordered]@{
     'win-cu-no-decoder' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     # Discord's own Phoenix at a build with compat gate: true (no "can't change that" there)
     'win-gate'         = @('-Yes', '-TestHome', (Join-Path $Out 'home-windows-gate'))
+    # the "No Access" choice: named here, remembered from the last install (a repair asks nothing), and
+    # made in CinderInstaller.exe's window (launcher.json alone)
+    'win-gate-leave'   = @('-Yes', '-Gate', 'Leave', '-TestHome', (Join-Path $Out 'home-windows-gate'))
+    'win-gate-no'      = @('-Yes', '-TestHome', (Join-Path $Out 'home-windows-gate-no'))   # compat gate: false
+    'win-gate-kept'    = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-left'))
+    'win-gate-window'  = @('-Yes', '-TestHome', (Join-Path $Out 'home-windows-window'))
     # Cinder's Phoenix older than the pinned one: -Repair keeps it, -Update downloads the pinned one
     'win-repair-keep'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-old'))
     'win-update-old'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-old'))
     # -Channel: that channel's build, also with -Yes; -Repair with no Phoenix says it downloads one
     'win-channel'      = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-repair-empty' = @('-Repair', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
+    # -Purge with the Discord Cinder downloaded kept: recorded with a backslash at the end, and in a folder of its own
+    'win-purge'        = @('-Uninstall', '-Purge', '-Yes', '-TestHome', (Join-Path $Out 'home-windows-purge'))
+    'win-purge-in'     = @('-Uninstall', '-Purge', '-Yes', '-TestHome', (Join-Path $Out 'home-windows-purge-in'))
     # a patch map named in CINDER_MAP_URL: the log says it is used if it verifies, else the scan
     'win-map'          = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     # killed between Put-App's two renames: app\ is missing, the old Cinder is app.old; it goes back
@@ -80,6 +89,22 @@ $dd = Join-Path $gateHome 'AppData\Local\Discord'
 Rename-Item -LiteralPath (Join-Path $dd 'phoenix-2.0.101652') 'phoenix-2.0.101321'
 Set-Content -LiteralPath (Join-Path $dd 'install-state\phoenix.toml') -Value 'next = "2.0.101321"'
 $s = $wsh.CreateShortcut((Join-Path $gateHome 'Desktop\Discord.lnk')); $s.TargetPath = Join-Path $dd 'Discord.exe'; $s.Save()
+# win-gate-no's home: the same with 2.0.101680 (make_fixtures.py's SUPPORTED, gate: false)
+$noHome = Join-Path $Out 'home-windows-gate-no'
+Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows') $noHome -Recurse
+$dd = Join-Path $noHome 'AppData\Local\Discord'
+Rename-Item -LiteralPath (Join-Path $dd 'phoenix-2.0.101652') 'phoenix-2.0.101680'
+Set-Content -LiteralPath (Join-Path $dd 'install-state\phoenix.toml') -Value 'next = "2.0.101680"'
+# win-gate-window's home: the same as win-gate's, with the choice CinderInstaller.exe saved
+$winHome = Join-Path $Out 'home-windows-window'
+Copy-Item -LiteralPath $gateHome $winHome -Recurse
+New-Item -ItemType Directory -Force -Path (Join-Path $winHome 'AppData\Local\Cinder') | Out-Null
+Set-Content -LiteralPath (Join-Path $winHome 'AppData\Local\Cinder\launcher.json') -Value '{"app_access": false}'
+# win-gate-kept's home: home-windows-installed, installed with -Gate Leave
+$leftHome = Join-Path $Out 'home-windows-left'
+Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') $leftHome -Recurse
+$f = Join-Path $leftHome 'AppData\Local\Cinder\install.json'
+[IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).Replace('"gate": "Open"', '"gate": "Leave"'))
 # win-repair-keep's and win-update-old's home: home-windows-installed with Cinder's Phoenix at
 # 2.0.101321 (older than the pinned 2.0.101652), its records pointing at the copy
 $oldHome = Join-Path $Out 'home-windows-old'
@@ -96,6 +121,22 @@ foreach ($j in 'install.json', 'launcher.json') {
     $t = [IO.File]::ReadAllText($f)
     foreach ($from in $froms) { $t = $t.Replace($from, $to) }
     [IO.File]::WriteAllText($f, $t.Replace('2.0.101652', '2.0.101321'))
+}
+# win-purge's and win-purge-in's homes: home-windows-installed with a settings folder and the downloaded Discord
+# recorded as Cinder\phoenix\ (with the backslash), or moved to Cinder\mine\phoenix
+foreach ($h in 'home-windows-purge', 'home-windows-purge-in') {
+    $c = Join-Path $Out "$h\AppData\Local\Cinder"
+    Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') (Join-Path $Out $h) -Recurse
+    New-Item -ItemType Directory -Path (Join-Path $c 'settings') | Out-Null
+    $px = "$c\phoenix\"
+    if ($h -eq 'home-windows-purge-in') {
+        New-Item -ItemType Directory -Path (Join-Path $c 'mine') | Out-Null
+        Move-Item -LiteralPath (Join-Path $c 'phoenix') (Join-Path $c 'mine\phoenix')
+        $px = "$c\mine\phoenix"
+    }
+    $j = Get-Content -LiteralPath (Join-Path $c 'install.json') -Raw | ConvertFrom-Json
+    $j.phoenix_owned = $px
+    [IO.File]::WriteAllText((Join-Path $c 'install.json'), ($j | ConvertTo-Json -Depth 8))
 }
 # win-swap-cut's home: home-windows-installed with its app\ moved aside as app.old
 $cutHome = Join-Path $Out 'home-windows-swapcut'
@@ -129,7 +170,7 @@ foreach ($name in $runs.Keys) {
 # Has NAME TEXT... / Lacks NAME TEXT...: the screen a person saw (FILE: another file of the run).
 # Runs of spaces and line breaks count as one space: the checks hold however a paragraph wraps.
 function Screen-Text([string]$Name, [string]$File = 'screen') {
-    $f = Join-Path $Out "$Name.$shellName.$File.txt"
+    $f = Join-Path $Out $(if ($File -eq 'log') { "$Name.$shellName.log" } else { "$Name.$shellName.$File.txt" })
     if (Test-Path -LiteralPath $f) { return (Get-Content -LiteralPath $f -Raw) -replace '\s+', ' ' }
     return ''
 }
@@ -139,8 +180,8 @@ function Has([string]$Name, [string[]]$Want, [string]$File = 'screen') {
         if ($t.Contains($w)) { "{0,-18} has '{1}'" -f $Name, $w } else { "{0,-18} LACKS '{1}'" -f $Name, $w; $script:fail++ }
     }
 }
-function Lacks([string]$Name, [string[]]$Want) {
-    $t = Screen-Text $Name
+function Lacks([string]$Name, [string[]]$Want, [string]$File = 'screen') {
+    $t = Screen-Text $Name $File
     foreach ($w in $Want) {
         if (-not $t) { "{0,-18} has no screen" -f $Name; $script:fail++; return }
         if ($t.Contains($w)) { "{0,-18} HAS '{1}'" -f $Name, $w; $script:fail++ } else { "{0,-18} lacks '{1}'" -f $Name, $w }
@@ -152,24 +193,41 @@ $works = "Cinder works with this version of Discord (found $($total - 2) of $tot
 # step titles, one line for the scan, a short end box. The rest is -Detailed (and in the log).
 $noAccess = 'If yours isn''t one of them yet, Discord shows "No Access" after you log in.'
 $cant = "On this version of Discord, Cinder can't change that."
-Has 'win-replace' @('Good to know', 'can put your account at risk', $noAccess, $cant, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
+Has 'win-replace' @('Good to know', 'can put your account at risk', $noAccess, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
     'Cinder will', 'open whenever you open Discord or a Discord link',
     'Make Discord open with Cinder', 'Get Cinder ready for your Discord (about 2 minutes)', $works, 'verified)',
     'Open Discord from the Start Menu or the taskbar, as always.', '-Update', 'To remove: Settings > Apps > Installed apps > Cinder',
     '(Windows 10: Settings > Apps > Apps & features > Cinder)')
-Lacks 'win-replace' @('can get past')
+Lacks 'win-replace' @('can get past', "can't change that")   # not known on this build: it tells you afterwards
 # no regular Discord: the note ends with the "No Access" part, and Replace says only what it changes
-Has 'win-no-phoenix' @($noAccess, $cant, "download Discord's new desktop app from Discord (", "ask you to log in to Discord once",
+Has 'win-no-phoenix' @($noAccess, "download Discord's new desktop app from Discord (", "ask you to log in to Discord once",
     "Download Discord's new app from Discord", "Set up Discord's new app", "Log in once in Discord's new app",
     'be in your Start Menu as "Cinder", and open Discord links', 'Open "Cinder" from the Start Menu.')
 Lacks 'win-no-phoenix' @('regular Discord', 'open whenever you open Discord', 'as always', 'gives it', 'Make Discord open with Cinder')
-Has 'win-alongside' @($cant, 'Your regular Discord keeps working either way.', 'be its own app in your Start Menu', 'Add Cinder to the Start Menu',
+Has 'win-alongside' @('Your regular Discord keeps working either way.', 'be its own app in your Start Menu', 'Add Cinder to the Start Menu',
     'Open "Cinder" from the Start Menu.')
 Lacks 'win-alongside' @('Discord links')
+# A build with compat gate: false: it says so
+Has 'win-gate-no' @($noAccess, $cant)
+Lacks 'win-gate-no' @('should Cinder let you in')
 # A build with compat gate: true: no "can't change that" (and no promise either); the Phoenix
 # that is there is kept, nothing is downloaded
 Has 'win-gate' @($noAccess, 'Your regular Discord stays installed')
 Lacks 'win-gate' @("can't change that", 'get past', "Download Discord's new app", 'Phoenix', 'gate', 'Gate')
+foreach ($name in 'win-gate-leave', 'win-gate-window') {
+    Has $name @('Cinder leaves the "No Access" page as it is, as you chose.')
+    Lacks $name @("can't change that", 'should Cinder let you in', 'Phoenix', 'gate', 'Gate')
+}
+Lacks 'win-gate' @('should Cinder let you in', 'as you chose')   # -Yes asks nothing and takes the default
+# Nobody to ask: the Discord Cinder downloaded stays
+Has 'win-uninstall' @('Keep it (default)')
+Lacks 'win-uninstall' @("Remove the copy of Discord's app")
+foreach ($t in @('win-purge', 'home-windows-purge', 'phoenix'), @('win-purge-in', 'home-windows-purge-in', 'mine')) {
+    $c = Join-Path $Out "$($t[1])\AppData\Local\Cinder"
+    Has $t[0] @('Keep it (default)', 'Not deleted: ')
+    Has $t[0] @("would: remove $c\settings", "left alone: $c\$($t[2]) (") 'log'
+    Lacks $t[0] @("would: remove $c\$($t[2])") 'log'
+}
 # A Phoenix that is there stays on -Repair; -Update moves Cinder's own to the pinned build
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
@@ -208,6 +266,10 @@ foreach ($want in 'GET https://discord.com/api/updates/', 'GET https://stable.dl
 # launcher.json for the watcher to put back.
 $stock = '"C:\stock\Discord.exe" --url -- "%1"'
 $logWant = [ordered]@{
+    'win-gate'        = @('gate: Open; gate patch for 2.0.101321: True')
+    'win-gate-leave'  = @('gate: Leave; gate patch for 2.0.101321: True')
+    'win-gate-window' = @('gate: Leave; gate patch for 2.0.101321: True')
+    'win-gate-kept'   = @('gate: Leave; ')
     'win-uninstall'   = @("restore discord:// to $stock", 'remove the discord:// icon')
     'win-repair-mode' = @("restore discord:// to $stock", 'remove the discord:// icon')
     'win-update'      = @("restore discord:// to $stock", 'set HKCU:\Software\Classes\discord\shell\open\command to', '"url_handler":')

@@ -9,7 +9,7 @@ Needs: pip install -r installer/requirements-build.txt (checked first); MSVC (vc
 brotli: Cinder.exe --expand-brotli unpacks Discord's package for install.ps1 on a Windows
 PowerShell 5.1 with no other brotli decoder, so a Cinder.exe without it is not built.
 """
-import os, re, struct, subprocess, sys, shutil
+import json, os, re, struct, subprocess, sys, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -30,6 +30,14 @@ def version():
     sys.path.insert(0, os.path.join(REPO, "tools"))
     import version as v
     return v.full()
+
+
+def access_versions(compat=os.path.join(REPO, "install", "compat.json")):
+    """"<Discord version> yes|no" per line: whether Cinder can change its "No Access" page, for the checkbox
+    in the installer's window (install.ps1 reads the same from the release's manifest)."""
+    with open(compat, encoding="utf-8") as f:
+        builds = json.load(f)["windows-x86_64"]["builds"]
+    return "".join(f"{v} {'yes' if b['gate'] else 'no'}\n" for v, b in builds.items() if "gate" in b)
 
 
 def draw_icon(path):
@@ -219,8 +227,10 @@ def main():
         f.write(runtime_stamp(raw, payload))
     ver = version()
     open(os.path.join(OUT, "version.txt"), "w").write(ver)
+    with open(os.path.join(OUT, "access.txt"), "w", newline="\n") as f:
+        f.write(access_versions() or "\n")   # rc takes no empty file
     with open(os.path.join(OUT, "installer.rc"), "w") as f:
-        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n3 RCDATA "runtime.stamp"\n')
+        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n3 RCDATA "runtime.stamp"\n4 RCDATA "access.txt"\n')
         f.write('1 24 "../manifest.xml"\n')
     script = os.path.join(OUT, "compile.cmd")
     with open(script, "w") as f:

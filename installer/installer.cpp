@@ -27,7 +27,8 @@
 // The payload is an RCDATA resource (id 1) written by installer/build.py, LZMS-compressed
 // (see inflate). Unpacked it is:
 //   "CNDRPAK1", then per file: u32 path length, UTF-8 path, u64 size, bytes; a 0 length ends it.
-// RCDATA id 2 holds the version text.
+// RCDATA id 2 holds the version text, id 4 whether Cinder can change Discord's "No Access" page:
+// "<Discord version> yes|no" per line, from install/compat.json.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -78,7 +79,7 @@ constexpr UINT kMsgStatus = WM_APP + 2;   // worker progress; lParam: heap std::
 constexpr UINT kMsgPercent = WM_APP + 3;  // worker progress; wParam: 0..100, or -1 for "unknown"
 constexpr UINT kMsgNewest = WM_APP + 4;   // newest.h; wParam: what
 
-enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kChStable, kChPtb, kChCanary, kThisOne, kBtnCount };
+enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kAccess, kChStable, kChPtb, kChCanary, kThisOne, kBtnCount };
 
 // Discord's channels, as install.ps1 -Channel: stable, ptb, canary (index = Btn - kChStable).
 constexpr int kChannels = 3;
@@ -89,8 +90,8 @@ constexpr const wchar_t* kDiscordDir[kChannels] = {L"Discord", L"DiscordPTB", L"
 constexpr const wchar_t* kDiscordExe[kChannels] = {L"Discord.exe", L"DiscordPTB.exe", L"DiscordCanary.exe"};
 
 // Said before anything is installed: Discord opens its new desktop app to some accounts only, and
-// on most versions of Discord Cinder cannot change that (this installer does not look the version
-// up, so it does not promise either way). It leaves Discord's own shortcuts and links alone.
+// on most versions of Discord Cinder cannot change that (where it can, or might, there is a checkbox for it).
+// It leaves Discord's own shortcuts and links alone.
 constexpr wchar_t kGateNote[] =
     L"Cinder needs Discord's new desktop app. Only some accounts have access. "
     L"If you see \"No Access\" after signing in, Cinder may not be able to "
@@ -107,7 +108,12 @@ struct State {
     bool busy = false, desktop = false, purge = false, uninstall_mode = false;
     std::wstring status, installed, version;
     std::wstring phoenix, phoenix_dir;   // "2.0.7 (Cinder's own copy)", empty: none; and its folder
+    std::wstring phoenix_version;        // "2.0.7"
     bool status_error = false, status_ok = false;
+    bool access = true;       // let the user in where Discord shows "No Access" (launcher.json app_access)
+    // Whether Cinder can do that on this Discord. There is no checkbox for it on a "no"; the last choice
+    // (on when there is none) still counts then. kUnknown: only the patcher can tell, while it builds.
+    enum Can { kNo, kYes, kUnknown } can_access = kNo;
     int tick = 0;   // progress animation frame while busy
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
     int channel = 0;                  // kChannelId index
@@ -202,6 +208,18 @@ std::wstring payload_version() {
     size_t n;
     if (!resource(2, &d, &n)) return L"dev";
     return widen(std::string((const char*)d, n));
+}
+
+// Whether Cinder can change the "No Access" page of this Discord version, as far as this installer knows.
+State::Can can_change_access(const std::wstring& discord) {
+    const uint8_t* d;
+    size_t n;
+    if (discord.empty()) return State::kNo;
+    if (!resource(4, &d, &n)) return State::kUnknown;
+    std::wstring list = L"\n" + widen(std::string((const char*)d, n)), key = L"\n" + discord + L" ";
+    size_t at = list.find(key);
+    if (at == std::wstring::npos) return State::kUnknown;
+    return list[at + key.size()] == L'y' ? State::kYes : State::kNo;
 }
 
 bool make_dirs(const std::wstring& dir) {
@@ -1138,6 +1156,30 @@ std::wstring scan_result() {
     return L"Cinder works with this version of Discord " + counts + L".";
 }
 
+// The start of a small text file ("" when it can't be read).
+std::string file_text(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return {};
+    std::string s(1 << 16, '\0');
+    DWORD n = 0;
+    if (!ReadFile(f, s.data(), (DWORD)s.size(), &n, nullptr)) n = 0;
+    CloseHandle(f);
+    s.resize(n);
+    return s;
+}
+
+// Whether a JSON file Cinder wrote says false for key (at its top; not a general reader).
+bool says_false(const std::wstring& path, const char* key) {
+    std::string s = file_text(path), k = std::string("\"") + key + "\"";
+    size_t at = s.find(k);
+    if (at == std::string::npos) return false;
+    at = s.find_first_not_of(" \t\r\n:", at + k.size());
+    return at != std::string::npos && s.compare(at, 5, "false") == 0;
+}
+
+// The "No Access" checkbox: the chosen channel's last choice, on when there is none.
+void read_access() { S.access = !says_false(cinder_home() + L"\\launcher.json", "app_access"); }
+
 namespace newest { std::wstring too_old(const std::wstring& own, const std::wstring& installed); }   // newest.h
 
 // Result text: prefix "!" marks an error, "+" a success.
@@ -1241,7 +1283,7 @@ std::wstring install_app(bool desktop) {
     DeleteFileW((cinder_home() + L"\\progress-detail.txt").c_str());
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    std::wstring cmd = L"\"" + exe + L"\" --build-only";
+    std::wstring cmd = L"\"" + exe + L"\" --build-only --set-app-access " + (S.access ? L"on" : L"off");
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
         return !awake ? paused : L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
@@ -1269,6 +1311,9 @@ std::wstring install_app(bool desktop) {
     if (code != 0)
         return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();
+    // The patcher's own word on this version of Discord (nothing is said where it left no record)
+    if (S.access && says_false(builds_dir() + L"\\phoenix-" + S.phoenix_version + L"\\build.json", "gate_open"))
+        scan += (scan.empty() ? L"" : L"\n") + std::wstring(L"If you see \"No Access\": Cinder can't change that on this version of Discord.");
     return L"+Cinder is ready. Open \"" + lnk_name() + L"\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan);
 }
 
@@ -1395,12 +1440,14 @@ bool app_names(const std::wstring& app, std::vector<std::wstring>* names) {
     return true;
 }
 
+bool is_phoenix(const OpenFolder& dir);   // (below)
 struct AnyCase { bool operator()(const std::wstring& a, const std::wstring& b) const { return _wcsicmp(a.c_str(), b.c_str()) < 0; } };
 // Removes the files in dir (which is before, seen from the app folder) that are in names, and the folders on the way to them
 // when nothing else is in there. Adds what could not go to *stuck, and what is not Cinder's to *left, as paths inside the app
-// folder; a folder only when it is empty, linked or can't be read. keep is this program's file when it is still in there.
+// folder; a folder only when it is empty, linked or can't be read. A copy of Discord's app stays with everything in it: its
+// folder is added to *discords, and an empty name to *left. keep is this program's file when it is still in there.
 void remove_listed(const OpenFolder& dir, const std::wstring& before, const std::set<std::wstring, AnyCase>& names, const std::wstring& keep,
-                   std::wstring* stuck, std::vector<std::wstring>* left) {
+                   std::wstring* stuck, std::vector<std::wstring>* left, std::wstring* discords) {
     std::vector<Entry> in;
     if (!dir.list(&in)) *stuck += L"\n" + dir.path;
     for (const Entry& e : in) {
@@ -1415,7 +1462,12 @@ void remove_listed(const OpenFolder& dir, const std::wstring& before, const std:
             bool ours = next != names.end() && _wcsnicmp(next->c_str(), (rel + L"\\").c_str(), rel.size() + 1) == 0;
             size_t had = left->size();
             OpenFolder sub(dir, e, ours);
-            if (sub.open()) remove_listed(sub, rel + L"\\", names, keep, stuck, left);
+            if (sub.open() && is_phoenix(sub)) {
+                *discords += L"\n" + sub.path;
+                left->push_back(L"");
+                continue;
+            }
+            if (sub.open()) remove_listed(sub, rel + L"\\", names, keep, stuck, left, discords);
             else if (ours && !sub.gone()) *stuck += L"\n" + path;
             if (left->size() == had && !sub.gone() && !(ours && sub.remove())) left->push_back(rel);
         }
@@ -1424,8 +1476,8 @@ void remove_listed(const OpenFolder& dir, const std::wstring& before, const std:
 
 // Removes Cinder's own files from its app folder (name, in Cinder's), then the folder if nothing else is in it. Never looks
 // through a link. keep is this program's file when it is still in there: it can't go yet. Returns what could
-// not be removed, one per line, and adds what is not Cinder's to stayed.
-std::wstring remove_app(const OpenFolder& home, const std::wstring& name, const std::wstring& keep, std::wstring* stayed) {
+// not be removed, one per line, and adds what is not Cinder's to stayed, and the copies of Discord's app to discords.
+std::wstring remove_app(const OpenFolder& home, const std::wstring& name, const std::wstring& keep, std::wstring* stayed, std::wstring* discords) {
     Entry e = home.find(name), list;
     std::wstring app = home.path + L"\\" + e.name;
     if (!e.folder()) return L"";   // (a file of that name is not Cinder's)
@@ -1435,12 +1487,18 @@ std::wstring remove_app(const OpenFolder& home, const std::wstring& name, const 
     std::vector<std::wstring> names, left;
     if (!app_names(app, &names)) return L"\n" + app + L"\\cinder-files.txt";
     std::wstring stuck;
-    remove_listed(dir, L"", {names.begin(), names.end()}, keep, &stuck, &left);
+    remove_listed(dir, L"", {names.begin(), names.end()}, keep, &stuck, &left, discords);
     if (!stuck.empty()) return stuck;   // (with the list, for the second try)
     list = dir.find(L"cinder-files.txt");
     if (list.folder()) left.push_back(list.name);
     else if (!erase(dir, list)) return L"\n" + app + L"\\cinder-files.txt";
     if (left.empty()) return !exists(keep) && !dir.remove() ? L"\n" + app : L"";
+    if (is_phoenix(dir)) {   // (install.ps1 -Dir with this very folder)
+        *discords += L"\n" + app;
+        return L"";
+    }
+    left.erase(std::remove(left.begin(), left.end(), L""), left.end());
+    if (left.empty()) return L"";
     *stayed += (stayed->empty() ? L"" : L"; ") + app + L": ";
     for (size_t i = 0; i < left.size() && i < 10; i++) *stayed += (i ? L", " : L"") + left[i];
     if (left.size() > 10) *stayed += L" and " + std::to_wstring(left.size() - 10) + L" more";
@@ -1449,11 +1507,11 @@ std::wstring remove_app(const OpenFolder& home, const std::wstring& name, const 
 
 // install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and
 // discord:// back from the record in install.json, which goes away below. Returns its exit code: 0 when it
-// finished; with anything else nothing more is deleted (3: something could not be put back). "purge" is done here afterwards (the script could not delete this running program); it only
-// tells the script to take along a copy of Discord's app that it downloaded.
-DWORD undo_script_install(bool purge) {
+// finished; with anything else nothing more is deleted (3: something could not be put back). Deleting the local data is done here afterwards (the script
+// could not delete this running program), and so is the copy of Discord's app that it downloaded, if the question named it.
+DWORD undo_script_install() {
     std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
-                       cinder_home() + L"\\install.ps1\" -Uninstall -Yes" + (purge ? L"" : L" -KeepPhoenix") +
+                       cinder_home() + L"\\install.ps1\" -Uninstall -Yes -KeepPhoenix" +
                        (S.channel ? std::wstring(L" -Channel ") + kChannelId[S.channel] : L"");
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
@@ -1680,8 +1738,10 @@ bool remove_named(const OpenFolder& home, const std::wstring& name, std::wstring
     std::vector<Entry> all;
     bool done = dir.list(&all);
     for (const Entry& one : all) {
-        if (!is_ours_in(name, one.name, one.folder())) *theirs += L"\n" + dir.path + L"\\" + one.name;
-        else done = remove_ours(dir, one, kept) && done;
+        if (!is_ours_in(name, one.name, one.folder())) {
+            OpenFolder sub(dir, one, false);
+            (sub.open() && has_phoenix(sub) ? *kept : *theirs) += L"\n" + dir.path + L"\\" + one.name;
+        } else done = remove_ours(dir, one, kept) && done;
     }
     dir.remove();   // only when empty
     return done;
@@ -1745,7 +1805,11 @@ bool flush_file(const std::wstring& path) {
     return ok;
 }
 
-std::wstring do_uninstall(bool purge) {
+#include "kept.h"
+
+// purge: also delete the local data. discord_goes: the question named the Discord that Cinder downloaded into its own
+// folder, so that one goes with them. Every other copy, and that one without it, stays and is named.
+std::wstring do_uninstall(bool purge, bool discord_goes) {
     post_status(L"Removing Cinder...");
     halted.clear();
     OpenFolder held(home_known() ? cinder_home() : L"");   // (not open either when there is no such folder: then only what is outside it goes)
@@ -1793,7 +1857,7 @@ std::wstring do_uninstall(bool purge) {
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     DWORD script = 0;   // (0 also without one)
     bool has_script = own && exists(home + L"\\install.ps1"), readable = true, old_script = has_script && !script_keeps(home + L"\\install.ps1", &readable) && readable;
-    if (halted.empty() && has_script && readable && !old_script && (exists(home + L"\\install.json") || !taken_shortcuts().empty())) script = undo_script_install(purge);
+    if (halted.empty() && has_script && readable && !old_script && (exists(home + L"\\install.json") || !taken_shortcuts().empty())) script = undo_script_install();
     std::wstring left = !readable ? L"\n" + home + L"\\install.ps1 could not be read." : script ? L"\nDetails: " + home + L"\\install.log" : give_back();
     if (SUCCEEDED(com)) CoUninitialize();
     // Back where the uninstall entry in Windows' settings names it, so that it can start a second try. Also when this
@@ -1857,7 +1921,7 @@ std::wstring do_uninstall(bool purge) {
     if (!same_name(running, moved)) gone_file(held, path_leaf(moved));
     gone_file(held, path_leaf(spare));   // (both from one that was ended halfway)
     std::wstring in_apps;   // files in there that are not Cinder's
-    for (const wchar_t* d : kOurApps) stuck += remove_app(held, d, entry_exe, &in_apps);   // (what the entry starts goes after it)
+    for (const wchar_t* d : kOurApps) stuck += remove_app(held, d, entry_exe, &in_apps, &discords);   // (what the entry starts goes after it)
     std::wstring stayed = exists(home + L"\\takeover") ? L"takeover" : L"";
     if (purge) {
         stayed.clear();
@@ -1868,6 +1932,10 @@ std::wstring do_uninstall(bool purge) {
                 // and the marker is a file; anything else with such a name, or a link, is not from them)
                 OpenFolder phoenix(held, e);
                 if (!phoenix.open() && !phoenix.gone()) stuck += L"\n" + phoenix.path;
+                if (!discord_goes) {
+                    if (phoenix.open() && has_phoenix(phoenix)) discords += L"\n" + phoenix.path;
+                    continue;
+                }
                 Entry marker = phoenix.find(L".cinder-phoenix");
                 if (marker.name.empty() || marker.folder() || marker.link()) continue;
                 size_t before = stuck.size();
@@ -1881,8 +1949,12 @@ std::wstring do_uninstall(bool purge) {
                 }
             }
         }
+        auto named = [&](const std::wstring& name) {   // (it, or what is in there, is in one of the other lines)
+            const std::wstring all = discords + theirs + L"\n", at = L"\n" + held.path + L"\\" + name;
+            return all.find(at + L"\n") != std::wstring::npos || all.find(at + L"\\") != std::wstring::npos;
+        };
         for (const Entry& e : held.all())
-            if (!same_name(path_leaf(running), e.name) && std::none_of(std::begin(kOurApps), std::end(kOurApps), [&](const wchar_t* d) { return same_name(d, e.name); }) &&
+            if (!named(e.name) && !same_name(path_leaf(running), e.name) && std::none_of(std::begin(kOurApps), std::end(kOurApps), [&](const wchar_t* d) { return same_name(d, e.name); }) &&
                 !same_name(e.name, L"install.json") && !same_name(e.name, L"install.ps1") && !same_name(e.name, L"ptb") && !same_name(e.name, L"canary")) stayed += (stayed.empty() ? L"" : L", ") + e.name;
     }
     if (!stayed.empty()) stayed = L"\nLeft in " + home + L", as they are not Cinder's or were not given back: " + stayed;
@@ -1937,13 +2009,13 @@ std::wstring do_uninstall(bool purge) {
     return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed." + stayed;
 }
 
-struct Job { bool install; bool flag; };
+struct Job { bool install; bool flag; bool discord_goes; };
 
 DWORD WINAPI worker(LPVOID p) {
     Job j = *(Job*)p;
     delete (Job*)p;
     std::wstring r = !home_known() ? L"!Windows does not say where your app data is (LOCALAPPDATA). Nothing was changed."
-                                   : j.install ? do_install(j.flag) : do_uninstall(j.flag);
+                                   : j.install ? do_install(j.flag) : do_uninstall(j.flag, j.discord_goes);
     PostMessageW(S.wnd, kMsgDone, 0, (LPARAM) new std::wstring(r));
     return 0;
 }
@@ -1969,7 +2041,9 @@ void refresh() {
     }
     Phoenix p = find_phoenix(S.channel);
     S.phoenix = p.version.empty() ? L"" : p.version + L" (" + p.whose + L")";
+    S.phoenix_version = p.version;
     S.phoenix_dir = p.dir;
+    S.can_access = can_change_access(S.phoenix_version);
     S.installed = installed_version(S.channel);
     S.registered = RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"UninstallString", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
     S.leftover = has_leftover(S.channel);
@@ -2003,6 +2077,13 @@ void start(bool install) {
                                                  : L"Uninstall Cinder? Your settings, plugins, plugin data and themes will stay on this PC.")
                                       : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its remaining local files" : L"") +
                                             L"? Shared settings and plugins will stay on this PC.";
+    bool discord_goes = false;
+    if (!install && S.purge) {   // the Discord that Cinder downloaded is named, whether it goes too or stays
+        kept::Discord d = kept::downloaded(cinder_home());
+        discord_goes = kept::goes(d, cinder_home());
+        if (discord_goes) ask += L"\n\nThis also deletes the Discord app that Cinder downloaded:\n" + d.folder + L"\nYour Discord login and data stay.";
+        else if (!d.folder.empty()) ask += L"\n\nThe Discord app that Cinder downloaded stays:\n" + d.folder;
+    }
     if (!install && MessageBoxW(S.wnd, ask.c_str(), L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
     if (!close_cinder_discord()) return;
@@ -2010,7 +2091,7 @@ void start(bool install) {
     S.pct = -1;
     S.status_error = S.status_ok = false;
     SetTimer(S.wnd, kAnimTimer, 30, nullptr);
-    HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? S.desktop : S.purge}, 0, nullptr);
+    HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? S.desktop : S.purge, discord_goes}, 0, nullptr);
     if (t) CloseHandle(t);
     else S.busy = false;
     InvalidateRect(S.wnd, nullptr, FALSE);
@@ -2072,6 +2153,7 @@ void draw_mark(Gdiplus::Graphics& g, int cx, int cy, int s) {
 
 bool enabled(int b) {
     if (S.busy) return false;
+    if (b == kAccess) return S.can_access != State::kNo;
     if (b >= kChStable && b <= kChCanary) return S.offered[b - kChStable];
     if (b == kUninstall || b == kPurge) return !S.installed.empty() || S.registered || S.leftover;
     if (b == kLaunch) return !S.installed.empty() && exists(app_dir() + L"\\Cinder.exe");
@@ -2164,6 +2246,14 @@ void paint(HWND w) {
         draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
         S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
         draw_check(g, dc, kPurge, S.purge, L"Delete local data on uninstall");
+        S.btn[kAccess] = {};
+        if (S.can_access != State::kNo) {
+            y += px(30);
+            S.btn[kAccess] = {m, y, rc.right - m, y + px(26)};
+            draw_check(g, dc, kAccess, S.access, S.can_access == State::kYes
+                ? L"Let me in where Discord shows \"No Access\""
+                : L"Let me in where Discord shows \"No Access\" (if this version allows it)");
+        }
         y += px(42);
 
         COLORREF sc = S.status_error ? kDangerHot : S.status_ok ? kOk : kText;
@@ -2211,12 +2301,14 @@ void click(int b) {
     case kLaunch: launch(); break;
     case kDesktop: S.desktop = !S.desktop; break;
     case kPurge: S.purge = !S.purge; break;
+    case kAccess: S.access = !S.access; break;
     case kChStable: case kChPtb: case kChCanary:
         if (S.channel != b - kChStable) {
             S.channel = b - kChStable;
             S.status.clear();
             S.status_error = S.status_ok = false;
             refresh();
+            read_access();
         }
         break;
     }
@@ -2314,6 +2406,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     Gdiplus::GdiplusStartupInput gin;
     Gdiplus::GdiplusStartup(&gdiplus, &gin, nullptr);
     refresh();
+    read_access();
 
     WNDCLASSEXW wc{sizeof wc};
     wc.lpfnWndProc = wnd_proc;
@@ -2333,7 +2426,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     DwmSetWindowAttribute(S.wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     COLORREF caption = kTitlebar;
     DwmSetWindowAttribute(S.wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
-    RECT r{0, 0, px(600), px(500)};
+    RECT r{0, 0, px(600), px(530)};
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, S.dpi);
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTOPRIMARY), &mi);

@@ -102,7 +102,7 @@ def test_the_marker_stays_with_what_else_is_there():
 
 
 def test_an_installer_that_cannot_be_moved_stops_first():
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
     assert cpp.index("Nothing was changed. Close other") < cpp.index("stop_cinder_watcher()") < cpp.index("undo_script_install(")
     assert "-Recurse" not in cpp, "the helper deletes one file"
 
@@ -122,7 +122,7 @@ def test_the_name_of_a_file_never_deletes_a_folder():
 
 def test_names_are_compared_as_windows_does():
     """Whatever the case: a folder called Themes is the one that is called themes."""
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
     assert re.findall(r"\b(?:name|part|entry)\b [!=]= L?\"", cpp) == [] and cpp.count("same_name(") >= 10
 
 
@@ -147,7 +147,7 @@ def test_a_link_is_removed_and_never_followed():
 
 
 def test_nothing_goes_on_once_something_changed_underneath():
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
     assert cpp.count("return stopped();") == 2 and cpp.index("return stopped();") < cpp.index("RegDelete")
     assert "if (halted.empty() && stuck.empty()) stuck = remove_entry(held);" in cpp
     assert CPP.count("if (!in.open() || !halted.empty()) return false;") == 1
@@ -156,7 +156,7 @@ def test_nothing_goes_on_once_something_changed_underneath():
 
 
 def test_install_and_uninstall_look_where_cinders_folder_is():
-    for start in ("std::wstring install_app(bool desktop) {", "std::wstring do_uninstall(bool purge) {"):
+    for start in ("std::wstring install_app(bool desktop) {", "std::wstring do_uninstall(bool purge, bool discord_goes) {"):
         does = CPP[CPP.index(start):]
         assert does.index("check_home(") < min(does.index(w) for w in ("make_dirs(", "CopyFileW(", "MoveFileExW(", "exists("))
     assert "if (!home_known())" in CPP[CPP.index("std::wstring check_home("):][:200]
@@ -168,7 +168,7 @@ def test_install_and_uninstall_look_where_cinders_folder_is():
 
 def test_what_was_checked_is_what_is_emptied():
     """Both hold Cinder's folder while they look at it, and nothing is deleted in another one that has its path later."""
-    install, uninstall = body(CPP, "std::wstring install_app(bool desktop) {"), body(CPP, "std::wstring do_uninstall(bool purge) {")
+    install, uninstall = body(CPP, "std::wstring install_app(bool desktop) {"), body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {")
     assert install.index("OpenFolder home(cinder_home());") < install.index("check_home(true, home, &elsewhere)") < install.index("auto clear")
     assert install.index("final_path(cinder_home()) != home.real") < install.index("MoveFileExW(")
     assert uninstall.index('OpenFolder held(home_known() ? cinder_home() : L"");') < uninstall.index("check_home(false, held, &elsewhere)")
@@ -243,7 +243,7 @@ def test_both_know_a_link_by_the_list_and_look_at_nothing_behind_it():
 
 def test_an_older_script_is_not_started():
     """It would delete Cinder's folders as a whole. This one says what it keeps, so it is."""
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
     assert "readable && !old_script && (" in cpp and cpp.count("undo_script_install(") == 1
     assert ".cinder-keep" in PS
 
@@ -256,7 +256,7 @@ def test_nothing_is_deleted_without_a_name():
     ps = ps[:ps.index("\n}\n")]
     for block in ps.split("foreach ($e in ")[1:]:
         assert re.search(r"if \(-not \(Is-CinderName \$e\.Name \$Cinder(Files|Data)\)\)", re.split("Remove-(?:Item|Tree|Ours)", block)[0]), block
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
     assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("remove_named(held")
     assert "if (takeover.folder()) erase(held, takeover);" in cpp and "remove_tree(" not in cpp
     # the script's exit code, whatever it is, comes before anything that deletes
@@ -271,7 +271,7 @@ def test_no_folder_goes_as_a_whole_unseen():
     tree = PS[PS.index("function Remove-Tree("):]
     assert "if (-not (Has-Phoenix $Folder)) { Act \"remove $Folder\" { Remove-Ours $Folder }; return }" in tree
     assert "bool has = look && HasDiscord(dir);" in tree
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
     assert "remove_tree(" not in cpp and "!remove_ours(in, e, &discords)" in cpp
     ours = CPP[CPP.index("bool remove_ours("):]
     assert "if (!has_phoenix(dir)) return remove_all(dir);" in ours[:ours.index("\n}\n")]
@@ -296,7 +296,7 @@ def test_only_cinders_names_go_in_its_own_folders():
 def test_a_recorded_download_is_marked_before_anything_goes():
     ps = PS[PS.index("function Remove-Cinder {"):]
     assert ps.index("{ Mark-Recorded $script:CinderHome }") < ps.index("Act ")
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
     assert cpp.index("mark_recorded(home)") < cpp.index("CopyFileW(") < cpp.index("ReplaceFileW(") < cpp.index("MoveFileExW(") < cpp.index("undo_script_install(")
     assert PS.count("'.cinder-keep'") == 1 and PS.count('\\.cinder-keep"') == 2 and CPP.count('\\.cinder-keep"') == 2
 
@@ -325,7 +325,7 @@ def test_the_uninstall_entry_goes_last():
     last = last[:last.index("\n}\n")]
     assert last.index('delete_files(home, L"install.json")') < last.index("RegDeleteKeyW(HKEY_CURRENT_USER, key") < last.index('delete_files(home, L"install.ps1")')
     assert "RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key()" not in CPP
-    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge, bool discord_goes) {"):CPP.index("struct Job {")]
     entry = cpp.index("stuck = remove_entry(held)")
     # after it only the program that the entry started, and a failure there is told too
     assert re.findall(r"gone\w*\([^;]*;", cpp[entry:]) == ["gone_file(in, path_leaf(entry_exe));"]

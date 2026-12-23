@@ -11,7 +11,7 @@
 #   -Update        newest Cinder release (and the tested Phoenix if this script installed Phoenix)
 #   -Repair        reinstall the current release (with -Mode: switch modes)
 #   -Uninstall     remove Cinder and put back everything it changed (-Purge: also settings,
-#                  -KeepPhoenix: keep a Phoenix this script downloaded)
+#                  -KeepPhoenix: keep a Phoenix this script downloaded, as -Yes does too)
 #   -CheckUpdate   is the Discord build installed (or offered) supported by a Cinder release? If not,
 #                  ask: pause Cinder, skip the Discord update, or uninstall (-Gui: in a window)
 #   -Mode Replace|Alongside   opening Discord opens Cinder (default), or Cinder next to stock Discord
@@ -22,7 +22,8 @@
 #                  "Cinder PTB" in the Start Menu, and never Discord's shortcuts or discord:// links.
 #                  Its own install.ps1 (in that folder) knows its channel.
 #   -Dir DIR       where a downloaded Phoenix goes (default %LOCALAPPDATA%\Cinder\phoenix)
-#   -Gate Open|Leave   open Discord's access gate where Cinder's patch is ported (default Open)
+#   -Gate Open|Leave   let you in where Discord shows "No Access", on the versions of Discord Cinder
+#                  can do that on, or leave that page alone. Without it: asked, else the last choice, else Open
 #   -Desktop       also a desktop shortcut
 #   -Yes           no questions (defaults); -Verbose every command; -DryRun change nothing
 #   -Detailed      also show what was found, the plan, a menu of Phoenix builds and the mode, and the
@@ -121,7 +122,7 @@ if ($script:Uni) {
 $script:Steps = New-Object System.Collections.ArrayList
 # Set-StrictMode: every script-wide value exists from the start.
 $script:Man = $null; $script:Release = $null; $script:ReleaseBuild = $null; $script:PickPhx = $null
-$script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null
+$script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 $script:Away = $null; $script:OwnDir = $null   # Linked-Elsewhere's answer; -Dir as a full path
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
@@ -1092,6 +1093,91 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
     }
 }
 
+# ---- the release's signature, for a Windows without ssh-keygen (it is an optional part). Ed25519 as in RFC 8032,
+# checking only: everything here is public. launcher/tests/test_installer_signature.py has the official test vectors.
+function Ed-Int([byte[]]$B) { return New-Object Numerics.BigInteger (, [byte[]]($B + [byte]0)) }   # little-endian, never negative
+function Ed-Mod($A) { $r = [Numerics.BigInteger]::Remainder($A, $EdP); if ($r.Sign -lt 0) { $r += $EdP }; return $r }
+function Ed-Inv($A) { return [Numerics.BigInteger]::ModPow($A, $EdP - 2, $EdP) }
+function Ed-Add($P, $Q) {
+    $a = ($P[1] - $P[0]) * ($Q[1] - $Q[0]) % $EdP; $b = ($P[1] + $P[0]) * ($Q[1] + $Q[0]) % $EdP
+    $c = 2 * $P[3] * $Q[3] % $EdP * $EdD % $EdP; $d = 2 * $P[2] * $Q[2] % $EdP
+    $e = $b - $a; $f = $d - $c; $g = $d + $c; $h = $b + $a
+    return , @(($e * $f % $EdP), ($g * $h % $EdP), ($f * $g % $EdP), ($e * $h % $EdP))
+}
+function Ed-Mul($S, $P) {
+    $q = @([Numerics.BigInteger]::Zero, [Numerics.BigInteger]::One, [Numerics.BigInteger]::One, [Numerics.BigInteger]::Zero)
+    while ($S.Sign -gt 0) { if (-not $S.IsEven) { $q = Ed-Add $q $P }; $P = Ed-Add $P $P; $S = [Numerics.BigInteger]::Divide($S, 2) }
+    return , $q
+}
+# The point of 32 bytes. $null when they are none, or not in the one form that is allowed.
+function Ed-Point([byte[]]$B) {
+    $c = [byte[]]$B.Clone(); $odd = $c[31] -shr 7; $c[31] = $c[31] -band 127; $y = Ed-Int $c
+    if ($y -ge $EdP) { return $null }
+    $x2 = Ed-Mod (($y * $y - 1) * (Ed-Inv (Ed-Mod ($EdD * $y * $y + 1))))
+    $x = [Numerics.BigInteger]::ModPow($x2, ($EdP + 3) / 8, $EdP)
+    if ((Ed-Mod ($x * $x - $x2)).Sign) { $x = $x * $EdI % $EdP }
+    if ((Ed-Mod ($x * $x - $x2)).Sign -or ($x.IsZero -and $odd)) { return $null }
+    if ([int](-not $x.IsEven) -ne $odd) { $x = $EdP - $x }
+    return , @($x, $y, [Numerics.BigInteger]::One, ($x * $y % $EdP))
+}
+function Test-Ed25519([byte[]]$Public, [byte[]]$Message, [byte[]]$Signature) {
+    if ($Public.Length -ne 32 -or $Signature.Length -ne 64) { return $false }
+    # (the functions above see these four: they are only called from here)
+    $EdP = [Numerics.BigInteger]::Pow(2, 255) - 19
+    $EdL = [Numerics.BigInteger]::Pow(2, 252) + [Numerics.BigInteger]::Parse('27742317777372353535851937790883648493')
+    $EdD = Ed-Mod (-121665 * (Ed-Inv ([Numerics.BigInteger]121666)))
+    $EdI = [Numerics.BigInteger]::ModPow(2, ($EdP - 1) / 4, $EdP)
+    $a = Ed-Point $Public; $r = Ed-Point $Signature[0..31]; $s = Ed-Int $Signature[32..63]
+    if ($null -eq $a -or $null -eq $r -or $s -ge $EdL) { return $false }
+    $sha = [Security.Cryptography.SHA512]::Create()
+    try { $k = [Numerics.BigInteger]::Remainder((Ed-Int $sha.ComputeHash([byte[]]($Signature[0..31] + $Public + $Message))), $EdL) }
+    finally { $sha.Dispose() }
+    $base = Ed-Point ([byte[]](@(0x58) + @(0x66) * 31))
+    $left = Ed-Mul $s $base; $right = Ed-Add $r (Ed-Mul $k $a)
+    return (Ed-Mod ($left[0] * $right[2] - $right[0] * $left[2])).IsZero -and (Ed-Mod ($left[1] * $right[2] - $right[1] * $left[2])).IsZero
+}
+
+# (PowerShell's own -ceq and -cne ignore NUL and some other characters in text)
+function Same-Bytes([byte[]]$A, [byte[]]$B) { return [string]::Equals([BitConverter]::ToString($A), [BitConverter]::ToString($B), [StringComparison]::Ordinal) }
+
+# $Count fields of an SSH signature, each with its length in front, and nothing after them.
+function Read-SshFields([byte[]]$B, [int]$Count) {
+    $all = New-Object Collections.ArrayList; $at = 0
+    for ($i = 0; $i -lt $Count; $i++) {
+        if ($B.Length - $at -lt 4) { throw 'cut short' }
+        $n = [long]$B[$at] * 16777216 + [long]$B[$at + 1] * 65536 + [long]$B[$at + 2] * 256 + $B[$at + 3]; $at += 4
+        if ($n -gt $B.Length - $at) { throw 'cut short' }
+        $part = New-Object byte[] $n; [Array]::Copy($B, $at, $part, 0, $n); [void]$all.Add($part); $at += $n
+    }
+    if ($at -ne $B.Length) { throw 'something after the end' }
+    return , $all
+}
+
+# Throws unless $Signature is what `ssh-keygen -Y sign -n $Space` makes of $Data with the key $Key
+# (OpenSSH's PROTOCOL.sshsig, the same checks as verify_manifest in launcher/updater.py).
+function Assert-SshSignature([byte[]]$Data, [byte[]]$Signature, [string]$Space, [string]$Key) {
+    $armor = '\A-----BEGIN SSH SIGNATURE-----\r?\n([A-Za-z0-9+/=\r\n]+)\n-----END SSH SIGNATURE-----\s*\z'
+    if ([Text.Encoding]::ASCII.GetString($Signature) -cnotmatch $armor) { throw 'not an SSH signature' }
+    $blob = [Convert]::FromBase64String($Matches[1])
+    if ($blob.Length -lt 11 -or -not (Same-Bytes $blob[0..9] ([byte[]](83, 83, 72, 83, 73, 71, 0, 0, 0, 1)))) { throw 'not a version 1 SSH signature' }
+    $f = Read-SshFields ([byte[]]$blob[10..($blob.Length - 1)]) 5   # key, purpose, reserved, hash, signature
+    # The signature names its own key, purpose and hash: none of them is taken on trust.
+    if (-not (Same-Bytes $f[0] ([Convert]::FromBase64String(($Key -split ' ')[1])))) { throw 'made with another key' }
+    $ascii = [Text.Encoding]::ASCII; $sha512 = Same-Bytes $f[3] $ascii.GetBytes('sha512')
+    if (-not (Same-Bytes $f[1] $ascii.GetBytes($Space)) -or $f[2].Length -or -not ($sha512 -or (Same-Bytes $f[3] $ascii.GetBytes('sha256')))) { throw 'made for something else' }
+    $public = Read-SshFields $f[0] 2; $raw = Read-SshFields $f[4] 2
+    foreach ($kind in $public[0], $raw[0]) { if (-not (Same-Bytes $kind $ascii.GetBytes('ssh-ed25519'))) { throw 'not an Ed25519 signature' } }
+    $sha = if ($sha512) { [Security.Cryptography.SHA512]::Create() } else { [Security.Cryptography.SHA256]::Create() }
+    try { $digest = $sha.ComputeHash($Data) } finally { $sha.Dispose() }
+    $signed = New-Object IO.MemoryStream
+    $signed.Write([Text.Encoding]::ASCII.GetBytes('SSHSIG'), 0, 6)
+    foreach ($part in $f[1], $f[2], $f[3], $digest) {
+        $n = [BitConverter]::GetBytes([int]$part.Length); [Array]::Reverse($n)
+        $signed.Write($n, 0, 4); $signed.Write($part, 0, $part.Length)
+    }
+    if (-not (Test-Ed25519 $public[1] $signed.ToArray() $raw[1])) { throw 'not made for this release' }
+}
+
 # ---- the release manifest
 
 # Windows' own ssh-keygen. A 32-bit PowerShell finds the real System32 under the name Sysnative.
@@ -1114,14 +1200,18 @@ function Get-VerifiedManifest {
     if ($CinderBaseUrl -notmatch '^https://') { return Get-Text (Join-Url 'manifest.json') }
     if (-not $ReleaseKey) { throw 'this script has no release key, so it can not check a release' }
     $verifier = Ssh-Keygen
-    if (-not (Can-SshVerify $verifier)) {
-        Fail 'Setup stopped because this Windows has no ssh-keygen that can check a release (OpenSSH 8.1 or newer). Add "OpenSSH Client" under Settings > System > Optional features and run setup again.'
-    }
     $allowed = Join-Path $script:Work 'release-allowed'
     $sig = Join-Path $script:Work 'manifest.json.sig'
     [IO.File]::WriteAllText($allowed, "cinder $ReleaseKey" + [char]10, [Text.Encoding]::ASCII)
     $bytes = Get-Bytes (Join-Url 'manifest.json') 4194304
-    [IO.File]::WriteAllBytes($sig, (Get-Bytes (Join-Url 'manifest.json.sig') 16384))
+    $sigBytes = Get-Bytes (Join-Url 'manifest.json.sig') 16384
+    if (-not (Can-SshVerify $verifier)) {
+        Log 'no ssh-keygen that can check signatures: checking the release signature here'
+        try { Assert-SshSignature $bytes $sigBytes 'cinder-release-json' $ReleaseKey }
+        catch { throw "Release signature verification failed: $($_.Exception.Message)" }
+        return [Text.Encoding]::UTF8.GetString($bytes)
+    }
+    [IO.File]::WriteAllBytes($sig, $sigBytes)
     # PowerShell pipelines recode strings. Feed the original manifest bytes directly to OpenSSH.
     # In a console set to UTF-8, .NET Framework would write a byte order mark before them.
     $proc = New-Object Diagnostics.Process
@@ -1163,12 +1253,13 @@ function Version-Ge([string]$A, [string]$B) { return ([version]$A) -ge ([version
 
 # Compat BUILD: @{ status = ok|partial|unlisted; cinder; gate; unlisted = pause|try }
 function Compat([string]$Build) {
-    $r = @{ status = 'unlisted'; cinder = $null; gate = $false; unlisted = 'pause' }
+    $r = @{ status = 'unlisted'; cinder = $null; gate = $null; unlisted = 'pause' }   # gate $null: not known
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if (-not $d) { return $r }
     if ($d.Value.PSObject.Properties['unlisted']) { $r.unlisted = $d.Value.unlisted }
     $b = $d.Value.builds.PSObject.Properties[$Build]
-    if ($b) { $r.status = $b.Value.status; $r.cinder = $b.Value.cinder; $r.gate = [bool]$b.Value.gate }
+    if ($b) { $r.status = $b.Value.status; $r.cinder = $b.Value.cinder
+        if ($b.Value.PSObject.Properties['gate']) { $r.gate = [bool]$b.Value.gate } }
     return $r
 }
 
@@ -1463,14 +1554,19 @@ function Do-Install {
         else { $mode = 'Replace' }
     }
     $script:ModeNow = $mode
-    # -Gate, else what the last install chose, else Open (where it does nothing, it changes nothing)
+    # -Gate, else the last choice (install.json, or launcher.json alone after CinderInstaller.exe),
+    # else Open (where it does nothing, it changes nothing)
+    $named = [bool]$Gate   # ($gate below is the same name to PowerShell)
     $gate = $Gate
-    if (-not $gate) { $gate = if ($script:Record['gate']) { $script:Record['gate'] } else { 'Open' } }
-    $script:GateNow = $gate
-    # Whether Cinder gets past Discord's "No Access" screen on the Phoenix it will run (compat's gate)
+    if (-not $named) {
+        $gate = if ($script:Record['gate']) { $script:Record['gate'] }
+            elseif ($script:LCfg['app_access'] -is [bool] -and -not $script:LCfg['app_access']) { 'Leave' }
+            else { 'Open' }
+    }
+    # Whether Cinder can get past Discord's "No Access" screen on the Phoenix it will run (compat's gate):
+    # $true, $false, or $null when only the patcher can tell (Patch-Source says it afterwards)
     $v = if ($script:WantPhoenix) { $script:PickPhx.Version } else { $script:PhxVersion }
-    $gateWorks = (Compat $v).gate -and $gate -eq 'Open'
-    Log "mode: $mode; gate: $gate; gate patch for $v`: $gateWorks"
+    $gateWorks = (Compat $v).gate
     $desk = [bool]$Desktop -or [bool]$script:Record['desktop']
     $fresh = -not $Update -and -not $Repair
     # Replace takes over the Discord shortcuts there are (Set-EntryPoints): those that start Discord
@@ -1481,7 +1577,19 @@ function Do-Install {
     # The regular Discord: its shortcuts, or its install in %LOCALAPPDATA%\Discord
     $regular = @(Discord-Shortcuts).Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $script:DiscordDir 'Update.exe')) -or
         (Test-Path -LiteralPath (Join-Path $script:DiscordDir $script:AppExe))
-    if ($fresh) { Gate-Note $mode $takes $regular $gateWorks }
+    if ($fresh) {
+        Gate-Note $mode $takes $regular $gateWorks
+        # not asked where the answer changes nothing on this version of Discord
+        if ($gateWorks -ne $false -and -not $named -and -not $Yes) {
+            if ($null -eq $gateWorks) { Say-Para "Cinder can't tell yet if it can change that on this version of Discord. It says so when it's done." }
+            $c = Menu 'If Discord shows "No Access", should Cinder let you in?' $(if ($gate -eq 'Leave') { 2 } else { 1 }) @(
+                'Yes', 'No, leave that page as it is')
+            $gate = @('Open', 'Leave')[$c - 1]
+        } elseif ($gateWorks -ne $false -and $gate -eq 'Leave') { Say-Para 'Cinder leaves the "No Access" page as it is, as you chose.' }
+    }
+    $script:GateNow = $gate
+    $script:GateMaybe = $gateWorks -ne $false
+    Log "mode: $mode; gate: $gate; gate patch for $v`: $(if ($null -eq $gateWorks) { 'unknown' } else { $gateWorks })"
 
     # ---- the plan
     $script:Steps.Clear()
@@ -1530,7 +1638,7 @@ function Do-Install {
     Run-Step $sBuild { First-Build }
     End-Plan
     $how = Patch-Source
-    if ($how) { Say $how }
+    foreach ($line in $how) { Say $line }
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $sub = if ($script:Side -ne 'stable') { "\$($script:Side)" } else { '' }
     $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder' + $sub + '\install.ps1" -Update'
@@ -1565,13 +1673,13 @@ function Do-Install {
 # Discord's access gate, said before anything is installed: Discord opens its new desktop app
 # (Phoenix) to some accounts only. Shown for every new install, also with a Phoenix the user
 # already has: an official build that was never logged in to is just as gated.
-function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, [bool]$GateWorks) {
+function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks) {
     Section 'Good to know'
     # "can't change that" only where it is true: on a build where the launcher's app-access patch
-    # works (compat gate: true, gate Open) the note says nothing about it either way.
+    # works (compat gate: true) the note says nothing about it: Do-Install asks.
     $t = "Cinder needs Discord's new desktop app. Only some accounts have access. " +
         "If yours isn't one of them yet, Discord shows `"No Access`" after you log in." +
-        $(if (-not $GateWorks) { " On this version of Discord, Cinder can't change that." } else { '' })
+        $(if ($GateWorks -eq $false) { " On this version of Discord, Cinder can't change that." } else { '' })
     # The regular Discord, only when there is one. Replace points its shortcuts (when there are
     # any) and discord:// links at Cinder until Cinder is uninstalled.
     if ($Regular) {
@@ -2000,7 +2108,8 @@ function First-Build {
 
 # How the first build patched Discord (docs/patch-maps.md): with a signed patch map (CINDER_MAP_URL,
 # the release's maps folder, or the hosted maps at cinder.inimi.dev) when one matches this exact
-# build, else the local scan (experimental).
+# build, else the local scan (experimental). And, where it wasn't said before, that this Discord's
+# "No Access" page can't be changed: the patcher's own answer (build.json's gate_open).
 function Patch-Source {
     if ($DryRun) {
         $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder or cinder.inimi.dev/maps" }
@@ -2013,6 +2122,9 @@ function Patch-Source {
         $info = Get-Content -LiteralPath (Join-Path $b.FullName 'build.json') -Raw | ConvertFrom-Json
     } catch { return $null }
     if (-not $info.PSObject.Properties['status'] -or $info.status -ne 'ok') { return $null }
+    if ($script:GateNow -eq 'Open' -and $script:GateMaybe -and $info.PSObject.Properties['gate_open'] -and -not $info.gate_open) {
+        '  If you see "No Access": Cinder can''t change that on this version of Discord.'
+    }
     $pm = $info.PSObject.Properties['patch_map']
     if ($pm -and $pm.Value) { return "  Cinder used the signed patch map for this Discord build ($($pm.Value.status))." }
     return '  Cinder scanned this Discord build itself (experimental: no signed patch map for it).'
@@ -2067,7 +2179,8 @@ function Do-Uninstall {
     $owned = $script:Record['phoenix_owned']
     $removeOwned = $false
     if ($owned -and -not $KeepPhoenix) {
-        $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" 1 @('Remove this copy too (keep your Discord login and data)', 'Keep it')
+        # nobody to ask: keep it, as install.sh does (removing it can't be undone)
+        $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" $(if ($script:Interactive) { 1 } else { 2 }) @('Remove this copy too (keep your Discord login and data)', 'Keep it')
         $removeOwned = ($c -eq 1)
     }
     $script:Steps.Clear()
@@ -2098,14 +2211,42 @@ function Do-Uninstall {
     End-Plan
     Section 'Done'
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
-    Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
+    $lines = @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
+    Box $lines
     if ($away) { Say "  Cinder's folder was a link. Only the link was removed: the files are still in $away" }
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
     if ($script:StayedInApp) { Say "  These files stay, as Cinder did not put them there: $($script:StayedInApp)" }
     foreach ($p in $script:NotOurs) { if (Test-Path -LiteralPath $p) { Say "  Stays, as Cinder gives nothing such a name: $(Short $p)" } }
-    foreach ($p in $script:KeptPhoenix) { if (Test-Path -LiteralPath $p) { Say "  Discord's app stays: $(Short $p)" } }
+    # (the downloaded one that was to go has a line of its own when something is left of it)
+    foreach ($p in $script:KeptPhoenix | Select-Object -Unique) { if ((Test-Path -LiteralPath $p) -and (-not $removeOwned -or (In-Folder $p $owned) -ne $true)) { Say "  Discord's app stays: $(Short $p)" } }
     if ($script:StayedInPhoenix) { Say "  Left where Cinder had put Discord's app, as it is not Cinder's: $($script:StayedInPhoenix)" }
+}
+
+# A folder's full path with no backslash at the end and its short names (LONGNA~1) written out. $null: can't tell.
+function Full-Folder([string]$Path) {
+    $Path = $Path -replace '^\\\\\?\\(?=[A-Za-z]:)', ''
+    if ($Path -notmatch '^([A-Za-z]:|[\\/]{2}[^\\/?.][^\\/]*[\\/]+[^\\/]+)([\\/]|$)' -or $Path -match '^[A-Za-z]:$') { return $null }
+    try {
+        $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+        if ($full -notmatch '~') { return $full }
+        $root = [IO.Path]::GetPathRoot($full + '\').TrimEnd('\')
+        $out = $root
+        foreach ($part in $full.Substring($root.Length).Split([char[]]'\', [StringSplitOptions]::RemoveEmptyEntries)) {
+            if ($part -notmatch '~') { $out = "$out\$part"; continue }
+            $found = @([IO.Directory]::GetFileSystemEntries("$out\", $part))
+            if ($found.Count -ne 1) { return $null }
+            $out = "$out\" + [IO.Path]::GetFileName($found[0])
+        }
+        return $out
+    } catch { return $null }
+}
+
+# Is $Inner the folder $Outer, or somewhere in it? $null: can't tell.
+function In-Folder([string]$Inner, [string]$Outer) {
+    $i = Full-Folder $Inner; $o = Full-Folder $Outer
+    if (-not $i -or -not $o) { return $null }
+    return "$i\".StartsWith("$o\", [StringComparison]::OrdinalIgnoreCase)
 }
 
 # A Phoenix this script downloaded: only what it and Discord's updater put there. Anything else in the
@@ -2593,6 +2734,13 @@ function App-Names([string]$Folder) {
     $part = '[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]'
     return @($listed | Where-Object { $_ -match "^$part(/$part)*\z" -and $_ -notin $CinderAppFiles }) + $CinderAppFiles
 }
+# The folders with a copy of Discord's app in $Folder (or that one itself), not looking for more in them.
+function Copies-In([string]$Folder) {
+    if (Is-Link $Folder) { return }
+    if (Is-Phoenix $Folder) { return $Folder }
+    try { $in = [IO.Directory]::GetDirectories((Raw-Path $Folder)) } catch { return }   # (nothing in there can be deleted either)
+    foreach ($d in $in) { Copies-In "$Folder\$([IO.Path]::GetFileName($d))" }
+}
 
 # What is in a folder, as paths inside it. A folder is only named when it is empty, linked or can't be read.
 function Files-In([string]$Folder, [string]$Before = '') {
@@ -2610,7 +2758,10 @@ function Remove-App([string]$Folder) {
     $top = Split-Path $Folder
     if (Is-Link $Folder) { Remove-Ours $Folder $top; return }
     $dirs = @{}
+    $copies = @(Copies-In $Folder)   # (each stays with everything in it)
+    $within = { param($path) @($copies | Where-Object { $path.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 }
     foreach ($n in App-Names $Folder) {
+        if ($copies.Count -and $copies -notcontains $Folder -and (& $within "$Folder\$($n.Replace('/', '\'))")) { continue }
         $p = $Folder; $parts = $n.Split('/'); $linked = $false
         for ($i = 0; $i -lt $parts.Count - 1 -and -not $linked; $i++) {
             $p = Join-Path $p $parts[$i]
@@ -2627,6 +2778,9 @@ function Remove-App([string]$Folder) {
         $left = @(Files-In $Folder)
         if ($left.Count -eq 0) { throw "$Folder could not be deleted: a program still uses it" }
     }
+    $script:KeptPhoenix += $copies
+    $left = @($left | Where-Object { -not (& $within "$Folder\$_") })
+    if ($left.Count -eq 0) { return }
     $more = $(if ($left.Count -gt 10) { " and $($left.Count - 10) more" })
     $script:StayedInApp += "$(if ($script:StayedInApp) { '; ' })${Folder}: $(($left | Select-Object -First 10) -join ', ')$more"
 }
@@ -2659,14 +2813,16 @@ function Remove-Named([string]$In) {
     if (Is-Phoenix $dir) { $script:KeptPhoenix += $dir; return }
     foreach ($e in @(Get-ChildItem -LiteralPath (Raw-Path $dir) -Force -ErrorAction Stop)) {
         $path = "$dir\$($e.Name)"
-        if (-not (Is-OursIn $In $e.Name $e.PSIsContainer)) { $script:NotOurs += $path }
+        if (-not (Is-OursIn $In $e.Name $e.PSIsContainer)) {
+            if ($e.PSIsContainer -and -not (Is-Link $path) -and (Has-Phoenix $path)) { $script:KeptPhoenix += $path } else { $script:NotOurs += $path }
+        }
         elseif ($e.PSIsContainer) { Remove-Tree $path }
         else { Act "remove $path" { Remove-Ours $path } }
     }
     Remove-EmptyFolder $dir
 }
 function Remove-Cinder {
-    $script:NotOurs = @()
+    $script:NotOurs = @(); $script:KeptPhoenix = @()
     # (only when there is one to mark: it looks at every folder)
     if (@($script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) -and -not (Is-Marked $_) }).Count) { Mark-Recorded $script:CinderHome }
     $n = $script:LnkName
@@ -2697,8 +2853,13 @@ function Remove-Cinder {
             if ($e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')) { continue }
             if ($e.PSIsContainer) { Remove-Tree "$($script:CinderHome)\$($e.Name)" } else { Act "remove $($e.FullName)" { Remove-Ours "$($script:CinderHome)\$($e.Name)" } }
         }
+        # Whether the copy this script downloaded goes was a question of its own, and has its own step. Until then it stays, as any other one
+        $own = "$($script:CinderHome)\phoenix"
+        if ((Test-Path -LiteralPath $own -PathType Container) -and -not (Is-Link $own) -and (Has-Phoenix $own)) { $script:KeptPhoenix += $own }
+        $named = @($script:KeptPhoenix) + $script:NotOurs   # (each with a line of its own)
         $script:StayedBehind = (@(Get-ChildItem -LiteralPath $script:CinderHome -Force | ForEach-Object { $_.Name } |
-            Where-Object { $_ -notin (@('install.ps1', 'install.json', 'ptb', 'canary', 'phoenix') + $CinderApps) -and -not $DryRun } | Sort-Object) -join ', ')
+            Where-Object { $_ -notin (@('install.ps1', 'install.json', 'ptb', 'canary') + $CinderApps) -and -not $DryRun } |
+            Where-Object { $at = "$($script:CinderHome)\$_"; -not @($named | Where-Object { "$_\".StartsWith("$at\", [StringComparison]::OrdinalIgnoreCase) }).Count } | Sort-Object) -join ', ')
     }
 }
 

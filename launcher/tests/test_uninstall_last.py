@@ -64,6 +64,8 @@ static HANDLE opened(LPCWSTR p, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES
 #define RegDeleteKeyW(...) stepped(::RegDeleteKeyW, __VA_ARGS__)
 #define wWinMain unused_main
 #include "installer.cpp"
+// as the window does it: the question names the Discord that goes too
+static std::wstring uninstall(bool purge) { return do_uninstall(purge, purge && kept::goes(kept::downloaded(cinder_home()), cinder_home())); }
 int wmain(int argc, wchar_t** argv) {
     wchar_t reg[256], purge[8];
     HKEY k;
@@ -75,7 +77,7 @@ int wmain(int argc, wchar_t** argv) {
     if (std::wstring(argv[1]) == L"button" || std::wstring(argv[1]) == L"twice") {
         std::wstring say;
         if (argv[1][0] == L't') {   // an uninstall, and what an install in the same window then copies
-            std::wstring said = do_uninstall(false);
+            std::wstring said = do_uninstall(false, false);
             if (said[0] != L'+') say = said;
             else if (CopyFileW(running.c_str(), (moved + L".copy").c_str(), TRUE)) say = L", and a copy for the next install";
         }
@@ -84,7 +86,7 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     // (this harness has no Cinder in it to unpack: an install gets as far as that, or is refused before)
-    std::wstring said = std::wstring(argv[1]) == L"install" ? do_install(false) : std::wstring(argv[1]) == L"--uninstall" ? do_uninstall(GetEnvironmentVariableW(L"T_PURGE", purge, 8) != 0) : L"links" + give_back();
+    std::wstring said = std::wstring(argv[1]) == L"install" ? do_install(false) : std::wstring(argv[1]) == L"--uninstall" ? uninstall(GetEnvironmentVariableW(L"T_PURGE", purge, 8) != 0) : L"links" + give_back();
     fwprintf(stdout, L"%ls%ls\n", said.c_str(), held_said.empty() ? L"" : (L" [" + held_said + L"]").c_str());
 }
 """
@@ -173,8 +175,9 @@ class Pc:
 
     def install(self, starts):
         """An install whose entry in Windows' settings starts STARTS."""
-        for n in ("app/Cinder.exe", "install.json", "launcher.json"):
+        for n in ("app/Cinder.exe", "launcher.json"):
             self.put(n)
+        self.put("install.json", "{}")
         self.put("install.ps1", "exit 0   # .cinder-keep\n")   # (its own uninstall, which CinderInstaller.exe starts first, does nothing here)
         shutil.copy(self.exe, self.app_exe)
         self.set(UNINSTALL, "DisplayName", "Cinder")
@@ -345,7 +348,8 @@ def test_a_script_that_cannot_be_read_stops(pc):
     pc.finish()
 
 
-@pytest.mark.parametrize("link", ["userplugins", "userplugins/own/linked", "themes/a", "builds/phoenix-9.9.9", "builds/phoenix-2.0.7/x", "updates/0.15.0", "phoenix/phoenix-2.0.9/x"])
+@pytest.mark.parametrize("link", ["userplugins", "userplugins/own/linked", "themes/a", "builds/phoenix-9.9.9", "builds/phoenix-2.0.7/x", "updates/0.15.0", "phoenix/phoenix-2.0.9/x",
+                                  "app.old", "app.setup", "app.setup/_internal/linked"])
 def test_only_the_link_goes(pc, link):
     pc.install(f'"{pc.app_exe}" --uninstall')
     theirs = Path(pc.top, "theirs", "deep")
@@ -743,7 +747,7 @@ def test_the_scripts_new_discord(pc, stays):
 
 @pytest.mark.parametrize("script", [False, True])
 @pytest.mark.parametrize("symbolic", [False, True])
-@pytest.mark.parametrize("where", ["userplugins/mine", "userplugins/a/b/mine", "themes/mine", "builds/phoenix-2.0.7/mine", "updates/0.15.0/mine"])
+@pytest.mark.parametrize("where", ["userplugins/mine", "userplugins/a/b/mine", "themes/mine", "builds/phoenix-2.0.7/mine", "updates/0.15.0/mine", "app.setup/_internal/linked"])
 def test_a_link_to_a_folder_that_has_everything_to_keep(pc, where, symbolic, script):
     """As a plugin developer has one in userplugins. Whatever is behind it, a copy of Discord's app too: only the link goes."""
     pc.install(f'"{pc.app_exe}" --uninstall')
@@ -814,7 +818,7 @@ def test_only_the_last_files_are_left_and_the_button_is_on(pc):
 @pytest.mark.parametrize("stuck", [False, True])
 @pytest.mark.parametrize("where", ["builds/custom/Phoenix", "app/Phoenix", "phoenix"])
 def test_the_scripts_uninstall_and_then_this_one(pc, where, stuck):
-    """install.ps1 takes its download away, but not a file of the user in there. This one runs right after it, and once
+    """The download goes when the question names it, but not a file of the user in there. This one runs right after the script, and once
     more in a new process when something was in use."""
     pc.install(f'"{pc.app_exe}" --uninstall')
     pc.put("install.ps1", SCRIPT)
@@ -826,7 +830,9 @@ def test_the_scripts_uninstall_and_then_this_one(pc, where, stuck):
     said = pc.start(f'"{pc.exe}" --uninstall', **env)
     assert not os.path.exists(os.path.join(pc.top, "local", "script-failed.txt")), Path(pc.top, "local", "script-failed.txt").read_text(errors="replace")
     assert said.startswith("!" if stuck else "+"), said
-    want = sorted(f"{where}/{n}" for n in (".cinder-phoenix", "mine.txt", "my films/a.mkv"))
+    # (only the one in Cinder's own phoenix folder goes, which the question names)
+    gone = ("phoenix-2.0.9/Discord.exe", "install-state/phoenix.toml") if where == "phoenix" else ()
+    want = sorted(f"{where}/{n}" for n in ("phoenix-2.0.9/Discord.exe", "install-state/phoenix.toml", ".cinder-phoenix", "mine.txt", "my films/a.mkv") if n not in gone)
     if stuck:
         assert [n for n in want if n not in files(pc.home)] == []
         held.close()
@@ -978,6 +984,63 @@ def test_a_linked_download_folder_stays(pc):
     finally:
         if os.path.lexists(link):
             os.rmdir(link)   # the link only
+
+
+@pytest.mark.parametrize("script", [False, True])
+def test_app_old_as_a_link(pc, script):
+    """app.old.txt beside it has no name of Cinder's, so it stays too."""
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    theirs = someone_elses(pc, ".cinder-phoenix", "Cinder.exe", "cinder-files.txt")
+    before, at = files(theirs), os.path.join(pc.home, "app.old")
+    pc.put("app.old.txt")
+    with junction(at, theirs):
+        said = pc.steps("$Purge = $true; Remove-Cinder; if ($script:KeptPhoenix) { throw \"kept $script:KeptPhoenix\" }") if script else pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
+        assert said == "done" if script else said.startswith("+") and "stays in" not in said, said
+        assert not os.path.lexists(at) and files(theirs) == before and "app.old.txt" in files(pc.home)
+
+
+def uninstall_and_names(pc, script, purge):
+    """(the folders it names as a copy of Discord's app that stays, everything else it says)"""
+    if script:
+        do = "$Purge = $%s; Remove-Cinder; throw (@($script:KeptPhoenix) -join '|') + '#' + $script:StayedInApp + ($script:NotOurs -join '|') + $script:StayedBehind"
+        named, rest = pc.steps(do % str(purge).lower()).removeprefix("stopped: ").split("#")
+        return sorted(named.split("|")), rest
+    said = pc.start(f'"{pc.exe}" --uninstall', **({"T_PURGE": "1"} if purge else {}))
+    assert said.startswith("+") and said.count("Discord's app stays in:") == 1, said
+    rest, named = said.split("\nDiscord's app stays in:\n")
+    return sorted(named.splitlines()), rest
+
+
+@pytest.mark.parametrize("purge", [False, True])
+@pytest.mark.parametrize("script", [False, True])
+def test_a_second_discord_that_the_record_does_not_name(pc, script, purge):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    pc.put("install.json", json.dumps({"phoenix_owned": os.path.join(pc.home, "phoenix") + "\\"}))
+    theirs = [f"{d}/{n}" for d in ("builds/mine", "phoenix") for n in (".cinder-phoenix", "phoenix-2.0.9/Discord.exe")]
+    for n in [*theirs, "builds/phoenix-2.0.7/Discord.exe"]:
+        pc.put(n)
+    named, rest = uninstall_and_names(pc, script, purge)
+    assert named == [os.path.join(pc.home, "builds", "mine"), *([os.path.join(pc.home, "phoenix")] if purge else [])]
+    assert "mine" not in rest and "phoenix" not in rest and "builds" not in rest, rest
+    assert [n for n in files(pc.home) if n not in ("install.json", "install.ps1")] == sorted(theirs)
+
+
+@pytest.mark.parametrize("purge", [False, True])
+@pytest.mark.parametrize("script", [False, True])
+@pytest.mark.parametrize("listed", [False, True])
+def test_a_discord_in_app(pc, listed, script, purge):
+    """It stays with everything in it, also with names that the list of Cinder's files has, and app is no installed Cinder."""
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    theirs = [f"{d}/mine/{n}" for d in ("app", "app.prev") for n in (".cinder-phoenix", "a.dll", "a.txt")]
+    for n in [*theirs, "app/version.txt", "app.prev/version.txt"]:
+        pc.put(n)
+    if listed:
+        for d in ("app", "app.prev"):
+            pc.put(f"{d}/cinder-files.txt", "Cinder.exe\nversion.txt\nmine/a.dll\n")
+    named, rest = uninstall_and_names(pc, script, purge)
+    assert named == sorted(os.path.join(pc.home, d, "mine") for d in ("app", "app.prev"))
+    assert "mine" not in rest and "app.prev" not in rest, rest
+    assert [n for n in files(pc.home) if n not in ("install.json", "install.ps1")] == sorted(theirs)
 
 
 def set_link(pc, command, icon, beside=None):

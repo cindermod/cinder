@@ -1,14 +1,15 @@
 # Unit test of install.ps1's Remove-Cinder: what an uninstall takes along and what stays. Loads the
 # function and its lists from the script's syntax tree and runs them for real on a temp folder and a
 # registry key of its own, so nothing of the installer runs and the real Cinder is not touched.
-# Even so: run it in a VM or the Windows Sandbox, not on a PC with files that matter.
+# Even so: it only runs on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_uninstall_files.ps1
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
+if (-not ($env:CI -or $env:CINDER_TEST_VM)) { 'It really deletes: only on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.'; exit 2 }
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named'
+$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))

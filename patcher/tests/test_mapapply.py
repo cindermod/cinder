@@ -252,6 +252,205 @@ def test_installer_build_step_uses_the_map(tmp_path, monkeypatch, capsys):
                               patcher_hash=buildinfo.patcher_hash()) is None
 
 
+def test_a_mapped_exe_gives_the_same_references():
+    pytest.importorskip("pefile")
+    pytest.importorskip("numpy")
+    import struct
+    import phxpatch
+
+    class T:   # .text alone, without a PE around it
+        VirtualAddress, PointerToRawData, SizeOfRawData = 0x1000, 0x200, 0x400
+    code = bytearray(b"\xcc" * 0x400)
+    want = {0x9000: [], 0x9010: []}
+    # at the start, before and across the end of a piece, at the end; and one to elsewhere
+    for at, op, tgt in ((0, b"\x48\x8d\x05", 0x9000), (0xf9, b"\x4c\x8b\x0d", 0x9000), (0x1fd, b"\x48\x8d\x15", 0x9010),
+                        (0x300, b"\x48\x8b\x05", 0x9000), (0x320, b"\x48\x8d\x05", 0x9020), (0x3f8, b"\x48\x8d\x05", 0x9010)):
+        code[at:at + 7] = op + struct.pack("<i", tgt - (0x1000 + at + 7))
+        if tgt in want:
+            want[tgt].append(0x1000 + at)
+    img = object.__new__(phxpatch.MappedImage)
+    img.data, img.secs, img._found_refs = bytes(0x200) + bytes(code), {".text": T}, {}
+    img.find_refs(want, piece=0x100)
+    assert {r: img.refs(r) for r in want} == want and img.refs(0x9030) == []
+
+    class R:   # a name right at the start of .rdata, one inside, and one after its end
+        VirtualAddress, PointerToRawData, SizeOfRawData = 0x5000, 0x10, 0x20
+    img.data, img.secs = b"x" * 12 + b"name" + b"name" + b"\0" * 8 + b"name" + b"\0" * 16 + b"name", {".rdata": R}
+    assert img.strings("name") == phxpatch.Image.strings(img, "name") == [0x5000, 0x500c]
+
+
+@pytest.fixture
+def access_build(tmp_path, monkeypatch):
+    """(go, dst, patched): go(app_access, ported=...) builds from a map with the "No Access" switch so;
+    a scan raises Scanned. The patch itself is made up: 3 bytes at 0x20 (rva 0x1020)."""
+    pytest.importorskip("pefile")
+    import buildinfo
+    import update
+    source = tmp_path / "Discord"
+    src = source / f"phoenix-{BUILD}"
+    install(str(src))
+    out = tmp_path / "builds"
+    (out / "maps").mkdir(parents=True)
+    m, patched = make_map()
+    the_map = out / "maps" / mapapply.map_name(EXPECT)
+    the_map.write_text(json.dumps(m))
+    runtime = tmp_path / "vpcore.dll"
+    runtime.write_bytes(b"runtime")
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    monkeypatch.delenv("CINDER_MAP_URL", raising=False)
+    monkeypatch.setattr(update, "map_dirs", lambda o: [os.path.join(o, "maps")])
+    monkeypatch.setattr(mapapply, "hosted_maps", lambda *a, **k: [])
+    monkeypatch.syspath_prepend(os.path.join(os.path.dirname(os.path.dirname(HERE)), "launcher"))
+    import cinder
+
+    class Img:
+        def __init__(self, path):
+            assert path == os.path.join(str(src), "Discord.exe")   # Discord's own file, not the patched one
+
+        rva_to_off = staticmethod(lambda rva: rva - 0x1000)
+        close = staticmethod(lambda: None)
+    monkeypatch.setattr(update.phxpatch, "MappedImage", Img)
+
+    class Scanned(Exception):
+        pass
+
+    def scan(path):
+        raise Scanned
+    monkeypatch.setattr(update.phxpatch, "Image", scan)
+
+    def go(app_access, ported=True, old=STOCK[0x20:0x23], error=None):
+        def patch(img):
+            if error:
+                raise error
+            if not ported:
+                raise update.phxpatch.PatchError("read inline on this build; not ported")
+            return [(0x1020, old, b"\xb0\x01\xc3", "made up")]
+        monkeypatch.setattr(update.phxpatch, "patch_app_access", patch)
+        return update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime),
+                            app_access=app_access)
+    go.Scanned, go.map = Scanned, the_map
+    go.check = lambda setting: cinder.check_build(str(out / f"phoenix-{BUILD}"), str(src), runtime=str(runtime),
+                                                  app_access=setting, patcher_hash=buildinfo.patcher_hash())
+    return go, out / f"phoenix-{BUILD}", patched
+
+
+@pytest.mark.parametrize("setting", ["auto", True])
+def test_a_map_and_the_access_switch(access_build, setting):
+    go, dst, patched = access_build
+    assert go(setting) == 0
+    info = json.loads((dst / "build.json").read_text())
+    assert read(dst / "Discord.exe") == patched[:0x20] + b"\xb0\x01\xc3" + patched[0x23:]
+    assert info["app_access"] == setting and info["gate_open"] is True and info["patch_map"]["files"]["Discord.exe"] == "patched"
+    assert info["edits"] == edits() + [
+        {"file": "Discord.exe", "patch": "app-access", "rva": "0x1020", "offset": "0x20", "old": STOCK[0x20:0x23].hex(),
+         "new": "b001c3", "why": "made up"}]
+    assert go.check(setting) is None
+    # turned off later: the launcher wants a new build, and that one is the map's alone
+    assert "must be removed" in go.check(False)
+    assert go(False) == 0
+    info = json.loads((dst / "build.json").read_text())
+    assert read(dst / "Discord.exe") == patched
+    assert info["app_access"] is False and info["gate_open"] is False and info["edits"] == edits()
+    assert go.check(False) is None and "requested" in go.check(setting)
+
+
+def test_a_map_and_the_access_switch_where_the_patch_is_not_ported(access_build, capsys):
+    go, dst, patched = access_build
+    assert go("auto", ported=False) == 0
+    info = json.loads((dst / "build.json").read_text())
+    assert read(dst / "Discord.exe") == patched
+    assert info["app_access"] == "auto" and info["gate_open"] is False and info["edits"] == edits()
+    assert go.check("auto") is None and "stays as it is" in capsys.readouterr().out
+    # asked for by name it has to work; the good build stays
+    assert go(True, ported=False) == 1
+    failed = json.loads((dst / "build.failed.json").read_text())
+    assert failed["status"] == "failed" and failed["app_access"] is True and "not ported" in failed["errors"][0]["error"]
+    assert go.check("auto") is None
+
+
+def test_the_access_switch_scans_when_no_map_fits(access_build, capsys):
+    go, dst, _ = access_build
+    with pytest.raises(go.Scanned):          # the bytes aren't the expected ones: nothing half done stays
+        go("auto", old=b"\0\0\0")
+    assert not dst.exists() and not os.path.exists(str(dst) + ".partial")
+    assert "expected bytes" in capsys.readouterr().out
+    m, _ = make_map()
+    m["fields"] = {"row_message_id": 1}      # changed after signing
+    go.map.write_text(json.dumps(m))
+    with pytest.raises(go.Scanned):
+        go("auto")
+    assert "refused" in capsys.readouterr().out
+
+
+def test_any_other_error_while_looking_leaves_the_access_page_alone(access_build, capsys):
+    go, dst, patched = access_build
+    assert go("auto", error=IndexError("made up")) == 0
+    assert "IndexError: made up" in capsys.readouterr().out
+    info = json.loads((dst / "build.json").read_text())
+    assert read(dst / "Discord.exe") == patched and info["gate_open"] is False and info["edits"] == edits()
+    assert go(True, error=IndexError("made up")) == 1      # asked for by name it has to work
+    assert "IndexError: made up" in json.loads((dst / "build.failed.json").read_text())["errors"][0]["error"]
+
+
+@pytest.mark.parametrize("name", ["app-access", "app-access-off", "App-Access", "APP-ACCESS-OFF", "app-access ", "gate",
+                                  "Entry-Loader", "", None, 5, ["entry-loader"]])
+def test_a_map_brings_only_the_patches_cinder_knows(name):
+    m, _ = make_map(edits=edits() + [{"file": "Discord.exe", "patch": name, "rva": "0x1020", "offset": "0x20", "old": "00", "new": "01"}])
+    with pytest.raises(mapapply.MapError, match="can't bring the patch"):
+        mapapply.check_map(m, EXPECT, PUB)
+    m, _ = make_map(edits=edits() + [{"file": "Discord.exe", "rva": "0x1020", "offset": "0x20", "old": "00", "new": "01"}])
+    with pytest.raises(mapapply.MapError, match="can't bring the patch"):
+        mapapply.check_map(m, EXPECT, PUB)
+
+
+def test_a_map_cannot_open_the_access_page_under_another_name():
+    pytest.importorskip("pefile")
+    import phxpatch
+    assert mapapply.ACCESS_BYTES == (phxpatch.ACCESS_STOCK, phxpatch.ACCESS_OPEN)
+    mapapply.check_map(make_map()[0], EXPECT, PUB)
+    for old, new in (("0f94c0", "b00190"), ("0F 94 C0", "B0 01 90"), ("3c010f94c048", "3c01b0019048")):
+        for name in mapapply.MAP_PATCHES:
+            m, _ = make_map(edits=edits() + [{"file": "Discord.exe", "patch": name, "rva": "0x1020", "offset": "0x20", "old": old, "new": new}])
+            with pytest.raises(mapapply.MapError, match="can't change who Discord lets in"):
+                mapapply.check_map(m, EXPECT, PUB)
+    # split up, in any order, and by way of other bytes
+    for parts in ([(0x20, "0f", "b0"), (0x21, "94c0", "0190")], [(0x22, "c0", "90"), (0x20, "0f94", "b001")],
+                  [(0x20, "0f94c0", "112233"), (0x20, "112233", "b00190")]):
+        def split(files):
+            return [{"file": f, "patch": "entry-loader", "rva": hex(0x1000 + at), "offset": hex(at), "old": old, "new": new}
+                    for f, (at, old, new) in zip(files, parts)]
+        with pytest.raises(mapapply.MapError, match="can't change who Discord lets in"):
+            mapapply.check_map(make_map(edits=edits() + split(["Discord.exe"] * 2))[0], EXPECT, PUB)
+        mapapply.check_map(make_map(edits=edits() + split(["Discord.exe", "discord_media_core.dll"]))[0], EXPECT, PUB)   # two files
+    # one half named from the end of the file: apply_file would write b0 01 90 all the same
+    end = len(STOCK) - 64    # (without the certificate, which is cut off first)
+    halves = [{"file": "Discord.exe", "patch": "entry-loader", "offset": at, "old": old, "new": new}
+              for at, old, new in ((0x20, "0f", "b0"), (0x21 - end, "94c0", "0190"))]
+    code = STOCK[:0x20] + mapapply.ACCESS_BYTES[0] + STOCK[0x23:end]
+    assert mapapply.apply_file(code, halves)[0x20:0x23] == mapapply.ACCESS_BYTES[1]
+    for edit in (halves[1], {**halves[1], "offset": "-0x3df"}, {**halves[0], "rva": "-1"}, {**halves[0], "rva": -1}):
+        with pytest.raises(mapapply.MapError, match="negative"):
+            mapapply.check_map(make_map(edits=edits() + [edit])[0], EXPECT, PUB)
+    for bad in ("here", None, []):
+        with pytest.raises(mapapply.MapError, match="no number"):
+            mapapply.check_map(make_map(edits=edits() + [{**halves[0], "offset": bad}])[0], EXPECT, PUB)
+    longer = {"file": "Discord.exe", "patch": "entry-loader", "rva": "0x1020", "offset": "0x20", "old": "0f", "new": "b001"}
+    with pytest.raises(mapapply.MapError, match="changes the length"):
+        mapapply.check_map(make_map(edits=edits() + [longer])[0], EXPECT, PUB)
+
+
+def test_a_map_cannot_bring_the_access_change(access_build, capsys):
+    go, dst, _ = access_build
+    more = edits() + [{"file": "Discord.exe", "patch": "app-access", "rva": "0x1020", "offset": "0x20",
+                       "old": STOCK[0x20:0x23].hex(), "new": "b001c3"}]
+    files = {"Discord.exe": {"stock_sha256": sha(STOCK), "patched_sha256": sha(mapapply.apply_file(STOCK, more))}}
+    go.map.write_text(json.dumps(make_map(edits=more, files=files)[0]))   # signed, all hashes right
+    for setting in (False, "auto"):
+        with pytest.raises(go.Scanned):
+            go(setting)
+        assert "can't bring the patch 'app-access'" in capsys.readouterr().out and not dst.exists()
+
+
 def test_a_map_build_that_cannot_swap_in_stops_without_a_scan(tmp_path, monkeypatch, capsys):
     """Discord still open with the current build: the map applies, the swap fails ("in use"). The
     build stops there and says to close Discord; no "no signed patch map applies", no local scan

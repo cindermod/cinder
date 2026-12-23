@@ -1,9 +1,10 @@
 # Unit test of install.ps1's Remove-Cinder: what a setup that was cut off leaves behind (app.setup, app.old)
 # goes with an uninstall, and what isn't Cinder's program stays. Loads the functions and lists from the script's
 # syntax tree and runs them on a temp folder with made-up registry keys, so nothing of an installed Cinder is touched.
-# Even so: run it in a VM or the Windows Sandbox, not on a PC with files that matter.
+# Even so: it only runs on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_uninstall_setup.ps1
 $ErrorActionPreference = 'Stop'
+if (-not ($env:CI -or $env:CINDER_TEST_VM)) { 'It really deletes: only on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox.'; exit 2 }
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 $is = [System.Management.Automation.Language.FunctionDefinitionAst]
 foreach ($f in $ast.FindAll({ param($n) $n -is $is }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
@@ -40,6 +41,32 @@ foreach ($Purge in $false, $true) {
         Check "${name}: nothing of the program is left" (-not @($there | Where-Object { $_ -in $program }).Count)
         Check "${name}: settings and plugins $(if ($Purge) { 'go' } else { 'stay' }), somebody else's file stays" (($there -join ' ') -eq $(if ($Purge) { 'notes.txt' } else { 'notes.txt settings.json userplugins' }))
     }
+}
+# a Discord that Cinder downloaded into one of its own folders earlier, while install.json names another one
+foreach ($Purge in $false, $true) {
+    $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome; $with = if ($Purge) { ', with -Purge' } else { '' }
+    $script:AppDir = Join-Path $h 'app'; $script:BuildsDir = Join-Path $h 'builds'; $script:StayedBehind = ''
+    $script:Record = @{ phoenix_owned = "$h\phoenix\" }
+    Put "$h\app\Cinder.exe" 'x'; Put "$h\builds\phoenix-2.0.7\Discord.exe" 'x'
+    foreach ($d in 'builds\mine', 'phoenix') { Put "$h\$d\.cinder-phoenix" 'x'; Put "$h\$d\phoenix-2.0.9\Discord.exe" 'x' }
+    Start-Remover
+    Remove-Cinder
+    $there = @(Get-ChildItem -LiteralPath $h -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($h.Length + 1) } | Sort-Object) -join ' '
+    Check "both downloaded Discords stay, and nothing else$with" ($there -eq 'builds\mine\.cinder-phoenix builds\mine\phoenix-2.0.9\Discord.exe phoenix\.cinder-phoenix phoenix\phoenix-2.0.9\Discord.exe')
+    # (without -Purge phoenix stays with the settings: "Settings and plugins stay in" names Cinder's folder)
+    $named = @($script:KeptPhoenix) + $script:NotOurs + ($script:StayedBehind -split ', ' | Where-Object { $_ })
+    Check "each one that stays is named once$with" (($named -join '|') -eq $(if ($Purge) { "$h\builds\mine|$h\phoenix" } else { "$h\builds\mine" }))
+}
+# the same in app and app.prev: both stay and are named, and what is left of app is no installed Cinder
+foreach ($Purge in $false, $true) {
+    $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome; $with = if ($Purge) { ', with -Purge' } else { '' }
+    $script:AppDir = Join-Path $h 'app'; $script:BuildsDir = Join-Path $h 'builds'; $script:Record = @{}; $script:StayedBehind = ''
+    foreach ($d in 'app', 'app.prev') { Put "$h\$d\mine\.cinder-phoenix" 'x'; Put "$h\$d\version.txt" '1.0' }
+    Start-Remover
+    Remove-Cinder
+    Check "a downloaded Discord in app and app.prev stays$with" (@('app', 'app.prev' | Where-Object { Test-Path -LiteralPath "$h\$_\mine\.cinder-phoenix" }).Count -eq 2)
+    Check "app doesn't count as an installed Cinder any more$with" (-not (Test-Path -LiteralPath "$h\app\version.txt"))
+    Check "and both are named, each once$with" ((@($script:KeptPhoenix | Sort-Object) -join '|') -eq "$h\app.prev\mine|$h\app\mine" -and -not "$($script:StayedInApp)$($script:StayedBehind)$($script:NotOurs)")
 }
 "what the test made is in $top"
 exit $fail

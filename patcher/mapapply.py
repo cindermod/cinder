@@ -188,6 +188,10 @@ def _write_atomic(path, data):
 # Revocations ship with the trusted client, never with the unsigned hosted index.
 # Each entry is SHA-256 over signing_bytes, so reformatting or re-signing cannot restore it.
 REVOKED_MAPS = frozenset()
+# What a map's edits may be for, spelled exactly like this. "app-access" and "app-access-off" are missing on
+# purpose: only the user's own setting changes who Discord lets in.
+MAP_PATCHES = ("crash-reports-off", "krisp-host-check", "entry-loader")
+ACCESS_BYTES = bytes.fromhex("0f94c0"), bytes.fromhex("b00190")   # phxpatch.ACCESS_STOCK, ACCESS_OPEN
 VERSION_FLOOR = (0, 53, 1)  # source checkout or package without version.txt
 
 
@@ -262,11 +266,43 @@ def check_map(m, expect, pubkey=None):
         raise MapError("invalid map edits")
     for edit in m.get("edits", []):
         _parts(edit.get("file") if isinstance(edit, dict) else None)
+        # Only the user's own setting changes who Discord lets in (update.py), so a map can bring neither
+        # that patch nor its bytes under a name it may use (_opens_gate).
+        name = edit.get("patch")
+        if name not in MAP_PATCHES:
+            raise MapError(f"a map can't bring the patch {name!r}: only {', '.join(MAP_PATCHES)}")
+        for k in ("offset", "rva"):   # below 0 Python counts from the end of the file: a second name for a place
+            try:
+                below = k in edit and _int(edit[k]) < 0
+            except (TypeError, ValueError, OverflowError):
+                raise MapError(f"a map's edit has no number as its {k}") from None
+            if below:
+                raise MapError(f"a map's edit has a negative {k}")
+    if _opens_gate(m.get("edits", [])):
+        raise MapError("a map can't change who Discord lets in")
     have = m["discord"]
     for k in ("build", "platform", "arch", "channel"):
         want = (expect or {}).get(k)
         if want is not None and have.get(k) != want:
             raise MapError(f"the map is for {k} {have.get(k)!r}, this Discord is {want!r}")
+
+
+def _opens_gate(edits):
+    """Whether the byte edits together make the app-access patch's change, whatever they are called and
+    however it is split up. Values that can't be read are apply_file's to refuse."""
+    was, now = {}, {}   # (file, offset): the byte before all edits, and after them
+    for e in edits:
+        try:
+            at, old, new = _int(e["offset"]), bytes.fromhex(e["old"]), bytes.fromhex(e["new"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if len(old) != len(new):   # everything after it would move, and nobody could tell what changes
+            raise MapError("a map's edit changes the length")
+        for i in range(len(old)):
+            was.setdefault((e["file"], at + i), old[i])
+            now[e["file"], at + i] = new[i]
+    return any(tuple(bytes(d[f, at + i] for i in range(3)) for d in (was, now)) == ACCESS_BYTES
+               for f, at in was if (f, at + 1) in was and (f, at + 2) in was)
 
 
 def symbol_map(m, version):
@@ -401,7 +437,8 @@ def refresh_build(build_dir, cache_dir, lock=contextlib.nullcontext, **kw):
         if now != used:
             return [], "the build changed meanwhile"
         stock = {rel.replace("\\", "/"): h for rel, h in info.get("sources", {}).items()}
-        if m.get("edits", []) != info.get("edits") or {f: h["stock_sha256"] for f, h in m["files"].items()} != stock:
+        ours = [e for e in info.get("edits") or [] if e.get("patch") != "app-access"]   # added by update.py, not by a map
+        if m.get("edits", []) != ours or {f: h["stock_sha256"] for f, h in m["files"].items()} != stock:
             return [], f"{where} also changes how Discord's files are patched: the next build uses it"
         new = build_record(m, where)
         new["patch_map"]["files"] = used.get("files")
