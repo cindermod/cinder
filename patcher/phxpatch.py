@@ -4134,17 +4134,76 @@ def sym_shown_notice_dismiss_click(img):
 # their strings) and the shape of what they do with the item list, and holds on both builds.
 
 def _menu_fn(img, name):
-    """A menu builder (or other nav-menus symbol): its pattern, else its reference rule."""
+    """A menu builder (or other nav-menus symbol): its pattern, else its ids (_MENU_IDS), else its
+    reference rule. Ids and reference rules naming different functions is refused."""
     cache = img.__dict__.setdefault("_menu_cache", {})
     if name not in cache:
         try:
             cache[name] = pattern_copies(img, name)[0]
         except PatchError as e:
+            by_ids, no_ids = None, None
+            if name in _MENU_IDS:
+                try:
+                    by_ids = _menu_by_ids(img, name)
+                except Refused:
+                    raise
+                except PatchError as e2:
+                    no_ids = e2
             rva, why = _anchor(img, name)
+            if by_ids is not None:
+                if rva is not None and rva != by_ids:
+                    raise Refused(f"{name}: its ids name {by_ids:#x}, its anchor rules {rva:#x}")
+                rva = by_ids
             if rva is None:
-                raise PatchError(f"{name} not found ({e}; anchors: {why})")
+                raise PatchError(f"{name} not found ({e}; " + (f"ids: {no_ids}; " if no_ids else "") +
+                                 f"anchors: {why})")
             cache[name] = rva
     return cache[name]
+
+
+# The server and group DM menus by what they are made of: the one function with a panic Location of
+# the menu's source file that references every item id below. Their patterns and the neighbouring
+# strings their reference rules count on change from build to build (2.0.102168 moved two of the
+# server menu's); the ids are the menu's items. Other functions of the same file reference some of
+# them (the server menu's click handler, 2.0.101321's second server menu), none all of them.
+_MENU_IDS = {
+    "menu_guild_build": (_DESKTOP + "discord-desktop-channel-list-view/src\\guild_menu.rs",
+                         ("MARK_AS_READ", "MUTE_SERVER", "UNMUTE_SERVER", "NOTIFICATION_SETTINGS",
+                          "PRIVACY_SETTINGS", "SERVER_SETTINGS", "CREATE_CHANNEL", "CREATE_CATEGORY",
+                          "SCHEDULE_EVENT", "LEAVE_SERVER", "HIDE_MUTED_CHANNELS", "MOVE_TO_MENU")),
+    "menu_gdm_build": (_DESKTOP + "discord-desktop-friends/src\\nav\\menus\\group_dm.rs",
+                       ("MARK_AS_READ", "INSTANT_INVITES", "EDIT_GDM", "LEAVE_GROUP_DM", "COPY_ID_CHANNEL")),
+}
+
+
+def _funcs_naming(img, text):
+    """Functions with a RIP-relative reference to an occurrence of text (sites no function covers
+    are left out)."""
+    out = set()
+    for at in img.strings(text):
+        for site in img.refs(at):
+            try:
+                out.add(img.func_of(site)[0])
+            except PatchError:
+                pass
+    return out
+
+
+def _menu_by_ids(img, name):
+    """The menu builder `name` by its source file and item ids (_MENU_IDS). Refused when more than
+    one function has them all; PatchError when none has (the reference rules may still find it)."""
+    path, ids = _MENU_IDS[name]
+    hits = set(_location_funcs_any(img, path))
+    if not hits:
+        raise PatchError(f"{name}: no function has a Location of {path.rsplit(chr(92), 1)[-1]}")
+    for t in ids:
+        hits &= _funcs_naming(img, t)
+        if not hits:
+            raise PatchError(f"{name}: no function of its file references all its ids (not {t!r})")
+    if len(hits) > 1:
+        raise Refused(f"{name}: {len(hits)} functions of its file reference all its ids: " +
+                      ", ".join(f"{f:#x}" for f in sorted(hits)))
+    return hits.pop()
 
 
 def _menu_ins(img, f):
@@ -8350,6 +8409,9 @@ NATIVE_FALLBACKS = {
     "menu_user_build": lambda img: _user_menu_kinds(img)["build"],
     "menu_profile_actions_build": sym_menu_profile_actions_build,
     "menu_finish": sym_menu_finish,
+    # the server and group DM menus where their patterns no longer fit (2.0.102168): by their ids
+    "menu_guild_build": lambda img: _menu_fn(img, "menu_guild_build"),
+    "menu_gdm_build": lambda img: _menu_fn(img, "menu_gdm_build"),
     "menu_guild_finish": sym_menu_guild_finish,
     "menu_guild_click": sym_menu_guild_click,
     "menu_guild_item_new": sym_menu_guild_item_new,
