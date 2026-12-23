@@ -152,6 +152,7 @@ if [ -n "$relink" ]; then
   # shellcheck disable=SC2086
   $CXX -shared -o out/libcinder.so.tmp$link $LDFLAGS
   mv out/libcinder.so.tmp out/libcinder.so
+  rm -f out/libcinder.so.debug   # of an earlier release build (tools/strip_lib.sh)
   printf '%s\n' "$cmd" >out/obj/link
   echo "built out/libcinder.so${SANITIZE:+ (sanitize: $SANITIZE)}"
 else

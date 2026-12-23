@@ -1,5 +1,5 @@
-"""Fails when a Linux build of libcinder.so needs a newer glibc or libstdc++ than Phoenix itself, or shows other
-functions to the process than it must.
+"""Fails when a Linux build of libcinder.so needs a newer glibc or libstdc++ than Phoenix itself, shows
+other functions to the process than it must, or is bigger than a release should be.
 
   python3 runtime/tools/check_linux_abi.py [runtime/out/libcinder.so]
 
@@ -12,7 +12,7 @@ tools/build_linux_release.sh builds it against that floor. Reads the version nee
 What a preloaded library exports comes first for every library in the process, so it may only be what
 Cinder stands in front of on purpose (platform/linux/exports.map).
 """
-import re, subprocess, sys
+import os, re, subprocess, sys
 
 # Phoenix's own floor (objdump -T bin/discord-phoenix: GLIBC_2.35, GLIBCXX_3.4.30), which is
 # Ubuntu 22.04's glibc and libstdc++ (CXXABI_1.3.13 there). Raise these only when Phoenix does.
@@ -20,6 +20,9 @@ FLOOR = {"GLIBC": (2, 35), "GLIBCXX": (3, 4, 30), "CXXABI": (1, 3, 13)}
 
 # platform/linux/exports.map
 EXPORTS = {"sigaction", "signal", "posix_spawnp", "execvp"}
+
+# About 5 MB without debug information (tools/strip_lib.sh), over 50 with it. Every user downloads it.
+MAX_BYTES = 8_000_000
 
 
 def needs(path):
@@ -67,7 +70,11 @@ def main(argv):
         print(f"{path} {', '.join(wrong[:8])}{more}: what it shows to the process is listed in "
               f"runtime/platform/linux/exports.map and in EXPORTS here.", file=sys.stderr)
         return 1
-    print(f"{path}: exports only {', '.join(sorted(EXPORTS))}, within Phoenix's floor (GLIBC_2.35, GLIBCXX_3.4.30, CXXABI_1.3.13)")
+    if (size := os.path.getsize(path)) > MAX_BYTES:
+        print(f"{path} has {size:,} bytes, more than {MAX_BYTES:,}: with its debug information still in it? "
+              f"runtime/tools/build_linux_release.sh takes it out (strip_lib.sh).", file=sys.stderr)
+        return 1
+    print(f"{path}: {os.path.getsize(path):,} bytes, exports only {', '.join(sorted(EXPORTS))}, within Phoenix's floor (GLIBC_2.35, GLIBCXX_3.4.30, CXXABI_1.3.13)")
     return 0
 
 

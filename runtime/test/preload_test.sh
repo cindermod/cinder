@@ -67,11 +67,13 @@ check $rc "Wayland: its keyboard is listened to ($n)"
 # By chance the thread can also come late enough. What it rests on is the order of the initialisers: the last is ours.
 rc=0
 python3 - out/libcinder.so <<'EOF' || rc=1
-import re, subprocess, sys
-read = lambda *a: subprocess.run(["readelf", "-W", *a, sys.argv[1]], capture_output=True, text=True, check=True).stdout
+import os, re, subprocess, sys
+lib = sys.argv[1]
+names = lib + ".debug" if os.path.exists(lib + ".debug") else lib   # (a release build's names are beside it)
+read = lambda *a, of=lib: subprocess.run(["readelf", "-W", *a, of], capture_output=True, text=True, check=True).stdout
 at, size = (int(x, 16) for x in re.search(r"\.init_array\s+INIT_ARRAY\s+(\w+)\s+\w+\s+(\w+)", read("-S")).groups())
 last = [m[2] for m in re.finditer(r"^(\w+)\s+\w+\s+R_X86_64_RELATIVE\s+(\w+)$", read("-r"), re.M) if int(m[1], 16) == at + size - 8]
-ours = re.search(r"^\s*\d+:\s+(\w+)\s.*cinder_init_last", read("-s"), re.M)
+ours = re.search(r"^\s*\d+:\s+(\w+)\s.*cinder_init_last", read("-s", of=names), re.M)
 sys.exit(not last or not ours or int(last[0], 16) != int(ours[1], 16))
 EOF
 check $rc "Cinder's start is the last initialiser of the library"

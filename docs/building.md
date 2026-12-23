@@ -13,8 +13,9 @@ itself the first time) and python3. `JOBS=n` sets the parallel compiles (default
 `runtime/tools/build_linux_release.sh`, bundles on the host and compiles in an Ubuntu 22.04 container).
 
 The library shows the process only what `platform/linux/exports.map` lists: it is preloaded, so everything else would come
-before Discord's own libraries. `runtime/tools/check_linux_abi.py` fails for another list, and for a release that needs a newer
-system than Phoenix does.
+before Discord's own libraries. `runtime/tools/check_linux_abi.py` fails for another list, for a release that needs a newer
+system than Phoenix does, and for one over 8 MB. A release has no debug information. `runtime/tools/strip_lib.sh` puts it into
+`libcinder.so.debug` beside it.
 
 The build is incremental, and a rebuild gives the same `libcinder.so` as a clean build:
 
@@ -160,7 +161,8 @@ The two installers can't do that in their languages. They write a new file and g
 A crash of Discord on Linux leaves lines that begin with `crash:` in `vpcore.log` (`runtime/platform/linux/crash_log.cpp`): the
 signal, the thread, and where it was and what called it as offsets (`Phoenix+0x1234`, `libcinder.so+0x56`). Nothing from memory
 is in them. Some of the callers can be left from earlier calls. They are written in the signal handler, so only system calls are
-allowed there, and then the crash goes on to whoever else handles it.
+allowed there, and then the crash goes on to whoever else handles it. With the `libcinder.so.debug` of the same build,
+`addr2line -Cfe libcinder.so.debug 0x56` says which function an offset into Cinder is.
 
 To see ids while debugging, make an empty file `log-ids.txt` in Cinder's folder, beside the log, and restart Discord. The first
 line then says not to share it.

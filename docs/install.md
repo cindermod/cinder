@@ -554,9 +554,11 @@ the draft and the `/dl` upload are published by hand.
    - Linux: `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
      floor; `--collect` refuses a `libcinder.so` that needs more) and `sh scanner/build_release.sh`
      (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
-     Gives `cinder-linux-x86_64.tar.gz`. CI's `linux-runtime` job does the same when it is started by hand
+     Gives `cinder-linux-x86_64.tar.gz`. Keep `runtime/out/libcinder.so.debug` of the build that is released:
+     it isn't in the bundle, and only it can say what the offsets of a crash are ([building.md](building.md#the-log)). CI's `linux-runtime` job does the same when it is started by hand
      (Actions, ci, Run workflow) and keeps the bundle as the `cinder-linux-x86_64` artifact for 14 days:
-     `gh run download <run id> -n cinder-linux-x86_64` (the run of the commit the other builds use).
+     `gh run download <run id> -n cinder-linux-x86_64` (the run of the commit the other builds use). The
+     `.debug` file is `cinder-linux-x86_64-debug`, for 90 days.
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
    a draft needs a clean tree). A file can also be added as it is with
