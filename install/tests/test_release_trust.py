@@ -65,7 +65,6 @@ release_key=$2
 CINDER_BASE_URL=https://example.test
 fetch() { cp "$work/source.sig" "$2"; }
 die() { exit 3; }
-warn() { echo "$1" >&2; }
 """ + verify + "verify_manifest\n"
     sig = signed / "manifest.txt.sig"
     sig.rename(signed / "source.sig")
@@ -73,8 +72,7 @@ warn() { echo "$1" >&2; }
     subprocess.run(cmd, check=True)
     (signed / "manifest.txt").write_bytes(b"changed")
     assert subprocess.run(cmd).returncode == 3
-    result = subprocess.run(cmd[:-1] + [""], capture_output=True, check=True)
-    assert b"unauthenticated" in result.stderr
+    assert subprocess.run(cmd[:-1] + [""]).returncode == 3      # a script without a key takes nothing
 
 
 def test_signature_failure_precedes_json_decoding(signed):
