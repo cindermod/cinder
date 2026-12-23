@@ -1641,12 +1641,12 @@ def copy_back(paths):
     while os.path.lexists(new):
         n += 1
         new = f"{paths.app}.new-{n}"
+    os.mkdir(new)   # (not in the try: a folder that somebody else made just now is not deleted)
     try:
         # The list first: when this is cut short, the next update or install knows by it what is Cinder's in here.
-        os.mkdir(new)
         if os.path.isfile(os.path.join(paths.prev, APP_LIST)):
             _copy_file(os.path.join(paths.prev, APP_LIST), os.path.join(new, APP_LIST))
-        shutil.copytree(paths.prev, new, dirs_exist_ok=True)
+        shutil.copytree(paths.prev, new, copy_function=_copy_file, dirs_exist_ok=True)   # (on the disk before the rename, as _copy_tree)
         _rename(new, paths.app)
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)

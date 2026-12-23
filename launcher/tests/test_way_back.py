@@ -428,3 +428,28 @@ def test_the_last_resort_copy_starts_with_the_list():
     assert seen == [[updater.APP_LIST]]
     updater.copy_back(h.paths)
     assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
+
+
+def test_the_last_resort_copy_leaves_a_folder_made_meanwhile():
+    """Something else makes app.new between the look and the mkdir."""
+    h, _ = _staged_home()
+    os.rename(h.paths.app, h.paths.prev)
+    theirs, real = Path(h.paths.app + ".new"), os.mkdir
+
+    def taken(path, *a, **k):
+        assert path == str(theirs)
+        real(path)
+        (theirs / "a.txt").write_text("theirs")
+        raise FileExistsError(17, "File exists", path)
+    with mock.patch.object(updater.os, "mkdir", taken), pytest.raises(FileExistsError):
+        updater.copy_back(h.paths)
+    assert (theirs / "a.txt").read_text() == "theirs" and h.read("app.prev", "Cinder.exe") == b"MZ Cinder old"
+
+
+def test_the_last_resort_copy_is_on_the_disk_before_the_rename():
+    h, _ = _staged_home()
+    os.rename(h.paths.app, h.paths.prev)
+    copied, real = [], updater._copy_file
+    with mock.patch.object(updater, "_copy_file", lambda s, d, **k: (copied.append(os.path.basename(s)), real(s, d, **k))[1]):
+        updater.copy_back(h.paths)
+    assert sorted(copied) == sorted(os.listdir(h.paths.app))
