@@ -116,7 +116,7 @@ def test_an_old_ssh_keygen_counts_as_missing(tmp_path, says, fits):
         tool.chmod(0o755)
     s = (ROOT / "install/install.sh").read_text(encoding="utf-8")
     text = s[s.index("can_ssh_verify() {"):s.index("load_manifest() {")].replace("/usr/bin/ssh-keygen", str(tool))
-    script = 'release_key=x\nfetch_small() { echo asked; exit 0; }\ndie() { echo "stopped: $*"; exit 3; }\n'
+    script = 'release_key=x man=/made-up log=/dev/null net_by= CINDER_BASE_URL=https://example.test\nfetch_small() { echo asked; exit 0; }\ndie() { echo "stopped: $*"; exit 3; }\n'
     out = subprocess.run(["sh", "-c", script + text + "verify_manifest\n"], capture_output=True, text=True).stdout
     assert out == "asked\n" if fits else out.startswith("stopped: Setup stopped because there is no ssh-keygen"), out
 
