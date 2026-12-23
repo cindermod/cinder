@@ -605,7 +605,7 @@ the draft and the `/dl` upload are published by hand.
 
    ```
    git worktree add ../cinder-release origin/main && cd ../cinder-release
-   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft --new-maps ../rel/maps --signed ../rel/dl --tested CODE
+   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --new-maps ../rel/maps --out ../rel/draft --draft --signed ../rel/dl --tested CODE
    ```
 
    It takes the time and `--min-updater` from the signed release, makes the release again and stops when a byte differs
