@@ -56,9 +56,14 @@ static int g_checks = 0, g_failed = 0;
 
 static std::string file_bytes(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
-    std::stringstream s;
-    s << f.rdbuf();
-    return s.str();
+    // (Windows can refuse to open a file for a moment after it was replaced)
+    std::error_code ec;
+    for (int i = 0; !f.is_open() && i < 100 && std::filesystem::is_regular_file(p, ec); i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        f.clear();
+        f.open(p, std::ios::binary);
+    }
+    return {std::istreambuf_iterator<char>(f), {}};
 }
 static nlohmann::json file_json(const std::filesystem::path& p) {
     return nlohmann::json::parse(file_bytes(p), nullptr, false);
@@ -389,9 +394,12 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         CHECK(found.size() == 1);
         for (const auto& copy : found) fs::remove(copy, ec);
         CHECK(file_json(good)["settings"] == saved);
+        const auto before = fs::last_write_time(good, ec);
         cinder_settings_init(path);
         CHECK(cinder_settings_warning().empty());
-        CHECK(soon([&] { return file_json(good)["settings"] != saved; }));
+        // (by its time: on Windows the file can't be replaced while this test has it open to read it)
+        CHECK(soon([&] { const auto now = fs::last_write_time(good, ec); return !ec && now != before; }));
+        CHECK(file_json(good)["settings"] != saved);
         CHECK(!file_json(good)["settings"].contains("_cinderRecoveryId"));
         CHECK(file_json(good)["settings"]["plugins"]["Cinder"]["welcomeSeen"] == true);
         return;
