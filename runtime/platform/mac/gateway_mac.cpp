@@ -165,12 +165,14 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
     BufferFrame orig = g_bf_orig[which];
     uint64_t f[3];
     uint8_t head[10];
-    if (!mac_safe_read(f, frame, sizeof f) || !f[1] || f[2] < 8 || !mac_safe_read(head, (void*)f[1], sizeof head))
+    if (!mac_safe_read(f, frame, sizeof f) || !f[1] || f[2] < 2 || !mac_safe_read(head, (void*)f[1], f[2] < sizeof head ? f[2] : sizeof head))
         return orig(out, self, stream, frame);
+    if (gateway_close_code(head[0], f[2])) cinder_js_gateway_closed(self);
     const uint8_t* ptr = (const uint8_t*)f[1];
     size_t len = (size_t)f[2];
     int op = op_of(head, len < sizeof head ? len : sizeof head);
     if (op < 0) return orig(out, self, stream, frame);
+    cinder_js_gateway_sent(self, op, ptr, len);
     bool began = false;
     const bool main = g_main.sends(self, op, ptr, len, &began);
     if (began) vp_log("gateway out: main gateway is %p (op %d, %zu bytes)", self, op, len);

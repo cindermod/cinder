@@ -38,10 +38,11 @@ int op_of(const uint8_t* p, size_t n) {
     return (i > 6 && i < n && p[i] == ',') ? op : -1;
 }
 
-bool read_payload(const uint64_t* frame, const uint8_t** ptr, size_t* len, int* op) {
+bool read_payload(const uint64_t* frame, const uint8_t** ptr, size_t* len, int* op, bool* close) {
     SEH_TRY {
         *ptr = (const uint8_t*)frame[1];
         *len = (size_t)frame[2];
+        *close = *len >= 2 && gateway_close_code((*ptr)[0], *len);
         *op = op_of(*ptr, *len);
         return *op >= 0;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -51,7 +52,12 @@ void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* fram
     const uint8_t* ptr = nullptr;
     size_t len = 0;
     int op = -1;
-    if (!read_payload(frame, &ptr, &len, &op)) return orig(out, self, stream, frame);
+    bool close = false;
+    if (!read_payload(frame, &ptr, &len, &op, &close)) {
+        if (close) cinder_js_gateway_closed(self);
+        return orig(out, self, stream, frame);
+    }
+    cinder_js_gateway_sent(self, op, ptr, len);
     bool began = false;
     const bool main = g_main.sends(self, op, ptr, len, &began);
     if (began) vp_log("gateway out: main gateway is %p (op %d)", self, op);

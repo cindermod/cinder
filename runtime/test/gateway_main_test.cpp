@@ -36,5 +36,7 @@ int main() {
     check("a presence is changed also when no main one is known", sends(C, presence) && !sends(C, join));
     check("an op 2 or 6 without a token begins nothing", !sends(C, R"({"op":2,"d":{}})") && !sends(C, R"({"op":6,"d":17})") && !sends(C, join));
     check("a new session, another account: IDENTIFY over another one", sends(C, identify) && sends(C, join) && !sends(A, join));
+    check("a close frame's code, and no command", gateway_close_code(1000 >> 8, 2) && gateway_close_code(4000 >> 8, 40) && gateway_close_code(4999 >> 8, 125)
+          && !gateway_close_code('{', 20) && !gateway_close_code(0, 2) && !gateway_close_code(3, 1) && !gateway_close_code(3, 126));
     return bad;
 }

@@ -1,0 +1,103 @@
+// core/connections.h: whether a login passed before its READY, and how many accounts are connected. Made-up tokens.
+// Run from runtime/: test\connections_test.cmd  or  sh test/connections_test.sh
+#include "core/connections.h"
+#include <cstdio>
+#include <string>
+
+static int bad = 0, total = 0;
+static void check(const char* name, bool ok) { printf("%s %s\n", ok ? "PASS" : "FAIL", name); bad += !ok; total++; }
+
+// made-up ids 100000000000000001 and 100000000000000002, in base64
+static const std::string ONE = "MTAwMDAwMDAwMDAwMDAwMDAx.a.b", ONE_NEW = "MTAwMDAwMDAwMDAwMDAwMDAx.c.d", TWO = "MTAwMDAwMDAwMDAwMDAwMDAy.a.b";
+struct Net {
+    Connections c;
+    uint64_t now = 1000;
+    char at[8]{};   // websockets, by address
+    void send(int ws, int op, const std::string& d) {
+        const std::string t = "{\"op\":" + std::to_string(op) + ",\"d\":" + d + "}";
+        c.sent(at + ws, op, t.data(), t.size(), now);
+    }
+    void login(int ws, const std::string& token) { send(ws, 2, "{\"token\":\"" + token + "\",\"capabilities\":1}"); }
+    void resume(int ws, const std::string& token) { send(ws, 6, "{\"token\":\"" + token + "\",\"session_id\":\"s\",\"seq\":5}"); }
+    void beats(std::initializer_list<int> who, int seconds, int seq = 9) {   // heartbeats of these, for so long
+        for (int s = 0; s < seconds; s += 40) { now += 40000; for (int ws : who) send(ws, 1, std::to_string(seq)); }
+    }
+};
+
+int main() {
+    {   // ---- a login and its READY
+        Net n;
+        check("a READY without a login: not seen", !n.c.ready());
+        n.login(0, ONE);
+        check("a login, then READY", n.c.ready() && !n.c.ready());
+        n.login(0, ONE); n.login(1, TWO);
+        check("two logins, then two READYs: both seen", n.c.ready() && n.c.ready() && !n.c.ready());
+        n.login(2, ONE); n.login(3, ONE);   // the connection was lost before READY
+        check("a login that was lost, a login, READY: the next one that isn't seen is told", n.c.ready() && !n.c.ready());
+        n.login(3, ONE); n.login(3, ONE);   // op 9
+        check("the same over one websocket (an invalid session)", n.c.ready() && !n.c.ready());
+    }
+    {
+        Net n;
+        n.login(0, ONE); n.c.closed(n.at, n.now);
+        check("a login whose connection was closed", !n.c.ready());
+        n.login(0, ONE); n.beats({}, 0); n.login(1, TWO);
+        check("another account's login was lost without a word, READY", n.c.ready());
+        n.beats({1}, 40);
+        n.beats({1}, 80);
+        check("... and the lost one doesn't stay", !n.c.ready());
+        n.login(2, ONE); n.send(2, 1, "null"); n.send(2, 1, "1");
+        check("heartbeats before READY change nothing", n.c.ready());
+        n.login(2, ONE); n.send(2, 0, "{\"server_id\":\"1\",\"token\":\"v\"}");
+        check("a voice websocket at its address: gone", !n.c.ready());
+        n.resume(4, ONE);
+        check("a RESUME waits for no READY", !n.c.ready());
+    }
+    {   // ---- accounts
+        Net n;
+        check("none", n.c.accounts() == 0);
+        n.login(0, ONE);
+        check("one", n.c.accounts() == 1);
+        n.resume(1, ONE); n.login(2, ONE_NEW);
+        check("the same account over other websockets, and with a new token: one", n.c.accounts() == 1);
+        n.login(3, TWO);
+        check("another one: two", n.c.accounts() == 2);
+        n.beats({2, 3}, 400);
+        check("both go on: two", n.c.accounts() == 2);
+        n.now += 8 * 3600 * 1000; n.send(2, 1, "9");
+        check("the computer slept, one is back first: still two", n.c.accounts() == 2);
+        n.now += 30000; n.send(2, 1, "9"); n.resume(4, TWO);
+        check("... and the other: two", n.c.accounts() == 2);
+        n.beats({2}, 80);
+        check("one is silent for 80 s: two", n.c.accounts() == 2);
+        n.beats({2}, 240);
+        check("... for longer: one", n.c.accounts() == 1);
+        n.login(5, TWO); n.c.closed(n.at + 5, n.now);
+        check("closed: it may come back, two", n.c.accounts() == 2);
+        n.beats({2}, 80);
+        check("... and then it doesn't count", n.c.accounts() == 1);
+    }
+    {
+        Net n;
+        n.send(0, 1, "41");
+        check("a connection from before the hook: one", n.c.accounts() == 1);
+        n.login(1, ONE);
+        check("... and a login: two, as nobody knows", n.c.accounts() == 2);
+        n.login(0, ONE);
+        check("... until it logs in as the same", n.c.accounts() == 1);
+        n.send(2, 0, "{\"server_id\":\"1\",\"token\":\"v\"}"); n.send(2, 1, "{\"protocol\":\"udp\"}"); n.send(2, 3, "17"); n.send(3, 1, "{}"); n.send(3, 3, "{}");
+        check("voice websockets don't count", n.c.accounts() == 1);
+        n.login(4, "made-up"); n.login(5, "made-up"); n.login(6, "other.x.y");
+        check("tokens of another kind: told apart as a whole", n.c.accounts() == 3);
+        n.send(7, 2, "{\"token\":5}");
+        check("a login that can't be read: one of its own", n.c.accounts() == 4);
+    }
+    {
+        Net n;
+        n.login(0, ONE); n.login(1, TWO);
+        Connections::Known a = n.c.known(100000000000000001ull), b = n.c.known(100000000000000002ull), none = n.c.known(3);
+        check("which ids are connected, and which came last", a.connected && !a.latest && b.connected && b.latest && !none.connected && !none.latest);
+    }
+    printf("%d/%d passed\n", total - bad, total);
+    return bad != 0;
+}

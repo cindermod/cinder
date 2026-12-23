@@ -15,6 +15,7 @@
 #include "core/notice_id.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
+#include "core/connections.h"
 #include "core/context_menu.h"
 #include "core/menu_items.h"
 #include "core/gateway.h"
@@ -827,6 +828,8 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     cinder_fetch(method, url, std::move(headers), arg_bytes(ctx, argv[4]), done);
     return JS_TRUE;
 }
+
+Connections g_connections;   // Discord's gateway connections, fed by the outgoing hooks (cinder_js_gateway_sent, below)
 
 // rest(id, method, path, body[, contentType]): a Discord API request through Phoenix's own client
 // (core/rest.cpp), then __cinder.restDone(id, status, body, error) on the JS thread. body is JSON
@@ -1936,6 +1939,10 @@ static bool guarded_locked(const std::string& type) {
             && (p.required || cinder_plugin_enabled(p.name.c_str(), p.def))) return true;
     return false;
 }
+// Every command that leaves, and a websocket that is closed (the outgoing hooks): core/connections.h.
+void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t len) { g_connections.sent(ws, op, (const char*)text, len, plat::now_ms()); }
+void cinder_js_gateway_closed(const void* ws) { g_connections.closed(ws, plat::now_ms()); }
+
 // How long an outgoing command waits for the JS lock, and may then take in JS. Phoenix sends its heartbeats from the same
 // task, so nothing here waits longer, at a login neither.
 constexpr uint32_t kGatewaySendWaitMs = 100, kGatewaySendBudgetMs = 100;
@@ -1943,15 +1950,6 @@ constexpr uint32_t kGatewaySendWaitMs = 100, kGatewaySendBudgetMs = 100;
 // The hook for what Discord sends is in before the plugins are loaded, and what they are isn't known then: Cinder's own
 // that protect a presence, by name (test/outgoing_presence_test.mjs compares). A user plugin counts once it is loaded.
 constexpr const char* kPresenceGuards[] = {"GameActivityToggle", "IgnoreActivities"};
-// IDENTIFYs that came by here and have no READY yet. A number: two accounts log in at once, and then their READYs come.
-// (One that Discord turned down stays counted. That hides nothing: only a login from before the hook was in isn't seen.)
-static std::atomic<int> g_logins_seen{0};
-static bool login_seen() {   // a READY: whether its IDENTIFY did
-    int n = g_logins_seen.load();
-    while (n > 0) if (g_logins_seen.compare_exchange_weak(n, n - 1)) return true;
-    return false;
-}
-
 // A presence without its activities (core/presence_guard.h): from what the plugins made of it, or, when that can't be read,
 // from Phoenix's own. "" when there are none in it.
 static std::string presence_bare(int op, const std::string& text, const std::string& changed) {
@@ -1977,7 +1975,6 @@ void cinder_js_presence_unchecked(int op, const char* why) {
 // (core/presence_guard.h), also when that plugin isn't loaded or started yet, or failed (cinder.js: "HOLD").
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     const std::string type = "send:" + std::to_string(op), text((const char*)frame, len);
-    if (op == 2) ++g_logins_seen;
     if (!g_plugins_loaded.load(std::memory_order_acquire)) {   // still loading, or JS is off
         bool guarded = false;
         if (op == 2 || op == 3) for (const char* name : kPresenceGuards) guarded = guarded || cinder_plugin_enabled(name, false);
@@ -2074,7 +2071,7 @@ static bool wanted_now(const std::string& type) {
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
     shown->clear();
     bool ready = js_carries_session(type), held = ready && g_startup.running();
-    if (type == "READY" && !login_seen()) cinder_js_presence_unchecked(2, "its login wasn't seen");
+    if (type == "READY" && !g_connections.ready()) cinder_js_presence_unchecked(2, "its login wasn't seen");
     if (!g_ctx && !held) return {};   // (held: JS is still being set up, READY waits for it below)
     bool rewrites = false;
     if (!held) {
