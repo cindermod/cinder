@@ -15,14 +15,24 @@ LIST.json); `mappipeline.py publish` puts it on the map server.
 
 Refused: Settings, Updater, NoTrack and what they need (the runtime refuses those too), names that don't
 exist, and anything an entry doesn't have.
+
+A plugin in the list takes its own hooks along, not those Cinder always puts in for several plugins. show
+and sign say so, with the symbols to add.
+
+The time goes into the list, and only a later one replaces it, so a clock that runs ahead would shut out
+every list after it. sign compares the clock with the map server's. When the server can't be asked, it
+compares with the list in use, and --time-is-right is needed when that is more than a day old.
 """
 import argparse
 import base64
+import email.utils
 import json
 import os
 import re
 import sys
 import time
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -39,10 +49,11 @@ from ownfolder import write_whole  # noqa: E402
 SYSTEMS = {"windows": ("Windows", "w", "win")}
 KEYS = {"platform", "build", "plugins", "features", "symbols", "why", "fixed_in"}
 NEEDED = {"Settings", "Updater", "NoTrack"}
-NEEDED_FEATURES = re.compile(r"(?:settings|http)\..*|core|wait|fetch|rest|links|notice|notify|toast|updater|gateway\.(?:events|rewrite)")
+NEEDED_FEATURES = re.compile(r"(?:settings|http)\..*|slot\.settingsFooter|core|wait|fetch|rest|links|notice|notify|toast|updater|gateway\.(?:events|rewrite)")
 # as cinder_broken_needed_symbol in runtime/core/broken.cpp, which has the last word
-NEEDED_SYMBOLS = re.compile(r"(?!ui_(?:site|node)_)(?:crash_reports_|gateway_|rest_|tokio_|rust_|settings_|ui_|shown_notice_).*"
-                            r"|bytes_static_clone|message_notice_new|string_clone|scroll_handle_new|smolstr_new")
+NEEDED_SYMBOLS = re.compile(r"ui_site_settings_footer|(?!ui_(?:site|node)_)(?:crash_reports_|gateway_|rest_|tokio_|rust_|settings_|ui_|shown_notice_).*"
+                            r"|bytes_static_clone|message_notice_new|string_clone|scroll_handle_new|smolstr_new|toast_show|theme_current")
+DAY = 24 * 3600
 
 
 class Bad(Exception):
@@ -97,6 +108,24 @@ def check(draft, index, known):
         need("fixed_in" not in e or brokenlist.version(e["fixed_in"]), f'{at}: fixed_in must be like "0.56.0"')
 
 
+def hooks_left(e, others, system):
+    """What stays hooked for the plugins of entry e, with the symbols that would end it. others: the
+    symbols that are off for the same Discord."""
+    out = []
+    for n, (own, shared) in sorted(mapimpact.hooks(set(e.get("plugins", [])), system).items()):
+        if own or any(others >= set(symbols) for _, symbols in shared):     # one of them named in full: it was thought of
+            continue
+        if not shared:
+            out.append(f"  {n} has no hook of its own, and this tool knows no other that it works through. If Discord itself crashes, "
+                       "find the symbol in the crash report and add it")
+            continue
+        out.append(f"  CAREFUL: {n} has no hook of its own. Cinder's hooks it works through stay in, so a crash in one of them goes on:")
+        for what, symbols in shared:
+            can = [s for s in symbols if not NEEDED_SYMBOLS.fullmatch(s)]
+            out.append(f"    {what}: " + (f'add to "symbols": {", ".join(can)}' if can else "Cinder needs that one, only an update can help"))
+    return out
+
+
 def words(draft, index, known):
     """What the list does, for the person who signs it."""
     guard, out = protects(index), []
@@ -107,6 +136,8 @@ def words(draft, index, known):
             out.append(f"  off: the plugin {n}" + (f". CAREFUL: it protects {guard[n]}. People who use it lose that" if n in guard else ""))
         for n in e.get("features", []):
             out.append(f"  off: {known[n][0].lower()}{known[n][1:]} (plugins that only work through it are off)")
+        others = {s for x in draft["entries"] if (x["platform"], x["build"]) == (e["platform"], e["build"]) for s in x.get("symbols", [])}
+        out += hooks_left(e, others, system)
         if e.get("symbols"):
             out.append(f"  Cinder no longer uses these places in Discord: {', '.join(e['symbols'])}")
             touched = mapimpact.plugins(e["symbols"], system, index)
@@ -128,6 +159,43 @@ def changes(draft, old):
     return [f"Newly off: {', '.join(sorted(new - had)) or 'nothing'}.", f"Back on: {', '.join(sorted(had - new)) or 'nothing'}."]
 
 
+def server_time():
+    """The map server's clock in seconds since 1970, or None. It is asked for its index, as anybody asks."""
+    base = mapapply.DEFAULT_MAP_BASE
+    if not base:
+        return None
+    try:
+        try:
+            with mapapply.net.urlopen(urllib.request.Request(f"{base}/index.json", method="HEAD", headers={"User-Agent": "cinder-patch-map"}), timeout=10) as r:
+                said = r.headers.get("Date")
+        except urllib.error.HTTPError as e:
+            said = e.headers.get("Date")
+        return email.utils.parsedate_to_datetime(said).timestamp()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def check_time(here, there, old, sure):
+    """Raise Bad when this PC's clock can't be trusted for `made`. there: the server's time or None,
+    old: the list in use or None, sure: --time-is-right."""
+    def date(t):
+        try:
+            return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t))
+        except (OSError, OverflowError, ValueError):
+            return f"second {t}"
+    if there is not None and abs(here - there) > DAY:
+        raise Bad(f"this PC's clock says {date(here)}, the map server's {date(there)}. Set the clock right first")
+    if sure:
+        return
+    if old and old["made"] - here > DAY:
+        raise Bad(f"the list in use was made at {date(old['made'])}, and this PC's clock says {date(here)}. If the clock is right, "
+                  "that list has a wrong time: --time-is-right signs one that counts as newer")
+    if there is None and (not old or here - old["made"] > DAY):
+        raise Bad(f"the map server can't be asked for the time, and this PC's clock says {date(here)}, "
+                  + (f"more than a day after the list in use ({date(old['made'])})" if old else "with no list in use to compare")
+                  + ". If that is the right time, add --time-is-right")
+
+
 def signed(draft, seed, made, pubkey=None):
     m = {"format": 1, "kind": brokenlist.KIND, "made": made, "entries": draft["entries"]}
     m["signature"] = mapapply.SIG_PREFIX + base64.b64encode(ed25519.sign(seed, brokenlist.signing_bytes(m))).decode("ascii")
@@ -136,7 +204,7 @@ def signed(draft, seed, made, pubkey=None):
     return text
 
 
-def main(argv=None, ask=None, pubkey=None, now=time.time, log=print):
+def main(argv=None, ask=None, pubkey=None, now=time.time, log=print, server=server_time):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for cmd, what in (("sign", "say what it turns off, ask for the key, write the signed list"), ("show", "only say what it turns off")):
@@ -145,6 +213,7 @@ def main(argv=None, ask=None, pubkey=None, now=time.time, log=print):
         p.add_argument("--in-use", metavar="FILE", help="the signed list in use, to say what changes (default: the file sign writes to)")
         if cmd == "sign":
             p.add_argument("--out", metavar="FILE", help="default: broken.json next to LIST.json")
+            p.add_argument("--time-is-right", action="store_true", help="you looked: this PC's date and time are right")
     a = ap.parse_args(argv)
     out = getattr(a, "out", None) or os.path.join(os.path.dirname(os.path.abspath(a.list)), brokenlist.NAME)
     try:
@@ -162,6 +231,7 @@ def main(argv=None, ask=None, pubkey=None, now=time.time, log=print):
             log(line)
         if a.cmd == "show":
             return 0
+        check_time(int(now()), server(), old, a.time_is_right)
         log("\nThis reaches everybody with that Discord at Discord's next start. To sign it, give the key. Ctrl+C: nothing happens.")
         seed = (ask or mapkey.ask)()
         text = signed(draft, seed, max(int(now()), old["made"] + 1 if old else 0), pubkey)

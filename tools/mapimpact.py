@@ -47,6 +47,38 @@ USES = {
 }
 THEMES = ("themes", None)          # its group holds the toasts too, which don't need the theme symbols
 
+# Hooks that Cinder puts in for whichever plugins want them, on or off: (what they are at, what a plugin
+# that works through them has in its source, the symbols hooked). A plugin's own hooks aren't here.
+HOOKS = [
+    ("names in the member list", r"\brenderMemberListDecorator\b|\baddMemberListDecorator\b|\btext\.memberRow\b", ("member_row_a", "member_row_b", "member_row_c")),
+    ("the name and time of a message", r"\brenderMessageDecoration\b|\baddMessageDecoration\b|\bmessageAuthorName\b|\bmessageReplyName\b",
+     ("header_author_name", "header_time_build")),
+    ("names in a voice channel", r"\buserColor\(", ("voice_name_leaf", "voice_user_row")),
+    ("the painting of text", r"\brender_install\(|\bshiki_code_color\(",
+     ("text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs")),
+    ("the making of short texts", r"\bcinder_smolstr_filter\(", ("smolstr_new",)),
+    ("the check for Discord's experiments", r"\bexperiment_overrides_install\(", ("experiment_eval_bool",)),
+    ("the loading screen", r"\bsetLoadingQuotes\(", ("loading_tip_text",)),
+    ("Discord's own pictures", r"@api/Assets\b", ("asset_embedded_get",)),
+    ("the channel list", r"\bchannelListName\b|\btext\.channelRow\b", ("channel_list_label", "channel_list_item")),
+    ("clicks on channels", r"\bonChannelClick\b", ("channel_list_click",)),
+    ("clicks on messages", r"\bonMessageClick\b|\bkeybindsNeedMessageClicks\b", ("click_row_render",)),
+    ("the space above a message's text", r"\brenderMessageAccessory\b|\baddMessageAccessory\b", ("msg_text_build",)),
+    ("Enter in the message box", r"\bonBeforeMessageSend\b|^\s*commands:", ("submit_classify", "autocomplete_enter")),
+    ("the sticker picker", r"\bstickerToDraft\b", ("composer_sticker_draft",)),
+    ("the buttons next to the message box", r"\bchatBarButton\b|\baddChatBarButton\b",
+     ("ui_site_chatbar_gift", "ui_site_chatbar_gif", "ui_site_chatbar_sticker", "ui_site_chatbar_emoji", "ui_site_chatbar_apps", "ui_site_chatbar_send")),
+    ("the server list", r"\baddServerListElement\b", ("ui_site_rail_item",)),
+    ("the account panel", r"\baccountpanel-above\b", ("ui_site_account_panel", "user_panels_child_call")),
+    ("Discord's colours", r"\bthemePluginColors\b", ("theme_resolve",)),
+    ("the message menu", USES["Message context menu"][1], ("message_menu_item", "message_menu_entry_item", "message_menu_next", "message_menu_collect")),
+    ("the menus of users, channels and servers", USES["Navigation menus"][1],
+     ("menu_user_build", "menu_user_collect", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members", "menu_channel_build",
+      "menu_gdm_build", "menu_finish", "menu_guild_build", "menu_guild_finish", "menu_guild_click", "menu_emoji_build", "menu_role_open",
+      "menu_profile_actions_build", "menu_search_result_build")),
+    ("pop-up windows", USES["Modals and redraws"][1], ("workspace_lookup",)),
+]
+
 
 def _sources(folder):
     for root, dirs, files in os.walk(folder):
@@ -73,6 +105,27 @@ def index(folder=PLUGINS):
                 name = name or (m and m.group(1))
         if literals or script:
             out[name or d] = (literals, script)
+    return out
+
+
+def hooks(names, platform, folder=PLUGINS):
+    """{plugin: (whether its own native code puts hooks in, [(what, symbols)] of HOOKS it works through)} for
+    these plugins on the platform, by the names index() gives. Own hooks go in through a NativePatch and use
+    symbols of the plugin's own; a NativePatch that only asks for one of HOOKS is not one."""
+    declared, out = set(cinder_symbols.declared(FINDERS[platform])), {}
+    for d in sorted(os.listdir(folder)):
+        native = script = ""
+        for fn, text in _sources(os.path.join(folder, d)):
+            if fn.endswith((".cpp", ".h", ".mm")):
+                native += text + "\n"
+            elif fn.endswith((".ts", ".tsx")):
+                script += text + "\n"
+        m = re.search(r'definePlugin\(\{\s*name:\s*"([^"]+)"', script)
+        name = m.group(1) if m else d
+        if name in names:
+            own = "NativePatch " in native and bool(declared & set(re.findall(r'"([a-z][a-z0-9_]*)"', native)))
+            shared = [(what, [s for s in symbols if s in declared]) for what, uses, symbols in HOOKS if re.search(uses, native + script, re.M)]
+            out[name] = own, [(what, symbols) for what, symbols in shared if symbols]
     return out
 
 

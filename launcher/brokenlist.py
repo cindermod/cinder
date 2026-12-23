@@ -3,13 +3,15 @@
 <base>/broken.json turns single plugins or parts of Cinder off for one Discord version until a Cinder
 update fixes them. It can turn nothing on and holds no addresses. The launcher asks for it each time it
 starts Discord; begin() does that beside its other work, and wait() holds the start up for ASK_SECS
-at most. An answer that comes later is kept for the next start.
+at most. An answer that comes later is kept for the next start. When the server didn't answer in time or
+couldn't be reached, starts in the hour after that still ask, but wait only DOWN_SECS.
 
 In Cinder's folder:
   broken-list.json  the newest list that checked, as signed. An older one never takes its place, and
                     it stays in use while the server can't be reached
   blocked.json      what the runtime reads (runtime/core/broken.h): that list without the entries the
                     installed Cinder already fixes
+  broken-list.down  when the server last failed to answer (seconds since 1970)
 
 A list counts only with a valid signature by the map key. Its signed bytes start with PREFIX, and a
 map's with "{", so neither passes as the other. CINDER_MAP_URL=off turns all of this off. Nothing here
@@ -23,6 +25,7 @@ import logging
 import os
 import threading
 import time
+import urllib.error
 
 import mapapply
 
@@ -33,9 +36,12 @@ KIND = "cinder-broken"
 PREFIX = b"cinder-broken-1\n"
 KEPT = "broken-list.json"
 FOR_CORE = "blocked.json"
+DOWN = "broken-list.down"
 MAX_BYTES = 48 << 10        # (the runtime reads at most 64 KB)
 MAX_ENTRIES = 200
 ASK_SECS = 2.0              # what a start waits for the server at most
+DOWN_SECS = 0.3             # and when it didn't answer within the last DOWN_FOR seconds
+DOWN_FOR = 3600
 READ_SECS = 30.0            # how long the answer may take before it is given up
 
 
@@ -147,15 +153,34 @@ def fetch(home, base, pubkey=None, opener=None, installed=None):
     return True
 
 
-class Asking:
-    """What begin() started. wait(): until the server answered, at most ASK_SECS after begin()."""
+def is_down(home, now=None):
+    """Whether the server failed to answer within the last hour."""
+    try:
+        with open(os.path.join(home, DOWN), encoding="ascii") as f:
+            return 0 <= (time.time() if now is None else now) - int(f.read(32)) < DOWN_FOR
+    except (OSError, ValueError):
+        return False
 
-    def __init__(self, thread=None):
-        self.thread, self.until = thread, time.monotonic() + ASK_SECS
+
+def _note_down(home, down):
+    with contextlib.suppress(OSError, ValueError):
+        _put(os.path.join(home, DOWN), str(int(time.time())).encode("ascii") if down else None)
+
+
+class Asking:
+    """What begin() started. wait(): until the server answered, at most `secs` after begin()."""
+
+    def __init__(self, thread=None, home=None, secs=0.0):
+        self.thread, self.home, self.until = thread, home, time.monotonic() + secs
+
+    def late(self):
+        return time.monotonic() >= self.until
 
     def wait(self):
         if self.thread:
             self.thread.join(max(0.0, self.until - time.monotonic()))
+            if self.thread.is_alive() and not is_down(self.home):    # (in that hour: it runs from the first failure)
+                _note_down(self.home, True)
 
 
 def begin(home, env=None, pubkey=None, opener=None, installed=None):
@@ -169,13 +194,21 @@ def begin(home, env=None, pubkey=None, opener=None, installed=None):
         if source != "base":       # one map or a folder was named: no server is asked
             return Asking()
 
+        down = is_down(home)
+
         def run():
+            answered = True
             try:
                 fetch(home, base, pubkey, opener, installed)
             except Exception as e:      # noqa: BLE001  (no network, 404, a bad list: the kept one stays)
+                answered = isinstance(e, (ListError, urllib.error.HTTPError))
                 log.info("off list: none taken (%s)", f"{e}" if isinstance(e, ListError) else type(e).__name__)
+            if not answered and not down:
+                _note_down(home, True)
+            elif answered and not asking.late():
+                _note_down(home, False)
         t = threading.Thread(target=run, name="cinder-off-list", daemon=True)
-        asking = Asking(t)
+        asking = Asking(t, home, DOWN_SECS if down else ASK_SECS)
         t.start()
         return asking
     except Exception as e:              # noqa: BLE001

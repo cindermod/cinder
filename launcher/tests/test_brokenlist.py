@@ -2,7 +2,7 @@
 key and a server that is a function: no network, no Discord. Run with `python -m pytest launcher/tests`
 or `python launcher/tests/test_brokenlist.py`."""
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import base64, contextlib, hashlib, io, json, os, sys, time, unittest
+import base64, contextlib, hashlib, io, json, os, sys, time, unittest, urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "patcher"))
@@ -113,9 +113,10 @@ def test_without_an_answer_the_last_list_stays(tmp_path):
 
 
 def test_nothing_at_all_changes_nothing(tmp_path):
-    for body in (OSError("no network"), b"{", signed(seed=OTHER)):
-        start(tmp_path, Server(body))
+    for body in (b"{", signed(seed=OTHER), OSError("no network")):
         assert os.listdir(str(tmp_path)) == []
+        start(tmp_path, Server(body))
+        assert set(os.listdir(str(tmp_path))) <= {bl.DOWN}
 
 
 def test_a_list_changed_on_disk_is_dropped(tmp_path):
@@ -157,6 +158,37 @@ def test_a_slow_server_holds_the_start_up_for_two_seconds_at_most(tmp_path):
         assert len(core(tmp_path)) == 1
     finally:
         bl.ASK_SECS = ask
+
+
+def test_a_server_that_is_down_holds_only_the_first_start_up(tmp_path):
+    ask, bl.ASK_SECS, down, bl.DOWN_SECS = bl.ASK_SECS, 0.6, bl.DOWN_SECS, 0.1
+    note = tmp_path / bl.DOWN
+
+    def took(server):
+        t = time.monotonic()
+        asking = start(tmp_path, server)
+        t = time.monotonic() - t
+        asking.thread.join(10)
+        return t
+    try:
+        assert down <= 0.3
+        slow = Server(signed(), delay=1.0)
+        assert took(slow) >= 0.55 and bl.is_down(str(tmp_path))
+        first = note.read_text()
+        assert took(slow) < 0.4 and len(slow.asked) == 2                # still asked
+        assert note.read_text() == first                                # the hour isn't started again
+        note.write_text(str(int(time.time()) - bl.DOWN_FOR - 1))        # an hour later
+        assert took(slow) >= 0.55
+        assert took(Server(signed(made=300))) < 0.4 and not note.exists()    # it answers again
+        took(Server(OSError("no network")))
+        assert bl.is_down(str(tmp_path))
+        took(Server(urllib.error.HTTPError("x", 404, "no list", {}, None)))  # it is there, only the list isn't
+        assert not note.exists()
+        for odd in ("", "soon", str(int(time.time()) + 9999)):          # damaged, or from a clock that was ahead
+            note.write_text(odd)
+            assert not bl.is_down(str(tmp_path))
+    finally:
+        bl.ASK_SECS, bl.DOWN_SECS = ask, down
 
 
 def test_a_folder_that_cant_be_written_stops_nothing(tmp_path):

@@ -16,6 +16,7 @@ import offlist  # noqa: E402
 import brokenlist  # noqa: E402
 import cinder_symbols  # noqa: E402
 import ed25519  # noqa: E402
+import mapimpact  # noqa: E402
 import mapkey  # noqa: E402
 
 SEED = hashlib.sha256(b"off list test key").digest()
@@ -31,9 +32,9 @@ def draft(tmp_path, *entries, **more):
     return path
 
 
-def run(*args, now=1000, ask=lambda: SEED):
+def run(*args, now=1000, ask=lambda: SEED, server="same"):
     said = []
-    code = offlist.main(list(args), ask=ask, pubkey=PUB, now=lambda: now, log=said.append)
+    code = offlist.main(list(args), ask=ask, pubkey=PUB, now=lambda: now, log=said.append, server=lambda: now if server == "same" else server)
     return code, "\n".join(said)
 
 
@@ -52,7 +53,7 @@ def test_it_says_what_is_turned_off_before_it_asks(tmp_path):
         assert "Discord changed its list of chats" in text and "Until: Cinder 0.56.0" in text
         return SEED
     path = draft(tmp_path, {**ENTRY, "plugins": ["PinDMs", "SilentTyping"]})
-    assert offlist.main(["sign", path], ask=ask, pubkey=PUB, now=lambda: 1000, log=said.append) == 0
+    assert offlist.main(["sign", path], ask=ask, pubkey=PUB, now=lambda: 1000, log=said.append, server=lambda: 1000) == 0
     m = read(tmp_path / "broken.json")
     assert m["made"] == 1000 and m["entries"][0]["plugins"] == ["PinDMs", "SilentTyping"]
 
@@ -86,6 +87,8 @@ def test_without_the_key_nothing_is_written(tmp_path):
 @pytest.mark.parametrize("change, why", [
     ({"plugins": ["NoTrack"]}, "can't be turned off"), ({"plugins": ["Settings"]}, "can't be turned off"), ({"plugins": ["Updater"]}, "can't be turned off"),
     ({"plugins": ["PinDm"]}, "no plugin"), ({"features": ["settings.pages"]}, "Cinder needs it"), ({"features": ["http.block"]}, "Cinder needs it"),
+    ({"features": ["slot.settingsFooter"]}, "Cinder needs it"), ({"symbols": ["ui_site_settings_footer"]}, "Cinder needs it"),
+    ({"symbols": ["toast_show"]}, "Cinder needs it"), ({"symbols": ["theme_current"]}, "Cinder needs it"),
     ({"features": ["nope"]}, "no feature"), ({"symbols": ["ui_div"]}, "Cinder needs it"), ({"symbols": ["nope"]}, "no symbol"),
     ({"platform": "linux"}, "platform"), ({"build": "newest"}, "build"), ({"build": None}, "build"), ({"why": ""}, "why"), ({"why": "é"}, "why"),
     ({"why": "x" * 201}, "why"), ({"why": "a\n"}, "why"), ({"fixed_in": "soon"}, "fixed_in"), ({"note": 1}, "unknown note"), ({"type": "off"}, "unknown type"),
@@ -100,7 +103,7 @@ def test_refused(tmp_path, capsys, change, why):
 
 def test_the_same_names_are_needed_here_and_in_the_runtime():
     for heading, on in (("Startup safety", True), ("Native pages", True), ("Notices:", True), ("Native plugins", False), ("Plugin element sites", False)):
-        [names] = [[n for n, *_ in group] for title, group in cinder_symbols.GROUPS if title.startswith(heading)]
+        [names] = [[n for n, *_ in group if n != "ui_site_settings_footer"] for title, group in cinder_symbols.GROUPS if title.startswith(heading)]
         assert names and all(bool(offlist.NEEDED_SYMBOLS.fullmatch(n)) == on for n in names), heading
     cpp = os.path.join(offlist.REPO, "runtime", "core", "broken.cpp")
     if os.path.exists(cpp):
@@ -108,9 +111,65 @@ def test_the_same_names_are_needed_here_and_in_the_runtime():
             text = f.read()
         body = text[text.index("bool cinder_broken_needed_symbol("):text.index("BrokenList cinder_broken_parse(")]
         prefixes, names = (re.findall(r'"([^"]+)"', re.search(k + r"\[\] = \{([^}]*)\}", body).group(1)) for k in ("kPrefixes", "kNames"))
+        assert 'name == "ui_site_settings_footer"' in body
         for n, *_ in cinder_symbols.DECLS:
-            there = not n.startswith(("ui_site_", "ui_node_")) and (n in names or n.startswith(tuple(prefixes)))
+            there = n == "ui_site_settings_footer" or not n.startswith(("ui_site_", "ui_node_")) and (n in names or n.startswith(tuple(prefixes)))
             assert there == bool(offlist.NEEDED_SYMBOLS.fullmatch(n)), n
+
+
+@pytest.mark.parametrize("plugin, symbols", [
+    ("RoleColorEverywhere", "voice_name_leaf, voice_user_row"), ("ForceOwnerCrown", "member_row_a, member_row_b, member_row_c"),
+    ("MessageLogger", "text_paint, wrapped_line_paint, shaped_line_paint, shaped_line_paint_runs, rich_text_glyph_runs"),
+    ("LoadingQuotes", "loading_tip_text"), ("PictureInPicture", "experiment_eval_bool"),
+])
+def test_a_plugin_whose_hook_stays_in_is_named_with_the_symbols(tmp_path, plugin, symbols):
+    entry = {**ENTRY, "plugins": [plugin], "symbols": []}
+    code, text = run("show", draft(tmp_path, entry))
+    assert code == 0 and f"CAREFUL: {plugin} has no hook of its own" in text and f'add to "symbols": {symbols}' in text
+    code, text = run("show", draft(tmp_path, {**entry, "symbols": symbols.split(", ")}))
+    assert code == 0 and "no hook of its own" not in text
+    if "," in symbols:                                                          # one of several isn't enough
+        assert "no hook of its own" in run("show", draft(tmp_path, {**entry, "symbols": symbols.split(", ")[:1]}))[1]
+    # named in another entry for the same Discord: fine too; for another Discord: not
+    for build, told in (("2.0.101321", False), ("2.0.5", True)):
+        code, text = run("show", draft(tmp_path, entry, {**ENTRY, "build": build, "plugins": [], "symbols": symbols.split(", ")}))
+        assert code == 0 and ("no hook of its own" in text) == told
+
+
+def test_what_stays_in_is_said_right(tmp_path):
+    def show(plugin):
+        return run("show", draft(tmp_path, {**ENTRY, "plugins": [plugin], "symbols": []}))[1]
+    assert "no hook of its own" not in show("PinDMs") and "no hook of its own" not in show("GifPaste")
+    assert "Cinder needs that one" in show("TypingTweaks")
+    assert "knows no other that it works through" in show("NoF1") and "CAREFUL" not in show("NoF1")
+    # every symbol in the table exists, and somewhere in the runtime
+    for what, _, symbols in mapimpact.HOOKS:
+        assert all(cinder_symbols.is_declared(s) for s in symbols), what
+    index = mapimpact.index()
+    assert set(mapimpact.hooks(set(index), "win")) == set(index)
+
+
+def test_a_clock_that_is_wrong_signs_nothing(tmp_path, capsys):
+    day, t = offlist.DAY, 1_800_000_000
+    out = str(tmp_path / "broken.json")
+    path = draft(tmp_path, ENTRY)
+
+    def never():
+        raise AssertionError("asked for the key")
+
+    def no(why, *more, **kw):
+        assert run("sign", path, *more, ask=never, **kw)[0] == 1
+        assert why in capsys.readouterr().err
+    no("Set the clock right", now=t + 400 * day, server=t)
+    no("Set the clock right", "--time-is-right", now=t + 400 * day, server=t)
+    no("can't be asked for the time", now=t, server=None)
+    assert not os.path.exists(out)
+    assert run("sign", path, "--time-is-right", now=t, server=None)[0] == 0
+    assert run("sign", path, now=t + day, server=None)[0] == 0                  # a day after the list in use
+    no("more than a day after the list in use", now=t + 3 * day, server=None)
+    no("the list in use was made at", now=t - day, server=t - day)              # it is from two days ahead
+    assert run("sign", path, "--time-is-right", now=t - day, server=t - day)[0] == 0
+    assert read(out)["made"] == t + day + 1                                     # and yet counts as newer
 
 
 def test_publishing(tmp_path):
