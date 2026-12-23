@@ -335,7 +335,7 @@ def verify_manifest(data, signature, namespace=b"cinder-release-json", key=None)
         # The signature names its own key, purpose and hash: none of them is taken on trust.
         if key != base64.b64decode(pinned.split()[1], validate=True):
             raise ValueError("made with another key")
-        if space != namespace or hashed not in (b"sha512", b"sha256"):
+        if space != namespace or reserved or hashed not in (b"sha512", b"sha256"):
             raise ValueError("made for something else")
         kind, public = _ssh_strings(key, 2)
         sig_kind, raw = _ssh_strings(sig, 2)

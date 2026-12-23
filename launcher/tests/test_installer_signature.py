@@ -3,6 +3,7 @@ Ed25519 against RFC 8032's test vectors, and against everything the launcher ref
 network: only these functions of the two scripts run. All keys are made up.
 """
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -72,6 +73,14 @@ def fields(blob):
     return updater._ssh_strings(blob, 5)
 
 
+def signed_with(seed, purpose=SPACE.encode(), reserved=b"", hashed=b"sha512", kind=b"ssh-ed25519"):
+    """A signature of DATA, right in itself, with any of these fields as they shouldn't be."""
+    pack = updater._ssh_string
+    about = pack(purpose) + pack(reserved) + pack(hashed)
+    raw = ed25519.sign(seed, b"SSHSIG" + about + pack(hashlib.new(hashed.strip(b"\0").decode(), DATA).digest()))
+    return armor(b"SSHSIG\0\0\0\1" + pack(pack(b"ssh-ed25519") + pack(ed25519.public_key(seed))) + about + pack(pack(kind) + pack(raw)))
+
+
 def signature_cases(every_byte):
     """(key, [(what, data, signature, whether it is good)]) for a whole signature file"""
     seed = os.urandom(32)
@@ -96,6 +105,13 @@ def signature_cases(every_byte):
             ("nothing inside", DATA, armor(b""), False), ("cut short", DATA, armor(blob[:-1]), False),
             ("something after it", DATA, armor(blob + b"x"), False), ("without its last line", DATA, good[:-40], False),
             ("something in front", DATA, b"x\n" + good, False)]
+    space = SPACE.encode()
+    out += [("made again", DATA, signed_with(seed), True), ("with SHA-256", DATA, signed_with(seed, hashed=b"sha256"), True)]
+    out += [(what, DATA, signed_with(seed, **field), False) for what, field in {
+        "a NUL after the purpose": {"purpose": space + b"\0"}, "a NUL in the purpose": {"purpose": space[:6] + b"\0" + space[6:]},
+        "a NUL after the hash": {"hashed": b"sha512\0"}, "a NUL after the kind": {"kind": b"ssh-ed25519\0"},
+        "SHA-1": {"hashed": b"sha1"}, "the hash in capitals": {"hashed": b"SHA512"}, "the purpose in capitals": {"purpose": space.upper()},
+        "something in reserved": {"reserved": b"abc"}, "a NUL in reserved": {"reserved": b"\0"}}.items()]
     for what, data, sig, ok in out:
         try:
             updater.verify_manifest(data, sig, SPACE.encode(), key=key)
@@ -140,7 +156,7 @@ def shell(tmp_path, body):
     os.chmod(bin_ / "python3", 0o755)
     (tmp_path / "run.sh").write_text('PATH=$PWD/bin:$PATH work=. man=./m log=./log CINDER_BASE_URL=https://example.test os=linux net_by=\n'
         'need() { command -v "$1" >/dev/null 2>&1; }\nvlog() { echo "$1"; }\ndie() { echo "stopped: $1"; exit 3; }\n'
-        'fetch() { cp ./sig "$2"; }\n' + s + body, encoding="utf-8", newline="\n")
+        'fetch_small() { cp ./sig "$2"; }\n' + s + body, encoding="utf-8", newline="\n")
     return subprocess.run([shutil.which("sh"), "run.sh"], cwd=tmp_path, capture_output=True, text=True, timeout=60,
                           stdin=subprocess.DEVNULL)
 
@@ -154,9 +170,14 @@ def test_install_sh_without_ssh_keygen(tmp_path):
         r = shell(tmp_path, f"release_key='{key}'\nverify_manifest\necho taken\n")
         assert "python3 checks the release signature" in r.stdout, r.stdout + r.stderr
         assert ("taken" in r.stdout, "Release signature verification failed" in r.stdout) == (good, not good), what + r.stdout + r.stderr
+    for program in ("exit 0", "echo", "echo the signature is good; exit 1"):      # a python3 that says yes to everything
+        (tmp_path / "bin/fake").write_text(f"#!/bin/sh\n{program}\n", newline="\n")
+        os.chmod(tmp_path / "bin/fake", 0o755)
+        r = shell(tmp_path, f"release_key='{key}'\npython3() {{ ./bin/fake; }}\nverify_manifest\necho taken\n")
+        assert "stopped: Release signature verification failed" in r.stdout and "taken" not in r.stdout, program + r.stdout
     for last in ("os=macos", "need() { return 1; }"):      # neither is there: it stops
         r = shell(tmp_path, f"release_key='{key}'\n{last}\nverify_manifest\necho taken\n")
-        assert "stopped: OpenSSH ssh-keygen" in r.stdout and "taken" not in r.stdout
+        assert "stopped: Setup stopped because there is no ssh-keygen" in r.stdout and "taken" not in r.stdout
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="no sh")
@@ -188,7 +209,7 @@ def test_install_ps1(tmp_path, exe):
         pytest.skip(f"no {exe}")
     b = lambda x: base64.b64encode(x).decode()      # noqa: E731
     raw, (key, files) = raw_cases(), signature_cases(False)
-    (tmp_path / "functions.ps1").write_text(PS1[PS1.index("function Ed-Int("):PS1.index("# ---- the release manifest\n")], encoding="ascii")
+    (tmp_path / "functions.ps1").write_text(PS1[PS1.index("function Ed-Int("):PS1.index("function Get-VerifiedManifest {")], encoding="ascii")
     (tmp_path / "cases.json").write_text(json.dumps({"key": key, "space": SPACE, "raw": [[b(x) for x in c[1:4]] for c in raw],
                                                      "files": [[b(x) for x in c[1:3]] for c in files]}))
     (tmp_path / "run.ps1").write_text(RUN_PS)

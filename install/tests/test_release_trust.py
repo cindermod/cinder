@@ -57,13 +57,13 @@ def test_updater_authenticates_exact_bytes(signed, monkeypatch):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
 def test_shell_authenticates_exact_bytes(signed):
     s = (signed / "install/install.sh").read_text()
-    verify = s[s.index("verify_manifest() {"):s.index("load_manifest() {")]
+    verify = s[s.index("can_ssh_verify() {"):s.index("load_manifest() {")]
     script = """work=$1
 man=$work/manifest.txt
 log=$work/log
 release_key=$2
 CINDER_BASE_URL=https://example.test
-fetch() { cp "$work/source.sig" "$2"; }
+fetch_small() { cp "$work/source.sig" "$2"; }
 die() { exit 3; }
 """ + verify + "verify_manifest\n"
     sig = signed / "manifest.txt.sig"
@@ -73,6 +73,52 @@ die() { exit 3; }
     (signed / "manifest.txt").write_bytes(b"changed")
     assert subprocess.run(cmd).returncode == 3
     assert subprocess.run(cmd[:-1] + [""]).returncode == 3      # a script without a key takes nothing
+
+
+def shell(folder, text):
+    s = (ROOT / "install/install.sh").read_text(encoding="utf-8")
+    parts = [s[s.index("# fetch_small URL"):s.index("# asset ROLE:")]]
+    script = 'work=$1 log=$1/log net_by=\nvlog() { echo "$*"; }\ndie() { echo "stopped: $*"; exit 3; }\nneed() { command -v "$1" >/dev/null; }\n'
+    return subprocess.run(["sh", "-c", script + "".join(parts) + text, "sh", str(folder)], capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
+@pytest.mark.parametrize("deadline", [False, True])
+def test_a_list_without_an_end_is_not_downloaded(tmp_path, deadline):
+    """The download is stopped, not only refused afterwards. (Made-up curl; the last one keeps to the limit.)"""
+    (tmp_path / "bin").mkdir()
+    curl = tmp_path / "bin/curl"
+    for size, good in ((40960, False), (8193, False), (8192, True)):
+        curl.write_text(f'#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\nexec head -c {size} /dev/zero >"$2"\n')
+        curl.chmod(0o755)
+        by = "net_by=$(($(date +%s) + 30))\n" if deadline else ""
+        r = shell(tmp_path, f'PATH=$work/bin:$PATH\n{by}if fetch_small https://example.test/x "$work/x" 8192; then echo taken; else echo refused; fi\n')
+        assert r.stdout.split()[-1] == ("taken" if good else "refused"), r.stdout + r.stderr
+        assert (tmp_path / "x").stat().st_size == 8192
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
+def test_the_version_has_three_numbers(tmp_path):
+    for version, good in {"1.2.3": 1, "10.20.30": 1, "": 0, "1": 0, "1.2": 0, "1.2.3.4": 0, "1..3": 0, ".2.3": 0, "1.2.": 0, "1.2.x": 0, "...": 0}.items():
+        (tmp_path / "source").write_text(f"cinder\t1\nversion\t{version}\nbuild\tx\n")
+        r = shell(tmp_path, 'CINDER_BASE_URL=/made-up\ncheck_base() { :; }\nfetch_small() { cp "$work/source" "$2"; }\nload_manifest\necho "taken $release"\n')
+        assert (f"taken {version}" if good else "stopped: Setup stopped because the release has no valid version") in r.stdout, version + r.stdout + r.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
+@pytest.mark.parametrize("says,fits", [
+    ('Unsupported operation for -Y: "x"', True), ("ssh-keygen: unknown option -- Y", False),
+    ("ssh-keygen: invalid option -- 'Y'", False), (None, False)])
+def test_an_old_ssh_keygen_counts_as_missing(tmp_path, says, fits):
+    tool = tmp_path / "ssh-keygen"
+    if says:
+        tool.write_text(f"#!/bin/sh\ncat >&2 <<'E'\n{says}\nusage: ssh-keygen [-O option]\nE\nexit 1\n")
+        tool.chmod(0o755)
+    s = (ROOT / "install/install.sh").read_text(encoding="utf-8")
+    text = s[s.index("can_ssh_verify() {"):s.index("load_manifest() {")].replace("/usr/bin/ssh-keygen", str(tool))
+    script = 'release_key=x man=/made-up log=/dev/null net_by= CINDER_BASE_URL=https://example.test\nfetch_small() { echo asked; exit 0; }\ndie() { echo "stopped: $*"; exit 3; }\n'
+    out = subprocess.run(["sh", "-c", script + text + "verify_manifest\n"], capture_output=True, text=True).stdout
+    assert out == "asked\n" if fits else out.startswith("stopped: Setup stopped because there is no ssh-keygen"), out
 
 
 def test_signature_failure_precedes_json_decoding(signed):

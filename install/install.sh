@@ -997,6 +997,22 @@ check_base() {
 # The base install.conf keeps: not one from the environment (a test server, a local folder).
 saved_base() { [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] && printf '%s' "$CINDER_BASE_URL"; return 0; }
 
+# fetch_small URL DEST MAX: fetch for a file of at most MAX bytes (a multiple of 512). More of it is never written.
+fetch_small() {
+   net_max=$3
+   fetch "$1" "$2"
+   fs_rc=$?
+   net_max=
+   [ "$fs_rc" = 0 ] || return "$fs_rc"
+   [ "$(wc -c <"$2")" -le "$3" ] || { vlog "more than $3 bytes"; return 1; }
+}
+
+# limited COMMAND...: it can't write files over net_max bytes, if that is set.
+LIMIT='ulimit -f "$1" 2>/dev/null; shift; exec "$@"'
+limited() {
+   if [ -n "${net_max:-}" ]; then sh -c "$LIMIT" sh $((net_max / 512)) "$@"; else "$@"; fi
+}
+
 # fetch URL DEST: one file, https only. With --dry-run, local paths and fixture folders stand in.
 fetch() {
    f_url=$1 f_dest=$2
@@ -1032,7 +1048,7 @@ fetch() {
       else wget_https "$f_url" "$f_dest"; fi
       return
    fi
-   if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
+   if need curl; then limited curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget_https "$f_url" "$f_dest"; fi
 }
 
@@ -1051,7 +1067,7 @@ wget_https() {
          wh_left=$((net_by - $(date +%s)))
          [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
          by_deadline wget -q --https-only --secure-protocol="$wh_tls" $wh_steps --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
-      else wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+      else limited wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
       wh_rc=$?
       LC_ALL=C sed -n 's!^ *\(HTTP/[0-9.]\{1,3\} [0-9]\{3\}\).*!\1!p' "$work/wget.txt" >>"$log"
       wh_to=$(tr -d '\r' <"$work/wget.txt" | LC_ALL=C sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
@@ -1093,7 +1109,8 @@ wget_fits() { wget --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --ver
 # by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
 # counts silence. (Not timeout(1): macOS and small systems have none.)
 by_deadline() {
-   "$@" &
+   if [ -n "${net_max:-}" ]; then sh -c "$LIMIT" sh $((net_max / 512)) "$@" &
+   else "$@" & fi
    step_pid=$!   # cleanup ends it too
    while kill -0 "$step_pid" 2>/dev/null; do
       if [ "$(date +%s)" -ge "$net_by" ]; then
@@ -1183,7 +1200,7 @@ download() {
 }
 
 # ---- the release manifest (manifest.txt: tab-separated records, see make_manifest.py)
-# 0 when ssh-keygen is there, and isn't one from before 8.1, which can't check signatures.
+# can_ssh_verify: whether ssh-keygen is there and can check signatures (OpenSSH before 8.1 has no -Y).
 can_ssh_verify() {
    [ -x /usr/bin/ssh-keygen ] || return 1
    case $(/usr/bin/ssh-keygen -Y x 2>&1 </dev/null) in *"option -- Y"* | *"option -- 'Y'"*) return 1 ;; esac
@@ -1191,7 +1208,7 @@ can_ssh_verify() {
 
 # ssh_verify_py KEY PURPOSE FILE SIGNATURE: the same with python3, for a Linux without ssh-keygen. Ed25519 as in
 # RFC 8032 and OpenSSH's PROTOCOL.sshsig, checking only (as patcher/ed25519.py and launcher/updater.py, which
-# aren't here yet). launcher/tests/test_installer_signature.py has the official test vectors.
+# aren't here yet). It says "the signature is good": ending with 0 alone is no yes. launcher/tests/test_installer_signature.py has the official test vectors.
 ssh_verify_py() {
    python3 -I - "$@" <<'PY'
 import base64, hashlib, sys
@@ -1240,7 +1257,7 @@ def check(pinned, purpose, data, armored):
     if blob[:10] != b"SSHSIG\0\0\0\1": raise ValueError("not a version 1 SSH signature")
     key, space, reserved, hashed, sig = fields(blob[10:], 5)
     if key != base64.b64decode(pinned.split()[1], validate=True): raise ValueError("made with another key")
-    if space != purpose.encode() or hashed not in (b"sha512", b"sha256"): raise ValueError("made for something else")
+    if space != purpose.encode() or reserved or hashed not in (b"sha512", b"sha256"): raise ValueError("made for something else")
     (kind, public), (sig_kind, raw) = fields(key, 2), fields(sig, 2)
     if kind != b"ssh-ed25519" or sig_kind != kind: raise ValueError("not an Ed25519 signature")
     parts = space, reserved, hashed, hashlib.new(hashed.decode(), data).digest()
@@ -1249,6 +1266,7 @@ try:
     check(sys.argv[1], sys.argv[2], *(open(name, "rb").read() for name in sys.argv[3:]))
 except Exception as e:
     sys.exit(f"release signature: {e}")
+print("the signature is good")
 PY
 }
 
@@ -1256,13 +1274,14 @@ verify_manifest() {
    [ -n "$release_key" ] || die "This script has no release key, so it can't check a release"
    if can_ssh_verify; then vm_by=ssh
    elif [ "$os" = linux ] && need python3; then vm_by=python
-   else die "OpenSSH ssh-keygen with -Y support is required"
+   else die "Setup stopped because there is no ssh-keygen that can check a release (OpenSSH 8.1 or newer). On Ubuntu and Debian it is in the package openssh-client, elsewhere in openssh."
    fi
-   fetch "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 2>>"$log" ||
+   fetch_small "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 16384 2>>"$log" ||
       die "could not download the release signature${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
    if [ "$vm_by" = python ]; then
       vlog "no ssh-keygen that can check signatures: python3 checks the release signature"
-      ssh_verify_py "$release_key" cinder-release-text "$man" "$man.sig" >>"$log" 2>&1 || die "Release signature verification failed"
+      vm_said=$(ssh_verify_py "$release_key" cinder-release-text "$man" "$man.sig" 2>>"$log") && [ "$vm_said" = "the signature is good" ] ||
+         die "Release signature verification failed"
       return 0
    fi
    printf 'cinder %s\n' "$release_key" >"$work/allowed" || die "Could not prepare release verification"
@@ -1273,13 +1292,18 @@ verify_manifest() {
 load_manifest() {
    check_base
    man=$work/manifest.txt
-   fetch "${CINDER_BASE_URL%/}/manifest.txt" "$man" 2>>"$log" ||
+   fetch_small "${CINDER_BASE_URL%/}/manifest.txt" "$man" 4194304 2>>"$log" ||
       die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
    case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
-   case $release in '' | *[!0-9.]*) die "Setup stopped because the release has no valid version number." ;; esac
+   case $release in
+      *[!0-9.]* | .* | *. | *..* | *.*.*.*) release= ;;
+      *.*.*) ;;
+      *) release= ;;
+   esac
+   [ -n "$release" ] || die "Setup stopped because the release has no valid version number."
    vlog "manifest: Cinder $release ($release_build)"
 }
 
