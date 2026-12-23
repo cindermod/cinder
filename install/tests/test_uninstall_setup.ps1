@@ -53,5 +53,20 @@ foreach ($Purge in $false, $true) {
     Check "both downloaded Discords stay$(if ($Purge) { ', with -Purge' })" ($there -eq 'builds phoenix' -and (Test-Path -LiteralPath (Join-Path $h 'builds\mine\.cinder-phoenix')))
     Check "and it says which folder stayed$(if ($Purge) { ', with -Purge' })" (@($script:Left | Where-Object { $_ -eq $script:BuildsDir }).Count -eq 1)
 }
+# the same in app and app.prev: both stay and are named, and what is left of app is no installed Cinder
+foreach ($Purge in $false, $true) {
+    $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome
+    $script:AppDir = Join-Path $h 'app'; $script:BuildsDir = Join-Path $h 'builds'; $script:Record = @{}
+    foreach ($d in 'app', 'app.prev') {
+        New-Item -ItemType Directory -Path (Join-Path $h "$d\mine") | Out-Null
+        [IO.File]::WriteAllText((Join-Path $h "$d\mine\.cinder-phoenix"), 'x')
+        [IO.File]::WriteAllText((Join-Path $h "$d\version.txt"), '1.0')
+    }
+    Remove-Cinder
+    $with = if ($Purge) { ', with -Purge' } else { '' }
+    Check "a downloaded Discord in app and app.prev stays$with" (@('app', 'app.prev' | Where-Object { Test-Path -LiteralPath (Join-Path $h "$_\mine\.cinder-phoenix") }).Count -eq 2)
+    Check "app doesn't count as an installed Cinder any more$with" (-not (Test-Path -LiteralPath (Join-Path $h 'app\version.txt')))
+    Check "and both are named, each once$with" ((@($script:Left | Sort-Object) -join '|') -eq "$($script:AppDir)|$($script:AppDir).prev")
+}
 "what the test made is in $top"
 exit $fail

@@ -149,4 +149,10 @@ bool holds(const std::wstring& folder, const Discord& d) {
     return !d.folder.empty() && (in(d.folder, folder) != kNo || in(folder, d.folder) != kNo);
 }
 
+// One more line for `left`, the folders the last words name, unless it is there already (a whole line: app is also
+// how app.prev starts).
+void name(std::wstring& left, const std::wstring& dir) {
+    if ((left + L"\n").find(L"\n" + dir + L"\n") == std::wstring::npos) left += L"\n" + dir;
+}
+
 }  // namespace kept

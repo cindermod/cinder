@@ -84,6 +84,10 @@ int main() {
     file(home + L"\\install.json", "{\"phoenix_owned\": \"C:\\\\");
     check("install.json is broken", !downloaded(home).known);
 
+    std::wstring left;
+    for (const wchar_t* d : {L"C:\\x\\app.prev", L"C:\\x\\app", L"C:\\x\\app.prev", L"C:\\x\\app"}) name(left, d);
+    check("app is named beside app.prev, each once", left == L"\nC:\\x\\app.prev\nC:\\x\\app");
+
     for (auto& f : files) DeleteFileW(f.c_str());
     for (size_t i = made.size(); i-- > 0;) RemoveDirectoryW(made[i].c_str());
     check("cleaned up", !exists(root));

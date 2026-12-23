@@ -1986,7 +1986,13 @@ function Remove-Cinder {
         $in = if ($kept) { In-Folder $kept $d } else { $false }
         # (a marker without a record: a Discord it downloaded there earlier)
         $marked = @(Get-ChildItem -LiteralPath $d -Recurse -Force -Filter '.cinder-phoenix' -ErrorAction SilentlyContinue).Count -gt 0
-        if ($in -or $marked -or ($null -eq $in -and (Holds-Discord $d ''))) { Log "left alone: $d (a Discord that Cinder downloaded is in there)"; $script:Left += $d; continue }
+        if ($in -or $marked -or ($null -eq $in -and (Holds-Discord $d ''))) {
+            Log "left alone: $d (a Discord that Cinder downloaded is in there)"; $script:Left += $d
+            # what is left of app is no Cinder any more
+            $vt = Join-Path $d 'version.txt'
+            if ($d -eq $script:AppDir -and (Test-Path -LiteralPath $vt)) { Act "remove $vt" { Remove-Item -LiteralPath $vt -Force } }
+            continue
+        }
         Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force }
     }
     foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {

@@ -636,7 +636,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     auto spared = [&](const std::wstring& dir, bool own) {   // own: Cinder's folders, kept only when it is certainly in there
         if (discord_goes) return false;
         if (own ? !kept::inside(dir, discord) : !kept::holds(dir, discord)) return false;
-        if (left.find(dir) == std::wstring::npos) left += L"\n" + dir;
+        kept::name(left, dir);
         return true;
     };
     auto drop = [&](const std::wstring& dir) { if (!spared(dir, true)) remove_tree(dir); };
