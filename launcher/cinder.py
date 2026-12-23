@@ -559,6 +559,10 @@ def prune(out, keep, protect, source=None):
         log.warning("no old build is removed: %s and %s are the same folder, or one is in the other", out, source)
         return
     for path in builds_to_prune(out, keep, protect):
+        found = buildinfo.discord_in(path)
+        if found:   # (put there with install.ps1 -Dir)
+            log.warning("the old build %s stays: a copy of Discord's app is in %s", path, found)
+            continue
         log.info("removing old build %s", path)
         shutil.rmtree(path, ignore_errors=True)
 

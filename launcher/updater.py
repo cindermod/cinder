@@ -32,6 +32,7 @@ import base64, contextlib, hashlib, json, os, re, shutil, stat, sys, tempfile, t
 if not getattr(sys, "frozen", False):
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
 import net  # noqa: E402  (every https request)
+from buildinfo import discord_in as _discord_in, is_link as _is_link  # noqa: E402
 
 SCHEMA = 1
 DEFAULT_BASE = "https://cinder.inimi.dev/dl"   # the installers' default (install.ps1 $CinderDefaultBase)
@@ -188,7 +189,6 @@ def now_iso(t=None):
 
 # "0.3.1+1a2b3c4-dirty"; no / or \, and no dot at the end (Windows drops it from a folder name)
 VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:[+-][0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
-DISCORD_BUILD_RE = re.compile(r"phoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?")   # as is_build_name in installer.cpp
 
 
 def parse_version(v):
@@ -789,22 +789,14 @@ def _stage_entry(name):
     return name.endswith((".new", ".old")) and bool(VERSION_RE.fullmatch(name[:-4]))
 
 
-def _is_link(path):
-    """A symbolic link, a junction, or anything else that leads somewhere else. True when that can't be told."""
-    try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
-
-
 def _clear(paths, path):
-    """Deletes one of Cinder's own folders in updates, as another one takes its name. OSError when updates is a link: nothing
-    is deleted behind one."""
+    """Deletes one of Cinder's own folders in updates, as another one takes its name. OSError when updates is a link (nothing
+    is deleted behind one) or somebody has put a copy of Discord's app in that folder (install.ps1 -Dir)."""
     if _is_link(paths.updates):
         raise OSError(f"{paths.updates} is a link. Delete the link, then update again.")
+    found = _discord_in(path)
+    if found:
+        raise OSError(f"A copy of Discord's app is in {found}. Move it somewhere else, then update again.")
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -823,7 +815,7 @@ def _prune_stages(paths, keep):
     keep = {os.path.normcase(v) for v in keep if isinstance(v, str)}
     for name in os.listdir(paths.updates):
         path = os.path.join(paths.updates, name)
-        if _stage_entry(name) and os.path.normcase(name) not in keep and not _is_link(path):
+        if _stage_entry(name) and os.path.normcase(name) not in keep and not _is_link(path) and not _discord_in(path):
             shutil.rmtree(path, ignore_errors=True)
 
 
@@ -1427,22 +1419,6 @@ def _settle(paths):
 
 
 # ---------------------------------------------------------------- swap and roll back
-
-def _discord_in(folder):
-    """The first folder in FOLDER (or that one) that has a copy of Discord's app, or can't be read; None without one. The same
-    signs as the installers' is_phoenix: the marker, Discord's own state, .cinder-keep, or a build. No link is followed."""
-    if _is_link(folder) or not os.path.isdir(folder):
-        return None
-    try:
-        with os.scandir(folder) as it:
-            names = {e.name.lower(): e.path for e in it}
-    except OSError:
-        return folder
-    if names.keys() & {".cinder-phoenix", ".cinder-keep"} or os.path.isfile(os.path.join(folder, "install-state", "phoenix.toml")) or any(
-            DISCORD_BUILD_RE.fullmatch(n) and os.path.isdir(p) for n, p in names.items()):
-        return folder
-    return next(filter(None, map(_discord_in, names.values())), None)
-
 
 def swap_in(paths, version, *, expected=None):
     """updates\\<v>\\app -> app.new -> app, the old app kept as app.prev. On any failure app is as

@@ -287,6 +287,23 @@ def test_prune_never_removes_protected(tmp_path):
     assert got == ["phoenix-2.0.2"]
 
 
+def test_no_build_with_discords_app_in_it_is_deleted(tmp_path, capsys):
+    """Somebody put it into the folder of a build with install.ps1 -Dir."""
+    pytest.importorskip("pefile")
+    import update
+    out = str(tmp_path / "builds")
+    for n in ("phoenix-2.0.5", "phoenix-2.0.6", "phoenix-2.0.7", "phoenix-2.0.4.partial", "phoenix-2.0.8.partial"):
+        write(os.path.join(out, n, "build.json"), "{}")
+    for n in ("phoenix-2.0.5/mine/.cinder-phoenix", "phoenix-2.0.7/mine/install-state/phoenix.toml", "phoenix-2.0.4.partial/phoenix-2.0.4/Discord.exe"):
+        write(os.path.join(out, *n.split("/")), "x")
+    cinder.prune(out, keep=0, protect=("phoenix-2.0.7", "phoenix-2.0.8.partial"))
+    assert sorted(os.listdir(out)) == ["phoenix-2.0.4.partial", "phoenix-2.0.5", "phoenix-2.0.7", "phoenix-2.0.8.partial"]
+    assert "Discord's app" in update.clear_partial(os.path.join(out, "phoenix-2.0.4.partial"))
+    assert update.swap_in(os.path.join(out, "phoenix-2.0.8.partial"), os.path.join(out, "phoenix-2.0.7")) == update.SWAP_FAILED
+    assert "FAILED: a copy of Discord's app is in" in capsys.readouterr().out
+    assert sorted(os.listdir(out)) == ["phoenix-2.0.4.partial", "phoenix-2.0.5", "phoenix-2.0.7"]
+
+
 def test_nothing_is_built_or_pruned_where_discord_is(tmp_path):
     import update
     discord, builds = tmp_path / "Discord", tmp_path / "builds"

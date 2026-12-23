@@ -117,6 +117,9 @@ def clear_partial(tmp):
     (a file in it held open): the build stops, as the copy into it would fail."""
     if not os.path.exists(tmp):
         return None
+    found = buildinfo.discord_in(tmp)
+    if found:
+        return f"a copy of Discord's app is in {found}: move that somewhere else"
     errors = []
     shutil.rmtree(tmp, onerror=lambda f, p, ei: errors.append(f"{p}: {ei[1]}"))
     if not os.path.exists(tmp):
@@ -130,6 +133,11 @@ def swap_in(tmp, dst):
     the new one can't take its place: then the old build is put back, so dst is not left missing.
     tmp is gone either way."""
     old = None
+    found = buildinfo.discord_in(dst)   # (put there with install.ps1 -Dir: it would go with the old build)
+    if found:
+        shutil.rmtree(tmp, ignore_errors=True)
+        print(f"[swap] FAILED: a copy of Discord's app is in {found}. Move it somewhere else, then start Cinder again")
+        return SWAP_FAILED
     if os.path.exists(dst):
         # a name of its own: a backup left from an earlier swap in the same second is not "in use"
         stamp, n = int(time.time()), 0
@@ -160,7 +168,7 @@ def swap_in(tmp, dst):
             print(f"[swap] FAILED: the new build could not be put in {dst} ({e}), and the previous build could "
                   f"not be put back ({e2}): it is in {old}; close Discord and start Cinder again")
         return SWAP_FAILED
-    if old:
+    if old and not buildinfo.discord_in(old):
         shutil.rmtree(old, ignore_errors=True)
     return 0
 
