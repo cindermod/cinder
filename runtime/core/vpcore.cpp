@@ -14,6 +14,7 @@
 #include <shlobj.h>
 #include <intrin.h>
 #else
+#include "platform/linux/crash_log.h"
 #include <dlfcn.h>
 #include <sys/file.h>
 #include <sys/mman.h>
@@ -789,6 +790,7 @@ extern "C" void cinder_linux_init() {
     }
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
+    if (g_log) cinder_crash_log_install(fileno(g_log));
     if (second) return;
     // Before Phoenix makes its keyboard. Like every hook, only when crash reports are off (vp_main).
     if (g_crash_off) linux_keys_install();

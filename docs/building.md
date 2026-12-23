@@ -150,6 +150,11 @@ belongs to the user. A channel's folder in it (`ptb`, `canary`) may not: behind 
 and never in another way: they open it without following a link, look at the open file, and use that same handle for everything.
 The two installers can't do that in their languages. They write a new file and give it the log's name, which never follows a link.
 
+A crash of Discord on Linux leaves lines that begin with `crash:` in `vpcore.log` (`runtime/platform/linux/crash_log.cpp`): the
+signal, the thread, and where it was and what called it as offsets (`Phoenix+0x1234`, `libcinder.so+0x56`). Nothing from memory
+is in them. Some of the callers can be left from earlier calls. They are written in the signal handler, so only system calls are
+allowed there, and then the crash goes on to whoever else handles it.
+
 To see ids while debugging, make an empty file `log-ids.txt` in Cinder's folder, beside the log, and restart Discord. The first
 line then says not to share it.
 

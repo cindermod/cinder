@@ -115,6 +115,22 @@ check $rc "what was set just before quitting is saved"
 rc=0; ! readelf --dyn-syms -W out/libcinder.so | grep -q ' UND __cxa_atexit[@ ]' || rc=1
 check $rc "no global of Cinder's is destroyed at exit"
 
+# ---- a crash: one report in the log, and the program still ends (or its own handler runs) as without Cinder
+for how in "null 139" "null-handler 139" "abort 134" "raise 139"; do
+  name="crash-${how% *}"
+  start "$name" crash "${how% *}"
+  log="$dir/$name/data/vpcore.log"
+  signal=SIGSEGV; at="at Phoenix\+0x[0-9a-f]+, address 0x8, thread [0-9]+ \(phoenix\)$"
+  case $how in abort*) signal=SIGABRT at='at libc\.so\.6\+0x' ;; raise*) at='at libc\.so\.6\+0x[0-9a-f]+, thread' ;; esac
+  rc=0
+  [ "$(cat "$dir/$name/status")" = "${how#* }" ] && [ "$(grep -c 'crash: SIG' "$log")" = 1 ] &&
+    grep -qE "^[0-9:.]{12} crash: $signal \\(code -?[0-9]+\\) $at" "$log" &&
+    grep -qE 'crash:   called from( [A-Za-z0-9._+-]+\+0x[0-9a-f]+)+$' "$log" && grep -q 'called from.* libc\.so\.6+' "$log" || rc=1
+  case $how in null-handler*) grep -q 'own handler' "$dir/$name/out" || rc=1 ;; esac
+  [ $rc = 0 ] || { cat "$dir/$name/status" "$dir/$name/out"; grep crash: "$log" || true; }
+  check $rc "a crash ($how) is in the log, and goes on to who else handles it"
+done
+
 # Crash reports that can't be turned off: no hook at all, the keyboard's included.
 mkdir "$dir/nogate"
 ln -s "$PWD/out/libcinder.so" "$dir/nogate/libcinder.so"
