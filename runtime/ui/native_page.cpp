@@ -318,7 +318,9 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         return;
     }
     const PluginDef* p = plugin_at(plugin_of(a));
-    if (kind_of(a) == K_ENABLE && p) {
+    if (kind_of(a) == K_ENABLE && p && p->off) {
+        // turned off for this version of Discord: the saved choice stays
+    } else if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
         vp_log("native page: %s enabled -> %d%s", p->name, (int)checked, ok ? "" : " (not saved)");
     } else if (kind_of(a) == K_BOOL && p) {
@@ -2332,8 +2334,10 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     bool has = !p.options.empty() || !p.components.empty();
     icon_action(head, pooled(std::string("cinder-ex-") + p.name), has ? "Settings" : "CircleInformation",
                 has ? "Settings" : "Info", action(K_EXPAND, i));
-    add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
+    if (p.off) add_label(head, "Off", 14, 600, g_look.muted);   // no switch: the saved choice counts again later
+    else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
     add_div(c, head);
+    if (p.off) add_label(c, p.off, 13, 600, g_look.text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     add_div(r, c);
 }
@@ -2352,6 +2356,7 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
 }
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
+    if (p.off) add_label(c, p.off, 14, 600, g_look.text);
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);

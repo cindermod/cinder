@@ -11,6 +11,7 @@
 // clicks are queued to the "cinder-js" thread, which also runs timers and promise jobs; only menu
 // building (UI thread, synchronous by nature) calls in directly. Each call has a time budget
 // enforced by the interrupt handler, so a looping plugin cannot freeze Phoenix.
+#include "core/broken.h"
 #include "core/js.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
@@ -891,7 +892,7 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
-// before hostInfo. Nothing about the account or the user is in it.
+// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
 // in): js/cinder.js's feature "message.cancel".
 std::atomic<bool> g_composer_at_enter{false};
@@ -916,7 +917,10 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 #else
     const char* arch = "unknown";
 #endif
-    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"}";
+    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
+    const BrokenList& off = cinder_broken();
+    if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
+    s += "}";
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
 
@@ -1213,6 +1217,10 @@ void register_plugins() {
         d.description = keep(p.value("description", ""));
         for (const json& a : p["authors"]) d.authors.push_back(keep(a.get<std::string>()));
         d.enabledByDefault = p.value("enabledByDefault", false);
+        if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off
+            d.off = keep(p["off"].get<std::string>());
+            cinder_plugin_block(d.name);
+        }
         for (const json& o : p["options"]) {
             int t = o.value("type", -1);
             OptionType ot;
@@ -1434,7 +1442,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/vencordImport\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/vencordImport\"; import \"cinder/offNotice\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;

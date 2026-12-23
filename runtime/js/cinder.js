@@ -46,7 +46,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "activities canvas collate fileTypes host keys markdown rest stores timers ui url welcome",
+        "cinder": "activities canvas collate fileTypes host keys markdown offNotice rest stores timers ui url vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -187,7 +187,10 @@
     //   when all of the feature's functions are there, else "no". A feature without functions of its
     //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
     //   and has every plugin's C++.
-    let hostInfo = null, listedStates = null, featureState = {};
+    // hostInfo().off: what this version of Discord broke, turned off until Cinder is updated
+    // (core/broken.h): { plugins: { name: why }, features: { name: why } }. Those features are "missing".
+    let hostInfo = null, listedStates = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map();
+    const whyMap = v => new Map(v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v).filter(([, why]) => typeof why === "string") : []);
     function deepFreeze(v) {
         if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
         return v;
@@ -203,6 +206,8 @@
         // hostInfo() hands a plugin can't change what Cinder believes the host can do.
         hostInfo = info && deepFreeze(info);
         listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? Object.freeze({ ...info.features }) : null;
+        offPlugins = whyMap(info?.off?.plugins);
+        offFeatures = whyMap(info?.off?.features);
         featureState = {};
         for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
         // The desktop core stops a message at Enter (ui/composer.cpp) only where its hook is in.
@@ -213,7 +218,7 @@
         }
     }
     readHost();
-    const hostState = f => listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
+    const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
     // "starting" counts: Discord hasn't loaded that part yet, and nothing is said about it.
     const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
     // A host that lists its features has the whole contract, the answers to __cinder.http
@@ -300,10 +305,25 @@
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
     function hostUsable(p) {
+        if (offPlugins.has(p.name) && !p.required) return false;
         if (requiredFeatures(p).some(f => !hostHas(f))) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
         return !entries.length || entries.some(hostHas);
+    }
+    // Why the plugin is off in this version of Discord, as its settings page says it; undefined when it isn't.
+    function offLine(p) {
+        if (p.required || hostUsable(p)) return undefined;
+        const f = [...requiredFeatures(p), ...entryFeatures(p)].find(x => offFeatures.has(x));
+        const why = offPlugins.get(p.name) ?? offFeatures.get(f);
+        if (why === undefined) return undefined;
+        return `Off in this version of Discord${why ? `: ${why.replace(/[.\s]+$/, "")}` : ""}. It comes back by itself.`;
+    }
+    // The plugins that are off for that, though the user has them on: [{ name, protects }].
+    const offWanted = () => plugins.filter(p => offLine(p) !== undefined && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
+    function savedOn(p) {
+        const v = N.settingGet(p.name, "enabled");
+        return v === "true" || (v !== "false" && !!p.enabledByDefault);
     }
     // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
     // nothing is missing (always on a desktop core).
@@ -321,7 +341,7 @@
     const host = {
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
-        usable: hostUsable, notes: hostNotes,
+        usable: hostUsable, notes: hostNotes, offWanted,
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
@@ -2195,7 +2215,7 @@
         // Metadata for the native plugin registry and settings page. Where the host lacks something
         // a plugin uses, also notes (its settings page shows them, one line each) and, when it can't
         // run here at all, unusable: true (its switch is off and can't be used). Neither is there
-        // when nothing is missing.
+        // when nothing is missing. off: why this version of Discord has the plugin off (core/broken.h).
         describe() {
             for (const p of plugins) refreshHidden(p.settings);
             return JSON.stringify(plugins.map(p => ({
@@ -2203,6 +2223,7 @@
                     const notes = hostNotes(p);
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
+                ...(offLine(p) ? { off: offLine(p) } : {}),
                 // Only for a host that draws the settings itself: which of Discord's rows it can hide.
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
