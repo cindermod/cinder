@@ -1,0 +1,410 @@
+"""mapneeds.py (what a map must have), its exceptions, and startcheck.py. The list is held against the runtime's sources."""
+import json
+import os
+import re
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+RUNTIME = os.path.join(REPO, "runtime")
+sys.path.insert(0, HERE)
+import allmaps as am  # noqa: E402  (also puts patcher/ on sys.path)
+import cinder_symbols  # noqa: E402
+import mapneeds as mn  # noqa: E402
+import mapsign  # noqa: E402
+import startcheck  # noqa: E402
+from mapapply import FINDERS  # noqa: E402
+
+SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "core/inline_icons.cpp")
+MAC = "platform/mac/"
+SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
+    "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp"),
+    "linux": SHARED,
+    "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp"))
+    + ("ui/native_page.cpp", "core/context_menu.cpp"),
+}
+
+
+# --- which names the runtime asks for
+
+MACROS = {"win": {"_WIN32"}, "linux": {"__linux__"}, "osx": {"__APPLE__"}}
+SYMBOL = re.compile(r"\b(?:cinder_symbol\w*|cinder_hook|pre_hook|decor_pre_hook|hook_sret)\s*\(\s*([^,;()]+)")
+FIELD = re.compile(r"\bcinder_field\w*\s*\(\s*([^,;()]+)")
+# what the loops over a table call the name they are at, and what the helpers' own declarations look like
+LOOPS = {"sym", "s", "name", "f.sym", "f.name", "d.name", "names[i]", "const char* name"}
+PREFIXES = ("ui_", "ui_site_", "ui_site_chatbar_")               # snprintf(sym, sizeof sym, "ui_site_%s", s.name)
+
+
+def about(cond, platform):
+    """True or False for a condition about the platform, None for any other."""
+    if not re.fullmatch(r"\s*!?\s*defined\s*\(?\s*\w+\s*\)?(\s*(&&|\|\|)\s*!?\s*defined\s*\(?\s*\w+\s*\)?)*\s*", cond):
+        return None
+    either = []
+    for part in cond.split("||"):
+        every = [(name in MACROS[platform]) != bool(no) if name in set().union(*MACROS.values()) else None
+                 for no, name in re.findall(r"(!?)\s*defined\s*\(?\s*(\w+)", part)]
+        either.append(False if False in every else None if None in every else True)
+    return True if True in either else None if None in either else False
+
+
+def for_platform(text, platform):
+    """text without comments, and without what only other platforms compile."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    out, stack = [], []                                         # stack: [is this branch in, was an earlier one surely in]
+    for line in text.split("\n"):
+        d = re.match(r"\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)", line)
+        if not d:
+            if all(here for here, _ in stack):
+                out.append(re.sub(r'^((?:[^"/]|"(?:[^"\\]|\\.)*"|/(?!/))*)//.*', r"\1", line))
+            continue
+        word, cond = d[1], d[2].split("//")[0]
+        if word in ("ifdef", "ifndef"):
+            word, cond = "if", ("!" if word == "ifndef" else "") + f"defined({cond.strip()})"
+        if word == "endif":
+            stack.pop()
+        elif word == "else":
+            stack[-1] = (not stack[-1][1], True)
+        else:
+            yes, before = about(cond, platform), False if word == "if" else stack.pop()[1]
+            stack.append((not before and yes is not False, before or yes is True))
+    assert not stack
+    return "\n".join(out)
+
+
+def asked(text, platform, where=""):
+    """The names the source asks for on the platform: symbols as they are, fields with a #."""
+    text = for_platform(text, platform)
+    declared, out = set(cinder_symbols.declared(FINDERS[platform])), set()
+    for mark, rx in (("", SYMBOL), ("#", FIELD)):
+        for arg in (a.strip() for a in rx.findall(text)):
+            if re.fullmatch(r'"[a-z0-9_]+"', arg):
+                if mark or arg[1:-1] in declared:
+                    out.add(mark + arg[1:-1])
+            else:
+                assert arg in LOOPS, f"{where} looks up {arg!r}: this test can't tell which names that is, so teach it"
+    prefixes = [""] + [p for p in PREFIXES if f'"{p}%s"' in text]
+    for word in re.findall(r'"([a-z][a-z0-9_]*)"', text):       # the tables: every declared name in quotes counts
+        out.update(p + word for p in prefixes if p + word in declared)
+    if re.search(r"\bcinder_field\w*\(\s*(?:[df]\.name|names\[)", text):
+        out.update("#" + n for n in re.findall(r'\{\s*"([a-z][a-z0-9]*_[a-z0-9_]+)",\s*(?:&k|0x|\d)', text))
+        for table in re.findall(r"\bnames\[\w*\]\s*=\s*\{([^}]*)\}", text):
+            out.update("#" + n for n in re.findall(r'"([a-z0-9_]+)"', table))
+    return out
+
+
+def runtime_asks(platform):
+    out = set()
+    for f in SOURCES[platform]:
+        with open(os.path.join(RUNTIME, f), encoding="utf-8") as src:
+            out |= asked(src.read(), platform, f)
+    if platform == "win":                                       # vpcore.cpp has much more: only its table of paint hooks
+        with open(os.path.join(RUNTIME, "core", "vpcore.cpp"), encoding="utf-8") as src:
+            table = re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', src.read())
+        out |= set(re.findall(r'"([a-z_]+)"', table[1]))
+    return out
+
+
+def names(needs):
+    return set(re.split(r"[\s|+]+", needs.strip()))
+
+
+NICE = set().union(*map(names, mn.NICE))
+
+
+@pytest.mark.parametrize("system", mn.NEEDS)
+def test_everything_the_runtime_asks_for_is_in_the_list(system):
+    must, asks = set().union(*map(names, mn.NEEDS[system].values())), runtime_asks(system[0])
+    new = asks - must - NICE
+    assert not new, f"the runtime asks for {sorted(new)}: put them into NEEDS (people lose a feature without them) or NICE in tools/mapneeds.py"
+    ahead = names(mn.AHEAD.get(system, "")) - {""}
+    assert must - asks == ahead, "the list needs what the runtime doesn't ask for, or AHEAD can go"
+
+
+def test_the_list_is_in_order():
+    for system, features in mn.NEEDS.items():
+        declared = set(cinder_symbols.declared(FINDERS[system[0]]))
+        for feature, needs in features.items():
+            strange = {n for n in names(needs) if not n.startswith("#")} - declared
+            assert not strange, f"{system} {feature}: no finder looks for {strange}"
+        later = mn.NOT_YET.get(system, {})
+        assert set(features) | set(later) == set(mn.LOSES) and not set(features) & set(later)
+        assert not set(later.values()) & declared, "there is a finder now: move the feature into NEEDS"
+    assert NICE <= set().union(*(runtime_asks(p) for p, _ in mn.NEEDS)), "NICE has names nothing asks for"
+
+
+def test_a_new_lookup_cant_hide():
+    src = 'a = cinder_symbol_opt("ui_div"); b = cinder_field("brand_new", 1);\n#ifdef _WIN32\nc = cinder_field_opt("only_win", 0);\n#else\n' \
+          'd = cinder_field("not_win", 0);\n#endif\n// cinder_field("a_comment", 0)\n'
+    assert asked(src, "win") == {"ui_div", "#brand_new", "#only_win"} and asked(src, "osx") == {"ui_div", "#brand_new", "#not_win"}
+    assert asked('for (;;) { v = cinder_field(d.name, 0); } T t[] = {{"in_a_table", &kThis, 3}};', "win") == {"#in_a_table"}
+    with pytest.raises(AssertionError, match="teach it"):
+        asked("cinder_symbol_opt(some_other_way)", "win")
+
+
+# --- maps
+
+def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000", status="verified-static"):
+    """A map with every must-have: of alternatives the last one."""
+    m = {"format": 1, "status": status, "discord": {"build": build, "platform": system[0], "arch": system[1], "channel": channel},
+         "cinder_min": "0.39.0", "files": {}, "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {"static": "static gate passed: x"},
+         "signature": None}
+    for needs in mn.NEEDS[system].values():
+        for need in needs.split():
+            for n in need.split("|")[-1].split("+"):
+                if n not in without:
+                    m["fields" if n[0] == "#" else "symbols"][n.lstrip("#")] = 8 if n[0] == "#" else {"rva": "0x1000", "head": "00" * 16}
+    return m
+
+
+@pytest.fixture
+def allow(tmp_path, monkeypatch):
+    def write(what):
+        path = tmp_path / "map_exceptions.json"
+        path.write_text(what if isinstance(what, str) else json.dumps(what))
+        monkeypatch.setattr(mn, "EXCEPTIONS", str(path))
+        mn.exceptions.cache_clear()
+    write({})
+    yield write
+    mn.exceptions.cache_clear()
+
+
+def test_the_exceptions_in_the_repository_are_right():
+    mn.exceptions.cache_clear()
+    assert isinstance(mn.exceptions(), dict)
+
+
+@pytest.mark.parametrize("system", mn.NEEDS)
+def test_each_feature_is_missed(system, allow):
+    assert mn.missing(a_map(system)) == {} and mn.why_not(a_map(system)) is None
+    for feature, needs in mn.NEEDS[system].items():
+        for need in needs.split():
+            gone = mn.missing(a_map(system, without=names(need)))
+            assert feature in gone and gone[feature].loses == mn.LOSES[feature] and gone[feature].reason is None, need
+
+
+def test_the_mac_map_that_started_all_this(allow):
+    m = a_map(("osx", "arm64"), without={"ui_flex", "ui_flex_col", "ui_gap", "text_paint", "#ui_style_box"})
+    why = mn.why_not(m)
+    assert why.startswith("on Mac, Cinder's settings pages would be empty (not found: ui_gap, ui_flex, ui_flex_col, ui_style_box (a field))")
+    assert set(mn.missing(m)) == {"pages", "version", "text"} and "text_paint" in why
+
+
+def test_one_of_two_ways_is_enough(allow):
+    m = a_map()
+    del m["symbols"]["settings_set_page"]
+    assert set(mn.missing(m)) == {"settings"}
+    m["fields"] |= {"settings_page_off": 1}
+    assert set(mn.missing(m)) == {"settings"}                                    # both, or neither
+    m["fields"] |= {"settings_prev_off": 1}
+    assert mn.missing(m) == {}
+
+
+def test_a_strange_map_or_system_raises_nothing(allow):
+    for m in ({}, [], None, {"discord": "x"}, {"discord": {"platform": ["win"]}}, {"discord": {"platform": "ios", "arch": "arm64"}}):
+        assert mn.missing(m) == {} and mn.why_not(m) is None and mn.excepted(m) == []
+    assert len(mn.missing({"discord": a_map()["discord"], "symbols": [], "fields": "x"})) == len(mn.NEEDS["win", "x64"])
+
+
+def test_an_exception_is_for_one_map_and_one_feature(allow):
+    name, m = "stable-win-x64-2.0.200000.json", a_map(without={"toast_show"})
+    allow({name: {"toasts": "a made-up reason for this test"}})
+    assert mn.why_not(m) is None and mn.missing(m)["toasts"].reason == "a made-up reason for this test"
+    assert "EXCEPTION" in mn.excepted(m)[0] and "a made-up reason" in mn.excepted(m)[0]
+    assert mn.why_not(a_map(without={"toast_show"}, build="2.0.200001")) and mn.why_not(a_map(without={"toast_show", "string_clone"}))
+    assert "isn't needed any more" in mn.excepted(a_map())[0]
+    for bad in ({name: {"toasts": ""}}, {name: {"toast": "a made-up reason"}}, {name: "all of it"}, {"*.json": {"toasts": "a made-up reason"}}, [], {name: {}}):
+        allow(bad)
+        with pytest.raises(ValueError):
+            mn.why_not(m)
+
+
+def test_no_flag_signs_a_map_without_a_must_have(allow, tmp_path, monkeypatch):
+    seed = b"\5" * 32
+    pub = __import__("base64").b64encode(am.mp.ed25519.public_key(seed)).decode()
+    name, m = "stable-win-x64-2.0.200000.json", a_map(without={"toast_show"})
+    path = tmp_path / name
+    path.write_text(json.dumps(m))
+    for more in ({}, {"unchecked": True}, {"unchecked": True, "statuses": am.mp.SIGNABLE}):
+        with pytest.raises(PermissionError, match="a must-have is missing: on Windows, Cinder's short messages"):
+            am.mp.sign_with_seed(str(path), seed, pub, **more)
+    monkeypatch.setattr(am.mp.pm, "load_signing_key", lambda *_: pytest.fail("the key isn't even read"))
+    assert am.mp.pm.main(["sign", str(path), "--unchecked"]) == 1
+    monkeypatch.setattr(mapsign.mapshape, "why_not", lambda *a, **k: None)
+    with pytest.raises(mapsign.No, match="must-have"):
+        mapsign.check(name, m)
+    assert json.loads(path.read_text()) == m
+    allow({name: {"toasts": "a made-up reason for this test"}})
+    assert am.mp.sign_with_seed(str(path), seed, pub, unchecked=True)["signature"]
+
+
+def test_make_map_calls_it_experimental(allow, tmp_path, monkeypatch):
+    stock = tmp_path / "phoenix-2.0.200000"
+    stock.mkdir()
+    lacks = {"toast_show"}
+
+    class Plat:
+        channel_of = staticmethod(lambda stock: None)
+
+        def scan(self, stock, work):
+            (tmp_path / "work" / "build.json").write_text("{}")
+            return work
+    monkeypatch.setattr(am.mp.mapplatforms, "adapter", lambda *a, **k: Plat())
+    monkeypatch.setattr(am.mp.pm, "build_map", lambda *a: a_map(without=lacks))
+    monkeypatch.setattr(am.mp.pm, "write_debug", lambda *a: None)
+    monkeypatch.setattr(am.mp, "static_gate", lambda *a: (True, "static gate passed: x"))
+    _, m = am.mp.make_map(str(stock), "stable", "0.39.0", str(tmp_path / "out"), work=str(tmp_path / "work"))
+    assert m["status"] == "experimental" and m["checks"]["static"].startswith(mn.PREFIX + "on Windows, Cinder's short messages")
+    assert am.mapfix.accept(m, a_map(without=lacks | {"string_clone"})) == []     # a fix that finds one of two is a step
+    lacks.clear()
+    _, m = am.mp.make_map(str(stock), "stable", "0.39.0", str(tmp_path / "out"), work=str(tmp_path / "work"))
+    assert m["status"] == "verified-static"
+
+
+def test_a_fix_is_tried_with_the_same_list(tmp_path):
+    am.mapfix.copy_tree(str(tmp_path / "copy"), [])
+    for fn in ("mapneeds.py", "map_exceptions.json"):
+        assert (tmp_path / "copy" / "tools" / fn).read_bytes() == open(os.path.join(HERE, fn), "rb").read()
+
+
+# --- allmaps.py
+
+def a_target(**more):
+    return {"build": "2.0.200000", "platform": "win", "arch": "x64", "channel": "stable", "name": "stable-win-x64-2.0.200000.json"} | more
+
+
+def test_the_report_says_it_first(allow):
+    old, new = a_map(build="2.0.1"), a_map(without={"toast_show", "theme_current"}, status="experimental")
+    new["checks"]["static"] = mn.PREFIX + mn.why_not(new)
+    t = am.judge(a_target(), {"found": new}, old, "old.json", {})
+    assert t["result"] == "experimental" and t["why"].startswith(mn.PREFIX) and t["lacks"]["toasts"]["names"] == ["toast_show", "theme_current"]
+    assert t["notes"][0].startswith("Lost since 2.0.1: ") and "toast_show" in t["notes"][0]
+    json.dumps(t["lacks"])                                                       # it goes into report.json
+    t = am.judge(a_target(), {"found": new}, a_map(build="2.0.1", without={"toast_show"}), "old.json", {})
+    assert "Missing in old.json too: toast_show." in t["notes"][-1]              # "nothing lost" would hide it
+    allow({"stable-win-x64-2.0.200000.json": {"toasts": "a made-up reason for this test"}})
+    new["status"] = "verified-static"
+    t = am.judge(a_target(), {"found": new}, old, "old.json", {})
+    assert t["result"] == "made" and t["notes"][0].startswith("EXCEPTION, on Windows")
+
+
+def test_it_compares_with_the_last_good_map(allow, tmp_path):
+    root = am.Root(str(tmp_path / "r"))
+    root.make()
+
+    def put(channel, build, without=()):
+        name = f"{channel}-win-x64-{build}.json"
+        (tmp_path / "r" / "maps" / name).write_text(json.dumps(a_map(without=without, channel=channel, build=build)))
+        return name
+    assert am.previous(a_target(), root) == (None, "")
+    bad = put("stable", "2.0.199", {"toast_show"})
+    assert am.previous(a_target(), root)[1] == bad                               # better than nothing
+    other = put("ptb", "2.0.150")
+    put("ptb", "2.0.200001")                                                     # newer: not an older map
+    assert am.previous(a_target(), root)[1] == other
+    good = put("stable", "2.0.100")
+    assert am.previous(a_target(), root)[1] == good
+    put("stable", "2.0.200000", {"toast_show"})                                  # the one it replaces isn't good either
+    assert am.previous(a_target(), root)[1] == good
+
+
+def test_a_run_looks_again_when_the_list_changed(allow, tmp_path, monkeypatch):
+    root = am.Root(str(tmp_path / "r"))
+    root.make()
+    monkeypatch.setattr(am.mapplatforms, "adapter", lambda *a, **k: type("P", (), {"finders": staticmethod(lambda: "f")}))
+    monkeypatch.setattr(am.mapsetup, "scanner", lambda t: "s")
+    maps, name = tmp_path / "r" / "maps", a_target()["name"]
+
+    def plan(m, **state):
+        (maps / name).write_text(json.dumps(m))
+        targets = [{k: v for k, v in a_target().items() if k != "name"} | {"feed": {"package_sha256": "p"}}]
+        return am.plan(targets, root, {"targets": {name: {"finders": "f", "package": "p"} | state}})[0]
+    assert plan(a_map(), result="made")["result"] == "current"
+    bad = a_map(without={"toast_show"})
+    t = plan(bad, result="made")
+    assert t["result"] == "todo" and t["why"] == "it lacks something Cinder must have"
+    assert plan(bad, result="experimental", needs=mn.version())["result"] == "experimental"      # tried, and nothing changed
+    before = mn.version()
+    allow({name: {"toasts": "a made-up reason for this test"}})
+    assert mn.version() != before
+    t = plan(bad, result="made")
+    assert t["result"] == "current" and "EXCEPTION" in t["notes"][0]             # said in every run
+    allow({})
+    monkeypatch.setattr(am, "_signed", lambda m: True)
+    t = plan(bad, result="made")
+    assert t["result"] == "current" and "isn't good enough" in t["notes"][0]     # what is signed stays
+
+
+@pytest.mark.parametrize("damage", [{"checks": None}, {"checks": []}, {"discord": {}}, {"discord": {"platform": "osx"}, "checks": "x"}, {"symbols": 1, "fields": None}])
+def test_a_damaged_map_stops_no_run(allow, tmp_path, monkeypatch, damage):
+    root = am.Root(str(tmp_path / "r"))
+    root.make()
+    monkeypatch.setattr(am.mapplatforms, "adapter", lambda *a, **k: type("P", (), {"finders": staticmethod(lambda: "f")}))
+    monkeypatch.setattr(am.mapsetup, "scanner", lambda t: "s")
+    for name in ("stable-win-x64-2.0.200000.json", "stable-win-x64-2.0.199.json"):
+        (tmp_path / "r" / "maps" / name).write_text(json.dumps(a_map() | damage))
+    targets = [{k: v for k, v in a_target().items() if k != "name"} | {"feed": {"package_sha256": "p"}}]
+    t = am.plan(targets, root, {"targets": {}})[0]
+    assert t["result"] == "todo"
+    am.previous(t, root)
+
+
+# --- startcheck.py
+
+def a_log(platform, without=(), more=()):
+    lines = ["12:00:00.001 cinder: crash reports off (gate patched)"]
+    for needed, _ in startcheck.LINES[platform].values():
+        for piece in needed:
+            piece = piece.split("|")[0]
+            if piece not in without:
+                lines.append("12:00:00.002 " + (f"{piece} @ +0x10: MH_OK" if piece.startswith("hook ") else f"{piece}MH_OK" if piece in startcheck.STATUS else piece))
+    return "\n".join(lines + [f"12:00:01.000 {x}" for x in more]) + "\n"
+
+
+@pytest.mark.parametrize("platform", startcheck.LINES)
+def test_startcheck_a_good_start(platform):
+    found = startcheck.check(a_log(platform), platform)
+    assert {k: v[0] for k, v in found.items()} == dict.fromkeys(startcheck.LINES[platform], "ready")
+
+
+def test_startcheck_says_what_is_off(tmp_path, capsys):
+    off = "native page: flex not found on this build, native pages off"
+    log = a_log("osx", {"native page: ready", "hook settings_page_dispatch", "inline icons: ready"},
+                (off, "settings entry: native pages off, Cinder pages stay empty"))
+    path = tmp_path / "cinder.log"
+    path.write_text(a_log("osx") + log)                                         # an older, good start above it
+    assert startcheck.main([str(path), "--platform", "osx"]) == 1
+    said = capsys.readouterr().out
+    assert re.search(rf"Cinder's settings pages: +off \({off}\)", said) and re.search(r"Icons and colours in text: +no word", said)
+    assert re.search(r"Toasts: +ready", said) and "PlatformIndicators" in said
+    path.write_text(log + a_log("osx"))
+    assert startcheck.main([str(path), "--platform", "osx"]) == 0
+    path.write_text("12:00:00.001 something else\n")
+    assert startcheck.main([str(path), "--platform", "osx"]) == 2
+    failed = startcheck.check(a_log("win", {"toast: hook "}, ("toast: hook MH_ERROR_NOT_EXECUTABLE",)), "win")["toasts"]
+    assert failed == ("off", "toast: hook MH_ERROR_NOT_EXECUTABLE")
+
+
+def test_startcheck_knows_the_runtimes_lines():
+    text = {p: "" for p in startcheck.LINES}
+    for folder, folders, files in os.walk(RUNTIME):
+        folders[:] = [d for d in folders if d not in ("third_party", "node_modules", "test", "out")]
+        for fn in files:
+            if fn.endswith((".cpp", ".mm")):
+                with open(os.path.join(folder, fn), encoding="utf-8", errors="replace") as f:
+                    src = f.read()
+                for p in text:
+                    text[p] += for_platform(src, p) if "platform" not in folder else src
+    for platform, features in startcheck.LINES.items():
+        logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
+        assert set(features) == set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) and set(features) <= set(startcheck.NAMES)
+        for needed, off in features.values():
+            for piece in (w for x in needed for w in x.split("|")):
+                if piece.startswith("hook "):
+                    assert f'"{piece[5:]}"' in text[platform] or piece[5:].removeprefix("ui_site_") in logged, piece
+                else:
+                    assert piece in logged or re.sub("(found|ready)$", "%s", piece) in logged, piece
+            for piece in off:
+                if piece != "site settings_footer":                             # "ui: site %s not found on this build"
+                    assert piece in logged, f"{platform}: nothing logs {piece!r}"

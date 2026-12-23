@@ -343,6 +343,8 @@ def test_debug_cli_and_notes():
 
 
 if __name__ == "__main__":
+    import mapneeds
+    mapneeds.NEEDS = {}                     # as conftest.py has it: these maps are made up
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
             fn()

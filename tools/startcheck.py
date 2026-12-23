@@ -1,0 +1,123 @@
+"""After a start of Discord with Cinder: one line per feature from cinder.log, works or off and why.
+
+    python3 startcheck.py CINDER.LOG [--platform win|linux|osx]        (default: this machine's)
+
+"Discord starts" is not a test: a build whose map lacks something starts fine, with Cinder's pages empty. This
+reads the last start in the log. It is one file for Python 3 alone, so it can be copied to a Mac or a VM.
+Exit codes: 0 every feature is ready; 1 one is off, or the log has no word about it; 2 no start in the log.
+
+The log only shows that Cinder got its hooks in, not that it looks right. What to look at is said at the end.
+"""
+import argparse
+import re
+import sys
+
+START = "cinder: crash reports "               # the first line of every start, on every system
+PAGES_OFF = ("native pages off", "Cinder pages stay empty")
+ENTRY = ("hook settings_page_title", "hook settings_category_header", "hook settings_page_visible")
+
+
+def hooks(*names):
+    return tuple(f"hook {n}" for n in names)
+
+
+# {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
+# and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
+# The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
+LINES = {
+    "win": {
+        "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
+        "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF + ("settings pages and plugin modals off",)),
+        "plugins": (("native page: ready",), PAGES_OFF + ("settings pages and plugin modals off",) + ("no text fields", "text options read-only")),
+        "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
+        "text": (hooks("text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs")
+                 + ("inline icons: paint_svg found",), ("icons in text are left blank", "icons and images in text off")),
+        "menu": (("hook message_menu_collect|hook message_menu_next",), ("plugin menu items off", "menu patches off")),
+        "toasts": (("toast: hook ",), ("toasts are logged only",)),
+        "notices": (("notice: ready",), ("notices fall back to notifications",)),
+    },
+    "linux": {
+        "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
+        "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF),
+        "plugins": (("native page: ready",), PAGES_OFF + ("no text fields", "text options read-only")),
+        "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
+        "text": (("inline icons: paint_line hook ",), ("icons in text are left blank",)),
+    },
+    "osx": {
+        "settings": (ENTRY + ("settings entry: pages ",), ("no Cinder category",)),
+        "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF),
+        "plugins": (("native page: ready",), PAGES_OFF + ("no text fields", "text options read-only")),
+        "version": (("native page: ready",) + hooks("ui_site_settings_footer"),
+                    ("no settings-footer slot", "out of call thunks for the settings footer", "native pages off", "plugin elements off")),
+        "text": (("inline icons: ready",), ("icons in text are left blank", "inline decorations off")),
+        "menu": (hooks("message_menu_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
+        "toasts": (("toast: ready",), ("toasts off",)),
+        "notices": (("notice: ready",), ("notices fall back to notifications", "notices off")),
+    },
+}
+NAMES = {"settings": "Cinder in Discord's settings", "pages": "Cinder's settings pages", "plugins": "Plugin list and its settings",
+         "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
+         "toasts": "Toasts", "notices": "Notice bar"}
+STATUS = {"toast: hook ", "inline icons: paint_line hook "}
+LOOK = """The log can't show how it looks. Open these before you call this build tested:
+  1. Discord's settings, then every Cinder page: is it filled, do the switches and dropdowns work?
+  2. The bottom of the settings list: does Cinder's version stand there?
+  3. A server with PlatformIndicators on: are there icons, not words, next to the names?"""
+
+
+def last_start(text):
+    """The lines of the last start, without their times; [] when there is none."""
+    lines = [re.sub(r"^\d\d:\d\d:\d\d[.,]\d+ ", "", x) for x in text.splitlines()]
+    starts = [i for i, x in enumerate(lines) if x.startswith(START)]
+    return lines[starts[-1]:] if starts else []
+
+
+def there(piece, lines):
+    """(whether the line this piece asks for is there, the line that says it went wrong or None)"""
+    status = piece.startswith("hook ") or piece in STATUS
+    for x in lines:
+        if not (re.match(re.escape(piece) + r"(?: @ |: )", x) if piece.startswith("hook ") else piece in x):
+            continue
+        if not status or re.search(r"\bMH_OK\b", x):
+            return True, None
+        return False, x
+    return False, None
+
+
+def check(text, platform):
+    """{feature: ("ready" | "off" | "no word", why)} of the last start, or None when there is no start in it."""
+    lines = last_start(text)
+    if not lines:
+        return None
+    out = {}
+    for feature, (needed, off) in LINES[platform].items():
+        said = next((x for x in lines if any(o in x for o in off)), None)
+        silent = []
+        for piece in needed:
+            ways = [there(way, lines) for way in piece.split("|")]
+            if not any(ok for ok, _ in ways):
+                said = said or next((x for _, x in ways if x), None)
+                silent.append(piece.strip())
+        out[feature] = ("off", said) if said else ("no word", f"the log doesn't say: {', '.join(silent)}") if silent else ("ready", "")
+    return out
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Which features of Cinder came up at the last start, from cinder.log.")
+    p.add_argument("log")
+    p.add_argument("--platform", choices=sorted(LINES), default={"win32": "win", "darwin": "osx"}.get(sys.platform, "linux"))
+    a = p.parse_args(argv)
+    with open(a.log, encoding="utf-8", errors="replace") as f:
+        found = check(f.read(), a.platform)
+    if found is None:
+        print("There is no start of Cinder in this log.")
+        return 2
+    for feature, name in NAMES.items():
+        state, why = found.get(feature, ("not on this system yet", ""))
+        print(f"{name + ':':<38} {state}" + (f" ({why})" if why else ""))
+    print("\n" + LOOK)
+    return 0 if all(state == "ready" for state, _ in found.values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
