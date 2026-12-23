@@ -1,6 +1,9 @@
 """CinderInstaller.exe's uninstall when one of its last steps fails: what Windows' settings start next is still there
 and finishes it, in a new process. And that it only removes what is Cinder's under discord:// and in the folder of a
 downloaded Discord. Runs the real do_uninstall, with the registry, the known folders and LOCALAPPDATA of its own.
+The registry is a file in the test's folder (T_HIVE). Each program loads it and puts it in the place of its own
+HKEY_CURRENT_USER, so the user's real one is never written. It tries for about 5 seconds: right after a program was
+killed, Windows can still hold the file.
 
 It really deletes, so it runs only where only_vm.py allows it, and not on a PC with
 files that matter.
@@ -67,8 +70,13 @@ static HANDLE opened(LPCWSTR p, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES
 // as the window does it: the question names the Discord that goes too
 static std::wstring uninstall(bool purge) { return do_uninstall(purge, purge && kept::goes(kept::downloaded(cinder_home()), cinder_home())); }
 int wmain(int argc, wchar_t** argv) {
-    wchar_t reg[256], purge[8];
-    HKEY k;
+    wchar_t hive[MAX_PATH], reg[256], purge[8];
+    HKEY h, k;
+    DWORD n = GetEnvironmentVariableW(L"T_HIVE", hive, MAX_PATH);
+    if (!n || n >= MAX_PATH) return 9;
+    for (int more = 50; RegLoadAppKeyW(hive, &h, KEY_ALL_ACCESS, 0, 0); Sleep(100))
+        if (!more--) return 9;
+    if (RegOverridePredefKey(HKEY_CURRENT_USER, h)) return 9;
     if (argc < 2 || !GetEnvironmentVariableW(L"T_REG", reg, 256) || RegOpenKeyExW(HKEY_CURRENT_USER, reg, 0, KEY_ALL_ACCESS, &k) ||
         RegOverridePredefKey(HKEY_CURRENT_USER, k)) return 9;
     std::wstring self = self_path(), moved = cinder_home() + L"\\CinderInstaller.removing.exe";
@@ -107,7 +115,17 @@ SCRIPT = r"""
 param([switch]$Uninstall, [switch]$Yes, [switch]$KeepPhoenix, [string]$Channel)
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
 trap { "$_" | Out-File "$PSScriptRoot\..\script-failed.txt" -Encoding ascii; exit 1 }
-if (-not $env:LOCALAPPDATA -or $PSScriptRoot -ne "$env:LOCALAPPDATA\Cinder" -or -not $env:T_REG) { exit 9 }
+if (-not $env:LOCALAPPDATA -or $PSScriptRoot -ne "$env:LOCALAPPDATA\Cinder" -or -not $env:T_REG) { throw 'not in the test''s folder' }
+# the test's registry in the place of this process's HKCU: (Environment is in every user's real one)
+Add-Type -Namespace Test -Name Hive -MemberDefinition '[DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern int RegLoadAppKeyW(string file, out IntPtr key, uint access, uint options, uint zero);
+[DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr to);'
+$hive = [IntPtr]::Zero
+if (-not $env:T_HIVE) { throw 'no file for the test''s registry' }
+for ($more = 50; $failed = [Test.Hive]::RegLoadAppKeyW($env:T_HIVE, [ref]$hive, 0xF003F, 0, 0); $more--) {
+    if (-not $more) { throw "the test's registry could not be loaded: $failed" }
+    Start-Sleep -Milliseconds 100
+}
+if ([Test.Hive]::RegOverridePredefKey([IntPtr](-2147483647), $hive) -or (Test-Path -LiteralPath 'HKCU:\Environment')) { throw 'this is the user''s own registry' }
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 foreach ($l in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -cmatch '^\$Cinder(Dirs|Files|Data|Left|App[a-zA-Z]*)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
@@ -143,6 +161,61 @@ try { Start-Remover; . ([scriptblock]::Create($env:T_DO)) | Out-Null } catch { $
 $said
 exit 0
 """
+# What Pc asks of the test's registry, in a process of its own: only there HKEY_CURRENT_USER is the file, and never without it.
+REGISTRY = r"""
+import ctypes, json, sys, time, winreg
+from ctypes import wintypes
+HKCU, api, hive = winreg.HKEY_CURRENT_USER, ctypes.WinDLL("advapi32"), wintypes.HKEY()
+api.RegLoadAppKeyW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.HKEY), wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+api.RegOverridePredefKey.argtypes = [wintypes.HKEY, wintypes.HKEY]
+for more in range(50)[::-1]:
+    failed = api.RegLoadAppKeyW(sys.argv[1], ctypes.byref(hive), winreg.KEY_ALL_ACCESS, 0, 0)
+    if not failed:
+        break
+    if more:
+        time.sleep(0.1)
+failed = failed or api.RegOverridePredefKey(wintypes.HKEY(0x80000001 - (1 << 32)), hive)    # (HKEY_CURRENT_USER itself)
+if failed:
+    sys.exit(f"the test's registry could not be loaded: {failed}")
+try:
+    winreg.OpenKey(HKCU, "Environment").Close()     # (every user's real one has it)
+except FileNotFoundError:
+    pass
+else:
+    sys.exit("this is the user's own registry")
+
+
+def put(key, values):
+    with winreg.CreateKey(HKCU, key) as k:
+        for name, value in values.items():
+            winreg.SetValueEx(k, name, 0, winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ, value)
+
+
+def values(key):
+    try:
+        with winreg.OpenKey(HKCU, key) as k:
+            return {n: v for n, v, _ in (winreg.EnumValue(k, i) for i in range(winreg.QueryInfoKey(k)[1]))}
+    except FileNotFoundError:
+        return None
+
+
+def keys(key):
+    try:
+        with winreg.OpenKey(HKCU, key) as k:
+            names = [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
+    except FileNotFoundError:
+        return None
+    return [p for n in names for p in [n, *(n + "\\" + s for s in keys(key + "\\" + n))]]
+
+
+def delete(key):
+    for n in keys(key)[::-1]:
+        winreg.DeleteKey(HKCU, key + "\\" + n)
+    winreg.DeleteKey(HKCU, key)
+
+
+print(json.dumps({"put": put, "values": values, "keys": keys, "delete": delete}[sys.argv[2]](*json.loads(sys.argv[3]))))
+"""
 UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
 LINK = r"Software\Classes\discord"
 
@@ -165,15 +238,20 @@ class Pc:
     """A user's folders and registry, both made here."""
 
     def __init__(self, exe):
-        import winreg
-        self.reg, self.exe = winreg, exe
+        self.exe = exe
         self.top = tempfile.mkdtemp(prefix="cinder-last-test-")
         self.key = r"Software\cinder-last-test-" + uuid.uuid4().hex[:8]
         self.home = os.path.join(self.top, "local", "Cinder")
         self.app_exe = os.path.join(self.home, "app", "CinderInstaller.exe")
         self.env = {k: v for k, v in os.environ.items() if k not in ("PSModulePath", "T_PURGE")}
-        self.env.update(LOCALAPPDATA=os.path.join(self.top, "local"), T_REG=self.key, T_KNOWN=os.path.join(self.top, "known"))
-        winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.key).Close()
+        self.env.update(LOCALAPPDATA=os.path.join(self.top, "local"), T_REG=self.key, T_KNOWN=os.path.join(self.top, "known"),
+                        T_HIVE=os.path.join(self.top, "registry.dat"))
+        self.registry("put", "", {})
+
+    def registry(self, do, key, *more):
+        r = subprocess.run([sys.executable, "-c", REGISTRY, self.env["T_HIVE"], do, json.dumps([self.path(key), *more])], capture_output=True, text=True, timeout=120)
+        assert r.returncode == 0, r.stderr
+        return json.loads(r.stdout)
 
     def path(self, key):
         return self.key + ("\\" + key if key else "")
@@ -191,35 +269,21 @@ class Pc:
         self.put("install.json", '{"mode": "Alongside"}')   # (as install.ps1 writes it: CinderInstaller.exe starts the script for it)
         self.put("install.ps1", "exit 0   # .cinder-keep\n")   # (its own uninstall, which CinderInstaller.exe starts first, does nothing here)
         shutil.copy(self.exe, self.app_exe)
-        self.set(UNINSTALL, "DisplayName", "Cinder")
-        self.set(UNINSTALL, "NoModify", 1)
-        self.set(UNINSTALL, "UninstallString", starts)
+        self.registry("put", UNINSTALL, {"DisplayName": "Cinder", "NoModify": 1, "UninstallString": starts})
 
     def set(self, key, name, value):
-        with self.reg.CreateKey(self.reg.HKEY_CURRENT_USER, self.path(key)) as k:
-            self.reg.SetValueEx(k, name, 0, self.reg.REG_DWORD if isinstance(value, int) else self.reg.REG_SZ, value)
+        self.registry("put", key, {name: value})
 
     def values(self, key):
         """{name: value} of a key, None without it."""
-        try:
-            with self.reg.OpenKey(self.reg.HKEY_CURRENT_USER, self.path(key)) as k:
-                return {n: v for n, v, _ in (self.reg.EnumValue(k, i) for i in range(self.reg.QueryInfoKey(k)[1]))}
-        except FileNotFoundError:
-            return None
+        return self.registry("values", key)
 
     def keys(self, key):
         """Every key below it, parents first; None without it."""
-        try:
-            with self.reg.OpenKey(self.reg.HKEY_CURRENT_USER, self.path(key)) as k:
-                names = [self.reg.EnumKey(k, i) for i in range(self.reg.QueryInfoKey(k)[0])]
-        except FileNotFoundError:
-            return None
-        return [p for n in names for p in [n, *(n + "\\" + s for s in self.keys((key + "\\" if key else "") + n))]]
+        return self.registry("keys", key)
 
     def delete(self, key):
-        for n in self.keys(key)[::-1]:
-            self.reg.DeleteKey(self.reg.HKEY_CURRENT_USER, self.path(key) + "\\" + n)
-        self.reg.DeleteKey(self.reg.HKEY_CURRENT_USER, self.path(key))
+        self.registry("delete", key)
 
     def start(self, command, **env):
         r = subprocess.run(command, env=dict(self.env, **env), capture_output=True, text=True, errors="replace", timeout=120, cwd=self.top)
@@ -248,7 +312,14 @@ class Pc:
 def pc(exe):
     p = Pc(exe)
     yield p
-    p.delete("")
+    for more in range(50)[::-1]:   # (Windows lets go of the registry's file a moment after the last program with it has ended)
+        try:
+            os.remove(p.env["T_HIVE"])
+            break
+        except PermissionError:
+            if not more:
+                raise
+            time.sleep(0.1)
     shutil.rmtree(raw(p.top))
 
 
@@ -588,6 +659,7 @@ def test_cinders_folder_is_a_link(pc, cinder, known, script):
             env.update(T_SCRIPT=str(ROOT / "install" / "install.ps1"), T_OWNED=os.path.join(pc.home, "phoenix"))
         before = files(there)
         said = pc.start(f'"{pc.exe}" --uninstall', **env)
+        assert not os.path.exists(os.path.join(pc.top, "local", "script-failed.txt")), Path(pc.top, "local", "script-failed.txt").read_text(errors="replace")
         assert said.startswith("+") and pc.values(UNINSTALL) is None, said
         if cinder and not known:
             assert os.path.lexists(pc.home) and files(there) == ["notes.txt"], said
