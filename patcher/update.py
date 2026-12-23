@@ -292,6 +292,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     and build from it without scanning. Maps are made without the app-access patch: with app_access it is
     looked for on its own (access_edits). A build without the runtime always scans."""
     step = progress or (lambda pct, text: None)
+    if buildinfo.overlap(source, out):   # (old builds are deleted in out: never where Discord's own are)
+        print(f"nothing is built: {out} and Discord's own folder {source} are the same, or one is in the other")
+        return 1
     if version:
         name = buildinfo.folder_name(version)
         if not os.path.isfile(os.path.join(source, name, buildinfo.app_exe(os.path.join(source, name)))):

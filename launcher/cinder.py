@@ -554,7 +554,10 @@ def with_progress(title, text, fn):
     return result.get("v")
 
 
-def prune(out, keep, protect):
+def prune(out, keep, protect, source=None):
+    if source and buildinfo.overlap(source, out):
+        log.warning("no old build is removed: %s and %s are the same folder, or one is in the other", out, source)
+        return
     for path in builds_to_prune(out, keep, protect):
         log.info("removing old build %s", path)
         shutil.rmtree(path, ignore_errors=True)
@@ -768,7 +771,7 @@ def launch(a):
             return 1
         if reason:
             log.info("built %s", dst)
-            prune(os.path.dirname(dst), a.keep, protect=(name,))
+            prune(os.path.dirname(dst), a.keep, protect=(name,), source=a.source)
 
     if a.build_only:
         return 0

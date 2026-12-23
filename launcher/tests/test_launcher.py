@@ -287,6 +287,19 @@ def test_prune_never_removes_protected(tmp_path):
     assert got == ["phoenix-2.0.2"]
 
 
+def test_nothing_is_built_or_pruned_where_discord_is(tmp_path):
+    import update
+    discord, builds = tmp_path / "Discord", tmp_path / "builds"
+    for v in ("2.0.5", "2.0.6", "2.0.7"):
+        (discord / f"phoenix-{v}").mkdir(parents=True)
+    assert not buildinfo.overlap(str(discord), str(builds)) and not buildinfo.overlap(str(discord), str(discord) + "2")
+    for a, b in ((discord, discord), (discord, tmp_path), (tmp_path, discord), (discord, discord / "x" / "..")):
+        assert buildinfo.overlap(str(a), str(b))
+    cinder.prune(str(discord), keep=1, protect=(), source=str(discord))
+    assert update.build(source=str(discord), out=str(discord), version="2.0.7", force=True) == 1
+    assert len(os.listdir(discord)) == 3
+
+
 def test_prune_missing_dir(tmp_path):
     assert cinder.builds_to_prune(str(tmp_path / "nope")) == []
 
