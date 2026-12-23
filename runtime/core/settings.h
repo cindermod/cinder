@@ -17,7 +17,8 @@ nlohmann::json cinder_plugin_settings(const char* plugin);
 
 // Sets plugins.<plugin>.<key>. The in-memory copy changes immediately; settings.json is written
 // (temp file + rename) on Cinder's writer thread, never on the caller's. Returns false when there
-// is no settings file, or when the last write failed.
+// is no settings file, saving is paused, the plugin's entry isn't an object or the last write failed.
+// While saving is paused the change counts and is written later, except when settings.json is a link: those are only read.
 bool cinder_setting_set(const char* plugin, const char* key, const nlohmann::json& value);
 // Waits until every change set so far is in settings.json (also run at exit); false if the write failed.
 bool cinder_settings_flush();
@@ -35,6 +36,13 @@ inline bool cinder_setting_set_number(const char* plugin, const char* key, doubl
         return cinder_setting_set(plugin, key, nlohmann::json((long long)value));
     return cinder_setting_set(plugin, key, nlohmann::json(value));
 }
+
+// Recovery notice with the path to the original settings, or empty when no action is needed.
+std::string cinder_settings_warning();
+// Both directions use the same versioned Cinder backup format. Vencord imports are separate.
+bool cinder_settings_export(nlohmann::json& out);
+bool cinder_settings_export_to(const std::filesystem::path& file);
+bool cinder_settings_import(const nlohmann::json& backup);
 
 // Changes whenever the settings do (reload or set); cheap to poll.
 unsigned cinder_settings_generation();

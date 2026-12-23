@@ -1774,6 +1774,7 @@ def undo_lines(root, path):
 SIX = "[0-9A-Za-z]" * 6      # mktemp, in install.sh
 EIGHT = "[0-9a-z_]" * 8      # tempfile.mkstemp, in updater.py write_json
 SECONDS = "[0-9]" * 10       # a unix time
+MILLIS = "[0-9]" * 13        # one in milliseconds
 OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", "launcher.log", "install.sh", "install.conf",
               "paused", "launcher.json", STATE, *SELF_UPDATE_FILES,
               # beside a file and renamed over it, or taken by a round of the update: left when that was cut short
@@ -1784,7 +1785,8 @@ OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", 
               f".log.{SIX}", f".update-request.json.{SIX}"}
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
-DATA_NAMES = ("settings.json", "settings.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
+DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MILLIS}-[0-9]", f"settings.json.damaged-{MILLIS}-[1-9][0-9]",
+              "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
               "msglog.jsonl", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
               "errors.json", "import-vencord.json", "import-vencord.imported.json", "vpcore.log", "vpcore.log.1", "launcher.log.1",
               "install.log", "install.log.1",
