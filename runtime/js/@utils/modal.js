@@ -14,14 +14,15 @@
 //       <ModalRoot {...props} size={ModalSize.SMALL}>
 //           <ModalHeader><span>Title</span><ModalCloseButton onClick={props.onClose} /></ModalHeader>
 //           <ModalContent>Body</ModalContent>
-//           <ModalFooter><button onClick={props.onClose}>OK</button></ModalFooter>
+//           <ModalFooter><Button onClick={props.onClose}>OK</Button></ModalFooter>
 //       </ModalRoot>
 //   ));
 //   closeModal(key);
 //
 // Differences from Vencord: no enter/exit animation (transitionState is always ENTERED), Escape
 // closes a modal only while one of its text fields has focus (a click on the backdrop always
-// does), and openMediaModal is not available.
+// does), openMediaModal is not available, and a bare <button> gets no look of its own: use Button
+// from @components/Button.
 
 import { addSlotRenderer, removeSlotRenderer, renderAll } from "cinder/ui";
 

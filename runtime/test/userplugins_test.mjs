@@ -54,6 +54,13 @@ s.ready();
 check("one question at a time", s.dialogs, ["cinder-user-plugin"]);
 ok("new: which file, and what a plugin can do",
     ["Run foo.js?", "read your messages", "in your name", "anybody on the internet", "trust the person"].every(x => text(s.tree()).includes(x)), text(s.tree()));
+// A bare "button" element is drawn as plain text: padding, round corners and a background come from @components/Button.
+const buttonShape = label => {
+    const st = nodes(s.tree()).find(x => x.click && text(x).trim() === label)?.st ?? {};
+    ok("looks like a button: " + label, st.p?.every(v => v > 0) && st.radius > 0 && !!st.bg && !!st.color, JSON.stringify(st));
+};
+buttonShape("Allow (in a moment)");
+buttonShape("Keep it off");
 check("showing it is no answer", s.answers, []);
 click(s, "Allow (in a moment)");
 check("a click in the first moment is no yes, the question stays", [s.answers, text(s.tree()).includes("Run foo.js?")], [[], true]);
