@@ -379,8 +379,33 @@ def download(url, dest, size, sha, opener=open_url, progress=None):
 
 # ---------------------------------------------------------------- state
 
+class StateUnreadable(OSError):
+    """update.json is there, but it can't be opened or read now (a scanner holds it, its permissions)."""
+
+
+def _state_file(paths):
+    """What update.json holds: None when there is none, {} when it is broken. StateUnreadable when that
+    can't be told now: it may name a download, so nobody may take it for an empty one."""
+    try:
+        with open(paths.state, encoding="utf-8-sig") as f:
+            v = json.load(f)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise StateUnreadable(f"could not read update.json ({e.strerror or type(e).__name__})") from e
+    except ValueError:
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
 def load_state(paths):
-    st = read_json(paths.state)
+    """update.json; "idle" only when there is none. A broken one is a failed check: a new check writes it again,
+    and complete downloads stay until then. StateUnreadable: leave everything as it is, the next round reads it."""
+    st = _state_file(paths)
+    if st is None:
+        st = {}
+    elif not st:
+        st = {"state": "failed", "error": "Cinder could not read its update record. Check for updates again."}
     st.setdefault("schema", SCHEMA)
     st.setdefault("state", "idle")
     return st
@@ -412,7 +437,7 @@ def update_state(paths, fn):
     """load, fn(state), save, all under update.json.lock (the launcher and the watcher both write)."""
     try:
         with file_lock(paths.state + ".lock", timeout=10):
-            st = load_state(paths)
+            st = load_state(paths)   # (StateUnreadable: nothing is written over it)
             r = fn(st)
             st["schema"] = SCHEMA
             write_json(paths.state, st)
@@ -489,6 +514,28 @@ def take_request(paths, full=False, now=None):
     a = req.get("action")
     a = a if a in ("check", "install", "restart") else None
     return (a, req) if full else a
+
+
+def give_back_request(paths, body):
+    """A round that could not read update.json did nothing for the request it took: the next one gets it, unless
+    a newer one waits. A link fails when there is one, so a click at this very moment is never replaced."""
+    if not body:
+        return
+    mine = f"{paths.request}.{int(time.time())}.{uuid.uuid4().hex}{TAKING}"   # (left behind, take_request removes it)
+    try:
+        write_json(mine, body)
+        try:
+            os.link(mine, paths.request)
+        except FileExistsError:
+            pass
+        except OSError:   # a file system without links: "x" fails too when there is one
+            with contextlib.suppress(FileExistsError), open(paths.request, "x", encoding="utf-8") as f:
+                json.dump(body, f)
+    except OSError as e:
+        _warn("could not keep the request for the next round: %s", e)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(mine)
 
 
 def approval_of(st, discord_build):
@@ -688,8 +735,47 @@ def _prune_stages(paths, keep):
             shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
 
 
+def _intact(folder, version):
+    """A complete Windows stage of version, with every file as its own record says."""
+    try:
+        s = read_json(os.path.join(folder, "staged.json")) if _directory(folder) else {}
+        return (s.get("version") == version and parse_version(s.get("build")) == parse_version(version)
+                and s.get("payload") == _payload(os.path.join(folder, "app"), os.path.join(folder, "install.ps1")))
+    except (OSError, ValueError):
+        return False
+
+
+def _settle_stages(paths, intact, tries=20):
+    """new_stage was cut short (power cut, killed process): put the stage that counts in its place before anything
+    is deleted. That is the one update.json's receipt names. When none is, it is a complete one: the one in place,
+    else the one from before, else the new one, and update.json gets its receipt. Under the stage lock. Cut short
+    itself, it goes on the next time. OSError when a folder is in use or update.json can't be read or written."""
+    st = load_state(paths)
+    names = os.listdir(paths.updates) if os.path.isdir(paths.updates) else []
+    versions = {n[5:] for n in names if n.startswith((".new-", ".old-")) and VERSION_RE.fullmatch(n[5:])}
+    if st["state"] == "downloading" and st.get("latest") in names and VERSION_RE.fullmatch(st["latest"]):
+        versions.add(st["latest"])   # (only its receipt may be missing)
+    for version in sorted(versions):
+        dest, old, work = paths.stage(version), *(os.path.join(paths.updates, p + version) for p in (".old-", ".new-"))
+        whole = [f for f in (dest, old, work) if intact(f, version)]
+        named = [f for f in whole if _digest(os.path.join(f, "staged.json")) == st.get("stage_sha256")]
+        if not whole:
+            continue
+        take = (named or whole)[0]
+        if not named and version == st.get("latest") and (take != dest or st["state"] == "downloading"):
+            sha = _digest(os.path.join(take, "staged.json"))   # first: from here on it is the one that is named
+            if not update_state(paths, lambda st: st.update(stage_sha256=sha) or True):
+                raise OSError("could not record the download in update.json")
+        if take != dest:
+            aside = old if take == work else work
+            if os.path.lexists(dest):
+                shutil.rmtree(aside, ignore_errors=True)
+                _rename(dest, aside, tries)
+            _rename(take, dest, tries)
+
+
 @contextlib.contextmanager
-def new_stage(paths, version, *, receipt=False):
+def new_stage(paths, version, *, receipt=False, intact=_intact):
     """Publish only a complete download. The lock also excludes startup cleanup until
     the staged state is visible. Prefixes cannot collide with legal versions such as 1.0.0+a.new.
     Its receipt is recorded before it takes its place, and the other downloads go only once "staged" is
@@ -702,6 +788,7 @@ def new_stage(paths, version, *, receipt=False):
     work = os.path.join(paths.updates, ".new-" + version)
     old = os.path.join(paths.updates, ".old-" + version)
     with file_lock(os.path.join(paths.home, "update-stage.lock")):
+        _settle_stages(paths, intact)   # (.new- and .old- are deleted below)
         record(state="downloading")
         before = load_state(paths).get("stage_sha256")
         shutil.rmtree(work, ignore_errors=True)
@@ -713,7 +800,10 @@ def new_stage(paths, version, *, receipt=False):
         try:
             yield work
             if receipt:
-                record(stage_sha256=_digest(os.path.join(work, "staged.json")))
+                sha = _digest(os.path.join(work, "staged.json"))
+                record(stage_sha256=sha)
+                if load_state(paths).get("stage_sha256") != sha:   # what is on the disk decides
+                    raise OSError("could not record the download in update.json")
             if os.path.isdir(dest):
                 shutil.rmtree(old, ignore_errors=True)
                 _rename(dest, old)
@@ -853,6 +943,13 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
                 st = load_state(paths)  # a live download may just have finished
                 if st["state"] != "downloading":
                     return None
+                try:
+                    _settle_stages(paths, _intact, tries=3)
+                except StateUnreadable:
+                    raise
+                except OSError:   # (a folder in use: the next start or download tries again)
+                    pass
+                st = load_state(paths)
                 if _verified_stage(paths, st, discord_build):   # only its last record is missing
                     st.update(state="staged", error=None)
                 else:
@@ -861,6 +958,13 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         except (TimeoutError, OSError):
             return None
     req, req_body = take_request(paths, full=True)
+
+    def check_now():
+        try:
+            return check(paths, cfg, record, discord_build, opener, now)
+        except StateUnreadable:
+            give_back_request(paths, req_body if req else None)
+            raise
     # A killed check must neither hide an approved download for six hours nor
     # promote a release that an earlier check already marked ineligible.
     if (mode != "off" and st["state"] == "checking" and st.get("resume_stage")
@@ -880,7 +984,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     if mode == "off":
         if req != "check":
             return None
-        check(paths, cfg, record, discord_build, opener, now)   # "off" still answers Check for Updates
+        check_now()   # "off" still answers Check for Updates
         return None
     fresh = False   # a yes this round: tested after this round's check (which may be the first)
     if req in ("install", "restart") and mode == "auto":
@@ -951,7 +1055,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     due = req == "check" or (not ready and (req is not None or now - float(st.get("checked_at") or 0) >= every))
     m = fbase = None
     if due or st["state"] == "checking":
-        st, m, fbase = check(paths, cfg, record, discord_build, opener, now)
+        st, m, fbase = check_now()
         drop_unapproved(st)   # the check may have found another release
     approval = approval_of(st, discord_build)
     if ask and paused_here and not st.get("wanted") and approval["version"] \
@@ -1001,9 +1105,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     if st.get("restart"):
         # The user closed Discord for this: start it again now and try the install after retry_after
         # (a copy that dies at once must not be retried every few seconds and given up in seconds).
-        st = load_state(paths)
-        st.pop("restart", None)
-        save_state(paths, st)
+        update_state(paths, lambda st: st.pop("restart", None))   # (Discord starts also when this can't be saved)
         start(os.path.join(paths.app, "Cinder.exe"), [])
     return None
 
@@ -1433,8 +1535,8 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
                     return _finish_rollback(paths, version)
                 rc, discord_open = _apply(paths, version, run, procs, discord_build)
                 return rc
-        except TimeoutError:
-            _warn("another installer holds update.lock; Cinder %s waits", version)
+        except (TimeoutError, StateUnreadable) as e:   # (update.json is read before anything is changed)
+            _warn("%s; Cinder %s waits", e if isinstance(e, StateUnreadable) else "another installer holds update.lock", version)
 
             def later(st):   # not a failed try either
                 if attempts(st, version):
@@ -1613,10 +1715,18 @@ def rolled_back(paths, st, version, a):
     _warn("%s", why)
 
 
-def clean_stages(paths, *, validate=staged_latest):
-    """Prune abandoned stages at startup. Never wait for or disturb a live download."""
+def clean_stages(paths, *, validate=staged_latest, intact=_intact):
+    """Prune abandoned stages at startup, after a swap cut short is settled. Never wait for or disturb a live
+    download. Nothing is deleted while that can't be done or update.json can't be read."""
     try:
         with file_lock(os.path.join(paths.home, "update-stage.lock"), timeout=0):
+            if _state_file(paths) == {}:   # broken: it can't say which download counts
+                return
+            try:
+                _settle_stages(paths, intact, tries=3)
+            except OSError as e:
+                _warn("could not put a download back in its place: %s", e)
+                return
             st = load_state(paths)
             keep = st.get("latest") if st.get("state") in ("staged", "applying", "rollback-pending") else None
             # A manifest check can stop before it replaces the previous target. Preserve
@@ -1628,11 +1738,13 @@ def clean_stages(paths, *, validate=staged_latest):
             # Nothing is settled while a newer one is only found, or its download failed: complete ones stay until
             # it is recorded.
             whole = [n for n in (os.listdir(paths.updates) if os.path.isdir(paths.updates) else [])
-                     if n != bad and VERSION_RE.fullmatch(n) and os.path.isfile(os.path.join(paths.updates, n, "staged.json"))] \
+                     if n != bad and VERSION_RE.fullmatch(n) and intact(os.path.join(paths.updates, n), n)] \
                 if st.get("state") in ("available", "checking", "downloading", "failed") else []
             _prune_stages(paths, (keep, a.get("version"), *whole))
     except TimeoutError:
         return
+    except StateUnreadable as e:
+        _warn("%s: no download is cleaned up", e)
 
 
 def confirmed(paths):

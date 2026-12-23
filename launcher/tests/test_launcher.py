@@ -469,6 +469,12 @@ def test_a_launcher_during_an_install_starts_stock_and_says_so(tmp_path):
     with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
          mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "idle"}):
         assert not cinder.installing_now(a)                      # a lock without an install under way
+    for held in (True, False):                                   # an unreadable record: the lock alone says it
+        with mock.patch.object(cinder.updater, "lock_held", lambda p: held), \
+             mock.patch.object(cinder.updater, "load_state", side_effect=cinder.updater.StateUnreadable(13, "held")), \
+             mock.patch.object(cinder, "start_detached", lambda *x, **k: None), \
+             mock.patch.object(cinder, "message_box", lambda *x, **k: None):
+            assert cinder.installing_now(a) == held
 
 
 def test_watch_on_a_restart_runs_only_the_update_round(tmp_path):
@@ -515,6 +521,9 @@ def test_idle_wakes_for_a_request_and_for_a_staged_restart_only(tmp_path):
         assert cinder.idle(10, step=0.1) == "restart"
         cinder.updater.write_json(paths.request, {"action": "check"})
         assert cinder.idle(10, step=0.1) == "request"
+        with mock.patch.object(cinder.updater, "load_state", side_effect=cinder.updater.StateUnreadable(13, "held")):
+            assert cinder.idle(0.3, step=0.1) is None            # a round could do nothing now: the request waits
+        assert os.path.exists(paths.request)
 
 
 def test_launch_no_install(tmp_path):

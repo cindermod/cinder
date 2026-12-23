@@ -1981,6 +1981,7 @@ function Do-Uninstall {
     Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(Data-Note))
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
+    foreach ($p in $script:NotOurs) { if (Test-Path -LiteralPath $p) { Say "  Stays, as Cinder gives nothing such a name: $(Short $p)" } }
     foreach ($p in $script:KeptPhoenix) { if (Test-Path -LiteralPath $p) { Say "  Discord's app stays: $(Short $p)" } }
     if ($script:StayedInPhoenix) { Say "  Left where Cinder had put Discord's app, as it is not Cinder's: $($script:StayedInPhoenix)" }
 }
@@ -2018,13 +2019,20 @@ function Remove-OwnedPhoenix([string]$Folder) {
 # Discord's app in it, at any depth? Known by what every copy has in it, and by the record. The record can write the path
 # another way (a short name, through a link), so its folder is also known by its times: those are the same however
 # the path is written. At worst a folder too many stays.
+function Is-Marked([string]$Folder) {
+    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml', '.cinder-keep') { if (Test-Path -LiteralPath (Join-Path $Folder $f) -PathType Leaf) { return $true } }
+    return $false
+}
 function Is-Phoenix([string]$Folder) {
-    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml') { if (Test-Path -LiteralPath (Join-Path $Folder $f) -PathType Leaf) { return $true } }
+    if (Is-Marked $Folder) { return $true }
     # (without its marker and state, by a build in it: Cinder's own are only in builds)
     try {
         if ($Folder.TrimEnd('\') -ne (Join-Path $script:CinderHome 'builds') -and
             @([IO.Directory]::GetDirectories($Folder) | Where-Object { (Split-Path -Leaf $_) -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }).Count) { return $true }
     } catch { }
+    return (Is-Recorded $Folder)
+}
+function Is-Recorded([string]$Folder) {
     $times = { param($d) "$([IO.Directory]::GetCreationTimeUtc($d).Ticks) $([IO.Directory]::GetLastWriteTimeUtc($d).Ticks)" }
     $mine = & $times $Folder
     foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
@@ -2102,7 +2110,43 @@ function Is-Link([string]$Path) {
     try { return [bool]([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) } catch { return $false }
 }
 
+# A copy of Discord's app that only the record knows (no marker, no state) gets a mark of its own before anything is deleted:
+# the record goes with this uninstall, and CinderInstaller.exe, which goes on after it, and a second try don't have it then.
+function Mark-Recorded([string]$In) {
+    try { $sub = [IO.Directory]::GetDirectories($In) } catch { return }   # (can't be read: Has-Phoenix keeps it)
+    foreach ($d in $sub) {
+        if (Is-Link $d) { continue }
+        if ((Is-Recorded $d) -and -not (Is-Marked $d)) {
+            Act "mark $d as a folder to keep" { [IO.File]::WriteAllText((Join-Path $d '.cinder-keep'), "Discord's app was put into this folder with install.ps1 -Dir. Cinder's uninstall leaves a folder with this file alone.`r`n") }
+        }
+        Mark-Recorded $d
+    }
+}
+# Cinder's own names in one of its folders ($CinderDirs, app): the builds, the releases (launcher/updater.py _stage_entry) and
+# what a release has in app (installer/build.py). Whatever else is in there is somebody else's. As CinderInstaller.exe's is_ours_in.
+function Is-OursIn([string]$In, [string]$Name, [bool]$Folder) {
+    if ($In -eq 'builds') { return $Folder -and $Name -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }
+    if ($In -eq 'updates') { return $Folder -and $Name -cmatch '\A(\.new-|\.old-)?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\.new|\.old)?\z' }
+    if ($Folder) { return $Name -in '_internal', 'licenses' }
+    return $Name -in 'Cinder.exe', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'cinder-files.txt'
+}
+# Deletes what is Cinder's in its folder $In, and the folder when nothing else is in it. The rest is named at the end.
+function Remove-Named([string]$In) {
+    $dir = Join-Path $script:CinderHome $In
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }   # (a file of that name is not Cinder's folder)
+    if (Is-Link $dir) { Act "remove $dir" { [IO.Directory]::Delete($dir, $false) }; return }
+    if (Is-Phoenix $dir) { $script:KeptPhoenix += $dir; return }
+    foreach ($e in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)) {
+        if (-not (Is-OursIn $In $e.Name $e.PSIsContainer)) { $script:NotOurs += $e.FullName }
+        elseif ($e.PSIsContainer) { Remove-Tree $e.FullName }
+        else { Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force } }
+    }
+    Remove-EmptyFolder $dir
+}
 function Remove-Cinder {
+    $script:NotOurs = @()
+    # (only when there is one to mark: it looks at every folder)
+    if (@($script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) -and -not (Is-Marked $_) }).Count) { Mark-Recorded $script:CinderHome }
     $n = $script:LnkName
     if ($null -ne (Get-RegValue $script:RunKey $n)) { Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n } }
     # left by a self-update cut short between its two renames (launcher/updater.py way_back)
@@ -2111,11 +2155,7 @@ function Remove-Cinder {
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
-    foreach ($d in @('app') + $CinderDirs) {
-        $p = Join-Path $script:CinderHome $d
-        # (a file of that name is not Cinder's folder)
-        if (Test-Path -LiteralPath $p -PathType Container) { Remove-Tree $p }
-    }
+    foreach ($d in @('app') + $CinderDirs) { Remove-Named $d }
     foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force -File -ErrorAction SilentlyContinue)) {
         if (-not (Is-CinderName $e.Name $CinderFiles)) { continue }
         Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force }

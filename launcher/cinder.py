@@ -1335,9 +1335,12 @@ def idle(seconds, step=5):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         time.sleep(min(step, max(end - time.monotonic(), 0.1)))
+        try:
+            st = updater.load_state(paths)
+        except updater.StateUnreadable:   # a round could do nothing now, not even with a request: it stays
+            continue
         if os.path.exists(paths.request):
             return "request"
-        st = updater.load_state(paths)
         if st.get("restart") and st.get("state") == "staged" and updater.staged_latest(paths, st):
             return "restart"
     return None
@@ -1371,8 +1374,12 @@ def update_round(a, cfg, name):
     paths = updater.Paths(CINDER_HOME)
     record = load_config(paths.record)
     discord = name.removeprefix("phoenix-") if name else None
-    return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid(),
-                        ask=ask_paused_update)
+    try:
+        return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid(),
+                            ask=ask_paused_update)
+    except updater.StateUnreadable as e:   # nothing was changed: the next round reads it again
+        log.warning("update: %s; trying again later", e)
+        return None
 
 
 URL_KEY = r"Software\Classes\discord"
@@ -1543,7 +1550,11 @@ def installing_now(a):
     swapped and patched: this launcher must not wait inside it. Starts Discord without Cinder, says
     why, and returns True."""
     paths = updater.Paths(CINDER_HOME)
-    if updater.load_state(paths).get("state") not in updater.UNFINISHED or not updater.lock_held(paths.lock):
+    try:
+        unfinished = updater.load_state(paths).get("state") in updater.UNFINISHED
+    except updater.StateUnreadable:   # then the lock alone says it
+        unfinished = True
+    if not unfinished or not updater.lock_held(paths.lock):
         return False   # update.lock is held only by an applier (install or rollback)
     name = buildinfo.pick_version(a.source)
     log.info("a Cinder update is being installed: starting Discord %s without Cinder this time", name)
