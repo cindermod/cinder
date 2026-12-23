@@ -2144,10 +2144,51 @@ def _select_setters(img):
     return found[0]
 
 
+# TextInput sizes whose layout is proven (runtime/ui/native_page.cpp accepts these as the field
+# ui_text_input_size): 0x310 up to 2.0.102154; 0x328 on canary 2.0.102155, grown at the end (+0x2c8
+# on), with the entity at +0x298 and the placeholder at +0x1d8 where they were.
+TEXT_INPUT_SIZES = (0x310, 0x328)
+TEXT_INPUT_ENTITY, TEXT_INPUT_PLACEHOLDER = 0x298, 0x1d8
+
+
+def _win_text_input(img):
+    """Leyline's TextInput on Windows: {"into_any", "size"}. The size is the one AnyElement::new::<
+    TextInput> moves; it must be one of TEXT_INPUT_SIZES, and TextInput::new (ui_text_input_new)
+    must still set up the entity and the placeholder where the runtime and the finders expect
+    them: `add rcx, 0x298` (the entity handle, cloned first) and `mov byte [self + 0x1d8], 0xff`
+    (placeholder None) in its straight-line body."""
+    if "_win_text_input" not in img.__dict__:
+        try:
+            img._win_text_input = _win_text_input_find(img)
+        except PatchError as e:
+            img._win_text_input = e
+    if isinstance(img._win_text_input, PatchError):
+        raise img._win_text_input
+    return img._win_text_input
+
+
+def _win_text_input_find(img):
+    import re
+    into_any, size = _win_type_into_any(img, "leyline::hosted::text_input::TextInput", "ui_text_input")
+    if size not in TEXT_INPUT_SIZES:
+        raise PatchError(f"ui_text_input: TextInput is {size:#x} bytes, proven are {[hex(n) for n in TEXT_INPUT_SIZES]}")
+    new = pattern_copies(img, "ui_text_input_new")[0]
+    ins = img.disasm(new, img.func_of(new)[1])
+    self_reg = next((x.op_str.split(", ")[0] for x in ins[:4] if x.mnemonic == "mov" and x.op_str.endswith(", rcx")), None)
+    entity = any(x.mnemonic == "add" and x.op_str == f"rcx, {TEXT_INPUT_ENTITY:#x}" for x in ins[:6])
+    none = self_reg and any(x.mnemonic == "mov" and re.match(
+        rf"^byte ptr \[{self_reg} \+ {TEXT_INPUT_PLACEHOLDER:#x}\], 0xff$", x.op_str) for x in ins)
+    if not (entity and none):
+        raise PatchError(f"ui_text_input: TextInput::new {new:#x} does not set the entity at +{TEXT_INPUT_ENTITY:#x} "
+                         f"and the placeholder at +{TEXT_INPUT_PLACEHOLDER:#x}")
+    return {"into_any": into_any, "size": size}
+
+
 def sym_ui_text_input_placeholder(img):
     """fn(out, self: *mut TextInput, placeholder: *const SharedString) -> out: stores at +0x1d8 and
-    moves the 0x310-byte TextInput."""
-    found = [f for f in _field_setters(img, 0x1d8, 0x310) if _takes_value_ptr(img, f, 0x1d8)]
+    moves the TextInput (_win_text_input's size: 0x310, 0x328 on canary 2.0.102155)."""
+    size = _win_text_input(img)["size"]
+    found = [f for f in _field_setters(img, TEXT_INPUT_PLACEHOLDER, size) if _takes_value_ptr(img, f, TEXT_INPUT_PLACEHOLDER)]
     if len(found) != 1:
         raise PatchError(f"ui_text_input_placeholder: expected 1 setter, found {len(found)}")
     return found[0]
@@ -2515,6 +2556,7 @@ def _win_widget_fields():
         "ui_select_size": lambda img: _win_select(img)["size"],
         "ui_select_slot": lambda img: _win_select(img)["slot"],
         "ui_select_option_size": lambda img: _win_select(img)["option_size"],
+        "ui_text_input_size": lambda img: _win_text_input(img)["size"],
     }.items()}
 
 
@@ -2601,27 +2643,37 @@ def sym_ui_spacing(img):
 
 def sym_ui_child_text_input(img):
     """fn(out: *mut Div, parent: *mut Div, input: *mut TextInput) -> out: `call into_any::<
-    TextInput>` (it moves the 0x310-byte TextInput), push, move the 0x88-byte Div. Leyline's
-    Div::child copies sit together: it is within 0x1000 bytes of the one the Switch row calls last."""
+    TextInput>` (_win_text_input's; it moves the TextInput), push, move the 0x88-byte Div. Div::
+    child has a copy per codegen unit, with the push of that unit's Div copy; the Div the runtime
+    builds is the one the Switch row's last call (its Div::child) pushes onto. So: the small
+    callers of into_any::<TextInput> that move the Div and call that push second. They are the
+    same code, and the most called is taken (82 callers on 2.0.102154, 69 on canary 2.0.102155).
+    Up to 2.0.102154 it also sat within 0x1000 bytes of the row's child; on canary 2.0.102155 it
+    no longer does, so nearness is not asked for."""
+    ti = _win_text_input(img)
     row = sym_ui_switch_row(img)
     anchor = _calls_in(img, row, img.func_of(row)[1])[-1]
-    if img._funcs is None:
-        img._build_funcs()
-    starts = img._funcs[0]
-    i = bisect.bisect_left(starts, anchor - 0x1000)
-    found = []
-    while i < len(starts) and starts[i] < anchor + 0x1000:
-        f = int(starts[i])
-        i += 1
-        e = img.func_of(f)[1]
-        if e - f > 0x100:
+    ac = _calls_in(img, anchor, img.func_of(anchor)[1])
+    if len(ac) < 2:
+        raise PatchError(f"ui_child_text_input: the Switch row's Div::child {anchor:#x} makes {len(ac)} calls")
+    push = ac[1]
+    found = set()
+    for site in _call_sites(img, ti["into_any"]):
+        try:
+            f, e = img.func_of(site)
+        except PatchError:
+            continue
+        if e - f > 0x100 or not _moves_size(img, f, 0x88, e - f):
             continue
         c = _calls_in(img, f, e)
-        if len(c) >= 2 and _moves_size(img, f, 0x88, e - f) and _moves_size(img, c[0], 0x310, 0x80):
-            found.append(f)
-    if len(found) != 1:
-        raise PatchError(f"ui_child_text_input: expected 1 Div::child::<TextInput> near the row's, found {len(found)}")
-    return found[0]
+        if len(c) >= 2 and c[0] == ti["into_any"] and c[1] == push:
+            found.add(f)
+    if not found:
+        raise PatchError("ui_child_text_input: no Div::child::<TextInput> with the Switch row's push")
+    found = sorted(found)
+    if len(found) > 1 and not same_code(img, found):
+        raise PatchError(f"ui_child_text_input: {len(found)} different Div::child::<TextInput>: {[hex(f) for f in found]}")
+    return max(found, key=lambda f: (len(_call_sites(img, f)), f))
 
 
 # Code scans for native symbols, used when the pattern (generated on the baseline build) no longer
@@ -3270,7 +3322,9 @@ def sym_ui_field_state_new(img):
     calls one small helper naming "mana_gpui::field_state::FieldState" (the most-called function that
     names it: 230 callers on 2.0.101321, 218 on 2.0.101652). Its standalone callers are copies of a
     few closures; the plain FieldState::new one makes the fewest calls (the others add an initial
-    value), and of its copies the one with the most callers is taken (copies are identical)."""
+    value), and of its copies the one with the most callers is taken (copies are identical). Calls
+    are counted direct and indirect: canary 2.0.102155 has a closure that makes one of its 11 calls
+    through a pointer (`call [rip + x]`), which counting direct calls only took for the plain one."""
     name = "mana_gpui::field_state::FieldState"
     named = set()
     for s in img.strings(name):
@@ -3287,7 +3341,7 @@ def sym_ui_field_state_new(img):
     for c in _call_sites(img, helper):
         b, e = img.func_of(c)
         if 0x150 <= e - b <= 0x400 and b not in copies:
-            copies[b] = len(_calls_in(img, b, e))
+            copies[b] = sum(1 for x in img.disasm(b, e) if x.mnemonic == "call")
     if not copies:
         raise PatchError("field_state_new: no App::new::<FieldState> copies")
     fewest = min(copies.values())
