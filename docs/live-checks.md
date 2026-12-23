@@ -147,14 +147,13 @@ The log has `channel click: hook MH_OK` at startup and `channel click: prevented
 Windows, 2.0.101989 or 2.0.102170. Needs the other account, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the other account's incoming call ring and the
    alt joining and leaving the call are as loud as with the plugin off.
-2. At 50, each of them is clearly quieter. Write down each one: they go through four different hooks.
-   With a recording: the peak at 50 is half of the one at 100, at 25 a quarter. The ring's volume is
-   not measured yet; if its peak is a quarter at 50, change `for_ring` in its native.cpp.
+2. At 50, each of them is clearly quieter. Write down each one: the ring has a hook of its own.
+   With a recording: the peak at 50 is half of the one at 100, at 25 a quarter, for the ring too.
 3. At 0, each of them is silent, and the ring still shows and can be answered.
 4. In the call at 0: the other account's voice, a soundboard sound and Go Live audio are as loud as before.
 5. Change the slider during a call: the next join or leave uses the new volume.
 6. Plugin off: everything as in step 1.
-The log has `NotificationVolume: hook MH_OK` and `ring and call sound hooks MH_OK` at startup.
+The log has `NotificationVolume: hook MH_OK` and `NotificationVolume: ring hook MH_OK` at startup.
 
 ## DisableCallIdle
 Windows.
