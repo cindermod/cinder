@@ -36,6 +36,7 @@ s.ready();
 s.ready();
 check("one dialog across reconnects", s.dialogs, ["cinder-welcome"]);
 ok("welcome title", text(s.tree()).includes("Welcome to Cinder"));
+ok("the risk is said", text(s.tree()).includes("against Discord's Terms of Service and can put your account at risk"));
 ok("path to settings", text(s.tree()).includes("User Settings → Cinder Settings → Plugins"));
 check("opening alone does not consume the welcome", settings.size, 0);
 click(s, "Got it");

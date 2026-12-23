@@ -3,6 +3,7 @@
 // stores only watch (core/js_lock.h js_gateway_wait_ms). The stores' typing interceptors watch;
 // a plugin's addGatewayInterceptor may rewrite. Run: node runtime/test/gateway_watch_test.mjs
 // (needs npm install in runtime/tools).
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

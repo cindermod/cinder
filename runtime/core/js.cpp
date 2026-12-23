@@ -15,6 +15,7 @@
 #include "core/rest.h"
 #include "core/js_bundle.h"
 #include "core/context_menu.h"
+#include "core/menu_items.h"
 #include "core/gateway.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -61,6 +62,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include <vector>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 
 using json = nlohmann::json;
 
@@ -146,17 +148,21 @@ bool source_of(const std::string& path, std::string& out) {
 void post(std::function<void()> fn) { js_post(jsq(), std::move(fn)); }
 
 // ---- errors -------------------------------------------------------------------------------------
+bool is_our_file(const std::string& path) { return embedded(path) != nullptr; }
 void log_exception(const char* where) {
     JSValue e = JS_GetException(g_ctx);
-    const char* msg = JS_ToCString(g_ctx, e);
-    std::string stack;
-    if (JS_IsObject(e)) {
-        JSValue st = JS_GetPropertyStr(g_ctx, e, "stack");
-        if (const char* s = JS_ToCString(g_ctx, st)) { stack = s; JS_FreeCString(g_ctx, s); }
-        JS_FreeValue(g_ctx, st);
-    }
-    vp_log("js: %s: %s %s", where, msg ? msg : "?", stack.c_str());
-    if (msg) JS_FreeCString(g_ctx, msg);
+    auto text = [&](const char* key) {
+        std::string out;
+        JSValue v = JS_IsObject(e) ? JS_GetPropertyStr(g_ctx, e, key) : JS_UNDEFINED;
+        if (JS_IsString(v))
+            if (const char* s = JS_ToCString(g_ctx, v)) { out = s; JS_FreeCString(g_ctx, s); }
+        if (JS_IsException(v)) JS_FreeValue(g_ctx, JS_GetException(g_ctx));   // a getter that throws
+        JS_FreeValue(g_ctx, v);
+        return out;
+    };
+    // Never what the error says: it can be a message or a name that a plugin put in it.
+    const std::string what = cinder_js_error(text("name"), text("stack"), is_our_file);
+    vp_log("js: %s: %s", strncmp(where, "user:", 5) == 0 ? "a user plugin" : where, what.c_str());
     JS_FreeValue(g_ctx, e);
 }
 
@@ -842,7 +848,7 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
-// __native.hostInfo(): what this host is (docs/host-contract.md), as JSON. The desktop core gives no
+// __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
 // before hostInfo. Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
@@ -903,7 +909,7 @@ JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string path = arg_str(ctx, argv[0]);
     if (!navigate_path_ok(path)) {
-        vp_log("navigate: refused %.80s (only /channels/... with numeric ids)", path.c_str());
+        vp_log("navigate: refused a path of %zu bytes (only /channels/... with numeric ids)", path.size());
         return JS_FALSE;
     }
     std::string url = "discord://-" + path;
@@ -1231,7 +1237,7 @@ void dev_reload() {
         while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) folder.pop_back();
         if (folder.empty() || folder.find_first_of("/\\") != std::string::npos || folder == "..") continue;
         std::string path = "plugins/" + folder + "/index.js", src;
-        if (!source_of(path, src)) { vp_log("js: reload %s: %s not found", folder.c_str(), path.c_str()); continue; }
+        if (!source_of(path, src)) { vp_log("js: reload %s: its index.js was not found", folder.c_str()); continue; }
         call_cinder("beginReload", {});
         bool ok;
         {
@@ -1365,7 +1371,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     if (const char* dev = getenv("CINDER_JS_DIR"); dev && *dev) {
         g_dev_dir = upath(dev);
         plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", g_dev_reload_mtime);
-        vp_log("js: development mode, JS from %s first (CINDER_JS_DIR)", dev);
+        vp_log("js: development mode, JS from the folder in CINDER_JS_DIR first");
     }
     // Without cinder.js there is no __cinder to call: g_ctx is cleared again (after the scope, whose
     // promise jobs may still log through it), so every entry point sees JS plugins as off.
@@ -1470,15 +1476,21 @@ void cinder_js_start() {
             if (res.empty()) return;
             json r = json::parse(res, nullptr, false);
             if (!r.is_object()) return;
-            for (const json& id : r["hide"]) m.hide.push_back(id.get<std::string>());
-            for (const json& it : r["add"]) {
+            // A value of the wrong type reads as missing (core/menu_items.h): this runs while Phoenix builds the menu.
+            auto hide = r.find("hide"), add = r.find("add");
+            if (hide != r.end() && hide->is_array())
+                for (const json& id : *hide) if (id.is_string()) m.hide.push_back(id.get<std::string>());
+            if (add == r.end() || !add->is_array()) return;
+            for (const json& it : *add) {
+                if (!it.is_object()) continue;
+                MenuJsonItem got = menu_json_item(it);
                 MenuItem item;
-                item.id = it.value("id", "");
-                item.label = it.value("label", "");
-                item.icon = it.value("icon", "");
-                item.danger = it.value("danger", false);
-                item.disabled = it.value("disabled", false);
-                item.after = it.value("after", "");
+                item.id = std::move(got.id);
+                item.label = std::move(got.label);
+                item.icon = std::move(got.icon);
+                item.danger = got.danger;
+                item.disabled = got.disabled;
+                item.after = std::move(got.after);
                 std::string id = item.id;
                 item.action = [name, id](uint64_t) { post([name, id] { call_cinder("menuAction", {name, id}); }); };
                 m.add.push_back(std::move(item));

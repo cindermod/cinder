@@ -92,14 +92,10 @@ const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.m
     try { JSON.parse("SECRET {"); } catch (x) { real = x; }
     ok("a real one", line("error", "x", real).startsWith("error x SyntaxError, invalid JSON") && !log[0].includes("SECRET"), log[0]);
     check("numbers stay, and what a plugin's author writes while trying something out", [line("error", "x", 5, true, null, ""), line("info", "x", "word", { a: 1 })], ["error x 5 true null ", 'info x word {"a":1}']);
-    // One list for this and for core/log_clean.h, once both are in: runtime/test/log_cases.json.
-    const shared = path.join(R, "test/log_cases.json");
-    const cases = fs.existsSync(shared) ? JSON.parse(fs.readFileSync(shared, "utf8")).map(c => [c.in, c.out]) : [];
-    cases.push(["GET https://site.example/search?q=meeting(today)violet-cafe failed", "GET https://site.example failed"], ["https://site.example/a?q=mom's%20secret end", "https://site.example end"],
-        ["https://me:SECRET@site.example/SECRET?q=SECRET#SECRET", "https://site.example"], ["https://site.example:8443/x", "https://site.example:8443"], ["https://site.example(secret)secret", "https://site.example"],
-        ["https://site.example,secret then", "https://site.example then"], ['url "https://site.example/x?y" failed', 'url "https://site.example" failed'], ["<https://site.example/x> ok", "<https://site.example> ok"],
-        ["HTTPS://Site.Example/x DISCORD://-/channels/1/2", "HTTPS://Site.Example DISCORD://-"], ["wss://gateway.example/?v=9", "wss://gateway.example"],
-        ["opened 123456789012345678, 7 of 1234567", "opened :id, 7 of 1234567"], ["name.123456789012345678 took 0.12345678901234567 ms", "name.:id took 0.12345678901234567 ms"]);
+    // One list for this and for core/log_clean.h. The cases with "written" are for the last step only: that one cleans
+    // every line from here once more.
+    const cases = JSON.parse(fs.readFileSync(path.join(R, "test/log_cases.json"), "utf8")).filter(c => !c.written).map(c => [c.in, c.out]);
+    cases.push(["name.123456789012345678 took 0.12345678901234567 ms", "name.:id took 0.12345678901234567 ms"]);
     check("ids and addresses, whoever writes them", cases.map(([text]) => line("info", text)), cases.map(([, out]) => `info ${out}`));
     const { Logger } = globalThis.shims;
     log.length = 0;
@@ -167,9 +163,9 @@ ok("ShowHiddenChannels has shown some", Hidden.started && log.some(l => /1 hidde
 quiet("ShowHiddenChannels: how many, not which", /by server \(text\/all\) 1\/1/);
 // ---- every log line in plugins/ and js/ ----
 // A value with one of these names may be somebody's. If a new line needs one, log a number or a fixed word instead.
-// If it is harmless, like the name of a plugin, it goes on the list.
+// If it is harmless, like the name of a plugin or of one of the two scrobblers, it goes on the list.
 const PRIVATE = /\b(message|reason|stack|statusText|error|err|e|\w*([uU]rl|[cC]ontent|[tT]ext|[nN]ame|[fF]ind|Id)|label|topic|query|path|id|key|title|body|details|tags?)\b(?!\s*\()/;
-const HARMLESS = ["p.name", "e?.body?.code", "name", "pluginName", "JSON.stringify(navId)"];
+const HARMLESS = ["p.name", "e?.body?.code", "name", "pluginName", "JSON.stringify(navId)", "scrobbler.name"];
 // The route a plugin asked for, with ":id" in the place of ids.
 const ROUTES = ["js/cinder.js key", "js/cinder.js job.key"];
 const values = call => {

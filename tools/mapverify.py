@@ -130,10 +130,26 @@ def live_ok(m):
     passing checks.live; any other status makes no such claim."""
     if m.get("status") not in ("verified", "supported"):
         return True, "no live claim"
-    live = (m.get("checks") or {}).get("live")
+    live = m["checks"].get("live") if isinstance(m.get("checks"), dict) else None
     if not isinstance(live, dict) or live.get("result") != "pass" or not live.get("attestation_sha256"):
         return False, f"status {m.get('status')!r} without a passing checks.live"
     return True, f"live launch passed ({live.get('when')}, {live.get('by')})"
+
+
+def ai_ok(m):
+    """(ok, why) for a map that went through allmaps.py --ai: only one an AI approved, exactly as it is
+    now (its content_sha256), may be signed, published or listed. A map without checks.ai was made
+    without that mode."""
+    ai = m["checks"].get("ai") if isinstance(m.get("checks"), dict) else None
+    if ai is None:
+        return True, "made without --ai"
+    answer = ai.get("answer") if isinstance(ai, dict) else None
+    if answer != "approved":
+        return False, {"waiting": "it waits for an AI's approval (allmaps.py --ai)", "rejected": "an AI rejected it"}.get(
+            answer if isinstance(answer, str) else None, "its checks.ai is no approval")
+    if ai.get("content") != content_sha256(m):
+        return False, "it was changed after the AI approved it"
+    return True, f"approved by {ai.get('by')}"
 
 
 def promote_file(path, att_path, out=None):

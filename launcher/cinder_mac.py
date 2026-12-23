@@ -13,7 +13,8 @@ updates itself by installing phoenix-<new> next to the old folder. A copy anywhe
    (official binary, libcinder.dylib or the map finders changed), rebuild it:
    APFS clone of Discord.app, ad-hoc re-sign (no hardened runtime, no entitlements, so
    DYLD_INSERT_LIBRARIES works), quarantine stripped, libcinder.dylib + vp-symbols.json beside
-   the copy. Built as phoenix-<ver>.partial and renamed when complete. The newest 2 are kept.
+   the copy. The symbols come from a signed patch map when one fits, else from a scan (signed_map).
+   Built as phoenix-<ver>.partial and renamed when complete. The newest 2 are kept.
 3. Start the copy with `open -n --env DYLD_INSERT_LIBRARIES=...` (LaunchServices: Dock icon and
    notifications work) and exit. If a copy already runs, it is brought to the front instead (and
    gets the discord:// URL Cinder was opened with). The copy's Info.plist also carries
@@ -36,8 +37,8 @@ Usage:
 Environment variables named CINDER_* are passed on to Discord (for tests, e.g.
 CINDER_REST_GET_ONLY=1); nothing is set by default.
 """
-import argparse, contextlib, hashlib, io, json, logging, logging.handlers, os, plistlib, re, shutil
-import subprocess, sys, threading, time, traceback
+import argparse, contextlib, hashlib, json, logging, os, plistlib, re, shutil
+import subprocess, sys, time, traceback
 
 FROZEN = bool(getattr(sys, "frozen", False))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -55,6 +56,7 @@ DEFAULT_SOURCE = os.path.join(HOME, "Library", "Application Support", "discord")
 STOCK_HOSTS = ("/Applications/Discord.app", os.path.join(HOME, "Applications", "Discord.app"))
 CINDER_HOME = os.path.join(HOME, "Library", "Application Support", "Cinder")
 DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
+MAPS_DIR = os.path.join(CINDER_HOME, "maps")   # signed patch maps from the server, kept for the next build
 LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
 REDIRECT_LOG = os.path.join(CINDER_HOME, "redirect.log")   # the redirect watcher (LaunchAgent)
 PROGRESS_PATH = os.path.join(CINDER_HOME, "progress.txt")   # "<percent>\t<text>", read by the installer
@@ -73,7 +75,9 @@ APP = "Discord.app"
 BINARY = os.path.join("Contents", "MacOS", "Discord")
 KEEP = 2
 # The map finders: a change to any of them makes every build stale. mac_ui_symbols is optional.
-MAP_FILES = ("mac_symbols.py", "macho.py", "native_anchors.py", "mac_ui_symbols.py")
+MAP_FILES = buildinfo.MAC_FINDERS
+# What decides whether a signed patch map is good: a change makes the builds from one stale (a map may be revoked).
+MAP_RULES = ("mapapply.py", "map_pubkey.py", "ed25519.py")
 # Bump when the build steps below change in a way old builds lack.
 BUILD_RECIPE = 2   # 2: LSEnvironment in the copy's Info.plist
 # Without these the runtime cannot run safely (crash reports would stay on) or does nothing: the
@@ -205,6 +209,11 @@ def find_source(source=DEFAULT_SOURCE, standalone=STOCK_HOSTS):
     return None, None
 
 
+def rules_hash(root=PATCHER_DIR):
+    """One hash over MAP_RULES, for the builds that come from a patch map."""
+    return buildinfo.patcher_hash(root, MAP_RULES)
+
+
 def map_hash(root=PATCHER_DIR):
     """One hash over the map finders (and the build recipe): a change means builds are stale."""
     h = hashlib.sha256(f"recipe {BUILD_RECIPE}\0".encode())
@@ -238,6 +247,8 @@ def check_build(build_dir, src_app, *, runtime, patcher_hash):
             return f"{f} missing from build"
     if info.get("patcher_sha256") != patcher_hash:
         return "symbol finders changed"
+    if info.get("patch_map") and info.get("map_rules_sha256") != rules_hash():
+        return "what Cinder accepts as a patch map changed"
     if os.path.isfile(runtime) and info.get("runtime_sha256") != buildinfo.sha256_file(runtime):
         return "libcinder.dylib changed"
     if info.get("source") != src_app:
@@ -376,11 +387,9 @@ def app_of(binary):
 def setup_logging(path=LOG_PATH):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     log.setLevel(logging.INFO)
-    h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
-    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    log.addHandler(h)
     if sys.stderr is not None and sys.stderr.isatty():
         log.addHandler(logging.StreamHandler(sys.stderr))
+    buildinfo.log_to(log, *os.path.split(path))
 
 
 @contextlib.contextmanager
@@ -513,6 +522,77 @@ def build_symbol_map(app, progress=None, on_found=None):
     return m, problems
 
 
+def signed_map(name, exe_sha, **kw):
+    """(map, where, SHA-256 of its file) for the signed patch map that fits this Discord program, else
+    (None, None, None): then Cinder scans. Checked as on Windows and Linux (mapapply.find_map). A Mac map must
+    also come from the finders this Cinder has: made by others it could know less than the scan finds. The log
+    says why a map was passed over. kw: for find_map (tests)."""
+    import mapapply
+    expect = {"build": name.split("-", 1)[1], "platform": "osx", "arch": "arm64", "channel": "stable"}
+    program = "/".join((APP, *BINARY.split(os.sep)))
+
+    def accept(m):
+        if {rel: h.get("stock_sha256") for rel, h in m["files"].items()} != {program: exe_sha}:
+            raise mapapply.MapError(f"not for this Discord program (sha256 {exe_sha[:12]})")
+        if m.get("edits"):
+            raise mapapply.MapError("a Mac map changes no files")
+        theirs, ours = buildinfo.map_finders(m), buildinfo.mac_finders_hash(PATCHER_DIR)
+        if theirs != ours:
+            raise mapapply.MapError("made by other Mac finders than this Cinder's, so it may lack something ("
+                                    f"{theirs[:12] if theirs else 'it does not say which'}, here {ours[:12]})")
+        miss = missing_required(m["symbols"])
+        if miss:
+            raise mapapply.MapError(f"it lacks {', '.join(miss)}")
+        try:                             # here, where a fault means the next map or a scan, and no failed build
+            map_symbols(m, "", "")
+        except Exception as e:
+            raise mapapply.MapError(f"its symbols can't be read ({type(e).__name__}: {e})") from None
+    try:
+        m, where, why = mapapply.find_map(expect, [MAPS_DIR], accept=accept, hosted=True, cache_dir=MAPS_DIR, **kw)
+    except Exception as e:   # whatever is wrong with maps: the scan needs none
+        log.error("looking for a signed patch map failed:\n%s", traceback.format_exc())
+        m, where, why = None, None, [f"{type(e).__name__}: {e}"]
+    for w in why:
+        log.info("signed patch map passed over: %s", w)
+    if m is None:
+        return None, None, None
+    return m, where, map_file_sha(m, where)
+
+
+def map_file_sha(m, where):
+    """The SHA-256 of the file a map came from. A map from the server is read from the copy in MAPS_DIR; when
+    that isn't there, it is the hash of what the signature covers."""
+    import mapapply
+    for path in (where, os.path.join(MAPS_DIR, mapapply.map_name(m["discord"]))):
+        with contextlib.suppress(OSError, ValueError):
+            with open(path, "rb") as f:
+                raw = f.read()
+            if json.loads(raw) == m:
+                return hashlib.sha256(raw).hexdigest()
+    return hashlib.sha256(mapapply.signing_bytes(m)).hexdigest()
+
+
+def scan_symbols(app):
+    """(symbol map, problems, build.json's "scan"): Cinder's own search through Discord's program."""
+    report = progress_text.ScanReport(DETAIL_PATH, log=lambda line: log.info("scan: %s", line))
+    report_progress(45, report.start(expected_symbol_names()))
+    m, problems = build_symbol_map(
+        app, lambda i, n, sym: (report.look(i, n, sym),
+                                report_progress(45 + 40 * i // max(n, 1), progress_text.locating(sym, i, n))),
+        on_found=report.hit)
+    for p in problems:
+        log.info("map: %s", p)
+    return m, problems, report_scan(report, m["symbols"], problems)
+
+
+def map_symbols(m, where, sha):
+    """(symbol map, what build.json says about it) from a patch map, instead of a scan."""
+    import mapapply
+    version = "mac-" + m["discord"]["build"]     # as the scan calls it (mac_symbols.version_of)
+    record = mapapply.build_record(m, where)["patch_map"]
+    return mapapply.symbol_map(m, version), {"patch_map": {**record, "sha256": sha}, "map_rules_sha256": rules_hash()}
+
+
 def build(name, src_app, out, runtime, phash):
     """Builds out/<name> atomically. Returns (ok, short reason). Never raises."""
     final = os.path.join(out, name)
@@ -528,6 +608,8 @@ def build(name, src_app, out, runtime, phash):
         how = clone_tree(src_app, app)
         report_progress(15, "Clearing the copy's downloaded-file warning")
         run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", app])
+        # Of the copy, before anything changes it: Discord may update the original meanwhile.
+        exe_sha = buildinfo.sha256_file(os.path.join(app, BINARY))
         # LaunchServices starts of the copy load Cinder too (the path is the final one, after the rename).
         report_progress(17, "Telling the copy to load Cinder when it starts")
         plist = os.path.join(app, "Contents", "Info.plist")
@@ -543,15 +625,17 @@ def build(name, src_app, out, runtime, phash):
         r = run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", app])
         if r.returncode != 0:
             return False, f"codesign failed: {(r.stderr or r.stdout).strip()[:300]}"
-        report = progress_text.ScanReport(DETAIL_PATH, log=lambda line: log.info("scan: %s", line))
-        report_progress(45, report.start(expected_symbol_names()))
-        m, problems = build_symbol_map(
-            app, lambda i, n, sym: (report.look(i, n, sym),
-                                    report_progress(45 + 40 * i // max(n, 1), progress_text.locating(sym, i, n))),
-            on_found=report.hit)
-        for p in problems:
-            log.info("map: %s", p)
-        scan = report_scan(report, m["symbols"], problems)
+        report_progress(40, "Looking for a signed patch map for this Discord")
+        pm, where, sha = signed_map(name, exe_sha)
+        if pm is not None:
+            m, record = map_symbols(pm, where, sha)
+            problems, scan = [f"{n}: not in the patch map" for n in pm.get("missing") or []], None
+            progress_text.ScanReport(DETAIL_PATH)      # (empties the last scan's list)
+            log.info("symbols: from the signed patch map %s (%s), sha256 %s; no scan", where, pm["status"], sha)
+        else:
+            m, problems, scan = scan_symbols(app)
+            record = {}
+            log.info("symbols: from Cinder's own scan, no patch map")
         miss = missing_required(m["symbols"])
         if miss:
             return False, ("this Discord version is not supported yet: could not find "
@@ -563,9 +647,9 @@ def build(name, src_app, out, runtime, phash):
         shutil.copy2(runtime, os.path.join(partial, "libcinder.dylib"))
         info = {"version": name, "status": "ok", "source": src_app,
                 "source_version": plist_version(src_app),
-                "source_sha256": buildinfo.sha256_file(os.path.join(src_app, BINARY)),
+                "source_sha256": exe_sha,
                 "runtime_sha256": buildinfo.sha256_file(runtime), "patcher_sha256": phash,
-                "copy": how, "symbols": len(m["symbols"]), "map_problems": problems, "scan": scan,
+                "copy": how, "symbols": len(m["symbols"]), "map_problems": problems, "scan": scan, **record,
                 "built": time.strftime("%Y-%m-%dT%H:%M:%S")}
         report_progress(92, "Saving the build details")
         with open(os.path.join(partial, "build.json"), "w") as f:
@@ -606,11 +690,6 @@ def running_copy_list(out):
                 and parts[2].endswith("/" + BINARY):
             found.append((int(parts[0]), parts[2]))
     return found
-
-
-def running_copies(out):
-    """pids of patched Discord processes (any build under `out`) owned by this user."""
-    return [pid for pid, _ in running_copy_list(out)]
 
 
 def start_patched(build_dir, discord_args, urls=()):
@@ -866,8 +945,11 @@ def main(argv=None):
         if a.takeover == "status":
             lines, ok = takeover.takeover_status(), True
         else:
-            ok, lines = (takeover.takeover_on(a.app) if a.takeover == "on" else
-                         takeover.takeover_off(None if a.app == takeover.INSTALLED_APP else a.app))
+            try:
+                ok, lines = (takeover.takeover_on(a.app) if a.takeover == "on" else
+                             takeover.takeover_off(None if a.app == takeover.INSTALLED_APP else a.app))
+            except OSError as e:   # the record or a backup could not be written: it stopped there
+                ok, lines = False, [f"! stopped halfway: {e}. Fix that, then do it again"]
         for line in lines:
             log.info("  %s", line)
             print(line)

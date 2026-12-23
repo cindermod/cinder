@@ -3,7 +3,8 @@
     "Which Discord Phoenix builds this Cinder release works with, per os-arch. make_manifest.py copies",
     "it into manifest.json (\"discord\") and manifest.txt. Edit it after testing a Discord build.",
     "pin: the build the installers offer first when they download Phoenix (its url, sha256 and size",
-    "must be filled in; url must be https://*.dl2.discordapp.net/distro/phoenix/...).",
+    "must be filled in; url must be https://*.dl2.discordapp.net/distro/phoenix/... or",
+    "https://dl.discordapp.net/distro/phoenix/...).",
     "builds.<version>.status: ok (tested, everything works), partial (tested, some features off).",
     "builds.<version>.cinder: the oldest Cinder version that works with it.",
     "builds.<version>.gate: true when Cinder's app-access patch opens Discord's access gate on it.",
@@ -17,7 +18,7 @@
         "status": "partial",
         "cinder": "0.18.0",
         "gate": false,
-        "note": "live-tested in the Windows sandbox (#95; 0.22 on 2026-12-19: plugins load, messages, profiles, KeepCurrentChannel, ShikiCodeblocks, PlatformIndicators); off on this build: Cinder's settings category and native pages, themes, plugin context menu items, message clicks, images and icons in text (docs/discord-updates.md)",
+        "note": "live-tested in the Windows sandbox (#95; 0.22 on 2026-12-19: plugins load, messages, profiles, KeepCurrentChannel, ShikiCodeblocks, PlatformIndicators); themes are off on this build, and so is what needs the account panel (docs/discord-updates.md)",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/win/x64/2.0.101989/full.distro",
         "sha256": "4872f0c8317f39320c6374387dd04417b77ea5ba38b9755d575bc2268393d9cb",
         "size": 231400509

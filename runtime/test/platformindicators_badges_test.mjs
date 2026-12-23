@@ -4,6 +4,7 @@
 // platform or status without an emoji id, bots and the "badges" setting off add none; and they are
 // not listed in "Your badges".
 // Run: node runtime/test/platformindicators_badges_test.mjs (needs npm install in runtime/tools).
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

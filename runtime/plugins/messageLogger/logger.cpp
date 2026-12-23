@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // MessageLogger: keeps recent messages from the gateway in memory, writes a record
 // to msglog.jsonl when one is deleted or edited, and keeps a deleted message in chat:
 //   MESSAGE_DELETE  -> MESSAGE_UPDATE with the cached message (red word markers when the paint
