@@ -15,7 +15,8 @@
 //   - visible(page: w0, gates: x1) -> bool, a plain leaf.
 //   - the category table: 0x40-byte entries, pages ptr at +0x30, len at +0x38; Developer Options
 //     is page 24 (the finder checks it in title's own jump table).
-//   - the dispatcher's jump table: u16 entries, page 1's being the Empty case.
+//   - the dispatcher's jump table: u8 or u16 entries (the map's settings_jump_width), case = base
+//     + 4 * entry, page 1's being the Empty case, the one the most pages share.
 // CINDER_ARM64_HOOKS: off, nothing; passthru, hooked, forwards only and logs how often each hook ran
 // and whether the header saw the borrowed category; on, the category.
 #if defined(_M_ARM64)
@@ -50,7 +51,8 @@ bool g_pass = false;
 const uint8_t* g_category = nullptr;   // the borrowed category's table entry
 uint8_t g_pages[kMaxPages] = {};
 int g_npages = 0;
-uint16_t* g_jump = nullptr;            // body dispatcher's u16 table
+uint8_t* g_jump = nullptr;             // body dispatcher's table, g_width bytes per entry
+int g_width = 0;
 uint16_t* g_icons = nullptr;
 
 std::atomic<bool> g_active{false};     // hooks in, mode on; until then every hook passes through
@@ -94,12 +96,16 @@ int icon_index(const char* name) {
     return -1;
 }
 
-bool patch_u16(uint16_t* at, uint16_t v) {   // Phoenix's read-only data
+bool patch_data(void* at, const void* v, size_t n) {   // Phoenix's read-only data
     DWORD old;
-    if (!VirtualProtect(at, 2, PAGE_READWRITE, &old)) return false;
-    *at = v;
-    VirtualProtect(at, 2, old, &old);
+    if (!VirtualProtect(at, n, PAGE_READWRITE, &old)) return false;
+    memcpy(at, v, n);
+    VirtualProtect(at, n, old, &old);
     return true;
+}
+
+uint32_t jump_entry(const uint8_t* table, int page) {
+    return g_width == 1 ? table[page] : (uint32_t)table[2 * page] | (uint32_t)table[2 * page + 1] << 8;
 }
 
 // The first time a borrowed page's visibility is asked: icons and empty bodies for Cinder's pages.
@@ -111,9 +117,10 @@ void decide(bool real_visible) {
     if (real_visible) vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
     for (int i = 0; i < g_npages; i++) {
         int icon = icon_index(kIcons[i]);
-        if (g_icons && icon >= 0 && !patch_u16(g_icons + g_pages[i], (uint16_t)icon))
+        uint16_t v = (uint16_t)icon;
+        if (g_icons && icon >= 0 && !patch_data(g_icons + g_pages[i], &v, 2))
             vp_log("settings entry: icon of page %d not set", g_pages[i]);
-        if (!patch_u16(g_jump + g_pages[i], g_jump[1]))
+        if (!patch_data(g_jump + g_width * g_pages[i], g_jump + g_width, g_width))   // page 1's case: Empty
             vp_log("settings entry: body case of page %d not changed", g_pages[i]);
     }
     vp_log("settings entry: Cinder category on (%d pages)", g_npages);
@@ -179,15 +186,27 @@ bool find_category() {
     return g_category && g_npages > 0;
 }
 
-// The dispatcher's table sends page 1 (drawn elsewhere) to a case of its own, and Cinder's pages to
-// others: otherwise it is not the table this file knows.
+// The dispatcher's table, read with the width the map gives: every case near its base, page 1's
+// (drawn elsewhere: Empty) the one the most pages share, Cinder's pages elsewhere. Otherwise it is not
+// the table this file knows.
 bool check_layout() {
-    g_jump = (uint16_t*)cinder_symbol("settings_page_dispatch_table");
+    g_width = (int)cinder_field_opt("settings_jump_width", kNoField);
+    g_jump = cinder_symbol("settings_page_dispatch_table");
     g_icons = (uint16_t*)cinder_symbol_opt("settings_page_icons");
-    uint16_t jump[kPages];
-    if (!g_jump || !arm64_safe_read(jump, g_jump, sizeof jump)) return false;
+    uint8_t table[2 * kPages];
+    if ((g_width != 1 && g_width != 2) || !g_jump || !arm64_safe_read(table, g_jump, g_width * kPages)) return false;
+    int same = 0, most = 0;
+    for (int p = 0; p < kPages; p++) {
+        uint32_t e = jump_entry(table, p);
+        if (4 * e >= 0x40000) return false;   // a case 256 KB past the dispatch: not this table
+        int n = 0;
+        for (int q = 0; q < kPages; q++) n += jump_entry(table, q) == e;
+        if (n > most) most = n;
+        if (p == 1) same = n;
+    }
+    if (same != most) return false;
     for (int i = 0; i < g_npages; i++)
-        if (jump[g_pages[i]] == jump[1]) return false;   // already Empty
+        if (jump_entry(table, g_pages[i]) == jump_entry(table, 1)) return false;   // already Empty
     return true;
 }
 }  // namespace
@@ -203,7 +222,8 @@ void settings_entry_arm64_install() {
     for (const char* s : kSyms)
         if (!cinder_symbol_opt(s)) { vp_log("settings entry: %s missing, no Cinder category", s); return; }
     if (!find_category() || !check_layout()) {
-        vp_log("settings entry: layout not recognised (%d pages, table %p), no Cinder category", g_npages, (void*)g_jump);
+        vp_log("settings entry: layout not recognised (%d pages, table %p, %d-byte entries), no Cinder category", g_npages,
+               (void*)g_jump, g_width);
         return;
     }
     {
