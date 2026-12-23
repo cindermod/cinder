@@ -10,16 +10,22 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 const stored = new Map();
 const gets = [];
 let remote = null;      // the proto GET settings-proto/1 answers with (null: no settings in the answer)
+let enabled = true;
+const posts = [];     // what Discord was asked about pictures
 let held = null;        // when set, the GET's answer waits until release()
 const C = bootCinder({
-    now: () => Date.now(), pluginEnabled: () => true, 
+    now: () => Date.now(), pluginEnabled: () => enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-    rest: (id, method, url) => {
+    rest: (id, method, url, body) => {
         const answer = () => globalThis.__cinderRestDone(id, "200", JSON.stringify(remote === null ? {} : { settings: remote }), "");
         if (method === "GET" && url === "/users/@me/settings-proto/1") {
             gets.push(url);
             if (held) held.push(answer); else setImmediate(answer);
-        } else setImmediate(() => globalThis.__cinderRestDone(id, "200", "{}", ""));
+        } else {
+            posts.push(`${method} ${url}`);
+            const out = url.endsWith("/external-assets") ? JSON.parse(body).urls.map(u => ({ url: u, external_asset_path: "external/" + u.length })) : {};
+            setImmediate(() => globalThis.__cinderRestDone(id, "200", JSON.stringify(out), ""));
+        }
         return true;
     },
 });
@@ -70,8 +76,28 @@ remote = SHARING_ON;
 added(); await flush();
 check("... and asked again with the next presence update", added(), true);
 
+// ---- Pictures: Discord is only asked about them once the activity may be shown ----
+const profiles = Plugin.settings.store.profiles;
+Plugin.settings.store.profiles = [{ ...profiles[0], imageBig: "https://img.example/a.png", imageSmall: "https://img.example/b.png" }];
+posts.length = 0;
+login(); await setRpc(); await flush();
+check("a login is sent: nobody is asked", posts, []);
+ready(SHARING_OFF); await flush(); await setRpc(); await flush();
+check("sharing is off: nobody is asked, also after a change in the profile", posts, []);
+remote = null; ready(undefined); await flush(); await setRpc(); await flush();
+check("sharing isn't known: nobody is asked", posts, []);
+ready(SHARING_ON);
+update(SHARING_OFF, true);
+await flush();
+check("turned off after the first picture: the second isn't asked about", [posts.length, added()], [1, false]);
+update(SHARING_ON, true); await flush();
+check("sharing is on: asked, and the activity is there", [posts.length > 1, posts.every(p => p.endsWith("/external-assets")), added()], [true, true, true]);
+Plugin.settings.store.profiles = profiles;
+await setRpc();
+
 // ---- Another account ----
 ready(SHARING_ON, "1");
+await flush();
 check("the first account shares", added(), true);
 check("the next login doesn't have the activity", login(), []);
 check("nor do the updates before READY", added(), false);
@@ -83,6 +109,7 @@ await flush();
 check("the second account doesn't share: not added", added(), false);
 login();
 ready(SHARING_ON, "1");
+await flush();
 check("the first account again: added", added(), true);
 C.http("req:POST /auth/logout", "/auth/logout", 0, "{}");
 check("logged out: not added", added(), false);
@@ -123,6 +150,7 @@ update(NO_SHARING);
 await flush();
 check("a full update without it while it is off: Discord is asked", added(), false);
 update(SHARING_ON, true);
+await flush();
 check("a partial update with it: on", added(), true);
 
 for (const partial of [false, true]) for (const proto of [SHARING_OFF.slice(0, 3), b64([0x5a, 2, 0x1a]), b64([0x5a, 4, 0x1a, 2, 0x08]), "", undefined, "?" + SHARING_ON.slice(1)]) {
@@ -138,6 +166,7 @@ for (const partial of [false, true]) for (const proto of [SHARING_OFF.slice(0, 3
 await sharingTable({
     C, check, flush, added,
     answers: { get value() { return remote; }, set value(v) { remote = v; }, get held() { return held; }, set held(v) { held = v; } },
+    toggle: () => { enabled = false; C.sync(); enabled = true; C.sync(); },
     login: op => op === 2 ? login() : C.intercept("send:6", JSON.stringify({ op: 6, d: { token: "t", session_id: "s", seq: 1 } })) ? ["changed"] : [],
     tick: async () => { added(); },
 });
