@@ -45,9 +45,11 @@ open at the end. See [Modes](#modes) to override that choice.
 
 | System | Command |
 |---|---|
-| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli` |
-| Fedora | `sudo dnf install curl python3 tar brotli` |
-| Arch | `sudo pacman -S --needed curl python tar brotli` |
+| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli openssh-client` |
+| Fedora | `sudo dnf install curl python3 tar brotli openssh` |
+| Arch | `sudo pacman -S --needed curl python tar brotli openssh` |
+
+`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
@@ -155,7 +157,7 @@ pure Python, the same bytes for the same inputs).
 
 The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
-(`python3`, `python3-brotli | brotli`, `curl | wget`, `tar`, `zenity`), so the installer never has to ask for
+(`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`), so the installer never has to ask for
 sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
@@ -650,7 +652,7 @@ the draft and the `/dl` upload are published by hand.
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
      (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
-     which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
+     which is harmless). HTTPS only. The folder has to be signed first (docs/updater.md, "Signing a release").
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
 

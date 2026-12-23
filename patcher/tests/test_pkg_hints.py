@@ -179,6 +179,7 @@ def test_the_deb_needs_no_venv():
     deps = [d.strip() for d in make_deb.DEPENDS.split(",")]
     assert not any("venv" in d for d in deps), deps
     assert "python3-brotli | brotli" in deps, deps   # Discord's package needs a decoder
+    assert "openssh-client" in deps, deps            # ssh-keygen checks the release's signature
 
 
 def test_one_sha256_file():

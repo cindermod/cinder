@@ -192,7 +192,7 @@ def staged(paths, version, build=None, st=None):
         if buildinfo.sha256_file(record) != expected:
             return None
         s = U.read_json(record)
-        if s.get("version") != version or (build is not None and s.get("build") != build):
+        if s.get("trust") != U.RELEASE_KEY or s.get("version") != version or (build is not None and s.get("build") != build):
             return None
         if _payload_hashes(folder) != s.get("payload"):
             return None
@@ -374,8 +374,9 @@ def _stage_files(dest, m, files, fbase, opener):
     if payload["install.sh"] != files["script"]["sha256"].lower():
         raise ValueError("staged install.sh: SHA-256 mismatch")
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
-    U.write_json(os.path.join(dest, "staged.json"), {"version": m["version"], "build": build, "payload": payload,
-                          "staged": U.now_iso(), "discord_builds": sorted(d.get("builds") or {}), "unlisted": d.get("unlisted")})
+    U.write_json(os.path.join(dest, "staged.json"), {"trust": U.RELEASE_KEY, "version": m["version"], "build": build,
+                          "payload": payload, "staged": U.now_iso(),
+                          "discord_builds": sorted(d.get("builds") or {}), "unlisted": d.get("unlisted")})
 
 
 def tick(root, lx, opener=None, now=None, tell=None):
@@ -458,13 +459,12 @@ def _tick(root, lx, paths, opener, now, tell, request):
                     U.save_state(paths, st)
         except (TimeoutError, OSError):   # (a download runs)
             pass
-    # The release manifest is not signed yet, so in mode "notify" a yes counts only for the release
+    # Also with a signed release, in mode "notify" a yes counts only for the release
     # it was given for, exactly its build (wanted_for): the one the request names (the Updater page
     # and install.sh send the version and build they showed), or for `cinder --update-now` the one
     # this round's check finds. A request that names none is a yes to nothing (what update.json
     # says now may not be what was on screen: a check can change it meanwhile). A wish for another
     # release or build than update.json names goes.
-    # TODO: relax this once the manifest's signature is checked (the manifest-signing PR).
     bind = fresh = False
     if req in ("install", "restart") and mode != "off":
         if scope or newest:

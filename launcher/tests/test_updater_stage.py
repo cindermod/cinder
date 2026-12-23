@@ -12,6 +12,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_updater import TAG, Home, Web, _staged_home, updater  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def signed(monkeypatch):
+    """Every release here counts as signed: test_release_signing.py has the check itself."""
+    monkeypatch.setattr(updater, "verify_manifest", lambda *a, **kw: None)
+
+
 def listing(h):
     return sorted(os.listdir(h.paths.updates)) if os.path.isdir(h.paths.updates) else []
 

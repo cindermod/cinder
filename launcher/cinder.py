@@ -1347,7 +1347,7 @@ def ask_paused_update(approval):
     has no Updater page, so a window asks whether to install the release that supports it. On its
     own thread, so the watcher keeps going. Yes writes an "install" request naming the release
     (version and build) and the Discord build that were shown: tick counts it only for those.
-    (The release manifest is not signed yet, so nothing installs without this yes.)"""
+    (Nothing installs without this yes, also with a valid signature.)"""
     version, build, discord_build = approval["version"], approval["build"], approval["discord"]
 
     def run():

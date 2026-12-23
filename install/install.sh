@@ -36,6 +36,7 @@
 #
 # The whole script is one function called on the last line, so a download cut short never runs.
 
+release_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
 CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
 CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
@@ -894,7 +895,8 @@ detect_system() {
    # A checkout installed over this script's install (linux.py --install from it names it in
    # linux.json's "source"; an install from this script drops that): install.conf is not what is
    # installed, so it is neither "up to date" nor this script's to check.
-   if [ "$os" = linux ] && grep -q '"source":' "$state_dir/linux.json" 2>/dev/null; then installed_version=; fi
+   from_checkout=''
+   if [ "$os" = linux ] && grep -q '"source":' "$state_dir/linux.json" 2>/dev/null; then installed_version='' from_checkout=1; fi
    if [ -z "$installed_version" ]; then
       if [ "$os" = macos ] && [ -f "$home/Applications/Cinder.app/Contents/Info.plist" ]; then
          installed_version=$(plist_version "$home/Applications/Cinder.app")
@@ -996,6 +998,24 @@ check_base() {
 # The base install.conf keeps: not one from the environment (a test server, a local folder).
 saved_base() { [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] && printf '%s' "$CINDER_BASE_URL"; return 0; }
 
+# fetch_small URL DEST MAX: fetch for a file of at most MAX bytes (a multiple of 512). More of it is never written.
+fetch_small() {
+   net_max=$3
+   fetch "$1" "$2" 2>"$work/net.txt"   # (the limit is for every file it writes, and the log may be longer)
+   fs_rc=$?
+   net_max=
+   cat "$work/net.txt" >&2
+   rm -f "$work/net.txt"
+   [ "$fs_rc" = 0 ] || return "$fs_rc"
+   [ "$(wc -c <"$2")" -le "$3" ] || { vlog "more than $3 bytes"; return 1; }
+}
+
+# limited COMMAND...: it can't write files over net_max bytes, if that is set.
+LIMIT='ulimit -f "$1" 2>/dev/null; shift; exec "$@"'
+limited() {
+   if [ -n "${net_max:-}" ]; then sh -c "$LIMIT" sh $((net_max / 512)) "$@"; else "$@"; fi
+}
+
 # fetch URL DEST: one file, https only. With --dry-run, local paths and fixture folders stand in.
 fetch() {
    f_url=$1 f_dest=$2
@@ -1031,7 +1051,7 @@ fetch() {
       else wget_https "$f_url" "$f_dest"; fi
       return
    fi
-   if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
+   if need curl; then limited curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget_https "$f_url" "$f_dest"; fi
 }
 
@@ -1050,7 +1070,7 @@ wget_https() {
          wh_left=$((net_by - $(date +%s)))
          [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
          by_deadline wget -q --https-only --secure-protocol="$wh_tls" $wh_steps --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
-      else wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+      else limited wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
       wh_rc=$?
       LC_ALL=C sed -n 's!^ *\(HTTP/[0-9.]\{1,3\} [0-9]\{3\}\).*!\1!p' "$work/wget.txt" >>"$log"
       wh_to=$(tr -d '\r' <"$work/wget.txt" | LC_ALL=C sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
@@ -1092,7 +1112,8 @@ wget_fits() { wget --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --ver
 # by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
 # counts silence. (Not timeout(1): macOS and small systems have none.)
 by_deadline() {
-   "$@" &
+   if [ -n "${net_max:-}" ]; then sh -c "$LIMIT" sh $((net_max / 512)) "$@" &
+   else "$@" & fi
    step_pid=$!   # cleanup ends it too
    while kill -0 "$step_pid" 2>/dev/null; do
       if [ "$(date +%s)" -ge "$net_by" ]; then
@@ -1182,14 +1203,37 @@ download() {
 }
 
 # ---- the release manifest (manifest.txt: tab-separated records, see make_manifest.py)
+# can_ssh_verify: whether ssh-keygen is there and can check signatures (OpenSSH before 8.1 has no -Y).
+can_ssh_verify() {
+   [ -x /usr/bin/ssh-keygen ] || return 1
+   case $(/usr/bin/ssh-keygen -Y x 2>&1 </dev/null) in *"option -- Y"* | *"option -- 'Y'"*) return 1 ;; esac
+}
+
+verify_manifest() {
+   [ -n "$release_key" ] || die "This script has no release key, so it can't check a release"
+   can_ssh_verify || die "Setup stopped because there is no ssh-keygen that can check a release (OpenSSH 8.1 or newer). On Ubuntu and Debian it is in the package openssh-client, elsewhere in openssh."
+   fetch_small "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 16384 2>>"$log" ||
+      die "could not download the release signature${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
+   printf 'cinder %s\n' "$release_key" >"$work/allowed" || die "Could not prepare release verification"
+   /usr/bin/ssh-keygen -Y verify -f "$work/allowed" -I cinder -n cinder-release-text \
+      -s "$man.sig" <"$man" >>"$log" 2>&1 || die "Release signature verification failed"
+}
+
 load_manifest() {
    check_base
    man=$work/manifest.txt
-   fetch "${CINDER_BASE_URL%/}/manifest.txt" "$man" 2>>"$log" ||
+   fetch_small "${CINDER_BASE_URL%/}/manifest.txt" "$man" 4194304 2>>"$log" ||
       die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
+   case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
+   case $release in
+      *[!0-9.]* | .* | *. | *..* | *.*.*.*) release= ;;
+      *.*.*) ;;
+      *) release= ;;
+   esac
+   [ -n "$release" ] || die "Setup stopped because the release has no valid version number."
    vlog "manifest: Cinder $release ($release_build)"
 }
 
@@ -1227,6 +1271,17 @@ version_ge() {
    awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, "."); m = split(b, y, ".")
       for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
       exit 0 }'
+}
+
+# 0 when this release is older than the installed Cinder. A signature never runs out, so an old release that is
+# offered again still has a good one: only this comparison keeps it from going over a newer Cinder. Not for a
+# checkout's install or an unknown version.
+older_release() {
+   [ -z "${from_checkout:-}" ] || return 1
+   or_mine=${installed_version:-}
+   or_mine=${or_mine%%[+-]*}
+   case $or_mine in '' | *[!0-9.]*) return 1 ;; esac
+   ! version_ge "$release" "$or_mine"
 }
 
 # 0 when this release supports Discord build $1 (or tries unlisted builds on this os-arch).
@@ -1727,6 +1782,14 @@ do_install() {
    fi
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
+   if older_release; then
+      if [ "$action" = update ]; then
+         section "Up to date"
+         say "  Cinder $installed_version is installed. The download server offers an older one ($release), so nothing changes."
+         return 0
+      fi
+      die "Cinder $installed_version is installed, and the download server offers an older one ($release). Nothing was changed. To go back to the older one, uninstall Cinder first (your settings stay), then install it."
+   fi
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -2727,6 +2790,11 @@ do_check_update() {
    fi
    load_manifest
    [ -n "$dry_run" ] || rm -f "$cu_note"
+   if older_release; then   # what it says about Discord is older than this Cinder too: no reason to pause or ask
+      [ -z "${cu_say:-}" ] || { kill "$cu_say" 2>/dev/null; cu_say=; }
+      say "Cinder $installed_version is installed. The download server offers an older one ($release), so nothing changes."
+      return 0
+   fi
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -2765,11 +2833,11 @@ do_check_update() {
             else
                # The request names the release and its exact build: the updater installs only that
                # one (another build of it, or a newer release, waits to be asked for again). They
-               # come from the unsigned manifest and go into JSON: version characters only.
+               # come from the manifest and go into JSON: version characters only.
                rq_build=${release_build:-$release}
                case "$release/$rq_build" in
                   /* | */ | *[!0-9A-Za-z.+/-]* | */*/*) say "The manifest's version is not a version; Cinder stays paused." ;;
-                  *) # The manifest is not signed yet: the updater is asked only after the user's yes
+                  *) # Also with a signed release the updater is asked only after the user's yes
                      # (as check_run_update asks), unless the user set "updates": "auto".
                      su_rc=0
                      grep -Eq '"updates": *"auto"' "$state_dir/launcher.json" 2>/dev/null ||
@@ -2872,13 +2940,10 @@ install_offered() {
    fi
 }
 
-# The release manifest is not signed yet, so --check-update (which the launchers run with --gui)
-# installs an update only after the user says yes; otherwise nothing changes and the way to update
-# later is shown. TODO: may go ahead unasked again once the manifest's signature is verified (the
-# manifest-signing PR).
+# --check-update still asks before installing a signed release.
 check_run_update() {
    if [ "$os" = linux ]; then cru_how="$(cinder_cmd) --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
-   # the version comes from the unsigned manifest and goes into a window: version characters only
+   # the version comes from the manifest and goes into a window: version characters only
    case $release in '' | *[!0-9A-Za-z.+-]*) say "The manifest's version is not a version; not updated."; return 0 ;; esac
    ask_update "Update Cinder to $release${offered:+ (Phoenix $offered)} for Discord $target?"
    cru_rc=$?
