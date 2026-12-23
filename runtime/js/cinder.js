@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url welcome",
+        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -320,7 +320,7 @@
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
     function hostUsable(p) {
-        if (offPlugins.has(p.name) && !p.required) return false;
+        if (offPlugins.has(p.name) && !requiredOf(p)) return false;
         if (requiredFeatures(p).some(f => !hostHas(f))) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
@@ -328,7 +328,7 @@
     }
     // Why the plugin is off in this version of Discord, as its settings page says it; undefined when it isn't.
     function offLine(p) {
-        if (p.required || hostUsable(p)) return undefined;
+        if (requiredOf(p) || hostUsable(p)) return undefined;
         const f = [...requiredFeatures(p), ...entryFeatures(p)].find(x => offFeatures.has(x));
         const why = offPlugins.get(p.name) ?? offFeatures.get(f);
         if (why === undefined) return undefined;
@@ -338,7 +338,7 @@
     const offWanted = () => plugins.filter(p => offLine(p) !== undefined && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
     function savedOn(p) {
         const v = N.settingGet(p.name, "enabled");
-        return v === "true" || (v !== "false" && !!p.enabledByDefault);
+        return v === "true" || (v !== "false" && onByDefault(p));
     }
     // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
     // nothing is missing (always on a desktop core).
@@ -902,6 +902,12 @@
             return Object.freeze([]);
         }
     }
+    // Plugins from the user plugins folder. They are on only when the user switched them on, whatever
+    // they say about themselves (enabledByDefault, required), and always on the Plugins page (hidden).
+    // core/js.cpp loads the built-in plugins first, then calls beginUser(): from there on every new
+    // definition is a user's. defining: the names since beginUser().
+    const fromUser = new Set();
+    let defining = null, usersOnly = false;
     function definePlugin(p) {
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
@@ -919,7 +925,10 @@
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
-        } else plugins.push(p);
+        } else {
+            plugins.push(p);
+            if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
+        }
         byName.set(p.name, p);
         checkProtects(p);
         if (protects(p.name) && !sendHandler(p, "send:2") !== !sendHandler(p, "send:3"))
@@ -1037,7 +1046,10 @@
     // for onBeforeMessageSend etc.): { start(p), stop(p) }.
     const pluginHooks = new Set();
     // Off where the host can't run it (host.usable), whatever its saved setting says.
-    const isEnabled = p => p.required || (N.pluginEnabled(p.name, !!p.enabledByDefault) && hostUsable(p));
+    const wantsOn = p => !!(p.enabledByDefault || p.required);
+    // What a plugin from the user plugins folder says about itself doesn't count.
+    const requiredOf = p => !!p.required && !fromUser.has(p.name), onByDefault = p => !!p.enabledByDefault && !fromUser.has(p.name);
+    const isEnabled = p => requiredOf(p) || (N.pluginEnabled(p.name, onByDefault(p)) && hostUsable(p));
 
     // A promise a plugin hook returned: its rejection is reported under the plugin's name.
     const reportAsync = (r, where) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e)); };
@@ -2490,9 +2502,9 @@
                 name: p.name,
                 description: String(p.description ?? ""),
                 authors: [p.authors ?? []].flat().map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
-                enabledByDefault: !!(p.enabledByDefault || p.required),
-                required: !!p.required,
-                hidden: !!p.hidden,
+                enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
+                required: requiredOf(p),
+                hidden: !!p.hidden && !fromUser.has(p.name),
                 protects: !!protects(p.name),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
@@ -2523,7 +2535,7 @@
                     const says = f => { try { return !!f(); } catch { return false; } }, flag = k => says(() => p[k]);
                     return text({
                         name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
-                        enabledByDefault: flag("enabledByDefault") || flag("required"), required: flag("required"), protects: says(() => protects(name)), hidden: false, menus: [], flux: [], gateway: [], options: [],
+                        enabledByDefault: !fromUser.has(name) && (flag("enabledByDefault") || flag("required")), required: !fromUser.has(name) && flag("required"), protects: says(() => protects(name)), hidden: false, menus: [], flux: [], gateway: [], options: [],
                     });
                 }
             }).join(",")}]`;
@@ -2535,6 +2547,17 @@
         // What the core writes into the log of an error that nobody caught.
         errorText: (e, loading) => clean(isError(e) ? errorWords(e, loading) : fmt(e, true)),
         endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
+
+        // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
+        // what describe() says about the plugins it defined.
+        beginUser() { usersOnly = true; defining = []; },
+        endUser() {
+            const names = new Set(defining ?? []);
+            defining = null;
+            return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
+        },
+        // The user plugins that wait for the user's answer changed: js/cinder/userplugins.js asks.
+        userPluginsChanged() { globalThis.__cinder.askUserPlugins?.(); },
 
         // Starts/stops plugins to match their enabled settings.
         sync() {

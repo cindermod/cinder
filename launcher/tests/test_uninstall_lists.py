@@ -430,6 +430,14 @@ def test_every_copy_of_the_settings_goes_with_the_data():
     assert [n for n in theirs if gone(n, purge=True)] == []
 
 
+def test_the_answers_about_user_plugins_go_with_the_data():
+    src = (ROOT / "runtime/core/js.cpp").read_text(encoding="utf-8")
+    assert 'parent_path() / "user-plugins.json"' in src
+    for n in ("user-plugins.json", "user-plugins.json.tmp"):
+        assert gone(n, purge=True) and not gone(n), n
+    assert [n for n in ("user-plugins.json.bak", "user-plugins", "my user-plugins.json") if gone(n, purge=True)] == []
+
+
 def test_what_belongs_to_the_user_is_never_matched():
     for n in ("settings.json", "settings.json.bak", "datastore.json", "plugins", "themes", "vpcore.log", "launcher.log",
               "launcher.log.1", "ptb", "canary", "phoenix", "map-signing", "update.txt", "install.tmp", "my update.json"):

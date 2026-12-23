@@ -41,6 +41,7 @@ struct PluginDef {
     void (*start)() = nullptr;
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
+    bool file_name = false;   // a user plugin that has not run yet: its name is its file's, which the log must not have
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);

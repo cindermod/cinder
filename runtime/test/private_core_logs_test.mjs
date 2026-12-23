@@ -28,7 +28,7 @@ const KNOWN = {
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
     "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why", "line.c_str()",
-        "error.c_str()", "p.name.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
+        "error.c_str()", 'p.loaded ? p.name.c_str() : "(a user plugin)"', "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
         // what core/log_clean.h made of a request's route
         "route.c_str()"],
     "core/links.cpp": ["name"],
@@ -47,7 +47,7 @@ const KNOWN = {
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
-    "ui/native_page.cpp": ["p->name", "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", "ps[dev_pending].name", "d.name", "key.c_str()",
+    "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", "ps[dev_pending].name", "d.name", "key.c_str()",
         "missing"],   // a part of a dropdown by its fixed name in the code (no_dropdowns)
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
         "c.id.c_str()", "c.plugin.c_str()",

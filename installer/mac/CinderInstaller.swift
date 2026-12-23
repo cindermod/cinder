@@ -438,7 +438,8 @@ let damaged = "settings.json.damaged-" + String(repeating: "[0-9]", count: 13)
 let dataNames = ["settings.json", "settings.json.tmp", damaged + "-[0-9]", damaged + "-[1-9][0-9]",
                  "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp",
                  "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "notification-log.json",
-                 "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "import-vencord.json",
+                 "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "user-plugins.json",
+                 "user-plugins.json.tmp", "import-vencord.json",
                  "import-vencord.imported.json", "vpcore.log", "vpcore.log.1", "launcher.log", "launcher.log.1", "install.log",
                  "install.log.1", "core.lock", "cinder.lock", "vp-symbols.json", "dev-page",
                  "cinder.log", "cinder.log.1", "redirect.log", "redirect.log.1", "debug-cmd.txt"]

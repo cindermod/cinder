@@ -9,7 +9,8 @@
 // button (buttonText, runs callback) and Phoenix's Dismiss button as the close button. One notice
 // at a time, the rest wait in noticesQueue, as in Vencord. Without the bar (another Discord build)
 // a notice becomes a Windows notification; clicking it runs the callback, or the notice's own
-// onNotificationClick (Cinder's: a click anywhere on a notification is not the same as its button).
+// onNotificationClick (Cinder's: a click anywhere on a notification is not the same as its button;
+// notificationButton is what the notification then says that a click does).
 import { showNotification } from "@api/Notifications";
 
 const C = globalThis.__cinder;
@@ -60,7 +61,7 @@ export function nextNotice() {
     }
     showNotification({
         title: "Cinder",
-        body: text(n.message) + (n.buttonText ? ` (click: ${n.buttonText})` : ""),
+        body: text(n.message) + (n.buttonText ? ` (click: ${n.notificationButton ?? n.buttonText})` : ""),
         onClick: () => (typeof n.onNotificationClick === "function"
             ? C.runAs(n.cinderOwner, n.onNotificationClick, n)
             : C.runAs(n.cinderOwner, n.callback, n, { event: undefined })),
