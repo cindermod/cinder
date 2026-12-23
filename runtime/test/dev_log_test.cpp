@@ -40,6 +40,8 @@ int main(int argc, char** argv) {
     check("places as whoever wrote them knows them, the rest as it is", read(file),
           "error: x: TypeError: made up\n    at go (" + name + ":" + line + ")\n    at /home/alice/userplugins/x/b.js:3:4\n    at user plugin 2 of 2:1:1\n    at js/cinder.js:9:9\n");
     check("only for this user", std::to_string((int)fs::status(file).permissions()), std::to_string(0600));
+    log.write("plugins/" + std::string(1000000, 'a'));   // a text of a plugin's: not the end of Discord
+    check("a long text is all there", std::to_string(read(file).size() > 1000000), "1");
     for (int i = 0; i < 50; i++) log.write(std::string(100000, 'x'));
     check("not without an end", fs::file_size(file) < DevLog::kMaxBytes + 100 ? "yes" : "no", "yes");
 

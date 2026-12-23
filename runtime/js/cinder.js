@@ -100,10 +100,10 @@
     // (core/dev_log.h). Only whoever writes a plugin has that file.
     let dev = false, devOwner = () => null;
     try { dev = N.devLog?.() === true; } catch { }
-    const inFull = a => isError(a) ? `${read(a, "name") ?? "Error"}: ${read(a, "message")}\n${read(a, "stack") ?? ""}`.trimEnd() + (read(a, "cause") === undefined ? "" : `\ncaused by ${inFull(a.cause)}`)
+    const inFull = (a, causes = 5) => isError(a) ? `${read(a, "name") ?? "Error"}: ${read(a, "message")}\n${read(a, "stack") ?? ""}`.trimEnd() + (read(a, "cause") === undefined || !causes ? "" : `\ncaused by ${inFull(read(a, "cause"), causes - 1)}`)
         : typeof a === "string" ? a : json(a);
     const log = level => (...args) => {
-        if (dev) try { N.devLog(`${level}: ${devOwner() ? `[${devOwner()}] ` : ""}${args.map(inFull).join(" ")}`); } catch { }
+        if (dev) try { N.devLog(`${level}: ${devOwner() ? `[${devOwner()}] ` : ""}${args.map(a => inFull(a)).join(" ")}`); } catch { }
         let line;
         try { line = clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")); } catch { line = "(a line that can't be read)"; }
         N.log(level, line);

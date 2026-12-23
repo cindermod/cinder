@@ -113,7 +113,8 @@ public:
 private:
     // The places in text as whoever wrote the code knows them.
     std::string places(const std::string& text) {
-        static const std::regex place(R"((plugins/[\w.-]+/index\.js):(\d{1,7}):(\d{1,7})|(?:user plugin \d{1,5} of \d{1,5}|a user plugin)(?:, file \d{1,5})?)");
+        // (a bounded name: std::regex takes stack for every character of one, and a plugin may log megabytes)
+        static const std::regex place(R"((plugins/[\w.-]{1,64}/index\.js):(\d{1,7}):(\d{1,7})|(?:user plugin \d{1,5} of \d{1,5}|a user plugin)(?:, file \d{1,5})?)");
         std::string out;
         auto at = text.cbegin();
         for (std::sregex_iterator it(text.begin(), text.end(), place), end; it != end; ++it) {
