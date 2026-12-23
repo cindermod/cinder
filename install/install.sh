@@ -31,7 +31,8 @@
 #
 # Everything comes from one place, CINDER_BASE_URL (manifest.txt, the release files, this script),
 # over HTTPS only, and every file is checked against the SHA-256 the manifest lists. Phoenix comes
-# from Discord's own servers (https://*.dl2.discordapp.net/distro/phoenix/ only), checked the same way.
+# from Discord's own servers (only https://*.dl2.discordapp.net/distro/phoenix/ and
+# https://dl.discordapp.net/distro/phoenix/), checked the same way.
 #
 # The whole script is one function called on the last line, so a download cut short never runs.
 
@@ -997,6 +998,24 @@ check_base() {
 # The base install.conf keeps: not one from the environment (a test server, a local folder).
 saved_base() { [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] && printf '%s' "$CINDER_BASE_URL"; return 0; }
 
+# fetch_small URL DEST MAX: fetch for a file of at most MAX bytes (a multiple of 512). More of it is never written.
+fetch_small() {
+   net_max=$3
+   fetch "$1" "$2" 2>"$work/net.txt"   # (the limit is for every file it writes, and the log may be longer)
+   fs_rc=$?
+   net_max=
+   cat "$work/net.txt" >&2
+   rm -f "$work/net.txt"
+   [ "$fs_rc" = 0 ] || return "$fs_rc"
+   [ "$(wc -c <"$2")" -le "$3" ] || { vlog "more than $3 bytes"; return 1; }
+}
+
+# limited COMMAND...: it can't write files over net_max bytes, if that is set.
+LIMIT='ulimit -f "$1" 2>/dev/null; shift; exec "$@"'
+limited() {
+   if [ -n "${net_max:-}" ]; then sh -c "$LIMIT" sh $((net_max / 512)) "$@"; else "$@"; fi
+}
+
 # fetch URL DEST: one file, https only. With --dry-run, local paths and fixture folders stand in.
 fetch() {
    f_url=$1 f_dest=$2
@@ -1032,7 +1051,7 @@ fetch() {
       else wget_https "$f_url" "$f_dest"; fi
       return
    fi
-   if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
+   if need curl; then limited curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget_https "$f_url" "$f_dest"; fi
 }
 
@@ -1051,7 +1070,7 @@ wget_https() {
          wh_left=$((net_by - $(date +%s)))
          [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
          by_deadline wget -q --https-only --secure-protocol="$wh_tls" $wh_steps --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
-      else wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+      else limited wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
       wh_rc=$?
       LC_ALL=C sed -n 's!^ *\(HTTP/[0-9.]\{1,3\} [0-9]\{3\}\).*!\1!p' "$work/wget.txt" >>"$log"
       wh_to=$(tr -d '\r' <"$work/wget.txt" | LC_ALL=C sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
@@ -1093,7 +1112,8 @@ wget_fits() { wget --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --ver
 # by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
 # counts silence. (Not timeout(1): macOS and small systems have none.)
 by_deadline() {
-   "$@" &
+   if [ -n "${net_max:-}" ]; then sh -c "$LIMIT" sh $((net_max / 512)) "$@" &
+   else "$@" & fi
    step_pid=$!   # cleanup ends it too
    while kill -0 "$step_pid" 2>/dev/null; do
       if [ "$(date +%s)" -ge "$net_by" ]; then
@@ -1183,10 +1203,16 @@ download() {
 }
 
 # ---- the release manifest (manifest.txt: tab-separated records, see make_manifest.py)
+# can_ssh_verify: whether ssh-keygen is there and can check signatures (OpenSSH before 8.1 has no -Y).
+can_ssh_verify() {
+   [ -x /usr/bin/ssh-keygen ] || return 1
+   case $(/usr/bin/ssh-keygen -Y x 2>&1 </dev/null) in *"option -- Y"* | *"option -- 'Y'"*) return 1 ;; esac
+}
+
 verify_manifest() {
    [ -n "$release_key" ] || die "This script has no release key, so it can't check a release"
-   [ -x /usr/bin/ssh-keygen ] || die "OpenSSH ssh-keygen with -Y support is required"
-   fetch "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 2>>"$log" ||
+   can_ssh_verify || die "Setup stopped because there is no ssh-keygen that can check a release (OpenSSH 8.1 or newer). On Ubuntu and Debian it is in the package openssh-client, elsewhere in openssh."
+   fetch_small "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 16384 2>>"$log" ||
       die "could not download the release signature${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
    printf 'cinder %s\n' "$release_key" >"$work/allowed" || die "Could not prepare release verification"
    /usr/bin/ssh-keygen -Y verify -f "$work/allowed" -I cinder -n cinder-release-text \
@@ -1196,13 +1222,18 @@ verify_manifest() {
 load_manifest() {
    check_base
    man=$work/manifest.txt
-   fetch "${CINDER_BASE_URL%/}/manifest.txt" "$man" 2>>"$log" ||
+   fetch_small "${CINDER_BASE_URL%/}/manifest.txt" "$man" 4194304 2>>"$log" ||
       die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
    case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
-   case $release in '' | *[!0-9.]*) die "Setup stopped because the release has no valid version number." ;; esac
+   case $release in
+      *[!0-9.]* | .* | *. | *..* | *.*.*.*) release= ;;
+      *.*.*) ;;
+      *) release= ;;
+   esac
+   [ -n "$release" ] || die "Setup stopped because the release has no valid version number."
    vlog "manifest: Cinder $release ($release_build)"
 }
 
@@ -1264,13 +1295,28 @@ supported() {
 
 # ===================================================================== Phoenix
 
-# Discord's package host only, so a manifest can never point a download anywhere else.
+# Discord's package servers only, so a manifest can never point a download anywhere else. Discord's feed names either
+# of the two for the same package. install.ps1, make_manifest.py and tools/discord_manifests.py have the same rule
+# (tools/test_package_address.py compares them).
 discord_url_ok() {
-   case $1 in https://*) ;; *) return 1 ;; esac
-   h=${1#https://}
-   h=${h%%/*}
-   case $h in *[!A-Za-z0-9.-]* | '') return 1 ;; *.dl2.discordapp.net) ;; *) return 1 ;; esac
-   case ${1#https://"$h"} in /distro/phoenix/*) return 0 ;; *) return 1 ;; esac
+   (  # a shell of its own for LC_ALL: elsewhere a-z can take in letters like é
+      LC_ALL=C
+      case $1 in https://*) ;; *) exit 1 ;; esac
+      h=${1#https://}
+      h=${h%%/*}
+      case $h in
+         dl.discordapp.net) ;;
+         *.dl2.discordapp.net) case ${h%.dl2.discordapp.net} in *[!a-z0-9-]* | '') exit 1 ;; esac ;;
+         *) exit 1 ;;
+      esac
+      case ${1#https://"$h"} in *[!A-Za-z0-9._/-]* | *..*) exit 1 ;; /distro/phoenix/?*) exit 0 ;; *) exit 1 ;; esac
+   )
+}
+
+# passed_over WHAT URL: a Discord build that isn't offered because of its address. Said, not only logged.
+passed_over() {
+   printf '%s\n' "skipping $1: $2 is not an address of Discord's package servers" >>"$log"
+   warn "Left out $1: Cinder doesn't know the address Discord gave for it. Please report this."
 }
 
 # url_channel URL: the channel a Discord package belongs to, from its address.
@@ -1307,7 +1353,7 @@ phoenix_offers() {
    case $arch in x86_64) cdn_arch=x64 ;; *) cdn_arch=arm64 ;; esac
    awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k { print ($7 == 1 ? 0 : 1) "\t" $0 }' "$man" | sort -n | cut -f2- |
       while IFS='	' read -r _ _ v size sha url _; do
-         discord_url_ok "$url" || continue
+         discord_url_ok "$url" || { passed_over "Phoenix $v" "$url"; continue; }
          supported "$v" && ok=1 || ok=0
          printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" "$(url_channel "$url")" >>"$offers"
       done
@@ -1318,9 +1364,10 @@ phoenix_offers() {
       url=$(printf '%s' "$full" | json_field url)
       sha=$(printf '%s' "$full" | json_field package_sha256)
       v=$(printf '%s' "$full" | sed -n 's/.*"host_version": *\[\([^]]*\)\].*/\1/p' | tr -d ' ' | tr , .)
-      discord_url_ok "$url" || { vlog "skipping $ch: $url is not on Discord's package host"; continue; }
+      [ -n "$url" ] || { vlog "skipping $ch: no package in Discord's answer"; continue; }
+      discord_url_ok "$url" || { passed_over "Discord's latest $ch version" "$url"; continue; }
       case ${url#https://*/} in distro/phoenix/"$ch"/*) ;; *) vlog "skipping $ch: $url is not a package of this channel"; po_wrong="$po_wrong $ch"; continue ;; esac
-      grep -q "|$v|$url|" "$offers" && continue
+      grep -q "|$v|https://[^/|]*/${url#https://*/}|" "$offers" && continue   # the same package, whichever server it is on
       if supported "$v"; then t="supported by Cinder $release" ok=1; else t="not tested with Cinder yet" ok=0; fi
       printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s|%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" "$ch" >>"$offers"
    done

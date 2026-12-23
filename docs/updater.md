@@ -138,7 +138,7 @@ needs its own signature, so releases don't use it.
    interval.
 4. Builds with a pinned release key authenticate remote manifests before parsing. The launcher and
    `install.ps1` check the signature of `manifest.json`, `install.sh` that of `manifest.txt`. The
-   launcher does it itself; the two scripts need OpenSSH's `ssh-keygen` with `-Y` on the machine and
+   launcher does it itself; the two scripts need OpenSSH's `ssh-keygen` 8.1 or newer on the machine and
    stop without it. A release that was downloaded with another key, or before there was one, is downloaded
    again. "What a signature proves" below has the limits.
 5. A download never reads more than the manifest's size for the file.
@@ -360,7 +360,7 @@ stock while it has to.
   `off` nothing installs it, so a window says why Cinder stays paused: the watcher runs the script
   hidden). It records the
   build, and updates a Phoenix that Cinder installed itself (a new folder the watcher then
-  patches). Uninstall also removes `updates\`, `app.prev` / `app.new` / `app.setup` / `app.failed`,
+  patches). Uninstall also removes `updates\`, `app.prev` / `app.new` / `app.setup` / `app.old` / `app.failed`,
   `update.json`, `update.json.lock`, `update-request.json` and `update.lock`, and closes an applier
   running from `updates\`; `CinderInstaller.exe`'s uninstall does the same, and its install
   resets them like `-Update`.

@@ -37,8 +37,7 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
-import { RestAPI } from "@webpack/common";
-import { activitySharing } from "cinder/activities";
+import { activitySharing, assetResolver, isLink } from "cinder/activities";
 
 import { RPCSettings } from "./RpcSettings";
 
@@ -149,44 +148,13 @@ export function selectProfile(id: string | undefined) {
     }
 }
 
-// ---- Discord's fetchAssetIds (ApplicationAssetUtils) ----------------------------------------------
-const isLink = (key: string) => key.startsWith("http:") || key.startsWith("https:");
-// A link with a host and a path: a half-typed one is not sent to Discord.
-const isWholeLink = (key: string) => /^https?:\/\/[^/\s]+\.[^/\s]+\/\S+$/.test(key);
-const failedLinks = new Set<string>();   // this session: never posted again until changed
-const appAssets = new Map<string, Record<string, { id: string; }>>();
-
-async function fetchAppAssets(appID: string) {
-    const { body } = await RestAPI.get({ url: `/oauth2/applications/${appID}/assets` });
-    const byName: Record<string, { id: string; }> = {};
-    for (const asset of Array.isArray(body) ? body : []) if (asset?.name) byName[asset.name] = asset;
-    appAssets.set(appID, byName);
-    return byName;
-}
-
-async function getApplicationAsset(appID: string, key: string): Promise<string> {
-    if (isLink(key)) {
-        const cacheKey = `${appID} ${key}`;
-        const cached = settings.store.externalAssets?.[cacheKey];
-        if (cached) return `mp:${cached}`;
-        if (failedLinks.has(cacheKey)) throw new Error("image link not resolved earlier");
-        if (!isWholeLink(key)) throw new Error("not a whole image link");
-        try {
-            const { body } = await RestAPI.post({ url: `/applications/${appID}/external-assets`, body: { urls: [key] } });
-            const path = (Array.isArray(body) ? body : []).find(a => a?.url === key)?.external_asset_path;
-            if (!path) throw new Error("no external asset for an image link");
-            settings.store.externalAssets = { ...plain(settings.store.externalAssets), [cacheKey]: path };
-            return `mp:${path}`;
-        } catch (e) {
-            failedLinks.add(cacheKey);
-            throw e;
-        }
-    }
-    // An asset name: the application's asset id, fetched again once when it is not there.
-    let assets = appAssets.get(appID) ?? await fetchAppAssets(appID);
-    if (!assets[key] && appAssets.has(appID)) assets = await fetchAppAssets(appID);
-    return assets[key]?.id ?? null as any;
-}
+// ---- Discord's fetchAssetIds (cinder/activities) --------------------------------------------------
+// Links that were resolved are kept in the plugin's settings.
+const assets = assetResolver({
+    get: key => settings.store.externalAssets?.[key],
+    set: (key, path) => settings.store.externalAssets = { ...plain(settings.store.externalAssets), [key]: path },
+});
+const getApplicationAsset = assets.resolve;
 
 const isTruthy = <T,>(v: T): v is NonNullable<T> => Boolean(v);
 
@@ -332,7 +300,7 @@ export const activitySharingEnabled = () => sharing.allowed() || !sharing.isKnow
 // itself, an asset name from the application's assets if already fetched.
 function previewAsset(appID: string, key: string) {
     if (isLink(key)) return key;
-    const id = appAssets.get(appID)?.[key]?.id;
+    const id = assets.known(appID, key);
     return id ? `https://cdn.discordapp.com/app-assets/${appID}/${id}.png` : null;
 }
 export const previewActivity = (profile: RpcProfile) => createActivity(profile, previewAsset);
