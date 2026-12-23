@@ -1624,10 +1624,10 @@ static bool enter_no_answer(const std::string& text) {
     return true;
 }
 
-// The start of a text too long to be looked at otherwise (ui/composer.cpp): true when it starts a command
+// A text too long to be looked at otherwise, all of it (ui/composer.cpp): true when it starts a command
 // of Cinder's. It stays in the box, as it would be posted.
-bool cinder_js_too_long_command(const std::string& start) {
-    if (!g_ctx || !names_command(start)) return false;
+bool cinder_js_too_long_command(const std::string& text) {
+    if (!g_ctx || !names_command(text)) return false;
     toast_show("The command wasn't run: its text is too long.", 2);
     return true;
 }

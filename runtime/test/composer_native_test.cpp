@@ -1,0 +1,101 @@
+// The submit hook of the message box (ui/composer.cpp) without Phoenix: a text over 4000 bytes that
+// starts one of Cinder's commands stays in the box, wherever the command starts; any other goes to
+// Phoenix as it came. Symbols, MinHook and JS are stubbed below.
+//   sh test/composer_native_test.sh   (from runtime/; Linux)
+#include <MinHook.h>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+#include "core/enter_guard.h"
+
+bool composer_install();
+
+static int g_fail = 0, g_checks = 0;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static uint8_t g_submit[16], g_picker[16];
+static int g_asked_js = 0;
+
+void vp_log(const char*, ...) {}
+uint8_t* cinder_exe_base() { return g_submit; }
+uint8_t* cinder_symbol_opt(const char* name) {
+    return !strcmp(name, "submit_classify") ? g_submit : !strcmp(name, "autocomplete_enter") ? g_picker : nullptr;
+}
+// As core/js.cpp answers while JavaScript is up, with these commands registered.
+static const std::vector<std::string> kNames{"tenor", "create friend invite"};
+bool cinder_js_too_long_command(const std::string& text) { return enter_names_command(kNames, text); }
+bool cinder_js_has_command(const std::string& text) { return enter_names_command(kNames, text); }
+int cinder_js_run_command(const std::string&, uint64_t) { g_asked_js++; return 0; }
+bool cinder_js_refuse_send(const std::string&, uint64_t) { g_asked_js++; return false; }
+int cinder_js_pre_send(const std::string&, uint64_t) { g_asked_js++; return 0; }
+void cinder_set_composer_at_enter(bool) {}
+std::string ui_inject_draft() { return {}; }
+bool ui_inject_box_text(const void*, void*, std::string*) { return false; }
+
+// Phoenix's own: what it was given is what would be sent.
+static std::string g_sent;
+static int g_sends = 0;
+static void* __fastcall submit_orig(void* out, void*, uint64_t, const char* text, size_t len) {
+    g_sends++;
+    g_sent.assign(text, len);
+    *(uint64_t*)out = 0;
+    return out;
+}
+
+static std::map<void*, void*> g_hooks;
+MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
+    g_hooks[target] = detour;
+    *orig = target == g_submit ? (void*)&submit_orig : nullptr;
+    return MH_OK;
+}
+MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
+const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
+
+using submit_t = void*(__fastcall*)(void*, void*, uint64_t, const char*, size_t);
+// Presses Enter with this text. True: it stays in the box; else Phoenix got it, unchanged.
+static bool stays(const std::string& text) {
+    uint64_t out[0x48 / 8];
+    memset(out, 0xff, sizeof out);
+    int before = g_sends;
+    ((submit_t)g_hooks.at(g_submit))(out, nullptr, 100000000000000001ull, text.data(), text.size());
+    bool sent = g_sends > before;
+    CHECK(sent ? g_sent == text : out[0] == 3);
+    return !sent;
+}
+
+int main() {
+    CHECK(composer_install());
+    const std::string tail(5000, 'x');
+    CHECK(stays("/tenor " + tail));
+    CHECK(!stays("/gif " + tail));
+    CHECK(!stays(tail));
+
+    // The command at every place around byte 400, and far behind it.
+    int sent = 0, kept = 0;
+    std::vector<size_t> before;
+    for (size_t n = 370; n <= 410; n++) before.push_back(n);
+    for (size_t n : {1000, 3995, 4000, 60000}) before.push_back(n);
+    for (size_t n : before) {
+        const std::string space(n, ' ');
+        for (const char* c : {"/tenor ", "/tenor\n", "/tenor\xE3\x80\x80", "/create friend invite "}) sent += !stays(space + c + tail);
+        // Not Cinder's: a longer name, though a cut right behind "tenor" would look like the command
+        for (const char* c : {"/tenors ", "/tenor-gif ", "/create friend ", "tenor "}) kept += stays(space + c + tail);
+    }
+    printf("a command behind white space: %d of %zu sent as a message, %d of %zu others kept\n", sent, before.size() * 4, kept, before.size() * 4);
+    CHECK(sent == 0);
+    CHECK(kept == 0);
+    // White space of three bytes each, and nothing after the name
+    std::string wide;
+    for (int i = 0; i < 1400; i++) wide += "\xE3\x80\x80";
+    CHECK(stays(wide + "/tenor"));
+    CHECK(!stays(wide + "/tenors"));
+    CHECK(!stays(wide));
+
+    CHECK(g_asked_js == 0);   // (none of these is short enough for the other questions)
+    printf("composer_native: %d checks, %d failed\n", g_checks, g_fail);
+    return g_fail ? 1 : 0;
+}

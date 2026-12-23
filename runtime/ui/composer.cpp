@@ -22,7 +22,7 @@
 #include "core/log.h"
 int cinder_js_run_command(const std::string& text, uint64_t channel_id);    // core/js.cpp: 0 not one, 1 ran, 2 keep the text
 bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
-bool cinder_js_too_long_command(const std::string& start);                 // core/js.cpp
+bool cinder_js_too_long_command(const std::string& text);                  // core/js.cpp
 bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id);  // core/js.cpp
 int cinder_js_pre_send(const std::string& text, uint64_t channel_id);      // core/js.cpp: 0 send, 1 cancelled, 2 held
 void cinder_set_composer_at_enter(bool on);                                // core/js.cpp
@@ -56,8 +56,9 @@ void* keep(void* out) {
 void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const char* text, size_t len) {
     std::string all;
     bool have = out && text && channel && len > 0 && len <= 4000 && read_text(text, len, &all);
-    std::string start;
-    if (out && text && channel && len > 4000 && read_text(text, 400, &start) && cinder_js_too_long_command(start)) return keep(out);
+    // All of it: any amount of white space may stand before the "/", and a cut could fall into the name.
+    std::string longer;
+    if (out && text && channel && len > 4000 && read_text(text, len, &longer) && cinder_js_too_long_command(longer)) return keep(out);
     if (have && cinder_js_refuse_send(all, channel)) {
         static std::atomic<int> refused{0};
         if (refused.fetch_add(1) < 10) vp_log("composer: refused by a plugin (%zu bytes), kept in the box", len);
