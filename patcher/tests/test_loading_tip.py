@@ -3,10 +3,11 @@
 On code made up here: the checks it makes before core writes the tip itself (one caller, the
 bounds check on idx in rdx, `out = {0, SmolStr}` stores through the register holding rcx, each
 copying a whole 24-byte SmolStr a call returned). On the
-Discord builds, when they are on this machine (_ref/phoenix-2.0.<build>, the installed 101989, or
+Discord builds, when they are on this machine (_ref/phoenix-2.0.<build>, or
 PHX_EXE_<build>): that it finds the function read by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_loading_tip.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -89,7 +90,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0x77dd57b),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0x852283f),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0x8802e34),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"), 0x8802e34),
 }
 
 

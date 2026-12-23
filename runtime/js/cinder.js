@@ -46,7 +46,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "canvas collate fileTypes host keys markdown rest stores timers ui url welcome",
+        "cinder": "activities canvas collate fileTypes host keys markdown rest stores timers ui url welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -171,6 +171,13 @@
     // before them (and again on hostChanged, ignoring the stand-ins).
     const standIns = new WeakSet();
     const realFn = name => typeof N[name] === "function" && !standIns.has(N[name]);
+    // A host's toast has three kinds: 0 message, 1 success, 2 failure (core/toast.h). Vencord names more of them, in
+    // Toasts.Type and as variants: a word becomes its number here and nowhere else, and one without an icon a message.
+    const TOAST_KINDS = new Map([["success", 1], ["failure", 2], ["critical", 2], ["error", 2]]);
+    if (realFn("toast")) {
+        const show = N.toast;
+        N.toast = (text, kind) => show.call(N, text, typeof kind === "number" ? kind : TOAST_KINDS.get(kind) ?? 0);
+    }
     // __native.hostInfo(), parsed: null for a host without it (an old desktop core) or with an answer
     // that is not a JSON object. host.state(feature): "yes", "starting", "no" or "missing".
     // - with hostInfo().features (a phone host): what it says; a feature not in it is "no";

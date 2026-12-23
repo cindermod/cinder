@@ -24,6 +24,9 @@ picked the constructor's twin that takes the label as a SharedString, because it
 on that build; the runtime calls the one that takes text (its head is the same as in
 linux-3eca16cabb13.json, where the right one was picked).
 
+`theme_def_id` (0xc24) was added by hand to both, when the finder came. On stock 2.0.101989 the scan gives
+it; the build of linux-3eca16cabb13.json has not been scanned with it yet.
+
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
 counts): the map has to equal the reference at each, and the errors (`--errors`) have to be the same
@@ -32,6 +35,9 @@ count also depends on timing (threads share one budget), so the unit tests (`car
 every split that can occur against one thread. Check the release binary too
 (`scanner/build_release.sh`, then `scanner/out/cinder-scan`): only it uses mimalloc. While the
 Python Linux finders still exist, `tests/oracle.py` also compares against a live Python run.
+`CINDER_GOLDEN_BINS="<phoenix binary>..." cargo test --release --test check_golden` runs
+`cinder-scan check` on them: exit 0, the `--out` map equal to the reference here, nothing moved
+against it; and a copy with the gateway's anchor string broken exits 1 naming the miss.
 
 To add a build:
 1. Make sure the Python scan (or, once it is gone, a reviewed Rust scan) finds every symbol that
