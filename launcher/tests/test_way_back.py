@@ -234,3 +234,16 @@ def test_a_discord_in_the_app_folder_stops_the_swap(where, sign):
     with pytest.raises(OSError, match="A copy of Discord's app is in"):
         updater.swap_in(h.paths, "0.15.0")
     assert sorted(p.relative_to(h.paths.home) for p in Path(h.paths.home).rglob("*")) == before
+
+
+@pytest.mark.parametrize("sign", ["", "mine/.cinder-phoenix"])
+def test_the_last_resort_copy_never_deletes_a_discord(sign):
+    """app.prev can't be renamed and app is gone: it is copied, under another name when app.new has to stay."""
+    h, _ = _staged_home()
+    os.rename(h.paths.app, h.paths.prev)
+    left = Path(h.paths.app + ".new", sign or "half.dll")
+    left.parent.mkdir(parents=True)
+    left.write_text("x")
+    updater.copy_back(h.paths)
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and left.exists() == bool(sign)
+    assert [n for n in os.listdir(h.paths.home) if n.startswith("app.new")] == (["app.new"] if sign else [])

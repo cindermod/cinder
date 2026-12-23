@@ -894,4 +894,10 @@ def test_no_download_is_deleted_through_a_link(tmp_path, link):
     linked = os.path.normpath(os.path.join(paths.home, link)) if link else None
     with mock.patch.object(updater, "_is_link", lambda p: os.path.normpath(p) == linked):
         updater._prune_stages(paths, ())
+        if link == "updates":
+            updater._drop(paths, paths.stage("0.12.0"))
+            with pytest.raises(OSError, match="is a link"):
+                with updater.new_stage(paths, "0.13.0"):
+                    raise AssertionError("it went on")
+            assert not os.path.exists(paths.state)
     assert os.listdir(paths.updates) == {"": [], "updates/0.13.0": ["0.13.0"]}.get(link, ["0.12.0", "0.13.0"])

@@ -800,6 +800,22 @@ def _is_link(path):
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
 
 
+def _clear(paths, path):
+    """Deletes one of Cinder's own folders in updates, as another one takes its name. OSError when updates is a link: nothing
+    is deleted behind one."""
+    if _is_link(paths.updates):
+        raise OSError(f"{paths.updates} is a link. Delete the link, then update again.")
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _drop(paths, path):
+    """The same for a folder that can stay."""
+    try:
+        _clear(paths, path)
+    except OSError as e:
+        _warn("%s stays: %s", path, e)
+
+
 def _prune_stages(paths, keep):
     # (what is behind a link is not looked through for something to delete: the downloads stay)
     if not os.path.isdir(paths.updates) or _is_link(paths.home) or _is_link(paths.updates):
@@ -845,7 +861,7 @@ def _settle_stages(paths, intact, tries=20):
         if take != dest:
             aside = old if take == work else work
             if os.path.lexists(dest):
-                shutil.rmtree(aside, ignore_errors=True)
+                _clear(paths, aside)
                 _rename(dest, aside, tries)
             _rename(take, dest, tries)
 
@@ -865,9 +881,9 @@ def new_stage(paths, version, *, receipt=False, intact=_intact):
     old = os.path.join(paths.updates, ".old-" + version)
     with file_lock(os.path.join(paths.home, "update-stage.lock")):
         _settle_stages(paths, intact)   # (.new- and .old- are deleted below)
+        _clear(paths, work)   # (nothing is recorded when that can't be done)
         record(state="downloading")
         before = load_state(paths).get("stage_sha256")
-        shutil.rmtree(work, ignore_errors=True)
         try:
             os.makedirs(work)
         except (FileExistsError, PermissionError) as e:
@@ -881,12 +897,12 @@ def new_stage(paths, version, *, receipt=False, intact=_intact):
                 if load_state(paths).get("stage_sha256") != sha:   # what is on the disk decides
                     raise OSError("could not record the download in update.json")
             if os.path.isdir(dest):
-                shutil.rmtree(old, ignore_errors=True)
+                _clear(paths, old)
                 _rename(dest, old)
                 moved = True
             _rename(work, dest)
         except BaseException:
-            shutil.rmtree(work, ignore_errors=True)
+            _drop(paths, work)
             if moved:
                 _rename(old, dest)
             if receipt:   # the one that is still there
@@ -1184,7 +1200,7 @@ def give_up(paths, st, version, discord_build, why, result="rolled-back"):
     for k in ("attempts", "retry_after", "retry_for", "restart", "wanted", "wanted_for", "applying"):
         st.pop(k, None)
     if record_saved(paths, st):   # (else the record still offers it, so the download stays)
-        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _drop(paths, paths.stage(version))
     _warn("%s", why)
 
 
@@ -1501,11 +1517,21 @@ def roll_back(paths):
 
 
 def copy_back(paths):
-    """app.prev, which cannot be renamed, copied to the app folder: beside it first, so app is never half a copy."""
-    new = paths.app + ".new"
-    shutil.rmtree(new, ignore_errors=True)
-    shutil.copytree(paths.prev, new)
-    _rename(new, paths.app)
+    """app.prev, which cannot be renamed, copied to the app folder: beside it first, so app is never half a copy. Under
+    another name when app.new can't go (it has a copy of Discord's app in it, or is in use): there is no app until this is done."""
+    new, n = paths.app + ".new", 1
+    if not _discord_in(new):
+        shutil.rmtree(new, ignore_errors=True)
+    while os.path.lexists(new):
+        n += 1
+        new = f"{paths.app}.new-{n}"
+    try:
+        shutil.copytree(paths.prev, new)
+        _rename(new, paths.app)
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+
 
 def recover(paths):
     """A swap cut short (power loss between the two renames): app missing, app.prev there."""
@@ -1652,7 +1678,7 @@ def _apply(paths, version, run, procs, discord_build):
         for k in ("attempts", "retry_after", "retry_for", "restart", "wanted", "wanted_for"):
             st.pop(k, None)
         save_state(paths, st)
-        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _drop(paths, paths.stage(version))
         _log("Cinder %s stays: the downloaded %s is not newer", old, version)
         return 1, False
     s = _ready_to_install(paths, st, version, old, discord_build)
@@ -1754,7 +1780,7 @@ def _apply(paths, version, run, procs, discord_build):
         set_installed(paths, s.get("build") or version)
         _log("Cinder %s is installed (was %s)", version, old)
     if final:
-        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _drop(paths, paths.stage(version))
     return (0 if rc == 0 else 1), False
 
 
