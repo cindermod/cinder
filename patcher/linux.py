@@ -490,6 +490,7 @@ PKGS = {
 }
 INSTALL_CMD = {"apt": "sudo apt install", "pacman": "sudo pacman -S --needed", "dnf": "sudo dnf install",
                "zypper": "sudo zypper install"}
+OSTREE = "/run/ostree-booted"     # Fedora Silverblue, Kinoite, Bazzite, ...: there dnf installs nothing
 
 
 def package_manager():
@@ -506,7 +507,8 @@ def install_hint(features):
         return None
     pkgs = [PKGS[pm].get(f) for f in features]
     pkgs = [p for p in pkgs if p]
-    return f"{INSTALL_CMD[pm]} {' '.join(dict.fromkeys(pkgs))}" if pkgs else None
+    cmd = "rpm-ostree install" if pm == "dnf" and os.path.exists(OSTREE) else INSTALL_CMD[pm]
+    return f"{cmd} {' '.join(dict.fromkeys(pkgs))}" if pkgs else None
 
 
 def scanner_binary(env=True):
@@ -1582,7 +1584,7 @@ exit $rc
 
 DESKTOP = """[Desktop Entry]
 Type=Application
-Name=Discord
+Name={name}
 Comment=Discord with Cinder
 Exec="{launcher}" %U
 TryExec={launcher}
@@ -1854,22 +1856,52 @@ def remove_desktop(root, names, conf_lost=False):
     return left
 
 
+def regular_discord():
+    """The menu entry of a regular Discord app (deb, rpm, tarball, Flatpak, Snap), or None: install.sh's stock_discord."""
+    data = os.path.dirname(apps_dir())
+    for d in ("/usr/share", "/usr/local/share", data, "/var/lib/flatpak/exports/share", os.path.join(data, "flatpak/exports/share"),
+              "/var/lib/snapd/desktop"):
+        for name in ("discord.desktop", "discord-ptb.desktop", "discord-canary.desktop", "com.discordapp.Discord*.desktop",
+                     "discord_discord.desktop"):
+            for path in sorted(glob.glob(os.path.join(glob.escape(d), "applications", name))):
+                with contextlib.suppress(OSError):
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        if "cinder" not in f.read():
+                            return path
+    return None
+
+
+def keep_links():
+    """Alongside: discord:// links stay with the app that opens them now. Phoenix writes a handler of its own at every
+    start, and without a choice of the user's the desktop may take that one. This makes today's answer the choice."""
+    if not shutil.which("xdg-mime"):
+        return
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        now = subprocess.run(["xdg-mime", "query", "default", "x-scheme-handler/discord"], capture_output=True, text=True,
+                             timeout=20).stdout.strip()
+        if now.endswith(".desktop") and not now.startswith(DEFAULT_DESKTOP_ID) and "/" not in now:
+            os.makedirs(config_dir(), exist_ok=True)   # (as in write_desktop)
+            subprocess.call(["xdg-mime", "default", now, "x-scheme-handler/discord"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def write_desktop(root, launcher, conf):
     """The menu entry and the discord:// handler under Phoenix's own desktop id, so they replace
     Phoenix's; files Cinder did not write are saved in <root>/backup first (keep.py): the first one is what
     --uninstall puts back, a later one stays beside it. OSError when one cannot be saved: nothing is written."""
     names = desktop_files(conf)
     if not names:
+        keep_links()
         return
     apps = apps_dir()
     os.makedirs(apps, exist_ok=True)
+    name_shown = "Discord (Cinder)" if regular_discord() else "Discord"   # (not two of the same name in the menu)
     for name in names:
         path = os.path.join(apps, name)
         if os.path.lexists(path) and not is_ours(path):
             keep.keep(path, own_backup(root, "applications"), name)
     for name in names:
         put_file(os.path.join(apps, name),
-                 (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf)))
+                 (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf), name=name_shown))
     subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("update-desktop-database") else None
     if shutil.which("xdg-mime"):
@@ -1889,6 +1921,18 @@ def is_old_scanner_venv(venv):
                for site in glob.glob(os.path.join(venv, "lib*", "python3*", "site-packages")))
 
 
+def lasting_python():
+    """The Python the launcher gets. linux.py needs only the standard library, so the system's own is taken over one
+    that can go away (a venv, conda, pyenv, one in the home folder)."""
+    usual = "/usr/bin/python3"
+    if sys.prefix == sys.base_prefix and sys.executable.startswith("/usr/"):
+        return sys.executable
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        if subprocess.run([usual, "-c", "import sys; sys.exit(sys.version_info < (3, 9))"], capture_output=True, timeout=20).returncode == 0:
+            return usual
+    return sys.executable
+
+
 def install(a, root):
     runtime = os.path.abspath(a.runtime or default_runtime())
     if not os.path.isfile(runtime):
@@ -1902,8 +1946,11 @@ def install(a, root):
         scanner = require_scanner()
     if not is_elf(scanner):
         sys.exit(f"cinder: {scanner} is not a Linux program (an incomplete download or build?)")
+    problem = runtime_load_problem(runtime)
+    if problem:   # (before anything is written: no half install, and one that works stays)
+        sys.exit(f"cinder: this Cinder cannot run on this system ({problem}). Nothing was changed.")
     private_root(root)
-    python = sys.executable   # linux.py needs only the standard library (the scanner is cinder-scan)
+    python = lasting_python()
     conf = load_conf(root)
     old_desktop = desktop_files(conf)
     conf.update({"phoenix": phoenix, "python": python, "dev": bool(a.dev), "installed": int(time.time())})
@@ -2433,8 +2480,9 @@ def install_conf(root, *, bounded=False):
 
 
 def owned_phoenix(root):
-    """The Phoenix folder install.sh downloaded (install.conf phoenix_owned, with its marker), or None."""
-    d = install_conf(root).get("phoenix_owned")
+    """The Phoenix folder install.sh downloaded (install.conf phoenix_owned, with its marker), or None. Without that
+    record (an install that failed half way) its usual place."""
+    d = install_conf(root).get("phoenix_owned") or os.path.expanduser("~/.local/opt/cinder-phoenix")
     return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
 
 
