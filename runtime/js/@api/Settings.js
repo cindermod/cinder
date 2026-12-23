@@ -65,6 +65,7 @@ export function useSettings() { return Settings; }
 // settings under the new name yet, copy the first old name's settings (enabled state included).
 // Call it at the top of the plugin's module, before definePlugin.
 export function migratePluginSettings(name, ...oldNames) {
+    for (const old of oldNames) (C.renamedPlugins ??= new Map()).set(old, name);   // for an import (cinder/vencordImport)
     if (N.pluginSettings(name) !== undefined) return;
     for (const old of oldNames) {
         const raw = N.pluginSettings(old);

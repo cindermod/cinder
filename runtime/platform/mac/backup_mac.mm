@@ -12,7 +12,7 @@
 #include <string>
 
 #include "core/log.h"
-int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
+bool cinder_js_preview_vencord(const std::string& text, bool from_file);   // core/js.cpp
 void native_page_request_redraw();
 
 namespace {
@@ -37,8 +37,8 @@ void write_export(const std::string& file) {
     set_status(plat::write_file_atomic(file, out.dump(4)) ? "Settings exported." : "Could not write the file.");
 }
 
-// A Cinder backup replaces settings.json (re-read on change); a Vencord backup goes through the
-// importer (same-name plugins get its settings).
+// A Cinder backup replaces settings.json (re-read on change); of a Vencord backup the page shows what
+// it would change first (js/cinder/vencordImport.js).
 void read_import(const std::string& text, bool ok) {
     nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
     if (!ok || !d.is_object()) {
@@ -47,9 +47,7 @@ void read_import(const std::string& text, bool ok) {
         set_status(plat::write_file_atomic(plat::data_dir() / "settings.json", d["settings"].dump(4)) ? "Settings imported."
                                                                                                         : "Could not write settings.json.");
     } else {
-        int n = cinder_import_vencord(text);
-        set_status(n < 0 ? "That file is not a Cinder or Vencord settings backup."
-                         : "Vencord settings imported into " + std::to_string(n) + " plugin(s).");
+        set_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
     }
 }
 }  // namespace
