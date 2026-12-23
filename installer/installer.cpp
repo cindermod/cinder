@@ -1352,11 +1352,11 @@ void start(bool install) {
         return;
     }
     // (stable's folder also holds what PTB and Canary share with it; their own folders in it stay)
-    std::wstring ask = S.channel == 0 ? (S.purge ? L"Uninstall Cinder and delete all its data?\n\nThis empties " + cinder_home() +
-                                                       L": settings, plugins, themes, plugin data and logs. Move files of your own out of it first."
+    std::wstring ask = S.channel == 0 ? (S.purge ? L"Uninstall Cinder and delete all its data?\n\nThis deletes the settings, plugins, themes, plugin data and logs in " + cinder_home() +
+                                                       L". Other files of yours in it stay; what is in its folders userplugins and themes goes too."
                                                        L"\n\nCinder PTB and Canary use the same settings, plugins and themes. Only their own folders, ptb and canary, stay."
                                                  : L"Uninstall Cinder? Your settings, plugins, themes and plugin data stay in " + cinder_home() + L".")
-                                      : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its folder " + cinder_home() : L"") +
+                                      : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its own files in " + cinder_home() : L"") +
                                             L"? Settings, plugins and themes are shared with Cinder and stay in " + cinder_root() + L".";
     if (!install && MessageBoxW(S.wnd, ask.c_str(), L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
