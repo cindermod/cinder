@@ -543,6 +543,15 @@ def test_impact_names_plugins():
     assert mi.same(new, new | {"signature": "x", "made": 5}) and not mi.same(new, old)
 
 
+def test_mac_maps_from_other_finders_are_not_the_same():
+    """A Mac passes over a map from other finders than its own, so one that says the same must not stay in its place."""
+    at = {"build": "2", "platform": "osx", "arch": "arm64", "channel": "stable"}
+    by = lambda n, **o: a_map({**at, **o}, CORE) | {"checks": {"scanner": f"python mac finders patcher:{'0' * 64}" + n}}
+    one, two = f" finders:{'1' * 64}", f" finders:{'2' * 64}"
+    assert mi.same(by(one), by(one)) and not mi.same(by(one), by(two)) and not mi.same(by(one), by("")) and not mi.same(by(""), by(one))
+    assert mi.same(by(one, platform="ios"), by(two, platform="ios"))
+
+
 def test_every_shared_part_still_has_its_group():
     headings = [h for h, _ in mi.cinder_symbols.GROUPS]
     assert [k for k in mi.USES if not any(h.startswith(k) for h in headings)] == []

@@ -268,3 +268,19 @@ def test_the_draft_itself(monkeypatch, tmp_path, capsys):
         assert run_main(monkeypatch, tmp_path, must, "--maps", where) == (0, False)
         out = capsys.readouterr().out
         assert "STOPS A DRAFT" in out and "exit code 0 all the same" in out
+
+
+def test_a_mac_map_from_other_finders_is_behind():
+    """Two maps that differ only in the finders' hash: every Mac would pass over the published one and scan."""
+    ours = mb.buildinfo.mac_finders_hash()
+    by = lambda h: a_map(platform="osx", arch="arm64") | {"checks": {"static": "ok", "scanner": "python mac finders patcher:x" + h}}
+    good, name = by(f" finders:{ours}"), "stable-osx-arm64-2.0.101989.json"
+    shipped = {("osx", "arm64")}
+    assert mb.judge({name: good}, {name: good}, shipped) == []
+    for old in (by(f" finders:{'1' * 64}"), by("")):
+        assert "Mac finders" in mb.difference(old, good)
+        for new in ({name: good}, {}, {name: old}):
+            rows = [r for r in mb.judge({name: old}, new, shipped) if "every Mac would scan" in r[2]]
+            assert [(r[0], r[1]) for r in rows] == [(mb.MUST, name)]
+    ios = lambda h: {**by(h), "discord": {**good["discord"], "platform": "ios"}}
+    assert mb.difference(ios(""), ios(" finders:" + ours)) == ""

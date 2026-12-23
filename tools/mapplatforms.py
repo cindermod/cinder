@@ -760,6 +760,8 @@ class Arm64Symbols(Platform):
     def _scan_image(self, img, stock, work, name, exe, sha):
         import buildinfo
         import cinder_symbols
+        # Before the scan: the files may change while it runs. The Mac launcher compares it (buildinfo.map_finders).
+        mac = f" finders:{buildinfo.mac_finders_hash(PATCHER)}" if self.name == "osx" else ""
         syms, fields, problems, names = self.find(img)
         folder = os.path.join(work, name)
         os.makedirs(folder, exist_ok=True)
@@ -778,10 +780,8 @@ class Arm64Symbols(Platform):
         hard += edit_errors
         patcher_files = sorted(n for n in os.listdir(PATCHER) if n.endswith(".py"))
         info = {"version": name, "status": "failed" if hard else "ok",
-                "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}",
+                "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}{mac}",
                 "sources": {exe: sha}, "edits": edits, "errors": hard, "warnings": warnings}
-        if self.name == "osx":           # the Mac launcher compares it with its own (buildinfo.map_finders)
-            info["scanner"] += f" finders:{buildinfo.mac_finders_hash(PATCHER)}"
         if self.app_build(stock):
             info["app_build"] = self.app_build(stock)
         heads = {}

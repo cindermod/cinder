@@ -53,6 +53,8 @@ until the next maps. Any change to them, even to a comment, puts every Mac back 
 nobody sees an error: only `launcher.log` says "made by other Mac finders". When one has to
 change, make and sign the osx maps again before the release.
 
+The check before a release (`tools/mapbehind.py`) says when a published Mac map comes from other finders than the release has, and `allmaps.py` makes a new one then, also when it finds the same.
+
 ## Struct offsets
 
 The runtime was written against 2.0.101321 and reads about 260 fixed struct offsets. 2.0.101652

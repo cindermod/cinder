@@ -543,6 +543,10 @@ def signed_map(name, exe_sha, **kw):
         miss = missing_required(m["symbols"])
         if miss:
             raise mapapply.MapError(f"it lacks {', '.join(miss)}")
+        try:                             # here, where a fault means the next map or a scan, and no failed build
+            map_symbols(m, "", "")
+        except Exception as e:
+            raise mapapply.MapError(f"its symbols can't be read ({type(e).__name__}: {e})") from None
     try:
         m, where, why = mapapply.find_map(expect, [MAPS_DIR], accept=accept, hosted=True, cache_dir=MAPS_DIR, **kw)
     except Exception as e:   # whatever is wrong with maps: the scan needs none
