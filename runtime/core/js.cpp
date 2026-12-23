@@ -1581,7 +1581,7 @@ void say_js_stopped() {
                                : " Until then Cinder's commands don't work.";
     if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, NoticeStay::each_account);
     static std::atomic<bool> said{false};
-    if (!said.exchange(true)) cinder_notify("Cinder", text, [] {});
+    if (!said.exchange(true) && !notice_was_notified()) cinder_notify("Cinder", text, [] {});
 }
 
 // ---- the JS thread ---------------------------------------------------------------------------------

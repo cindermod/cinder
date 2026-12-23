@@ -6,6 +6,8 @@
 
 bool notice_install(uint8_t* exe);
 bool notice_available();
+// An each_account notice came as a notification, because the bar can't be used: no need to say it again.
+bool notice_was_notified();
 // How long and where a notice stays. All of them stay until the user closes them or Cinder takes them back: when Discord
 // empties the bar (it does when a server is opened) or shows a notice of its own there, Cinder's comes back once it is
 // free. (Not on macOS yet: there it is gone then.)

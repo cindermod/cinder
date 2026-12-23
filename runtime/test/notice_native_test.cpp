@@ -102,7 +102,8 @@ static int logged(const std::string& text) {
     for (size_t at = g_log.find(text); at != std::string::npos; at = g_log.find(text, at + 1)) n++;
     return n;
 }
-void native_page_request_redraw() {}
+static int g_redraws = 0;
+void native_page_request_redraw() { g_redraws++; }
 bool cinder_smolstr_make(void* out, const char* p, size_t n) {
     if (!g_smolstr) return false;
     memset(out, 0, 24);
@@ -322,7 +323,7 @@ static int new_design() {
     list_has(A.a, A.b);
     CHECK(g_slot.empty() && events() == "4 off");   // whoever asked just before it went off isn't left without it
     warn();
-    CHECK(g_slot.empty() && g_notified.size() == 2 && events().empty());
+    CHECK(g_slot.empty() && g_notified.size() == 1 && notice_was_notified() && events().empty());   // it was said already
     return finish();
 }
 
@@ -346,8 +347,12 @@ static int other_design(bool known) {
     } else {
         ShownNotice n;
         list_has(A.a, A.b);
-        for (int i = 0; i < 3; i++) renderer_get((get_t)g_hooks.at(f_get), &n, A.a, A.b);
-        CHECK(notice_available());
+        renderer_get((get_t)g_hooks.at(f_get), &n, A.a, A.b);
+        for (int i = 0; i < 2; i++) {   // each drawing asks for the next one, so that it isn't red without a button for long
+            const int before = g_redraws;
+            renderer_get((get_t)g_hooks.at(f_get), &n, A.a, A.b);
+            CHECK(notice_available() && g_redraws == before + 1);
+        }
         renderer_get((get_t)g_hooks.at(f_get), &n, A.a, A.b);
         CHECK(logged("notice: off, Discord draws its bar in a way") == 1);
     }

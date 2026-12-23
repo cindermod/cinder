@@ -83,6 +83,7 @@ Banner g_banner_orig = nullptr;
 Click g_dismiss_orig = nullptr;
 uint8_t* g_exe = nullptr;
 std::atomic<bool> g_ok{false};
+std::atomic<bool> g_said_instead{false};        // (notice_was_notified)
 bool g_both = false;                        // this build has both designs
 
 struct Note {
@@ -242,6 +243,11 @@ void say_waiting(const Slot& s, bool discords) {
     }
 }
 
+// JavaScript has stopped when there is an each_account notice, so nobody else can say it.
+void notify_instead(const std::string& text) {
+    if (!g_said_instead.exchange(true)) cinder_notify("Cinder", text, [] {});
+}
+
 // The bar isn't one that Cinder can use: its notices leave it and become notifications, now and from here on.
 void give_up(const char* why) {
     std::vector<Note> notes;
@@ -254,7 +260,7 @@ void give_up(const char* why) {
     }
     vp_log("notice: off, %s, notices fall back to notifications", why);
     for (const Note& n : notes) {
-        if (n.stay == NoticeStay::each_account) cinder_notify("Cinder", n.text, [] {});   // (JavaScript stopped: nobody else can)
+        if (n.stay == NoticeStay::each_account) notify_instead(n.text);
         else if (g_listener) g_listener(n.id, "off");
     }
     native_page_request_redraw();
@@ -336,6 +342,7 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
         t_rendering = id;
         if (id) say_drawn(id);
         if (g_unseen >= 3) give_up("Discord draws its bar in a way this Cinder doesn't know");
+        else if (g_unseen) native_page_request_redraw();   // it is there without its button: don't wait for the next drawing to be sure
         cinder_js_notice_scope(a, b);
     }
     if (!t_busy && app) {
@@ -520,6 +527,7 @@ bool notice_install(uint8_t* exe) {
 }
 
 bool notice_available() { return g_ok; }
+bool notice_was_notified() { return g_said_instead; }
 
 void notice_set_listener(NoticeListener l) { g_listener = std::move(l); }
 
@@ -527,7 +535,7 @@ void notice_show(uint64_t id, const std::string& text, const std::string& button
     if (!id) return;
     // The bar went off after the caller asked for it (give_up, on Discord's thread): the same way out as for those in it.
     const auto off = [&] {
-        if (stay == NoticeStay::each_account) cinder_notify("Cinder", text, [] {});
+        if (stay == NoticeStay::each_account) notify_instead(text);
         else if (g_listener) g_listener(id, "off");
     };
     if (!g_ok) return off();

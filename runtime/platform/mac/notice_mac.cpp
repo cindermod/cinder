@@ -205,6 +205,7 @@ bool notice_install(uint8_t*) {
 }
 
 bool notice_available() { return g_ok; }
+bool notice_was_notified() { return false; }   // the bar doesn't go off here while it runs
 
 void notice_set_listener(NoticeListener l) { g_listener = std::move(l); }
 

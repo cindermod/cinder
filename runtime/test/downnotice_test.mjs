@@ -50,8 +50,18 @@ check("and GuardB's too", [texts(), cleared], [[], [shown[0], shown[1]]]);
     globalThis.__native.notify = notify;
 }
 
-bar = false;   // (no notice bar on this build)
-off.delete("GuardA"); C.syncOne("GuardA");
-off.add("GuardA"); C.syncOne("GuardA");
-check("without the bar nothing was shown, so nothing is cleared", [cleared.length, noticeIdOk(shown.at(-1))], [2, true]);
+bar = false;   // (no notice bar on this build, or it went off)
+{
+    const said = [], { notify, noticeShow } = globalThis.__native;
+    globalThis.__native.notify = (title, body) => !!said.push([title, body]);
+    off.delete("GuardA"); C.syncOne("GuardA");
+    check("without the bar a warning comes as a notification", [said.length, said[0][0], said[0][1].startsWith("GuardA failed to start, so Cinder holds back")], [1, "Cinder", true]);
+    off.add("GuardA"); C.syncOne("GuardA");
+    check("... nothing was shown in the bar, so nothing is cleared", [cleared.length, noticeIdOk(shown.at(-1)), said.length], [2, true, 1]);
+    delete globalThis.__native.noticeShow;
+    off.delete("GuardA"); C.syncOne("GuardA");
+    check("a host without the call: the same", [said.length, said[1][1] === said[0][1]], [2, true]);
+    off.add("GuardA"); C.syncOne("GuardA");
+    Object.assign(globalThis.__native, { notify, noticeShow });
+}
 done();
