@@ -6,6 +6,7 @@ import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { noticeIdOk } from "./harness.mjs";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,7 +42,7 @@ globalThis.__native = new Proxy({
     updateQuit: () => { calls.push(["quit"]); return false; },
     updateSetMode: m => { calls.push(["mode", m]); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
-    noticeShow: (id, text) => { shown.push(text); noticeIds.push(id); return true; },
+    noticeShow: (id, text) => { if (!noticeIdOk(id)) return false; shown.push(text); noticeIds.push(id); return true; },   // (core/notice_id.h)
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;

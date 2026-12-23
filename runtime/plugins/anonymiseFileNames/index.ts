@@ -189,6 +189,13 @@ export default definePlugin({
     // Runs before slow plugins (Translate), and a message is never sent without it where the host
     // can stop it (js/cinder.js "answers that come later").
     protects: "file names",
+    // What it has to protect in a body (js/cinder.js light()): a request without a file name it
+    // would change is never held back for it, failing or cut off (a message without files, an
+    // upload with the setting off).
+    httpGuards: {
+        "POST /channels/:id/attachments": body => !!settings.store.anonymiseByDefault && Array.isArray(body?.files) && body.files.some(f => typeof f?.filename === "string"),
+        "POST /channels/:id/messages": body => Array.isArray(body?.attachments) && body.attachments.some(a => a?.filename),
+    },
 
     httpRequest: {
         "POST /channels/:id/attachments"(body, { path }) {
