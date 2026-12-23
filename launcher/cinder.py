@@ -1901,8 +1901,14 @@ def main(argv=None):
             except OSError as e:
                 log.error("could not open launcher.lock: %s", e)
                 return storage_failure(a, os.path.join(CINDER_HOME, "launcher.lock"), e)
-            if not ours and not wait_for_turn(a, take):
-                return 0
+            if not ours:
+                if not wait_for_turn(a, take):
+                    return 0
+                # Asked again: an update that was cut short can be going back in since. (Only a look: nobody who has
+                # launcher.lock ever waits for update.lock, as the one that installs waits for launcher.lock.)
+                if installing_now(a):
+                    pass_on_links(a)
+                    return 0
             if a.set_app_access:
                 save_app_access(a.set_app_access == "on")
                 a.app_access = config_app_access(load_config())
