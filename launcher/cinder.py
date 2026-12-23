@@ -64,6 +64,8 @@ import keep  # noqa: E402  (backups: written once, never over another)
 import updater  # noqa: E402  (Cinder's own updates, docs/updater.md)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
+if os.name == "nt" and not re.match(r"([A-Za-z]:[\\/]|\\\\)[^\\/]", LOCAL):   # everything below starts here: never in the current folder
+    sys.exit("Windows does not say where your app data is (LOCALAPPDATA)")
 CINDER_HOME = os.path.join(LOCAL, "Cinder")
 DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
 LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")

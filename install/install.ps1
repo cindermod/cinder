@@ -699,6 +699,9 @@ function Init-Paths {
         $script:LocalAppData = $env:LOCALAPPDATA
         $script:RoamingAppData = $env:APPDATA
         $script:DesktopDir = [Environment]::GetFolderPath('Desktop')
+        foreach ($p in @($script:RoamingAppData, 'your app data is (APPDATA)'), @($script:DesktopDir, 'your desktop is')) {
+            if ("$($p[0])" -notmatch '^([A-Za-z]:\\|\\\\)[^\\]') { throw "Windows does not say where $($p[1]). Nothing was changed" }
+        }
     }
     $script:ProgramsDir = Join-Path $script:RoamingAppData 'Microsoft\Windows\Start Menu\Programs'
     $script:TaskbarDir = Join-Path $script:RoamingAppData 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
