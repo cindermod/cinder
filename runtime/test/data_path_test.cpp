@@ -12,6 +12,9 @@
 #include <fstream>
 #include <string>
 #include <unistd.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 static int fails = 0, total = 0;
 static void ok(const char* name, bool pass, const std::string& got = "") {
@@ -26,6 +29,11 @@ static std::string frame(const std::string& f) {
 }
 static std::string message(uint64_t id, const char* text) {
     return R"({"id":")" + std::to_string(id) + R"(","channel_id":"7","content":")" + text + R"(","type":0,"timestamp":"2026-01-01T10:00:00+00:00","author":{"id":"2","username":"alice"},"attachments":[],"embeds":[],"mentions":[]})";
+}
+static double rss_mb() {
+    long pages = 0, resident = 0;
+    std::ifstream("/proc/self/statm") >> pages >> resident;
+    return (double)resident * (double)sysconf(_SC_PAGESIZE) / 1e6;
 }
 static const std::string kPage = "res:GET /channels/:id/messages";
 static std::string page(const std::string& body) { return cinder_js_http(kPage, "/channels/7/messages?limit=50", 200, body); }
@@ -42,6 +50,10 @@ int main(int, char** argv) {
     while (ready.size() < 3000000) ready += R"({"id":"5","n":1.50,"channels":[{"id":"70","type":0,"name":"a \"b\" ]}"}],"roles":[]},)";
     ready.back() = ']';
     ready += R"(,"relationships":[],"private_channels":[],"users":[],"last":null}})";
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+    const double before = rss_mb();
     std::string got = frame(ready);
     ok("READY: FakeNitro's one field, and the rest byte for byte", got == swap(ready, "\"premium_type\":0", "\"premium_type\":2"), got);
 
@@ -63,6 +75,12 @@ int main(int, char** argv) {
     }
     ok("a menu opened right after a page knows its messages, each time", found == 20, std::to_string(found));
     ok("... and one that never came isn't known", context_menu_message_items(4000).empty());
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+    double more = 0;
+    for (int i = 0; i < 100 && (more = rss_mb() - before) > 12; i++) usleep(50000);
+    ok("the memory READY was read with is given back", more <= 12, std::to_string(more) + " MB more");
+    printf("     %.1f MB more than before a READY of %.1f MB\n", more, (double)ready.size() / 1e6);
+#endif
     printf("%d/%d passed\n", total - fails, total);
     fflush(stdout);
     _exit(fails ? 1 : 0);   // (the JS thread runs on: no destructors)

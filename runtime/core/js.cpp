@@ -17,6 +17,7 @@
 #include "core/rest.h"
 #include "core/js_bundle.h"
 #include "core/context_menu.h"
+#include "core/deferred.h"
 #include "core/menu_items.h"
 #include "core/gateway.h"
 #include "core/plugins.h"
@@ -76,6 +77,9 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include <string>
 #include <system_error>
 #include <vector>
+#ifdef __GLIBC__
+#include <malloc.h>   // malloc_trim
+#endif
 
 #include "core/log.h"
 #include "core/log_clean.h"
@@ -2399,6 +2403,12 @@ void cinder_js_gateway_event(const std::string& type, GatewayText& frame) {
         if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
             vp_log("js: %s (%zu bytes) handed over in %u calls in %llu ms, %u time(s) let a waiting thread in first",
                    type.c_str(), size, calls, (unsigned long long)(plat::now_ms() - t0), yields);
+#ifdef __GLIBC__
+        // What reading it took is free again, but glibc keeps such memory for itself: given back to the system, on
+        // Cinder's background thread, after MessageLogger's own reading of it.
+        text.reset();
+        cinder_defer([] { malloc_trim(0); });
+#endif
     }, true);
 }
 
