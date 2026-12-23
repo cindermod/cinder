@@ -21,7 +21,8 @@ void notice_show(uint64_t id, const std::string& text, const std::string& button
                  NoticeStay stay = NoticeStay::this_account, uint64_t account = 0);
 // Ends Cinder's notice with this id (0: all of them), in every account. Any thread.
 void notice_clear(uint64_t id);
-// Called on the UI thread: what is "button" (the notice's button), "close" (Dismiss) or "gone" (it ended
-// without the user: Discord wouldn't keep it in the bar).
+// Called on the UI thread: what is "button" (the notice's button), "close" (Dismiss), "gone" (it ended
+// without the user: Discord wouldn't keep it in the bar) or "off" (the bar turned out to be one Cinder can't
+// use: say it another way, notice_available() is false from here on).
 using NoticeListener = std::function<void(uint64_t id, const char* what)>;
 void notice_set_listener(NoticeListener l);

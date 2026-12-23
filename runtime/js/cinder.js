@@ -1111,7 +1111,8 @@
     const noticeId = () => ++noticeSeq;
     // A protecting plugin that is on but not running: a notice that stays until it is switched off
     // (and the line on its page, hostNotes). Others only log it, as before. Without the bar (noticeShow
-    // says false) there is only that line. cinderDownNotice: the id of its notice that is shown, 0 for none.
+    // says false) there is only that line. cinderDownNotice: the id of its notice that is shown, 0 for none, and
+    // cinderDownText what it says.
     function downNotice(p, why, then = "Switch it off and on to try again.") {
         if (!protects(p.name)) return;
         p.cinderDown = why;
@@ -1119,10 +1120,19 @@
             if (realFn("noticeShow")) {
                 if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
                 const id = noticeId();
-                p.cinderDownNotice = N.noticeShow(id, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`, "", 4) ? id : 0;
+                p.cinderDownText = `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`;
+                p.cinderDownNotice = N.noticeShow(id, p.cinderDownText, "", 4) ? id : 0;
             }
         } catch { }
         noteGuarded();
+    }
+    // Discord's bar turned out to be one Cinder can't use (core/notice.cpp give_up): a notice that was in it comes
+    // as a notification. This one is only downNotice's; the Notices API's own: C.noticeEvent (js/@api/Notices.js).
+    function noticeOff(id) {
+        const p = plugins.find(q => q.cinderDownNotice && String(q.cinderDownNotice) === String(id));
+        if (!p) return;
+        p.cinderDownNotice = 0;
+        if (realFn("notify")) N.notify("Cinder", p.cinderDownText, "");
     }
     function downCleared(p) {
         if (!p.cinderDown) return;
@@ -2565,7 +2575,7 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
-        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
+        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one

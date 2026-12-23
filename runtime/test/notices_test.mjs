@@ -81,6 +81,23 @@ close();
 // A plugin that doesn't run
 cleared.length = 0;
 const ran = [];
+// The bar turns out to be one Cinder can't use (another design of Discord's): each notice again as a notification, once
+{
+    cleared.length = 0;
+    const said = [];
+    let shown = 0;
+    const { noticeShow, notify } = globalThis.__native;
+    as("Beta", { message: "in the bar", buttonText: "Open", onShown: () => shown++ });
+    as("Beta", { message: "waits" });
+    seen();
+    globalThis.__native.noticeShow = () => false;
+    globalThis.__native.notify = (...a) => { said.push(a.find(x => /bar|waits/.test(String(x)))); return true; };
+    C.noticeEvent(last, "off");
+    await wait();
+    check("... as notifications, in order", [said, shown, noticesQueue.length], [["in the bar (click: Open)", "waits"], 1, 0]);
+    Object.assign(globalThis.__native, { noticeShow, notify });
+}
+
 const press = async () => { C.noticeEvent(last, "button"); await wait(); };
 on.add("Broken").add("Off");
 definePlugin({ name: "Broken", authors: [], start() {

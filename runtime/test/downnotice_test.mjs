@@ -33,6 +33,23 @@ check("... only its own id was cleared", cleared, [shown[0]]);
 off.add("GuardB"); C.syncOne("GuardB");
 check("and GuardB's too", [texts(), cleared], [[], [shown[0], shown[1]]]);
 
+// The bar turns out to be one Cinder can't use: the warning isn't lost
+{
+    const said = [], { notify } = globalThis.__native;
+    globalThis.__native.notify = (title, body) => !!said.push(body.split(" ")[0]);
+    off.clear(); C.syncOne("GuardA"); C.syncOne("GuardB");
+    const [a, b] = shown.slice(-2);
+    C.noticeOff(String(a)); C.noticeOff(String(a)); C.noticeOff("999999");
+    check("the bar goes off: its warning comes as a notification, once", said, ["GuardA"]);
+    const before = cleared.length;
+    off.add("GuardA"); C.syncOne("GuardA");
+    check("... and is not in the bar any more, the other one's is", [cleared.length - before, texts().includes("GuardB")], [0, true]);
+    off.add("GuardB"); C.syncOne("GuardB");
+    check("... which goes as before", cleared.splice(2), [b]);
+    notices.clear();
+    globalThis.__native.notify = notify;
+}
+
 bar = false;   // (no notice bar on this build)
 off.delete("GuardA"); C.syncOne("GuardA");
 off.add("GuardA"); C.syncOne("GuardA");

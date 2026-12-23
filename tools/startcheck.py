@@ -84,7 +84,7 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
 # line says that they didn't go in.
 IN_GROUPS = {"win": {
     "toasts": ("theme_current",),
-    "notices": ("shown_notice_get", "shown_notice_dismiss_click", "message_notice_new"),
+    "notices": ("shown_notice_get", "shown_notice_dismiss_click", "message_notice_new", "global_banner_new"),
     "modals": ("workspace_lookup",),
     "version": ("ui_site_settings_footer",),
     "menu": ("message_menu_item", "message_menu_entry_item"),

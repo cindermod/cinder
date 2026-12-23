@@ -78,7 +78,7 @@ NEEDS = {
         "text": "text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs paint_svg #text_run_size",
         "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
         "toasts": "toast_show theme_current smolstr_new",
-        "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new smolstr_new",      # the last two: its button
+        "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new|global_banner_new smolstr_new",   # the last two: its button
         "modals": MODALS,
         "requests": REQUESTS,
         "events": EVENTS,
@@ -129,7 +129,9 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
                            # an older Cinder takes every TextInput for 0x310 bytes
                            ("ui_text_input_size", 0x328): "0.96.0"}}
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
-SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": None}}
+SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": None,
+                                  # the only design of the notice bar there: older Cinders' notices are red and without a button
+                                  "global_banner_new": None}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
                          ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}

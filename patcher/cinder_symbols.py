@@ -225,7 +225,7 @@ GROUPS = [
         ("shown_notice_dismiss_click", "w", ""),
         ("shown_notice_render_ret", "wm", ""),         # a return address, not a function
         ("message_notice_new", "wm", ""),
-        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one; no runtime lookup yet
+        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [

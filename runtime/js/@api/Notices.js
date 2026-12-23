@@ -63,7 +63,8 @@ C.noticeAccount = noticeAccount;
 
 // Let the sender record delivery only when this notice reaches the front.
 function delivered(n) {
-    if (typeof n.onShown !== "function") return;
+    if (typeof n.onShown !== "function" || n.cinderShown) return;   // (once, also when it moves from the bar to a notification)
+    n.cinderShown = true;
     try { C.runAs(n.cinderOwner, n.onShown, n); } catch (e) { C.report("notice", e); }
 }
 
@@ -99,6 +100,10 @@ C.noticeEvent = (id, what) => {
     if (n.cinderOwner != null && C.startOf(n.cinderOwner) === 0) return removeNotices(x => x === n);
     try {
         if (what === "button") C.runAs(n.cinderOwner, n.callback, n, { event: undefined });
+        else if (what === "off") {   // Discord's bar isn't one Cinder can use: this one again, now as a notification
+            noticesQueue.unshift(n);
+            nextNotice();
+        }
         else {   // closed with Dismiss, or Discord wouldn't keep it in the bar
             currentNotice = undefined;
             try { if (what === "close" && typeof n.onClosed === "function") C.runAs(n.cinderOwner, n.onClosed, n); }

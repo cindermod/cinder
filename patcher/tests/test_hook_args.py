@@ -137,6 +137,7 @@ SPARE = {
     "profile_roles_section": ("plugins/alwaysExpandRoles/native.cpp", "section_hook", "g_section_orig", "section_t", 16),
     "gateway_on_message": ("core/vpcore.cpp", "on_message_hook", "g_on_message_orig", "on_message_t", 8),
     "message_notice_new": ("core/notice.cpp", "hook_new", "g_new_orig", "New", 8),
+    "global_banner_new": ("core/notice.cpp", "hook_banner", "g_banner_orig", "Banner", 5),   # (its finder counts them)
     "composer_sticker_draft": ("ui/composer_sticker.cpp", "decide_hook", "g_orig", "Decide", 7),
     "submit_classify": ("ui/composer.cpp", "classify_hook", "g_orig", "Classify", 7),
     "masked_link_paste": ("plugins/noMaskedUrlPaste/native.cpp", "masked_hook", "g_masked", "masked_t", 7),
