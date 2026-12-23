@@ -21,6 +21,7 @@ const describe = C => Object.fromEntries(JSON.parse(C.describe()).map(p => [p.na
     // userPlugin...: only the desktop core has a folder for user plugins). hoverEnd: macOS doesn't have it, and
     // @components/Button looks whether it is there, so it must get no stand-in and must not make a feature "no".
     const own = new Set(["hostInfo", "hoverEnd", "httpFallback", "httpGuarded", "commandNames", "guildOpen", "userPluginQuestions", "userPluginAnswer"]);
+    for (const n of ["vencordApps", "readVencordSettings"]) own.add(n);   // Linux only, for the welcome (js/cinder/welcome.js)
     const notListed = [...NATIVE_NAMES].filter(n => !listed.includes(n) && !own.has(n));
     // core/js.cpp's updater functions are named cinder_n_*, which the harness's table reader skips.
     check("every core/js.cpp function is in one feature", notListed, []);

@@ -93,6 +93,8 @@ void native_page_set_setting_listener(void (*fn)(const std::string& plugin, cons
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
                                   const std::vector<std::string>& disabled);   // ui/native_page.cpp
 
+std::string cinder_vencord_apps();   // core/import_vencord.cpp, Linux only, and the next
+bool cinder_read_vencord_settings(const std::string& app, std::string& text);
 bool ui_open_deep_link(const std::string& url);   // ui/navigate.cpp; platform/mac/unported_mac.cpp (__native.navigate)
 
 bool spoilers_reveal(const std::vector<uint64_t>& ids);   // ui/spoilers.cpp
@@ -1126,6 +1128,20 @@ JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     return JS_UNDEFINED;
 }
 
+#ifdef __linux__
+// vencordApps(): "Vencord", "Vesktop", both on a line each or "": whose settings are on this computer.
+// readVencordSettings(app): that file's text, or undefined. Only for a click of the user's (core/import_vencord.cpp).
+JSValue n_vencord_apps(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const std::string s = cinder_vencord_apps();
+    return JS_NewStringLen(ctx, s.data(), s.size());
+}
+JSValue n_read_vencord_settings(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    std::string text;
+    if (argc < 1 || !cinder_read_vencord_settings(arg_str(ctx, argv[0]), text)) return JS_UNDEFINED;
+    return JS_NewStringLen(ctx, text.data(), text.size());
+}
+#endif
+
 JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);   // below, with the plugins
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 
@@ -1150,6 +1166,9 @@ void install_native() {
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsBackup", n_settings_backup, 0},
+#ifdef __linux__
+        {"vencordApps", n_vencord_apps, 0}, {"readVencordSettings", n_read_vencord_settings, 1},
+#endif
         {"settingsGen", n_settings_gen, 0},
         {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
