@@ -779,7 +779,7 @@ def test_a_paused_build_is_unpaused_by_a_release_that_supports_it():
     assert updater.read_json(h.paths.config) == {"source": "x"}
 
 
-def test_updates_default_to_notify_until_releases_are_signed():
+def test_updates_ask_first_unless_told_otherwise():
     assert updater.mode_of({}) == "notify" and updater.mode_of({"updates": "bogus"}) == "notify"
 
 

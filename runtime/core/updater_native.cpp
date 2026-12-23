@@ -47,7 +47,7 @@ bool path_exists(const fs::path& p) {
 }
 std::string mode_of(const json& cfg) {
     std::string m = str_of(cfg, "updates", "notify");
-    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (notify until releases are signed)
+    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (asking first is the default on purpose, also with signed releases)
 }
 bool g_watcher_in_our_job = false;   // the watcher we started could not leave Discord's job object
 
