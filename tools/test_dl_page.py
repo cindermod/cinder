@@ -29,6 +29,11 @@ def read(tree, name="index.html"):
         return f.read()
 
 
+def write(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+
+
 def section(text, title):
     return re.search(rf"<section><h2>{title}.*?</section>", text, re.S)[0]
 
@@ -65,6 +70,15 @@ def test_page_without_the_window_installer(tmp_path):
     assert GUI not in read(out) and "install.ps1 | iex" in section(read(out), "Windows")
 
 
+@pytest.mark.parametrize("names", [WINDOWS[:1], WINDOWS[1:], (GUI,), WINDOWS[:1] + (GUI,)])
+def test_no_command_without_its_files(tmp_path, names):
+    """install.ps1 stops without the app or the runtime. The installer with a window has both in it."""
+    part = section(read(release(str(tmp_path), names=names)), "Windows")
+    assert "install.ps1" not in part and "<pre>" not in part
+    assert re.findall(r'href="([^"]*)"', part) == ([f"1.2.10/{GUI}"] if GUI in names else [])
+    assert ("Not available yet." in part) == (GUI not in names)
+
+
 def test_linux_has_its_deb(tmp_path):
     out = release(str(tmp_path), names=WINDOWS + (LINUX,))
     linux = section(read(out), "Linux")
@@ -76,14 +90,19 @@ def test_signed_release(tmp_path):
     """The page links the signatures before they are there, so that signing changes nothing else."""
     out = release(str(tmp_path))
     script = os.path.join(out, "install.sh")
+
+    def renew():                                                         # the page after a change of install.sh
+        change(out, lambda m: [f.update(size=os.path.getsize(script), sha256=dl_page.sha256_file(script))
+                               for f in m["files"] if f["name"] == "install.sh"])
+        dl_page.main([out])
     text = re.sub(r"^release_key=.*\n", "", read(out, "install.sh"), flags=re.M)
     with open(script, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    dl_page.main([out])
+    renew()
     assert ".sig" not in read(out)
     with open(script, "a", encoding="utf-8", newline="\n") as f:
         f.write("release_key='ssh-ed25519 AAAA'\n")
-    dl_page.main([out])
+    renew()
     page, sums = read(out), read(out, "SHA256SUMS")
     assert 'href="manifest.json.sig"' in page and 'href="manifest.txt.sig"' in page
     for name in dl_page.SIGNATURES:
@@ -94,6 +113,21 @@ def test_signed_release(tmp_path):
     assert (read(out), read(out, "SHA256SUMS")) == (page, sums)
     dl_page.write_sums(out)
     assert read(out, "SHA256SUMS") == sums                               # it doesn't list them
+
+
+@pytest.mark.parametrize("break_it,says", [
+    (lambda p: os.remove(p), "is missing"),
+    (lambda p: os.truncate(p, 5), "is not the file"),
+    (lambda p: write(p, b"x" * os.path.getsize(p)), "is not the file"),
+])
+def test_a_broken_file_is_refused(tmp_path, break_it, says):
+    """A new page, and new sums, over a file that is missing, cut off or another one of the same size."""
+    out = release(str(tmp_path))
+    before = read(out), read(out, "SHA256SUMS")
+    break_it(os.path.join(out, "1.2.10", WINDOWS[0]))
+    with pytest.raises(SystemExit, match=says):
+        dl_page.main([out])
+    assert (read(out), read(out, "SHA256SUMS")) == before
 
 
 def test_older_versions(tmp_path):

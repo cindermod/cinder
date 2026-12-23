@@ -31,6 +31,8 @@ SYSTEMS = (
     ("macOS", "Apple silicon", "macos-arm64", "install.sh", f"curl -fsSL {BASE}/install.sh | sh", "Open Terminal and run:",
      " It comes when Cinder works with the version of Discord that Macs get now."),
 )
+# os -> the files its one-line installer can't do without
+NEEDED = {"windows": {"app", "runtime"}, "linux": {"bundle"}, "macos": {"installer"}}
 # role -> (what it is, whether people download it themselves)
 ROLES = {
     "gui-installer": ("Installer with a window", True),
@@ -93,6 +95,17 @@ def read_manifest(path):
     return m
 
 
+def check_files(tree, m):
+    """Every file of the manifest is in the tree, whole and unchanged. SHA256SUMS is made from what is there, so it
+    can't tell."""
+    for f in m["files"]:
+        path = os.path.join(tree, *f["url"].split("/"))
+        if not os.path.isfile(path):
+            fail(f"{f['url']} is missing in {tree}")
+        if os.path.getsize(path) != f["size"] or sha256_file(path) != f["sha256"]:
+            fail(f"{f['url']} is not the file {tree}'s manifest is about")
+
+
 def older_manifests(folders, newest):
     """The manifests of the versions below newest in these trees, the newest of them first."""
     key = lambda v: tuple(map(int, v.split(".")))  # noqa: E731
@@ -142,8 +155,11 @@ def discord_line(m, key):
 def system_section(m, extra, title, arch, key, script, command, how, why_not):
     mine = [f for f in m["files"] + extra if f"{f['os']}-{f['arch']}" == key]
     head = f"<h2>{title}<small>{arch}</small></h2>"
-    if not mine:
-        return f"<section>{head}<p>Not available yet.{why_not}</p></section>"
+    if not NEEDED[key.split("-")[0]] <= {f["role"] for f in mine}:   # the command would stop
+        alone = [f for f in mine if f["role"] == "gui-installer"]    # has all of Cinder in it
+        if not alone:
+            return f"<section>{head}<p>Not available yet.{why_not}</p></section>"
+        return f"<section>{head}{discord_line(m, key)}{file_rows(alone)}</section>"
     mine += [f for f in m["files"] if f["name"] == script]
     return (f"<section>{head}{discord_line(m, key)}<p>{how}</p><pre><code>{html.escape(command)}</code></pre>"
             f"{file_rows(mine)}</section>")
@@ -219,6 +235,7 @@ def write_page(tree, text):
 def write(tree, older=None):
     """Writes tree/index.html, the version's own copy of its manifest, and SHA256SUMS."""
     m = read_manifest(os.path.join(tree, "manifest.json"))
+    check_files(tree, m)
     v = m["version"]
     os.makedirs(os.path.join(tree, v), exist_ok=True)
     if any(os.path.exists(os.path.join(tree, s)) for s in SIGNATURES):
