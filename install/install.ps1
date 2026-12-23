@@ -1307,8 +1307,9 @@ function Do-Install {
     $script:ModeNow = $mode
     # -Gate, else the last choice (install.json, or launcher.json alone after CinderInstaller.exe),
     # else Open (where it does nothing, it changes nothing)
+    $named = [bool]$Gate   # ($gate below is the same name to PowerShell)
     $gate = $Gate
-    if (-not $gate) {
+    if (-not $named) {
         $gate = if ($script:Record['gate']) { $script:Record['gate'] }
             elseif ($script:LCfg['app_access'] -is [bool] -and -not $script:LCfg['app_access']) { 'Leave' }
             else { 'Open' }
@@ -1329,7 +1330,7 @@ function Do-Install {
     if ($fresh) {
         Gate-Note $mode $takes $regular $gateWorks
         # asked only where the answer changes something on this version of Discord
-        if ($gateWorks -and -not $Gate -and -not $Yes) {
+        if ($gateWorks -and -not $named -and -not $Yes) {
             $c = Menu 'If Discord shows "No Access", should Cinder let you in?' $(if ($gate -eq 'Leave') { 2 } else { 1 }) @(
                 'Yes', 'No, leave that page as it is')
             $gate = @('Open', 'Leave')[$c - 1]
