@@ -15,7 +15,7 @@ async function session(questions, { modal = true, bar = true, saves = true, miss
         settingGet: (p, k) => settings.get(p + "." + k),
         settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
         pluginEnabled: (name, def) => settings.get(name + ".enabled") ?? def,
-        modalOpen: key => { if (modal) dialogs.push(key); return modal; },
+        modalOpen: key => { const ok = typeof modal === "function" ? modal() : modal; if (ok) dialogs.push(key); return ok; },
         modalClose: key => { slots.delete("modal:" + key); C.modalClosed(key); },
         uiSet: (slot, json) => slots.set(slot, json),
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
@@ -35,7 +35,8 @@ async function session(questions, { modal = true, bar = true, saves = true, miss
     const tree = () => JSON.parse(slots.get("modal:cinder-user-plugin") || "null");
     const wait = async ms => { clock += ms; C.tick(); await new Promise(setImmediate); };
     const long = async () => { for (const ms of [100, 1600, 100]) await wait(ms); };   // the window is drawn, may be answered, is drawn again
-    return { long, C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
+    const pass = async ms => { for (const end = clock + ms; clock < end;) await wait(50); };   // time passes in steps
+    return { long, pass, C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
 }
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const text = t => nodes(t).map(x => x.s ?? "").join(" ");
@@ -113,29 +114,50 @@ check("nothing to ask", [s.dialogs, s.notices], [[], []]);
 // ---- without windows: the notice bar, then a notification
 s = await session([fresh], { modal: false });
 s.ready();
+check("not at once: windows may only be late", s.notices, []);
+await s.pass(11000);
 ok("the notice bar asks", s.notices[0]?.message.includes("Run foo.js?") && s.notices[0].message.includes("read your messages"), JSON.stringify(s.notices));
 s.C.noticeEvent(s.notices[0].id, "dismiss");
 check("Dismiss is no answer", s.answers, []);
 s = await session([fresh], { modal: false });
 s.ready();
+await s.pass(20000);
+check("nothing but a click is an answer, however long it waits", [s.notices.length, s.answers], [1, []]);
 s.C.noticeEvent(s.notices[0].id, "button");
-check("its button in the first moment: nothing", s.answers, []);
+s.C.noticeEvent(s.notices[0].id, "button");
+await s.wait(0);
+check("its button is no yes yet, whenever it came on the screen: it asks once more", [s.answers, s.notices.length, s.notices[1]?.message.startsWith("Allow foo.js?"), s.notices[1]?.button], [[], 2, true, "Allow"]);
+s.C.noticeEvent(s.notices[1].id, "button");
+check("the second half of a double click: nothing", s.answers, []);
 await s.long();
+s.C.noticeEvent(s.notices[1].id, "button");
+check("Allow: yes", s.answers, [["foo.js", "11", true]]);
+s = await session([fresh], { modal: false });
+s.ready();
+await s.pass(11000);
 s.C.noticeEvent(s.notices[0].id, "button");
-check("its button: yes", s.answers, [["foo.js", "11", true]]);
+await s.pass(2000);
+s.C.noticeEvent(s.notices[1].id, "close");
+await s.wait(2000);
+check("the second one closed: no answer", [s.answers, s.notices.length], [[], 2]);
 s = await session([fresh, { ...fresh, key: "two.js", sha256: "33", file: "two.js", name: "two.js" }], { modal: false });
 s.ready();
-await s.long(); await s.wait(2000);
+await s.pass(14000);
 s.C.noticeEvent(s.notices.at(-1).id, "button");
-await s.wait(150);
-ok("the bar's next question comes right after the first answer", s.notices.length === 2 && s.notices[1].message.includes("Run two.js?"), JSON.stringify(s.notices));
+await s.pass(2000);
+ok("its second step comes before the other question", s.notices.length === 2 && s.notices[1].message.includes("Allow foo.js?"), JSON.stringify(s.notices));
 s.C.noticeEvent(s.notices[1].id, "button");
+await s.wait(150);
+ok("the bar's next question comes right after the first answer", s.notices.length === 3 && s.notices[2].message.includes("Run two.js?"), JSON.stringify(s.notices));
+s.C.noticeEvent(s.notices[2].id, "button");
+await s.wait(0);
 check("the second half of a double click is no yes to that one, however long it has waited", s.answers, [["foo.js", "11", true]]);
 await s.long();
-s.C.noticeEvent(s.notices[1].id, "button");
+s.C.noticeEvent(s.notices[3].id, "button");
 check("a click after it was shown long enough: yes", s.answers.at(-1), ["two.js", "33", true]);
 s = await session([fresh], { modal: false, bar: false });
 s.ready();
+await s.pass(11000);
 check("neither window nor bar: a notification that says what a click does", [s.notifications.length, s.notifications[0]?.body.endsWith("(click: Decide)")], [1, true]);
 s.C.notificationClick(s.notifications[0].id);
 check("a click on it is no yes, but brings the question", [s.answers, s.notifications.length, s.notifications[1]?.title, s.notifications[1]?.body.startsWith("Click here to allow it.")], [[], 2, "Allow foo.js?", true]);
@@ -147,6 +169,41 @@ check("the old one does nothing any more", s.answers, []);
 s.C.notificationClick(s.notifications[2].id);
 s.C.notificationClick(s.notifications[2].id);
 check("a click on that one: yes, once", s.answers, [["foo.js", "11", true]]);
+
+// ---- Discord takes no window yet when it is connected
+let windows = false;
+s = await session([fresh, changed], { modal: () => windows });
+s.ready();
+await s.pass(300);
+s.ready();   // a reconnect, or another account
+await s.pass(400);
+check("windows not ready: nothing is asked another way, nothing answered", [s.dialogs, s.notices, s.notifications, s.answers], [[], [], [], []]);
+windows = true;
+await s.pass(300);
+check("ready 0.7 s later: the first question, once", [s.dialogs.length, s.notices.length, text(s.tree()).includes("Run foo.js?")], [1, 0, true]);
+click(s, "Allow (in a moment)");
+check("the time before a yes starts when the window is open", s.answers, []);
+await s.long();
+click(s, "Allow");
+await s.pass(500);
+check("then the next one", [s.answers, s.dialogs.length, text(s.tree()).includes("BarPlugin")], [[["foo.js", "11", true]], 2, true]);
+s.ready();
+await s.pass(15000);
+check("a reconnect asks nothing twice", [s.dialogs.length, s.notices.length, s.answers.length], [2, 0, 1]);
+
+// The welcome waits for a window as well: it comes first, and the question after it
+settings.delete("Cinder.welcomeSeen");
+windows = false;
+s = await session([fresh], { modal: () => windows });
+s.ready();
+await s.pass(1200);
+windows = true;
+await s.pass(2500);
+check("only the welcome", s.dialogs, ["cinder-welcome"]);
+globalThis.__native.modalClose("cinder-welcome");
+await s.pass(1500);
+check("then the question", s.dialogs, ["cinder-welcome", "cinder-user-plugin"]);
+settings.set("Cinder.welcomeSeen", "true");
 
 // ---- READY came before Cinder's hooks: no CONNECTION_OPEN
 let missed = false;

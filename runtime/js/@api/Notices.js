@@ -61,7 +61,8 @@ export function noticeAccount(id) {
 }
 C.noticeAccount = noticeAccount;
 
-// Let the sender record delivery only when this notice reaches the front.
+// onShown (Cinder's): the notice reached the front and was handed to Discord. That doesn't say that it was on the screen:
+// what must be remembered as seen goes by onClosed and the button.
 function delivered(n) {
     if (typeof n.onShown !== "function") return;
     try { C.runAs(n.cinderOwner, n.onShown, n); } catch (e) { C.report("notice", e); }
@@ -80,6 +81,7 @@ export function nextNotice() {
         if (!currentNotice) nextNotice();
         return;
     }
+    console.info(`[Cinder] notice #${n.cinderId}: there is no notice bar, sent as a notification`);
     showNotification({
         title: "Cinder",
         body: text(n.message) + (n.buttonText ? ` (click: ${n.notificationButton ?? n.buttonText})` : ""),
