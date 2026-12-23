@@ -147,7 +147,7 @@ That first line says what isn't in the log. Whichever of Cinder's programs start
 another line, with the older half beside it (`.log.1`), so the line is true for all of it.
 
 On Linux and macOS a log of 2 MB or more becomes the older half at the next start. On Windows and Linux one run writes at most
-5 MB into `vpcore.log`, and then one line that says so.
+5 MB into `vpcore.log`, and then one line that says so. Only a crash is still written after that.
 
 Only a plain file with one name is a log. A link, a second name of another file (a hard link), a folder or something that can't
 be written stays exactly as it is, and that log isn't written: whatever went into it would change somebody's own file. There is

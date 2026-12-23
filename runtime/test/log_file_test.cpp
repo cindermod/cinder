@@ -192,6 +192,13 @@ int main(int argc, char** argv) {
         if (geteuid() != 0) check("somebody else's folder", {std::to_string(cinder_log_open_fd("/etc", "vpcore.log", true, &got)), std::to_string(got == CinderLogGot::refused), std::to_string(fs::exists("/etc/vpcore.log"))}, "-1|1|0");
     }
 #endif
+    {   // what one run writes
+        CinderLogLimit l;
+        auto pass = [&](const char* fmt) { const char* p = l.pass(fmt); return std::string(p == fmt ? "as it is" : !p ? "nothing" : p == CinderLogLimit::kLast ? "the last line" : p); };
+        check("up to the limit", {pass("%s")}, "as it is");
+        l.bytes = CinderLogLimit::kBytes + 1;
+        check("a crash is written after it, also on Windows", {pass("crash? exception %08lx"), pass("%s"), pass("%s"), pass("crash?   stack[%d] %s")}, "as it is|the last line|nothing|as it is");
+    }
     printf("%d/%d\n", total - bad, total);
     return bad != 0;
 }

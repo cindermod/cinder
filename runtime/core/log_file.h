@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <fcntl.h>
 #ifdef _WIN32
@@ -173,6 +174,22 @@ inline bool cinder_log_turn(const std::filesystem::path& home, const std::string
     return free;
 }
 #endif
+
+// How much one run writes: a plugin that logs every event would fill the disk.
+struct CinderLogLimit {
+    static constexpr size_t kBytes = 5u << 20;
+    static constexpr const char* kLast = "logs: 5 MB since Discord started, so nothing more is written until it starts again";
+    size_t bytes = 0;
+    bool full = false;
+    // The format to write in place of this one, or nullptr for nothing. A crash (core/crashlog.cpp, a few lines) always goes in.
+    const char* pass(const char* fmt) {
+        if (std::string_view(fmt).substr(0, 6) == "crash?") return fmt;
+        if (full) return nullptr;
+        if (bytes <= kBytes) return fmt;
+        full = true;
+        return kLast;
+    }
+};
 
 // Whether another Cinder writes to the same log now. alone: none. beside: one may (PTB beside stable, on Windows). unknown:
 // the lock or mutex that says so couldn't be had.
