@@ -17,7 +17,7 @@
 #include "core/gateway_main.h"
 #include "core/js.h"
 #include "core/symbols.h"
-#include "json.hpp"
+#include "core/identify_state.h"
 #include "platform/mac/guard_mac.h"
 #include "platform/mac/native_page_mac.h"
 #include <MinHook.h>
@@ -148,18 +148,6 @@ int op_of(const uint8_t* p, size_t n) {
     return (i > 6 && i < n && p[i] == ',') ? op : -1;
 }
 
-// Which bits of d.capabilities a rewrite changed (0: none or no capabilities). Never logs text.
-unsigned long long capability_change(const uint8_t* before, size_t n, const std::string& after) {
-    using nlohmann::json;
-    json a = json::parse(before, before + n, nullptr, false), b = json::parse(after, nullptr, false);
-    auto caps = [](const json& f) -> unsigned long long {
-        if (!f.is_object() || !f.contains("d") || !f["d"].is_object()) return 0;
-        const json& c = f["d"].value("capabilities", json());
-        return c.is_number_integer() ? c.get<unsigned long long>() : 0;
-    };
-    return caps(a) ^ caps(b);
-}
-
 void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* frame) {
     BufferFrame orig = g_bf_orig[which];
     uint64_t f[3];
@@ -186,7 +174,7 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
     if (op == 2) cinder_gateway_identify_sent(res.empty() ? ptr : (const uint8_t*)res.data(), res.empty() ? len : res.size());
     if (res.empty()) return orig(out, self, stream, frame);
     if (op == 2) {
-        unsigned long long changed = capability_change(ptr, len, res);
+        const unsigned long long changed = identify_capabilities({(const char*)ptr, len}) ^ identify_capabilities(res);   // (0: none)
         vp_log("gateway out: op 2 rewritten, %zu -> %zu bytes, capability bits changed: %#llx", len, res.size(), changed);
     } else {
         vp_log("gateway out: op %d rewritten, %zu -> %zu bytes", op, len, res.size());

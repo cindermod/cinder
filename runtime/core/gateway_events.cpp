@@ -218,7 +218,7 @@ void cinder_gateway_identify_watched() {
     g_ask.compare_exchange_strong(unknown, (int)SessionAsk::none);
 }
 void cinder_gateway_identify_sent(const uint8_t* text, size_t len) {
-    const SessionAsk a = identify_asks(std::string((const char*)text, len));
+    const SessionAsk a = identify_asks({(const char*)text, len});
     g_ask = (int)a;
     const uint64_t in = g_hooks_in_ms.load(), now = plat::now_ms();
     vp_log("gateway out: IDENTIFY %s, %llu ms after the gateway hooks went in", a == SessionAsk::all ? "asks for everything" : "keeps the cached versions",

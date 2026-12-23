@@ -119,6 +119,20 @@ inline bool read_frame(std::string_view s, Frame* f) {
     }
     return true;
 }
+// d.<key>, wherever and however often it is in the frame, in order: to read or change one part of a frame and leave the
+// rest, the token too, as it is. False when the frame isn't clear.
+inline bool in_d(std::string_view frame, std::string_view key, std::vector<Member>* out) {
+    Frame f;
+    out->clear();
+    if (!read_frame(frame, &f)) return false;
+    for (size_t at : f.d) {
+        std::vector<Member> v;
+        if (at >= frame.size() || frame[at] != '{') continue;   // (null, a number)
+        if (!members(frame, at, {key}, &v)) return false;
+        out->insert(out->end(), v.begin(), v.end());
+    }
+    return true;
+}
 // Which event a frame is (its own "t", not one further in), in *type: "(no t)" for a command without
 // one. False when it isn't clear; JavaScript doesn't get such a frame.
 inline bool event_type(std::string_view frame, std::string* type) {

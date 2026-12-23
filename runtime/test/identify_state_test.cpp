@@ -50,6 +50,17 @@ int main() {
         // no client_state: nothing to change ("" = as it came)
         CHECK(identify_full(R"({"op":2,"d":{"token":"x"}})").empty());
     }
+    // Only client_state changes, the rest stays byte for byte: also a token that no reader would write like that.
+    for (const std::string token : {R"("\u0061\/b\ud83d")", "\"\xff\xfe\"", "{ \"a\" : [1.50, 1E2] }"}) {
+        const std::string before = "{\"op\":2, \"d\" : {\"token\":" + token + " , \"n\":1.0,\"client_state\" : ", after = " ,\"z\":\"\\u0041\"}}";
+        CHECK(identify_full(before + R"({"guild_versions":{"1":"5"}})" + after) ==
+              before + R"({"guild_versions":{},"read_state_version":0,"highest_last_message_id":"0"})" + after);
+        CHECK(identify_asks(before + R"({"guild_versions":{"1":"5"}})" + after) == SessionAsk::cached);
+        CHECK(identify_asks(before + "null" + after) == SessionAsk::all && identify_full(before + "null" + after).empty());
+    }
+    CHECK(identify_asks(R"({"op":2,"d":{"client_state":null,"client_state":{"read_state_version":3}}})") == SessionAsk::cached);
+    CHECK(identify_asks(identify_full(R"({"op":2,"d":{"client_state":{"read_state_version":3},"client_state":{"read_state_version":4}}})")) == SessionAsk::all);
+    CHECK(identify_capabilities(cached) == 1 && identify_capabilities(R"({"op":2,"d":{"token":"x","capabilities":"y"}})") == 0 && identify_capabilities("{") == 0);
     std::printf(g_fail ? "identify_state_test: %d of %d checks failed\n" : "identify_state_test: ok (%d checks)\n",
                 g_fail ? g_fail : g_checks, g_checks);
     return g_fail ? 1 : 0;
