@@ -282,7 +282,7 @@ WRONG = ("m2",)
 def revoked_world(t, monkeypatch, wrong=WRONG):
     """A binary whose signed map, stored by an earlier Cinder, is revoked: m2 is at a wrong place in it."""
     import cinder_symbols
-    phoenix, cache = setup(t)
+    phoenix, cache = fake_phoenix(t)
     known = cinder_symbols.declared("l")                       # its finders looked for everything: it isn't stale
     bad = linux_map(phoenix, missing=known)
     monkeypatch.setattr(mapapply, "REVOKED_MAPS", {hashlib.sha256(mapapply.signing_bytes(bad)).hexdigest(): wrong})
