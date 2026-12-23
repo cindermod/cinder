@@ -1927,7 +1927,7 @@ bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool c
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     std::string r = call_cinder("authorColor", {message.dump(), name, colored ? "1" : ""});
     if (r == "?") return false;   // (as for the other colours: a plugin that knows it later)
     *rgb = r.empty() ? -1 : r == "\x01" ? -2 : (int32_t)strtol(r.c_str(), nullptr, 10);
