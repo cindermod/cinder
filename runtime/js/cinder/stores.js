@@ -716,10 +716,16 @@ C.paneChannel = id => {
 // isn't known yet.
 const selectFromTraffic = (channelId, guildId) => {
     if (!paneKnown) C.setSelected(channelId, guildId);
-    else if (guildId && !selectedGuildId && String(channelId) === String(selectedChannelId)) selectedGuildId = guildId;
+    else if (guildId && !selectedGuildId && String(channelId) === String(selectedChannelId)) { selectedGuildId = guildId; currentGuildId(); }
 };
-const currentGuildId = () => selectedGuildId ?? channels.get(selectedChannelId)?.guild_id;
-C.setSelected = (channelId, guildId) => { selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; };
+// (the core is told as well: what it paints is only for this server)
+let guildTold = "";
+const currentGuildId = () => {
+    const id = selectedGuildId ?? channels.get(selectedChannelId)?.guild_id, told = String(id ?? "");
+    if (told !== guildTold) globalThis.__native.guildOpen?.(guildTold = told);
+    return id;
+};
+C.setSelected = (channelId, guildId) => { selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; currentGuildId(); };
 C.storeMessages = list => { for (const m of list ?? []) putMessage(m); };
 C.favoriteEmojiList = favorites;
 C.userById = id => users.get(id);
@@ -1351,6 +1357,7 @@ function switchAccount(id) {
     readStatesPartial = true;
     mySessionId = null;
     selectedChannelId = selectedGuildId = undefined;
+    currentGuildId();
     paneKnown = false;
     spotifyActivity = null;
     spotifyToken = null;
