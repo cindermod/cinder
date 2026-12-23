@@ -36,8 +36,10 @@ CHANNELS = ("stable", "ptb", "canary")
 PLATFORMS = ("win", "linux", "osx")
 ARCHES = ("x64", "arm64")
 USER_AGENT = "cinder-manifest-poller"
-FEED_HOST = r"updates\.discord\.com"
-PACKAGE_HOST = r"[a-z0-9-]+\.dl2\.discordapp\.net"    # stable., ptb., canary.: not media.discordapp.net, which has users' files
+FEED_URL = r"https://updates\.discord\.com(?::443)?/[!-\[\]-~]*"
+# The feed names stable.dl2 (ptb.dl2, canary.dl2) or dl for the same package. Not media.discordapp.net, which has users'
+# files. The installers and install/make_manifest.py have the same rule (test_package_address.py compares them).
+PACKAGE_URL = r"https://(?:[a-z0-9-]+\.dl2|dl)\.discordapp\.net/distro/phoenix/(?!.*\.\.)[A-Za-z0-9._/-]+"
 MAX_MANIFEST = 1 << 20           # bytes; one is about 600
 MAX_PACKAGE = 1 << 30            # bytes; the largest is about 360 MB
 
@@ -46,9 +48,9 @@ class Refused(ValueError):
     """Discord's feed or a server sent something this tool doesn't use; str(e) says what."""
 
 
-def allowed(url, host):
-    """Whether url is a plain https address on a host the pattern `host` fits."""
-    return isinstance(url, str) and re.fullmatch(rf"https://{host}(?::443)?/[!-\[\]-~]*", url) is not None
+def allowed(url, where):
+    """Whether url is one of the addresses `where` (FEED_URL or PACKAGE_URL) stands for."""
+    return isinstance(url, str) and re.fullmatch(where, url) is not None
 
 
 def check(build):
@@ -56,7 +58,7 @@ def check(build):
     believed before this."""
     if not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9}){1,3}", str(build["build"])):
         raise Refused(f"a strange build number: {str(build['build'])[:60]!r}")
-    if not allowed(build["url"], PACKAGE_HOST):
+    if not allowed(build["url"], PACKAGE_URL):
         raise Refused(f"not an address of Discord's package servers: {str(build['url'])[:200]!r}")
     if not re.fullmatch(r"[0-9a-fA-F]{64}", str(build["package_sha256"])):
         raise Refused("a package without a sha256")
@@ -99,25 +101,25 @@ def key_of(build):
 class _Redirects(urllib.request.HTTPRedirectHandler):
     """Follows a redirect only to where the request itself could have gone."""
 
-    def __init__(self, host):
-        self.host = host
+    def __init__(self, where):
+        self.where = where
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not allowed(newurl, self.host):
+        if not allowed(newurl, self.where):
             raise Refused(f"{req.full_url} redirects to {newurl[:200]!r}, which isn't Discord's: not followed")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _ask(req, host, timeout):
-    if not allowed(req.full_url, host):
+def _ask(req, where, timeout):
+    if not allowed(req.full_url, where):
         raise Refused(f"not an address of Discord's: {req.full_url[:200]!r}")
-    return urllib.request.build_opener(_Redirects(host)).open(req, timeout=timeout)
+    return urllib.request.build_opener(_Redirects(where)).open(req, timeout=timeout)
 
 
 def fetch_json(url, timeout=30):
     """One of Discord's manifests."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with _ask(req, FEED_HOST, timeout) as r:
+    with _ask(req, FEED_URL, timeout) as r:
         text = r.read(MAX_MANIFEST + 1)
     if len(text) > MAX_MANIFEST:
         raise Refused("a manifest of more than 1 MB")
@@ -169,7 +171,7 @@ def mark_new(builds, state):
 
 
 def _open(req):
-    return _ask(req, PACKAGE_HOST, 60)                    # a silent connection ends, and is resumed
+    return _ask(req, PACKAGE_URL, 60)                     # a silent connection ends, and is resumed
 
 
 def _hash_into(h, path):

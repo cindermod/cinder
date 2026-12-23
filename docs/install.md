@@ -359,7 +359,9 @@ when a Phoenix the script installed is older than the tested pin, the script off
    `https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=..&platform=win|linux|osx&arch=x64|arm64`
    (`full.url`, `full.package_sha256`, `full.host_version`; size from a HEAD request).
 
-Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` URLs are accepted. The download is its own
+Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` and `https://dl.discordapp.net/distro/phoenix/...` URLs are
+accepted: Discord names either server for the same package. A build with another address is left out, and the installer
+says so. The download is its own
 step with a progress bar, then size and SHA-256 are checked. A `.distro` is a brotli-compressed tar
 whose app is under `files/`, unpacked with `tar --strip-components=1 files` (`tar.exe` on Windows)
 after a brotli decoder:
@@ -412,13 +414,19 @@ it cannot be undone. `--keep-phoenix` always keeps it.
 
 Phoenix shows "No Access" to accounts Discord has not let in.
 
-- Windows: `patcher/phxpatch.py patch_app_access` patches the experiment evaluators. The scripts
+- Windows: `patcher/phxpatch.py patch_app_access` changes one answer, 3 bytes: the short function that
+  asks "does this user have access?" says yes. The experiments' evaluator stays as it is, so what Discord
+  logs about them stays true. The place is found from that log, and anything that doesn't fit exactly is
+  refused: no change then. `python patcher/phxpatch.py access-check <Discord.exe>` says whether a build
+  can be changed. With the choice off, a program opened that way gets Discord's own bytes back. A program
+  whose evaluator an older patch changed is refused, too: its own bytes aren't known, so Discord has to
+  be installed again. Cinder still starts with it and the log says why. The scripts
   write `"app_access": true` to `launcher.json` when the gate choice is Open; the launcher then
-  builds with `app_access="auto"`: where the patch is not ported the build still works and
+  builds with `app_access="auto"`: where the patch is refused the build still works and
   `build.json` says `"gate_open": false`. The access-gate-only mode (as Sunbird has one):
   `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
-  runtime. Status per build is the manifest's `gate` flag; on 2.0.101652 the patch is not ported
-  ("read inline on this build"). install.ps1 no longer asks about it or shows it. Before anything is
+  runtime. Status per build is the manifest's `gate` flag (2.0.101652 isn't
+  checked with this patch). install.ps1 no longer asks about it or shows it. Before anything is
   installed, it and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
   open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
@@ -574,6 +582,13 @@ the draft and the `/dl` upload are published by hand.
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
    `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
+   The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
+   `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand. After the
+   first release, add `--older ../rel/online`, a copy of the tree that is online now, so that it lists the older
+   versions. Give the draft the same `--older`: `SHA256SUMS` covers the page.
+
+   Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
+   download yet.
 4. **Check** before the draft:
    - no MISSING line and no Warnings. Every asset that records its build must say
      `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
@@ -626,7 +641,7 @@ the draft and the `/dl` upload are published by hand.
 6. **Publish, by hand**:
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
-     The website has no download button yet.
+     The website has no download button yet; https://cinder.inimi.dev/dl/ shows the page from step 3.
    - The one-line installers and Cinder's updater read only the `/dl` tree
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`). Updating from
      GitHub's `releases/latest/download` links is not supported, so a release is not out for
@@ -634,7 +649,7 @@ the draft and the `/dl` upload are published by hand.
    - Keep a copy of the `/dl` tree that is online now, so it can be put back as a whole. Files that are
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
-     (the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
+     (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
      which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
@@ -737,8 +752,8 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    can add a "Cinder (access gate only)" entry.
 2. **Access gate on macOS**: the same for the arm64 Mach-O (locator in the mac scanner, hook in the
    mac runtime).
-3. **Access gate on Windows 2.0.101652**: `patch_app_access` raises "read inline on this build; not
-   ported". It needs a locator for the inlined evaluation in `patcher/phxpatch.py`.
+3. **Access gate on Windows 2.0.101652**: run `python patcher/phxpatch.py access-check` on its
+   `Discord.exe`. If it says no, `app_access_gate` needs a way to find the question there.
 4. **Vetoing a Phoenix self-update** ("skip this update" for Discord-managed installs): Discord's
    updater writes the new `phoenix-<ver>` folder and `install-state/phoenix.toml` (`next = ...`);
    the launcher's `pin` only holds while the old folder exists. A real veto needs a hook in the

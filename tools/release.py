@@ -13,7 +13,7 @@ adds a prebuilt file from another machine (PATH=NAME renames it, e.g.
 OUT (default: a new temp folder) gets:
 
     OUT/dl/        install/make_manifest.py's release folder: install.sh, install.ps1,
-                   manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
+                   index.html, manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
                    https://cinder.inimi.dev/dl serves.
     OUT/assets/    the GitHub release assets (the same bytes as dl/<version>/) and SHA256SUMS
     OUT/notes.md   release notes from the commit titles since the previous v* tag
@@ -559,7 +559,8 @@ def build(args):
     # notes / notes_url: what the update notice and the Updater page show of this release.
     manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released,
                                   min_updater=getattr(args, "min_updater", None), notes=update_notes(messages),
-                                  notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}")
+                                  notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
+                                  older=getattr(args, "older", None))
     shutil.rmtree(stage)
     os.makedirs(assets)
     rows = []
@@ -613,7 +614,7 @@ def print_plan(plan, args, out=sys.stdout):
     p(f"  {r['name']:<38} {r['size']:>10} bytes  sha256 {r['sha256']}  (sums of the files above)")
     p()
     p(f"/dl tree (install.sh / install.ps1 read it): {plan['dl']}")
-    p("  install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
+    p("  index.html, install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
       f"{plan['version']}/ ({len(plan['assets']) - 1} files)")
     if plan["manifest_missing"]:
         p(f"  the installers say 'not available yet' on: {', '.join(plan['manifest_missing'])}")
@@ -953,6 +954,7 @@ def main(argv=None):
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", metavar="X.Y.Z",
                     help="installed launchers older than this only report the release (docs/updater.md)")
+    ap.add_argument("--older", metavar="DIR", help="a copy of the /dl tree that is online now: the download page lists its versions")
     ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
                     help="the time in the manifest (UTC, default: now); the same one again gives the same files")
     mode = ap.add_mutually_exclusive_group()

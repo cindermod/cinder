@@ -32,7 +32,8 @@
 # detail is always written to install.log.
 #
 # Everything comes from CINDER_BASE_URL over HTTPS and is checked against the manifest's SHA-256;
-# Phoenix only from https://*.dl2.discordapp.net/distro/phoenix/, checked the same way.
+# Phoenix only from https://*.dl2.discordapp.net/distro/phoenix/ and https://dl.discordapp.net/distro/phoenix/,
+# checked the same way.
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local
 # folder (or file:///C:/folder) with a release in it; such a base is never saved.
 # This file is ASCII on purpose: Windows PowerShell 5.1 reads a script without a BOM as ANSI.
@@ -877,8 +878,16 @@ function Join-Url([string]$Rel) {
     return Join-Path $CinderBaseUrl ($Rel -replace '/', '\')
 }
 
+# Discord's package servers only: its feed names either of the two for the same package. install.sh, make_manifest.py and
+# tools/discord_manifests.py have the same rule (tools/test_package_address.py compares them).
 function Discord-UrlOk([string]$Url) {
-    return $Url -match '^https://[A-Za-z0-9.-]+\.dl2\.discordapp\.net/distro/phoenix/[^?#\s]+$'
+    return $Url -cmatch '^https://(?:[a-z0-9-]+\.dl2|dl)\.discordapp\.net/distro/phoenix/[A-Za-z0-9._/-]+\z' -and -not $Url.Contains('..')
+}
+
+# A Discord build that isn't offered because of its address: said, not only logged.
+function Say-PassedOver([string]$What, [string]$Url) {
+    Log "skipping $What`: $Url is not an address of Discord's package servers"
+    Say "  Left out $What`: Cinder doesn't know the address Discord gave for it. Please report this."
 }
 
 # A URL's stand-in under CINDER_FIXTURES (dry run only).
@@ -1052,7 +1061,8 @@ function Phoenix-Offers {
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if ($d -and $script:Side -eq 'stable') {   # the release's tested builds are stable's
         foreach ($b in $d.Value.builds.PSObject.Properties) {
-            if (-not $b.Value.PSObject.Properties['url'] -or -not (Discord-UrlOk $b.Value.url)) { continue }
+            if (-not $b.Value.PSObject.Properties['url']) { continue }
+            if (-not (Discord-UrlOk $b.Value.url)) { Say-PassedOver "Phoenix $($b.Name)" $b.Value.url; continue }
             $offers += [pscustomobject]@{ Label = "Phoenix $($b.Name) (tested with Cinder: $($b.Value.status))"; Version = $b.Name
                 Url = $b.Value.url; Sha = $b.Value.sha256; Size = [long]$b.Value.size; Supported = (Supported $b.Name)
                 Pinned = ($b.Name -eq $d.Value.pin); Channel = 'pinned' }
@@ -1063,10 +1073,12 @@ function Phoenix-Offers {
     foreach ($ch in $chs) {
         try { $j = (Get-Text "$($DiscordApi)?channel=$ch&platform=win&arch=$cdn") | ConvertFrom-Json } catch { Log "latest $ch`: $($_.Exception.Message)"; continue }
         $url = $j.full.url
-        if (-not (Discord-UrlOk $url)) { Log "skipping $ch`: $url is not on Discord's package host"; continue }
+        if (-not $url) { Log "skipping $ch`: no package in Discord's answer"; continue }
+        if (-not (Discord-UrlOk $url)) { Say-PassedOver "Discord's latest $ch version" $url; continue }
         if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
         $v = ($j.full.host_version -join '.')
-        if ($offers | Where-Object { $_.Url -eq $url }) { continue }
+        $at = $url -replace '^https://[^/]+'   # the same package, whichever of the servers it is on
+        if ($offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at }) { continue }
         $sup = Supported $v
         $t = if ($sup) { "supported by Cinder $($script:Release)" } else { 'not tested with Cinder yet' }
         $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $j.full.package_sha256
