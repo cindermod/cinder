@@ -13,9 +13,9 @@
 build: runs the patcher's scan on a stock Discord into a temp folder, makes the map from it
 (tools/patchmap.py build_map) and puts it through the static gate: the map is applied to the stock
 files in memory, and every stock hash, every edit's old bytes, every patched hash and every symbol's
-head must match. The map's status is "verified-static" when they all do, else "experimental", and
-checks.static says why. It writes DIR/<channel>-<platform>-<arch>-<build>.json (unsigned), its
-.debug.jsonc, DIR/index.json and DIR/finders.txt (which finders made it: tools/mapbehind.py). It never
+head must match, and nothing Cinder must have may be missing (tools/mapneeds.py). The map's status is
+"verified-static" when all that is so, else "experimental", and checks.static says why.
+It writes DIR/<channel>-<platform>-<arch>-<build>.json (unsigned), its .debug.jsonc, DIR/index.json and DIR/finders.txt (which finders made it: tools/mapbehind.py). It never
 overwrites a signed map.
 
 fetch: Discord's manifest feed (tools/discord_manifests.py) for the latest build of every channel,
@@ -60,6 +60,7 @@ import discord_manifests as dm  # noqa: E402
 import ed25519  # noqa: E402
 from mapapply import made, map_name, not_looked_for  # noqa: E402
 import mapbehind  # noqa: E402
+import mapneeds  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import mapshape  # noqa: E402
@@ -237,6 +238,9 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
                 if h["patched_sha256"] is None and rel not in edited:
                     h["patched_sha256"] = h["stock_sha256"]
             ok, why = static_gate(m, stock, plat)
+            lacks = mapneeds.why_not(m)
+            if ok and lacks:
+                ok, why = False, mapneeds.PREFIX + lacks
             m["status"] = "verified-static" if ok else "experimental"
             m["checks"] = {"static": why} | ({"scanner": info["scanner"]} if info.get("scanner") else {})
             if info.get("app_build"):                   # iOS: the app's own build number
@@ -366,6 +370,9 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False, ai="
     if statuses is not None and m.get("status") not in statuses:
         raise PermissionError(f"{path}: status {m.get('status')!r} is not signed automatically "
                               f"(only {', '.join(statuses)}): nothing was written")
+    why = mapneeds.why_not(m)                   # no flag skips this: only an entry in map_exceptions.json does
+    if why:
+        raise PermissionError(f"{path}: {mapneeds.PREFIX}{why}: nothing was written")
     ok, why = mapverify.live_ok(m)              # by hand too: "verified" is a claim the signature vouches for
     if not ok:
         raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
