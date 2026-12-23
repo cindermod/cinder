@@ -844,11 +844,12 @@ export function removeMessageClickListener(listener) { return clickListeners.del
 // (what each start added, kept here and not on the plugin: a second copy of this module, as in a
 // test bundle, keeps its own, so stop always takes away what that copy's start added)
 const added = new WeakMap();
+const field = (p, name, add) => { const fn = C.listenerOf(p, name); return fn ? add(fn) : null; };
 globalThis.__cinder.pluginHooks.add({
     start(p) {
         added.set(p, {
-            send: p.onBeforeMessageSend ? addMessagePreSendListener(p.onBeforeMessageSend.bind(p)) : null,
-            edit: p.onBeforeMessageEdit ? addMessagePreEditListener(p.onBeforeMessageEdit.bind(p)) : null,
+            send: field(p, "onBeforeMessageSend", addMessagePreSendListener),
+            edit: field(p, "onBeforeMessageEdit", addMessagePreEditListener),
         });
     },
     stop(p) {

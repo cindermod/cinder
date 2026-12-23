@@ -336,7 +336,7 @@
         return `Off in this version of Discord${why ? `: ${why.replace(/[.\s]+$/, "")}` : ""}. It comes back by itself.`;
     }
     // The plugins that are off for that, though the user has them on: [{ name, protects }].
-    const offWanted = () => plugins.filter(p => offLine(p) !== undefined && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
+    const offWanted = () => plugins.filter(p => says(() => offLine(p) !== undefined) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
     function savedOn(p) {
         const v = N.settingGet(p.name, "enabled");
         return v === "true" || (v !== "false" && onByDefault(p));
@@ -1062,7 +1062,10 @@
     // (core/flux_slices.h), and other threads may run JS between two steps.
     function* runFluxSteps(type, makeAction, skip) {
         const handlers = [];
-        for (const p of plugins) if (p.started && p.flux?.[type] && !skip?.(p.name)) handlers.push([p, p.flux[type]]);
+        for (const p of plugins) {
+            const fn = p.started && !skip?.(p.name) && handlerOf(p, "flux", type);
+            if (fn) handlers.push([p, fn]);
+        }
         let subs = fluxListeners.get(type);
         if (skip && subs) subs = [...subs].filter(fn => !skip(ownerOf(fn)));
         if (!handlers.length && !(subs?.size ?? subs?.length)) return;
@@ -1243,7 +1246,7 @@
     // Phoenix on builds where those can't run (__native.messageClicksOn() false), logged once. That
     // can also happen later (message clicks turn off after a fault): its keys are given back then.
     const releaseKeys = p => { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; };
-    const clicksOff = p => p.keybindsNeedMessageClicks && N.messageClicksOn?.() === false;
+    const clicksOff = p => fieldOf(p, "keybindsNeedMessageClicks") && N.messageClicksOn?.() === false;
     // The keypress whose reply/edit may still be waiting to run (natively, after a jump settles):
     // dropped if the channel changes or a plugin that queued it stops first.
     let pendingKeyCmds = null;   // { channelId, owners: Set of plugin names }
@@ -1398,11 +1401,31 @@
     // key: "req:POST /route", "block:POST /route", "url:GET /route", "send:3"
     function handlerOf(p, field, key) {
         try { return field === "gatewaySend" ? sendHandler(p, key) : p[field]?.[key.slice(key.indexOf(":") + 1)]; } catch (e) {
-            const id = `${p.name} ${field}`;
-            if (!unreadTold.has(id)) { unreadTold.add(id); report(`${p.name}: its ${field} can't be read`, e); }
+            tellUnread(p, field, e);
+            if (field === "flux" || field === "gateway") missesEvents(p);
             return protects(p.name) && heldKeys(p, field).includes(key) ? unreadHandler : undefined;
         }
     }
+    function tellUnread(p, field, e) {
+        const id = `${p.name} ${field}`;
+        if (!unreadTold.has(id)) { unreadTold.add(id); report(`${p.name}: its ${field} can't be read`, e); }
+    }
+    // A protecting plugin that runs and gets no events any more: what it knows may be out of date, so its checks say
+    // nothing. It is stopped (from the next turn: this can be in the middle of an event), and as it is on, what it
+    // checks is held back as for one that couldn't be described (syncOne).
+    function missesEvents(p) {
+        if (!p.started || !protects(p.name) || unread.has(p.name)) return;
+        unread.add(p.name);
+        addTimer(() => { stopPlugin(p); globalThis.__cinder.syncOne(p.name); }, 0, false, [], null);
+    }
+    // Any other field: undefined when it can't be read. can(): the plugin runs and has this function. Every place that asks
+    // all plugins reads their fields with these or handlerOf(), else one plugin would stop it for the others.
+    const fieldOf = (p, field) => { try { return p[field]; } catch (e) { tellUnread(p, field, e); return undefined; } };
+    const can = (p, field) => !!p.started && typeof fieldOf(p, field) === "function";
+    // A pre-send or pre-edit listener given as a field: a protecting plugin's that can't be read fails, which stops the message.
+    const listenerOf = (p, field) => {
+        try { return p[field] ? p[field].bind(p) : null; } catch (e) { tellUnread(p, field, e); return protects(p.name) ? () => unreadHandler() : null; }
+    };
     const refusables = p => { try { return Array.isArray(p.httpRefusable) ? p.httpRefusable.map(r => "req:" + r) : []; } catch { return []; } };
     // What a protecting plugin holds back when a field can't be read: what a user writes, their files' names, and what others
     // see of them. Not everything: Discord wouldn't work without the rest.
@@ -1558,10 +1581,10 @@
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
     // Whether a plugin that is on shows something at names in lists or at the time or author of messages.
     const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0
-        || plugins.some(p => p.started && [p.renderMemberListDecorator, p.renderMessageDecoration, p.messageAuthorName].some(f => typeof f === "function"));
+        || plugins.some(p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName"].some(f => can(p, f)));
     // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
     function decorate(props) {
-        if (!memberListDecorators.size && !plugins.some(p => p.started && typeof p.renderMemberListDecorator === "function")) return "";
+        if (!memberListDecorators.size && !plugins.some(p => can(p, "renderMemberListDecorator"))) return "";
         const parts = [];
         const add = (who, fn, o) => {
             iconTips++;
@@ -1569,7 +1592,7 @@
         };
         const skip = props.type === "dm" ? "guilds" : "dms";
         for (const [key, { render, onlyIn }] of memberListDecorators) if (onlyIn !== skip) add(key, render, ownerOf(render));
-        for (const p of plugins) if (p.started && typeof p.renderMemberListDecorator === "function") add(p.name, q => p.renderMemberListDecorator(q), p.name);
+        for (const p of plugins) if (can(p, "renderMemberListDecorator")) add(p.name, q => p.renderMemberListDecorator(q), p.name);
         return parts.join("  ·  ");
     }
 
@@ -1797,7 +1820,8 @@
         const p = byName.get(pluginName);
         if (!p?.started) return null;
         const entries = [...(menuPatches.get("message") ?? [])].filter(e => e.plugin === pluginName);
-        if (p.contextMenus?.message) entries.push({ plugin: pluginName, fn: p.contextMenus.message });
+        const own = handlerOf(p, "contextMenus", "message");
+        if (own) entries.push({ plugin: pluginName, fn: own });
         if (!entries.length) return null;
         const children = STOCK_MESSAGE_GROUPS.map(g => el("MenuGroup", { children: g.map(id => ({ ...el("MenuItem", { id }), $stock: true })) }));
         const props = { message, channel: { id: message.channel_id, guild_id: message.guild_id }, navId: "message" };
@@ -1863,25 +1887,28 @@
         for (const p of plugins) {
             if (!p.started) continue;
             const entries = [...(menuPatches.get(navId) ?? [])].filter(e => e.plugin === p.name);
-            if (p.contextMenus?.[navId]) entries.push({ plugin: p.name, fn: p.contextMenus[navId] });
+            const own = handlerOf(p, "contextMenus", navId);
+            if (own) entries.push({ plugin: p.name, fn: own });
             if (!entries.length) continue;
             // Stand-ins for the stock items plugins anchor on (Vencord's ids), not shown.
             const anchors = NAV_ANCHORS[navId]?.(base) ?? [];
             const children = anchors.length ? [el("MenuGroup", { children: anchors.map(id => ({ ...el("MenuItem", { id }), $stock: true })) })] : [];
             const props = { ...base, navId };
             const stock = new Set(), added = [];
-            runAs(p.name, () => {
-                for (const e of entries) {
-                    try { e.fn(children, props); } catch (err) { report(`${p.name} context menu`, err); }
+            try {   // (what a menu item says is the plugin's code too)
+                runAs(p.name, () => {
+                    for (const e of entries) {
+                        try { e.fn(children, props); } catch (err) { report(`${p.name} context menu`, err); }
+                    }
+                    collect(children, stock, added);
+                });
+                for (const it of added) {
+                    setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
+                    const icon = iconName(it.icon);
+                    const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
+                    out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
                 }
-                collect(children, stock, added);
-            });
-            for (const it of added) {
-                setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
-                const icon = iconName(it.icon);
-                const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
-            }
+            } catch (e) { report(`${p.name} context menu`, e); }
         }
         return JSON.stringify(out);
     }
@@ -1895,7 +1922,7 @@
     // Whether a plugin (or shared module) has its own INITIAL_GUILD handler or subscriber.
     function ownsInitialGuild(name) {
         const p = byName.get(name);
-        if (p?.started && p.flux?.INITIAL_GUILD) return true;
+        if (p?.started && handlerOf(p, "flux", "INITIAL_GUILD")) return true;
         for (const fn of fluxListeners.get("INITIAL_GUILD") ?? []) if (ownerOf(fn) === name) return true;
         return false;
     }
@@ -2512,7 +2539,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
+        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
@@ -2684,7 +2711,7 @@
             const outgoing = type.startsWith("send:");
             for (const p of plugins) {
                 if (!p.started) continue;
-                const fn = outgoing ? handlerOf(p, "gatewaySend", type) : (() => { try { return p.gateway?.[type]; } catch { return undefined; } })();
+                const fn = handlerOf(p, outgoing ? "gatewaySend" : "gateway", type);
                 if (fn) fns.push([p.name, fn, p, p.name]);
             }
             for (const fn of gatewayInterceptors.get(type) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
@@ -2802,7 +2829,7 @@
         openLink(url) {
             let cur = url;
             for (const p of plugins) {
-                if (!p.started || typeof p.onOpenLink !== "function") continue;
+                if (!can(p, "onOpenLink")) continue;
                 let r;
                 try { r = runAs(p.name, p.onOpenLink, p, cur); } catch (e) { report(`${p.name} onOpenLink`, e); continue; }
                 if (r === false) return "CANCEL";
@@ -2858,9 +2885,17 @@
         },
         refuseSend(text, channelId) {
             for (const p of plugins) {
-                if (!p.started || typeof p.refuseSend !== "function") continue;
+                if (!p.started) continue;
+                let own;
+                try { own = p.refuseSend; } catch (e) {
+                    tellUnread(p, "refuseSend", e);
+                    if (!protects(p.name)) continue;
+                    stopToast("req:POST /channels/:id/messages", `${p.name} (protects ${protects(p.name)}) can't be read`, "It needs an update. Switch it off to send this.");
+                    return true;
+                }
+                if (typeof own !== "function") continue;
                 try {
-                    if (runAs(p.name, p.refuseSend, p, channelId, text) === true) return true;
+                    if (runAs(p.name, own, p, channelId, text) === true) return true;
                 } catch (e) { report(`${p.name} refuseSend`, e); }
             }
             return false;
@@ -2869,12 +2904,12 @@
         // A click on a channel in a server's channel list (ui/channel_click.cpp): plugins'
         // onChannelClick(channel, event). True when one called event.preventDefault().
         channelClick(channelId, clicks) {
-            if (!plugins.some(p => p.started && typeof p.onChannelClick === "function")) return false;
+            if (!plugins.some(p => can(p, "onChannelClick"))) return false;
             const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };   // not known yet: no type
             let prevented = false;
             const event = { detail: Number(clicks), button: 0, preventDefault() { prevented = true; }, stopPropagation() { } };
             for (const p of plugins) {
-                if (!p.started || typeof p.onChannelClick !== "function") continue;
+                if (!can(p, "onChannelClick")) continue;
                 try { runAs(p.name, p.onChannelClick, p, channel, event); } catch (e) { report(`${p.name} onChannelClick`, e); }
             }
             return prevented;
@@ -2884,7 +2919,7 @@
         // a plugin's stickerToDraft(channelId) returning true puts it in the message box instead.
         stickerToDraft(channelId) {
             for (const p of plugins) {
-                if (!p.started || typeof p.stickerToDraft !== "function") continue;
+                if (!can(p, "stickerToDraft")) continue;
                 try {
                     if (runAs(p.name, p.stickerToDraft, p, channelId) === true) return true;
                 } catch (e) { report(`${p.name} stickerToDraft`, e); }
@@ -2912,7 +2947,7 @@
             uiQueue = cmds;
             try {
                 for (const p of plugins) {
-                    if (!p.started || typeof p.onMessageClick !== "function") continue;
+                    if (!can(p, "onMessageClick")) continue;
                     try { runAs(p.name, p.onMessageClick, p, msg, channel, event); } catch (e) { report(`${p.name} onMessageClick`, e); }
                 }
                 for (const fn of messageClickListeners) {
@@ -2953,13 +2988,13 @@
         // The author name in a message header (ui/message_header.cpp): the first started plugin's
         // messageAuthorName(message, name) answer. "" keeps Phoenix's name, "\x01" = not known yet.
         messageAuthorName(messageJson, name) {
-            if (!plugins.some(p => p.started && typeof p.messageAuthorName === "function")) return "";
+            if (!plugins.some(p => can(p, "messageAuthorName"))) return "";
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             raw.guild_id ??= globalThis.__cinder.channelGuild?.(raw.channel_id) ?? undefined;
             for (const p of plugins) {
-                if (!p.started || typeof p.messageAuthorName !== "function") continue;
+                if (!can(p, "messageAuthorName")) continue;
                 try {
                     const r = runAs(p.name, p.messageAuthorName, p, raw, name);
                     if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
@@ -2973,7 +3008,7 @@
         messageReplyName(answeredJson, name, replyJson) {
             const answered = JSON.parse(answeredJson), reply = JSON.parse(replyJson);
             for (const p of plugins) {
-                if (!p.started || typeof p.messageReplyName !== "function") continue;
+                if (!can(p, "messageReplyName")) continue;
                 try {
                     const r = runAs(p.name, p.messageReplyName, p, answered, name, reply);
                     if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
@@ -2985,7 +3020,7 @@
         // The colour of that name (ui/message_header.cpp): plugins' userColor("author", ..). As userColor's
         // answer, or "\x01" = author not known yet.
         authorColor(messageJson, name, colored) {
-            if (!plugins.some(p => p.started && typeof p.userColor === "function")) return "";
+            if (!plugins.some(p => can(p, "userColor"))) return "";
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
@@ -3006,7 +3041,7 @@
         // the first started plugin's typingSeveralText() answer; "" keeps Phoenix's.
         typingSeveral() {
             for (const p of plugins) {
-                if (!p.started || typeof p.typingSeveralText !== "function") continue;
+                if (!can(p, "typingSeveralText")) continue;
                 try {
                     const t = runAs(p.name, p.typingSeveralText, p);
                     if (typeof t === "string" && t) return t.slice(0, 300);
@@ -3020,7 +3055,7 @@
         typingSeveralNames(text) {
             const bytes = s => { let n = 0; for (const c of s) { const p = c.codePointAt(0); n += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4; } return n; };
             for (const p of plugins) {
-                if (!p.started || typeof p.typingSeveralNames !== "function") continue;
+                if (!can(p, "typingSeveralNames")) continue;
                 try {
                     const names = runAs(p.name, p.typingSeveralNames, p, text);
                     if (Array.isArray(names) && names.length === 2)
@@ -3034,7 +3069,7 @@
         // the first started plugin's typingDecorate(text) answer; "" keeps Phoenix's.
         typingDecorate(text) {
             for (const p of plugins) {
-                if (!p.started || typeof p.typingDecorate !== "function") continue;
+                if (!can(p, "typingDecorate")) continue;
                 try {
                     const t = runAs(p.name, p.typingDecorate, p, text);
                     if (typeof t === "string" && t) return t.slice(0, 1000);
@@ -3056,11 +3091,11 @@
         // The name of a server channel list row (ui/channel_list.cpp): plugins' channelListName(channel,
         // name). "" keeps Phoenix's name.
         channelListName(channelId, name) {
-            if (!plugins.some(p => p.started && typeof p.channelListName === "function")) return "";
+            if (!plugins.some(p => can(p, "channelListName"))) return "";
             const channel = globalThis.__cinder.channelById?.(channelId);
             if (!channel?.guild_id) return "";
             for (const p of plugins) {
-                if (!p.started || typeof p.channelListName !== "function") continue;
+                if (!can(p, "channelListName")) continue;
                 try {
                     // A string, or elements: their text, with <svg> drawn inline as in decorators.
                     const t = runAs(p.name, () => { const r = p.channelListName(channel, name); return typeof r === "string" ? r : r == null ? "" : textOf(r); });
@@ -3071,7 +3106,7 @@
         },
 
         messageDecoration(messageJson) {
-            if (!decorationsFactories.size && !plugins.some(p => p.started && typeof p.renderMessageDecoration === "function")) return "";
+            if (!decorationsFactories.size && !plugins.some(p => can(p, "renderMessageDecoration"))) return "";
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }   // not known yet: load it, ask again later
@@ -3088,7 +3123,7 @@
             const tips = globalThis.__cinder.tipSink = [];
             try {
                 for (const [key, fn] of decorationsFactories) add(key, fn, ownerOf(fn));
-                for (const p of plugins) if (p.started && typeof p.renderMessageDecoration === "function") add(p.name, q => p.renderMessageDecoration(q), p.name);
+                for (const p of plugins) if (can(p, "renderMessageDecoration")) add(p.name, q => p.renderMessageDecoration(q), p.name);
             } finally { globalThis.__cinder.tipSink = null; }
             const text = parts.join("  ·  ");
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
