@@ -376,22 +376,27 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
     return out;
 }
 
-export function notificationClick(action: Action, pagesReady: boolean, offer?: Offer) {
+export function notificationClick(action: Action, pagesReady: boolean, offer?: Offer): Sent {
     if (action === "restart" && pagesReady) {
         showToast("Open User Settings → Cinder Settings → Plugins → Updater and select Restart to install the update.", Toasts.Type.MESSAGE);
-        return;
+        return "sent";
     }
     const sent = request("install", offer);   // (the release the notice showed)
     if (sent === "failed") showToast("Cinder couldn’t send the request to the launcher. Try again or check Cinder’s log.", Toasts.Type.FAILURE);
-    if (sent !== "sent") return;
+    if (sent !== "sent") return sent;
     showToast(action === "restart" ? "The Cinder update installs when you close Discord."
         : "Cinder will download the update and install it when you close Discord.", Toasts.Type.MESSAGE);
+    return sent;
 }
 
 let tellTimer: any = null;
 // The notices of this session: each comes once per start, until the user closed it or pressed its button.
 const toldNow = new Set<string>();
-const isStale = (key?: string) => (n: any) => n.updateKey !== undefined && n.updateKey !== key;
+// Takes back the notices that offer something else than key; that one may be told again.
+const takeBack = (key?: string) => removeNotices((n: any) =>
+    n.updateKey !== undefined && n.updateKey !== key && (toldNow.delete(n.updateKey), true));
+// A check that runs or failed, or a state that can't be read, says nothing about the release on offer.
+const isUnsettled = (info: UpdateInfo | null) => !info?.state?.state || ["checking", "downloading", "failed"].includes(info.state.state);
 export function tellNow(given?: UpdateInfo | null) {
     const info = given !== undefined ? given : readInfo();
     const seen = readSeen();
@@ -399,7 +404,7 @@ export function tellNow(given?: UpdateInfo | null) {
     // What a notice would offer now. Not while Update now was just clicked: it is downloading.
     const now = tell(info, { ...seen, notice: undefined }).notice;
     const offered = soonTimer && now?.action === "install" ? undefined : now?.key;
-    removeNotices(isStale(offered));   // (one that still offers what is no longer so)
+    if (offered || soonTimer || !isUnsettled(info)) takeBack(offered);   // (one that still offers what is no longer so)
     if (t.seen.result !== seen.result) writeSeen({ ...seen, result: t.seen.result });
     if (t.toast) showToast(t.toast.text, t.toast.ok ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
     // Every notice tell() gives, also with the settings pages on: in notify mode a user who never
@@ -415,16 +420,16 @@ export function tellNow(given?: UpdateInfo | null) {
             everyAccount: true,
             onClosed: answered,
             callback: ({ dismiss }: any) => {
+                if (request(action!, offer) === "failed")   // (the notice stays, to try again)
+                    return showToast("Cinder couldn’t send the request to the launcher. Try again or check Cinder’s log.", Toasts.Type.FAILURE);
                 answered();
-                if (request(action!, offer) === "failed") showToast("Cinder couldn’t send the request to the launcher. Try again or check Cinder’s log.", Toasts.Type.FAILURE);
                 dismiss?.();
             },
             // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
             // that click never closes Discord. It asks for the install (a download; it goes in when
             // Discord closes), or with the settings pages, says where to act.
             onNotificationClick: () => {
-                answered();
-                notificationClick(action, !!info?.pagesReady, offer);
+                if (notificationClick(action, !!info?.pagesReady, offer) !== "failed") answered();
             },
         };
         showNotice(notice);

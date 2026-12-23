@@ -31,6 +31,7 @@ await build({
 const stored = new Map();
 const uiSlots = new Map();
 const calls = [];
+let requestOk = true;
 const shown = [];
 const noticeIds = [], cleared = [];
 let info = null;
@@ -38,7 +39,7 @@ globalThis.__native = new Proxy({
     now: () => 1000, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     updateInfo: () => info && JSON.stringify(info),
-    updateRequest: (...a) => { calls.push(["request", ...a]); return true; },
+    updateRequest: (...a) => { calls.push(["request", ...a]); return requestOk; },
     updateQuit: () => { calls.push(["quit"]); return false; },
     updateSetMode: m => { calls.push(["mode", m]); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
@@ -275,6 +276,35 @@ C.noticeEvent(noticeIds[noticeIds.length - 1], "button");
 U.stopSoon();
 check("notice button: seen", told(), "available|0.8.0+a");
 check("notice button: asks for the build the notice showed", calls, [["request", "install", "0.8.0", "0.8.0+a"]]);
+
+// A check that runs or fails says nothing about the release on offer: its notice stays.
+const flush = () => new Promise(setImmediate);
+const on80 = (v, extra) => mk({ state: "available", latest: v, latest_build: v }, { mode: "notify", ...extra });
+await flush();
+for (const [name, between] of [["fails (no network)", mk({ state: "failed", latest: "0.9.0", error: "x" }, { mode: "notify" })], ["runs", mk({ state: "checking", latest: "0.9.0", checked_at: Date.now() / 1000 }, { mode: "notify" })],
+    ["downloads", mk({ state: "downloading", latest: "0.9.0", checked_at: Date.now() / 1000 }, { mode: "notify" })], ["can't be read", mk({}, { mode: "notify" })], ["isn't there", null]]) {
+    info = on80("0.9.0"); U.tellNow();
+    cleared.length = 0; shown.length = 0;
+    info = between; U.tellNow(); await flush();
+    info = on80("0.9.0"); U.tellNow(); await flush();
+    check(`the state ${name}: the notice stays`, [cleared, shown], [[], []]);
+}
+info = mk({ state: "idle", latest: "0.8.0" }, { mode: "notify" }); U.tellNow(); await flush();
+check("the release was taken back: its notice goes", cleared.length, 1);
+info = on80("0.9.0"); U.tellNow();
+check("... and comes when it is there again", shown, ["Cinder 0.9.0 is available."]);
+// Update now, but the request can't be written
+requestOk = false; cleared.length = 0;
+const was = told();
+C.noticeEvent(noticeIds.at(-1), "button"); await flush();
+check("the request failed: the notice stays, and it isn't seen", [cleared, told() === was], [[], true]);
+requestOk = true;
+C.noticeEvent(noticeIds.at(-1), "button"); await flush();
+U.stopSoon();
+check("tried again: gone and seen", [cleared.length, told()], [1, "available|0.9.0"]);
+requestOk = false;
+check("a notification's click says that it failed", [U.notificationClick("install", false), U.notificationClick("restart", true)], ["failed", "sent"]);
+requestOk = true;
 
 process.stdout.write(`${n - bad} passed, ${bad} failed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
