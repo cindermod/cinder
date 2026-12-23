@@ -1213,6 +1213,13 @@ namespace newest { std::wstring too_old(const std::wstring& own, const std::wstr
 // Result text: prefix "!" marks an error, "+" a success.
 bool is_phoenix(const OpenFolder& dir);   // (both below)
 bool has_phoenix(const OpenFolder& dir);
+bool remove_ours(const OpenFolder& in, const Entry& e, std::wstring* discords);
+bool set_aside(const OpenFolder& home, const std::wstring& name);
+std::wstring kept_files;   // the folders that set_aside made in this install, one per line
+std::wstring kept_still;   // the old copies of app that still have files of somebody's in them
+std::wstring kept_why;     // why set_aside could not make room, when it is not a program that uses a file
+void old_copy_goes(const OpenFolder& home, const std::wstring& name);
+std::wstring kept_text();
 
 std::wstring install_app(bool desktop) {
     std::wstring elsewhere, wrong = check_home(true, OpenFolder(home_known() ? cinder_home() : L""), &elsewhere);
@@ -1227,7 +1234,12 @@ std::wstring install_app(bool desktop) {
     Launcher now = read_launcher(S.channel);
     std::string cfg = settings_of(S.channel, now, &known);
     // (only when it is known which folder is meant)
-    if (now.known && known && find_phoenix(S.channel, cfg).version.empty()) return L"!Nothing was changed: Discord's new desktop app is not there any more. Open Discord once, then try again.";
+    auto discord = find_phoenix(S.channel, cfg);
+    std::wstring at = final_path(discord.dir) + L"\\", builds = final_path(builds_dir());
+    if (!discord.version.empty() && !builds.empty() && _wcsnicmp(at.c_str(), (builds + L"\\").c_str(), builds.size() + 1) == 0)   // (an earlier install.ps1 -Dir)
+        return L"!Nothing was changed: Discord's app is in " + discord.dir + L", and Cinder makes its own copies in " + builds_dir() +
+               L", so it can't use it there. Move that folder somewhere else, then run install.ps1 with -Phoenix and its new place.";
+    if (now.known && known && discord.version.empty()) return L"!Nothing was changed: Discord's new desktop app is not there any more. Open Discord once, then try again.";
     // Not app.new: an update that goes in meanwhile puts its own files there.
     std::wstring app = app_dir(), fresh = app + L".setup", old = app + L".old", prev = app + L".prev";
     post_status(L"Unpacking Cinder...");
@@ -1238,11 +1250,16 @@ std::wstring install_app(bool desktop) {
     if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
     auto clear = [&](const wchar_t* name) { return remove_tree(home, home.find(name)); };
     // Somebody can have put a copy of Discord's app in there with install.ps1 -Dir. It would go with the old app, so nothing does.
-    for (const wchar_t* d : {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new", L"app.setup"}) {
-        OpenFolder dir(home, home.find(d), false);
-        if (dir.open() && has_phoenix(dir))
-            return L"!Nothing was changed: a copy of Discord's app is, or may be, in " + dir.path + L" or a folder in there. Move it somewhere else, then try again.";
-    }
+    auto discord_in_app = [&]() -> std::wstring {
+        for (const wchar_t* d : {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new", L"app.new-2", L"app.setup"}) {
+            OpenFolder dir(home, home.find(d), false);
+            if (!dir.gone() && (!dir.open() || has_phoenix(dir)))   // (can't be opened: nobody knows)
+                return L"!Nothing was changed: a copy of Discord's app is, or may be, in " + home.path + L"\\" + d + L" or a folder in there. Move it somewhere else, then try again.";
+        }
+        return L"";
+    };
+    wrong = discord_in_app();
+    if (!wrong.empty()) return wrong;
     clear(L"app.setup");
     Entry there = home.find(L"app.setup");
     if (!halted.empty() || there.link() || !make_dirs(fresh)) return L"!Setup could not create the folder " + fresh;
@@ -1274,7 +1291,19 @@ std::wstring install_app(bool desktop) {
         watch_again();
         return unsaved();
     }
-    clear(L"app.old");
+    wrong = discord_in_app();   // (put there while this unpacked)
+    if (!wrong.empty()) {
+        std::wstring stays;
+        remove_ours(home, home.find(L"app.setup"), &stays);   // (it can be in there)
+        watch_again();
+        return wrong;
+    }
+    if (!set_aside(home, L"app.old")) {
+        clear(L"app.setup");
+        watch_again();
+        return L"!Cinder was not changed: " + old + L" is left from an earlier install and can't be moved out of the way. " +
+               (kept_why.empty() ? L"Close programs that use files in it, then try again." : kept_why);
+    }
     // This program can be the one in app: out of there first, as a running program can be moved but not deleted.
     const std::wstring exe_in_app = app + L"\\CinderInstaller.exe", moved = cinder_home() + L"\\CinderInstaller.removing.exe";
     bool out = same_name(running, exe_in_app) && MoveFileExW(exe_in_app.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING);
@@ -1284,7 +1313,7 @@ std::wstring install_app(bool desktop) {
         back();
         clear(L"app.setup");
         watch_again();
-        return L"!Setup could not replace Cinder's files. Close any open copies of Cinder and try again.";
+        return L"!Setup could not replace Cinder's files. Close any open copies of Cinder, and programs that use a file in " + app + L", then try again.";
     }
     if (!MoveFileExW(fresh.c_str(), app.c_str(), 0)) {
         if (exists(old)) MoveFileExW(old.c_str(), app.c_str(), 0);
@@ -1293,10 +1322,11 @@ std::wstring install_app(bool desktop) {
         return L"!Setup could not move Cinder's files into place. Close Cinder and try again.";
     }
     uninstalled = false;
-    clear(L"app.old");
+    old_copy_goes(home, L"app.old");
     // A fresh app: the self-update's way back (app.prev) and its state (an "applying" left by an
     // applier stopped above) belong to the old one; the next watcher must not roll this one back.
-    for (const wchar_t* d : {L"app.prev", L"app.new", L"app.failed"}) clear(d);
+    clear(L"app.new");
+    for (const wchar_t* d : {L"app.prev", L"app.failed", L"app.new-2"}) old_copy_goes(home, d);   // (what can't go now stays until the next install)
     Entry state = home.find(L"update.json");
     if (!state.folder()) erase(home, state);
     restore_url_handler();
@@ -1361,7 +1391,10 @@ std::wstring install_app(bool desktop) {
 
 std::wstring do_install(bool desktop) {
     halted.clear();
+    kept_files.clear();
+    kept_still.clear();
     std::wstring said = install_app(desktop);
+    said += kept_text();
     return halted.empty() ? said : said + L"\n" + halted_text();
 }
 
@@ -1372,7 +1405,7 @@ std::wstring do_install(bool desktop) {
 constexpr const wchar_t* kOurDirs[] = {L"builds", L"updates", L"app.new", L"app.setup"};
 // app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
 // their list, which comes with every release (install/make_manifest.py), and these, the list itself last.
-constexpr const wchar_t* kOurApps[] = {L"app", L"app.prev", L"app.old", L"app.failed"};
+constexpr const wchar_t* kOurApps[] = {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new-2"};
 constexpr const wchar_t* kAppFiles[] = {L"Cinder.exe", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"cinder-files.txt"};
 constexpr const wchar_t* kOurFiles[] = {
     L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock", L"open.lock", L"waiting.lock",
@@ -1406,7 +1439,7 @@ bool matches(const wchar_t* pattern, const wchar_t* name) {
                                       {L"<seconds>", L"0123456789", 10, 10}, {L"<ms>", L"0123456789", 13, 13},
                                       {L"<n>", L"0123456789", 1, 3}, {L"<nn>", L"0123456789", 1, 2}};
     for (; *pattern && *pattern != L'<'; pattern++, name++)
-        if (towlower(*pattern) != towlower(*name)) return false;
+        if (*name > 0x7f || towlower(*pattern) != towlower(*name)) return false;   // (no name of Cinder's has a letter outside ASCII)
     if (!*pattern) return !*name;
     for (const Part& p : kParts) {
         size_t len = wcslen(p.token), n = wcsspn(name, p.chars);
@@ -1422,7 +1455,7 @@ bool is_data(const Entry& e) {
            std::any_of(std::begin(kOurData), std::end(kOurData), [&](const wchar_t* p) { return matches(p, e.name.c_str()); });
 }
 // The folders that an uninstall can leave besides those, the other channels' and what a stopped install leaves: install.ps1's $CinderLeft.
-constexpr const wchar_t* kLeftDirs[] = {L"phoenix", L"takeover", L"ptb", L"canary", L"app.new", L"app.setup"};
+constexpr const wchar_t* kLeftDirs[] = {L"phoenix", L"takeover", L"kept-files", L"ptb", L"canary", L"app.new", L"app.setup"};
 // Whether a folder is what an uninstall leaves: the runtime's log is in it, or nothing but Cinder's names. An empty one is that too.
 bool holds_settings(const OpenFolder& dir) {
     std::vector<Entry> in;
@@ -1547,6 +1580,68 @@ std::wstring remove_app(const OpenFolder& home, const std::wstring& name, const 
     for (size_t i = 0; i < left.size() && i < 10; i++) *stayed += (i ? L", " : L"") + left[i];
     if (left.size() > 10) *stayed += L" and " + std::to_wstring(left.size() - 10) + L" more";
     return L"";
+}
+
+// Makes the name of an old copy of app free, for an install (launcher/updater.py set_aside does the same for an update).
+// Cinder's own files in it go. When anything else is in there, the folder with the rest is renamed into kept-files, which
+// nothing of Cinder's ever deletes. All that isn't known counts as somebody's: without a list that is most of an old release,
+// and with one that can't be read the whole folder. False when the name is not free afterwards; what isn't Cinder's is
+// still in there then.
+bool set_aside(const OpenFolder& home, const std::wstring& name) {
+    const std::wstring from = home.path + L"\\" + name, in = home.path + L"\\kept-files";
+    std::vector<std::wstring> names;
+    std::wstring stayed, discords;
+    kept_why.clear();
+    const Entry e = home.find(name);
+    if (e.folder() && !e.link()) {
+        OpenFolder dir(home, e, false);
+        if (!dir.open() || has_phoenix(dir)) return dir.gone();
+    }
+    if ((e.link() || app_names(from, &names)) && (!remove_app(home, name, L"", &stayed, &discords).empty() || !discords.empty())) return false;
+    if (!halted.empty()) return false;
+    if (home.find(name).name.empty()) return true;
+    const Entry there = home.find(L"kept-files");
+    if (!there.name.empty() && (there.link() || !there.folder())) {
+        kept_why = L"It has files that aren't Cinder's, and they can't be moved: " + in + L" is a link or a file. Rename or remove that, then try again.";
+        return false;
+    }
+    if (!make_dirs(in)) return false;
+    OpenFolder kept(home, home.find(L"kept-files"), false);   // (not open when it is a link or a file)
+    if (!kept.open()) return false;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t day[32];
+    swprintf_s(day, L"\\%04d-%02d-%02d", t.wYear, t.wMonth, t.wDay);
+    std::wstring first = in + day, to = first;
+    for (int n = 2; exists(to); n++) to = first + L"-" + std::to_wstring(n);
+    if (!MoveFileExW(raw(from).c_str(), raw(to).c_str(), 0)) return false;   // (a rename: never a copy to another drive)
+    kept_files += L"\n" + to;
+    return true;
+}
+// Whether something in an old copy of app isn't Cinder's, or may not be.
+bool others_in(const OpenFolder& dir, const std::wstring& before, const std::set<std::wstring, AnyCase>& names) {
+    std::vector<Entry> in;
+    if (!dir.list(&in)) return !dir.gone();
+    return std::any_of(in.begin(), in.end(), [&](const Entry& e) {
+        if (e.link()) return true;
+        if (!e.folder()) return !names.count(before + e.name);
+        OpenFolder sub(dir, e, false);
+        return sub.open() ? others_in(sub, before + e.name + L"\\", names) : !sub.gone();
+    });
+}
+// set_aside where nothing waits for the name. What stays is said at the end.
+void old_copy_goes(const OpenFolder& home, const std::wstring& name) {
+    if (set_aside(home, name)) return;
+    const Entry e = home.find(name);
+    std::vector<std::wstring> names;
+    if (!e.folder() || e.link()) return;
+    OpenFolder dir(home, e, false);
+    if (dir.gone() || (dir.open() && app_names(dir.path, &names) && !others_in(dir, L"", {names.begin(), names.end()}))) return;
+    kept_still += L"\n" + home.path + L"\\" + name;
+}
+std::wstring kept_text() {
+    return (kept_files.empty() ? L"" : L"\nThe files in Cinder's app folder that aren't Cinder's are here now:" + kept_files) +
+           (kept_still.empty() ? L"" : L"\nSome files of yours are still in:" + kept_still + L"\nThe next install tries to move them again.");
 }
 
 // install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and
@@ -1967,6 +2062,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     std::wstring in_apps;   // files in there that are not Cinder's
     for (const wchar_t* d : kOurApps) stuck += remove_app(held, d, entry_exe, &in_apps, &discords);   // (what the entry starts goes after it)
     std::wstring stayed = exists(home + L"\\takeover") ? L"takeover" : L"";
+    if (exists(home + L"\\kept-files")) stayed += (stayed.empty() ? L"" : L", ") + std::wstring(L"kept-files");   // (set_aside)
     if (purge) {
         stayed.clear();
         for (const Entry& e : held.all()) {
@@ -2125,8 +2221,13 @@ void start(bool install) {
                                                  : L"Uninstall Cinder? Your settings, plugins, themes and plugin data stay in " + cinder_home() + L".")
                                       : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its own files in " + cinder_home() : L"") +
                                             L"? Settings, plugins and themes are shared with Cinder and stay in " + cinder_root() + L".";
+    if (S.channel != 0 || !S.purge) ask += L"\n\nWhat you chose about updates, a pause and \"No Access\" is forgotten.";   // (launcher.json goes)
+    std::wstring elsewhere;
+    if (!install) check_home(false, OpenFolder(home_known() ? cinder_home() : L""), &elsewhere);
+    if (!elsewhere.empty())   // (do_uninstall looks again)
+        ask = L"Uninstall " + lnk_name() + L"?\n\n" + cinder_home() + L" is a link to " + elsewhere + L", and that is not a folder of Cinder's. Only the link goes: nothing in there is deleted.";
     bool discord_goes = false;
-    if (!install && S.purge) {   // the Discord that Cinder downloaded is named, whether it goes too or stays
+    if (!install && S.purge && elsewhere.empty()) {   // the Discord that Cinder downloaded is named, whether it goes too or stays
         kept::Discord d = kept::downloaded(cinder_home());
         discord_goes = kept::goes(d, cinder_home());
         if (discord_goes) ask += L"\n\nThis also deletes the Discord app that Cinder downloaded:\n" + d.folder + L"\nYour Discord login and data stay.";
@@ -2293,7 +2394,7 @@ void paint(HWND w) {
         S.btn[kDesktop] = {m, y, m + px(260), y + px(26)};
         draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
         S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
-        draw_check(g, dc, kPurge, S.purge, S.channel == 0 ? L"Uninstall: also delete all data" : L"Uninstall: also delete its folder");
+        draw_check(g, dc, kPurge, S.purge, S.channel == 0 ? L"Uninstall: also delete all data" : L"Uninstall: also delete its own files");
         S.btn[kAccess] = {};
         if (S.can_access != State::kNo) {
             y += px(30);

@@ -331,6 +331,13 @@ the watcher.
 `app.prev` and the previous build are deleted only after the new release has started Discord
 successfully once.
 
+Files in `app` that aren't Cinder's (not in `cinder-files.txt`, which comes with every release) are never deleted. They
+stay in `app.prev` as long as a rollback may need it. Then Cinder's own files in it go, and the folder with the rest is
+renamed to `kept-files\<date>`, beside `app`. Without such files nothing is kept and no `kept-files` is made, however often
+Cinder updates. (When somebody deleted or damaged the list, Cinder keeps what it can't tell apart.) The Updater page and `launcher.log` name the folder. The installers do the same with the `app` they replace, and
+name it at the end. Nothing of Cinder's deletes `kept-files`, an uninstall neither. When a program has a file in there open,
+the folder stays where it is, the page and the installers say so, and the next update or install tries again.
+
 ## When Cinder cannot run a Discord build
 
 Each of these ends in Discord starting without Cinder, with one message saying why, and an
@@ -414,7 +421,8 @@ Discord the user starts keeps the handler.
 - **Uninstall**: both uninstallers remove the same files (`$CinderFiles` / `$CinderDirs` in
   `install.ps1`, `kOurFiles` / `kOurDirs` in `installer.cpp`; `launcher/tests/test_uninstall_lists.py`
   compares them and checks that every file the launcher keeps is listed). Settings, plugins, themes,
-  `launcher.log` and `vpcore.log` stay; "purge" removes them too, also by name (`$CinderData`,
+  `launcher.log` and `vpcore.log` stay, `launcher.json` (a pause, the choices about updates and "No Access") doesn't, and the
+  uninstall says so; "purge" removes them too, also by name (`$CinderData`,
   `kOurData`). There is no "everything else": what Cinder does not know stays, and the message names it
   (`map-signing`, a developer's signing key from `tools/mapkey.py`, lives there too). A link goes itself,
   never what it points at. `takeover` goes only when it is empty, and a downloaded Phoenix without

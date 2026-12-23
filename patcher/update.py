@@ -117,11 +117,14 @@ def clear_partial(tmp):
     (a file in it held open): the build stops, as the copy into it would fail."""
     if not os.path.exists(tmp):
         return None
+    found = buildinfo.discord_in(tmp)
+    if found:
+        return f"a copy of Discord's app is, or may be, in {found}. Move that somewhere else, then start Cinder again"
     errors = []
     shutil.rmtree(tmp, onerror=lambda f, p, ei: errors.append(f"{p}: {ei[1]}"))
     if not os.path.exists(tmp):
         return None
-    return errors[0] if errors else "it could not be removed"
+    return f"{errors[0] if errors else 'unknown reason'}: a program has a file in it open, or a file in it is read-only"
 
 
 def swap_in(tmp, dst):
@@ -131,6 +134,11 @@ def swap_in(tmp, dst):
     the new one can't take its place: then the old build is put back, so dst is not left missing.
     tmp is gone either way."""
     old = None
+    found = buildinfo.discord_in(dst)   # (put there with install.ps1 -Dir: it would go with the old build)
+    if found:
+        shutil.rmtree(tmp, ignore_errors=True)
+        print(f"[swap] FAILED: a copy of Discord's app is, or may be, in {found}. Move it somewhere else, then start Cinder again")
+        return SWAP_FAILED
     if os.path.exists(dst):
         running = buildinfo.running_from(dst)     # (Windows would move it all the same, and we delete it then)
         if running:
@@ -166,7 +174,7 @@ def swap_in(tmp, dst):
             print(f"[swap] FAILED: the new build could not be put in {dst} ({e}), and the previous build could "
                   f"not be put back ({e2}): it is in {old}; close Discord and start Cinder again")
         return SWAP_FAILED
-    if old:
+    if old and not buildinfo.discord_in(old):
         running = buildinfo.running_from(old, unsure=True)     # started just before the move
         if running:
             print(f"[swap] {running} may still run from the previous build: {old} is deleted another time")
@@ -186,7 +194,7 @@ def build_from_map(m, where, src, dst, name, runtime, step, app_access=False, ac
     tmp = dst + ".partial"
     left = clear_partial(tmp)
     if left:
-        print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}): a program has a file in it open, or a file in it is read-only")
+        print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed: {left}")
         return SWAP_FAILED
     step(20, "Copying Discord")
     shutil.copytree(src, tmp)
@@ -303,7 +311,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     looked for on its own (access_edits). A build without the runtime always scans."""
     step = progress or (lambda pct, text: None)
     if buildinfo.overlap(source, out):   # (old builds are deleted in out: never where Discord's own are)
-        print(f"nothing is built: {out} and Discord's own folder {source} are the same, or one is in the other")
+        # (the launcher shows a line with FAILED in its window)
+        print(f"[build] FAILED: Discord's app is in {source}, and Cinder makes its own copies in {out}, so it can't use it there. "
+              f"Move the folder {source} somewhere else, then run install.ps1 with -Phoenix and its new place.")
         return 1
     if version:
         name = buildinfo.folder_name(version)
@@ -461,7 +471,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         step(80, "Removing an unfinished earlier build")
         left = clear_partial(tmp)
         if left:
-            print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}): a program has a file in it open, or a file in it is read-only")
+            print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed: {left}")
             return 1
     # A few big files (Discord.exe alone is ~300 MB) are most of the copy: count bytes, not files.
     total = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(src) for f in fs) or 1

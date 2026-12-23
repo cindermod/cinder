@@ -315,6 +315,20 @@ def test_a_start_that_waits_can_patch_when_the_first_was_killed(w):
     assert w.settled() == [("open", w.cinder, "")]
 
 
+@pytest.mark.parametrize("state", ["applying", "rollback-pending"])
+def test_a_start_that_waited_leaves_cinder_alone_while_an_update_goes_in(w, state):
+    """The update began while it waited, so the look at the start of main() was too early."""
+    p = w.first()
+    second = w.waiting("--", LINK)
+    paths = cinder.updater.Paths(os.path.join(w.dir, "Cinder"))
+    T.write(os.path.join(w.dir, "Cinder", "update.json"), json.dumps({"state": state}))
+    with cinder.updater.file_lock(paths.lock, timeout=0):
+        p.kill()
+        assert w.done(second) == 0      # (it never waits for update.lock)
+        assert w.settled() == [("open", w.stock, LINK)] and len(w.notes("busy")) == 1
+    assert [x for x in w.notes("boxes") if "installing an update" in x]
+
+
 @pytest.mark.parametrize("holder", ["goes on", "is killed"])
 def test_a_click_is_carried_out_when_the_start_it_was_made_in_ends(w, holder):
     """The wish is written down first: here the clicked start died before it opened anything."""

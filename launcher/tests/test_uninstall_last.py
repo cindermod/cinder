@@ -85,6 +85,17 @@ int wmain(int argc, wchar_t** argv) {
         fwprintf(stdout, L"%ls%ls\n", enabled(kUninstall) ? L"on" : L"off", say.c_str());
         return 0;
     }
+    if (std::wstring(argv[1]) == L"aside") {   // what an install does with an old copy of app before the swap
+        bool done = set_aside(OpenFolder(cinder_home()), L"app.old");
+        fwprintf(stdout, L"%ls%ls %ls\n", done ? L"done" : L"stays", kept_files.empty() ? L"" : L", kept", kept_why.c_str());
+        return 0;
+    }
+    if (std::wstring(argv[1]) == L"after") {   // and with all of them after it, with what it says then
+        OpenFolder home(cinder_home());
+        for (const wchar_t* d : {L"app.old", L"app.prev", L"app.failed", L"app.new-2"}) old_copy_goes(home, d);
+        fwprintf(stdout, L"done%ls\n", kept_text().c_str());
+        return 0;
+    }
     // (this harness has no Cinder in it to unpack: an install gets as far as that, or is refused before)
     std::wstring said = std::wstring(argv[1]) == L"install" ? do_install(false) : std::wstring(argv[1]) == L"--uninstall" ? uninstall(GetEnvironmentVariableW(L"T_PURGE", purge, 8) != 0) : L"links" + give_back();
     fwprintf(stdout, L"%ls%ls\n", said.c_str(), held_said.empty() ? L"" : (L" [" + held_said + L"]").c_str());
@@ -115,7 +126,7 @@ exit 0
 # Single steps of install.ps1, in a PowerShell session of their own: T_DO runs with all its functions there.
 STEPS = SCRIPT[:SCRIPT.index("$DryRun = $false")].replace("-or $PSScriptRoot -ne \"$env:LOCALAPPDATA\\Cinder\" ", "").replace("\\..\\script-failed", "\\script-failed") + r"""
 $DryRun = $Purge = $KeepPhoenix = $false; $TestHome = $Dir = $Phoenix = ''; $CinderDefaultBase = $CinderBaseUrl = 'https://example.com'
-$script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = $script:StayedInApp = ''
+$script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = $script:StayedInApp = ''; $script:KeptFiles = $script:KeptStill = @()
 $script:Away = $script:OwnDir = $null; $script:PhxOwned = $script:Phx = $null; $script:Record = @{}; $script:LCfg = @{}
 $script:LocalAppData = $env:LOCALAPPDATA; $script:CinderHome = "$env:LOCALAPPDATA\Cinder"; $script:AppDir = "$script:CinderHome\app"
 $script:RecordPath = "$script:CinderHome\install.json"; $script:LauncherCfg = "$script:CinderHome\launcher.json"
@@ -723,6 +734,140 @@ def test_an_install_puts_nothing_into_a_folder_that_stays(pc, where):
     assert Path(pc.home, "app", "Cinder.exe").read_text() == "x" and not os.path.exists(os.path.join(pc.home, where, "app.new"))
 
 
+@pytest.mark.parametrize("listed", [True, False])
+def test_an_install_keeps_what_is_not_cinders_in_app(pc, listed):
+    new_app(pc)
+    for d in ("app", "app.prev"):
+        for n in ("Cinder.exe", "_internal/old.dll", "_internal/mine.txt", "notes/a.txt"):
+            pc.put(f"{d}/{n}", f"{d}/{n}")
+        if listed:
+            pc.put(f"{d}/cinder-files.txt", "Cinder.exe\n_internal/old.dll\n")
+    said = pc.steps(PUT_APP)
+    assert said == "done", said
+    kept = os.path.join(pc.home, "kept-files")
+    assert len(os.listdir(kept)) == 2
+    for d in os.listdir(kept):
+        assert files(os.path.join(kept, d)) == ["_internal/mine.txt", *([] if listed else ["_internal/old.dll"]), "notes/a.txt"]
+    assert {Path(kept, d, "notes", "a.txt").read_text() for d in os.listdir(kept)} == {"app/notes/a.txt", "app.prev/notes/a.txt"}
+    assert [n for n in files(pc.home) if not n.startswith("kept-files/")] == ["app/Cinder.exe", "app/_internal/a.dll", "app/version.txt", "app/vpcore.dll", "install.ps1"]
+
+
+@pytest.mark.parametrize("script", [False, True])
+@pytest.mark.parametrize("what, said, kept", [
+    ("listed", "done", ["_internal/mine.txt"]), ("no list", "done", ["_internal/mine.txt", "_internal/old.dll"]), ("only Cinder's", "done", None),
+    ("not readable", "done", ["Cinder.exe", "_internal/mine.txt", "_internal/old.dll", "cinder-files.txt/x"]), ("in use", "stays", None), ("a Discord", "stays", None)])
+def test_an_old_copy_of_app_makes_room(pc, what, said, kept, script):
+    """CinderInstaller.exe and install.ps1 the same: Cinder's files go, the rest is in kept-files afterwards, or stays where it was."""
+    for n in ("Cinder.exe", "_internal/old.dll", *(["_internal/mine.txt"] if what != "only Cinder's" else [])):
+        pc.put("app.old/" + n)
+    if what == "not readable":
+        pc.put("app.old/cinder-files.txt/x")   # (a folder of that name)
+    elif what != "no list":
+        pc.put("app.old/cinder-files.txt", "Cinder.exe\n_internal/old.dll\n")
+    if what == "a Discord":
+        tree(os.path.join(pc.home, "app.old", "mine"), "phoenix-2.0.9/Discord.exe", ".cinder-phoenix")
+    before = files(pc.home)
+    with open(os.path.join(pc.home, "app.old", "Cinder.exe")) if what == "in use" else contextlib.nullcontext():
+        got = pc.steps("Set-Aside \"$script:CinderHome\\app.old\"") if script else pc.start(f'"{pc.exe}" aside')
+    assert got.startswith("done") if said == "done" else got.startswith("stopped: " if script else "stays"), got
+    if what == "a Discord":
+        assert files(pc.home) == before
+    elif said == "stays":
+        assert os.path.exists(os.path.join(pc.home, "app.old", "_internal", "mine.txt")) and not os.path.exists(os.path.join(pc.home, "kept-files"))
+    elif kept is None:
+        assert files(pc.home) == [] and not os.path.exists(os.path.join(pc.home, "app.old"))
+    else:
+        day, = os.listdir(os.path.join(pc.home, "kept-files"))
+        assert re.fullmatch(r"\d{4}-\d\d-\d\d", day) and files(os.path.join(pc.home, "kept-files", day)) == kept
+        assert not os.path.exists(os.path.join(pc.home, "app.old"))
+
+
+KEPT_LINES = "; throw ('said ' + ((Kept-Lines) -join ' '))"
+
+
+def test_a_repair_while_a_file_of_ones_own_in_app_is_open(pc):
+    """Windows moves no folder with an open file in it: nothing changes, and the message says which folder. Closed: it works."""
+    new_app(pc)
+    pc.put("app/Cinder.exe", "old")
+    mine = pc.put("app/mine.txt", "mine")
+    pc.put("app/cinder-files.txt", "Cinder.exe\n")
+    with open(mine):
+        said = pc.steps(PUT_APP)
+        assert said.startswith("stopped: ") and "Close programs that use a file in it" in said and os.path.join(pc.home, "app") in said, said
+        assert Path(pc.home, "app", "Cinder.exe").read_text() == "old" and Path(mine).read_text() == "mine"
+    said = pc.steps(PUT_APP + KEPT_LINES)
+    day, = os.listdir(os.path.join(pc.home, "kept-files"))
+    assert os.path.join("kept-files", day) in said and "still in" not in said, said
+    assert Path(pc.home, "kept-files", day, "mine.txt").read_text() == "mine" and Path(pc.home, "app", "Cinder.exe").read_text() == "new"
+
+
+@pytest.mark.parametrize("script", [False, True])
+def test_a_repair_while_a_file_of_ones_own_in_an_older_copy_is_open(pc, script):
+    """app.prev, which nothing waits for: the install goes on and says where the file still is. The next one moves it."""
+    new_app(pc)
+    pc.put("app/Cinder.exe", "old")
+    pc.put("app.prev/Cinder.exe", "older")
+    mine = pc.put("app.prev/mine.txt", "mine")
+    run = (lambda: pc.steps(PUT_APP + KEPT_LINES)) if script else (lambda: pc.start(f'"{pc.exe}" after'))
+    with open(mine):
+        said = run()
+        assert "Some files of yours are still in" in said and "app.prev" in said and Path(mine).read_text() == "mine", said
+        assert not script or Path(pc.home, "app", "Cinder.exe").read_text() == "new"
+    said = run()
+    day, = os.listdir(os.path.join(pc.home, "kept-files"))
+    assert "still in" not in said and os.path.join("kept-files", day) in said, said
+    assert files(os.path.join(pc.home, "kept-files", day)) == ["mine.txt"] and not os.path.exists(os.path.join(pc.home, "app.prev"))
+
+
+@pytest.mark.parametrize("script", [False, True])
+@pytest.mark.parametrize("what", ["Cinder's", "with a file of one's own", "a Discord in it", "a link"])
+def test_a_repair_cleans_up_the_second_copy(pc, script, what):
+    """app.new-2, which launcher/updater.py copy_back leaves when the power goes."""
+    new_app(pc)
+    pc.put("app/Cinder.exe", "old")
+    at = os.path.join(pc.home, "app.new-2")
+    run = (lambda: pc.steps(PUT_APP + KEPT_LINES)) if script else (lambda: pc.start(f'"{pc.exe}" after'))
+    if what == "a link":
+        theirs = someone_elses(pc, "Cinder.exe", "a.txt")
+        before = files(theirs)
+        with junction(at, theirs):
+            run()
+            assert files(theirs) == before and not os.path.lexists(at)
+        return
+    pc.put("app.new-2/_internal/a.dll")
+    pc.put("app.new-2/cinder-files.txt", "_internal/a.dll\n_internal/b.dll\n")
+    if what == "a Discord in it":
+        pc.put("app.new-2/mine/.cinder-phoenix")
+    elif what != "Cinder's":
+        pc.put("app.new-2/mine.txt", "mine")
+    before = files(at)
+    said = run()
+    if what == "a Discord in it":
+        assert files(at) == before and "app.new-2" in said, said
+        return
+    assert not os.path.exists(at), said
+    kept = os.path.join(pc.home, "kept-files")
+    assert files(kept) == ([] if what == "Cinder's" else [os.listdir(kept)[0] + "/mine.txt"])
+
+
+@pytest.mark.parametrize("script", [False, True])
+def test_two_repairs_with_a_link_called_kept_files(pc, script):
+    """Nothing goes through the link. The first repair works and says where the file still is, the second one says what is wrong."""
+    new_app(pc)
+    pc.put("app/Cinder.exe", "old")
+    mine = pc.put("app.old/mine.txt" if not script else "app/mine.txt", "mine")
+    theirs = someone_elses(pc, "a.txt")
+    before = files(theirs)
+    with junction(os.path.join(pc.home, "kept-files"), theirs):
+        first = pc.steps(PUT_APP + KEPT_LINES) if script else pc.start(f'"{pc.exe}" after')
+        assert "Some files of yours are still in" in first and "app.old" in first and files(theirs) == before, first
+        second = pc.steps(PUT_APP) if script else pc.start(f'"{pc.exe}" aside')
+        assert second.startswith("stopped: " if script else "stays") and "kept-files is a link or a file" in second, second
+        assert files(theirs) == before and Path(pc.home, "app.old", "mine.txt").read_text() == "mine"
+        assert not script or Path(pc.home, "app", "Cinder.exe").read_text() == "new"
+    assert mine
+
+
 def test_an_install_into_somebody_elses_folder_stops_first(pc):
     new_app(pc)
     theirs = someone_elses(pc, "app.old/a.txt", "app.new/a.txt", "app/a.txt")
@@ -887,11 +1032,13 @@ def test_what_has_no_name_of_cinders_stays_whatever_the_record_says(pc, record):
     pc.install(f'"{pc.app_exe}" --uninstall')
     pc.put("install.json", record)
     theirs = ["updates/my notes/a.txt", "updates/a.txt", "builds/photos/a.jpg", "builds/phoenix-2.0.7.bak/a.jpg",
-              *(f"{d}/{n}" for d in ("app", "app.prev", "app.new", "app.setup", "app.old", "app.failed") for n in ("mine/a.txt", "a.txt"))]
+              *(f"{d}/{n}" for d in ("app", "app.prev", "app.new", "app.new-2", "app.setup", "app.old", "app.failed") for n in ("mine/a.txt", "a.txt"))]
     for n in [*theirs, "builds/phoenix-2.0.7/Discord.exe", "updates/.new-0.15.0/files/x", "app.prev/_internal/a.dll", "app.old/licenses/a.txt", "app.new/Cinder.exe", "app.setup/_internal/a.dll"]:
         pc.put(n)
     pc.put("app.prev/cinder-files.txt", "_internal/a.dll\n")   # (the list that a release has of its files)
     pc.put("app.old/cinder-files.txt", "licenses/a.txt\n")
+    pc.put("app.new-2/_internal/a.dll")
+    pc.put("app.new-2/cinder-files.txt", "_internal/a.dll\n")
     for _ in range(2):
         said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
         assert said.startswith("+") and "my notes" in said and "photos" in said, said

@@ -1592,9 +1592,10 @@ function Do-Install {
     if (Older-Release) {
         $said = "Cinder $($script:InstalledVersion) is installed. The download server offers an older one ($($script:Release))"
         if ($Update) { Section 'Up to date'; Say "  $said, so nothing changes."; return }
-        Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings stay), then install it."
+        Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings, plugins and themes stay), then install it."
     }
     Find-Phoenix
+    Assert-NotInBuilds
     Show-Facts
     if ($script:Man.missing -contains $script:OsArch) {
         Section 'Not available yet'
@@ -1726,6 +1727,7 @@ function Do-Install {
     $sub = if ($script:Side -ne 'stable') { "\$($script:Side)" } else { '' }
     $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder' + $sub + '\install.ps1" -Update'
     Section 'Done'
+    foreach ($k in Kept-Lines) { Say "  $k" }
     # What this run took over (not what it planned): the box says how Cinder opens now.
     $tookLnk = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' }).Count -gt 0
     # ... and only the places it changed: with one shortcut on the desktop, the taskbar still opens Discord itself
@@ -1855,6 +1857,14 @@ function Assert-NoDiscord {
     $p = Discord-InApp
     if ($p) { throw "A copy of Discord's app is, or may be, in $p or a folder in there, and Cinder replaces and deletes files there. Move that folder somewhere else, then run this again. Cinder's program was not changed" }
 }
+# Cinder makes its copies of Discord in builds and deletes old ones there, so it never uses a Discord that is in there itself
+# (an earlier -Dir): the launcher would not build with it (patcher/buildinfo.py overlap).
+function Assert-NotInBuilds {
+    if (-not $script:Phx) { return }
+    $at = Real-Folder $script:Phx; $builds = Real-Folder $script:BuildsDir
+    if (-not $at -or -not $builds -or -not "$at\".StartsWith("$builds\", [StringComparison]::OrdinalIgnoreCase)) { return }
+    throw "Discord's app is in $($script:Phx), and Cinder makes its own copies in $($script:BuildsDir), so it can't use it there. Move that folder somewhere else, then run this again with -Phoenix and its new place. Nothing was changed"
+}
 # app.new, swapped in at the end (a failure leaves the installed Cinder working), like CinderInstaller.
 function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     $new = $script:AppDir + '.new'; $old = $script:AppDir + '.old'
@@ -1867,12 +1877,15 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
         Assert-NoDiscord
         Remove-Whole $new
         Copy-Item -LiteralPath $stage $new -Recurse
-        Remove-Whole $old
-        if (Test-Path -LiteralPath $script:AppDir) { Move-Item -LiteralPath $script:AppDir $old }
+        Set-Aside $old
+        if (Test-Path -LiteralPath $script:AppDir) {
+            try { Move-Item -LiteralPath $script:AppDir $old }
+            catch { throw "$($script:AppDir) could not be moved aside. Close programs that use a file in it, then try again ($_)" }
+        }
         try { Move-Item -LiteralPath $new $script:AppDir }
         catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
         # a fresh app: no self-update state to roll back either (a folder called update.json is somebody else's)
-        foreach ($f in $old, "$($script:AppDir).prev") { Remove-Unused $f }
+        foreach ($f in $old, "$($script:AppDir).prev", "$new-2") { try { Set-Aside $f } catch { if ([CinderRemover2]::Halted) { throw }; Log "left behind: $_"; if (Others-In $f) { $script:KeptStill += $f } } }
         $state = Join-Path $script:CinderHome 'update.json'
         if (Test-Path -LiteralPath $state -PathType Leaf) { Remove-Unused $state }
     }
@@ -2293,7 +2306,8 @@ function Do-Uninstall {
     $script:Steps.Clear()
     $sClose = Step 'Close Discord if it is running with Cinder'
     $sEntry = Step "Restore Discord shortcuts and links"
-    $sRm = Step "Remove $($script:LnkName)$(if ($Purge) { if ($script:Side -eq 'stable') { ' and its data' } else { ' and its own folder' } })"
+    $sRm = Step $(if ($away) { "Remove $($script:LnkName) (its folder is a link: only the link goes)" }
+        else { "Remove $($script:LnkName)$(if ($Purge) { if ($script:Side -eq 'stable') { ' and its data' } else { ' and its own files' } })" })
     if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
     $sLast = Step 'Remove the uninstall entry'
     Draw-Plan 'Uninstalling'
@@ -2320,6 +2334,9 @@ function Do-Uninstall {
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $lines = @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(Data-Note))
+    # launcher.json goes with every uninstall: it also has what an install worked out (where Discord is, who opens its links, a build
+    # to keep), and a later install would take that for what somebody wants now
+    if (-not $away -and ($script:Side -ne 'stable' -or -not $Purge)) { $lines += "What you chose about updates, a pause and ""No Access"" $(if ($DryRun) { 'would be' } else { 'is' }) forgotten." }
     Box $lines
     if ($away) { Say "  Cinder's folder was a link. Only the link was removed: the files are still in $away" }
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
@@ -2333,6 +2350,7 @@ function Do-Uninstall {
 # What happened to the user's data. Cinder PTB and Canary share stable's, one folder up.
 function Data-Note {
     $did = if ($DryRun) { 'would be' } else { 'were' }
+    if ($script:Away) { return "Cinder's folder is a link to $($script:Away). Nothing in there $(if ($DryRun) { 'would be' } else { 'was' }) deleted." }
     if ($script:Side -ne 'stable') {
         return "$(if ($Purge) { "The files of $($script:LnkName) $did deleted. " })Shared settings, plugins and themes stay in $(Short (Split-Path $script:CinderHome))"
     }
@@ -2803,7 +2821,7 @@ function Remove-EmptyFolder([string]$Folder) {
 $CinderDirs = 'builds', 'updates', 'app.new', 'app.setup'
 # app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
 # their list, which comes with every release (install/make_manifest.py), and these.
-$CinderApps = 'app', 'app.prev', 'app.old', 'app.failed'
+$CinderApps = 'app', 'app.prev', 'app.old', 'app.failed', 'app.new-2'
 $CinderAppFiles = 'Cinder.exe', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'cinder-files.txt'
 $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock', 'open.lock', 'waiting.lock',
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
@@ -2819,7 +2837,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
 # and the message names it: Cinder's folder also has things that are not Cinder's, like the key a developer's
 # PC signs patch maps with (map-signing, tools/mapkey.py).
 # The folders that an uninstall can leave besides userplugins and themes: the other channels', and what a stopped install leaves.
-$CinderLeft = 'phoenix', 'takeover', 'ptb', 'canary', 'app.new', 'app.setup'
+$CinderLeft = 'phoenix', 'takeover', 'kept-files', 'ptb', 'canary', 'app.new', 'app.setup'
 $CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-0', 'settings.json.damaged-<ms>-<nn>',
     'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
     'msglog.jsonl', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
@@ -2829,6 +2847,7 @@ $CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-
 # gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
 # <ms> one in milliseconds, <n> a number up to 999, <nn> one up to 99 (neither is ever 0). The same rules as CinderInstaller.exe's matches().
 function Is-CinderName([string]$Name, [string[]]$Names) {
+    if ($Name -cmatch '[^\x00-\x7f]') { return $false }   # (-match takes a dotted capital I or the Kelvin sign for an i or a k)
     foreach ($n in $Names) {
         $r = [regex]::Escape($n).Replace('<mkstemp>', '(?-i:[0-9a-z_]{8})').Replace('<guid>', '(?-i:[0-9a-f]{32})').Replace('<seconds>', '[0-9]{10}')
         $r = $r.Replace('<ms>', '[0-9]{13}').Replace('<n>', '[1-9][0-9]{0,2}').Replace('<nn>', '[1-9][0-9]?')
@@ -2840,6 +2859,8 @@ $script:StayedBehind = ''
 $script:KeptPhoenix = @()   # Remove-Tree: copies of Discord's app in a folder of Cinder's
 $script:StayedInPhoenix = ''
 $script:StayedInApp = ''
+$script:KeptFiles = @()   # Set-Aside: the folders it made in kept-files
+$script:KeptStill = @()   # Put-App: the old copies of app that still have files of somebody's in them
 
 function Is-Link([string]$Path) {
     try { return [bool]([IO.File]::GetAttributes((Raw-Path $Path)) -band [IO.FileAttributes]::ReparsePoint) } catch { return $false }
@@ -2904,6 +2925,48 @@ function Remove-App([string]$Folder) {
     $script:StayedInApp += "$(if ($script:StayedInApp) { '; ' })${Folder}: $(($left | Select-Object -First 10) -join ', ')$more"
 }
 
+# Makes the name of an old copy of app free, for an install (launcher/updater.py set_aside does the same for an update).
+# Cinder's own files in it go. When anything else is in there, the folder with the rest is renamed into kept-files, which
+# nothing of Cinder's ever deletes. All that isn't known counts as somebody's: without a list that is most of an old
+# release, and with one that can't be read the whole folder. Throws when the name is not free afterwards; what isn't
+# Cinder's is still in there then.
+function Set-Aside([string]$Folder) {
+    if (-not (Is-There $Folder)) { return }
+    if (-not (Is-Link $Folder) -and (Has-Phoenix $Folder)) { throw "$Folder is still there: a copy of Discord's app is, or may be, in it. Move that somewhere else, then try again" }
+    $known = $true
+    try {
+        if ([IO.Directory]::Exists((Raw-Path "$Folder\cinder-files.txt"))) { throw 'cinder-files.txt is a folder' }
+        [void](App-Names $Folder)
+    } catch { $known = $false; Log "the whole of $Folder is kept: $_" }
+    if ($known) { Remove-App $Folder }
+    if (-not (Is-There $Folder)) { return }
+    if ([CinderRemover2]::Halted) { throw "$Folder was changed by something else at the same time" }
+    $in = Join-Path (Split-Path $Folder) 'kept-files'
+    if ((Is-There $in) -and ((Is-Link $in) -or -not [IO.Directory]::Exists((Raw-Path $in)))) {
+        throw "$Folder is still there: it has files that aren't Cinder's, and they can't be moved, as $in is a link or a file. Rename or remove that, then try again"
+    }
+    [void][IO.Directory]::CreateDirectory((Raw-Path $in))
+    $first = $to = Join-Path $in (Get-Date -Format 'yyyy-MM-dd'); $n = 1
+    while (Is-There $to) { $n++; $to = "$first-$n" }
+    [IO.Directory]::Move((Raw-Path $Folder), (Raw-Path $to))   # (a rename: never a copy to another drive, as Move-Item makes)
+    $script:KeptFiles += $to
+    Log "files in $($script:AppDir) that aren't Cinder's are in $to now"
+}
+
+# Whether something in an old copy of app isn't Cinder's, or may not be.
+function Others-In([string]$Folder) {
+    if (-not (Is-There $Folder) -or (Is-Link $Folder)) { return $false }
+    try {
+        $names = @(App-Names $Folder | ForEach-Object { $_.Replace('/', '\') })
+        return @(Files-In $Folder | Where-Object { $_ -notin $names }).Count -gt 0
+    } catch { return $true }
+}
+# What an install says at its end about files in app that aren't Cinder's.
+function Kept-Lines {
+    foreach ($k in $script:KeptFiles) { "The files in Cinder's app folder that aren't Cinder's are in $k now." }
+    foreach ($k in $script:KeptStill) { "Some files of yours are still in $k. The next install tries to move them again." }
+}
+
 # A copy of Discord's app that only the record knows (no marker, no state) gets a mark of its own before anything is deleted:
 # the record goes with this uninstall, and CinderInstaller.exe, which goes on after it, and a second try don't have it then.
 function Mark-Recorded([string]$In) {
@@ -2964,7 +3027,7 @@ function Remove-Cinder {
     }
     $bk = Join-Path $script:CinderHome 'takeover'
     Remove-EmptyFolder $bk
-    if (-not $DryRun -and (Test-Path -LiteralPath $bk)) { $script:StayedBehind = 'takeover' }
+    if (-not $DryRun) { $script:StayedBehind = @($bk, "$($script:CinderHome)\kept-files" | Where-Object { Test-Path -LiteralPath $_ } | Split-Path -Leaf) -join ', ' }
     if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
         foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force)) {
             if (-not (Is-CinderName $e.Name $CinderData)) { continue }
@@ -3045,6 +3108,11 @@ function Do-CheckUpdate {
     $target = if ($offered) { $offered } else { $current }
     if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
     if ($target -eq $script:Record['skipped']) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
+    # Before anything is saved, when this would download Discord or replace Cinder
+    $ok = Supported $target
+    if ((($script:PhxOwned -and $offered -ne $current) -and ($ok -or $target -ne $script:LCfg['paused'])) -or ($ok -and -not $Gui -and $script:InstalledVersion -ne $script:ReleaseBuild)) {
+        if (Discord-InTheWay) { return }
+    }
     if (-not $Gui) {
         Section 'Discord update check'
         Fact 'Installed' $current -Show; if ($offered -and $offered -ne $current) { Fact 'New build' $offered -Show }
@@ -3125,14 +3193,19 @@ function Do-CheckUpdate {
     }
 }
 
+# Whether a copy of Discord's app is in the way of a download or an update. Then it says so, with -Gui in a window.
+function Discord-InTheWay {
+    $in = Discord-InApp
+    if (-not $in) { return $false }
+    $why = "Discord and Cinder are not updated: a copy of Discord's app is, or may be, in $in or a folder in there, and Cinder replaces and deletes files there. Move that folder somewhere else, then run install.ps1 again."
+    Log $why
+    if ($Gui) { Gui-Note $why } else { Say $why }
+    return $true
+}
+
 function Update-OwnedPhoenix {
     Check-Dir
-    $in = Discord-InApp
-    if ($in) {
-        $why = "Discord's new app is not downloaded: a copy of it is, or may be, in $in or a folder in there, and Cinder replaces and deletes files there. Move that folder somewhere else, then run install.ps1 again."
-        Say $why; Log $why
-        return
-    }
+    if (Discord-InTheWay) { return }
     $script:Steps.Clear()
     $a = Step "Download Discord's new app $($script:PickPhx.Version) from Discord"
     # nothing else unpacks Discord's package here: the release's Cinder.exe does (the installed one
@@ -3231,6 +3304,8 @@ function Main {
         try { [Net.ServicePointManager]::SecurityProtocol = $tlsBefore } catch { }   # (with irm | iex it is the user's own session)
         if ($script:PlanTop -ge 0) { End-Plan }
         Set-Cursor $true
+        # (Do-Install says it at its end, which an install that failed after the files were replaced doesn't get to)
+        if ($result -ne 'ok') { foreach ($k in Kept-Lines) { Say "  $k" } }
         Keep-Log $result
         if ($DryRun -and $env:CINDER_TEST_SCREEN) { Save-Screen $env:CINDER_TEST_SCREEN }
         Remove-Item -LiteralPath $script:Work -Recurse -Force -ErrorAction SilentlyContinue

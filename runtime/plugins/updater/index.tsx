@@ -76,7 +76,7 @@ export interface View {
     build?: string;          // the exact build of latest (update.json latest_build)
     notes?: string;
     notesUrl?: string;
-    last?: { version: string; result: string; at?: string; why?: string; };
+    last?: { version: string; result: string; at?: string; why?: string; kept?: string; left?: string; };
 }
 
 // A "checking" or "downloading" this old means the launcher stopped (killed, signed out) midway.
@@ -272,7 +272,7 @@ export function UpdaterPage() {
             <Heading tag="h4" className={Margins.top16}>Updates</Heading>
             <Paragraph size="md" weight="medium">{view.status}</Paragraph>
             {view.detail && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{view.detail}</Paragraph>}
-            {view.last && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{lastLine(view.last)}</Paragraph>}
+            {view.last && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{lastLine(view.last)}{filesLine(view.last)}</Paragraph>}
             <Flex gap={8} className={Margins.top8}>
                 {view.action && <Button size="small" onClick={() => act(view.action!)}>{label}</Button>}
                 {view.action === "restart" && <Button size="small" variant="secondary" onClick={() => act("check")}>Check for Updates</Button>}
@@ -298,6 +298,11 @@ export function UpdaterPage() {
     );
 }
 
+// What the launcher found in Cinder's app folder that isn't Cinder's (launcher/updater.py set_aside): never deleted.
+export function filesLine(last: NonNullable<View["last"]>) {
+    return (last.kept ? ` The files in Cinder’s app folder that aren’t Cinder’s are now in ${last.kept}.` : "") +
+        (last.left ? ` Some files of yours are still in ${last.left}. Cinder tries to move them again with the next update.` : "");
+}
 function lastLine(last: NonNullable<View["last"]>) {
     if (last.result === "ok") return `Last update: Cinder ${last.version} installed.`;
     if (last.result === "rolled-back") return `Cinder ${last.version} couldn’t prepare Discord. Your previous version of Cinder was restored.`;

@@ -5,11 +5,11 @@ import fnmatch, os, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "launcher"))
+sys.path[:0] = [str(ROOT / "launcher"), str(ROOT / "launcher/tests")]
 import updater  # noqa: E402
 
 PS = (ROOT / "install/install.ps1").read_text(encoding="utf-8-sig")
-CPP = (ROOT / "installer/installer.cpp").read_text(encoding="utf-8")
+CPP = re.sub(r"(?m)^bool \w+\([^{}\n]*\);\n", "", (ROOT / "installer/installer.cpp").read_text(encoding="utf-8"))   # (the functions, not what only announces them)
 
 
 def code(text, comment):
@@ -186,6 +186,61 @@ def test_what_was_checked_is_what_is_emptied():
     assert sorted(re.findall(r"Remove-Item -LiteralPath (\S+) -Recurse", PS)) == ["$script:UninstallKey", "$script:Work", "$stage"]
 
 
+def test_the_installer_looks_for_discord_again_before_it_replaces_anything():
+    """A folder that is there but can't be opened counts as one with Discord's app in it."""
+    cpp = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert "if (!dir.gone() && (!dir.open() || has_phoenix(dir)))" in cpp and cpp.count("wrong = discord_in_app();") == 2
+    first, again = (m.start() for m in re.finditer(re.escape("wrong = discord_in_app();"), cpp))
+    assert first < cpp.index('clear(L"app.setup");') < cpp.index("remember_phoenix(&big))") < again < cpp.index('L"app.old"', again) < cpp.index("MoveFileExW(exe_in_app")
+
+
+def test_a_discord_in_builds_is_named_before_anything_is_changed():
+    """The launcher does not build with one (buildinfo.overlap), so both installers say to move it."""
+    does = body(PS, "function Do-Install {")
+    assert does.index("Find-Phoenix") < does.index("Assert-NotInBuilds") < does.index("Download-Step")
+    cpp = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert cpp.index("final_path(builds_dir())") < cpp.index("make_dirs(") and "with -Phoenix and its new place" in cpp
+
+
+def test_check_update_looks_for_discord_before_it_saves():
+    does = body(PS, "function Do-CheckUpdate {")
+    assert does.index("if (Discord-InTheWay) { return }") < does.index("Save-Json")
+    assert "if ($Gui) { Gui-Note $why } else { Say $why }" in body(PS, "function Discord-InTheWay {")
+
+
+def test_files_in_app_that_are_not_cinders_are_moved_and_never_deleted():
+    """The installers and the self-update: an old copy of app is never deleted as a whole."""
+    assert updater.KEPT == "kept-files" and updater.KEPT not in DIRS + APPS + FILES + DATA
+    assert list(updater.APP_FILES) == APP_FILES
+    cpp = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert set(re.findall(r'clear\(L"([^"]+)"\)', cpp)) == {"app.setup", "app.new"} and "clear(d)" not in cpp
+    aside = body(CPP, "bool set_aside(const OpenFolder& home, const std::wstring& name) {")
+    assert "remove_tree(" not in aside and "remove_ours(" not in aside and "raw(to).c_str(), 0)" in aside
+    assert "set_aside(home, d)" not in cpp and "said += kept_text();" in body(CPP, "std::wstring do_install(bool desktop) {")   # (what stays is said)
+    assert PS.count("foreach ($k in Kept-Lines)") == 2 and "if ($result -ne 'ok') { foreach ($k in Kept-Lines)" in PS   # (also when the setup for Discord fails)
+    assert "$script:KeptStill += $f" in body(PS, "function Put-App(")
+    ps = body(PS, "function Put-App(")
+    assert "Remove-Whole $old" not in ps and "Remove-Unused $f" not in ps
+    assert not re.search("Remove-(Item|Ours|Whole|Tree|Unused)", body(PS, "function Set-Aside("))
+    py = (ROOT / "launcher/updater.py").read_text(encoding="utf-8")
+    assert not re.search(r"rmtree\((paths\.(app|prev)|bad)\b", py) and "rmtree" not in body(py.replace("\n\n\n", "\n}\n"), "def set_aside(")
+    for text in (body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {"), body(PS, "function Remove-Cinder {")):
+        assert "kept-files" in text   # (it is named)
+
+
+def test_an_uninstall_says_what_it_really_deletes():
+    """A linked folder: only the link goes. PTB and Canary: only the files with Cinder's names. And launcher.json always goes."""
+    note = body(PS, "function Data-Note {")
+    assert note.index("if ($script:Away) { return") < note.index("$Purge")
+    ask = body(CPP, "void start(bool install) {")
+    assert ask.index("check_home(false") < ask.index("if (!elsewhere.empty())") < ask.index("kept::downloaded(") < ask.index("MessageBoxW(S.wnd, ask")
+    assert "S.purge && elsewhere.empty()" in ask
+    for text in (PS, CPP):
+        assert "also delete its folder" not in text and "and its own folder'" not in text
+        assert "What you chose about updates, a pause and" in text
+    assert "launcher.json" in FILES
+
+
 def test_each_run_of_the_script_starts_afresh():
     """With irm | iex the class stays in the session."""
     assert "public static void Start() { halted = null; seen.Clear(); }" in PS
@@ -210,7 +265,7 @@ def test_a_relative_dir_is_made_a_full_path_once():
 def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
     """The same names in both, and only for an install."""
     left = ps_list("CinderLeft")
-    assert left == cpp_list("kLeftDirs") and {"phoenix", "takeover", "ptb", "canary"} < set(left)
+    assert left == cpp_list("kLeftDirs") and {"phoenix", "takeover", "kept-files", "ptb", "canary"} < set(left)
     assert "(install && holds_settings(*dir))" in body(CPP, "std::wstring check_home(")
     assert "($Install -and (Holds-Settings $at))" in body(PS, "function Linked-Elsewhere(")
     cpp, ps = body(CPP, "bool holds_settings(const OpenFolder& dir) {"), body(PS, "function Holds-Settings(")
@@ -222,8 +277,8 @@ def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
 
 def test_an_install_moves_nothing_into_a_folder_that_stayed():
     """Remove-Ours keeps a copy of Discord's app. Moved to a folder that is there, the new one would end up in it."""
-    for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Remove-Whole $old",
-                                                "Move-Item -LiteralPath $script:AppDir $old", "Move-Item -LiteralPath $new $script:AppDir", "Remove-Unused $f"]),
+    for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Set-Aside $old",
+                                                "Move-Item -LiteralPath $script:AppDir $old", "Move-Item -LiteralPath $new $script:AppDir", "Set-Aside $f"]),
                          ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Move-Item -LiteralPath $un $dest", "Remove-Unused "])):
         at = [body(PS, start).index(x) for x in order]
         assert at == sorted(at), start
@@ -308,7 +363,7 @@ def test_the_exe_writes_the_settings_when_nothing_else_does():
     cpp = CPP[CPP.index("std::wstring install_app(bool desktop) {"):]
     cpp = cpp[:cpp.index("\n}\n")]
     steps = ["remember_phoenix(&big, true)", "find_phoenix(S.channel, cfg)", "unpack(fresh", "stop_cinder_watcher()", "remember_phoenix(&big))",
-             'clear(L"app.old")', "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
+             'set_aside(home, L"app.old")', "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
     at = [cpp.index(s) for s in steps]
     assert at == sorted(at), dict(zip(steps, at))
 
@@ -344,7 +399,7 @@ def test_every_file_of_the_updater_and_launcher_is_removed():
     names = {os.path.basename(v) for k, v in vars(paths).items() if k != "home"}
     src = "".join((ROOT / "launcher" / f).read_text(encoding="utf-8") for f in ("updater.py", "cinder.py"))
     names |= set(re.findall(r'join\((?:CINDER_HOME|paths\.home|os\.path\.dirname\(STATE_PATH\)), "([^"]+)"\)', src))
-    names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.setup", "app.failed", "update.json.ab_d3fgh.tmp",
+    names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.new-2", "app.setup", "app.failed", "update.json.ab_d3fgh.tmp",
               "launcher-state.ab_d3fgh.tmp", "install.ps1.ab_d3fgh.tmp", "progress.txt.tmp",
               example("update-request.json.<seconds>.<guid>.taking")}
     assert len(names) > 20
@@ -382,3 +437,31 @@ def test_what_belongs_to_the_user_is_never_matched():
               "settings.json.bak", "launcher.json.mine.tmp", "launcher.json.broken-mine", "launcher.json.broken-1000", "vpcore.log.10", "datastore.json.bad-mine"):
         assert not gone(n, purge=True), n
     assert all(gone(n, purge=True) for n in ("settings.json", "settings.json.tmp", "userplugins", "themes", "vpcore.log", "launcher.log.1"))
+
+
+def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch):
+    """GITHUB_ACTIONS alone can be set on any PC, and a runner of one's own sets it too."""
+    import only_vm
+    said = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "USERNAME": "runneradmin"}
+    monkeypatch.delenv("CINDER_TEST_VM", raising=False)
+    for n, v in said.items():
+        monkeypatch.setenv(n, v)
+    allowed = only_vm.allowed.__wrapped__   # (without its cache)
+    assert allowed()
+    for n, v in said.items():
+        monkeypatch.setenv(n, "somebody")
+        assert not allowed(), n
+        monkeypatch.delenv(n)
+        assert not allowed(), n
+        monkeypatch.setenv(n, v)
+    guard = ("if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:USERNAME -eq 'runneradmin') -and\n"
+             "    ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {\n")
+    for n in ("uninstall_files", "uninstall_setup", "restore_shortcuts", "download_folder", "swap_recovery"):
+        text = (ROOT / f"install/tests/test_{n}.ps1").read_text(encoding="utf-8-sig")
+        assert guard in text and all(x.startswith("#") for x in text[:text.index(guard)].splitlines()), n
+    for n in ("kept", "newest", "phoenix"):
+        text = (ROOT / f"installer/tests/{n}_test.cmd").read_text(encoding="utf-8")
+        first = [x for x in text.splitlines() if not x.startswith("rem ")][:3]
+        assert first == ["@echo off", "setlocal", 'call "%~dp0only_vm.cmd" || exit /b 2'], n
+    rule = (ROOT / "installer/tests/only_vm.cmd").read_text(encoding="utf-8")
+    assert 'if /i "%GITHUB_ACTIONS%"=="true" if /i "%RUNNER_ENVIRONMENT%"=="github-hosted" if /i "%USERNAME%"=="runneradmin" exit /b 0' in rule

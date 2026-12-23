@@ -3,6 +3,12 @@
 # functions from the script's syntax tree and runs them on temp folders, so nothing of the
 # installer runs and nothing outside the temp folder is touched.
 #   pwsh -NoProfile -File install/tests/test_swap_recovery.ps1
+# It deletes those again, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual machine
+# made for this whose user is called "cinder".
+if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:USERNAME -eq 'runneradmin') -and
+    ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
+    'refused: only on GitHub Actions, or in a virtual machine for tests with the user "cinder"'; exit 2
+}
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)

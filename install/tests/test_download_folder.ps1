@@ -4,7 +4,8 @@
 #   pwsh -NoProfile -File install/tests/test_download_folder.ps1
 # It makes links and runs functions that can delete, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual machine
 # made for this whose user is called "cinder".
-if ($env:GITHUB_ACTIONS -ne 'true' -and ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
+if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:USERNAME -eq 'runneradmin') -and
+    ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
     'refused: only on GitHub Actions, or in a virtual machine for tests with the user "cinder"'; exit 2
 }
 $ErrorActionPreference = 'Stop'
@@ -12,7 +13,7 @@ Set-StrictMode -Version 2
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 foreach ($want in 'Full-Folder', 'In-Folder', 'Real-Folder', 'Dir-Problem', 'Check-Dir', 'Raw-Path', 'Is-Link', 'Is-Marked', 'Is-Phoenix', 'Is-Recorded', 'Has-Phoenix', 'Discord-InApp',
-    'Assert-NoDiscord', 'Do-Install', 'Update-OwnedPhoenix') {
+    'Assert-NoDiscord', 'Assert-NotInBuilds', 'Do-Install', 'Discord-InTheWay', 'Update-OwnedPhoenix', 'Do-CheckUpdate') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $want }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $want"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -87,7 +88,7 @@ foreach ($r in 'D:\x', '\\?\Volume{00000000-0000-0000-0000-000000000000}\x') { $
 # downloads only with Update-OwnedPhoenix; -Update, -Repair, -Channel and an install only with Do-Install.
 $line = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match 'CinderApps$' }, $true)
 . ([scriptblock]::Create($line.Extent.Text))
-$DryRun = $false; $script:Dir = ''; $script:OwnDir = $null; $script:Phx = $null; $script:PickPhx = @{ Version = '2.0.10' }
+$Gui = $false; $DryRun = $false; $script:Dir = ''; $script:OwnDir = $null; $script:Phx = $null; $script:PickPhx = @{ Version = '2.0.10' }
 $script:Steps = New-Object Collections.ArrayList
 function Banner { }
 function Load-Manifest { throw 'it went on' }
@@ -103,11 +104,50 @@ function Try-Owned([string]$Name, [string]$In, [bool]$Stops) {
     foreach ($do in 'Do-Install', 'Update-OwnedPhoenix') {
         $script:said = @()
         try { & $do; $why = "$($script:said)" } catch { $why = "$_" }
-        $right = if ($Stops) { $why -match "a copy of (Discord's app|it) is, or may be, in .* Move that folder somewhere else" } else { $why -eq 'it went on' }
+        $right = if ($Stops) { $why -match "a copy of Discord's app is, or may be, in .* Move that folder somewhere else" } else { $why -eq 'it went on' }
         Check "$Name, $do" ($right -and (Listing) -eq $before)
     }
 }
 foreach ($d in 'app\discord', 'app', 'app.prev\discord', 'app.old\a\b', 'app.setup\discord') { Try-Owned "Discord in $d" $d $true }
 Try-Owned 'Discord in the normal place' 'phoenix' $false
+# -CheckUpdate finds it before it saves anything (a pause would be taken away), and with -Gui a window says so.
+function Load-Manifest { }
+function Older-Release { $false }
+function Find-Phoenix { }
+function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = '2.0.10' } }
+function Supported { $script:supported }
+function Section { throw 'it went on' }
+function Compat { throw 'it went on' }
+function Save-Json { throw 'it saved something' }
+function Gui-Note([string]$Text) { $script:noted = $Text }
+function Try-Check([string]$Name, [bool]$Window, [bool]$Ok, [string]$Paused, [string]$Current, [string]$Want) {
+    $script:Gui = $Window; $script:supported = $Ok; $script:LCfg = @{ check_update = 'x'; paused = $Paused }
+    $script:PhxVersion = $Current; $script:PhxChannel = 'stable'; $script:said = @(); $script:noted = ''; $why = ''
+    try { Do-CheckUpdate } catch { $why = "$_" }
+    $told = $(if ($Window) { $script:noted } else { "$($script:said)" })
+    Check "-CheckUpdate, $Name" ($(if ($Want) { $why -eq $Want } else { -not $why -and $told -match 'Move that folder somewhere else' }))
+}
+$script:CinderHome = Join-Path $top 'check'; $script:AppDir = "$($script:CinderHome)\app"
+New-Item -ItemType Directory -Force -Path "$($script:AppDir)\mine" | Out-Null
+[IO.File]::WriteAllText("$($script:AppDir)\mine\.cinder-phoenix", 'x')
+$script:PhxOwned = $script:Phx = "$($script:CinderHome)\phoenix"; $script:Record = @{ skipped = '' }; $script:Side = 'stable'
+$script:InstalledVersion = '0.14.0'; $script:ReleaseBuild = $script:Release = '0.15.0'
+foreach ($g in $true, $false) {
+    Try-Check "a new Discord, in a window: $g" $g $true '2.0.10' '2.0.9' ''
+    Try-Check "one that no Cinder supports, in a window: $g" $g $false '' '2.0.9' ''
+}
+Try-Check 'a new Cinder only' $false $true '2.0.10' '2.0.10' ''
+Try-Check 'a new Cinder only, in the watcher, which never installs it here' $true $true '2.0.10' '2.0.10' 'it went on'
+
+# An earlier -Dir in builds: an install says to move it.
+$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Real-Folder' }, $true)
+. ([scriptblock]::Create($f.Extent.Text))
+$script:BuildsDir = Join-Path $top 'moved\builds'
+New-Item -ItemType Directory -Force -Path "$($script:BuildsDir)\mine", "$top\moved\builds2" | Out-Null
+foreach ($t in @("$($script:BuildsDir)\mine", $true), @("$top\moved\builds2", $false), @("$top\moved", $false)) {
+    $script:Phx = $t[0]; $why = ''
+    try { Assert-NotInBuilds } catch { $why = "$_" }
+    Check "Discord in $($t[0])" (($why -match 'Move that folder somewhere else') -eq $t[1])
+}
 "what the test made is in $top"
 exit $fail

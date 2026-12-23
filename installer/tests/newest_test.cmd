@@ -2,6 +2,7 @@
 rem Builds and runs newest_test.cpp (Windows, Visual Studio's C++ tools). Nothing is installed or downloaded.
 rem "newest_test.cmd net" only asks GitHub what an installer that has just been opened would ask.
 setlocal
+call "%~dp0only_vm.cmd" || exit /b 2
 rem A new folder for this run alone (mkdir fails when there is one). Only what this script put there is deleted.
 set TRY=0
 :pick

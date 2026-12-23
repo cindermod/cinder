@@ -117,6 +117,9 @@ check("staged: only once", U.tell(mk({ state: "staged", latest: "0.5.0" }), t.se
 check("available, auto mode: no notice (it downloads)", U.tell(mk({ state: "available", latest: "0.5.0" }), {}).notice, undefined);
 t = U.tell(mk({ state: "available", latest: "0.5.0" }, { mode: "notify" }), {});
 check("available, notify mode: Update now notice", [t.notice?.button, t.notice?.action], ["Update now", "install"]);
+check("no files to tell about", U.filesLine({ version: "0.5.0", result: "ok" }), "");
+check("files that were moved", U.filesLine({ version: "0.5.0", result: "ok", kept: "K" }), " The files in Cinder’s app folder that aren’t Cinder’s are now in K.");
+check("files that could not be moved, also after a rollback", U.filesLine({ version: "0.5.0", result: "retry", left: "L" }), " Some files of yours are still in L. Cinder tries to move them again with the next update.");
 t = U.tell(mk({ state: "idle", last: { version: "0.5.0", result: "ok", at: recent } }), {});
 check("installed: a success toast", t.toast, { text: "Cinder updated to 0.5.0", ok: true });
 check("installed: toast once", U.tell(mk({ state: "idle", last: { version: "0.5.0", result: "ok", at: recent } }), t.seen).toast, undefined);

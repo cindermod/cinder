@@ -711,6 +711,10 @@ def prune(out, keep, protect, source=None):
         log.warning("no old build is removed: %s and %s are the same folder, or one is in the other", out, source)
         return
     for path in builds_to_prune(out, keep, protect):
+        found = buildinfo.discord_in(path)
+        if found:   # (put there with install.ps1 -Dir)
+            log.warning("the old build %s stays: a copy of Discord's app is in %s", path, found)
+            continue
         running = buildinfo.running_from(path, unsure=True)
         if running:
             log.info("%s may still run from %s: removed another time", running, path)
@@ -1897,8 +1901,14 @@ def main(argv=None):
             except OSError as e:
                 log.error("could not open launcher.lock: %s", e)
                 return storage_failure(a, os.path.join(CINDER_HOME, "launcher.lock"), e)
-            if not ours and not wait_for_turn(a, take):
-                return 0
+            if not ours:
+                if not wait_for_turn(a, take):
+                    return 0
+                # Asked again: an update that was cut short can be going back in since. (Only a look: nobody who has
+                # launcher.lock ever waits for update.lock, as the one that installs waits for launcher.lock.)
+                if installing_now(a):
+                    pass_on_links(a)
+                    return 0
             if a.set_app_access:
                 save_app_access(a.set_app_access == "on")
                 a.app_access = config_app_access(load_config())

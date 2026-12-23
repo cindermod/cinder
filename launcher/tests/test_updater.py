@@ -26,6 +26,7 @@ def sha(b):
 def app_zip(marker=b"new", extra=None):
     z = io.BytesIO()
     with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("cinder-files.txt", "Cinder.exe\n_internal/base_library.zip\n")   # (as install/make_manifest.py puts it in)
         zf.writestr("Cinder.exe", b"MZ Cinder " + marker)
         zf.writestr("_internal/base_library.zip", b"lib " + marker)
         for n, d in (extra or {}).items():

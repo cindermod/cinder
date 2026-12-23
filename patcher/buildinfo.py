@@ -515,6 +515,36 @@ def map_finders(m):
     return found[1] if found else None
 
 
+DISCORD_BUILD_RE = re.compile(r"phoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?")   # as is_build_name in installer.cpp
+
+
+def is_link(path):
+    """A symbolic link, a junction, or anything else that leads somewhere else. True when that can't be told."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def discord_in(folder):
+    """The first folder in FOLDER (or that one) that has a copy of Discord's app, or can't be read; None without one. The same
+    signs as the installers' is_phoenix: the marker, Discord's own state, .cinder-keep, or a build. No link is followed."""
+    if is_link(folder) or not os.path.isdir(folder):
+        return None
+    try:
+        with os.scandir(folder) as it:
+            names = {e.name.lower(): e.path for e in it}
+    except OSError:
+        return folder
+    if names.keys() & {".cinder-phoenix", ".cinder-keep"} or os.path.isfile(os.path.join(folder, "install-state", "phoenix.toml")) or any(
+            DISCORD_BUILD_RE.fullmatch(n) and os.path.isdir(p) for n, p in names.items()):
+        return folder
+    return next(filter(None, map(discord_in, names.values())), None)
+
+
 def overlap(a, b):
     """Whether two folders are the same one, or one is in the other, however their paths are written."""
     a, b = (os.path.normcase(os.path.realpath(p)) for p in (a, b))
