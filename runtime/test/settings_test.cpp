@@ -172,7 +172,18 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lk(g_log_mu);
         g_log.clear();
     }
-    if (geteuid() == 0) { printf("FAIL: run this as a normal user, root can write to any folder\n"); return 1; }
+    // Root can write to any folder: go on as nobody for this part (a container's tests often run as root).
+    // glibc changes the user of every thread, the settings writer's too.
+    const uid_t nobody = 65534;
+    const bool root = geteuid() == 0;
+    if (root) {
+        bool ok = chown(dir.c_str(), nobody, (gid_t)-1) == 0;
+        for (auto& e : fs::recursive_directory_iterator(dir)) ok = ok && chown(e.path().c_str(), nobody, (gid_t)-1) == 0;
+        if (!ok || seteuid(nobody) != 0 || access(path.c_str(), F_OK) != 0) {
+            printf("FAIL: run this as a normal user, root can write to any folder\n");
+            return 1;
+        }
+    }
     fs::permissions(dir, fs::perms::owner_read | fs::perms::owner_exec);
     auto failing = std::chrono::steady_clock::now();
     cinder_setting_set_string("Test", "name", "pending");
@@ -190,6 +201,7 @@ int main(int argc, char** argv) {
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);   // nothing wrote over it meanwhile
     fs::permissions(dir, fs::perms::owner_all);
     CHECK(cinder_settings_flush());
+    if (root) CHECK(seteuid(0) == 0);
     unsigned tries = failed_writes();
     printf("failing writes for 6.5 s: %u tries (1 s, 2 s, 4 s apart), %d 'cannot write' and %d 'written again' log lines\n",
            tries, logged("cannot write"), logged("written again"));

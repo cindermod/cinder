@@ -45,8 +45,13 @@ static void run(char* const argv[], bool fork_exec) {
 
 // GPUI's restart script for app.
 static void restart(const char* app, bool fork_exec) {
-    // pid 1 (init): `kill -0 1` fails for us, so the script does not wait
-    char* argv[] = {(char*)"/usr/bin/env", (char*)"bash", (char*)"-c", (char*)kScript, (char*)"1",
+    // A process that is gone, so the script does not wait. (Not pid 1: root may signal it, and the
+    // script then waits for init to end.)
+    pid_t gone = fork();
+    if (gone == 0) _exit(0);
+    waitpid(gone, nullptr, 0);
+    std::string pid = std::to_string(gone);
+    char* argv[] = {(char*)"/usr/bin/env", (char*)"bash", (char*)"-c", (char*)kScript, (char*)pid.c_str(),
                     (char*)app, (char*)"--arg", nullptr};
     run(argv, fork_exec);
 }
