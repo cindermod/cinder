@@ -22,7 +22,8 @@ import { ChannelStore, GuildMemberStore, GuildStore, SelectedGuildStore, UserSto
 
 // Cinder: Phoenix paints a mention as the text "@Name", so mentions are matched by the name it
 // shows (server nickname, else display name, else username) among the open server's members.
-const MENTION_TTL = 5000;
+// Building the list reads every known member, so it is kept a while.
+const MENTION_TTL = 30000;
 let mentionGuild: string | undefined, mentionAt = 0, mentionNames = new Map<string, string>();
 function mentionColor(name: string) {
     const guildId = SelectedGuildStore.getGuildId();
@@ -45,10 +46,11 @@ function mentionColor(name: string) {
 function roleHeaderColor(name: string) {
     const guildId = SelectedGuildStore.getGuildId();
     if (!guildId) return undefined;
-    const roles = GuildStore.getRoles?.(guildId) ?? GuildStore.getGuild(guildId)?.roles ?? {};
-    for (const role of Object.values<any>(roles))
+    for (const role of guildRoles(guildId))
         if (role.hoist && role.name === name && role.color) return role.color;
 }
+const guildRoles = (guildId: string) =>
+    Object.values<any>(GuildStore.getRoles?.(guildId) ?? GuildStore.getGuild(guildId)?.roles ?? {});
 
 const settings = definePluginSettings({
     chatMentions: {
@@ -121,5 +123,10 @@ export default definePlugin({
         if (kind === "mention" && settings.store.chatMentions && userId) return this.getColorInt(userId, guildId) || undefined;
         if (kind === "mention" && settings.store.chatMentions && name) return mentionColor(name);
         if (kind === "roleHeader" && settings.store.memberList && name) return roleHeaderColor(name);
+    },
+    // The only headers it colours, so Cinder asks about no other text.
+    roleHeaderNames() {
+        const guildId = SelectedGuildStore.getGuildId();
+        return settings.store.memberList && guildId ? guildRoles(guildId).filter(r => r.hoist && r.color).map(r => r.name) : [];
     },
 });
