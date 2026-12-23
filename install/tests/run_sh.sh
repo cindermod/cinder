@@ -781,7 +781,10 @@ if command -v pgrep >/dev/null 2>&1; then
    kill -s INT -- "-$cc_pid" 2>/dev/null
    wait "$cc_pid"; cc_rc=$?
    sleep 0.1
-   cc_left=$(pgrep -g "$cc_pid" | tr '\n' ' ')
+   cc_left=''   # without the dead that init has not collected yet (ps: Z)
+   for cc_p in $(pgrep -g "$cc_pid"); do
+      case $(ps -o stat= -p "$cc_p") in '' | Z*) ;; *) cc_left="$cc_left$cc_p " ;; esac
+   done
    if [ "$cc_rc" = 130 ] && [ -z "$cc_left" ]; then printf 'ok    %-26s exit 130, nothing left running\n' linux-ctrl-c
    else printf 'FAIL  %-26s exit %s, still running: %s\n' linux-ctrl-c "$cc_rc" "$cc_left"; fail=$((fail + 1)); fi
    [ -n "$cc_left" ] && kill -KILL $cc_left 2>/dev/null
