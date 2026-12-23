@@ -433,7 +433,6 @@ int main() {
         if (known) {
             PluginDef p{};
             p.name = "MessageLogger";
-            p.enabledByDefault = true;
             for (const char* key : {"ignoreUsers", "ignoreChannels", "ignoreGuilds"}) p.options.push_back({key, OptionType::String, "", ""});
             p.options.push_back({"ignoreSelf", OptionType::Boolean, "", false});
             p.options.push_back({"ignoreBots", OptionType::Boolean, "", true});
