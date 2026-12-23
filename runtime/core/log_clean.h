@@ -176,6 +176,7 @@ inline std::string cinder_js_error(const std::string& kind, const std::string& s
         while (!line.empty() && (line.back() == ')' || line.back() == ' ' || line.back() == '\r')) line.pop_back();
         size_t digits = line.size();
         while (digits > 0 && ((line[digits - 1] >= '0' && line[digits - 1] <= '9') || line[digits - 1] == ':')) digits--;
+        digits = (std::min)(line.find(':', digits), line.size());   // (a file's name can end in a digit: "user plugin 1 of 2")
         const std::string where = line.substr(digits);   // ":12:3"
         if (where.size() < 2 || where[0] != ':' || where.size() > 16) continue;
         std::string file = line.substr(0, digits);

@@ -62,6 +62,7 @@ extern char** environ;
 #include <unordered_set>
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/user_plugins.h"
 #include "ui/native_page.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
@@ -321,7 +322,7 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     const PluginDef* p = plugin_at(plugin_of(a));
     if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
-        vp_log("native page: %s enabled -> %d%s", p->name, (int)checked, ok ? "" : " (not saved)");
+        vp_log("native page: %s enabled -> %d%s", userplugins::log_name(p->name), (int)checked, ok ? "" : " (not saved)");
     } else if (kind_of(a) == K_BOOL && p) {
         if (const PluginOption* o = option_at(p, opt_of(a))) {
             cinder_setting_set_bool(p->name, o->key, checked != 0);

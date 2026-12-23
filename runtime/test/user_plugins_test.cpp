@@ -186,6 +186,10 @@ int main() {
     check("asked at the start: the switch that is on is no second reason", !q.looked(true) && q.count == 1);
     check("off and on again: asked again", !q.looked(false) && q.looked(true) && !q.looked(true));
 
+    // the log: never the name of a file
+    check("a plugin that hasn't run goes by its file", !strcmp(log_name("alice.js"), "a user plugin") && !strcmp(log_name("alice/index.js"), "a user plugin") &&
+          !strcmp(log_name("MessageLogger"), "MessageLogger") && !strcmp(log_name("js"), "js"));
+
     printf("%d/%d passed\n", all - bad, all);
     return bad ? 1 : 0;
 }

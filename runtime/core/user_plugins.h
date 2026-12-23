@@ -17,6 +17,13 @@
 
 namespace userplugins {
 
+// People share the log, and a file's name can be anything, also somebody's. A plugin that hasn't run yet goes by the
+// name of its file on the Plugins page (core/js.cpp): this is what the log calls it. One that ran has its own name.
+inline const char* log_name(const char* name) {
+    const size_t n = strlen(name);
+    return n >= 3 && strcmp(name + n - 3, ".js") == 0 ? "a user plugin" : name;
+}
+
 inline std::string sha256(const std::string& data) {
     static constexpr uint32_t K[64] = {
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be,

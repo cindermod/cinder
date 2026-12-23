@@ -230,6 +230,13 @@ when Cinder began to ask count as allowed. The answers are in `user-plugins.json
 With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
 you can change your plugin and just restart.
 
+People share the log, so it never has the name of a user plugin's file, nor the text of an error that a plugin throws. An
+error has its kind, a reason if it is a known one, and the line: `user plugin 3 of 5: TypeError, not a function`, then
+`at user plugin 3 of 5:12`. The number counts the `.js` files and the folders with an `index.js` by name; on Windows
+`dir /b` lists them that way (Explorer puts folders first and sorts numbers its own way). It belongs to that start of
+Discord: after you add or remove a file, an older log counts differently. The question before a
+plugin runs, and the page of one you haven't allowed, say which number it has.
+
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins
 are loaded as-is, so they must be JavaScript (no JSX: call `Menu.MenuItem({ id, label, action })`).
 When a plugin needs native hooks (drawing into Phoenix's UI every frame, work on every keystroke),

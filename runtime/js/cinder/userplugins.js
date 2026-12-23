@@ -54,7 +54,8 @@ function Question({ q, reply }) {
             h("div", { style: { display: "flex", flexDirection: "column", gap: 4, padding: 12, borderRadius: 8, background: "var(--background-secondary)" } },
                 h("span", { style: { fontWeight: 600 } }, "Plugins from outside Cinder can"),
                 ...POWERS.map(p => h("span", {}, "• " + p))),
-            h("span", {}, TRUST)),
+            h("span", {}, TRUST),
+            q.number && h("span", { style: { fontSize: 12, color: "var(--text-muted)" } }, `Cinder's log only calls it "${q.number}".`)),
         h(ModalFooter, {},
             h("button", { onClick: () => reply(true) }, "Allow"),
             h("button", { onClick: () => reply(false), style: { background: "#ffb76b", color: "#16182c" } }, "Keep it off")));

@@ -99,14 +99,14 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
     g_write_failed = !ok;
     if (ok) {
         g_mtime = mtime;   // our own write is already in the cache; don't re-read it
-        if (g_failures) vp_log("settings: %s written again, after %u failed write(s)", utf8(path).c_str(), g_failures);
+        if (g_failures) vp_log("settings: settings.json written again, after %u failed write(s)", g_failures);
         g_failures = 0;
     } else {
         g_dirty = true;   // still not on disk: the writer tries again
         merge_under(g_pending, g_inflight);
         if (g_failures++ == 0)
-            vp_log("settings: cannot write %s; changes are kept and written when it works again (tried again "
-                   "after 1 s, then less often, up to every 60 s)", utf8(path).c_str());
+            vp_log("settings: cannot write settings.json; changes are kept and written when it works again (tried again "
+                   "after 1 s, then less often, up to every 60 s)");
     }
     g_inflight = json::object();
     g_cv->notify_all();

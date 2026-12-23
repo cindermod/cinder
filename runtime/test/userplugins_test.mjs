@@ -40,7 +40,7 @@ const click = (s, label, times = 1) => {
     ok("button: " + label, !!button);
     if (button) for (let i = 0; i < times; i++) s.C.uiClick(button.click, 0);
 };
-const fresh = { key: "foo.js", sha256: "11", file: "foo.js", name: "foo.js", changed: false, count: 1, problem: "" };
+const fresh = { key: "foo.js", sha256: "11", file: "foo.js", name: "foo.js", number: "user plugin 1 of 2", changed: false, count: 1, problem: "" };
 const changed = { key: "bar/index.js", sha256: "22", file: "bar", name: "BarPlugin", changed: true, count: 1, problem: "" };
 
 // ---- the question
@@ -50,6 +50,7 @@ s.ready();
 check("one question at a time", s.dialogs, ["cinder-user-plugin"]);
 ok("new: which file, and what a plugin can do",
     ["Run foo.js?", "read your messages", "in your name", "anybody on the internet", "trust the person"].every(x => text(s.tree()).includes(x)), text(s.tree()));
+ok("and which number it has in the log", text(s.tree()).includes('"user plugin 1 of 2"'), text(s.tree()));
 check("showing it is no answer", s.answers, []);
 click(s, "Allow");
 check("Allow: yes for exactly these files", s.answers, [["foo.js", "11", true]]);

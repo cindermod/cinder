@@ -23,15 +23,19 @@ const KNOWN = {
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()"],
     "core/http.cpp": ["why"],
-    "core/js.cpp": ['strncmp(where, "user:", 5) == 0 ? "a user plugin" : where', "what.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()",
-        "error.c_str()", "p.name.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
+    "core/js.cpp": ["where", "line.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()",
+        "error.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
         // what core/log_clean.h made of a request's route
-        "route.c_str()"],
+        "route.c_str()",
+        // a user plugin by its number, a plugin's own name but never the name of a file, an error by its number
+        "user_number(u).c_str()", "userplugins::log_name(p.name.c_str())", 'userplugins::log_name(json_str(p, "name", "?").c_str())', "error_number(e).c_str()",
+        'g_user_problem == "write" ? "user-plugins.json can\'t be written" : "their folder can\'t be read"',
+        // why a presence went out unchecked: a fixed text of the caller's
+        "why"],
     "core/links.cpp": ["name"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],
-    "core/settings.cpp": ["utf8(path).c_str()"],
     "core/settings_entry.cpp": ["s"],
     "core/symbols.cpp": ["name", "what"],
     "core/updater_native.cpp": ["action.c_str()", 'req.contains("build") ? build.c_str() : ""', "mode.c_str()", "state.c_str()",
@@ -41,7 +45,7 @@ const KNOWN = {
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
-    "ui/native_page.cpp": ["p->name", "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", "ps[dev_pending].name", "d.name", "key.c_str()"],
+    "ui/native_page.cpp": ["p->name", "userplugins::log_name(p->name)", "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", "ps[dev_pending].name", "d.name", "key.c_str()"],
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
         "c.id.c_str()", "c.plugin.c_str()"],
     "ui/role_colors.cpp": ["sym"],
@@ -54,7 +58,7 @@ const KNOWN = {
     "platform/mac/gateway_mac.cpp": ["which", "name", "names[i]"],
     "platform/mac/guard_mac.cpp": ["s.name"],
     "platform/mac/http_mac.cpp": ["what"],
-    "platform/mac/main_mac.cpp": ["exe_path().c_str()", "name.c_str()"],
+    "platform/mac/main_mac.cpp": ["name.c_str()"],
     "platform/mac/message_top_mac.cpp": ["why"],
     "platform/mac/native_page_mac.cpp": ["f.name"],
     "platform/mac/notify_mac.mm": ["what", 'err.localizedDescription.UTF8String ?: "?"', 'err ? (err.localizedDescription.UTF8String ?: "?") : ""'],
@@ -131,7 +135,8 @@ for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_
     const s = source(f);
     ok(`${f}: the log is opened after ${only}`, s.includes(only) && s.indexOf(open) > s.indexOf(only));
 }
-check("only one place writes an error of JavaScript, and not what it says", [...source("core/js.cpp").matchAll(/JS_GetException\(/g)].length >= 1 && /cinder_js_error\(text\("name"\), text\("stack"\), is_our_file\)/.test(source("core/js.cpp")) && !/"message"/.test(source("core/js.cpp")), true);
+check("only one place writes an error of JavaScript, and not what it says", [/JSValue e = JS_GetException\(g_ctx\);[^}]*g_error_log\.line\(g_ctx, e, loading\);[^}]*vp_log\("js: %s: %s", where, line\.c_str\(\)\);/.test(source("core/js.cpp")),
+    /cinder_js_error\(field\(ctx, e, "name"\), field\(ctx, e, "stack"\), ours_\)/.test(source("core/error_log.h")), /\w\((?:\w+, )*"message"/.test(source("core/js.cpp") + source("core/error_log.h"))], [true, true, false]);
 // Every log is opened in one place, which looks at what is there (core/log_file.h).
 check("nobody opens a log another way", files.filter(f => f !== "core/log_file.h" && /(\b_?w?fs?open|\bofstream \w*)\s*\([^;\n]*\.log\b/i.test(source(f))), []);
 ok("the debug commands say that the log isn't to be shared", /DON'T SHARE THIS LOG/.test(source(DEBUG)) && /DON'T SHARE THIS LOG/.test(source("core/probe.cpp")));

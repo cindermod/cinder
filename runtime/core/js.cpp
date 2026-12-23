@@ -54,6 +54,8 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/js_budget.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
+#include "core/error_log.h"
+#include "core/user_modules.h"
 #include "core/flux_slices.h"
 #include "core/user_plugins.h"
 #include "core/health.h"
@@ -159,21 +161,27 @@ bool source_of(const std::string& path, std::string& out) {
 void post(std::function<void()> fn) { js_post(jsq(), std::move(fn)); }
 
 // ---- errors -------------------------------------------------------------------------------------
+// A call cut off by its time budget: QuickJS's interrupt can't be caught, so the finally blocks
+// in cinder.js that put back its state (the owner plugin, the plugins in start()/stop()) did not
+// run. Once no JS is on the stack (the cut has unwound to native code), the next JsScope that
+// opens or closes has cinder.js reset that state (__cinder.afterInterrupt), before any other JS
+// runs: the next plugin in sync_plugins' loop, the closing scope's pending jobs. Under g_mu.
+bool g_interrupted = false;
+
 bool is_our_file(const std::string& path) { return embedded(path) != nullptr; }
-void log_exception(const char* where) {
+ErrorLog g_error_log{is_our_file};   // what may be in the log of an error, under g_mu
+
+void log_exception(const char* where, bool loading = false) {
     JSValue e = JS_GetException(g_ctx);
-    auto text = [&](const char* key) {
-        std::string out;
-        JSValue v = JS_IsObject(e) ? JS_GetPropertyStr(g_ctx, e, key) : JS_UNDEFINED;
-        if (JS_IsString(v))
-            if (const char* s = JS_ToCString(g_ctx, v)) { out = s; JS_FreeCString(g_ctx, s); }
-        if (JS_IsException(v)) JS_FreeValue(g_ctx, JS_GetException(g_ctx));   // a getter that throws
-        JS_FreeValue(g_ctx, v);
-        return out;
-    };
     // Never what the error says: it can be a message or a name that a plugin put in it.
-    const std::string what = cinder_js_error(text("name"), text("stack"), is_our_file);
-    vp_log("js: %s: %s", strncmp(where, "user:", 5) == 0 ? "a user plugin" : where, what.c_str());
+    // The call that failed may have used up its time, and reading an error can run a plugin's code.
+    const uint64_t deadline = g_deadline;
+    const bool interrupted = g_interrupted;
+    g_deadline = js_clock_ms() + 50;
+    const std::string line = g_error_log.line(g_ctx, e, loading);
+    g_deadline = deadline;
+    g_interrupted = interrupted;
+    vp_log("js: %s: %s", where, line.c_str());
     JS_FreeValue(g_ctx, e);
 }
 
@@ -221,12 +229,6 @@ void run_jobs(bool report = true) {
     if (report && !g_rejected.empty()) report_rejections();
 }
 
-// A call cut off by its time budget: QuickJS's interrupt can't be caught, so the finally blocks
-// in cinder.js that put back its state (the owner plugin, the plugins in start()/stop()) did not
-// run. Once no JS is on the stack (the cut has unwound to native code), the next JsScope that
-// opens or closes has cinder.js reset that state (__cinder.afterInterrupt), before any other JS
-// runs: the next plugin in sync_plugins' loop, the closing scope's pending jobs. Under g_mu.
-bool g_interrupted = false;
 void after_interrupt();
 // Whether a JS function is running below this point (a JsScope opened by a native function JS
 // called). JS_GetScriptOrModuleName names the function at a stack level, and nothing for a native
@@ -1088,9 +1090,11 @@ void install_native() {
 
 // ---- modules ------------------------------------------------------------------------------------
 // Names: "@utils/types" -> embedded js/@utils/types.js; "./x" relative to the importer;
-// "user:<abs path>" for user plugin files.
+// "user:<abs path>" for user plugin files. The engine never has that one: it gets the name in core/user_modules.h.
+UserModules g_user_modules;
 char* module_normalize(JSContext* ctx, const char* base, const char* name, void*) {
     std::string n = name, b = base ? base : "";
+    if (const std::string* p = g_user_modules.path(b)) b = "user:" + *p;
     std::string out;
     if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
         out = "js/" + n;
@@ -1102,6 +1106,7 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
     } else {
         out = n;
     }
+    if (out.rfind("user:", 0) == 0) out = g_user_modules.name(out.substr(5));
     char* r = (char*)js_malloc(ctx, out.size() + 1);
     memcpy(r, out.c_str(), out.size() + 1);
     return r;
@@ -1121,12 +1126,9 @@ JSModuleDef* compile_module(JSContext* ctx, const std::string& name, const std::
 
 JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
     std::string n = name, src;
-    if (n.rfind("user:", 0) == 0) {
-        auto it = g_user_files.find(n.substr(5));
-        if (it == g_user_files.end()) {
-            JS_ThrowReferenceError(ctx, "cannot read module %s (a user plugin can import files it names in quotes, as \"./x\")", name);
-            return nullptr;
-        }
+    if (const std::string* p = g_user_modules.path(n)) {
+        auto it = g_user_files.find(*p);
+        if (it == g_user_files.end()) { JS_ThrowReferenceError(ctx, "cannot read module %s", name); return nullptr; }
         src = it->second;
     } else if (!source_of(n, src)) {
         JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
@@ -1140,7 +1142,7 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
 bool eval_entry(const std::string& name, const std::string& src) {
     if (g_mu.dead()) return false;
     JSValue v = JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
-    if (JS_IsException(v)) { log_exception(name.c_str()); return false; }
+    if (JS_IsException(v)) { log_exception(name.c_str(), true); return false; }
     run_jobs(false);
     forget_rejection(v);   // a module that failed to load is logged below, under its name
     report_rejections();
@@ -1148,7 +1150,7 @@ bool eval_entry(const std::string& name, const std::string& src) {
     if (JS_PromiseState(g_ctx, v) == JS_PROMISE_REJECTED) {
         JSValue r = JS_PromiseResult(g_ctx, v);
         JS_Throw(g_ctx, r);
-        log_exception(name.c_str());
+        log_exception(name.c_str(), true);
         ok = false;
     }
     JS_FreeValue(g_ctx, v);
@@ -1281,6 +1283,8 @@ bool save_user_record() {
 
 // "name.js", or the folder's name.
 std::string user_file_name(const std::string& key) { return key.substr(0, key.find('/')); }
+// "user plugin 3 of 5": what the engine and the log call it. The question and the Plugins page say which file has the number.
+std::string user_number(const UserPlugin& u) { return g_user_modules.name(u.files.entry); }
 
 // Runs a user plugin's code. What it defines is off until the user switches it on, whatever it says
 // about itself, except where that would change what ran before (see below).
@@ -1288,7 +1292,7 @@ bool run_user_plugin(UserPlugin& u) {
     u.ran = true;
     for (const auto& [path, src] : u.files.files) g_user_files.emplace(path, src);
     call_cinder("beginUser", {});
-    bool ok = eval_entry("user:" + u.files.entry, u.files.files[u.files.entry]);
+    bool ok = eval_entry(user_number(u), u.files.files[u.files.entry]);
     json about = json::parse(call_cinder("endUser", {}), nullptr, false);
     if (!ok || !about.is_array()) return false;   // its part of the record stays: tried again at the next start
     const json was = userplugins::entry_of(g_user_record, u.files.key);
@@ -1311,7 +1315,7 @@ bool run_user_plugin(UserPlugin& u) {
 
 void ask_user_plugin(UserPlugin& u) {
     u.question.ask();
-    vp_log("js: user plugin %s is %s, not run; asking", u.files.key.c_str(),
+    vp_log("js: %s is %s, not run; asking", user_number(u).c_str(),
            u.files.hash.empty() ? "too big" : u.what == userplugins::Load::Blocked ? "held back"
            : g_user_record.plugins.contains(u.files.key) ? "changed or was refused" : "new");
     call_cinder("userPluginsChanged", {});
@@ -1328,7 +1332,7 @@ void user_plugin_sync(const std::string& name) {
     bool now_on = u.question.looked(on);
     if (!on) return;
     if (u.what == userplugins::Load::Off) {
-        vp_log("js: user plugin %s: switched on, loading %s", name.c_str(), u.files.key.c_str());
+        vp_log("js: %s: switched on, loading it", user_number(u).c_str());
         if (run_user_plugin(u)) save_user_record();
     } else if (now_on) ask_user_plugin(u);
 }
@@ -1357,6 +1361,13 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
             } else if (p.extension() == ".js") d.keys.push_back(ustr(p.filename()));
         } catch (const std::exception& e) { failed++; vp_log("js: a user plugin was left out%s", error_number(e).c_str()); }
         d.listed = !ec;
+    }
+    {   // in the order they load on every system, by name (core/user_modules.h), which is also what numbers them
+        const std::string in = d.folder + "/";
+        for (std::string& key : d.keys) key = in + key;
+        g_user_modules.plugins(std::move(d.keys));
+        d.keys.clear();
+        for (const std::string& file : g_user_modules.plugins()) d.keys.push_back(file.substr(in.size()));
     }
     d.record_exists = std::filesystem::exists(user_record_path(), ec) || ec;
     if (d.record_exists) read_file(user_record_path(), d.record);
@@ -1393,7 +1404,7 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
         const json e = userplugins::entry_of(g_user_record, u.files.key);
         json about = userplugins::names_of(e).empty() ? json::array({{
             {"name", u.files.key}, {"authors", json::array()},
-            {"description", "A file in your plugins folder that Cinder doesn't run, because you haven't allowed it. Switch it on to be asked."},
+            {"description", "A file in your plugins folder that Cinder doesn't run, because you haven't allowed it. Switch it on to be asked. Cinder's log only calls it \"" + user_number(u) + "\"."},
         }}) : e["about"];
         bool any = false;
         for (json& a : about) {
@@ -1407,12 +1418,12 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
             ask_user_plugin(u);
             if (u.files.hash.empty()) g_user_record.plugins[u.files.key] = {{"big", true}};
         } else if (u.what == Load::Blocked) u.question.looked(any);
-        else vp_log("js: user plugin %s is %s, not loaded", u.files.key.c_str(), u.what == Load::Off ? "off" : "not allowed");
+        else vp_log("js: %s is %s, not loaded", user_number(u).c_str(), u.what == Load::Off ? "off" : "not allowed");
     }
     if (s.keep && userplugins::dump(g_user_record) != d.record) save_user_record();
 }
 
-// userPluginQuestions(): [{ key, sha256, file, name, changed, count, problem }]. With a problem it is no question:
+// userPluginQuestions(): [{ key, sha256, file, number, name, changed, count, problem }]. With a problem it is no question:
 // "write" or "read" (no user plugin runs), or "big" (this one never does).
 JSValue n_user_plugin_questions(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     json out = json::array();
@@ -1425,7 +1436,7 @@ JSValue n_user_plugin_questions(JSContext* ctx, JSValueConst, int, JSValueConst*
         const json e = userplugins::entry_of(g_user_record, u.files.key);
         std::string shown;
         for (const std::string& n : userplugins::names_of(e)) shown += (shown.empty() ? "" : ", ") + n;
-        out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"file", user_file_name(u.files.key)},
+        out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"file", user_file_name(u.files.key)}, {"number", user_number(u)},
                        {"name", shown.empty() ? user_file_name(u.files.key) : shown}, {"changed", !shown.empty() && userplugins::text_of(e, "sha256") != u.files.hash},
                        {"count", u.question.count}, {"problem", u.files.hash.empty() ? "big" : ""}});
     }
@@ -1455,7 +1466,7 @@ JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueCons
         for (const auto& [name, i] : g_user_by_name)
             if (&g_user_plugins[i] == &u && (saved || !yes) && !cinder_setting(name.c_str(), "enabled").is_null())
                 cinder_setting_set_bool(name.c_str(), "enabled", yes);
-        vp_log("js: user plugin %s: %s%s", key.c_str(), yes ? "allowed, runs from the next start" : "kept off", saved ? "" : " (not saved, so it is off)");
+        vp_log("js: %s: %s%s", user_number(u).c_str(), yes ? "allowed, runs from the next start" : "kept off", saved ? "" : " (not saved, so it is off)");
         return JS_NewBool(ctx, saved);
     }
     return JS_FALSE;
@@ -1526,7 +1537,7 @@ void register_plugins() {
         g_js_plugins.push_back(std::move(jp));
     } catch (const json::exception& e) {
         // (never what(): it quotes the text that was read)
-        vp_log("js: plugin %s left out, its description is not as expected (JSON error %d)", json_str(p, "name", "?").c_str(), e.id);
+        vp_log("js: plugin %s left out, its description is not as expected (JSON error %d)", userplugins::log_name(json_str(p, "name", "?").c_str()), e.id);
     }
 }
 
@@ -1541,7 +1552,7 @@ void sync_plugins() {
         user_plugin_sync(p.name);
         bool threw = false;
         call_cinder("syncOne", {p.name}, &threw);
-        if (threw) vp_log("js: plugin %s did not start/stop cleanly (see the error above)", p.name.c_str());
+        if (threw) vp_log("js: plugin %s did not start/stop cleanly (see the error above)", userplugins::log_name(p.name.c_str()));
         g_startup.started(p.name);   // (a READY waiting for the startup: had its turn)
     }
 }
@@ -1735,7 +1746,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         else {
             JSValue r = JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
             if (JS_IsException(r)) log_exception("js/cinder.js");
-            else core_ok = true;
+            else { core_ok = true; g_error_log.core_ran(g_ctx); }
             JS_FreeValue(g_ctx, r);
         }
     }
@@ -2362,7 +2373,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         auto missed = [&](const std::vector<std::string>& names) {
             late = true;
             std::string list;
-            for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
+            for (const std::string& n : names) list += std::string(list.empty() ? "" : ", ") + userplugins::log_name(n.c_str());
             if (list.empty()) list = "(the one starting then)";
             // (told once READY has the JS lock, or gave up on it: no plugin starts meanwhile)
             vp_log("js: %s waited %llu ms for the plugins to start and went on without: %s (they see the next "
