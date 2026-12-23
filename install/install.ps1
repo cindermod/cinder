@@ -744,14 +744,78 @@ function Lock-Held([string]$Path) {
 # by itself.
 function App-Leftovers {
     if ($script:Away) { return }   # (Main: somebody else's folder)
-    if (Test-Path -LiteralPath $script:AppDir) { return }
+    if (Test-Path -LiteralPath $script:AppDir) { Join-Halves; return }
     foreach ($aside in "$($script:AppDir).old", "$($script:AppDir).prev") {
         if (-not (Test-Path -LiteralPath (Join-Path $aside 'Cinder.exe'))) { continue }
         if (Lock-Held (Join-Path $script:CinderHome 'update.lock')) { Log "no $($script:AppDir), but a self-update is running: left to it"; return }
         Log "no $($script:AppDir): a swap was cut short; the previous Cinder is in $aside"
-        Act "move $aside back to $($script:AppDir)" { Move-Item -LiteralPath $aside $script:AppDir } $aside
+        Act "move $aside back to $($script:AppDir)" { Move-Whole $aside $script:AppDir } $aside
         return
     }
+}
+
+# Gives a folder of Cinder's another name in the same folder, in one step: all of it has the new name afterwards, or nothing has
+# changed. (When a file in it is open, Move-Item goes on file by file and stops halfway, and it puts a folder into one that is
+# there.) Of a link only the link gets the name. It tries for a few seconds, as a virus scanner looks at new files.
+function Move-Whole([string]$From, [string]$To) {
+    if ((Split-Path $From) -ne (Split-Path $To)) { throw "$To is not in the same folder as $From" }
+    for ($i = 1; ; $i++) {
+        if (Is-There $To) { throw "$To is already there" }
+        try { [IO.Directory]::Move((Raw-Path $From), (Raw-Path $To)); return }
+        catch {
+            $why = $_.Exception.GetBaseException()
+            if ($i -ge 20 -or $why -is [IO.DirectoryNotFoundException]) {
+                $file = Held-File $From
+                throw $(if ($file) { "a program has $file open" } else { $why.Message })
+            }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+# A file in that folder that a program has open. '' when Windows doesn't say: it can also be a folder in there, or a right that is missing.
+function Held-File([string]$Folder) {
+    if (Is-Link $Folder) { return '' }
+    try {
+        foreach ($n in Files-In $Folder) {
+            if (Is-Link "$Folder\$n") { continue }
+            try { [IO.File]::Open((Raw-Path "$Folder\$n"), 'Open', 'Read', 'None').Dispose() }
+            catch { if (($_.Exception.GetBaseException().HResult -band 0xffff) -in 32, 33) { return "$Folder\$n" } }   # (a sharing violation, a lock)
+        }
+    } catch { }
+    return ''
+}
+# An install.ps1 before 0.96 could stop halfway between app and app.old, with some of Cinder's files in each and Cinder.exe in
+# app.old. Everything that app doesn't have goes back into it. Not when both have the same file: then these are two Cinders.
+function Join-Halves {
+    $app = $script:AppDir; $old = "$app.old"
+    if ((Is-There "$app\Cinder.exe") -or -not [IO.File]::Exists((Raw-Path "$old\Cinder.exe")) -or (Is-Link $app) -or (Is-Link $old)) { return }
+    if (Lock-Held (Join-Path $script:CinderHome 'update.lock')) { return }
+    try { $back = @(Only-In $old $app) } catch { Log "$app has no Cinder.exe, and $old is not the rest of it: $_"; return }
+    Log "$app has no Cinder.exe: a move was cut short; the rest of that Cinder is in $old"
+    Act "move what is in $old back to $app" {
+        try {
+            # (Cinder.exe last: until then the next run goes on with this)
+            foreach ($n in $back | Sort-Object { $_ -eq '\Cinder.exe' }) {
+                $from = Raw-Path "$old$n"; $to = Raw-Path "$app$n"
+                if ([IO.Directory]::Exists($from)) { [IO.Directory]::Move($from, $to) } else { [IO.File]::Move($from, $to) }
+            }
+            Remove-Hollow $old
+        } catch { Log "some of it is still in ${old}: $_" }
+    } $old
+}
+# What $From has and $To doesn't, as paths in both ("\_internal\a.dll"). Throws when both have the same file, or a link of one name.
+function Only-In([string]$From, [string]$To, [string]$In = '') {
+    foreach ($e in [IO.Directory]::GetFileSystemEntries((Raw-Path "$From$In"))) {
+        $n = "$In\$([IO.Path]::GetFileName($e))"
+        if (-not (Is-There "$To$n")) { $n; continue }
+        foreach ($d in $From, $To) { if ((Is-Link "$d$n") -or -not [IO.Directory]::Exists((Raw-Path "$d$n"))) { throw "$n is in both" } }
+        Only-In $From $To $n
+    }
+}
+# Removes a folder that has nothing in it but empty folders.
+function Remove-Hollow([string]$Folder) {
+    foreach ($d in [IO.Directory]::GetDirectories((Raw-Path $Folder))) { $sub = "$Folder\$([IO.Path]::GetFileName($d))"; if (-not (Is-Link $sub)) { Remove-Hollow $sub } }
+    try { [IO.Directory]::Delete((Raw-Path $Folder), $false) } catch { }
 }
 
 # Registry reads. A dry run with -TestHome reads <TestHome>\registry.json instead (path -> value).
@@ -1640,12 +1704,16 @@ function Install-Phoenix([string]$Package) {
         (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
         throw "$target contains other files. Setup left them untouched. Use -Dir to choose an empty folder."
     }
-    $dest = Join-Path $target "phoenix-$($o.Version)"
+    $dest = Join-Path $target "phoenix-$($o.Version)"; $part = "$dest.partial"
     Act "create $target and move the unpacked Phoenix to $dest" {
         New-Item -ItemType Directory -Force -Path $target | Out-Null
         if ((Is-There $dest) -and (Discord-Runs $dest) -ne $false) { throw "Discord is open, and it runs from $dest or may do so. Close it, then try again" }
         Remove-Whole $dest $target
-        Move-Item -LiteralPath $un $dest
+        Remove-Whole $part $target
+        # (first: without it, what a power cut leaves here would count as somebody's, and the next run would stop at it)
+        if (-not (Is-There (Join-Path $target '.cinder-phoenix'))) { [IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix'), "$($o.Version)`n$($o.Channel)`n") }
+        # (it can come from another drive, file by file: only a whole one gets the name that counts)
+        try { Move-Item -LiteralPath $un $part; Move-Whole $part $dest } catch { $why = $_; Remove-Unused $part $target; throw $why }
         [IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix'), "$($o.Version)`n$($o.Channel)`n")
     }
     Act "point $target\install-state\phoenix.toml at $($o.Version)" {
@@ -2014,11 +2082,19 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
         Copy-Item -LiteralPath $stage $new -Recurse
         Set-Aside $old
         if (Test-Path -LiteralPath $script:AppDir) {
-            try { Move-Item -LiteralPath $script:AppDir $old }
-            catch { throw "$($script:AppDir) could not be moved aside. Close programs that use a file in it, then try again ($_)" }
+            try { Move-Whole $script:AppDir $old }
+            catch { $why = "$_"; Remove-Unused $new; throw "$($script:AppDir) could not be moved aside, so Cinder was not changed. Close programs that use a file in it, then try again ($why)" }
         }
-        try { Move-Item -LiteralPath $new $script:AppDir }
-        catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
+        try { Move-Whole $new $script:AppDir }
+        catch {
+            $why = "$_"
+            if (Is-There $old) {
+                try { Move-Whole $old $script:AppDir }
+                catch { throw "Cinder's new files could not take their place ($why). The Cinder from before is in $old and could not go back ($_). Close programs that use a file in there, then run this again" }
+            }
+            Remove-Unused $new
+            throw "Cinder's new files could not take their place, so nothing was changed. Close programs that use a file in $($script:CinderHome), then try again ($why)"
+        }
         # a fresh app: no self-update state to roll back either (a folder called update.json is somebody else's)
         foreach ($f in $old, "$($script:AppDir).prev", "$new-2") { try { Set-Aside $f } catch { if ([CinderRemover2]::Halted) { throw }; Log "left behind: $_"; if (Others-In $f) { $script:KeptStill += $f } } }
         $state = Join-Path $script:CinderHome 'update.json'
@@ -2565,8 +2641,8 @@ function Remove-OwnedPhoenix([string]$Folder) {
 
 # -Dir can be any folder, also one deep in Cinder's own. So before a folder of Cinder's goes as a whole: is a copy of
 # Discord's app in it, at any depth? Known by what every copy has in it, and by the record. The record can write the path
-# another way (a short name, through a link), so its folder is also known by its times: those are the same however
-# the path is written. At worst a folder too many stays.
+# another way (a short name, through a link), so both are compared as Windows writes them, as CinderInstaller.exe does. Where
+# it can't say, a folder too many stays (Is-Recorded).
 # (The paths go to Windows with \\?\ in front, which takes every name as it is written: without it a space or a dot at the end
 # of the last one is dropped, and "x" answers for "x ".)
 function Raw-Path([string]$Path) {
@@ -2575,25 +2651,43 @@ function Raw-Path([string]$Path) {
     return $Path
 }
 function Is-Marked([string]$Folder) {
-    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml', '.cinder-keep') { if ([IO.File]::Exists((Raw-Path "$Folder\$f"))) { return $true } }
+    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml', '.cinder-keep') { if ([IO.File]::Exists((Raw-Path "$($Folder.TrimEnd('\'))\$f"))) { return $true } }   # (a record can end with "\")
     return $false
 }
 function Is-Phoenix([string]$Folder) {
     if (Is-Marked $Folder) { return $true }
     # (without its marker and state, by a build in it: Cinder's own are only in builds)
     try {
-        if ($Folder.TrimEnd('\') -ne (Join-Path $script:CinderHome 'builds') -and
+        if ($Folder.TrimEnd('\') -notin (Join-Path $script:CinderHome 'builds'), (Join-Path $script:CinderHome 'builds\gate') -and
             @([IO.Directory]::GetDirectories((Raw-Path $Folder)) | Where-Object { [IO.Path]::GetFileName($_) -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }).Count) { return $true }
     } catch { }
     return (Is-Recorded $Folder)
 }
+# Whether $Folder is one that the record names. Asked before something is deleted: when a recorded folder is there and nobody can
+# tell whether it is this one, it is. By where both really are. When Windows doesn't say that of both in the same way, by their
+# times (not by those alone: folders that are made in the same moment have the same ones).
 function Is-Recorded([string]$Folder) {
-    $times = { param($d) "$([IO.Directory]::GetCreationTimeUtc($d).Ticks) $([IO.Directory]::GetLastWriteTimeUtc($d).Ticks)" }
-    $mine = & $times (Raw-Path $Folder)
+    $mine = $null; $drive = '^\\\\\?\\[A-Za-z]:'
     foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
-        try { if ($p -and [IO.Directory]::Exists($p) -and (& $times $p) -eq $mine) { return $true } } catch { }
+        if (-not $p -or -not [IO.Directory]::Exists($p)) { continue }
+        try {
+            $there = [IO.Path]::GetFullPath($p); $at = Real-Path $there
+            if ($null -eq $mine) { $mine = Real-Path (Raw-Path $Folder) }
+            if ($at -and $mine -and ($at -match $drive) -eq ($mine -match $drive)) { $same = [string]::Equals($at, $mine, [StringComparison]::OrdinalIgnoreCase) }
+            else { $a = Folder-Times $there; $b = Folder-Times (Raw-Path $Folder); $same = -not $a -or -not $b -or $a -eq $b }
+        } catch { $same = $true }
+        if ($same) { return $true }
     }
     return $false
+}
+# When a folder was made and changed. Empty: can't tell, also for a link, which has times of its own.
+function Folder-Times([string]$Path) {
+    try {
+        if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) { return '' }
+        $made = [IO.Directory]::GetCreationTimeUtc($Path); $changed = [IO.Directory]::GetLastWriteTimeUtc($Path)
+        if ($made.Year -le 1601 -or $changed.Year -le 1601) { return '' }   # (what .NET says when there is no answer)
+        return "$($made.Ticks) $($changed.Ticks)"
+    } catch { return '' }
 }
 # (a link: whether the way to a recorded copy leads through it; what it points at is never touched)
 function Has-Phoenix([string]$Folder) {
@@ -2988,7 +3082,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     # written beside a file and renamed over it: left behind when that was cut short
     'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
     'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
-    'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new',
+    'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new', 'update-request.json.new',
     '.log-<guid>',
     # one that could not be read, kept beside the new one
     'launcher.json.broken', 'launcher.json.broken-<n>', 'install.json.broken', 'install.json.broken-<n>'
@@ -3141,7 +3235,13 @@ function Mark-Recorded([string]$In) {
 # Cinder's own names in one of its folders ($CinderDirs, app): the builds, the releases (launcher/updater.py _stage_entry) and
 # what a release has in app (installer/build.py). Whatever else is in there is somebody else's. As CinderInstaller.exe's is_ours_in.
 function Is-OursIn([string]$In, [string]$Name, [bool]$Folder) {
-    if ($In -eq 'builds') { return $Folder -and $Name -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }
+    # And what the patcher keeps beside the builds: what a scan found (update.py), and the patch maps from the server.
+    # In gate are the builds of Cinder.exe --gate-only, with the same beside them.
+    if ($In -in 'builds', 'builds\gate') {
+        if (-not $Folder) { return $Name -cmatch '\Asymbols-cache\.json(\.[1-9][0-9]{0,9}\.tmp)?\z' }
+        return $Name -ceq 'maps' -or ($Name -ceq 'gate' -and $In -eq 'builds') -or $Name -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z'
+    }
+    if ($In -in 'builds\maps', 'builds\gate\maps') { return -not $Folder -and $Name -cmatch '\A(stable|ptb|canary)-win-x64-[0-9]+\.[0-9]+\.[0-9]+\.json\z|\Atmp[a-z0-9_]{8}\z' }   # (mapapply.py map_name, _write_atomic)
     if ($In -eq 'updates') { return $Folder -and $Name -cmatch '\A(\.new-|\.old-)?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\.new|\.old)?\z' }
     if ($Folder) { return $Name -in '_internal', 'licenses' }
     return $Name -in 'Cinder.exe', 'cindercore.dll', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'cinder-files.txt'
@@ -3157,6 +3257,7 @@ function Remove-Named([string]$In) {
         if (-not (Is-OursIn $In $e.Name $e.PSIsContainer)) {
             if ($e.PSIsContainer -and -not (Is-Link $path) -and (Has-Phoenix $path)) { $script:KeptPhoenix += $path } else { $script:NotOurs += $path }
         }
+        elseif ($e.PSIsContainer -and $e.Name -in 'maps', 'gate') { Remove-Named "$In\$($e.Name)" }
         elseif ($e.PSIsContainer) { Remove-Tree $path }
         else { Act "remove $path" { Remove-Ours $path } }
     }

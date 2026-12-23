@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
+. (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($name in 'Download-Step', 'Free-Space', 'Need-Space', 'Clear-OldDownloads', 'Human', 'Short', 'Is-Link', 'Raw-Path') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }

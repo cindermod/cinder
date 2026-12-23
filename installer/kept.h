@@ -128,7 +128,7 @@ Discord downloaded(const std::wstring& home) {
 
 // Whether it goes with the local data in `home`: only the one in `home`\phoenix, the only place that do_uninstall empties,
 // where that is certain, Cinder's marker is in it and there is no second one that the question wouldn't name. Never
-// when `home` is a link: then only the link goes.
+// when `home` is a link: what it leads to can be Cinder's too and is emptied then, but this one stays and is named.
 bool goes(const Discord& d, const std::wstring& home) {
     std::vector<std::wstring> found;
     const std::wstring own = home + L"\\phoenix";

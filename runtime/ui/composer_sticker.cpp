@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include "MinHook.h"
+#include "core/compared_builds.h"
 #include "core/symbols.h"
 
 #include "core/log.h"
@@ -37,20 +38,11 @@ u64 __fastcall decide_hook(u64 core, u64 channel, u64 source, u64 text, u64 len,
     return 1;
 }
 
-// The builds the check was compared on (phxpatch._composer_sticker_draft, test_build_scans.py).
-constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
-
-bool checked_build(const char* build) {
-    for (const char* b : kCheckedBuilds)
-        if (strcmp(build, b) == 0) return true;
-    return false;
-}
-
 }  // namespace
 
 bool composer_sticker_install() {
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("composer: picked stickers left alone, not compared on %s", *build ? build : "this build"); return false; }
+    if (!cinder_build_compared()) { vp_log("composer: picked stickers left alone, not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* fn = cinder_symbol_opt("composer_sticker_draft");
     if (!fn) { vp_log("composer: the check for picked stickers was not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&decide_hook, (void**)&g_orig);
