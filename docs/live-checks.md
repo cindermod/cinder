@@ -43,6 +43,70 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## NewGuildSettings (show all channels)
+
+Changes settings of the account: only on an account whose owner agreed.
+1. Join a community server that shows only some of its channels to new members. After a few seconds all
+   channels are in the list, and "Show All Channels" in the server's menu is ticked.
+2. Untick it: it stays unticked, also after a restart.
+3. "Apply NewGuildSettings" in the server's menu ticks it again.
+4. A server that is no community, and one with the plugin's setting off: nothing but the notification
+   settings changes. The log has no "could not show all channels".
+
+## IrcColors
+**Not fully tested.** In the Windows Sandbox test builds it colours the names above messages. Its settings
+(steps 2 to 5) and steps 6 to 8 have no recorded result.
+
+Windows, 2.0.101989. In the test server, with messages from both test accounts, one with a role colour.
+1. Plugin on: every name above a message has its own colour, the same in every channel and after a
+   restart. A user's colour is the same as with Vencord (same seed).
+2. "Apply colors only to users who don't have a predefined color": the role colour is back, the others keep theirs.
+3. "Apply Color Only In DMs": Discord's colours in the server, the plugin's in a DM.
+4. Another seed: other colours, within a few seconds.
+5. Lightness 10 on the dark theme and 90 on the light theme: the names can still be read.
+6. A name with a gradient role keeps its gradient. Nothing crashes while scrolling a long channel fast.
+7. With ShowMeYourName on as well: its name, in the plugin's colour.
+8. Plugin off: Discord's colours again.
+The log has `header: author name of <id> coloured`.
+
+## RevealAllSpoilers
+Passed in a Windows Sandbox test build (0.67.13, `5f30fca5`): steps 1, 2 and 4, 5 with nothing left open, and
+the double click in 7. Not tried: 3, 6 and 8. Needs a patch map with `spoiler_is_open`, else it stays off.
+
+Windows, 2.0.101989. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
+several lines, one with a spoiler in an embed, and an image marked as spoiler.
+1. Plugin on, Ctrl+click on the message with 3: all three open at once, no other message changes.
+2. Ctrl+Shift+click: the text spoilers of the channel's last 100 messages open (as many as Cinder keeps),
+   and those of the clicked message, also when it is older. The image stays hidden.
+3. Message menu on one that is still closed: "Reveal Spoilers" opens it. The item is missing on open
+   ones and on messages without a spoiler.
+4. A plain click on a closed spoiler opens only that one, as before.
+5. Open another channel and come back: only the ones opened by a plain click may still be open.
+6. Rows keep the right height, scrolling a long channel stays smooth.
+7. With MessageClickActions on: double-click still edits or replies, Ctrl+click does not.
+8. Plugin off: the ones it opened are hidden again, Ctrl+click does nothing.
+The log has `spoilers: hook MH_OK`.
+
+## AccountPanelServerProfile
+Windows, 2.0.101989. In a server, then in a DM. The account row is the line bottom left with your avatar,
+name, status and the mute, deafen and settings buttons.
+1. Plugin on: right-click your name. A menu with "View Server Profile" opens at the mouse, and it opens
+   your profile in that server. In a DM the item is there but disabled.
+2. The row sits exactly where it does with the plugin off, and so does the channel list above it.
+3. At 100 %, 125 % and 150 % Windows scaling, each of these does the same as with the plugin off:
+   - a left click on the avatar or the name opens the account popout, and its status menu works;
+   - a left click on mute, deafen and settings, and Tab and Enter on them;
+   - a middle click opens no menu.
+   A right-click anywhere on the row, its top edge too, opens the plugin's menu.
+4. In a voice channel, the panel with the channel's name, disconnect and the camera and screen buttons
+   shows above the row. Right: a right-click on the row opens the menu, on that panel it opens none,
+   and all the panel's buttons work with a left click. Wrong: the menu opens from the panel, a button
+   there does nothing, or the row no longer opens the menu. Leave the call: as in step 1.
+5. With SpotifyControls on and a song playing: its player and the menu both work.
+6. Under an open modal or popout: no menu. Plugin off: no menu, without a restart.
+The log has `ui: right-click layer over the account panel's row is in (64 px)` once, when the panel is
+first drawn with the plugin on, and no `right-click layer failed`.
+
 ## StickerPaste
 Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
@@ -172,6 +236,18 @@ Clicking avatars and banners is not ported; these are menu items.
 6. A user with the default avatar: "View Avatar" opens the PNG from `embed/avatars`.
 7. A profile's "..." menu, for a user with a banner: "View Avatar" and "View Banner". Opened in a server
    where they have a server banner: "View Server Banner" too. No banner looks stretched.
+
+## Vencord settings import
+
+Any platform with Cinder's page. Take a copy of settings.json first, and compare with it after each step.
+1. Import Settings with a Vencord export: under the buttons is what it would change. settings.json is
+   still the same. Long lists wrap and the page scrolls to the buttons at the end.
+2. "Cancel": the list is gone, settings.json is still the same.
+3. Again, "Import these settings": the page names the copy (`cinder-settings-before-import-*.json` in
+   Cinder's folder). What was listed is set, nothing else. After a restart the plugins are on.
+4. Import Settings with that copy: settings.json is as it was before.
+5. An export as `import-vencord.json` in Cinder's folder, then start Discord: a notice points to the page,
+   nothing is changed, and the file is now `import-vencord.read.json`.
 
 ## Translate
 1. Message menu > "Translate" on a message in another language: the translation shows under the

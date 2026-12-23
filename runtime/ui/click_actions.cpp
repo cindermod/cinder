@@ -1,12 +1,13 @@
 // Clicks on messages, for MessageClickActions (Vencord: double-click to edit or reply, Backspace +
-// click to delete). See docs/click-actions-research.md for where every address comes from.
+// click to delete) and RevealAllSpoilers (Ctrl + click). See docs/click-actions-research.md for where every address comes from.
 //
 // How it works (Discord Phoenix 2.0.101321):
 //   - Phoenix's message row render is hooked. While a plugin wants message clicks, the row it
 //     returns is wrapped in a div carrying a mouse-down listener (gpui's on_mouse_down list), whose
 //     closure data is the message id itself (a zero-sized closure, so gpui never frees it).
 //   - The listener runs inside Phoenix's own event dispatch, where `app` and `window` are lent to it
-//     exactly as to Phoenix's listeners. On a double-click, or a click with Backspace held, it asks
+//     exactly as to Phoenix's listeners. On a double-click, or a click with Backspace held (or Ctrl,
+//     while RevealAllSpoilers is on), it asks
 //     the JS plugins (onMessageClick) synchronously; commands they queue (edit, reply) run right
 //     there through Phoenix's own Edit/Reply handlers, which need the chat pane's handle.
 //   - The pane handle (WeakEntity<ChatPaneView>, 0x20 bytes) comes from the message menu (it gets
@@ -57,7 +58,7 @@ constexpr size_t kShiftBaseline = 0x4140;          // Window: the Shift modifier
 constexpr size_t kMouseDownList = 0x198;           // Interactivity: mouse-down listeners (Vec)
 constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move listeners (Vec)
 constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // position: Point<Pixels> (2 x f32)
-constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0, kPhaseCapture = 1;
+constexpr uint8_t kButtonLeft = 2, kButtonRight = 3, kPhaseBubble = 0, kPhaseCapture = 1;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
 // The listener Vecs and the propagate byte as used: the symbol map's fields (Windows: with the
 // constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known: onMouseEnter/Leave
@@ -232,6 +233,8 @@ Mods read_mods(const uint8_t* window) {
 }
 #endif
 
+bool g_ctrl_clicks = false;   // a single click with Ctrl held is reported too (wanted())
+
 struct Press { uint64_t clicks; uint8_t button; bool hovered; bool ok; };
 Press read_press(const uint8_t* ev, const void* hitbox, void* window) {
     Press p{};
@@ -263,13 +266,18 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
         vp_log("clicks: press id %llu clicks %llu phase %u back %d", (unsigned long long)(uintptr_t)data,
                (unsigned long long)p.clicks, phase, back);
     }
-    if (phase != kPhaseBubble || (p.clicks < 2 && !back)) return;
 #ifdef __linux__
-    json keys = {{"backspace", back}, {"shift", held.shift}, {"ctrl", held.ctrl}, {"alt", held.alt},
+    const bool ctrl = held.ctrl;
+#else
+    const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+#endif
+    if (phase != kPhaseBubble || (p.clicks < 2 && !back && !(ctrl && g_ctrl_clicks))) return;
+#ifdef __linux__
+    json keys = {{"backspace", back}, {"shift", held.shift}, {"ctrl", ctrl}, {"alt", held.alt},
                  {"meta", held.meta}};   // the Super key
 #else
     json keys = {{"backspace", back}, {"shift", (GetKeyState(VK_SHIFT) & 0x8000) != 0},
-                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0},
+                 {"ctrl", ctrl}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0},
                  {"meta", ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0}};   // JS's metaKey
 #endif
     uint64_t id = (uint64_t)(uintptr_t)data;
@@ -354,7 +362,7 @@ const void* const kUiPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (v
 void __fastcall ui_ctx_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     if (!g_ui_press || phase != kPhaseBubble) return;
     Press p = read_press(ev, hitbox, window);
-    if (!p.ok || !p.hovered || p.button == kButtonLeft) return;
+    if (!p.ok || !p.hovered || p.button != kButtonRight) return;
     SEH_TRY { g_last_press = *(const uint64_t*)(ev + kEvPosition); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     g_ui_press((uint64_t)(uintptr_t)data, 2, p.clicks);
     stop_guarded(app);
@@ -390,7 +398,8 @@ bool wanted() {
 #ifndef __linux__   // no plugin keybinds there yet (click_actions_run_later)
         g_key_rows = cinder_plugin_enabled("QuickReply", false);
 #endif
-        on = g_key_rows || cinder_plugin_enabled("MessageClickActions", false);
+        g_ctrl_clicks = cinder_plugin_enabled("RevealAllSpoilers", false);
+        on = g_key_rows || g_ctrl_clicks || cinder_plugin_enabled("MessageClickActions", false);
     }
     return on;
 }
@@ -754,6 +763,18 @@ bool click_actions_last_press(float* x, float* y) {
     memcpy(x, &v, 4);
     memcpy(y, (const uint8_t*)&v + 4, 4);
     return true;
+}
+
+// A right-click on the bottom `height` px of a Div of Phoenix's is reported as click id `id`, button 2.
+// Nothing in the Div moves, and every other press goes on to what is there.
+bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
+    if (!g_push || !g_fn[S_HOVERED]) return false;
+    g_ui_press = handler;
+    SEH_TRY {
+        return native_div_overlay_bottom(div, height, &add_ctx_listener, &id);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 // Wraps Phoenix's absolutely positioned element in sret (`height` tall, at the bottom of its parent)

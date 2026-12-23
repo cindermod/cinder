@@ -80,7 +80,7 @@ void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
 extern bool cinder_log_refused();                // something else is where vpcore.log should be (core/vpcore.cpp)
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
-extern int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
+bool cinder_js_preview_vencord(const std::string& text, bool from_file);   // core/js.cpp
 #ifdef _WIN32
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -334,7 +334,9 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         return;
     }
     const PluginDef* p = plugin_at(plugin_of(a));
-    if (kind_of(a) == K_ENABLE && p) {
+    if (kind_of(a) == K_ENABLE && p && p->off) {
+        // turned off for this version of Discord: the saved choice stays
+    } else if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
         vp_log("native page: %s enabled -> %d%s", userplugins::log_name(p->name), (int)checked, ok ? "" : " (not saved)");
     } else if (kind_of(a) == K_BOOL && p) {
@@ -349,9 +351,9 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 // ------------------------------------------------------------------ backup & restore
 
 // Vencord's Backup & Restore page: settings as one JSON file. The export has Vencord's backup shape
-// ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups.
-// A Vencord backup goes through the importer (same-name plugins get its
-// enabled state and matching option values). The file dialogs run on their own thread.
+// ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups; of a
+// Vencord backup the page first shows what it would change (slot "import:vencord",
+// js/cinder/vencordImport.js). The file dialogs run on their own thread.
 #ifndef __APPLE__
 std::mutex g_backup_mu;
 std::string g_backup_status;
@@ -441,10 +443,7 @@ DWORD WINAPI backup_thread(LPVOID param) {
                 if (cinder_settings_import(d)) set_backup_status("Settings imported.");
                 else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
             } else {
-                int n = cinder_import_vencord(text);
-                if (n < 0) set_backup_status("That file is not a Cinder or Vencord settings backup.");
-                else if (!cinder_settings_flush()) set_backup_status("Could not save imported settings. Check the Cinder folder.");
-                else set_backup_status("Vencord settings imported into " + std::to_string(n) + " plugin(s).");
+                set_backup_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
             }
         }
     }
@@ -1913,6 +1912,8 @@ std::string backup_status() {
 #endif
 }
 
+void add_slot(DivBuf& root, const std::string& slot);   // below
+
 // Vencord's Backup & Restore tab, as a section: Cinder's settings category has no page left for it
 // (it borrows Phoenix's three staff pages, two on macOS).
 void build_backup(DivBuf& root, const std::string& warning) {
@@ -1923,7 +1924,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
     else info_card(sec, "Settings recovery", {pooled(warning), overwrite}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
-    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.",
+    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too. You see what it would change first.",
               14, 0, g_look.muted);
     space(sec, 4);
     add_label(sec, "Settings Export contains:", 14, 600, g_look.text);
@@ -1943,6 +1944,12 @@ void build_backup(DivBuf& root, const std::string& warning) {
     add_div(sec, b);
     std::string st = backup_status();
     if (!st.empty()) add_label(sec, pooled(st), 14, 0, g_look.muted);
+#ifdef __APPLE__
+    // Nothing is imported unseen.
+    if (!native_tree_style_ok() && ui_inject_slot("import:vencord"))
+        add_label(sec, "This build can't show what the file would change, so nothing was imported.", 14, 0, g_look.muted);
+#endif
+    add_slot(sec, "import:vencord");
     add_div(root, sec);
 }
 
@@ -2334,20 +2341,25 @@ void build_cinder(DivBuf& root) {
 
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
 
-// A COMPONENT setting: the plugin's component, rendered by cinder/ui.js into its slot while the
-// plugin's settings are open.
-void add_component(DivBuf& root, const PluginDef& p, const char* key) {
+// What cinder/ui.js rendered into a slot of these pages; nothing while it is empty.
+void add_slot(DivBuf& root, const std::string& slot) {
 #ifdef __APPLE__
     // Element trees write StyleRefinement fields not all checked on macOS yet (docs/mac-ui-abi.md).
     if (!native_tree_style_ok()) return;
 #endif
-    auto tree = ui_inject_slot(std::string("setting:") + p.name + ":" + key);
+    auto tree = ui_inject_slot(slot);
     if (!tree || !tree->is_object()) return;
     native_tree_set_context(g_app, g_window);
     DivBuf d;
     build_tree(d, *tree, 0, &ui_inject_add_press);
     native_tree_set_context(nullptr, nullptr);
     add_div(root, d);
+}
+
+// A COMPONENT setting: the plugin's component, rendered into its slot while the plugin's settings
+// are open.
+void add_component(DivBuf& root, const PluginDef& p, const char* key) {
+    add_slot(root, std::string("setting:") + p.name + ":" + key);
 }
 
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
@@ -2365,8 +2377,10 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     bool has = !p.options.empty() || !p.components.empty();
     icon_action(head, pooled(std::string("cinder-ex-") + p.name), has ? "Settings" : "CircleInformation",
                 has ? "Settings" : "Info", action(K_EXPAND, i));
-    add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
+    if (p.off) add_label(head, "Off", 14, 600, g_look.muted);   // no switch: the saved choice counts again later
+    else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
     add_div(c, head);
+    if (p.off) add_label(c, p.off, 13, 600, g_look.text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     add_div(r, c);
 }
@@ -2385,6 +2399,7 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
 }
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
+    if (p.off) add_label(c, p.off, 14, 600, g_look.text);
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
@@ -3058,6 +3073,24 @@ bool native_div_append(void* div, void* any) {
     if (!g_ready || !div || !any) return false;
     DivBuf t;
     fn<DivChild>(F_CHILD_ANY)(t.b, div, any);
+    memcpy(div, t.b, kDiv);
+    return true;
+}
+
+// Adds an empty layer to a Div of Phoenix's in place: full width, `height` tall, at the Div's bottom.
+// It is absolutely positioned, so nothing in the Div moves, and does not occlude, so what is under
+// it keeps its hover and clicks. `decorate` gets the layer. False: the Div is unchanged.
+bool native_div_overlay_bottom(void* div, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
+    if (!g_ready || !div || !decorate) return false;
+    DivBuf o, t;
+    column(o, 0);
+    uint8_t* S = style_of(o);
+    if (!S) return false;
+    S[kPosition] = 1;
+    for (int e = 1; e < 4; e++) put_len(S + kInset + 8 * e, 0, 0.0f);   // right, bottom, left
+    put_len(S + kHeight, 0, height);
+    decorate(o.b, ctx);
+    fn<DivChild>(F_CHILD_DIV)(t.b, div, o.b);
     memcpy(div, t.b, kDiv);
     return true;
 }

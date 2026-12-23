@@ -500,7 +500,7 @@ export const TypingStore = {
 // Notification settings per server (Vencord's UserGuildSettingsStore: mutes and notification levels).
 // Levels as Discord's: 0 all messages, 1 only mentions, 2 nothing, 3 not set (the server's default /
 // the server's setting for a channel).
-const guildSettings = new Map();   // guildId ("" for DMs) -> { muted, until, level, suppressEveryone, suppressRoles, channels: Map(channelId -> { muted, until, level }) }
+const guildSettings = new Map();   // guildId ("" for DMs) -> { muted, until, level, suppressEveryone, suppressRoles, flags, channels: Map(channelId -> { muted, until, level }) }
 const activeMute = o => !!o?.muted && (!o.until || Date.parse(o.until) > Date.now());
 function putGuildSettings(e) {
     if (!e) return;
@@ -509,7 +509,7 @@ function putGuildSettings(e) {
         channels.set(c.channel_id, { muted: !!c.muted, until: c.mute_config?.end_time ?? null, level: c.message_notifications ?? 3 });
     guildSettings.set(e.guild_id ?? "", {
         muted: !!e.muted, until: e.mute_config?.end_time ?? null, level: e.message_notifications ?? 3,
-        suppressEveryone: !!e.suppress_everyone, suppressRoles: !!e.suppress_roles, channels,
+        suppressEveryone: !!e.suppress_everyone, suppressRoles: !!e.suppress_roles, flags: e.flags ?? 0, channels,
     });
 }
 const channelOverride = (g, channelId) => g?.channels.get(channelId) ?? g?.channels.get(channels.get(channelId)?.parent_id);
@@ -526,6 +526,10 @@ export const UserGuildSettingsStore = {
     getChannelMessageNotifications: (guildId, channelId) => channelOverride(guildSettings.get(guildId ?? ""), channelId)?.level ?? 3,
     isSuppressEveryoneEnabled: guildId => !!guildSettings.get(guildId ?? "")?.suppressEveryone,
     isSuppressRolesEnabled: guildId => !!guildSettings.get(guildId ?? "")?.suppressRoles,
+    // GuildSettingsFlags.
+    getGuildFlags: guildId => guildSettings.get(guildId ?? "")?.flags ?? 0,
+    // Whether the server shows only the channels you follow ("Show All Channels" is off).
+    isOptInEnabled: guildId => !!(UserGuildSettingsStore.getGuildFlags(guildId) & 16384),
     getName: () => "UserGuildSettingsStore",
 };
 
@@ -766,6 +770,9 @@ const handlers = {
     MESSAGE_ACK(d) { if (d?.channel_id && d.message_id) readStates.set(d.channel_id, d.message_id); },
     MESSAGE_UPDATE(d) { if (messages.get(d.channel_id)?.has(d.id)) putMessage(d); },
     MESSAGE_DELETE(d) { const m = messages.get(d.channel_id)?.get(d.id); if (m) m.deleted = true; },
+    MESSAGE_DELETE_BULK(d) {
+        for (const id of Array.isArray(d?.ids) ? d.ids : []) { const m = messages.get(d.channel_id)?.get(id); if (m) m.deleted = true; }
+    },
     MESSAGE_REACTION_ADD(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, 1); },
     MESSAGE_REACTION_REMOVE(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, -1); },
     // Batched adds (large servers); assumed shape { reactions: [{ emoji, users: [userId], burst }] }.
@@ -1256,6 +1263,10 @@ C.navMenuProps = (navId, a, b) => {
         }
         case "guild-context":
             return { guild: guilds.get(a) ?? { id: a } };
+        case "search-result": {   // a message in the search results (with FullSearchContext on)
+            const message = C.findMessage(a) ?? { id: a, channel_id: b };
+            return { message, channel: channels.get(b) ?? { id: b } };
+        }
         case "dev-context":   // Phoenix's role menu (a role in a profile): Vencord passes the id alone
             return { id: a };
         case "expression-picker": {   // the emoji picker's menu; a = custom emoji id ("0": a standard one), b = animated

@@ -13,7 +13,7 @@
 #include <string>
 
 #include "core/log.h"
-int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
+bool cinder_js_preview_vencord(const std::string& text, bool from_file);   // core/js.cpp
 void native_page_request_redraw();
 
 namespace {
@@ -34,7 +34,8 @@ void write_export(const std::string& file) {
         : "Could not export settings. Check settings.json and choose a separate, writable file.");
 }
 
-// A Cinder backup replaces settings. A Vencord backup goes through the importer.
+// A Cinder backup replaces settings; of a Vencord backup the page shows what it would change first
+// (js/cinder/vencordImport.js).
 void read_import(const std::string& text, bool ok) {
     nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
     if (!ok || !d.is_object()) {
@@ -45,10 +46,7 @@ void read_import(const std::string& text, bool ok) {
         set_status(cinder_settings_import(d) ? "Settings imported."
             : "Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
     } else {
-        int n = cinder_import_vencord(text);
-        set_status(n < 0 ? "That file is not a Cinder or Vencord settings backup."
-                         : !cinder_settings_flush() ? "Could not save imported settings. Check the Cinder folder."
-                         : "Vencord settings imported into " + std::to_string(n) + " plugin(s).");
+        set_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
     }
 }
 }  // namespace

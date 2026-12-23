@@ -20,7 +20,7 @@ Last updated: 2026-12-23
 
 ## Summary
 
-✅ 82 · 🧩 9 · ⚠️ 47 · 🚧 0 · ⌛ 4 · ❌ 18 · 🏠 6 · 🚫 29 · ➖ 2
+✅ 82 · 🧩 9 · ⚠️ 50 · 🚧 0 · ⌛ 4 · ❌ 17 · 🏠 6 · 🚫 29 · ➖ 0
 
 197 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
@@ -32,7 +32,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 
 | Plugin | Status | What it does | Notes |
 |---|:-:|---|---|
-| AccountPanelServerProfile | ⚠️ | Right click your account panel in the bottom left to view your profile in the current server | Right-click the account panel for your server profile; no Prioritize option; off on 2.0.101989 (its account panel is a frame region Cinder does not wrap) |
+| AccountPanelServerProfile | ⚠️ | Right click your account panel in the bottom left to view your profile in the current server | Right-click the account panel for your server profile; no Prioritize option. On 2.0.101989 the menu comes from a layer over the account row: it opened there in a test build at 100 % scaling, the profile it opens is not checked live yet |
 | AddAttachments | ✅ | Allows you to add new attachments while editing messages | Message menu item with a file picker (no hover bar or paste) |
 | AlwaysAnimate | ❌ | Animates anything that can be animated | Triage: needs a render hook for animation gating |
 | AlwaysExpandRoles | ✅ | Always expands the role list in profile popouts | Profile role lists start expanded, collapse button works |
@@ -95,7 +95,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ForceOwnerCrown | ✅ | Force the owner crown next to usernames even if the server is large. | Native: member list rows take the crown from GuildStore's owner (MemberRowProps +0x29e), as Vencord's. Checked: a hoisted Administrator role makes Phoenix hide the crown; the plugin brings it back |
 | FriendInvites | ✅ | Create and manage friend invite links via slash commands (/create friend invite, /view friend invites, /revoke friend invites). | Vencord's three slash commands, run when sent (Phoenix's picker does not list them); needs the multi-word command names in `js/@api/Commands.js` (not checked live) |
 | FriendsSince | 🏠 | Shows when you became friends with someone in their profile | Stock Discord feature now (removed from Vencord) |
-| FullSearchContext | ⚠️ | Makes the message context menu in message search results have all options you'd expect | Plugin menu items on search results; Phoenix's stock items missing |
+| FullSearchContext | ⚠️ | Makes the message context menu in message search results have all options you'd expect | Copy Text and plugin menu items on search results; Reply, reactions and Discord's other items missing. Copy Text not checked live yet |
 | FullUserInChatbox | 🏠 | Shows the full user mention (name, colour) in the message box instead of plain text | Stock Discord feature now (removed from Vencord) |
 | GameActivityToggle | ✅ | Adds a button next to the mic and deafen button to toggle game activity. Right click it to toggle Spotify activity. | Ported |
 | GifPaste | ⚠️ | Makes picking a gif in the gif picker insert a link into the chatbox instead of instantly sending it | Picking a GIF in the chat box's picker takes Phoenix's own Shift+click path: the link goes into the message box (after a space if the text doesn't end in one), nothing is sent. Windows only. Complete, waits for a live check. Whether the picker closes is not checked live yet |
@@ -104,11 +104,11 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | HideMedia | ✅ | Hide attachments and embeds for individual messages via hover button | Was HideAttachments. "Hide Media" / "Show Media" in the message menu (Vencord's hover button); kept across restarts |
 | IgnoreActivities | ✅ | Ignore activities from showing up on your status ONLY. You can configure which ones are specifically ignored from the Registered Games and Activities tabs, or use the general settings below | Filters outgoing presence; id/name list instead of per-game toggles |
 | iLoveSpam | ✅ | Do not hide messages from 'likely spammers' | Clears the spammer flag in new, edited and history messages |
-| ImageFilename | ❌ | Display the file name of images & GIFs as a tooltip when hovering over them | Triage: tooltip UI only |
+| ImageFilename | ⚠️ | Display the file name of images & GIFs as a tooltip when hovering over them | A small line under the message, not a tooltip. Not checked live yet |
 | ImageLink | ✅ | Never hide image links in messages, even if it's the only content | The link stays shown above its image or gif, in replies too; Windows only, messages checked live, replies and message requests not yet |
 | ImageZoom | ❌ | Lets you zoom in to images and gifs. Use scroll wheel to zoom in and shift + scroll wheel to increase lens radius / size | Triage: needs an image viewer render hook |
 | ImplicitRelationships | ⚠️ | Shows your implicit relationships in the Friends tab. | The list is in the plugin's settings instead of the Friends tab (Phoenix's Friends page takes no new section): the people Discord's affinities say you talk to most who aren't friends, blocked, pending or ignored, by affinity or by name, with Message and Profile. Not checked live yet |
-| IrcColors | ➖ | Makes username colors in chat unique, like in IRC clients | Triage: portable by painting author names |
+| IrcColors | ⚠️ | Makes username colors in chat unique, like in IRC clients | The name above a message, with Vencord's colours and settings; one that can't be read on the chat's background is made lighter or darker. Not the member list yet, and names with a gradient keep it. Windows only (2.0.101989). Seen live there, its settings not yet |
 | JumpToTop | ✅ | Adds a button to jump to the first message in a channel | Up arrow in the chat bar (Phoenix's channel header has no plugin slot); opens the first message through Phoenix's discord:// handler. Not checked live yet |
 | KeepCurrentChannel | ✅ | Attempt to navigate to the channel you were in before switching accounts or loading Discord. | Reopens the saved channel at start through Phoenix's discord:// handler, once the channel is known. Checked live on 2.0.101989 |
 | LoadingQuotes | ⚠️ | Replace Discords loading quotes | Quotes in the connecting screen's "Did you know" tip; Windows only, not checked live yet |
@@ -167,7 +167,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | RelationshipNotifier | ✅ | Notifies you when a friend, group chat, or server removes you. | Ported |
 | ReplaceGoogleSearch | ✅ | Replaces the Google search with different Engine(s) | Searches the whole message text (no text selection on Phoenix) |
 | ReplyTimestamp | ✅ | Shows a timestamp on replied-message previews | Native: "Name [6:39 PM]" on reply previews (calendar format on other days, Phoenix's 12/24 h clock); the time sits inside the name, so it takes the name's colour |
-| RevealAllSpoilers | ➖ | Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click | Not started; needs a Ctrl+click hook on spoilers |
+| RevealAllSpoilers | ⚠️ | Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click | Ctrl+click on a message with spoilers, Ctrl+Shift+click for the channel's last 100 messages and the clicked one, or "Reveal Spoilers" in the message menu, until you open another channel. Spoilers in text, not images and files. Windows only (2.0.101989). Checked live there |
 | ReverseImageSearch | ✅ | Adds ImageSearch to image context menus | Ported |
 | ReviewDB | ⚠️ | Review other users (Adds a new settings to profiles) | View Reviews in the user and server menus and a profile's "..." menu opens the reviews modal; reviews have Discord's markdown. Logged in (asks first, in the modal or settings): write, vote, delete, report, block, new-review and ReviewDB notices. No profile card (native). Markdown, badge names on hover and the profile menu not checked live yet |
 | RoleColorEverywhere | ⚠️ | Adds the top role color anywhere possible | Voice list, mentions, role headers; not reactors, polls, message text |
@@ -200,7 +200,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ThemeAttributes | 🚫 | Adds data attributes to various elements for theming purposes | CSS only |
 | Translate | ✅ | Translate messages with Google Translate, DeepL or Kagi. | Accessory, modal, Auto Translate; no Shift+click |
 | TypingIndicator | ⚠️ | Adds an indicator if someone is typing on a channel. | Dots on voice rows; text rows mostly miss typing; not on macOS |
-| TypingTweaks | ⚠️ | Show avatars and role colours in the typing indicator | Role colours, avatars, several-typers text (its names have avatars, not checked live yet, but no role colours); only colours on macOS |
+| TypingTweaks | ⚠️ | Show avatars and role colours in the typing indicator | Role colours, avatars, several-typers text with avatars and, on Windows, role colours on its names (not checked live yet); only colours on macOS |
 | Unindent | ✅ | Trims leading indentation from codeblocks | Ported |
 | UnlockedAvatarZoom | ❌ | Allows you to zoom in further in the image crop tool when changing your avatar | Triage: avatar crop tool UI |
 | UnsuppressEmbeds | ✅ | Allows you to unsuppress embeds in messages | Ported |
@@ -264,7 +264,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 |---|:-:|---|
 | Cinder pages in Discord's settings | ✅ | "Cinder" row in User Settings (or Ctrl+Shift+F10): Cinder, Plugins, Themes |
 | Plugin settings | ✅ | Per-plugin settings modals from `definePluginSettings` |
-| Backup and Restore | ✅ | Export to a file; import a Cinder or a Vencord settings backup |
+| Backup and Restore | ✅ | Export to a file; import a Cinder or a Vencord settings backup, which shows its changes first |
 | Settings footer | ✅ | "Cinder X.Y.Z (commit)" under Discord's build line, like Vencord's row |
 | Themes page on macOS | ⌛ | Needs another settings page source on macOS (only Cinder and Plugins are borrowed) |
 | Cloud settings sync | ➖ | Vencord's SettingsSync; nothing in Cinder yet |

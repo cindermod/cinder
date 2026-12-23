@@ -338,7 +338,6 @@ export default definePlugin({
     name: "MessageLogger",
     description: "Temporarily logs deleted and edited messages",
     authors: [Devs.rushii, Devs.Ven, Devs.AutumnVN, Devs.Nickyux, Devs.Kyuuhachi, Devs.sadan, Devs.f3tch, Devs.Cinder],
-    enabledByDefault: true,
     settings,
     hidesMenuItems: buttonsToRemove,
 

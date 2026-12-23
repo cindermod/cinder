@@ -6151,6 +6151,36 @@ def _ring_command(run):
     return sets.get(0) == ("mov", "0x8000000000000000") and vol[0] == "movss" and vol[1].startswith("xmm")
 
 
+def _spoiler_is_open(img):
+    """RevealAllSpoilers (ui/spoilers.cpp): whether a spoiler was opened, is_open(set*, key*) -> bool with
+    key {u64 message id, u16 index}, 0xa007393 on 2.0.101989. It is a hash set's lookup (entries of
+    0x10 bytes compared as that key), checked whole. The message text (chat-timeline-view's text.rs)
+    asks it through a small function that first looks at "all spoilers are open". Another set with such a
+    key could share the lookup, so it has to have the five callers it was read with, each building the
+    key right before."""
+    what = "spoiler_is_open"
+    fn = _one(find_pattern(img, "56 57 48 83 ec 28 48 83 79 18 00 0f 84 9b 00 00 00 48 89 d6 48 89 cf 48 83 c1 20 e8 ?? ?? ?? ?? "
+              "48 89 c1 48 c1 e9 39 48 8b 17 4c 8b 47 08 66 0f 6e c1 66 0f 60 c0 f2 0f 70 c0 00 66 0f 70 c0 44 4c 8b 0e 44 0f b7 56 08 "
+              "45 31 db 66 0f 76 c9 4c 21 c0 f3 0f 6f 14 02 66 0f 6f da 66 0f 74 d8 66 0f d7 f3 85 f6 74 2c 0f bc ce 48 01 c1 4c 21 c1 "
+              "48 c1 e1 04 48 89 d7 48 29 cf 4c 3b 4f f0 75 09 b1 01 66 44 3b 57 f8 74 25 8d 4e ff 66 21 f1 89 ce 75 d4 66 0f 74 d1 "
+              "66 0f d7 ca 85 c9 75 0d 4c 01 d8 48 83 c0 10 49 83 c3 10 eb a3 31 c9 89 c8 48 83 c4 28 5f 5e c3"), f"{what}: the lookup")
+    ask = _one(find_pattern(img, "48 83 ec 38 b0 01 80 b9 ?? ?? 00 00 00 75 21 48 8b 89 ?? ?? 00 00 48 83 c1 10 48 8d 44 24 28 "
+               "48 89 10 66 44 89 40 08 48 89 c2 e8 ?? ?? ?? ?? 90 48 83 c4 38 c3"), f"{what}: the text's question")
+    if ask not in _callers(img, fn):
+        raise PatchError(f"{what}: {ask:#x} does not ask {fn:#x}")
+    sites = _call_sites(img, fn)
+    if len(sites) != 5 or _jmp_sites(img, fn):
+        raise PatchError(f"{what}: {fn:#x} has {len(sites)} callers, not the 5 that ask for spoilers")
+    for site in sites:
+        run = "; ".join(f"{x.mnemonic} {x.op_str}" for x in _last_run(img, site)[-6:])
+        key = re.search(r"mov qword ptr \[(r\w+)\], r\w+; mov word ptr \[\1 \+ 8\], \w+", run)
+        if not key or (key[1] != "rdx" and f"mov rdx, {key[1]}" not in run[key.end():]):
+            raise PatchError(f"{what}: the call at {site:#x} builds another key")
+    if not any("discord-desktop-chat-timeline-view/src\\text.rs" in r for f in _callers(img, ask) for r in func_refs(img, f)):
+        raise PatchError(f"{what}: the message text does not ask {ask:#x}")
+    return fn
+
+
 def _channel_list_click(img):
     """VoiceChatDoubleClick (ui/channel_click.cpp): what Phoenix runs for a click on a channel in a
     server's channel list, click(window, app, row, event), 0x3c14e66 on 2.0.101989. The row's builder
@@ -8123,6 +8153,7 @@ SYMBOLS.append(("message_requests_count", lambda img: _pending_counts(img)["mess
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # NotificationVolume: the play of a bundled in-app sound on the audio thread (its volume is scaled)
+SYMBOLS.append(("spoiler_is_open", _spoiler_is_open, "discord.exe"))
 SYMBOLS.append(("channel_list_click", _channel_list_click, "discord.exe"))
 SYMBOLS.append(("composer_sticker_draft", _composer_sticker_draft, "discord.exe"))
 

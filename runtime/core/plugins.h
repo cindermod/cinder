@@ -34,10 +34,12 @@ struct PluginDef {
     // COMPONENT settings (Vencord's OptionType.COMPONENT): drawn by the plugin's own component as
     // an element tree in UI slot "setting:<plugin>:<key>" (cinder/ui.js), after the options.
     std::vector<const char*> components;
-    bool enabledByDefault = true;
+    bool enabledByDefault = false;          // no plugin that comes with Cinder starts on (test/defaults_test.mjs)
     // Vencord's start(): runs once at load, after the core hooks. Register patches here
     // (context menus, gateway handlers); they only take effect while the plugin is enabled.
     void (*start)() = nullptr;
+    // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
+    const char* off = nullptr;
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);
@@ -61,6 +63,8 @@ struct NativePatch {
 };
 // Runs every registered NativePatch's install() (only the portable ones when portable_only).
 void cinder_install_native_patches(bool portable_only = false);
+// The plugins whose native side is left out by it (core/broken.h).
+void cinder_native_patches_skip(bool (*skip)(const char* plugin));
 #if defined(_M_ARM64)
 // Installs none and logs which plugins' native sides stay off, and why (Windows ARM64).
 void cinder_log_native_patches_skipped(const char* why);

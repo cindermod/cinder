@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include "json.hpp"
@@ -26,10 +27,17 @@ struct Tables {
     std::map<std::string, Symbol, std::less<>> syms;
     std::map<std::string, int64_t, std::less<>> fields;
     std::string build;
+    std::set<std::string, std::less<>> blocked;   // cinder_symbol_block: kept when a map is loaded
 };
 static Tables& tables() { static Tables t; return t; }
 
+static bool blocked(const char* name) {
+    return tables().blocked.find(std::string_view(name)) != tables().blocked.end();
+}
+void cinder_symbol_block(const std::string& name) { tables().blocked.insert(name); }
+
 static bool find_symbol(const char* name, Symbol& out) {
+    if (blocked(name)) return false;
     auto it = tables().syms.find(std::string_view(name));
     if (it == tables().syms.end()) return false;
     out = it->second;
@@ -121,6 +129,11 @@ std::string cinder_symbol_head(const char* name) {
 uint8_t* cinder_symbol(const char* name) {
     if (uint8_t* b = builtin_symbol(name)) return b;
     Symbol s;
+    if (blocked(name)) {
+        vp_log("symbol %s: turned off for this version of Discord", name);
+        cinder_health("symbol", name, false, "turned off for this version of Discord until Cinder is updated");
+        return nullptr;
+    }
     if (!g_exe || !find_symbol(name, s)) {
         vp_log("symbol %s: not in symbol map", name);
         cinder_health("symbol", name, false, "not in the symbol map");

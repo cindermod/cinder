@@ -44,6 +44,7 @@
 #include "core/context_menu.h"
 #include "core/plugins.h"
 #include "core/js.h"
+#include "core/broken.h"
 #include "core/symbols.h"
 #include "core/gateway_events.h"
 
@@ -411,6 +412,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     std::string json;
     if (!read_map(module_dir(self) + L"/vp-symbols.json", &json)) return;
     cinder_symbols_load(std::move(json), exe);
+    cinder_broken_apply(g_dir);
     g_map_loaded = true;
     if (MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return;
     g_mh_ready = true;
@@ -492,9 +494,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // The connecting screen shows its first tip while the plugins below still start: its hook
         // goes in first, with the quotes saved last time (core/loading_quotes.cpp).
         early_hooks((HMODULE)self, exe);
-#elif !defined(__APPLE__)
+#else
+        cinder_broken_apply(dir);   // (the constructor loaded the map)
+#ifndef __APPLE__
         // What Discord sends: a login that isn't seen isn't filtered. (The conditions are those for every hook, below.)
         if (g_map_early && g_crash_off && MH_Initialize() == MH_OK) { g_mh_ready = true; gateway_out_install(); }
+#endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
@@ -516,6 +521,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         std::string json;
         if (!read_map(map, &json)) { vp_log("no symbol map beside vpcore.dll"); return 0; }
         cinder_symbols_load(std::move(json), exe);
+        cinder_broken_apply(g_dir);
     }
 #endif
     if (!g_mh_ready) {   // Linux: platform/linux/keys.cpp may have done it already
@@ -615,6 +621,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
     { extern bool channel_list_install(); channel_list_install(); }
+    // Opened spoilers: only on the builds it lists itself.
+    { extern bool spoilers_install(); spoilers_install(); }
     // Clicks on channel rows: only on the builds it lists itself.
     { extern bool channel_click_install(); channel_click_install(); }
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,

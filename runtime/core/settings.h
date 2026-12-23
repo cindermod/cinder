@@ -9,6 +9,10 @@
 // Defaults come from the plugin registry (plugins.h). Re-read automatically when the file changes.
 void cinder_settings_init(const std::filesystem::path& path);
 bool cinder_plugin_enabled(const char* plugin, bool def);
+// Off for as long as this Discord runs, whatever is saved: cinder_plugin_enabled says no from here
+// on. The saved choice stays (core/broken.h).
+void cinder_plugin_block(const std::string& plugin);
+bool cinder_plugin_blocked(const char* plugin);
 bool cinder_setting_bool(const char* plugin, const char* key, bool def);
 // Raw value of plugins.<plugin>.<key>, null when unset.
 nlohmann::json cinder_setting(const char* plugin, const char* key);

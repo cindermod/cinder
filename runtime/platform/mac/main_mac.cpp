@@ -4,6 +4,7 @@
 #include "core/js.h"
 #include "core/platform.h"
 #include "core/settings.h"
+#include "core/broken.h"
 #include "core/symbols.h"
 #include <MinHook.h>
 #include <dlfcn.h>
@@ -156,6 +157,7 @@ void install_hooks() {
 void cinder_main() {
     if (cinder_dir().empty()) return;
     cinder_settings_init(cinder_dir() / "settings.json");
+    cinder_broken_apply(cinder_dir());   // (the constructor loaded the map)
     msglog_open(cinder_dir() / "msglog.jsonl");
     // What Discord sends, before the plugins load: a login that isn't seen isn't filtered (core/js.cpp).
     if (g_have_map && g_crash_reports_off && MH_Initialize() == MH_OK && !getenv("CINDER_GW_PASSTHRU")) gateway_out_install();

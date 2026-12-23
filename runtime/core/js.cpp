@@ -11,6 +11,7 @@
 // clicks are queued to the "cinder-js" thread, which also runs timers and promise jobs; only menu
 // building (UI thread, synchronous by nature) calls in directly. Each call has a time budget
 // enforced by the interrupt handler, so a looping plugin cannot freeze Phoenix.
+#include "core/broken.h"
 #include "core/js.h"
 #include "core/notice_id.h"
 #include "core/rest.h"
@@ -94,6 +95,7 @@ void native_page_set_option_state(const std::string& plugin, const std::vector<s
 
 bool ui_open_deep_link(const std::string& url);   // ui/navigate.cpp; platform/mac/unported_mac.cpp (__native.navigate)
 
+bool spoilers_reveal(const std::vector<uint64_t>& ids);   // ui/spoilers.cpp
 // In the binary as text, "CINDER-QUICKJS-COMMIT:<40 hex>[-dirty]": tools/release.py refuses a build
 // whose QuickJS isn't the submodule's commit. External, so the whole string is kept.
 extern "C" const char cinder_qjs_commit_mark[] = "CINDER-QUICKJS-COMMIT:" CINDER_QJS_COMMIT;
@@ -813,6 +815,33 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     vp_log("js: datastore.json could not be read, kept as %s", name.c_str());
     return JS_NewStringLen(ctx, name.data(), name.size());
 }
+// settingsBackup(): the settings as they are now, in a new file next to settings.json, in the form
+// Import Settings takes back. The file's path once it was read back whole, else false.
+JSValue n_settings_backup(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const std::filesystem::path dir = g_user_dir.parent_path();
+    std::string text, copy;
+    if (!cinder_settings_flush() || !plat::read_file(dir / "settings.json", text)) {
+        vp_log("settings: no copy made, settings.json could not be saved or read");
+        return JS_FALSE;
+    }
+    json now = json::parse(text, nullptr, false);
+    if (!now.is_object()) { vp_log("settings: no copy made, settings.json is damaged"); return JS_FALSE; }
+    const std::string out = json{{"cinder", 1}, {"settings", now}}.dump(4);
+    const auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::filesystem::path file;
+    std::error_code ec;
+    for (int i = 0; i < 100; i++) {   // never over a copy made before
+        file = dir / ("cinder-settings-before-import-" + std::to_string(secs) + (i ? "-" + std::to_string(i) : "") + ".json");
+        if (!std::filesystem::exists(file, ec)) break;
+    }
+    if (ec || std::filesystem::exists(file, ec) || !plat::write_file_atomic(file, out) || !plat::read_file(file, copy) || copy != out) {
+        vp_log("settings: the copy could not be written");
+        return JS_FALSE;
+    }
+    const std::string path = ustr(file);
+    vp_log("settings: copied before an import");
+    return JS_NewStringLen(ctx, path.data(), path.size());
+}
 JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string s = arg_str(ctx, argv[0]);
@@ -943,6 +972,19 @@ JSValue n_request_redraw(JSContext*, JSValueConst, int, JSValueConst*) {
     return JS_UNDEFINED;
 }
 
+// __native.revealSpoilers(ids): the messages whose text spoilers are open, a JSON list of ids that replaces
+// the one before ("[]": none). False when this build can't (ui/spoilers.cpp).
+JSValue n_reveal_spoilers(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    json j = argc < 1 ? json() : json::parse(arg_str(ctx, argv[0]), nullptr, false);
+    if (!j.is_array()) return JS_FALSE;
+    std::vector<uint64_t> ids;
+    for (const json& v : j)
+        if (v.is_string()) ids.push_back(strtoull(v.get_ref<const std::string&>().c_str(), nullptr, 10));
+    if (!spoilers_reveal(ids)) return JS_FALSE;
+    native_page_request_redraw();
+    return JS_TRUE;
+}
+
 // __native.decorationsChanged(): what decorators show changed (e.g. a presence, for
 // PlatformIndicators). The native caches of decorator answers (message headers, member and DM rows)
 // drop what they hold, and Phoenix's windows draw again, so rows update without a hover or click.
@@ -973,7 +1015,7 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
-// before hostInfo. Nothing about the account or the user is in it.
+// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
 // in): js/cinder.js's feature "message.cancel".
 std::atomic<bool> g_composer_at_enter{false};
@@ -998,7 +1040,10 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 #else
     const char* arch = "unknown";
 #endif
-    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"}";
+    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
+    const BrokenList& off = cinder_broken();
+    if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
+    s += "}";
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
 
@@ -1090,7 +1135,7 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
@@ -1104,6 +1149,7 @@ void install_native() {
         {"loadingQuotes", n_loading_quotes, 1},
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
+        {"settingsBackup", n_settings_backup, 0},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
@@ -1534,6 +1580,10 @@ void register_plugins() {
         d.description = keep(p.value("description", ""));
         for (const json& a : p["authors"]) d.authors.push_back(keep(a.get<std::string>()));
         d.enabledByDefault = p.value("enabledByDefault", false);
+        if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off
+            d.off = keep(p["off"].get<std::string>());
+            cinder_plugin_block(d.name);
+        }
         for (const json& o : p["options"]) {
             int t = o.value("type", -1);
             OptionType ot;
@@ -1780,7 +1830,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/fallbackNames\"; import \"cinder/userplugins\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/vencordImport\"; import \"cinder/offNotice\"; import \"cinder/fallbackNames\"; import \"cinder/userplugins\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;
@@ -1817,6 +1867,14 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         g_loaded_ms = plat::now_ms();
     }
     g_plugins_loaded.store(true, std::memory_order_release);
+    return true;
+}
+
+// A Vencord settings export to show on Cinder's page (js/cinder/vencordImport.js), which imports it
+// only when the user says so there. False when JS is off: nothing can show or import it.
+bool cinder_js_preview_vencord(const std::string& text, bool from_file) {
+    if (!g_ctx || text.size() > 32u * 1024 * 1024) return false;
+    post([text, from_file] { call_cinder("previewVencordImport", {text, from_file ? "file" : "page"}); });
     return true;
 }
 
@@ -2085,6 +2143,20 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
     return true;
 }
 
+// The colour of that name: plugins' userColor("author", { guildId, userId, name, colored }), colored:
+// Phoenix has a role colour for it. As above. rgb: 0xRRGGBB, -1 to keep Phoenix's, -2 author not known yet.
+bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    std::string id = std::to_string(message_id);
+    json message = json::parse(msglog_message_json(id), nullptr, false);
+    if (!message.is_object()) message = {{"id", id}};
+    JsScope js(20);
+    std::string r = call_cinder("authorColor", {message.dump(), name, colored ? "1" : ""});
+    *rgb = r.empty() ? -1 : r == "\x01" || r == "?" ? -2 : (int32_t)strtol(r.c_str(), nullptr, 10);
+    return true;
+}
+
 // The name a server's channel list shows for a channel (ui/channel_list.cpp), while Phoenix draws:
 // never waits for the JS runtime (false when busy). out: "" keeps Phoenix's name.
 bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out) {
@@ -2112,6 +2184,16 @@ bool cinder_js_typing_several(std::string& out) {
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("typingSeveral", {});
+    return true;
+}
+
+// Who the two names in that text are: "length,colour,length,colour" (UTF-8 bytes; -1: no colour), "" when it isn't
+// clear. Phoenix's UI thread, while it paints: false when JS is busy.
+bool cinder_js_typing_several_names(const std::string& text, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(10);
+    out = call_cinder("typingSeveralNames", {text});
     return true;
 }
 

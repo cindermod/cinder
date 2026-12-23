@@ -7,6 +7,8 @@
 #include "core/settings.h"
 #include "json.hpp"
 #include <windows.h>
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <future>
@@ -91,6 +93,21 @@ int main() {
         if (!n || !n->portable) { check(false, h); }
     }
     check(true, "native helpers registered and portable (macOS can call them)");
+
+    // ---- Off until somebody turns it on ---------------------------------------------------------
+    {
+        const char* CREATE = R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"101","channel_id":"909","content":"first","author":{"id":"42","username":"alice"}}})J";
+        const char* EDIT = R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"101","channel_id":"909","content":"second","edited_timestamp":"2026-12-14T01:01:00Z","author":{"id":"42","username":"alice"}}})J";
+        const char* DEL = R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"101","channel_id":"909"}})J";
+        check(!PluginDef{}.enabledByDefault, "a plugin that says nothing is off");
+        feed("MESSAGE_CREATE", CREATE);
+        feed("MESSAGE_UPDATE", EDIT);
+        check(entry("909", "101").is_null() && feed("MESSAGE_DELETE", DEL).empty(), "nobody chose: nothing is kept");
+        settings("");
+        feed("MESSAGE_CREATE", CREATE);
+        feed("MESSAGE_UPDATE", EDIT);
+        check(!entry("909", "101").is_null() && !feed("MESSAGE_DELETE", DEL).empty(), "turned on: edits and deletes are kept");
+    }
 
     // ---- Other people's messages ----------------------------------------------------------------
     check(feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","s":5,"op":0,"d":{"id":"111","channel_id":"900","guild_id":"800","content":"hello there","timestamp":"2026-12-14T01:00:00Z","author":{"id":"42","username":"alice","global_name":"Alice"},"attachments":[{"id":"1","filename":"cat.png","url":"https://cdn/cat.png","size":123}],"embeds":[],"mentions":[{"id":"7"}]}})J").empty(), "create passes through");
@@ -231,8 +248,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 17 && s.deletes_logged == 10 && s.deletes_uncached == 1 && s.edits_logged == 10 && s.parse_errors == 1 &&
-          s.frames_rewritten == 10 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 18 && s.deletes_logged == 11 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
+          s.frames_rewritten == 11 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
@@ -344,6 +361,99 @@ int main() {
         // an id that is only the user's
         event("READY", {{"user", {{"id", "61"}}}});
         check(logged("924", "45") && logged("922", "51") && !logged("922", "61"), "READY: replaces what the one before set");
+
+        // ---- Since 2.0.101989 the server that is open at start comes ahead of READY, and READY has it
+        // without its channels
+        auto server = [](const char* id, const char* channel, const char* thread, const char* parent) {
+            return json{{"id", id}, {"channels", {{{"id", channel}, {"parent_id", parent}}}}, {"threads", {{{"id", thread}, {"parent_id", parent}}}}};
+        };
+        auto ready = [&] { event("READY", {{"user", {{"id", "61"}}}, {"guilds", {{{"id", "g4"}}, server("g5", "932", "933", "777")}}}); };
+        event("GUILD_CREATE", server("g6", "934", "935", "777"));
+        event("INITIAL_GUILD", server("g4", "930", "931", "777"));
+        check(!logged("930", "45"), "INITIAL_GUILD: its channels get their parents before READY");
+        ready();
+        check(!logged("930", "45") && !logged("931", "45"), "INITIAL_GUILD, then READY: its channels and threads keep their parents");
+        check(!logged("932", "45") && !logged("933", "45") && logged("934", "45"), "INITIAL_GUILD, then READY: READY's own servers, and nothing older");
+        ready();
+        check(logged("930", "45") && !logged("932", "45"), "a second READY without an INITIAL_GUILD forgets it");
+        event("INITIAL_GUILD", server("g4", "930", "931", "777"));
+        event("CHANNEL_UPDATE", {{"id", "930"}, {"parent_id", nullptr}});
+        ready();
+        check(logged("930", "45") && !logged("931", "45"), "INITIAL_GUILD: a channel moved before READY stays where it is");
+        feed("INITIAL_GUILD", R"J({"t":"INITIAL_GUILD","op":0,"d":{"id":"g4","channels":[{"id":"931")J");
+        ready();
+        check(logged("931", "45"), "INITIAL_GUILD: a broken frame brings nothing");
+
+        // ---- ignoreChannels set after the servers came
+        settings("");
+        event("INITIAL_GUILD", server("g4", "940", "941", "777"));
+        ready();
+        event("GUILD_CREATE", server("g7", "942", "943", "777"));
+        check(logged("940", "45") && logged("942", "45"), "ignoreChannels empty: everything is logged");
+        settings(R"("ignoreChannels":"777")");
+        check(!logged("940", "45") && !logged("941", "45") && !logged("942", "45") && !logged("943", "45"),
+              "ignoreChannels set later: the servers that came before count too");
+    }
+
+    // ---- The histories are asked for several times a second to be drawn. That must cost what the few
+    // messages with one cost, not what all cached messages do.
+    {
+        settings("");
+        create("3000", "45", "old");
+        edit("3000", "45", "new");
+        auto took = [] {
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < 200; i++) msglog_entries_json("900"), msglog_history_ids("900");
+            return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 200;
+        };
+        cinder_defer_drain();
+        const double few = took();
+        for (int i = 0; i < 4800; i++) create(std::to_string(400000 + i).c_str(), "45", "nothing special");
+        cinder_defer_drain();
+        const double many = took();
+        printf("     asked for the histories: %.1f us with %zu cached messages fewer, %.1f us now\n", few, (size_t)4800, many);
+        check(!entry("900", "3000").is_null() && many < few * 10, "4,800 more cached messages don't make asking for the histories slower");
+        for (int i = 0; i < 300; i++) create(std::to_string(500000 + i).c_str(), "45", "newer");
+        cinder_defer_drain();
+        check(entry("900", "3000").is_null() && msglog_history_ids("900").empty(), "a message that fell out of the cache has no history any more");
+        create("3001", "45", "old");
+        edit("3001", "45", "new");
+        msglog_clear_history("3001", false);
+        check(msglog_history_ids("900").empty(), "nor has one whose history was cleared");
+        edit("3001", "45", "newer");
+        check(msglog_history_ids("900") == std::vector<std::string>{"3001"}, "until it is edited again");
+    }
+
+    // Random messages, edits, deletes, clearings and loaded history: the ids with a history are the ones that asking
+    // about every single message gives.
+    {
+        unsigned seed = 1, wrong = 0;
+        auto rnd = [&](unsigned n) { seed = seed * 1103515245 + 12345; return (seed >> 16) % n; };
+        for (int i = 0; i < 20000 && wrong < 3; i++) {
+            const std::string id = std::to_string(600000 + rnd(60));
+            switch (rnd(7)) {
+                case 0: case 1: create(id.c_str(), "45", "a"); break;
+                case 2: case 3: edit(id.c_str(), "45", rnd(2) ? "b" : "c"); break;
+                case 4: del(id.c_str()); break;
+                case 5: msglog_clear_history(id, rnd(2)); break;
+                case 6: msglog_remember(json::array({{{"id", id}, {"channel_id", "900"}, {"content", "old"}, {"author", {{"id", "45"}}}}})); break;
+            }
+            if (i % 20) continue;
+            cinder_defer_drain();
+            auto quick = msglog_history_ids("900");
+            std::sort(quick.begin(), quick.end());
+            std::vector<std::string> slow;
+            for (int k = 0; k < 60; k++) {
+                const std::string one = std::to_string(600000 + k);
+                const auto st = msglog_menu_state(one);
+                if (st.deleted || st.edited) slow.push_back(one);
+            }
+            quick.erase(std::remove_if(quick.begin(), quick.end(), [](const std::string& q) { return q.size() != 6 || q[0] != '6'; }), quick.end());
+            json drawn = parse(msglog_entries_json("900"));
+            for (const std::string& s : slow) wrong += !drawn.contains(s);
+            wrong += quick != slow;
+        }
+        check(!wrong, "20,000 random changes: the same histories as from asking about every message");
     }
 
     settings(R"("logToFile":true)");

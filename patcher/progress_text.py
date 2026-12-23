@@ -266,6 +266,8 @@ DESCRIPTIONS = {
     "channel_list_label": "the channel list names",
     "channel_list_item": "the channel list rows",
     "channel_list_click": "clicks on channels",
+    # Opened spoilers
+    "spoiler_is_open": "opened spoilers",
     # Native plugins
     "slider_new": "the slider widget",
     "volume_to_slider_position": "the volume slider scale",
