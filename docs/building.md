@@ -160,8 +160,13 @@ line then says not to share it.
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
 | C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
+| Native tests on Windows (after `runtime\build.cmd`) | `python runtime\test\run_all.py` |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
+
+Run `python runtime\test\run_all.py` before every Windows release: CI has no Windows job. It builds and runs each native test
+and fails on one that is red, doesn't build or isn't in its lists. The tests that delete or strain something are skipped with
+the reason; `--vm` runs them too, only in a virtual machine for tests.
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
