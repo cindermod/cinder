@@ -788,14 +788,16 @@
     // Whether a saved value can be this option's (core/plugins.h option_fits says the same of a native reader's;
     // test/odd_settings.json has the cases). Text for a switch, a choice that is gone: settings.json can be edited, or
     // from another version. A kind without a type (CUSTOM, BIGINT, COMPONENT) is the plugin's own to check.
+    const choiceIs = (choice, value) => choice === value
+        || (typeof choice === "bigint" ? String(choice) === value   // (describe() names it so on the settings page)
+            : typeof value === "object" && JSON.stringify(choice) === JSON.stringify(value));
     function optionFits(def, value) {
         switch (def?.type) {
             case OptionType.STRING: return typeof value === "string";
             case OptionType.NUMBER: case OptionType.SLIDER: return typeof value === "number";
             case OptionType.BOOLEAN: return typeof value === "boolean";
             case OptionType.SELECT:
-                return !Array.isArray(def.options) || !def.options.length
-                    || def.options.some(o => o.value === value || (typeof value === "object" && JSON.stringify(o.value) === JSON.stringify(value)));
+                return !Array.isArray(def.options) || !def.options.length || def.options.some(o => choiceIs(o.value, value));
             default: return true;
         }
     }

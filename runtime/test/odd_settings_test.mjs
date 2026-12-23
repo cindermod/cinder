@@ -13,9 +13,10 @@ const C = bootCinder({
         const all = [...stored].filter(([k]) => k.startsWith(`${p}.`)).map(([k, v]) => [k.slice(p.length + 1), JSON.parse(v)]);
         return all.length ? JSON.stringify(Object.fromEntries(all)) : undefined;
     },
-});
+}, { allowErrors: /^Undescribed: can't be described/ });
 const [{ default: Ignore }, { default: Toggle }, { default: NoTrack }, S] =
     await bundle(["plugins/ignoreActivities", "plugins/gameActivityToggle", "plugins/noTrack", "@api/Settings"]);
+const tried = f => { try { return f(); } catch (e) { return `throws ${e.message}`; } };
 const show = v => v === undefined ? "undefined" : JSON.stringify(v);
 
 // ---- the rule, for each kind of option
@@ -44,6 +45,26 @@ check("never set: undefined in Settings.plugins, as before", show(S.Settings.plu
 saved("Elsewhere", { o: "x" });
 check("a plugin or a key nobody defined is read as it is", S.Settings.plugins.Elsewhere.o, "x");
 
+// ---- a plugin of the user's own, with choices that JSON has no form for (describe_test.mjs)
+{
+    const settings = S.definePluginSettings({
+        pick: { type: 4, description: "", options: [{ label: "none", value: 0n, default: true }, { label: "one", value: 1n }, { label: "two", value: 2 }] },
+        self: { type: 3, description: "", default: true, ifUnreadable: 5n },
+    });
+    C.definePlugin({ name: "Own", description: "", authors: [], settings });
+    const pick = v => { saved("Own", { pick: v }); return tried(() => String(settings.store.pick)); };
+    check("a BigInt choice is saved as text, and read", [pick("1"), pick(2)], ["1", "2"]);
+    check("one that isn't there is the default", [pick("3"), pick(1)], ["0", "0"]);
+}
+// One that can't be described (its hooks aren't known): its own settings still take the safe side.
+{
+    const settings = S.definePluginSettings({ show: { type: 3, description: "", default: true, ifUnreadable: false } });
+    C.definePlugin({ name: "Undescribed", description: "", get authors() { throw new Error("no"); }, protects: ["activities"], settings });
+    saved("Undescribed", { show: "false" });
+    const d = JSON.parse(C.describe()).find(p => p.name === "Undescribed");
+    check("undescribed: it keeps its mark, has no options, and hides", [d.protects, d.options, settings.store.show], [true, [], false]);
+}
+
 // ---- a native reader gets the same: core/js.cpp hands describe()'s options to the settings (settings_test.cpp, "odd")
 const described = name => JSON.parse(C.describe()).find(p => p.name === name).options.filter(o => "ifUnreadable" in o).map(o => [o.key, o.ifUnreadable]);
 check("describe() names the safe side", described("GameActivityToggle"), [["showCurrentGame", false], ["showSpotify", false]]);
@@ -69,7 +90,6 @@ const seen = (p, key, activities = all) => {
     const r = p.gatewaySend[key](d) ?? d;
     return (key === "IDENTIFY" ? r.presence : r).activities.map(a => a.name);
 };
-const tried = f => { try { return f(); } catch (e) { return `throws ${e.message}`; } };
 const shows = (label, p, values, want) => {
     saved(p.name, values);
     for (const key of ["IDENTIFY", "PRESENCE_UPDATE"]) check(`${p.name} ${label} ${show(values)} ${key}`, tried(() => seen(p, key)), want);
