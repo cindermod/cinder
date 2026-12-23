@@ -220,18 +220,10 @@ def _cached(fn):
 # ============================================================================ settings
 
 @_cached
-def settings_sidebar(c):
-    """fn(out, ...) building the user-settings sidebar. Anchor: the only function referencing the
-    "sidebar.nitro.offer-badge" string (same anchor as native_anchors' rule)."""
-    return _one(c.funcs_ref("sidebar.nitro.offer-badge"), "settings_sidebar")
-
-
-@_cached
-def settings_category_table(c):
-    """Data: the settings category table the sidebar walks: 0x40-byte entries {.., name &str at +8,
-    .., pages ptr +0x30, pages len +0x38}. Anchor: a qword run where q[i] points at the string
-    "USER_SETTINGS_USER_SECTION", q[i+1] is its length and q[i+5]/q[i+6] look like a short page
-    slice; of such tables (there are two copies) the one the sidebar references (adrp/add)."""
+def _category_tables(c):
+    """Settings category tables: 0x40-byte entries {.., name &str at +8, .., pages ptr +0x30, pages
+    len +0x38}, found as a qword run where q[i] points at the string "USER_SETTINGS_USER_SECTION",
+    q[i+1] is its length and q[i+5]/q[i+6] look like a short page slice (there are two copies)."""
     name = "USER_SETTINGS_USER_SECTION"
     tables = set()
     for s in c.img.strings(name):
@@ -239,9 +231,38 @@ def settings_category_table(c):
             for i in np.nonzero(q == np.uint64(s))[0].tolist():
                 if i + 6 < len(q) and int(q[i + 1]) == len(name) and 0 < int(q[i + 6]) < 64:
                     tables.add(sec + (i - 1) * 8)
+    return tables
+
+
+@_cached
+def _title_by_names(c):
+    """The page title function as the Linux finder knows it: the only function naming both the
+    "DESKTOP_PHOENIX_DEV" and the "USER_SETTINGS_PROFILES" page."""
+    return _one(c.funcs_ref("DESKTOP_PHOENIX_DEV") & c.funcs_ref("USER_SETTINGS_PROFILES"),
+                "settings page title (by its page names)")
+
+
+@_cached
+def settings_sidebar(c):
+    """fn(out, ...) building the user-settings sidebar. Anchor: the only function referencing the
+    "sidebar.nitro.offer-badge" string (same anchor as native_anchors' rule). Where that string is
+    gone (the settings host was rebuilt, 2.0.101966 and later), as on Linux: the only function that
+    calls the page title (_title_by_names) and loads a category table (adrp/add)."""
+    hits = c.funcs_ref("sidebar.nitro.offer-badge")
+    if hits:
+        return _one(hits, "settings_sidebar")
+    tables = _category_tables(c)
+    found = {f for f in c.caller_funcs(_title_by_names(c)) if tables & {a for _, a in c.adr_pairs(f)}}
+    return _one(found, "settings_sidebar (calls the page title and loads a category table)")
+
+
+@_cached
+def settings_category_table(c):
+    """Data: the settings category table the sidebar walks (see _category_tables): of the two
+    copies, the one the sidebar references (adrp/add)."""
     side = settings_sidebar(c)
     refd = {a for _, a in c.adr_pairs(side)}
-    return _one(tables & refd, "settings_category_table")
+    return _one(_category_tables(c) & refd, "settings_category_table")
 
 
 @_cached
@@ -283,6 +304,8 @@ def settings_page_title(c):
     ops = c.ops(f)[:12]
     if ("and", "x9, x0, #0xff") not in ops or not any(m == "br" for m, _ in ops):
         raise M.MachOError(f"settings_page_title: {f:#x} is not a jump table on w0")
+    if not c.funcs_ref("sidebar.nitro.offer-badge") and f != _title_by_names(c):
+        raise M.MachOError(f"settings_page_title: {f:#x} is not the function naming the pages")
     return f
 
 
@@ -353,11 +376,14 @@ def settings_category_header(c):
 
 @_cached
 def _page_change(c):
-    """(page_changed, set_page, PAGE_OFF, PREV_OFF). page_changed references
+    """(page_changed, set_page or None, PAGE_OFF, PREV_OFF). page_changed references
     "account_paneldata_and_privacy_panel" and starts by comparing two state bytes
     (`ldrb wA, [xS, #PAGE]; ldrb wB, [xS, #PREV]; cmp wA, wB`); set_page is its small caller that
-    does `strb w1, [x0, #PAGE]`."""
-    out = []
+    does `strb w1, [x0, #PAGE]`. Where the settings host was rebuilt (2.0.101966 and later) no
+    caller stores the page itself: the small caller calls a function that converts the page and
+    stores it (`strb wN, [xM, #PAGE]`) right before page_changed. That proves PAGE there; set_page
+    is then None."""
+    cands = []
     for f in c.funcs_ref("account_paneldata_and_privacy_panel"):
         ins = c.ins(f)
         for k, x in enumerate(ins[:40]):
@@ -370,11 +396,27 @@ def _page_change(c):
                 if y.mnemonic == "ldrb" and m:
                     offs[m.group(1)] = (m.group(2), int(m.group(3), 16))
             if a in offs and b in offs and offs[a][0] == offs[b][0]:
-                page, prev = offs[a][1], offs[b][1]
-                for s in c.caller_funcs(f):
-                    if c.size(s) <= 0x80 and ("strb", f"w1, [x0, #{page:#x}]") in c.ops(s):
-                        out.append((f, s, page, prev))
+                cands.append((f, offs[a][1], offs[b][1]))
             break
+    out = []
+    for f, page, prev in cands:
+        for s in c.caller_funcs(f):
+            if c.size(s) <= 0x80 and ("strb", f"w1, [x0, #{page:#x}]") in c.ops(s):
+                out.append((f, s, page, prev))
+    if not out:
+        for f, page, prev in cands:
+            store = re.compile(rf"^w\d+, \[x\d+, #{page:#x}\]$")
+            for s in c.caller_funcs(f):
+                calls = c.calls(s) if c.size(s) <= 0x80 else []
+                if f not in calls or calls.index(f) == 0:
+                    continue
+                try:
+                    conv = c.ops(calls[calls.index(f) - 1])
+                except M.MachOError:
+                    continue
+                if any(m == "strb" and store.match(o) for m, o in conv):
+                    out.append((f, None, page, prev))
+                    break
     if len(out) != 1:
         raise M.MachOError(f"settings_page_changed: expected 1 (page_changed, set_page) pair, found {len(out)}")
     return out[0]
@@ -389,8 +431,13 @@ def settings_page_changed(c):
 def settings_set_page(c):
     """fn(state: x0, page: w1, cx: x2): `strb w1, [x0, #PAGE]; strb wzr, [x0, #PAGE-1];
     strb #1, [x0, #PAGE-3]`, then page_changed(state, cx). Anchor: the <=0x80-byte caller of
-    settings_page_changed that stores w1 at the page byte."""
-    return _page_change(c)[1]
+    settings_page_changed that stores w1 at the page byte. Missing where the page is stored through
+    a conversion call (see _page_change): the runtime then checks settings_page_off on the
+    dispatcher."""
+    s = _page_change(c)[1]
+    if s is None:
+        raise M.MachOError("settings_set_page: the page is stored through a conversion call on this build")
+    return s
 
 
 @_cached
@@ -451,9 +498,14 @@ def settings_page_dispatch_base(c):
 @_cached
 def ui_div(c):
     """fn(location: x0, out: x8 = Div 0x88) -> Div::new (#[track_caller]). Anchor: the most-called
-    function that memcpy's a 0x4f0-byte Interactivity (`mov w2, #0x4f0`); 20k+ callers."""
-    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x4F0 << 5, maxsize=0x400)
-    return _top([(c.ncallers(f), f) for f in fs], "ui_div", ratio=3, floor=5000)
+    function that memcpy's a 0x4f0-byte Interactivity (`mov w2, #0x4f0`); 20k+ callers. The
+    Interactivity is 0x4f8 bytes from 2.0.101966 on: that size is tried when 0x4f0 has no such function."""
+    for size in (0x4F0, 0x4F8):
+        fs = c.scan(0xFFFFFFFF, 0x52800002 | size << 5, maxsize=0x400)
+        scored = [(c.ncallers(f), f) for f in fs]
+        if scored and max(scored)[0] >= 5000:
+            return _top(scored, "ui_div", ratio=3, floor=5000)
+    raise M.MachOError("ui_div: no Div::new copying a 0x4f0 or 0x4f8-byte Interactivity")
 
 
 def _thunk_target(c, f):
