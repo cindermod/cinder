@@ -33,7 +33,7 @@ const KNOWN = {
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],
-    "core/settings.cpp": ["utf8(path).c_str()"],
+    "core/settings.cpp": ["utf8(path).c_str()", "warning.c_str()"],   // (fixed texts, and the path of settings.json or its backup)
     "core/settings_entry.cpp": ["s"],
     // a hook batch's fixed name, and the names (or addresses) of Cinder's hooks that didn't go in with it
     // partners.c_str(): built like alone and failed, from hook_label(): a hook's fixed name in Cinder's code and its offset in Discord's exe
