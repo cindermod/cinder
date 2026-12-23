@@ -1927,7 +1927,11 @@ function Do-Uninstall {
     Banner 'uninstall - windows'
     Find-Phoenix
     Show-Facts
-    $left = (Test-Path -LiteralPath $script:RecordPath) -or @(Taken-Shortcuts).Count -or (Into-Cinder (Proto-Now).command) -or (Into-Cinder (Proto-Now).icon) -or
+    if (-not $DryRun) { Load-Remover }   # (when it can't be, before anything is changed)
+    # (Cinder's folder is a link to somebody else's: only the link goes, and nothing in there is read)
+    $away = Linked-Elsewhere
+    if ($away) { $script:Record = @{}; $script:PhxOwned = $script:Phx = $null }
+    $left = $away -or (Test-Path -LiteralPath $script:RecordPath) -or @(Taken-Shortcuts).Count -or (Into-Cinder (Proto-Now).command) -or (Into-Cinder (Proto-Now).icon) -or
         $null -ne (Get-RegValue $script:UninstallKey 'UninstallString')   # (all that an uninstall that stopped at its last step left)
     if (-not $script:InstalledVersion -and -not (Test-Path -LiteralPath $script:AppDir) -and -not $script:Record.Count -and -not $left) {
         # (an uninstall that could delete neither this script nor put its entry back: only the script is left of it.
@@ -1957,7 +1961,10 @@ function Do-Uninstall {
         # before anything is removed: the record and this script are what a second try needs
         if ($script:NotBack.Count) { throw ($script:NotBack -join '; ') + '. Then uninstall again; nothing was deleted' }
     }
-    Run-Step $sRm { Remove-Cinder }
+    Run-Step $sRm {
+        if ($away) { Act "remove the link $($script:CinderHome)" { Remove-Ours $script:CinderHome (Split-Path $script:CinderHome) } }
+        Remove-Cinder
+    }
     if ($removeOwned) {
         Run-Step $sPx {
             if (-not (Test-Path -LiteralPath (Join-Path $owned '.cinder-phoenix') -PathType Leaf)) { "$owned has no Cinder marker; left alone"; return }
@@ -1970,6 +1977,7 @@ function Do-Uninstall {
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
+    if ($away) { Say "  Cinder's folder was a link. Only the link was removed: the files are still in $away" }
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
     if ($script:StayedInApp) { Say "  These files stay, as Cinder did not put them there: $($script:StayedInApp)" }
     foreach ($p in $script:NotOurs) { if (Test-Path -LiteralPath $p) { Say "  Stays, as Cinder gives nothing such a name: $(Short $p)" } }
@@ -1983,6 +1991,7 @@ function Do-Uninstall {
 # install-state are folders, the marker is a file, and none of them is a link. A build has exactly the name Discord gives
 # it, or one that Cinder gives a build (patcher/update.py): phoenix-2.0.9.photos is a folder of the user's.
 function Remove-OwnedPhoenix([string]$Folder) {
+    if ($Folder.Length -gt 3) { $Folder = $Folder.TrimEnd('\') }
     if (Is-Link $Folder) { $script:StayedInPhoenix = "$Folder (it is a link)"; return }
     # (the marker last, and only when nothing else is left: a second try, and the uninstall of CinderInstaller.exe that goes on
     # after this one, know by it that this isn't a folder of Cinder's to delete as a whole)
@@ -1990,7 +1999,7 @@ function Remove-OwnedPhoenix([string]$Folder) {
         if ($e.Name -eq '.cinder-phoenix' -and -not $DryRun -and @(Get-ChildItem -LiteralPath $Folder -Force).Count -gt 1) { continue }
         if ($e.Name -notmatch '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
         if ((Is-Link $e.FullName) -or $e.PSIsContainer -eq ($e.Name -eq '.cinder-phoenix')) { continue }
-        Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
+        Act "remove $($e.FullName)" { Remove-Ours "$Folder\$($e.Name)" $Folder }
     }
     Remove-EmptyFolder $Folder
     if (-not $DryRun -and (Test-Path -LiteralPath $Folder)) { $script:StayedInPhoenix = "${Folder}: " + ((Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object { $_.Name } | Where-Object { $_ -ne '.cinder-phoenix' } | Sort-Object) -join ', ') }
@@ -2000,8 +2009,15 @@ function Remove-OwnedPhoenix([string]$Folder) {
 # Discord's app in it, at any depth? Known by what every copy has in it, and by the record. The record can write the path
 # another way (a short name, through a link), so its folder is also known by its times: those are the same however
 # the path is written. At worst a folder too many stays.
+# (The paths go to Windows with \\?\ in front, which takes every name as it is written: without it a space or a dot at the end
+# of the last one is dropped, and "x" answers for "x ".)
+function Raw-Path([string]$Path) {
+    if ($Path -match '^[A-Za-z]:\\') { return "\\?\$Path" }
+    if ($Path -match '^\\\\[^?]') { return '\\?\UNC' + $Path.Substring(1) }
+    return $Path
+}
 function Is-Marked([string]$Folder) {
-    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml', '.cinder-keep') { if (Test-Path -LiteralPath (Join-Path $Folder $f) -PathType Leaf) { return $true } }
+    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml', '.cinder-keep') { if ([IO.File]::Exists((Raw-Path "$Folder\$f"))) { return $true } }
     return $false
 }
 function Is-Phoenix([string]$Folder) {
@@ -2009,13 +2025,13 @@ function Is-Phoenix([string]$Folder) {
     # (without its marker and state, by a build in it: Cinder's own are only in builds)
     try {
         if ($Folder.TrimEnd('\') -ne (Join-Path $script:CinderHome 'builds') -and
-            @([IO.Directory]::GetDirectories($Folder) | Where-Object { (Split-Path -Leaf $_) -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }).Count) { return $true }
+            @([IO.Directory]::GetDirectories((Raw-Path $Folder)) | Where-Object { [IO.Path]::GetFileName($_) -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }).Count) { return $true }
     } catch { }
     return (Is-Recorded $Folder)
 }
 function Is-Recorded([string]$Folder) {
     $times = { param($d) "$([IO.Directory]::GetCreationTimeUtc($d).Ticks) $([IO.Directory]::GetLastWriteTimeUtc($d).Ticks)" }
-    $mine = & $times $Folder
+    $mine = & $times (Raw-Path $Folder)
     foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
         try { if ($p -and [IO.Directory]::Exists($p) -and (& $times $p) -eq $mine) { return $true } } catch { }
     }
@@ -2028,20 +2044,277 @@ function Has-Phoenix([string]$Folder) {
     }
     if (Is-Link $Folder) { return $false }
     if (Is-Phoenix $Folder) { return $true }
-    try { $in = [IO.Directory]::GetDirectories($Folder) } catch { return $true }   # (can't be read: nobody knows)
-    foreach ($d in $in) { if (Has-Phoenix $d) { return $true } }
+    try { $in = [IO.Directory]::GetDirectories((Raw-Path $Folder)) } catch { return $true }   # (can't be read: nobody knows)
+    foreach ($d in $in) { if (Has-Phoenix "$Folder\$([IO.Path]::GetFileName($d))") { return $true } }
     return $false
 }
 # Deletes a folder of Cinder's, but not a copy of Discord's app in it, nor the folders on the way there.
 function Remove-Tree([string]$Folder) {
-    if (-not (Has-Phoenix $Folder)) {
-        Act "remove $Folder" { if (Is-Link $Folder) { [IO.Directory]::Delete($Folder, $false) } else { Remove-Item -LiteralPath $Folder -Recurse -Force } }
-        return
-    }
+    if (-not (Has-Phoenix $Folder)) { Act "remove $Folder" { Remove-Ours $Folder }; return }
     if ((Is-Link $Folder) -or (Is-Phoenix $Folder)) { $script:KeptPhoenix += $Folder; return }
-    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction Stop)) {
-        if ($e.PSIsContainer) { Remove-Tree $e.FullName } else { Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force } }
+    foreach ($e in @(Get-ChildItem -LiteralPath (Raw-Path $Folder) -Force -ErrorAction Stop)) {
+        $path = "$Folder\$($e.Name)"
+        if ($e.PSIsContainer) { Remove-Tree $path } else { Act "remove $path" { Remove-Ours $path } }
     }
+}
+# Deletes one file, link or folder of Cinder's inside $Top (Cinder's folder), by CinderInstaller.exe's rules (its OpenFolder and
+# remove_ours): from $Top down, one name at a time, each folder held open so that nobody can put another one in its place.
+# Whether something is a link says the list of its folder, and a link is never entered. A copy of Discord's app stays, whatever
+# was found before. When something isn't what was listed, nothing more is deleted, by this or any later call.
+# -Empty: only a folder with nothing in it, and no error when there is.
+function Remove-Ours([string]$Path, [string]$Top, [switch]$Empty) {
+    Load-Remover
+    if (-not $Top) { $Top = $script:CinderHome }
+    try { $keep = @([CinderRemover]::Remove($Top, $Path, [bool]$Empty)) } catch { throw $_.Exception.GetBaseException().Message }
+    if ($keep.Count) { $script:KeptPhoenix += $keep }
+}
+function Load-Remover {
+    if ('CinderRemover' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
+
+public static class CinderRemover {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct Info { public uint Attributes; public long Created, Accessed, Written; public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle h, out Info info);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int kind, IntPtr data, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle h, int kind, byte[] data, uint size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder path, uint size, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    static extern uint GetFileAttributesW(string path);
+
+    const uint Delete = 0x10000, ListFolder = 1, ReadAttributes = 0x80, WriteAttributes = 0x100, ShareReadWrite = 3, ShareAll = 7, Existing = 3,
+               Backup = 0x02000000, NoFollow = 0x00200000, None = 0xffffffff, ReadOnly = 1, Directory = 0x10, Reparse = 0x400;
+    static string halted;   // the path where something wasn't what it was listed as
+
+    // Every name as it is written, however long the path: without this Windows drops a space or a dot at the end of the last one.
+    static string Raw(string p) {
+        if (p.StartsWith(@"\\?\", StringComparison.Ordinal)) return p;
+        return p.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC" + p.Substring(1) : @"\\?\" + p;
+    }
+    static string Final(SafeFileHandle h) {
+        var b = new StringBuilder(32768);
+        uint n = GetFinalPathNameByHandleW(h, b, (uint)b.Capacity, 0);
+        if (n == 0) n = GetFinalPathNameByHandleW(h, b, (uint)b.Capacity, 2);   // (a drive without a letter)
+        return n > 0 && n < b.Capacity ? b.ToString() : "";
+    }
+    // Where a path really is, with every link on the way resolved. Empty when Windows doesn't say.
+    public static string Final(string path) {
+        using (var h = CreateFileW(Raw(path), 0, ShareAll, IntPtr.Zero, Existing, Backup, IntPtr.Zero)) return h.IsInvalid ? "" : Final(h);
+    }
+
+    class Entry {
+        public string Name;
+        public uint Attributes;
+        public bool Folder { get { return (Attributes & Directory) != 0; } }   // (also a link to one)
+        public bool Link { get { return (Attributes & Reparse) != 0; } }
+    }
+    // Deletes an open file, link or empty folder.
+    static bool Dispose(SafeFileHandle h, uint attributes) {
+        if (SetFileInformationByHandle(h, 21, BitConverter.GetBytes(0x1 | 0x2 | 0x10), 4)) return true;   // (delete now, also when it is read-only)
+        int why = Marshal.GetLastWin32Error();
+        if (why != 87 && why != 50 && why != 1) return false;
+        if ((attributes & ReadOnly) != 0) {   // (an older Windows, or a drive that isn't NTFS)
+            var basic = new byte[40];
+            BitConverter.GetBytes((attributes & ~ReadOnly) != 0 ? attributes & ~ReadOnly : 0x80u).CopyTo(basic, 32);
+            SetFileInformationByHandle(h, 0, basic, 40);
+        }
+        return SetFileInformationByHandle(h, 4, new byte[] { 1 }, 1);
+    }
+    // A folder, held open: nobody else can rename or delete it until this is closed.
+    class Folder : IDisposable {
+        public readonly string Path, Real = "";
+        public bool Gone;
+        SafeFileHandle handle;
+        uint attributes;
+        bool deletes;
+        public bool Open { get { return handle != null; } }
+        public Folder(string top) {   // (it may be a link: Linked-Elsewhere and Is-Link have looked)
+            string full = System.IO.Path.GetFullPath(top + "\\");
+            Path = full.TrimEnd('\\');
+            Try(full.Length > 3 ? Path : full, ListFolder | ReadAttributes, Backup);
+            if (!Open) return;
+            Real = Final(handle).TrimEnd('\\');
+            if (Real == "" || !Look() || (attributes & Directory) == 0) Dispose();
+        }
+        public Folder(Folder top, Entry e, bool delete) {
+            Path = top.Path + "\\" + e.Name;
+            Gone = !e.Folder || e.Link;
+            if (Gone || !top.Open || halted != null) return;
+            if (delete) { deletes = true; Try(Path, Delete | WriteAttributes | ListFolder | ReadAttributes, Backup | NoFollow); }
+            if (!Open && !Gone) { deletes = false; Try(Path, ListFolder | ReadAttributes, Backup | NoFollow); }   // (what is in there can still go)
+            if (!Open) return;
+            Real = Final(handle);
+            if (Real == top.Real + "\\" + e.Name && Look() && (attributes & Directory) != 0 && (attributes & Reparse) == 0) return;
+            halted = Path;
+            Dispose();
+        }
+        void Try(string path, uint access, uint flags) {
+            handle = CreateFileW(Raw(path), access, ShareReadWrite, IntPtr.Zero, Existing, flags, IntPtr.Zero);
+            if (!handle.IsInvalid) return;
+            int why = Marshal.GetLastWin32Error();
+            Gone = why == 2 || why == 3;
+            Dispose();
+        }
+        bool Look() {
+            Info i;
+            if (!GetFileInformationByHandle(handle, out i)) return false;
+            attributes = i.Attributes;
+            return true;
+        }
+        public void Dispose() { if (handle != null) handle.Dispose(); handle = null; }
+        // What is in it. all: that is really everything.
+        public List<Entry> In(out bool all) {
+            var found = new List<Entry>();
+            all = false;
+            if (!Open) return found;
+            IntPtr data = Marshal.AllocHGlobal(65536);
+            try {
+                for (int kind = 15; ; kind = 14) {   // (from the start, then on)
+                    if (!GetFileInformationByHandleEx(handle, kind, data, 65536)) { all = Marshal.GetLastWin32Error() == 18; return found; }
+                    for (int at = 0; ; ) {
+                        string name = Marshal.PtrToStringUni(IntPtr.Add(data, at + 68), Marshal.ReadInt32(data, at + 60) / 2);
+                        if (name != "." && name != "..") found.Add(new Entry { Name = name, Attributes = (uint)Marshal.ReadInt32(data, at + 56) });
+                        int next = Marshal.ReadInt32(data, at);
+                        if (next == 0) break;
+                        at += next;
+                    }
+                }
+            } finally { Marshal.FreeHGlobal(data); }
+        }
+        public List<Entry> In() { bool all; return In(out all); }
+        public Entry Find(string name) {
+            Entry other = null;
+            foreach (Entry e in In()) {
+                if (e.Name == name) return e;
+                if (string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)) other = e;
+            }
+            return other;
+        }
+        // Deletes one file, one link (never what it leads to) or one empty folder in it. False when it is still there.
+        public bool Erase(Entry e) {
+            if (!Open || halted != null) return false;
+            string path = Path + "\\" + e.Name;
+            uint access = Delete | ReadAttributes | ((e.Attributes & ReadOnly) != 0 ? WriteAttributes : 0);
+            using (var h = CreateFileW(Raw(path), access, ShareAll, IntPtr.Zero, Existing, Backup | NoFollow, IntPtr.Zero)) {
+                if (h.IsInvalid) return Marshal.GetLastWin32Error() == 2;
+                Info i;
+                if (GetFileInformationByHandle(h, out i) && Final(h) == Real + "\\" + e.Name && ((i.Attributes & Directory) != 0) == e.Folder &&
+                    (!e.Folder || ((i.Attributes & Reparse) != 0) == e.Link)) return CinderRemover.Dispose(h, i.Attributes);
+                halted = path;
+                return false;
+            }
+        }
+        // Deletes the folder itself, when nothing is in it.
+        public bool Remove() {
+            bool ok = Open && deletes && halted == null && CinderRemover.Dispose(handle, attributes);
+            Dispose();
+            return ok || Gone;
+        }
+    }
+
+    // As Is-Phoenix and Has-Phoenix, without the record: a copy that only the record knows was marked before (Mark-Recorded).
+    static bool IsDiscord(Folder dir) {
+        foreach (string f in new[] { @"\.cinder-phoenix", @"\install-state\phoenix.toml", @"\.cinder-keep" }) {
+            uint a = GetFileAttributesW(Raw(dir.Path + f));
+            if (a != None && (a & Directory) == 0) return true;
+        }
+        foreach (Entry e in dir.In())
+            if (e.Folder && Regex.IsMatch(e.Name, @"\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return true;
+        return false;
+    }
+    static bool HasDiscord(Folder dir) {
+        if (IsDiscord(dir)) return true;
+        bool all;
+        List<Entry> list = dir.In(out all);
+        if (!all) return true;   // (can't be read: nobody knows)
+        foreach (Entry e in list) {
+            if (!e.Folder || e.Link) continue;
+            using (var sub = new Folder(dir, e, false)) if (sub.Open ? HasDiscord(sub) : !sub.Gone) return true;
+        }
+        return false;
+    }
+    static void Tree(Folder top, Entry e, bool look, List<string> kept, ref string stuck) {
+        string path = top.Path + "\\" + e.Name;
+        if (!e.Folder || e.Link) { if (!top.Erase(e) && stuck == null) stuck = path; return; }
+        using (var dir = new Folder(top, e, true)) {
+            if (!dir.Open) { if (!dir.Gone && stuck == null) stuck = path; return; }
+            bool has = look && HasDiscord(dir);
+            if (has && IsDiscord(dir)) { kept.Add(path); return; }
+            foreach (Entry one in dir.In()) Tree(dir, one, has, kept, ref stuck);
+            if (!has && !dir.Remove() && stuck == null) stuck = path;
+        }
+    }
+    // Deletes path, which is somewhere in the folder top. Returns the copies of Discord's app in there: those stay.
+    public static string[] Remove(string top, string path, bool empty) {
+        if (!path.StartsWith(top.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException(path + " is not in " + top);
+        var kept = new List<string>();
+        var open = new List<Folder>();
+        string stuck = null;
+        try {
+            var at = new Folder(top);
+            open.Add(at);
+            if (!at.Open) { if (at.Gone) return kept.ToArray(); stuck = top; }
+            string[] names = path.Substring(top.TrimEnd('\\').Length + 1).Split('\\');
+            for (int i = 0; stuck == null && halted == null; i++) {
+                Entry e = at.Find(names[i]);
+                if (e == null) break;   // (gone already)
+                if (i == names.Length - 1) {
+                    if (!empty) Tree(at, e, true, kept, ref stuck);
+                    else if (e.Folder && !e.Link) at.Erase(e);
+                    break;
+                }
+                at = new Folder(at, e, false);
+                open.Add(at);
+                if (!at.Open) { stuck = at.Path; break; }
+            }
+        } finally { for (int i = open.Count; i-- > 0; ) open[i].Dispose(); }
+        if (halted != null) throw new IOException(halted + " was changed by something else at the same time, or is not what it looks like. Nothing more was deleted. Look at that folder");
+        if (stuck != null) throw new IOException(stuck + " could not be deleted: a program still uses it, or it is protected");
+        return kept.ToArray();
+    }
+}
+'@
+}
+
+# Cinder's folder can be a link that somebody made to have it on another drive. What is in there is only Cinder's when that is
+# a folder of its own and has Cinder in it: no drive, nothing Windows or an account keeps its own things in, nor a folder above
+# one. Returns where the link leads to when it isn't. As CinderInstaller.exe's check_home.
+function Linked-Elsewhere {
+    foreach ($d in (Join-Path $script:LocalAppData 'Cinder'), $script:CinderHome) {
+        if (-not (Is-Link $d)) { continue }
+        Load-Remover
+        $to = [CinderRemover]::Final($d)
+        $holds = @($d, $script:CinderHome | Where-Object { $at = $_; @('app\Cinder.exe', 'app\CinderInstaller.exe', 'CinderInstaller.removing.exe', 'launcher-state.json' | Where-Object { Test-Path -LiteralPath (Join-Path $at $_) }).Count })
+        if ($holds.Count -and -not (Is-SharedPlace $to)) { continue }
+        $to = $(if (-not $to) { 'something that cannot be opened' } else { $to -replace '^\\\\\?\\UNC\\', '\\' -replace '^\\\\\?\\', '' })
+        if ($d -ne $script:CinderHome) { throw "$d is a link to $to, and that is not a folder of Cinder's. Nothing was changed" }
+        return $to
+    }
+}
+function Is-SharedPlace([string]$Real) {
+    if ($Real -notmatch '^\\\\\?\\' -or $Real.EndsWith('\') -or $Real -match '^\\\\\?\\UNC\\[^\\]+(\\[^\\]*)?$') { return $true }
+    $known = @('UserProfile', 'LocalApplicationData', 'ApplicationData', 'CommonApplicationData', 'Windows', 'System', 'SystemX86', 'ProgramFiles', 'ProgramFilesX86',
+        'DesktopDirectory', 'MyDocuments', 'MyPictures', 'MyMusic', 'MyVideos', 'StartMenu', 'Programs', 'Startup', 'Fonts', 'CommonDocuments' | ForEach-Object { [Environment]::GetFolderPath($_) })
+    $known += $script:LocalAppData, $env:PUBLIC, $env:OneDrive
+    if ($env:USERPROFILE) { $known += "$env:USERPROFILE\Downloads", "$env:USERPROFILE\Saved Games", "$env:USERPROFILE\AppData\LocalLow" }
+    foreach ($k in $known) {
+        $k = $(if ($k) { [CinderRemover]::Final($k) })
+        if ($k -and ($k.TrimEnd('\') + '\').StartsWith($Real + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
 }
 
 # Deletes a folder only when nothing is in it.
@@ -2091,7 +2364,7 @@ $script:StayedInPhoenix = ''
 $script:StayedInApp = ''
 
 function Is-Link([string]$Path) {
-    try { return [bool]([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) } catch { return $false }
+    try { return [bool]([IO.File]::GetAttributes((Raw-Path $Path)) -band [IO.FileAttributes]::ReparsePoint) } catch { return $false }
 }
 
 # The files Cinder put into its app folder, "/" between the parts, the list itself last (a second try needs
@@ -2105,10 +2378,10 @@ function App-Names([string]$Folder) {
 
 # What is in a folder, as paths inside it. A folder is only named when it is empty, linked or can't be read.
 function Files-In([string]$Folder, [string]$Before = '') {
-    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force)) {
+    foreach ($e in @(Get-ChildItem -LiteralPath (Raw-Path $Folder) -Force)) {
         $name = "$Before$($e.Name)"
-        if (-not $e.PSIsContainer -or (Is-Link $e.FullName)) { $name; continue }
-        $in = @(try { Files-In $e.FullName "$name\" } catch { })
+        if (-not $e.PSIsContainer -or (Is-Link "$Folder\$($e.Name)")) { $name; continue }
+        $in = @(try { Files-In "$Folder\$($e.Name)" "$name\" } catch { })
         if ($in.Count) { $in } else { $name }
     }
 }
@@ -2116,7 +2389,8 @@ function Files-In([string]$Folder, [string]$Before = '') {
 # Removes Cinder's own files from its app folder, then the folder if nothing else is in it. Never looks
 # through a link. What stays is added to $script:StayedInApp.
 function Remove-App([string]$Folder) {
-    if (Is-Link $Folder) { [IO.Directory]::Delete($Folder, $false); return }
+    $top = Split-Path $Folder
+    if (Is-Link $Folder) { Remove-Ours $Folder $top; return }
     $dirs = @{}
     foreach ($n in App-Names $Folder) {
         $p = $Folder; $parts = $n.Split('/'); $linked = $false
@@ -2125,11 +2399,11 @@ function Remove-App([string]$Folder) {
             if (Is-Link $p) { $linked = $true } else { $dirs[$p] = $true }
         }
         $p = Join-Path $p $parts[-1]
-        if (-not $linked -and [IO.File]::Exists($p)) { Remove-Item -LiteralPath $p -Force }
+        if (-not $linked -and [IO.File]::Exists($p)) { Remove-Ours $p $top }
     }
-    foreach ($d in @($dirs.Keys | Sort-Object Length -Descending)) { try { [IO.Directory]::Delete($d, $false) } catch { } }
+    foreach ($d in @($dirs.Keys | Sort-Object Length -Descending)) { Remove-Ours $d $top -Empty }
     $left = @(Files-In $Folder)
-    if ($left.Count -eq 0) { [IO.Directory]::Delete($Folder, $false); return }
+    if ($left.Count -eq 0) { Remove-Ours $Folder $top; return }
     $more = $(if ($left.Count -gt 10) { " and $($left.Count - 10) more" })
     $script:StayedInApp += "$(if ($script:StayedInApp) { '; ' })${Folder}: $(($left | Select-Object -First 10) -join ', ')$more"
 }
@@ -2137,11 +2411,11 @@ function Remove-App([string]$Folder) {
 # A copy of Discord's app that only the record knows (no marker, no state) gets a mark of its own before anything is deleted:
 # the record goes with this uninstall, and CinderInstaller.exe, which goes on after it, and a second try don't have it then.
 function Mark-Recorded([string]$In) {
-    try { $sub = [IO.Directory]::GetDirectories($In) } catch { return }   # (can't be read: Has-Phoenix keeps it)
-    foreach ($d in $sub) {
+    try { $sub = [IO.Directory]::GetDirectories((Raw-Path $In)) } catch { return }   # (can't be read: Has-Phoenix keeps it)
+    foreach ($d in $sub | ForEach-Object { "$In\$([IO.Path]::GetFileName($_))" }) {
         if (Is-Link $d) { continue }
         if ((Is-Recorded $d) -and -not (Is-Marked $d)) {
-            Act "mark $d as a folder to keep" { [IO.File]::WriteAllText((Join-Path $d '.cinder-keep'), "Discord's app was put into this folder with install.ps1 -Dir. Cinder's uninstall leaves a folder with this file alone.`r`n") }
+            Act "mark $d as a folder to keep" { [IO.File]::WriteAllText((Raw-Path "$d\.cinder-keep"), "Discord's app was put into this folder with install.ps1 -Dir. Cinder's uninstall leaves a folder with this file alone.`r`n") }
         }
         Mark-Recorded $d
     }
@@ -2158,12 +2432,13 @@ function Is-OursIn([string]$In, [string]$Name, [bool]$Folder) {
 function Remove-Named([string]$In) {
     $dir = Join-Path $script:CinderHome $In
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }   # (a file of that name is not Cinder's folder)
-    if (Is-Link $dir) { Act "remove $dir" { [IO.Directory]::Delete($dir, $false) }; return }
+    if (Is-Link $dir) { Act "remove $dir" { Remove-Ours $dir }; return }
     if (Is-Phoenix $dir) { $script:KeptPhoenix += $dir; return }
-    foreach ($e in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)) {
-        if (-not (Is-OursIn $In $e.Name $e.PSIsContainer)) { $script:NotOurs += $e.FullName }
-        elseif ($e.PSIsContainer) { Remove-Tree $e.FullName }
-        else { Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force } }
+    foreach ($e in @(Get-ChildItem -LiteralPath (Raw-Path $dir) -Force -ErrorAction Stop)) {
+        $path = "$dir\$($e.Name)"
+        if (-not (Is-OursIn $In $e.Name $e.PSIsContainer)) { $script:NotOurs += $path }
+        elseif ($e.PSIsContainer) { Remove-Tree $path }
+        else { Act "remove $path" { Remove-Ours $path } }
     }
     Remove-EmptyFolder $dir
 }
@@ -2197,7 +2472,7 @@ function Remove-Cinder {
             if (-not (Is-CinderName $e.Name $CinderData)) { continue }
             # (a folder called settings.json, or a file called themes, is somebody else's)
             if ($e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')) { continue }
-            if ($e.PSIsContainer) { Remove-Tree $e.FullName } else { Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force } }
+            if ($e.PSIsContainer) { Remove-Tree "$($script:CinderHome)\$($e.Name)" } else { Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force } }
         }
         $script:StayedBehind = (@(Get-ChildItem -LiteralPath $script:CinderHome -Force | ForEach-Object { $_.Name } |
             Where-Object { $_ -notin (@('install.ps1', 'install.json', 'ptb', 'canary', 'phoenix') + $CinderApps) -and -not $DryRun } | Sort-Object) -join ', ')
@@ -2234,7 +2509,7 @@ function Remove-UninstallEntry {
             throw $why
         }
     }
-    if ($Purge) { Remove-EmptyFolder $script:CinderHome }
+    if ($Purge -and -not (Is-Link $script:CinderHome)) { Remove-EmptyFolder $script:CinderHome }   # (of a linked folder the link stays)
 }
 
 # ===================================================================== Discord update check

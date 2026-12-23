@@ -39,10 +39,25 @@ static void step() {
     if (left > 0 && --left == 0) TerminateProcess(GetCurrentProcess(), 77);
 }
 template <class F, class... A> static auto stepped(F f, A... a) { step(); return f(a...); }
-static BOOL WINAPI step_delete(LPCWSTR p) { return stepped(DeleteFileW, p); }
-static BOOL WINAPI step_rmdir(LPCWSTR p) { return stepped(RemoveDirectoryW, p); }
-#define DeleteFileW step_delete
-#define RemoveDirectoryW step_rmdir
+#define DeleteFileW(...) stepped(::DeleteFileW, __VA_ARGS__)
+#define RemoveDirectoryW(...) stepped(::RemoveDirectoryW, __VA_ARGS__)
+#define SetFileInformationByHandle(...) stepped(::SetFileInformationByHandle, __VA_ARGS__)
+static std::wstring var(const wchar_t* name) { wchar_t v[1024]; DWORD n = GetEnvironmentVariableW(name, v, 1024); return n < 1024 ? std::wstring(v, n) : std::wstring(); }
+// T_SWAP=<folder>, T_TO=<other>, T_AT=<n>: right before the program opens the folder for the n-th time, that is moved to
+// T_ASIDE and a link to the other one is in its place. T_HELD=<folder>: when the first thing in it is opened, the same is tried.
+static std::wstring held_said;
+static HANDLE opened(LPCWSTR p, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES s, DWORD how, DWORD flags, HANDLE t) {
+    static const std::wstring swap = var(L"T_SWAP"), held = var(L"T_HELD"), aside = var(L"T_ASIDE");
+    static int left = _wtoi(var(L"T_AT").c_str());
+    if (!swap.empty() && p == L"\\\\?\\" + swap && left > 0 && --left == 0) {
+        std::wstring link = L"mklink /J \"" + swap + L"\" \"" + var(L"T_TO") + L"\" >nul";
+        if (!::MoveFileExW(swap.c_str(), aside.c_str(), 0) || _wsystem(link.c_str())) ExitProcess(8);
+    }
+    if (!held.empty() && held_said.empty() && std::wstring(p).rfind(L"\\\\?\\" + held + L"\\", 0) == 0)
+        held_said = ::MoveFileExW(held.c_str(), aside.c_str(), 0) ? L"moved" : L"refused";
+    return ::CreateFileW(p, access, share, s, how, flags, t);
+}
+#define CreateFileW(...) opened(__VA_ARGS__)
 #define MoveFileExW(...) stepped(::MoveFileExW, __VA_ARGS__)
 #define ReplaceFileW(...) stepped(::ReplaceFileW, __VA_ARGS__)
 #define CopyFileW(...) stepped(::CopyFileW, __VA_ARGS__)
@@ -57,8 +72,19 @@ int wmain(int argc, wchar_t** argv) {
     std::wstring self = self_path(), moved = cinder_home() + L"\\CinderInstaller.removing.exe";
     // as a repair in the same window leaves it: this program under the other name, a new copy in its place
     if (GetEnvironmentVariableW(L"T_REPAIRED", purge, 8) && (!MoveFileW(self.c_str(), moved.c_str()) || !CopyFileW(moved.c_str(), self.c_str(), TRUE))) return 9;
+    if (std::wstring(argv[1]) == L"button" || std::wstring(argv[1]) == L"twice") {
+        std::wstring say;
+        if (argv[1][0] == L't') {   // an uninstall, and what an install in the same window then copies
+            std::wstring said = do_uninstall(false);
+            if (said[0] != L'+') say = said;
+            else if (CopyFileW(running.c_str(), (moved + L".copy").c_str(), TRUE)) say = L", and a copy for the next install";
+        }
+        refresh();
+        fwprintf(stdout, L"%ls%ls\n", enabled(kUninstall) ? L"on" : L"off", say.c_str());
+        return 0;
+    }
     std::wstring said = std::wstring(argv[1]) == L"--uninstall" ? do_uninstall(GetEnvironmentVariableW(L"T_PURGE", purge, 8) != 0) : L"links" + give_back();
-    fwprintf(stdout, L"%ls\n", said.c_str());
+    fwprintf(stdout, L"%ls%ls\n", said.c_str(), held_said.empty() ? L"" : (L" [" + held_said + L"]").c_str());
 }
 """
 # install.ps1's own steps of an uninstall that delete, one after another as in Do-Uninstall, on the test's folders and keys.
@@ -182,7 +208,24 @@ def pc(exe):
     p = Pc(exe)
     yield p
     p.delete("")
-    shutil.rmtree(p.top)
+    shutil.rmtree(raw(p.top))
+
+
+def raw(path):
+    """PATH with every name as it is written: without this Windows drops a space or a dot at the end of the last one."""
+    return "\\\\?\\" + str(path)
+
+
+@contextlib.contextmanager
+def junction(at, to):
+    """A link at AT to the folder TO, both inside the test's own folder. The link only is gone afterwards."""
+    import _winapi
+    _winapi.CreateJunction(str(to), raw(at))
+    try:
+        yield
+    finally:
+        if os.path.lexists(raw(at)):
+            os.rmdir(raw(at))
 
 
 def in_use(path):
@@ -364,7 +407,155 @@ def test_only_the_downloaded_discord_goes(pc):
 
 
 def files(folder):
-    return sorted(os.path.relpath(os.path.join(d, f), folder).replace("\\", "/") for d, _, names in os.walk(folder) for f in names)
+    return sorted(os.path.join(d, f)[len(raw(folder)) + 1:].replace("\\", "/") for d, _, names in os.walk(raw(folder)) for f in names)
+
+
+def someone_elses(pc, *names):
+    """A folder outside Cinder's, with a file and what else is asked for."""
+    theirs = os.path.join(pc.top, "theirs")
+    for n in ("a.txt", "deep/b.txt", *names):
+        p = Path(theirs, n)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("mine")
+    return theirs
+
+
+@pytest.mark.parametrize("script", [False, True])
+@pytest.mark.parametrize("keep", ["", "beside", "behind"])
+@pytest.mark.parametrize("name", ["x ", ".. ", "x.", "x"])
+def test_a_link_with_a_name_that_windows_shortens(pc, name, keep, script):
+    """"x " beside "x", with something to keep in the same tree, or behind the link: only the link goes."""
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    tree = "builds/phoenix-2.0.7"
+    for n in (f"{tree}/{'y' if name == 'x' else 'x'}/a.dll", "phoenix/.cinder-phoenix", *([f"{tree}/keep/.cinder-keep"] if keep == "beside" else [])):
+        pc.put(n)
+    env = {"T_PURGE": "1"}
+    if script:
+        pc.put("install.ps1", SCRIPT)
+        env.update(T_SCRIPT=str(ROOT / "install" / "install.ps1"), T_OWNED=os.path.join(pc.home, "phoenix"))
+    theirs = someone_elses(pc, *([".cinder-keep"] if keep == "behind" else []))
+    before = files(theirs)
+    at = os.path.join(pc.home, *tree.split("/")) + "\\" + name
+    with junction(at, theirs):
+        said = pc.start(f'"{pc.exe}" --uninstall', **env)
+        assert not os.path.exists(os.path.join(pc.top, "local", "script-failed.txt")), Path(pc.top, "local", "script-failed.txt").read_text(errors="replace")
+        assert said.startswith("+") and not os.path.lexists(raw(at)), said
+        assert files(theirs) == before
+        assert files(pc.home) == ([f"{tree}/keep/.cinder-keep"] if keep == "beside" else [])
+
+
+@pytest.mark.parametrize("script", [False, True])
+def test_a_long_path_and_odd_names_go_and_a_kept_one_stays(pc, script):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    pc.put("phoenix/.cinder-phoenix")
+    env = {"T_PURGE": "1"}
+    if script:
+        pc.put("install.ps1", SCRIPT)
+        env.update(T_SCRIPT=str(ROOT / "install" / "install.ps1"), T_OWNED=os.path.join(pc.home, "phoenix"))
+    deep = "\\".join(["a" * 60] * 6)
+    ours, kept = ["phoenix-2.0.7\\" + deep, "phoenix-2.0.7\\x ", "phoenix-2.0.7\\x"], ["phoenix-2.0.8\\" + deep, "phoenix-2.0.8\\x "]
+    for d in ours + kept:
+        os.makedirs(raw(os.path.join(pc.home, "builds", d)))
+        for f in ("a.dll", *([".cinder-keep"] if d in kept else [])):
+            Path(raw(os.path.join(pc.home, "builds", d) + "\\" + f)).write_text("x")
+    assert pc.start(f'"{pc.exe}" --uninstall', **env).startswith("+")
+    assert not os.path.exists(os.path.join(pc.top, "local", "script-failed.txt"))
+    assert files(pc.home) == sorted(f"builds/{d}/{f}".replace("\\", "/") for d in kept for f in ("a.dll", ".cinder-keep"))
+
+
+@pytest.mark.parametrize("at", [1, 2])
+@pytest.mark.parametrize("where", ["builds/phoenix-2.0.7", "builds/phoenix-2.0.7/sub", "app/_internal", "userplugins/own"])
+def test_a_folder_that_becomes_a_link_meanwhile_stops_it(pc, where, at):
+    """Between the look and the delete. Nothing behind the link goes, and nothing else after it; a second try finishes."""
+    starts = f'"{pc.app_exe}" --uninstall'
+    pc.install(starts)
+    names = [f"{where}/a.txt", f"{where}/deep/b.txt"]
+    for n in names:
+        pc.put(n)
+    if where.startswith("app/"):
+        pc.put("app/cinder-files.txt", "".join(n[4:] + "\n" for n in names))
+    theirs = someone_elses(pc)
+    folder, aside = os.path.join(pc.home, *where.split("/")), os.path.join(pc.top, "aside")
+    try:
+        said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1", T_SWAP=folder, T_TO=theirs, T_ASIDE=aside, T_AT=str(at))
+        assert files(theirs) == ["a.txt", "deep/b.txt"]
+        if not os.path.lexists(aside):   # (it is only opened once: then there is no second look)
+            assert at == 2 and said.startswith("+"), said
+            return
+        assert said.startswith("!") and "changed by something else" in said and folder in said, said
+        assert files(aside) == ["a.txt", "deep/b.txt"]
+        assert {"install.json", "install.ps1", "launcher.json"} <= set(files(pc.home)) or where.startswith("userplugins"), files(pc.home)
+        assert os.path.exists(pc.app_exe) and pc.values(UNINSTALL)["UninstallString"] == starts
+    finally:
+        if os.path.lexists(aside) and os.path.lexists(folder):
+            os.rmdir(folder)   # the link only
+    pc.finish()
+    assert files(theirs) == ["a.txt", "deep/b.txt"]
+
+
+@pytest.mark.parametrize("where", ["", "builds", "builds/phoenix-2.0.7", "builds/phoenix-2.0.7/sub", "app"])
+def test_nobody_can_swap_a_folder_that_is_being_emptied(pc, where):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    for n in ("builds/phoenix-2.0.7/sub/a.dll", "builds/phoenix-2.0.7/z.dll"):
+        pc.put(n)
+    said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1", T_HELD=os.path.join(pc.home, *filter(None, where.split("/"))), T_ASIDE=os.path.join(pc.top, "aside"))
+    assert said.startswith("+") and said.endswith("[refused]"), said
+    assert not os.path.exists(os.path.join(pc.top, "aside")) and files(pc.home) == []
+
+
+@pytest.mark.parametrize("script", [False, True])
+@pytest.mark.parametrize("known", ["", "Documents", "above"])
+@pytest.mark.parametrize("cinder", [False, True])
+def test_cinders_folder_is_a_link(pc, cinder, known, script):
+    """To a folder of Cinder's own on another drive: it is emptied, and the link stays. To anywhere else: only the link goes."""
+    there = os.path.join(pc.top, {"": "D", "Documents": r"known\fdd39ad0", "above": "known"}[known])
+    os.makedirs(os.path.join(there, "fdd39ad0") if known == "above" else there)
+    os.makedirs(os.path.dirname(pc.home))
+    Path(there, "notes.txt").write_text("mine")
+    with junction(pc.home, there):
+        if cinder:
+            pc.install(f'"{pc.app_exe}" --uninstall')
+            pc.put("settings.json")
+            pc.put("builds/phoenix-2.0.7/Discord.exe")
+        else:
+            pc.set(UNINSTALL, "UninstallString", f'"{pc.app_exe}" --uninstall')
+            for n in ("themes/a.css", "install.json", "settings.json"):
+                pc.put(n)
+        env = {"T_PURGE": "1"}
+        if script:
+            pc.put("phoenix/.cinder-phoenix")
+            pc.put("install.ps1", SCRIPT)
+            env.update(T_SCRIPT=str(ROOT / "install" / "install.ps1"), T_OWNED=os.path.join(pc.home, "phoenix"))
+        before = files(there)
+        said = pc.start(f'"{pc.exe}" --uninstall', **env)
+        assert said.startswith("+") and pc.values(UNINSTALL) is None, said
+        if cinder and not known:
+            assert os.path.lexists(pc.home) and files(there) == ["notes.txt"], said
+        else:
+            assert not os.path.lexists(pc.home) and files(there) == before and os.path.realpath(there) in said, said
+
+
+def test_the_copy_is_not_written_through_a_link(pc):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    theirs = os.path.join(someone_elses(pc), "a.txt")
+    try:
+        os.symlink(theirs, os.path.join(pc.home, "CinderInstaller.removing.exe.new"))
+    except OSError:
+        pytest.skip("this account can't make a link to a file")
+    assert pc.start(f'"{pc.app_exe}" --uninstall', T_PURGE="1").startswith("+")
+    wait_until_gone(pc.app_exe, os.path.join(pc.home, "CinderInstaller.removing.exe"))
+    assert Path(theirs).read_text() == "mine" and files(pc.home) == []
+
+
+def test_only_the_last_files_are_left_and_the_button_is_on(pc):
+    """And it is off again once this window has uninstalled, although its own file is still there until it closes."""
+    assert pc.start(f'"{pc.exe}" button') == "off"
+    for n in ("install.ps1", "CinderInstaller.removing.exe", "app/CinderInstaller.exe"):
+        p = pc.put(n)
+        assert pc.start(f'"{pc.exe}" button') == "on", n
+        os.remove(p)
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    assert pc.start(f'"{pc.app_exe}" twice') == "off, and a copy for the next install"
 
 
 @pytest.mark.parametrize("stuck", [False, True])

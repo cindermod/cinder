@@ -16,7 +16,7 @@ OURS = ["Cinder.exe", "vpcore.dll", "version.txt", "CinderInstaller.exe", "_inte
 PS = """
 Set-StrictMode -Version 2; $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_PS1, [ref]$null, [ref]$null)
-foreach ($n in 'Is-Link', 'App-Names', 'Files-In', 'Remove-App') {
+foreach ($n in 'Is-Link', 'App-Names', 'Files-In', 'Remove-App', 'Remove-Ours', 'Load-Remover', 'Raw-Path') {
     . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text)) }
 $a = $ast.Find({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -eq '$CinderAppFiles' }, $true)
 . ([scriptblock]::Create($a.Extent.Text))
@@ -28,7 +28,9 @@ CPP = """
 #define wWinMain unused_main
 #include "installer.cpp"
 int wmain(int, wchar_t** argv) {
-    std::wstring stayed, stuck = remove_app(argv[1], argv[2], &stayed);
+    std::wstring app = argv[1], stayed;
+    OpenFolder home(app.substr(0, app.find_last_of(L'\\\\')));
+    std::wstring stuck = !home.open() ? L"not open" : remove_app(home, path_leaf(app), argv[2], &stayed);
     wprintf(L"%ls %ls\\n", stuck.empty() ? L"LEFT" : L"STUCK", stuck.empty() ? stayed.c_str() : stuck.c_str());
 }
 """

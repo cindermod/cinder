@@ -335,16 +335,16 @@ bool dispose(HANDLE h, DWORD attributes) {
 }
 
 // A folder, held open for as long as this lives.
-class Folder {
+class OpenFolder {
 public:
     std::wstring path, real;
     // Cinder's own: it, or a folder above it, may be a link (check_home() looks where to). Never deleted through this.
-    explicit Folder(const std::wstring& at) : path(at) {
+    explicit OpenFolder(const std::wstring& at) : path(at) {
         if (!at.empty()) h_ = CreateFileW(raw(at).c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
         if (open() && ((real = final_path(h_)).empty() || !look() || !(attributes_ & FILE_ATTRIBUTE_DIRECTORY))) close();
     }
     // One in a folder that is held: e is from its list. Not open, and gone(), when e isn't a folder, or is a link.
-    Folder(const Folder& in, const Entry& e, bool to_delete = true) : path(in.path + L"\\" + e.name) {
+    OpenFolder(const OpenFolder& in, const Entry& e, bool to_delete = true) : path(in.path + L"\\" + e.name) {
         gone_ = !e.folder() || e.link();
         if (gone_ || !in.open() || !halted.empty()) return;
         for (DWORD access : {(DWORD)(to_delete ? DELETE | FILE_WRITE_ATTRIBUTES : 0), (DWORD)0}) {   // (without it what is in there can still go)
@@ -361,9 +361,9 @@ public:
         halt(path);
         close();
     }
-    Folder(const Folder&) = delete;
-    Folder& operator=(const Folder&) = delete;
-    ~Folder() { close(); }
+    OpenFolder(const OpenFolder&) = delete;
+    OpenFolder& operator=(const OpenFolder&) = delete;
+    ~OpenFolder() { close(); }
     bool open() const { return h_ != INVALID_HANDLE_VALUE; }
     bool gone() const { return gone_; }
     void close() { if (open()) CloseHandle(h_); h_ = INVALID_HANDLE_VALUE; }
@@ -407,7 +407,7 @@ private:
 };
 
 // Deletes one file, one link (never what it leads to) or one empty folder of the folder in. False when it is still there.
-bool erase(const Folder& in, const Entry& e) {
+bool erase(const OpenFolder& in, const Entry& e) {
     if (e.name.empty()) return true;
     if (!in.open() || !halted.empty()) return false;
     std::wstring path = in.path + L"\\" + e.name;
@@ -425,15 +425,15 @@ bool erase(const Folder& in, const Entry& e) {
 
 // Deletes a folder with everything in it. Of a link, at the top or anywhere below, only the link goes. A file or folder that
 // can't go doesn't stop the rest. False when something is still there.
-bool remove_tree(const Folder& in, const Entry& e);
-bool remove_all(Folder& dir) {
+bool remove_tree(const OpenFolder& in, const Entry& e);
+bool remove_all(OpenFolder& dir) {
     if (!dir.open()) return dir.gone();
     for (const Entry& e : dir.all()) remove_tree(dir, e);   // (what isn't in the list or can't go: then the folder isn't empty, and stays)
     return dir.remove();
 }
-bool remove_tree(const Folder& in, const Entry& e) {
+bool remove_tree(const OpenFolder& in, const Entry& e) {
     if (!e.folder() || e.link()) return erase(in, e);
-    Folder dir(in, e);
+    OpenFolder dir(in, e);
     return remove_all(dir);
 }
 
@@ -468,7 +468,7 @@ std::wstring check_home(bool install, std::wstring* elsewhere) {
         std::wstring to = final_path(dir);
         bool ours = !shared_place(to) && (holds_cinder(dir) || holds_cinder(cinder_home()));
         if (!ours && install && !shared_place(to)) {   // (a new one: into an empty folder)
-            Folder there(dir);
+            OpenFolder there(dir);
             std::vector<Entry> in;
             ours = there.list(&in) && in.empty();
         }
@@ -685,7 +685,7 @@ std::wstring install_app(bool desktop) {
     std::wstring app = app_dir(), fresh = app + L".new", old = app + L".old";
     post_status(L"Unpacking Cinder...");
     if (!make_dirs(cinder_home())) return L"!Setup could not create the folder " + cinder_home();
-    Folder home(cinder_home());
+    OpenFolder home(cinder_home());
     if (!home.open()) return L"!Setup could not open the folder " + cinder_home();
     auto clear = [&](const wchar_t* name) { return remove_tree(home, home.find(name)); };
     clear(L"app.new");
@@ -829,7 +829,7 @@ bool matches(const wchar_t* pattern, const wchar_t* name) {
 std::wstring path_leaf(const std::wstring& p) { return p.substr(p.find_last_of(L'\\') + 1); }
 
 // Deletes the files (not folders) in a folder that match name, as matches() has it. Returns those it could not, one per line.
-std::wstring delete_files(const Folder& dir, const std::wstring& name) {
+std::wstring delete_files(const OpenFolder& dir, const std::wstring& name) {
     std::wstring stuck;
     for (const Entry& e : dir.all())
         if (!e.folder() && matches(name.c_str(), e.name.c_str()) && !erase(dir, e)) stuck += L"\n" + dir.path + L"\\" + e.name;
@@ -880,7 +880,7 @@ struct AnyCase { bool operator()(const std::wstring& a, const std::wstring& b) c
 // Removes the files in dir (which is before, seen from the app folder) that are in names, and the folders on the way to them
 // when nothing else is in there. Adds what could not go to *stuck, and what is not Cinder's to *left, as paths inside the app
 // folder; a folder only when it is empty, linked or can't be read. keep is this program's file when it is still in there.
-void remove_listed(const Folder& dir, const std::wstring& before, const std::set<std::wstring, AnyCase>& names, const std::wstring& keep,
+void remove_listed(const OpenFolder& dir, const std::wstring& before, const std::set<std::wstring, AnyCase>& names, const std::wstring& keep,
                    std::wstring* stuck, std::vector<std::wstring>* left) {
     std::vector<Entry> in;
     if (!dir.list(&in)) *stuck += L"\n" + dir.path;
@@ -895,7 +895,7 @@ void remove_listed(const Folder& dir, const std::wstring& before, const std::set
             auto next = names.lower_bound(rel + L"\\");
             bool ours = next != names.end() && _wcsnicmp(next->c_str(), (rel + L"\\").c_str(), rel.size() + 1) == 0;
             size_t had = left->size();
-            Folder sub(dir, e, ours);
+            OpenFolder sub(dir, e, ours);
             if (sub.open()) remove_listed(sub, rel + L"\\", names, keep, stuck, left);
             else if (ours && !sub.gone()) *stuck += L"\n" + path;
             if (left->size() == had && !sub.gone() && !(ours && sub.remove())) left->push_back(rel);
@@ -906,12 +906,12 @@ void remove_listed(const Folder& dir, const std::wstring& before, const std::set
 // Removes Cinder's own files from its app folder (name, in Cinder's), then the folder if nothing else is in it. Never looks
 // through a link. keep is this program's file when it is still in there: it can't go yet. Returns what could
 // not be removed, one per line, and adds what is not Cinder's to stayed.
-std::wstring remove_app(const Folder& home, const std::wstring& name, const std::wstring& keep, std::wstring* stayed) {
+std::wstring remove_app(const OpenFolder& home, const std::wstring& name, const std::wstring& keep, std::wstring* stayed) {
     Entry e = home.find(name), list;
     std::wstring app = home.path + L"\\" + e.name;
     if (!e.folder()) return L"";   // (a file of that name is not Cinder's)
     if (e.link()) return erase(home, e) ? L"" : L"\n" + app;
-    Folder dir(home, e);
+    OpenFolder dir(home, e);
     if (!dir.open()) return dir.gone() ? L"" : L"\n" + app;
     std::vector<std::wstring> names, left;
     if (!app_names(app, &names)) return L"\n" + app + L"\\cinder-files.txt";
@@ -1060,7 +1060,7 @@ std::wstring give_back() {
 
 // The last of an uninstall: the record, the entry in Windows' settings, and install.ps1, which that entry starts for an
 // install made by it. Never an entry without what it starts: when install.ps1 stays, its entry comes back.
-std::wstring remove_entry(const Folder& home) {
+std::wstring remove_entry(const OpenFolder& home) {
     std::wstring stuck = delete_files(home, L"install.json"), key = uninstall_key();
     if (!stuck.empty()) return stuck;
     struct Value { std::wstring name; DWORD type; std::vector<BYTE> data; };
@@ -1098,28 +1098,28 @@ bool is_marked(const std::wstring& dir) {
     }
     return false;
 }
-bool is_phoenix(const Folder& dir) {
+bool is_phoenix(const OpenFolder& dir) {
     if (is_marked(dir.path)) return true;
     std::vector<Entry> in;
     if (same_name(dir.path, builds_dir()) || !dir.list(&in)) return false;
     return std::any_of(in.begin(), in.end(), [](const Entry& e) { return e.folder() && is_build_name(e.name); });
 }
-bool has_phoenix(const Folder& dir) {
+bool has_phoenix(const OpenFolder& dir) {
     if (is_phoenix(dir)) return true;
     std::vector<Entry> in;
     if (!dir.list(&in)) return true;
     for (const Entry& e : in) {
         if (!e.folder() || e.link()) continue;
-        Folder sub(dir, e, false);
+        OpenFolder sub(dir, e, false);
         if (sub.open() ? has_phoenix(sub) : !sub.gone()) return true;
     }
     return false;
 }
 // Deletes a file or folder of Cinder's, but not a copy of Discord's app in it, nor the folders on the way there: those are
 // added to *kept. Of a link only the link goes. False when something of Cinder's is still there.
-bool remove_ours(const Folder& in, const Entry& e, std::wstring* kept) {
+bool remove_ours(const OpenFolder& in, const Entry& e, std::wstring* kept) {
     if (!e.folder() || e.link()) return erase(in, e);
-    Folder dir(in, e);
+    OpenFolder dir(in, e);
     if (!dir.open()) return dir.gone();
     if (!has_phoenix(dir)) return remove_all(dir);
     if (is_phoenix(dir)) { *kept += L"\n" + dir.path; return true; }
@@ -1151,11 +1151,11 @@ bool is_ours_in(const std::wstring& in, const std::wstring& name, bool folder) {
 }
 // Deletes what is Cinder's in its folder name, and the folder when nothing else is in it. The rest is added to *theirs.
 // False when something of Cinder's is still there.
-bool remove_named(const Folder& home, const std::wstring& name, std::wstring* kept, std::wstring* theirs) {
+bool remove_named(const OpenFolder& home, const std::wstring& name, std::wstring* kept, std::wstring* theirs) {
     Entry e = home.find(name);
     if (!e.folder()) return true;            // (a file of that name is not Cinder's)
     if (e.link()) return erase(home, e);     // the link only
-    Folder dir(home, e);
+    OpenFolder dir(home, e);
     if (!dir.open()) return dir.gone();
     if (is_phoenix(dir)) { *kept += L"\n" + dir.path; return true; }
     std::vector<Entry> all;
@@ -1233,7 +1233,7 @@ std::wstring do_uninstall(bool purge) {
     if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
     const bool own = elsewhere.empty();   // else Cinder's folder is a link to somebody else's: nothing in there is read, moved or deleted
     std::wstring app = app_dir(), home = cinder_home(), self = self_path();
-    Folder held(own ? home : L"");   // (not open either when there is no such folder: then only what is outside it goes)
+    OpenFolder held(own ? home : L"");   // (not open either when there is no such folder: then only what is outside it goes)
     if (own && !held.open() && exists(home)) return L"!" + lnk_name() + L" is not uninstalled: " + home + L" could not be opened. Nothing was changed. Close programs that use it, then uninstall again.";
     // Apps & Features starts the copy in Cinder\app. A running program can be moved but not deleted:
     // out of the way, so that app can go now. The helper at the end removes the moved file.
@@ -1306,10 +1306,10 @@ std::wstring do_uninstall(bool purge) {
     std::wstring stuck;   // what could not be removed, mostly as something still uses it
     std::wstring discords;   // copies of Discord's app in a folder of Cinder's: they stay
     std::wstring theirs;     // and so does what has none of Cinder's names in there
-    auto gone = [&](const Folder& in, const Entry& e) {
+    auto gone = [&](const OpenFolder& in, const Entry& e) {
         if (!remove_ours(in, e, &discords)) stuck += L"\n" + in.path + L"\\" + e.name;
     };
-    auto gone_file = [&](const Folder& in, const std::wstring& name) {
+    auto gone_file = [&](const OpenFolder& in, const std::wstring& name) {
         Entry e = in.find(name);
         if (!e.folder()) gone(in, e);
     };
@@ -1325,7 +1325,7 @@ std::wstring do_uninstall(bool purge) {
     gone_lnk(desktop_lnk());
     for (const wchar_t* n : {L" (try again)", L" (access gate only)"}) gone_lnk(lnk_in(FOLDERID_Programs, lnk_name() + n));
     if (!own) {   // Cinder's folder is a link to somebody else's: the link goes, and nothing else
-        Folder above(home.substr(0, home.find_last_of(L'\\')));
+        OpenFolder above(home.substr(0, home.find_last_of(L'\\')));
         Entry link = above.find(path_leaf(home));
         if (!above.open() || !link.link() || !erase(above, link)) stuck += L"\n" + home;
     }
@@ -1348,7 +1348,7 @@ std::wstring do_uninstall(bool purge) {
             } else if (same_name(e.name, L"phoenix") && e.folder() && !e.link()) {
                 // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there (folders,
                 // and the marker is a file; anything else with such a name, or a link, is not from them)
-                Folder phoenix(held, e);
+                OpenFolder phoenix(held, e);
                 if (!phoenix.open() && !phoenix.gone()) stuck += L"\n" + phoenix.path;
                 Entry marker = phoenix.find(L".cinder-phoenix");
                 if (marker.name.empty() || marker.folder() || marker.link()) continue;
@@ -1375,7 +1375,7 @@ std::wstring do_uninstall(bool purge) {
     if (halted.empty() && stuck.empty()) stuck = remove_entry(held);
     if (halted.empty() && stuck.empty()) {
         Entry e = held.find(L"app");
-        Folder in(held, e);
+        OpenFolder in(held, e);
         gone_file(in, path_leaf(entry_exe));
         if (in.open()) in.remove();   // only when empty
     }
