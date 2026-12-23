@@ -2815,37 +2815,135 @@ def _gateway_on_message(c):
 
 
 @_cached
-def gateway_ws_next(c):
-    """The gateway task's main tokio::select! poll (x8 = out, x0 = &state, x1 = cx), the websocket
-    among its branches: what Windows' gateway_ws_next is, with the same result layout. Out: Pending
-    = -2 at +0; branch k is tag 0x17 + k for k < 7, the dataful branch any other tag; tag 26 (k = 3)
-    is a websocket message {kind at +8 (Binary 3), Vec<u8> {cap, ptr, len} at +0x10}, which
-    gateway_poll moves to its state (+0x5f8) and hands to on_message as (ptr, len). The call site in
-    gateway_poll (the one caller of on_message) is the bl whose result is compared with -2
-    (`cmn xN, #2`) and then mapped with `sub x8, xN, #0x17; mov w9, #7; cmp xN, #0x16; csel`, the
-    Windows locator's `sub rax, 0x17; mov ecx, 7`. A 4-way select used only until the first message
-    (HELLO) maps with #3 instead and is not this one."""
+def _gateway_ws(c):
+    """{next, message_tag}: the gateway task's main tokio::select! poll and the tag of its websocket
+    Message result. gateway_ws_next(x8 = out, x0 = &state, x1 = cx) is what Windows' gateway_ws_next
+    is, with the same result layout: Pending = -2 at +0; branch k is tag B + k for k < K, the
+    dataful branch any other tag; the Message branch's result is {kind at +8 (Binary 3), Vec<u8>
+    {cap, ptr, len} at +0x10}. The call site in gateway_poll (the one caller of on_message) is the
+    bl whose result is compared with -2 (`cmn xN, #2`) and then mapped and dispatched with `sub xA,
+    xN, #B; mov wK, #K; cmp xN, #B - 1; csel; adrp/add table; adr; ldrh/ldrb; br`. B 0x17 with 7
+    kinds up to 2.0.101966, 0x18 with 8 on 2.0.101989 (the item enum grew, as on Windows). The
+    Message branch is the one case whose own code (up to its first b, br or ret) calls
+    gateway_decode_text, as the Windows finder reads it: case 3 on both, so tag 26 and then 27.
+    A 4-way select used only until the first message (HELLO) has no such case and is not this one."""
     on = _gateway_on_message(c)
+    dt = gateway_decode_text(c)
     poll = _one(c.caller_funcs(on), "gateway_poll (structural)")
     ins = c.ins(poll)
-    out = set()
+    out = {}
     for k, x in enumerate(ins):
         if x.mnemonic != "bl" or not x.op_str.startswith("#"):
             continue
-        tail = ins[k + 1:k + 4]
-        cmp = next((y for y in tail if y.mnemonic == "cmn" and y.op_str.endswith(", #2")), None)
+        cmp = next((y for y in ins[k + 1:k + 4] if y.mnemonic == "cmn" and y.op_str.endswith(", #2")), None)
         if cmp is None:
             continue
         reg = cmp.op_str.split(",")[0]
-        body = [(y.mnemonic, y.op_str) for y in ins[k + 1:k + 40]]
-        if any(m == "sub" and o.endswith(f", {reg}, #0x17") for m, o in body) and \
-                any(m == "mov" and re.match(r"^w\d+, #7$", o) for m, o in body) and \
-                ("cmp", f"{reg}, #0x16") in body:
-            out.add(c.resolve(int(x.op_str[1:], 16)))
-    f = _one(out, "gateway_ws_next")
+        body = ins[k + 1:k + 50]
+        for j in range(len(body) - 3):
+            a, b, d = body[j], body[j + 1], body[j + 2]
+            if not (a.mnemonic == "sub" and re.match(rf"^x\d+, {reg}, #0x[0-9a-f]+$", a.op_str)
+                    and b.mnemonic == "mov" and re.match(r"^w\d+, #\d+$", b.op_str) and d.mnemonic == "cmp"):
+                continue
+            base, kinds = _imm(a.op_str), _imm(b.op_str)
+            if d.op_str != f"{reg}, #{base - 1:#x}" or not 0x10 <= base <= 0x40 or not 5 <= kinds <= 12:
+                continue
+            tail = body[j + 3:j + 14]
+            table = adr = width = None
+            for i, y in enumerate(tail[:-1]):
+                if y.mnemonic == "adrp" and table is None and tail[i + 1].mnemonic == "add":
+                    table = _imm(y.op_str) + _imm(tail[i + 1].op_str)
+                elif y.mnemonic == "adr":
+                    adr = _imm(y.op_str)
+                elif y.mnemonic in ("ldrh", "ldrb") and width is None:
+                    width = 2 if y.mnemonic == "ldrh" else 1
+            if table is None or adr is None or width is None:
+                continue
+            o = c.img.rva_to_off(table)
+            msg = []
+            for case in range(kinds):
+                e = int.from_bytes(bytes(c.img.data[o + width * case:o + width * (case + 1)]), "little")
+                at = adr + 4 * e
+                for y in c.img.disasm(at, at + 0x600):
+                    if y.mnemonic == "bl" and y.op_str.startswith("#") and c.resolve(int(y.op_str[1:], 16)) == dt:
+                        msg.append(case)
+                        break
+                    if y.mnemonic in ("b", "br", "ret"):
+                        break
+            out[c.resolve(int(x.op_str[1:], 16))] = (base, kinds, msg)
+            break
+    if len(out) != 1:
+        raise M.MachOError(f"gateway_ws_next: expected 1 websocket select in gateway_poll, found {len(out)}")
+    (f, (base, kinds, msg)), = out.items()
+    if len(msg) != 1:
+        raise M.MachOError(f"gateway_ws_next: expected 1 Message case (code reaching gateway_decode_text) of the "
+                           f"{kinds} at tag - {base:#x}, found {msg}")
     if c.caller_funcs(f) != {poll}:
         raise M.MachOError(f"gateway_ws_next: {f:#x} has callers besides gateway_poll")
-    return f
+    return {"next": f, "message_tag": base + msg[0]}
+
+
+def gateway_ws_next(c):
+    """The gateway task's main tokio::select! poll (x8 = out, x0 = &state, x1 = cx): see _gateway_ws."""
+    return _gateway_ws(c)["next"]
+
+
+# RequestOpts layouts core/rest.cpp knows: size -> the offset rest_encode_body reads that only that
+# layout has (as winarm64_symbols.OPTS_LAYOUTS). 2.0.101989 added a None at +0x210 and moved
+# everything from there on by 0x18: the read at +0x258 (0x2a0 layout) became +0x270 (0x2b8).
+REST_OPTS_LAYOUTS = {0x2A0: 0x258, 0x2B8: 0x270}
+REST_OPTS_COMMON = (0x178, 0x1B0)     # raw body and multipart: the fields Cinder sets, read in both
+
+
+def _opts_reads(ins):
+    """Offsets rest_encode_body(x8 = out, x0 = json, x1 = opts) reads through opts: loads off x1
+    until x1 is written, and off the callee-saved copy it makes (`mov xS, x1`) before its first call."""
+    regs, out = {"x1"}, set()
+    for x in ins:
+        m, o = x.mnemonic, x.op_str
+        if m == "mov" and re.match(r"^x(19|2[0-8]), x1$", o) and "x1" in regs:
+            regs.add(o.split(",")[0])
+            continue
+        mm = re.match(r"^[wxqs]\d+(?:, [wxqs]\d+)?, \[(x\d+), #(0x[0-9a-f]+|\d+)\]$", o) if m.startswith("ld") else None
+        if mm and mm.group(1) in regs:
+            out.add(int(mm.group(2), 0))
+        dests = [] if m.startswith("st") or m in ("cmp", "cmn", "tst") else o.split(", ")[:2 if m == "ldp" else 1]
+        if m == "bl":
+            regs.discard("x1")
+        regs.difference_update(dests)
+    return out
+
+
+def _rest_opts_size(c):
+    """sizeof(RequestOpts) (field rest_opts_size; rest_mac.cpp builds one for Cinder's own requests),
+    read twice, and both must agree:
+      - the routes copy their RequestOpts just before calling rest_request (`mov w2, #size; bl
+        memcpy` in the 0x80 bytes before the call; sizes 0x200..0x400): one size at every such site;
+      - rest_encode_body (the function naming both "invalid Content-Type" and "application/json")
+        reads the shared raw body and multipart fields and the one offset only that layout has
+        (REST_OPTS_LAYOUTS).
+    0x2a0 up to 2.0.101966, 0x2b8 on 2.0.101989."""
+    import mac_symbols
+    req = mac_symbols.rest_request(c.img)
+    sizes = set()
+    for site in c.sites(req):
+        win = c.img.disasm(max(site - 0x80, 0), site)
+        for k in range(len(win) - 1):
+            x, y = win[k], win[k + 1]
+            if x.mnemonic == "mov" and x.op_str.startswith("w2, #") and y.mnemonic == "bl" \
+                    and 0x200 <= _imm(x.op_str) < 0x400:
+                sizes.add(_imm(x.op_str))
+    if len(sizes) != 1:
+        raise M.MachOError(f"rest_opts_size: callers of rest_request copy RequestOpts of sizes {sorted(map(hex, sizes))}")
+    size = sizes.pop()
+    enc = _one(c.funcs_ref("invalid Content-Type") & c.funcs_ref("application/json"), "rest_encode_body")
+    reads = _opts_reads(c.ins(enc))
+    if not all(o in reads for o in REST_OPTS_COMMON):
+        raise M.MachOError("rest_opts_size: rest_encode_body does not read the raw body and multipart fields")
+    hits = [n for n, off in REST_OPTS_LAYOUTS.items() if off in reads]
+    if hits != [size]:
+        raise M.MachOError(f"rest_opts_size: routes copy {size:#x} bytes, rest_encode_body reads the layouts {[hex(h) for h in hits]}")
+    return size
 
 
 @_cached
@@ -3088,8 +3186,9 @@ def _native_fields(c):
     """The widget layout native_page.cpp builds pages with, under the names Windows and Linux use:
     ui_style_box (_style_box; Div::flex and flex_col must load the same box), ui_switch_size/inner/
     slot (_switch), ui_button_size/slot, ui_select_size/slot (the into_any naming the type, and
-    _rc_slot), ui_select_option_size (Select::options), ui_text_input_size. All or nothing: a
-    missing one turns the pages off in the runtime anyway."""
+    _rc_slot), ui_select_option_size (Select::options). All or nothing: a missing one turns the
+    pages off in the runtime anyway. ui_text_input_size is read on its own (fields()): without it
+    only the text fields are off."""
     ui_flex(c), ui_flex_col(c)
     sw, sel = _switch(c), _select(c)
     btn = _button_size(c)
@@ -3099,7 +3198,6 @@ def _native_fields(c):
         "ui_button_size": btn, "ui_button_slot": _rc_slot(c, btn, "ui_button on_click"),
         "ui_select_size": sel["size"], "ui_select_slot": _rc_slot(c, sel["size"], "ui_select on_change"),
         "ui_select_option_size": sel["option_size"],
-        "ui_text_input_size": _text_input_size(c),
     }
 
 
@@ -3126,12 +3224,14 @@ FIELDS_ON = {
     "ui_style_box", "ui_element_id", "ui_switch_size", "ui_switch_inner", "ui_switch_slot",
     "ui_button_size", "ui_button_slot", "ui_select_size", "ui_select_slot", "ui_select_option_size",
     "ui_text_input_size", "ui_button_variant", "ui_button_scale", "ui_button_icon",
+    "rest_opts_size", "ws_message_tag",
 }
 
 
 def fields(img, all_fields=False, problems=None):
     """Struct offsets read out of the code: {settings_page_off, settings_prev_off, the widget layout
-    (_native_fields), ui_element_id (_element_id), ui_button_variant/scale/icon (_button_style),
+    (_native_fields), ui_element_id (_element_id), rest_opts_size, ws_message_tag (_gateway_ws),
+    ui_button_variant/scale/icon (_button_style),
     menu_ctx_message, footer_text_size, footer_text_colour, request_frame_force, row_message_id,
     listeners_mouse_down, app_propagate, listeners_mouse_move, style_* (StyleRefinement offsets,
     _style_layout, on when _style_checked passes), content_props_message_id}. Only FIELDS_ON and
@@ -3148,10 +3248,25 @@ def fields(img, all_fields=False, problems=None):
         if problems is not None:
             problems.append(f"native page fields: {e}")
     try:
+        out["ui_text_input_size"] = _text_input_size(c)
+    except M.MachOError as e:
+        if problems is not None:
+            problems.append(f"field ui_text_input_size: {e}")
+    try:
         out["ui_element_id"] = _element_id(c)
     except M.MachOError as e:
         if problems is not None:
             problems.append(f"field ui_element_id: {e}")
+    try:
+        out["rest_opts_size"] = _rest_opts_size(c)
+    except (M.MachOError, ImportError) as e:
+        if problems is not None:
+            problems.append(f"field rest_opts_size: {e}")
+    try:
+        out["ws_message_tag"] = _gateway_ws(c)["message_tag"]
+    except M.MachOError as e:
+        if problems is not None:
+            problems.append(f"field ws_message_tag: {e}")
     try:
         out["menu_ctx_message"] = _menu_ctx_message(c)
     except M.MachOError:
