@@ -157,8 +157,8 @@ If anything below is not true, that is a vulnerability: please report it.
     leave your activities out of it. The token in it stays as it is.
 
   To tell accounts apart, Cinder uses what Discord answers to a sign-in: the account's id and the session's
-  (`runtime/core/connections.h`). When it didn't see the sign-in, it asks Discord for your account's id. These ids stay
-  in memory and don't get into the log from there.
+  (`runtime/core/connections.h`). When it didn't see the sign-in, or isn't sure whose it was, it asks Discord for your
+  account's id. These ids stay in memory and don't get into the log from there.
 
   No code of Cinder's writes the token to its log or to a file on purpose, or sends it to anyone but Discord. Copies
   of these messages can stay in the memory of Discord's program for a while.
