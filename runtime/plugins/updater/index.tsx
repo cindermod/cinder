@@ -292,7 +292,7 @@ export function UpdaterPage() {
                     title="Automatically update"
                     description={info?.mode === "off"
                         ? "Updates are off in launcher.json (\"updates\": \"off\")."
-                        : `Download updates automatically and install them ${installsWhen(info)}. Leave this off to have Cinder ask first. This is the default until releases are signed.`}
+                        : `Download updates automatically and install them ${installsWhen(info)}. Leave this off to have Cinder ask first.`}
                     value={info?.mode === "auto"}
                     disabled={!canSwitch}
                     onChange={(v: boolean) => {
