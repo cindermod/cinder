@@ -689,7 +689,8 @@ def _rest_opts_size(img):
     """sizeof(RequestOpts), the struct Cinder's own REST requests build (core/rest.cpp): routes copy
     theirs into their future just before calling rest_request (`mov r8d, size; mov rcx, rbx; call
     memcpy; mov [rsp+0x28], rbx` = arg 6). Read at every caller that does, and they must agree:
-    0x2a0 on 2.0.101321/2.0.101652, 0x2b8 on 2.0.101989 (a new field at +0x210)."""
+    0x2a0 on 2.0.101321/2.0.101652, 0x2b8 on 2.0.101989 (a new field at +0x210),
+    0x2e0 on Canary 2.0.102155."""
     sizes = set()
     for site in _call_sites(img, sym_rest_request(img)):
         ins = img.disasm(max(site - 0x60, 0), site + 5)
@@ -711,7 +712,7 @@ def _rest_opts_size(img):
 
 # Fields (vp-symbols.json "fields") worked out from code by a finder; fields.fields() adds them.
 # ws_message_tag: the gateway stream's Ready(Message) tag, which the runtime writes when it injects.
-# rest_opts_size: sizeof(RequestOpts); core/rest.cpp knows the 0x2a0 and 0x2b8 layouts.
+# rest_opts_size: sizeof(RequestOpts); core/rest.cpp knows the 0x2a0, 0x2b8 and 0x2e0 layouts.
 DERIVED_FIELDS = {"ws_message_tag": lambda img: _gateway_ws(img)["message_tag"],
                   "rest_opts_size": _rest_opts_size}
 

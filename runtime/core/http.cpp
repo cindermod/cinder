@@ -25,6 +25,7 @@
 #include "core/js.h"
 #include "core/http_url.h"
 #include "core/platform.h"
+#include "core/request_opts.h"
 #include "core/rest_hold.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -582,7 +583,7 @@ void http_install() {
         int opts = d10 > d11 ? s10 : s11;
         int64_t opts_size = cinder_field("rest_opts_size", 0);   // unsized: no rewrites
         if (s8 == 0x20 && s9 == 0x28 && d10 && d11 && d10 != d11 && opts >= 0x08 && opts < 0x40 && !(opts & 7) &&
-            opts != 0x20 && opts != 0x28 && (opts_size == 0x2a0 || opts_size == 0x2b8))
+            opts != 0x20 && opts != 0x28 && request_opts::known(opts_size))
             g_opts_off = (size_t)opts;
         g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc");
         g_url_rewrites = g_opts_off && g_rust_alloc;
