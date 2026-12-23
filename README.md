@@ -11,7 +11,8 @@
   <a href="#get-cinder"><strong>Get Cinder</strong></a> &nbsp; · &nbsp;
   <a href="PROGRESS.md">Plugins</a> &nbsp; · &nbsp;
   <a href="docs/writing-plugins.md">Develop</a> &nbsp; · &nbsp;
-  <a href="https://cinder.inimi.dev/">Website</a>
+  <a href="https://cinder.inimi.dev/">Website</a> &nbsp; · &nbsp;
+  <a href="https://discord.gg/qjFwxh7JRA">Discord</a>
 </p>
 
 ## Get Cinder
@@ -71,7 +72,7 @@ On Windows and Linux, try [a small JSON theme](docs/themes.md) and switch it on
 in **Cinder Settings → Themes**. On Windows, themes don’t work yet on Phoenix 2.0.101989.
 
 The [progress table](PROGRESS.md) covers 197 plugins and features. It counts 82 as done,
-9 built into Cinder and 45 with partial support. These ratings refer to Windows unless a row says otherwise.
+9 built into Cinder and 47 with partial support. These ratings refer to Windows unless a row says otherwise.
 Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 
 ## Keep regular Discord handy
@@ -143,16 +144,15 @@ work and what ships.
 Changes are reviewed by a separate agent that didn’t write them, and changes to the core are tested in a real Discord
 environment before they go in. The code is all here, so you can check it yourself.
 
-Found something we missed? [Open an issue](https://github.com/cindermod/cinder/issues).
+Found something we missed? [Open an issue](https://github.com/cindermod/cinder/issues) or tell us in our
+[Discord server](https://discord.gg/qjFwxh7JRA). For a security problem, [report it privately](SECURITY.md) instead.
 
 ## Credits and license
 
 Cinder builds on **[Vencord](https://github.com/Vendicated/Vencord)**. Thank you to its
 authors and plugin developers for the code and ideas behind many of these features.
 
-[DiscordPhoenixPatcher](https://github.com/Vendicated/DiscordPhoenixPatcher) showed how to patch Phoenix, and
-[Sunbird](https://github.com/sunbird-tools/sunbird), another mod for Phoenix, taught us a lot about how it works. Our notes in `docs/` name it where a fact came
-from there. Thank you to both.
+[DiscordPhoenixPatcher](https://github.com/Vendicated/DiscordPhoenixPatcher) showed how to patch Phoenix. Thank you!
 
 Cinder is free software under [GNU GPL v3 or later](LICENSE) (`GPL-3.0-or-later`).
 See [third-party credits and licenses](THIRD_PARTY_NOTICES.md) for the other projects it uses.

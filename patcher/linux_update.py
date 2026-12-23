@@ -52,6 +52,11 @@ def _log(msg):
 
 # ---------------------------------------------------------------- the install
 
+def command(root, lx):
+    """How the user starts `cinder` in a terminal, for the texts below."""
+    return lx.cinder_command(lx.load_conf(root))
+
+
 def release_install(root, lx):
     """True for an install this updater may update: made by the one-line installer from a release."""
     conf = lx.load_conf(root)
@@ -291,7 +296,7 @@ def _check(paths, root, lx, cfg, discord, opener, now):
     elif not U.supports(m, discord, OS_ARCH):
         st.update(state="available", error=f"Cinder {latest} does not list Discord {discord} yet")
     elif U.parse_version(m.get("min_updater")) and U.parse_version(m["min_updater"]) > have:
-        st.update(state="available", error=f"Cinder {latest} needs the installer: cinder --update")
+        st.update(state="available", error=f"Cinder {latest} needs the installer: {command(root, lx)} --update")
     else:
         try:
             assets(m)
@@ -401,7 +406,7 @@ def _drain(root, lx, opener, now, tell):
             _recover(paths, root, lx, checked_at)
             if not release_install(root, lx):
                 st = U.load_state(paths)
-                message = "installed from a checkout (or by hand): cinder --update updates it"
+                message = f"installed from a checkout (or by hand): {command(root, lx)} --update updates it"
                 if st.get("error") != message:
                     st.update(state="idle", checked_at=checked_at, error=message)
                     U.save_state(paths, st)
@@ -478,9 +483,10 @@ def _tick(root, lx, paths, opener, now, tell, request):
     told = st.get("latest_build") or st.get("latest")   # (once per build: a wish for another one went)
     if st.get("state") in ("available", "staged") and mode == "notify" and not wanted_here(st) \
             and st.get("told") != told and not st.get("error"):
+        cinder = command(root, lx)
         tell(f"Cinder {st['latest']} is available",
-             "Install it: Cinder's Updater page in Discord's settings, or `cinder --update-now` (installed at the next "
-             "start of Discord). `cinder --updates auto` installs new releases by itself.")
+             f"Install it: Cinder's Updater page in Discord's settings, or `{cinder} --update-now` (installed at the next "
+             f"start of Discord). `{cinder} --updates auto` installs new releases by itself.")
         U.update_state(paths, lambda s: s.__setitem__("told", s.get("latest_build") or s.get("latest")))
     return 0
 
@@ -489,14 +495,14 @@ def want(root, lx, opener=None, tell=None):
     """`cinder --update-now`: the newest release, checked and staged now, goes in at the next start."""
     paths = U.Paths(root)
     if not release_install(root, lx):
-        raise SystemExit("cinder: this install is not from a release; `cinder --update` updates it")
+        raise SystemExit(f"cinder: this install is not from a release; `{command(root, lx)} --update` updates it")
     U.write_json(paths.request, {"action": "install", "at": U.now_iso(), "newest": True})
     st = _drain(root, lx, opener or U.open_url, None, tell or lx.notify)
     if st is None:
         print("Cinder: update request queued. Another updater is busy. Check again later.")
         return 1
     if st.get("mode") == "off":
-        print("Cinder: updates are off. Enable them with cinder --updates notify.")
+        print(f"Cinder: updates are off. Enable them with {command(root, lx)} --updates notify.")
         return 1
     if st.get("state") == "staged":
         print(f"Cinder {st.get('latest')} is ready: it goes in the next time Discord starts.")

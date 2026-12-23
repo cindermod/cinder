@@ -11,6 +11,7 @@ found by _experiment_defs, checked here on made-up sections; the real build is c
 test_build_scans.py (CINDER_TEST_PHOENIX).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_experiment_overrides.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, re, struct, sys
 from types import SimpleNamespace
 
