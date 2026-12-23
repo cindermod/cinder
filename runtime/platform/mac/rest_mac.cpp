@@ -64,7 +64,7 @@ struct Job {
     std::string path, body;
     RestDone done;
     std::string content_type;   // "" for JSON; read by Phoenix while the request runs
-    uint64_t may_change = 0;
+    uint64_t may_change = 0, asked_ms = 0;
 };
 std::mutex g_mu;
 std::condition_variable g_cv;
@@ -182,39 +182,45 @@ std::string json_str(const char* s) {
 void finish(Job& j, int status, std::string body, std::string error) {
     if (j.done) j.done(status, std::move(body), std::move(error));
 }
+bool finished(Job& j, int status, std::string body, std::string error) {
+    finish(j, status, std::move(body), std::move(error));
+    return true;
+}
 
-void run(Job& j) {
-    if (g_broken) return finish(j, 0, {}, "REST is off after an earlier failure");
-    if (!g_client.load()) return finish(j, 0, {}, "Phoenix has not sent a request yet");
-    if (g_get_only && j.method != 1) return finish(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
+// False: nothing was done, as an account began to sign in just now.
+bool run(Job& j) {
+    if (g_broken) return finished(j, 0, {}, "REST is off after an earlier failure");
+    if (!g_client.load()) return finished(j, 0, {}, "Phoenix has not sent a request yet");
+    if (g_get_only && j.method != 1) return finished(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
     uint8_t method[24] = {};
     method[0] = (uint8_t)j.method;
     uint8_t* opts = (uint8_t*)malloc(kOptsSize);
-    if (!opts) return finish(j, 0, {}, "out of memory");
+    if (!opts) return finished(j, 0, {}, "out of memory");
     default_opts(opts);
     if (!j.body.empty() && !set_body(opts, j.body, j.content_type)) {
         free(opts);
-        return finish(j, 0, {}, "no body support");
+        return finished(j, 0, {}, "no body support");
     }
     // What the request reads the client through (rest_request's &Client): it keeps this address, and reads it at every poll
     // and try. So each request has its own, which rest_capture doesn't change, and it lives as long as the request: that is
     // polled and freed here, and one that faulted is never touched again.
     void* client;
-    bool held;
+    ChangeTurn turn;
     {
         std::lock_guard<std::mutex> lk(g_capture_mu);
         client = g_client.load();
-        held = j.may_change && j.may_change != cinder_js_may_change();   // it waited, and the accounts changed meanwhile
+        turn = rest_turn(j, plat::now_ms());   // (it waited, and the accounts may have changed meanwhile)
     }
-    if (held) {
+    if (turn != ChangeTurn::go) {
         free(opts);
-        return finish(j, 0, {}, kRestHeld);
+        if (turn == ChangeTurn::wait) return false;
+        return finished(j, 0, {}, kRestHeld);
     }
     uint8_t* fut = nullptr;
     if (!mac_guarded([&] { fut = g_request(&client, method, j.path.data(), j.path.size(), nullptr, opts); }) || !fut) {
         g_broken = true;
         log_fault("rest_request");
-        return finish(j, 0, {}, "request failed");   // opts leaked on purpose: the future may hold it
+        return finished(j, 0, {}, "request failed");   // opts leaked on purpose: the future may hold it
     }
     int64_t out[0x12] = {};
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -272,7 +278,7 @@ void run(Job& j) {
     if (ok && !g_broken) free(opts);   // after the future: it borrowed opts
     vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
            error.empty() ? "" : ", ", error.c_str());
-    finish(j, status, std::move(body), std::move(error));
+    return finished(j, status, std::move(body), std::move(error));
 }
 
 void worker() {
@@ -292,11 +298,15 @@ void worker() {
         Job j;
         {
             std::unique_lock<std::mutex> lk(g_mu);
-            g_cv.wait(lk, [] { return !g_jobs.empty(); });
-            j = std::move(g_jobs.front());
-            g_jobs.pop_front();
+            size_t i;
+            while (g_cv.wait(lk, [] { return !g_jobs.empty(); }), (i = rest_next(g_jobs, plat::now_ms())) == g_jobs.size())
+                g_cv.wait_for(lk, std::chrono::milliseconds(50));   // all of them wait for a login
+            j = std::move(g_jobs[i]);
+            g_jobs.erase(g_jobs.begin() + (std::ptrdiff_t)i);
         }
-        run(j);
+        if (run(j)) continue;
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_jobs.push_front(std::move(j));
     }
 }
 
@@ -375,6 +385,6 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
         if (done) done(0, {}, "too many requests queued");
         return;
     }
-    g_jobs.push_back({method, path, body, std::move(done), content_type, may_change});
+    g_jobs.push_back({method, path, body, std::move(done), content_type, may_change, plat::now_ms()});
     g_cv.notify_one();
 }

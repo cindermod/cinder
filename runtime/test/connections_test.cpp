@@ -1,15 +1,19 @@
-// core/connections.h: whether a login passed before its READY, and how many accounts are connected. Made-up tokens.
+// core/connections.h: whether a login passed before its READY, and how many accounts are connected. Made-up tokens and ids.
 // Run from runtime/: test\connections_test.cmd  or  sh test/connections_test.sh
 #include "core/account_check.h"
 #include "core/connections.h"
 #include <cstdio>
+#include <map>
 #include <string>
 
 static int bad = 0, total = 0;
 static void check(const char* name, bool ok) { printf("%s %s\n", ok ? "PASS" : "FAIL", name); bad += !ok; total++; }
 
-// made-up ids 100000000000000001 and 100000000000000002, in base64
-static const std::string ONE = "MTAwMDAwMDAwMDAwMDAwMDAx.a.b", ONE_NEW = "MTAwMDAwMDAwMDAwMDAwMDAx.c.d", TWO = "MTAwMDAwMDAwMDAwMDAwMDAy.a.b";
+using Who = std::string;
+static const Who ONE = "100000000000000001", TWO = "100000000000000002", NOBODY;   // NOBODY: a READY that doesn't say
+// What stands in the logins as the token. Whatever it is, all of this has to come out the same (see the end).
+static std::string any_token(const Who&) { return "x"; }
+static std::string (*g_token)(const Who&) = any_token;
 struct Net {
     Connections c;
     uint64_t now = 1000;
@@ -18,8 +22,17 @@ struct Net {
         const std::string t = "{\"op\":" + std::to_string(op) + ",\"d\":" + d + "}";
         c.sent(at + ws, op, t.data(), t.size(), now);
     }
-    void login(int ws, const std::string& token) { send(ws, 2, "{\"token\":\"" + token + "\",\"capabilities\":1}"); }
-    void resume(int ws, const std::string& token) { send(ws, 6, "{\"token\":\"" + token + "\",\"session_id\":\"s\",\"seq\":5}"); }
+    int logins = 0;
+    std::map<Who, std::string> session;   // of the last READY
+    void begin(int ws, const Who& who) { send(ws, 2, "{\"token\":\"" + g_token(who) + "\",\"capabilities\":1}"); }   // no READY yet
+    bool ready(const Who& who) {
+        session[who] = "session" + std::to_string(++logins);
+        return c.ready("{\"t\":\"READY\",\"s\":1,\"op\":0,\"d\":{\"v\":9," + (who.empty() ? "" : "\"user\":{\"username\":\"alice\",\"id\":\"" + who + "\"},")
+                       + "\"session_id\":\"" + session[who] + "\",\"guilds\":[{\"id\":\"5\"}]}}");
+    }
+    void login(int ws, const Who& who) { begin(ws, who); ready(who); }
+    void resume(int ws, const Who& who) { send(ws, 6, "{\"token\":\"" + g_token(who) + "\",\"session_id\":\"" + session[who] + "\",\"seq\":5}"); }
+    bool waits() { return c.held(now) == Connections::Held::signs_in; }
     uint64_t may() { return c.may_change(now); }
     void asks(uint64_t since, int client = 0) { c.client_seen(since, clients + client, now); }   // Phoenix, for something of its own
     void quiet(int seconds) { for (int s = 0; s < seconds; s += 20) { now += 20000; send(7, 4, "{}"); } }   // others send, none of these
@@ -29,41 +42,149 @@ struct Net {
     }
 };
 
+static std::string story();
+
 int main() {
     {   // ---- a login and its READY
         Net n;
-        check("a READY without a login: not seen", !n.c.ready());
-        n.login(0, ONE);
-        check("a login, then READY", n.c.ready() && !n.c.ready());
-        n.login(0, ONE); n.login(1, TWO);
-        check("two logins, then two READYs: both seen", n.c.ready() && n.c.ready() && !n.c.ready());
-        n.login(2, ONE); n.login(3, ONE);   // the connection was lost before READY
-        check("a login that was lost, a login, READY: the next one that isn't seen is told", n.c.ready() && !n.c.ready());
-        n.login(3, ONE); n.login(3, ONE);   // op 9
-        check("the same over one websocket (an invalid session)", n.c.ready() && !n.c.ready());
+        check("a READY without a login: not seen", !n.ready(ONE));
     }
     {
         Net n;
-        n.login(0, ONE); n.c.closed(n.at, n.now);
-        check("a login whose connection was closed", !n.c.ready());
-        n.login(0, ONE); n.beats({}, 0); n.login(1, TWO);
-        check("another account's login was lost without a word, READY", n.c.ready());
-        n.beats({1}, 40);
-        n.beats({1}, 80);
-        check("... and the lost one doesn't stay", !n.c.ready());
-        n.login(2, ONE); n.send(2, 1, "null"); n.send(2, 1, "1");
-        check("heartbeats before READY change nothing", n.c.ready());
-        n.login(2, ONE); n.send(2, 0, "{\"server_id\":\"1\",\"token\":\"v\"}");
-        check("a voice websocket at its address: gone", !n.c.ready());
+        n.begin(0, ONE);
+        check("a login, then READY", n.ready(ONE) && !n.ready(ONE));
+        n.begin(0, ONE); n.begin(1, TWO);
+        check("two logins, then two READYs: both seen", n.ready(TWO) && n.ready(ONE) && !n.ready(ONE));
+        n.begin(3, ONE); n.begin(3, ONE);   // op 9
+        check("two over one websocket (an invalid session): one READY", n.ready(ONE) && !n.ready(ONE));
+    }
+    {
+        Net n;
+        n.begin(0, ONE); n.c.closed(n.at, n.now);
+        check("a login whose connection was closed", !n.ready(ONE));
+        n.begin(0, ONE); n.begin(1, TWO);
+        check("another account's login was lost without a word, READY", n.ready(TWO));
+        n.beats({1}, 200);
+        check("... and the lost one doesn't stay", !n.ready(TWO));
+        n.begin(2, ONE); n.send(2, 1, "null"); n.send(2, 1, "1");
+        check("heartbeats before READY change nothing", n.ready(ONE));
+        n.begin(2, ONE); n.send(2, 0, "{\"server_id\":\"1\",\"token\":\"v\"}");
+        check("a voice websocket at its address: gone", !n.ready(ONE));
         n.resume(4, ONE);
-        check("a RESUME waits for no READY", !n.c.ready());
+        check("a RESUME waits for no READY", !n.ready(ONE));
+    }
+    {   // ---- whose a login is, between it and its READY
+        Net n;
+        const uint64_t before = n.may();
+        n.begin(0, ONE);
+        check("the first login, alone: nothing is held", before && n.may() == before && n.c.accounts() == 1 && n.c.maybe(7));
+        n.ready(ONE);
+        check("... then it is known", n.may() == before && n.c.maybe(100000000000000001ull) && !n.c.maybe(7));
+        n.begin(0, ONE);
+        check("it signs in again, over the same websocket: until READY nothing goes out, and nothing is lost", !n.may() && n.waits() && n.c.may_ask(n.now) == before && n.c.turn(before, n.now) == Connections::Turn::wait);
+        n.ready(ONE);
+        check("... it was the same: it goes out, and nothing changed", n.may() == before && n.c.turn(before, n.now) == Connections::Turn::go && n.c.accounts() == 1);
+        n.c.closed(n.at, n.now); n.begin(1, ONE);
+        const bool held = !n.may() && n.waits();
+        n.ready(ONE);
+        check("... after it was closed: the same", held && n.may() == before);
+        n.c.closed(n.at + 1, n.now); n.quiet(200); n.begin(1, ONE);
+        const bool held2 = !n.may() && n.waits();
+        n.ready(ONE);
+        check("... after hours without it: the same", held2 && n.may() == before && n.c.accounts() == 1);
+        n.begin(2, TWO);
+        check("a second login before its READY: held", !n.may() && n.waits() && n.c.accounts() == 2);
+        n.asks(n.c.epoch()); n.asks(n.c.epoch(), 1);
+        check("... whatever Phoenix asks for", !n.may());
+        n.ready(TWO);
+        check("... it was a second account: held, and what waited is refused", !n.may() && n.c.held(n.now) == Connections::Held::two && n.c.turn(before, n.now) == Connections::Turn::refused && !n.c.may_ask(n.now));
+    }
+    {
+        Net n;
+        n.login(0, ONE); n.asks(n.c.epoch(), 0);
+        const uint64_t before = n.may();
+        n.begin(1, ONE); n.c.closed(n.at + 1, n.now);
+        check("a second login that is closed before its READY: as if it hadn't been", n.may() == before);
+        n.begin(1, ONE);
+        n.beats({0}, 80);
+        check("... one that is silent: held", !n.may());
+        n.beats({0}, 120);
+        check("... until it is silent for too long", n.may() == before);
+        n.c.closed(n.at, n.now); n.quiet(40); n.asks(n.c.epoch(), 1); n.begin(1, TWO); n.c.closed(n.at + 1, n.now);
+        check("... another client came with it: held", !n.may());
+    }
+    {
+        Net n;
+        n.asks(n.c.epoch(), 0);
+        const uint64_t before = n.may();
+        n.begin(0, ONE); n.c.closed(n.at, n.now);
+        check("the first login never got its READY: Cinder may have its client, so it counts as one that left", before && !n.may());
+        n.login(1, TWO);
+        const bool held = !n.may();
+        n.asks(n.c.epoch(), 1);
+        check("... until Phoenix's next request", held && n.may() && n.may() != before);
+    }
+    {
+        Net n;
+        n.login(0, ONE); n.begin(1, TWO); n.beats({0, 1}, 80);
+        check("its READY wasn't seen, but events came: an account nobody knows", !n.may() && n.c.held(n.now) == Connections::Held::two && n.c.maybe(7));
+        check("... and no other READY is taken for its", !n.ready(ONE));
+    }
+    {   // ---- more than one login waits: which READY is whose can't be told
+        Net n;
+        n.login(0, ONE);
+        const uint64_t before = n.may();
+        n.begin(1, ONE); n.begin(2, ONE); n.ready(ONE);
+        check("two logins, one READY: neither is known", !n.may() && n.waits() && n.c.accounts() == 3);
+        n.ready(ONE);
+        check("... both READYs name the same account: both are its", n.may() == before && n.c.accounts() == 1);
+        n.begin(1, ONE); n.begin(2, TWO); n.ready(TWO); n.ready(ONE);
+        check("... two accounts: both stay unknown", !n.may() && n.c.accounts() == 3 && n.c.maybe(7));
+    }
+    {
+        Net n;
+        n.login(0, ONE);
+        n.begin(1, ONE); n.begin(2, TWO); n.ready(TWO); n.beats({0, 2}, 40);
+        check("one of the two has events, and only one READY came: it is that one's", n.c.known(100000000000000002ull, n.now).connected && !n.may());
+        n.ready(ONE);
+        check("... the other READY is the other one's", n.c.accounts() == 2 && !n.c.maybe(7));
+    }
+    {
+        Net n;
+        n.login(0, ONE);
+        const uint64_t before = n.may();
+        n.begin(1, ONE); n.begin(2, ONE); n.ready(ONE); n.c.closed(n.at + 1, n.now);
+        check("one READY for two, then one is closed: the other stays unknown", !n.may() && n.c.maybe(7) && n.c.turn(before, n.now) == Connections::Turn::refused);
+    }
+    {   // ---- a login that Cinder didn't see
+        Net n;
+        n.ready(ONE); n.beats({0}, 40);
+        check("a READY of a login that wasn't seen, then its heartbeats: one account", n.c.accounts() == 1 && n.may());
+        const uint64_t before = n.may();
+        n.c.closed(n.at, n.now); n.resume(1, ONE);
+        check("... a RESUME of its session tells whose it is, and nothing changed", n.c.accounts() == 1 && n.may() == before && !n.c.maybe(7));
+        n.ready(TWO);
+        check("another such READY: a second account", n.c.accounts() == 2 && !n.may());
+    }
+    {   // ---- RESUME
+        Net n;
+        n.login(0, ONE);
+        const uint64_t before = n.may();
+        n.c.closed(n.at, n.now); n.resume(1, ONE); n.beats({1}, 200); n.c.closed(n.at + 1, n.now); n.resume(2, ONE);
+        check("a session goes on, and again: known at once, nothing is held", n.may() == before && n.c.accounts() == 1);
+        n.send(3, 6, "{\"token\":\"x\",\"session_id\":\"another\",\"seq\":5}");
+        check("a session that no READY named: an account nobody knows", !n.may() && n.c.accounts() == 2 && !n.waits());
+        n.send(3, 6, "{\"token\":\"x\",\"seq\":5}"); n.send(3, 6, "{\"token\":\"x\",\"session_id\":\"\"}"); n.send(3, 6, "{\"token\":\"x\",\"session_id\":5}");
+        check("... none, an empty one, a number: the same", !n.may() && n.c.accounts() == 2);
+        n.c.closed(n.at + 3, n.now); n.c.closed(n.at + 2, n.now); n.login(4, TWO); n.beats({4}, 80); n.resume(5, ONE);
+        check("a session is forgotten with its connection", n.c.accounts() == 2 && n.c.maybe(7));
     }
     {   // ---- accounts
         Net n;
         check("none", n.c.accounts() == 0);
         n.login(0, ONE);
         check("one", n.c.accounts() == 1);
-        n.resume(1, ONE); n.login(2, ONE_NEW);
+        n.resume(1, ONE); n.login(2, ONE);
         check("the same account over other websockets, and with a new token: one", n.c.accounts() == 1);
         n.login(3, TWO);
         check("another one: two", n.c.accounts() == 2);
@@ -92,10 +213,10 @@ int main() {
         check("... until it logs in as the same", n.c.accounts() == 1);
         n.send(2, 0, "{\"server_id\":\"1\",\"token\":\"v\"}"); n.send(2, 1, "{\"protocol\":\"udp\"}"); n.send(2, 3, "17"); n.send(3, 1, "{}"); n.send(3, 3, "{}");
         check("voice websockets don't count", n.c.accounts() == 1);
-        n.login(4, "made-up"); n.login(5, "made-up"); n.login(6, "other.x.y");
-        check("tokens of another kind: told apart as a whole", n.c.accounts() == 3);
+        n.login(4, NOBODY); n.login(5, NOBODY); n.login(6, NOBODY);
+        check("READYs that don't say whose they are: an account each", n.c.accounts() == 4);
         n.send(7, 2, "{\"token\":5}");
-        check("a login that can't be read: one of its own", n.c.accounts() == 4);
+        check("a login that waits: one of its own", n.c.accounts() == 5);
     }
     {
         Net n;
@@ -107,7 +228,7 @@ int main() {
         Net n;
         n.login(0, ONE);
         const bool known = n.c.maybe(100000000000000001ull) && !n.c.maybe(100000000000000002ull);
-        n.login(1, "made-up");
+        n.login(1, NOBODY);
         check("is this account connected: yes, no, and yes when one isn't known", known && n.c.maybe(100000000000000002ull));
     }
     {   // ---- whether a change may go out
@@ -133,7 +254,7 @@ int main() {
         check("another account over the same websocket: the old one left, so no", n.c.accounts() == 1 && !n.may());
         n.asks(n.c.epoch());
         check("... until the next request", n.may() != 0);
-        n.login(3, TWO); n.login(4, "other.x.y"); n.c.closed(n.at + 3, n.now); n.beats({2, 4}, 80); n.asks(n.c.epoch());
+        n.login(3, TWO); n.login(4, NOBODY); n.c.closed(n.at + 3, n.now); n.beats({2, 4}, 80); n.asks(n.c.epoch());
         n.c.closed(n.at + 4, n.now); n.beats({2}, 80);
         check("three, two, one: a request between doesn't count for the last one that left", n.c.accounts() == 1 && !n.may());
     }
@@ -261,12 +382,23 @@ int main() {
         for (int i = 0; i < 9; i++) { n.now += 5000; n.send(4, 3, "1501184119561"); n.send(5, 3, "{\"t\":1501184119561,\"seq_ack\":10}"); }
         check("voice heartbeats are no account", n.c.accounts() == 1 && n.may() == before);
     }
-    {   // ---- the token, as it may be written
-        Net n;
-        n.send(0, 2, "{\"properties\":{\"token\":\"x\"}, \"token\" : \"" + std::string(ONE) + "\"}");
-        check("the token of the command itself, not one further in", n.c.accounts() == 1 && n.c.known(100000000000000001ull, n.now).connected);
-        n.send(1, 2, "{\"token\":null}"); n.send(2, 2, "{\"token\":\"\"}"); n.send(3, 2, "{\"token\":\"a\",\"token\":\"b\"}");
-        check("none, an empty one, two of them: each an account of its own", n.c.accounts() == 4);
+    {   // ---- the token says nothing: with any other one everything comes out the same
+        static const char* const kInBase64[] = {"MTAwMDAwMDAwMDAwMDAwMDAx.a.b", "MTAwMDAwMDAwMDAwMDAwMDAy.a.b"};   // ONE and TWO
+        g_token = [](const Who& who) { return std::string(kInBase64[who == TWO]); };
+        const std::string real = story();
+        g_token = [](const Who& who) { return std::string(kInBase64[who != TWO]); };
+        const std::string swapped = story();
+        g_token = [](const Who&) { return std::string(kInBase64[0]); };
+        const std::string same = story();
+        g_token = [](const Who&) {   // no text at all, another one each time
+            static uint32_t x = 1;
+            std::string t;
+            for (int i = 0; i < 70; i++) { x = x * 1103515245 + 12345; const char c = (char)(x >> 16); t += c == '"' || c == '\\' ? '.' : c; }
+            return t;
+        };
+        const std::string random = story();
+        g_token = any_token;
+        check("the accounts' own tokens, swapped, the same one for all, or random bytes: no difference", real.size() > 200 && real == swapped && real == same && real == random && real == story());
     }
     {   // ---- the check of what Phoenix's notice bar is kept by (core/account_check.h)
         Net n;
@@ -290,4 +422,22 @@ int main() {
     }
     printf("%d/%d passed\n", total - bad, total);
     return bad != 0;
+}
+
+// Two accounts come and go: everything Connections says, after each step.
+static std::string story() {
+    Net n;
+    std::string out;
+    auto say = [&] {
+        const uint64_t ask = n.c.may_ask(n.now);
+        out += std::to_string(n.c.accounts()) + "," + std::to_string((int)n.c.held(n.now)) + "," + std::to_string(n.may()) + "," + std::to_string(ask) + "," + std::to_string(n.c.epoch()) + "," + std::to_string(n.c.nameless())
+             + (n.c.maybe(100000000000000001ull) ? "a" : "") + (n.c.maybe(100000000000000002ull) ? "b" : "") + (n.c.known(100000000000000001ull, n.now).latest ? "l" : "") + ";";
+    };
+    n.begin(0, ONE); say(); n.ready(ONE); say(); n.asks(n.c.epoch()); say();
+    n.begin(1, TWO); say(); n.ready(TWO); say(); n.beats({0, 1}, 80); say();
+    n.c.closed(n.at, n.now); n.resume(2, ONE); say(); n.c.closed(n.at + 1, n.now); n.beats({2}, 80); say(); n.asks(n.c.epoch(), 1); say();
+    n.begin(3, ONE); n.begin(4, TWO); say(); n.ready(TWO); say(); n.ready(ONE); say(); n.beats({3, 4}, 200); say();
+    n.c.closed(n.at + 3, n.now); n.resume(5, TWO); say(); n.c.closed(n.at + 4, n.now); n.beats({5}, 120); say();
+    n.asks(n.c.epoch(), 2); n.begin(5, ONE); say(); n.ready(ONE); say();
+    return out;
 }
