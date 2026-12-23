@@ -3098,34 +3098,92 @@ def _smol_funcs(img, text):
 _TEXT_SIZES = bytes.fromhex("000080410000b041")
 
 
-def sym_msg_text_build(img):
-    """fn(parent node, &env) -> node: adds a message's text (and what follows it) to the content
-    column under the author header; env+8 points at MessageContentProps (message id at +0x1f8 on
-    2.0.101321 and 2.0.101652, fields.py content_props_message_id). The one function called by
-    the message body builder (the only function using "age-verification-retry"), directly
-    (2.0.101652) or through a thunk (2.0.101321), that sets the text's font sizes 16 and 22 as one
-    immediate. 0x6baa7f2 on 2.0.101321, 0x6fdcfb6 on 2.0.101652."""
-    bodies = funcs_referencing(img, "age-verification-retry")
-    if len(bodies) != 1:
-        raise PatchError(f"msg_text_build: expected 1 message body builder, found {len(bodies)}")
-    b, e = bodies.pop()
-    hits = set()
-    for t in set(_calls_in(img, b, e)):
+def _message_text(img):
+    """{"fn", "id"}: msg_text_build(parent node, &env) -> node, which adds a message's text (and what
+    follows it) to the content column under the author's header (ui/message_top.cpp), and where
+    MessageContentProps, at env + 8, has the message's id.
+
+    There is one function that starts with `mov rax, [env]; cmp byte ptr [rax], 0; je` (nothing to
+    show), sets the text's font sizes 16 and 22 as one immediate and 14 as another, and hands the
+    message's id on: `mov rdx, qword ptr [props + ID]` before a call. Until 2.0.101652 the message body
+    builder ("age-verification-retry") called it; on 2.0.101989 that was split up, so it is not asked
+    here. 0x6baa7f2 on 2.0.101321, 0x6fdcfb6 on 2.0.101652 (id at +0x1f8 on all)."""
+    cache = img.__dict__.setdefault("_message_text", {})
+    if cache:
+        return cache
+    starts = set()
+    for m in re.finditer(re.escape(_TEXT_SIZES), _text_bytes(img)):
         try:
-            tb, te = img.func_of(t)
+            starts.add(img.func_of(img.text_rva + m.start()))
         except PatchError:
+            pass
+    hits = set()
+    for b, e in starts:
+        ins = img.disasm(b, e)
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        k = next((k for k, o in enumerate(ops[:20]) if o == ("mov", "rax, qword ptr [rdx]")), None)
+        if k is None or ops[k + 1] != ("cmp", "byte ptr [rax], 0") or ops[k + 2][0] != "je" \
+                or not any(m == "mov" and o.startswith("dword ptr [") and o.endswith(", 0x41600000") for m, o in ops):
             continue
-        if tb != t:
-            continue
-        for c in [t] if te - tb >= 0x80 else _calls_in(img, tb, te):
-            try:
-                cb, ce = img.func_of(c)
-            except PatchError:
+        ids = _handed_on(ins, _props_of_env(ins))
+        if len(ids) == 1:
+            hits.add((b, ids.pop()))
+    fn, at = _one(hits, "msg_text_build")
+    # message_top.cpp passes on the four in registers. A fifth would be read from Cinder's stack.
+    if _stack_args(img, fn) != 4:
+        raise PatchError(f"msg_text_build: {fn:#x} reads more than the registers' arguments ({_stack_args(img, fn)})")
+    cache.update(fn=fn, id=at)
+    return cache
+
+
+def _props_of_env(ins):
+    """{(k, reg)}: where a function loads env's second qword, the props, into a register: from a copy of
+    env + 8 it made in its frame, 16 bytes at a time (2.0.101652) or with rep movsq (2.0.101989)."""
+    slots, vec, out = {"[rdx + 8]"}, set(), set()
+    for k, x in enumerate(ins[:60]):
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic in ("movups", "movaps"):
+            if src == "xmmword ptr [rdx + 8]":
+                vec.add(dst)
+            elif src in vec:
+                slots.add(dst.partition("ptr ")[2])
+            else:
+                vec.discard(dst)
+        elif x.mnemonic == "rep movsq":
+            before = [(y.mnemonic, y.op_str) for y in ins[max(0, k - 8):k]]
+            to = next((m[1] for op, o in before if op == "mov" and (m := re.match(r"rdi, (\w+)$", o))), None)
+            if ("add", "rdx, 8") in before and ("mov", "rsi, rdx") in before and to:
+                slots |= {f"[{to}]"} | {o.partition(", ")[2] for op, o in before if op == "lea" and o.startswith(to + ", ")}
+        elif x.mnemonic == "mov" and src.startswith("qword ptr ") and src[len("qword ptr "):] in slots:
+            out.add((k, dst))
+    return out
+
+
+def _handed_on(ins, props):
+    """{offset}: the qwords far into the props that go to a call as its second argument, `mov rdx, qword
+    ptr [props + N]` with nothing writing rdx or the props' register before the call."""
+    out = set()
+    for start, reg in props:
+        for k in range(start + 1, len(ins)):
+            dst, _, src = ins[k].op_str.partition(", ")
+            if dst == reg and ins[k].mnemonic not in ("cmp", "test", "push"):
+                break
+            m = re.match(rf"qword ptr \[{reg} \+ (0x[0-9a-f]{{3}})\]$", src)
+            if ins[k].mnemonic != "mov" or dst != "rdx" or not m:
                 continue
-            o = img.rva_to_off(cb)
-            if cb == c and _TEXT_SIZES in bytes(img.data[o:o + ce - cb]):
-                hits.add(c)
-    return _one(hits, "msg_text_build")
+            for y in ins[k + 1:k + 40]:
+                if y.mnemonic == "call":
+                    out.add(int(m[1], 16))
+                if y.mnemonic in ("call", "ret") or y.mnemonic.startswith("j") or y.op_str.partition(", ")[0] in ("rdx", "edx", "dl"):
+                    break
+    return out
+
+
+def sym_msg_text_build(img):
+    return _message_text(img)["fn"]
+
+
+DERIVED_FIELDS["content_props_message_id"] = lambda img: _message_text(img)["id"]
 
 
 def _node_api(img):
@@ -3184,8 +3242,40 @@ def _node_api(img):
     keyed = _one(keyed, "node api: keyed element call in its wrapper")
     if len(_callers(img, keyed)) < 10 or len(_callers(img, add_cached)) < 50 or len(_call_sites(img, new_node)) < 500:
         raise PatchError("node api: a found call is not as widely used as the node API is")
+    # message_top.cpp makes the block and the element itself, in buffers of 0x200 and 0x400 bytes.
+    sizes = {"block": _moved_bytes(img, keyed), "element": _moved_bytes(img, add_cached)}
+    if sizes["block"] > 0x200 or sizes["element"] > 0x400:
+        raise PatchError(f"node api: the block has {sizes['block']:#x} bytes and the element {sizes['element']:#x}, "
+                         "more than message_top.cpp has room for")
+    img._node_api_sizes = sizes
     img._node_api = {"new_node": new_node, "add_cached": add_cached, "keyed_element": keyed}
     return img._node_api
+
+
+def _node_sizes(img):
+    """{"block", "element"}: how many bytes keyed_element and add_cached move out of what they are given."""
+    _node_api(img)
+    return img._node_api_sizes
+
+
+def _moved_bytes(img, fn, below=False):
+    """The size of the one large struct a small function moves: `mov r8d, N; ..; call memcpy`, or
+    `mov ecx, N; ..; rep movsb` (movsq: N times 8). 2.0.101321's add_cached has its first call do it."""
+    ins, sizes = img.disasm(*img.func_of(fn)), set()
+    for k, x in enumerate(ins):
+        m = re.match(r"(r8d|ecx), (0x[0-9a-f]+)$", x.op_str) if x.mnemonic == "mov" else None
+        if not m:
+            continue
+        move = next((y.mnemonic for y in ins[k + 1:k + 8] if y.mnemonic == "call" or y.mnemonic.startswith("rep movs")), "")
+        n = int(m[2], 16)
+        if (m[1] == "r8d") == (move == "call") and move:
+            n *= 8 if move == "rep movsq" else 1
+            if n >= 0x80:
+                sizes.add(n)
+    first = next((int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")), None)
+    if not sizes and first is not None and not below:
+        return _moved_bytes(img, first, below=True)
+    return _one(sizes, f"node api: the size {fn:#x} moves")
 
 
 _APP_API_CHAT =("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
@@ -3696,47 +3786,179 @@ def _closure_builders(img, closure):
     return out
 
 
+_X86_REG64 = {n: r[0] for r in ([f"r{x}x", f"e{x}x", f"{x}x", f"{x}l", f"{x}h"] for x in "abcd") for n in r} | \
+    {n: r[0] for r in ([f"r{x}", f"e{x}", x, f"{x}l"] for x in ("si", "di", "bp", "sp")) for n in r} | \
+    {f"r{k}{x}": f"r{k}" for k in range(8, 16) for x in ("", "d", "w", "b")}
+
+
+def _reads_through(ins, arg):
+    """{offset: {"byte", "qword", ..}}: what a function reads through the pointer it gets in register
+    `arg`, followed in code order through the registers and stack slots it is moved to."""
+    held, out = {arg}, {}
+    for x in ins:
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic == "call":
+            held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+            continue
+        for size, reg, at in re.findall(r"(\w+) ptr \[(\w+)(?: \+ (0x[0-9a-f]+|\d+))?\]", src or x.op_str):
+            if reg in held:
+                out.setdefault(int(at or "0", 0), set()).add(size)
+        if x.mnemonic == "mov" and src in held:
+            held.add(dst)
+        elif x.mnemonic not in ("cmp", "test", "push"):
+            held.discard(_X86_REG64.get(dst, dst))
+    return out
+
+
 def _member_rows(img):
-    """The member list row builders (MemberRowProps as argument 2): the "member-row" functions
-    that call the two "member-row" helpers every builder calls. a and b take 5 arguments (a has
-    one caller, b two), c takes 6; the same on 2.0.101321 and 2.0.101652."""
+    """The member list row builders, row(out, &MemberRowProps, ..), that ui/member_row.cpp hooks:
+    a, under the hosted list (hosted_row.rs); b, the server member list's (mana_member_list.rs), the
+    one it writes to; and c, what is left. Of the functions naming "member-row", those that read the
+    props where member_row.cpp does: the shown name at +0x240 (a SmolStr), the user at +0x270, the
+    owner's crown at +0x29e. The same three on 2.0.101321 to 2.0.102113; 2.0.101989 has a fourth
+    builder, for the role popout, with other props."""
     cache = img.__dict__.setdefault("_member_rows", {})
     if cache:
         return cache
-    rows = {b for b, _ in funcs_referencing(img, "member-row")}
-    callers = {f: {img.func_of(c)[0] for c in _call_sites(img, f)} for f in rows}
-    helpers = [f for f in rows if len(callers[f]) == 3 and callers[f] <= rows]
-    builders = set.intersection(*(callers[h] for h in helpers)) if helpers else set()
-    if len(helpers) < 2 or len(builders) != 3:
-        raise PatchError(f"member rows: {len(helpers)} helpers, {len(builders)} builders")
-    five = [f for f in builders if _stack_args(img, f) == 5]
-    six = [f for f in builders if _stack_args(img, f) == 6]
-    one = [f for f in five if len(callers[f]) == 1]
-    two = [f for f in five if len(callers[f]) == 2]
-    if len(six) != 1 or len(one) != 1 or len(two) != 1:
-        raise PatchError("member rows: builders do not split into a, b and c")
-    cache.update(a=one[0], b=two[0], c=six[0])
+    rows = []
+    for f in sorted({b for b, _ in funcs_referencing(img, "member-row")}):
+        reads = _reads_through(img.disasm(*img.func_of(f)), "rdx")
+        if "xmmword" in reads.get(0x240, ()) and "qword" in reads.get(0x250, ()) and "qword" in reads.get(0x270, ()) \
+                and "byte" in reads.get(0x29e, ()):
+            rows.append(f)
+
+    def users(name):       # the functions of the member list's file `name`, in the crate or its -view part
+        out = set()
+        for crate in ("discord-desktop-channel-members", "discord-desktop-channel-members-view"):
+            out |= _location_funcs_any(img, _DESKTOP + crate + "/src\\" + name)
+        return out
+
+    def above(f):          # who draws with builder f: through one or two wrappers
+        first = {c for c in _callers(img, f) if img.func_of(c)[1] - c <= 0x200}
+        second = {c for w in first for c in _callers(img, w)}
+        return second | {c for w in second if img.func_of(w)[1] - w <= 0x200 for c in _callers(img, w)}
+    over = {f: above(f) for f in rows}
+    a = _one([f for f in rows if over[f] & users("hosted_row.rs")], "member_row_a: the hosted list's row builder")
+    lists = users("mana_member_list.rs")
+    b = _one([f for f in rows if over[f] & lists], "member_row_b: the server member list's row builder")
+    if a == b or len(rows) != 3:
+        raise PatchError(f"member rows: expected 3 builders with the props member_row.cpp reads, found {len(rows)}")
+    # member_row.cpp also reads the server's id at +8. Not every build's builder does, but the list puts it there.
+    if not any(_puts_guild_id(img, f, b) for f in over[b] & lists):
+        raise PatchError(f"member_row_b: the member list does not store the server's id in {b:#x}'s props")
+    # member_row.cpp passes on 12 arguments. A builder with more would read the rest from Cinder's stack.
+    for f in rows:
+        args = _stack_args(img, f)
+        if args is None or args > 12:
+            raise PatchError(f"member rows: {f:#x} takes {args or 'an unknown number of'} arguments, not up to 12")
+    cache.update(a=a, b=b, c=next(f for f in rows if f not in (a, b)))
     return cache
 
 
-def sym_voice_name_leaf(img):
-    """The voice user row's name leaf (Div* (Div* out, Div* in, Env* e)): the function only the
-    voice user row calls that styles the name with Div::text_color twice (theme or speaking colour)."""
-    row = pattern_copies(img, "voice_user_row")[0]
-    tc = set(pattern_copies(img, "role_text_color"))
-    hits = []
-    for t in set(_calls_in(img, *img.func_of(row))):
+def _check_member_row(kind):
+    """member_row.cpp writes into the props of the row it hooks: another function with the same start is
+    worse than none."""
+    def check(img, rva):
+        want = _member_rows(img)[kind]
+        if rva != want:
+            raise PatchError(f"member_row_{kind}: {rva:#x} is not that row's builder ({want:#x})")
+    return check
+
+
+def _puts_guild_id(img, f, row):
+    """Whether f builds the props it draws `row` with in its own frame (`lea rcx, [rbp + P]` before the
+    call that leads to row) with a register's value at P + 8."""
+    ins = img.disasm(*img.func_of(f))
+    wrappers = {c for c in _callers(img, row)}
+    wrappers |= {c for w in wrappers for c in _callers(img, w)} - {f}
+    for k, x in enumerate(ins):
+        if x.mnemonic != "call" or not x.op_str.startswith("0x") or int(x.op_str, 16) not in wrappers:
+            continue
+        lea = next((y.op_str for y in reversed(ins[max(0, k - 8):k]) if y.mnemonic == "lea" and y.op_str.startswith("rcx, ")), "")
+        m = re.match(r"rcx, \[rbp \+ (0x[0-9a-f]+)\]$", lea)
+        if m and any(y.mnemonic == "mov" and re.match(rf"qword ptr \[rbp \+ {int(m[1], 16) + 8:#x}\], r\w+$", y.op_str) for y in ins[:k]):
+            return True
+    return False
+
+
+def _theme_colours(img):
+    """The names of the theme's colours, in the order of a live colour table: entry i is at 4 * i of it
+    (runtime/ui/themes.cpp reads the same list). So `mov r32, dword ptr [table + 4 * i]` says which
+    colour a function draws with, on every build."""
+    if "_theme_colours" not in img.__dict__:
+        o = img.rva_to_off(_theme_tokens_json(img))
+        m = re.search(rb'"colors"\s*:\s*\{(.*?)\}', bytes(img.data[o:o + 0x20000]), re.S)
+        names = [n.decode() for n in re.findall(rb'"([^"]+)"\s*:\s*"', m[1])] if m else []
+        if len(names) < 100 or names != sorted(names):
+            raise PatchError(f"the theme file's colours are not readable ({len(names)})")
+        img._theme_colours = names
+    return img._theme_colours
+
+
+def _voice_names(img):
+    """RoleColorEverywhere (ui/role_colors.cpp): {"row", "leaf", "text_color"} of a voice channel's users.
+      leaf(out: Div*, in: Div*, env)  colours the name: with *(*env) set, the user speaks, in the
+                                      colour env holds, else in the theme's "channels-default"
+      text_color(out, in, rgba)       what it calls for both
+      row(..)                         the voice user's row, the leaf's one caller. role_colors.cpp
+                                      takes the server's id from its 3rd and 4th argument and the user's
+                                      from *(5th + 0x48)
+    Found by the leaf: the one small function that loads that colour and has this shape. Discord's
+    builders text_color, bg and border_color are the same code but for the field they set, so the
+    pattern fits all of them (on 2.0.101989 only the last two): here the colour says which it is."""
+    cache = img.__dict__.setdefault("_voice_names", {})
+    if cache:
+        return cache
+    if "channels-default" not in _theme_colours(img):
+        raise PatchError("voice_name_leaf: the theme has no channels-default")
+    at = 4 * _theme_colours(img).index("channels-default")
+    found = set()
+    for m in re.finditer(rb"\x44\x8b[\x80-\x83\x85-\x87]" + re.escape(struct.pack("<I", at)), _text_bytes(img)):
         try:
-            b, e = img.func_of(t)
+            b, e = img.func_of(img.text_rva + m.start())
         except PatchError:
             continue
-        if b != t or {img.func_of(c)[0] for c in _call_sites(img, t)} != {row}:
+        if e - b > 0x100:
             continue
-        if sum(1 for c in _calls_in(img, b, e) if c in tc) == 2:
-            hits.append(t)
-    if len(hits) != 1:
-        raise PatchError(f"expected 1 voice name leaf, found {len(hits)}")
-    return hits[0]
+        ins = img.disasm(b, e)
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        calls = [x.op_str for x in ins if x.mnemonic == "call"]
+        k = next((k for k, o in enumerate(ops) if o == ("mov", "rax, qword ptr [r8]")), None)
+        speaks = k is not None and k < 12 and ops[k + 1] == ("cmp", "byte ptr [rax], 0") and ops[k + 2][0] == "je"
+        if speaks and len(calls) >= 2 and calls[0].startswith("0x") and calls[1] == calls[0]:
+            found.add((b, int(calls[0], 16)))
+    leaf, text_color = _one(found, "voice_name_leaf: the function colouring a voice user's name")
+    row = _one(_callers(img, leaf), "voice_user_row: the caller of voice_name_leaf")
+    # text_color(out, in, rgba): moves a whole Div (0x88 bytes) in and out again.
+    b, e = img.func_of(text_color)
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)] if b == text_color else []
+    if e - b > 0x100 or ("mov", "r8d, 0x88") not in ops or not any(m == "mov" and re.match(r"e\w\w, r8d$", o) for m, o in ops):
+        raise PatchError(f"role_text_color: {text_color:#x} does not take (Div, Div, colour)")
+    if not _reads_user_of_arg5(img, row):
+        raise PatchError(f"voice_user_row: {row:#x} does not read a user's id where role_colors.cpp does")
+    # role_colors.cpp passes on 12 arguments. A row with more would read the rest from Cinder's stack.
+    args = _stack_args(img, row)
+    if args is None or args > 12:
+        raise PatchError(f"voice_user_row: {row:#x} takes {args or 'an unknown number of'} arguments, not up to 12")
+    cache.update(row=row, leaf=leaf, text_color=text_color)
+    return cache
+
+
+def _reads_user_of_arg5(img, fn):
+    """Whether fn, with an rbp frame, loads its 5th argument and reads the qword at +0x48 of it."""
+    b, e, entry = _rbp_frame(img, fn, "voice_user_row")
+    slot, held = f"qword ptr [rbp + {entry + 0x28:#x}]", set()
+    for x in img.disasm(b, e):
+        dst, _, src = x.op_str.partition(", ")
+        if any(src == f"qword ptr [{r} + 0x48]" for r in held):
+            return True
+        if x.mnemonic == "mov" and (src == slot or src in held):
+            held.add(dst)
+        elif x.mnemonic == "call":
+            held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+        elif x.mnemonic not in ("cmp", "test", "push"):
+            held.discard(dst)
+    return False
 
 
 def sym_channel_list_label(img):
@@ -8040,8 +8262,10 @@ NATIVE_FALLBACKS = {
     "shown_notice_dismiss_click": sym_shown_notice_dismiss_click,
     "channel_list_item": sym_channel_list_item,
     "channel_list_label": sym_channel_list_label,
-    "voice_name_leaf": sym_voice_name_leaf,
     "menu_emoji_build": sym_menu_emoji_build,
+    "voice_name_leaf": lambda img: _voice_names(img)["leaf"],
+    "voice_user_row": lambda img: _voice_names(img)["row"],
+    "role_text_color": lambda img: _voice_names(img)["text_color"],
     "member_row_a": lambda img: _member_rows(img)["a"],
     "member_row_b": lambda img: _member_rows(img)["b"],
     "member_row_c": lambda img: _member_rows(img)["c"],
@@ -8215,6 +8439,8 @@ def _check_profile_request(img, f):
 
 # {symbol found by pattern: a check of its code that refuses it}
 NATIVE_CHECKS = {"user_profile_open": _check_profile_request, "menu_emoji_build": _check_emoji_menu_build}
+# Found by their scan alone: their patterns also fit functions that do something else.
+SCAN_ONLY = {"voice_name_leaf", "voice_user_row", "role_text_color"}
 
 
 def _native_symbols():
@@ -8222,6 +8448,8 @@ def _native_symbols():
     their scan in NATIVE_FALLBACKS."""
     def locate(name):
         def find(img):
+            if name in SCAN_ONLY:
+                return NATIVE_FALLBACKS[name](img)
             try:
                 at = pattern_copies(img, name)[0]
                 if name in NATIVE_CHECKS:
@@ -10652,6 +10880,7 @@ def _check_paint_image(img, rva):
 
 
 LAYOUT_CHECKS = {"paint_image": _check_paint_image,
+                 **{f"member_row_{kind}": _check_member_row(kind) for kind in "abc"},
                  **{name: _check_theme(name) for name in ("theme_resolve", "theme_rebuild_derived", "theme_builtin")}}
 
 
