@@ -1079,9 +1079,11 @@ remove_tree() {
 # cinders_phoenix DIR: a Phoenix this script put there (its marker file), and not a link to one.
 cinders_phoenix() { [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/.cinder-phoenix" ] && [ ! -L "$1/.cinder-phoenix" ]; }
 
-# holds_discord DIR: is DIR, or something in it, the Discord app this script downloaded or the one Cinder starts?
+# holds_discord DIR: is DIR, or something in it, the Discord app this script downloaded or the one Cinder starts? Or one
+# that an earlier uninstall kept: its marker is all that still tells.
 holds_discord() {
    hd_dir=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+   [ -z "$(find "$hd_dir" -name .cinder-phoenix -type f 2>/dev/null | head -n 1)" ] || return 0
    for hd in "${prev_owned:-}" "${prev_phoenix:-}"; do
       [ -n "$hd" ] && there "$hd" || continue
       [ -d "$hd" ] || hd=$(dirname "$(readlink -f "$hd" 2>/dev/null || printf '%s' "$hd")")

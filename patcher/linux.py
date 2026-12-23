@@ -2003,14 +2003,32 @@ def discord_places(root):
     return found
 
 
+def marked_discords(path):
+    """The real folders in path, or path itself, with the installer's marker of a downloaded Discord. One that an earlier
+    uninstall kept is written down nowhere else: its records went. OSError when not all of path can be read."""
+    def fail(e):
+        raise e
+    found = set()
+    for folder, below, files in os.walk(path, onerror=fail):
+        if ".cinder-phoenix" in files:
+            found.add(os.path.realpath(folder))
+            below.clear()
+    return found
+
+
+def discords_in(path, root):
+    """The real folders of the Discord apps in path, or path itself: written down in root, or marked by the installer."""
+    real = os.path.realpath(path)
+    return {p for p in discord_places(root) | marked_discords(path) if p == real or p.startswith(real + os.sep)}
+
+
 def delete_tree(path, root=None):
-    """A folder of Cinder's with everything in it, but never another disk's files. With root, a Discord app (discord_places)
+    """A folder of Cinder's with everything in it, but never another disk's files. With root, a Discord app (discords_in)
     that is in there stays, with the whole file or folder in path that holds it. Returns what stayed."""
     if mounted_in(path):
         raise OSError(errno.EBUSY, "another disk or folder is mounted in it, or that cannot be found out", path)
     real = os.path.realpath(path)
-    apps = {os.path.relpath(p, real).split(os.sep)[0] for p in (discord_places(root) if root else ())
-            if p == real or p.startswith(real + os.sep)}
+    apps = {os.path.relpath(p, real).split(os.sep)[0] for p in (discords_in(path, root) if root else ())}
     if not apps:
         shutil.rmtree(path)
         return []
@@ -2175,10 +2193,8 @@ def remove_folder(root, name, left):
         remove_empty(root, name)
         return
     if name == "venv" and not os.path.islink(path):
-        real = os.path.realpath(path)
         try:
-            if os.path.lexists(path + REMOVING) and delete_tree(path + REMOVING, root) or \
-                    any(p == real or p.startswith(real + os.sep) for p in discord_places(root)):
+            if os.path.lexists(path + REMOVING) and delete_tree(path + REMOVING, root) or discords_in(path, root):
                 delete_tree(path, root)   # (Discord's app is in one of them, and keeps its path)
                 return
             os.rename(path, path + REMOVING)
