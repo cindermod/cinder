@@ -48,7 +48,7 @@ import check_linux_abi  # noqa: E402
 import make_manifest  # noqa: E402
 import mapbehind  # noqa: E402
 import sign_release  # noqa: E402
-from installer_runtime import QJS_MARK, runtime_evidence  # noqa: E402
+from installer_runtime import QJS_MARK, has_probes, runtime_evidence  # noqa: E402
 import version as cinder_version  # noqa: E402
 
 DOCS = os.path.join(REPO, "docs", "install.md")
@@ -276,6 +276,19 @@ def quickjs_warnings(found, expected):
                 out.append(f"{where} was built with QuickJS {c[:12]}, the submodule is {expected[:12]} "
                            "(stale objects: build it again)")
     return out
+
+
+def refuse_probes(found):
+    """ValueError when a runtime in the release has the research probes. (A Windows installer is read on Windows only;
+    installer/build.py refuses such a runtime itself.)"""
+    for name, path in sorted(found.items()):
+        try:
+            binaries = runtime_binaries(path, name)
+        except (OSError, ValueError, struct.error, tarfile.TarError, zipfile.BadZipFile):
+            continue   # quickjs_warnings says so
+        for where, data in binaries:
+            if has_probes(data):
+                raise ValueError(f"{where} was built with the research probes (runtime\\build.cmd probes): build it without them")
 
 
 # ---- release notes --------------------------------------------------------------------------
@@ -585,6 +598,7 @@ def build(args):
 
     # Check the exact copies to be published. A concurrent build can replace the source files.
     found = {name: os.path.join(assets, name) for name in found}
+    refuse_probes(found)
     notes = release_notes(version, messages, prev, [r["name"] for r in rows])
     with open(os.path.join(out, "notes.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(notes)

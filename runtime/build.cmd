@@ -7,6 +7,8 @@ rem                       component "MSVC Build Tools for ARM64/ARM64EC (Latest)
 rem                       (Microsoft.VisualStudio.Component.VC.Tools.ARM64); see docs\building.md.
 rem   build.cmd x64-detours   x64 with the ARM64 build's hook layer: out\x64-detours\vpcore.dll, to
 rem                       check that layer builds and links on an x64 machine (not shipped).
+rem   build.cmd probes    x64 with the research probes (core\probe.cpp): out\probes\vpcore.dll. Never shipped:
+rem                       installer\build.py and tools\release.py refuse it.
 rem   ... dev             (after the target, or alone for x64) keeps the objects and compiles only
 rem                       files whose source or headers changed; without it every file is compiled
 rem                       (releases), in parallel (tools\cl_build.py)
@@ -21,8 +23,9 @@ if /i "%~1"=="dev" (set DEVARG=1) else (set TARGET=%~1)
 shift
 goto args
 :args_done
-set O=out& set HOOKS=minhook& set VCV=vcvars64.bat& set MACHINE=x64
+set O=out& set HOOKS=minhook& set VCV=vcvars64.bat& set MACHINE=x64& set DEFS=
 if /i "%TARGET%"=="x64" goto target_ok
+if /i "%TARGET%"=="probes" (set O=out\probes& set DEFS= /DCINDER_PROBES& goto target_ok)
 set O=out\x64-detours& set HOOKS=detours
 if /i "%TARGET%"=="x64-detours" goto target_ok
 set O=out\arm64& set MACHINE=ARM64
@@ -30,7 +33,7 @@ rem an ARM64 machine builds natively, an x64 one cross-compiles
 set VCV=vcvarsamd64_arm64.bat
 if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set VCV=vcvarsarm64.bat
 if /i "%TARGET%"=="arm64" goto target_ok
-echo usage: build.cmd [x64^|arm64^|x64-detours] [dev]
+echo usage: build.cmd [x64^|arm64^|x64-detours^|probes] [dev]
 exit /b 2
 :target_ok
 rem CINDER_MSVC_ARM64: an ARM64 MSVC folder outside Visual Studio (bin\Hostx64\arm64, lib\arm64, of
@@ -72,7 +75,7 @@ set DT=third_party\detours\src
 set QJ=third_party\quickjs
 if %HOOKS%==minhook (set HI=/I%MH%\include) else (set HI=/Iplatform\win_arm64\include /I%DT%)
 if %HOOKS%==detours if not exist %DT%\detours.cpp (echo third_party\detours is missing: git submodule update --init & exit /b 1)
-set CF=/nologo /O2 /MT /EHsc /std:c++20 /c /I. %HI% /Ithird_party\json /I%QJ%
+set CF=/nologo /O2 /MT /EHsc /std:c++20 /c /I. %HI% /Ithird_party\json /I%QJ%%DEFS%
 set DEV=
 if defined DEVARG (set DEV=--dev) else if exist %O%\obj rmdir /s /q %O%\obj
 rem QuickJS (C) is compiled into %O%\qjs and reused while its stamp (tools\qjs_stamp.py: the

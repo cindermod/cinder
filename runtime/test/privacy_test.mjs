@@ -436,7 +436,7 @@ const timeout = () => { now += 4500; C.tick(); };
         const got = slots(90, names.map((filename, i) => ({ id: String(i), filename })));
         const ending = f => f.replace(/^[0-9bdfhjkmnpqrstvwxz]+/, "");
         check("endings: only real ones stay (no '.2 Anna Svensson', no '.anna')", got.map(ending), ["", ".tar.gz", "", ".JPEG", ".sqlite3", "", "", "", ""]);
-        check("... and nothing of the names is left", got.some(f => /Anna|Svensson|anna|Contract|longending|backup|notes|note|Arztbrief|12/.test(f)), false);
+        check("... and nothing of the names is left", got.some(f => /Anna|Svensson|anna|Contract|longending|backup|notes|note|Arztbrief|03\.12/.test(f)), false);
         const [dot] = slots(93, [{ id: "0", filename: "SPOILER_.note" }]);
         check("... a marked dotfile: the mark stays, the name goes", [dot.startsWith("SPOILER_"), /note/.test(dot)], [true, false]);
     }

@@ -80,10 +80,14 @@ struct Call {
 };
 thread_local Call tl{};
 
-// Diagnostics (painter hits, paths, masks, glyph dumps, draw rates) only with probes.txt in Cinder's
-// folder, as the research probes (core/probe.cpp). Always logged: the hooks, the first icon drawn,
+// Diagnostics (painter hits, paths, masks, glyph dumps, draw rates) only in a build with CINDER_PROBES and
+// with probes.txt in Cinder's folder, as the research probes (core/probe.cpp). Always logged: the hooks, the first icon drawn,
 // the first three misses with their reason, and faults.
+#ifdef CINDER_PROBES
 bool g_verbose = false;
+#else
+constexpr bool g_verbose = false;
+#endif
 std::atomic<bool> g_first_draw{false};
 std::atomic<int> g_misses{0};
 
@@ -409,8 +413,10 @@ bool display_name_install() {
     bool old = !strcmp(cinder_build(), "phoenix-2.0.101652") || !strcmp(cinder_build(), "phoenix-2.0.101321");
     int64_t masks = cinder_field_opt("window_content_masks", old ? (int64_t)kMaskPtrOld : 0);
     g_mask_ptr = masks >= 0x1000 && masks < 0x8000 && masks % 8 == 0 ? (size_t)masks : 0;
+#ifdef CINDER_PROBES
     std::wstring dir = native_page_cinder_dir();
     if (FILE* f = dir.empty() ? nullptr : _wfopen((dir + L"/probes.txt").c_str(), L"rb")) { g_verbose = true; fclose(f); }
+#endif
     uint8_t* paint = cinder_symbol_opt("display_name_paint");
     uint8_t* paint_40 = cinder_symbol_opt("display_name_paint_40");
     if (paint && paint_40) { vp_log("display name: the map has both painters, so the glyphs' size is not known: off"); return false; }
@@ -430,7 +436,7 @@ bool display_name_install() {
     vp_log("display name: glyph loop @ +%#llx: %s, painter @ +%#llx: %s, glyphs of %#zx bytes, content masks %s%s",
            (unsigned long long)(glyphs - exe), MH_StatusToString(a), (unsigned long long)(paint - exe), MH_StatusToString(b),
            g_glyph_size, g_mask_ptr ? "known" : "not known (left alone)",
-           g_verbose ? " (diagnostics on: probes.txt)" : "");
+           g_verbose ? " (diagnostics on)" : "");
     if (a != MH_OK || b != MH_OK) return false;
     // The effects that do not use the glyph loop (the hover animation among them).
     const char* names[2] = {"paint_glyph", "paint_glyph_plain"};

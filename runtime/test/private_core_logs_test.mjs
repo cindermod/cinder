@@ -19,7 +19,9 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 const KNOWN = {
     "core/asset_overrides.cpp": ["why"],
     "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()"],
-    "core/crashlog.cpp": ["at"],
+    // place(): a module and an offset, a number below 0x10000, or one of two words (test/crashlog_test.cpp)
+    "core/crashlog.cpp": ["g.name", "place((uint64_t)e->ExceptionRecord->ExceptionAddress, at, sizeof at)",
+        "place(e->ExceptionRecord->ExceptionInformation[1], at, sizeof at)", "place(g.v, at, sizeof at)", "place(v, at, sizeof at)"],
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
     // what: maybe_recover() is only called with the literals "missed" and "partial"
     // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame

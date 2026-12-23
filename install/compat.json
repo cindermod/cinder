@@ -27,7 +27,7 @@
       "2.0.101652": {
         "status": "partial",
         "cinder": "0.8.0",
-        "note": "some plugins wait for checked struct offsets (docs/discord-updates.md)",
+        "note": "toasts don't show on this build (PROGRESS.md)",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/win/x64/2.0.101652/full.distro",
         "sha256": "37705f6d8f3443f8824a8a745a30a50ba896f7043ea3eb25be118a285b93f328",
         "size": 219673938

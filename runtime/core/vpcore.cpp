@@ -22,6 +22,7 @@
 #endif
 #include "core/platform.h"
 #include "core/data_dir.h"
+#include "core/health.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -38,7 +39,9 @@
 #include "plugins/messageLogger/render.h"
 #include "core/settings.h"
 #include "ui/settings_ui.h"
+#ifdef CINDER_PROBES
 #include "core/probe.h"
+#endif
 #include "core/gateway.h"
 #include "core/context_menu.h"
 #include "core/plugins.h"
@@ -632,7 +635,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #endif
     if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
-           cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
+           cinder_is_baseline() ? "" : ", not the version Cinder was first written for: every part checks what it needs before it starts");
 #if defined(_M_ARM64)
     // Windows on ARM64: every hook below is written for the x64 Rust ABI (results through a first
     // pointer argument where AArch64 Rust uses x8, x64 code stubs), so none starts until it is
@@ -650,7 +653,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     const uint64_t t_rest = plat::now_ms();
     cinder_hooks_begin("Cinder");
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
-    // build; what comes after the check still uses fixed ones.
+    // build; what still uses fixed ones checks for the baseline itself, further down.
     context_menu_install();
     // The settings entry decodes its offsets from the code it hooks; its native pages use only
     // GPUI builders found per build and fall back part by part (native_page_init).
@@ -748,31 +751,28 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp).
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif
-    // Past here: what still reads fixed offsets of the baseline build. Every subsystem above starts
-    // part by part on any build; below wait the plugins' native sides that are not portable yet
-    // (cinder_install_native_patches(true) names them) and the debug probes.
     cinder_hooks_apply();
     vp_log("hooks: Cinder's own hooks looked up and in after %llu ms", (unsigned long long)(plat::now_ms() - t_rest));
     cinder_hooks_begin("plugins");   // the plugins' own native hooks at start; later ones go in at once
-    if (!cinder_offsets_checked("native plugin hooks and probes")) goto checked_only;
 #ifndef _WIN32
-    { extern bool nav_menus_install(); nav_menus_install(); }
+    // Past the baseline these are proved on Windows only (above).
+    { extern bool nav_menus_install(); if (cinder_offsets_checked("plugin items in Phoenix's own menus")) nav_menus_install(); }
 #endif
-    for (const PluginDef& p : cinder_plugins())
-        if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
-    cinder_install_native_patches();   // TSX plugins' native.cpp (same: each checks its flag)
-    cinder_hooks_apply();
-    cinder_js_start();
-    if (!g_dir.empty()) probes_install(g_dir + L"/probes.txt", exe);
-    return 0;
-checked_only:
     // JS plugins start on every build: what they reach natively is gated part by part (REST, inject,
-    // toasts, drafts and native helpers answer "not available" until their part is installed), and
-    // their message menu items need only the menu hooks installed above. TSX plugins' native sides
-    // that need no struct offsets (NativePatch portable) start here too.
-    cinder_install_native_patches(true);
+    // toasts, drafts and native helpers answer "not available" until their part is installed). So do the
+    // plugins' native sides that are portable (core/plugins.h), which all of Cinder's own are; each checks
+    // its plugin's switch. One that isn't waits for the baseline build, and only then is there something to report.
+    const bool baseline = cinder_is_baseline();
+    if (baseline)
+        for (const PluginDef& p : cinder_plugins())
+            if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
+    if (const std::string waiting = cinder_install_native_patches(!baseline); !waiting.empty())
+        cinder_health("offsets", ("native plugin hooks: " + waiting).c_str(), false, std::string("struct offsets checked on ") + kCinderBaseline + " only");
     cinder_hooks_apply();
     cinder_js_start();
+#ifdef CINDER_PROBES
+    if (!g_dir.empty()) probes_install(g_dir + L"/probes.txt", exe);
+#endif
     return 0;
 }
 

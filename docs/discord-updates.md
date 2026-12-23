@@ -70,8 +70,9 @@ offsets come from `cinder_field(name, baseline)` instead of constants.
 
 Plugins' native sides (`plugins/<name>/native.cpp`) do the same through `NativePatch`'s `portable`
 flag: a portable patch takes its offsets from `cinder_field` (off on `kNoField`) and starts on
-every build; the rest wait for the checked build, and the log names them (`native plugin hooks
-waiting for a checked build: ...`). On 2.0.101652 these start this way:
+every build; the rest wait for the checked build, and the log and `health.json` name them (`native
+plugin hooks waiting for a checked build: ...`). All of Cinder's own are portable by now. On
+2.0.101652 these start this way:
 
 - ReplyTimestamp (fields `reply_ref_id`, `reply_author_name_len`) and TypingTweaks (no offsets).
 - CallTimer: no offsets. Its `rtc_panel_text` pattern spells out a frame size that grew; the
@@ -273,8 +274,8 @@ own check before they ship.
   second half of 2.0.101652's and is called through a closure (0x6572ae0, no direct callers); the
   half that called msg_text_build (the text sizes 16/22) is elsewhere, so msg_text_build and the
   message-top element row stay off.
-- Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so past the
-  offsets check only the debug probes wait. The five plugin symbols whose patterns stopped
+- Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so only
+  the debug probes (`build.cmd probes`) are left to 2.0.101321. The five plugin symbols whose patterns stopped
   fitting have scans that find them on 2.0.101321, 2.0.101652 and 2.0.101989 alike
   (patcher/tests/test_build_scans.py checks them against the builds named in
   CINDER_TEST_PHOENIX):
