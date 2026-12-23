@@ -136,8 +136,12 @@ blank. If `Devs.SomeName` does not carry the original author's ID, keep the auth
    plugin name. The inventory describes one upstream snapshot. Check for an existing port first.
 2. Keep the upstream authors, copyright and license. Record the original commit, the date and
    the behavior you change. Review dependencies and external calls before running any code.
-3. Start with the same imports. The [API table](#api) lists supported exports. A module with
-   the same name can expose fewer functions. Run the smallest test first, then the bundle build.
+3. Start with the same imports. Of 188 plugins in a December 2026 copy of Vencord, 173 load as they
+   are; `node runtime/test/vencordcompat_test.mjs` counts them.
+   Loading is not working: 103 of the 173 have no part that Cinder calls, mostly because all they do is
+   patch Discord's web code. An import that Phoenix has nothing for loads too, and logs
+   `<name>: not available on Phoenix` the first time it is used. It returns nothing, or its promise
+   fails. The [API table](#api) lists supported exports. Run the smallest test first, then the bundle build.
 4. Choose one visible effect. Test it with the plugin on, off and missing a capability. A menu
    callback needs a menu fixture, a send callback needs a request, and a command needs an invocation.
    A successful import alone exercises none of those paths.
@@ -350,7 +354,12 @@ Imports use Vencord's paths. What exists:
 | `@api/MemberListDecorators` | `addMemberListDecorator(id, fn, onlyIn?)`, `removeMemberListDecorator(id)`; or `renderMemberListDecorator(props)` in `definePlugin` (text and icons after the name in a server member list row, `props` = `{ type: "guild", user, guildId, isOwner }`, and in a DM list row, `props` = `{ type: "dm", user, channel }`; `onlyIn` "guilds" or "dms" limits it to one) |
 | `@components/...` | Vencord's own components, drawn as Cinder elements: `Text` (`size`, `weight`, `tag`), `Paragraph`, `Span`, `Heading` (`tag` h1-h6), `Button` (`variant`, `size`; also Discord's `Button.Colors`/`Looks`/`Sizes`), `LinkButton`, `TextButton`, `Flex`, `Grid` (rows of `columns`), `Card`, `ErrorCard`, `Divider`, `Link`, `CodeBlock`/`InlineCode` (no highlighting), `Switch`, `FormSwitch`, `ConfirmModal`, `TooltipContainer` (`text`: its children in a div with a tooltip), `Margins` from `@components/margins` (its class names become margins) |
 | `@components/PhoenixIcon` | `PhoenixIcon` (Cinder only: one of Phoenix's own icons inside text, see "Icons in text") |
-| `@utils/react` | `areStatesTheSame`, `useForceUpdater`, `useAwaiter` (`[value, error, pending]`) |
+| `@utils/react` | `areStatesTheSame`, `areArraysTheSame`, `useForceUpdater`, `useAwaiter` (`[value, error, pending]`), `useTimer({ interval, deps })`, `useFluxSubscription(event, fn)`, `useCleanupEffect`, `useIntersection` (always on screen), `LazyComponent` |
+| `@api/UserSettings` | `getUserSetting(group, name)`, `getUserSettingLazy`: Discord's own settings, with `getSetting()` (`undefined` until Discord has said it), `useSetting()` and `updateSetting(value)`. Cinder knows `status.status`, `status.showCurrentGame`, `textAndImages.messageDisplayCompact`, `voiceAndVideo.disableStreamPreviews` and `appearance.developerMode`; any other is `undefined`, and changing it fails |
+| `@components/Icons` | Vencord's icons (`CopyIcon`, `DeleteIcon`, `CogWheel`, ...) as `<svg>` elements |
+| `@utils/text`, `@utils/lazy`, `@utils/lazyReact`, `@utils/Queue`, `@utils/guards`, `@utils/onlyOnce`, `@utils/TTLMap`, `@utils/ChangeList`, `@utils/mergeDefaults`, `@utils/intlHash`, `@shared/debounce` | As in Vencord |
+| `@utils/css`, `@api/Styles`, `@utils/margins` | Load, so that a plugin's imports work, and style nothing. `classNameFactory` makes the same names |
+| `@webpack/common`, from the web client | Real: `IconUtils`, `DateUtils` (in English), `Constants` (the usual `Endpoints`, `UserFlags`), `ApplicationAssetUtils.fetchAssetIds`, `UserProfileStore` (the profiles opened since the first question), `GuildChannelStore`, `ChannelActionCreators.openPrivateChannel`, `Flux.Store`, `zustandCreate`, `match`, and the components `Clickable`, `MaskedLink`, `Avatar`, `UserSummaryItem`, `Popout`, `ColorPicker` (a text field), `Slider` (two buttons). Others only load, such as `MediaEngineStore` or `ExpressionPickerStore` |
 | `@api/Commands` | `registerCommand`, `unregisterCommand`, `findOption`, `sendBotMessage`, `OptionalMessageOption`, `RequiredMessageOption`, `ApplicationCommandInputType`, `ApplicationCommandOptionType` (see `commands` below) |
 | `cinder/canvas` | `loadImage(url \| bytes)` (PNG, JPEG, GIF first frame, BMP; decoded by Windows), `Canvas` (`drawImage`, `clearRect`, `getImageData`), for plugins that draw images (Cinder only) |
 | `@utils/modal` | `openModal(props => <ModalRoot {...props}>...</ModalRoot>, { modalKey, onCloseCallback })` returns a key, `closeModal(key)`, `closeAllModals()`, `openModalLazy`, `ModalRoot` (`size`: `ModalSize.SMALL/MEDIUM/LARGE`), `ModalHeader`, `ModalContent` (scrolls past 520 px), `ModalFooter`, `ModalCloseButton`. The modal opens in Phoenix's own modal layer and closes on `closeModal`, a click on the backdrop, or Escape while one of its text fields has focus. Not yet: animations, `openMediaModal`. Also exported from `@webpack/common`. |
@@ -790,4 +799,4 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),
-`managedStyle`/CSS. See `docs/vencord-triage.md` for which Vencord plugins port.
+`managedStyle`/CSS: a `.css` file that a plugin imports is left out of its bundle, and the build says so. See `docs/vencord-triage.md` for which Vencord plugins port.
