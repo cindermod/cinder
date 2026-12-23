@@ -8,7 +8,7 @@ if not exist out mkdir out
 cl /nologo /O1 /MT /EHsc /std:c++20 /I. /Ithird_party\json /Ithird_party\minhook\include test\settings_test.cpp core\settings.cpp core\platform_win.cpp ^
     /Fo:out\ /Fe:out\settings_test.exe shell32.lib ole32.lib user32.lib advapi32.lib >out\settings_test.log 2>&1 || (type out\settings_test.log & exit /b 1)
 set D=
-for /f %%g in ('powershell -NoProfile -Command "[Guid]::NewGuid().ToString(''N'')"') do set D=out\settings-test-%%g
+for /f %%g in ('powershell -NoProfile -Command "[Guid]::NewGuid().ToString()"') do set D=out\settings-test-%%g
 if not defined D exit /b 1
 mkdir "%D%" || exit /b 1
 for %%s in (snapshot broken notice restored) do out\settings_test.exe "%D%\persistent" %%s || exit /b 1
