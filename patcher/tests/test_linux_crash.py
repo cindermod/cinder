@@ -6,6 +6,7 @@ touched and no notification is shown.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_crash.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, json, os, shutil, signal, subprocess, sys, tempfile, time, types, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,7 +24,7 @@ def temp_root():
         os.environ.pop("XDG_DATA_HOME", None)
         os.environ.pop("XDG_CONFIG_HOME", None)
         root = os.path.join(t, "data")
-        os.makedirs(root)
+        os.makedirs(root, mode=0o700)   # (a custom folder has to be private)
         os.environ["CINDER_DATA_DIR"] = root
         try:
             yield types.SimpleNamespace(home=t, root=root)
@@ -61,7 +62,7 @@ def test_two_crashes_in_a_row_start_discord_without_cinder():
         assert linux.exited(h.root, KEY, 134, 5, tell) == linux.EXIT_STOCK
         key, why = linux.read_stock(h.root)
         assert key == KEY and "closed 2 times right after starting with Cinder" in why, why
-        assert len(calls) == 1 and "cinder --retry" in calls[0][1], calls
+        assert len(calls) == 1 and f"now: {linux.cinder_command()} --retry" in calls[0][1], calls
         # the launcher says it once: told is fresh, so its next start does not notify again
         assert os.path.isfile(os.path.join(h.root, "runtime", "told"))
 
@@ -225,7 +226,7 @@ def test_status_says_discord_starts_without_cinder():
         finally:
             (linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired, linux.discord_running,
              linux.runtime_load_problem) = saved
-        assert "WITHOUT Cinder: Discord closed 2 times" in out.getvalue() and "cinder --retry" in out.getvalue()
+        assert "WITHOUT Cinder: Discord closed 2 times" in out.getvalue() and f"`{linux.cinder_command()} --retry`" in out.getvalue()
 
 
 def test_launcher_text():
@@ -237,9 +238,12 @@ def test_launcher_text():
         text = open(linux.write_launcher(conf, t)).read()
     assert "--retry) shift; rm -f \"$rt/stock\" \"$rt/told\" \"$data/launcher-state.json\" ;;" in text
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
-    assert f'--exited "$want" "$rc" "$secs"' in text and f"[ $? = {linux.EXIT_STOCK} ] && stock" in text
+    # Keep the crash handler's status before logging, then use it to decide whether to restart stock.
+    exited = text[text.index('--exited "$want" "$rc" "$secs"'):].splitlines()
+    assert [line.strip() for line in exited[1:3]] == ["told=$?", 'say "$said"']
+    assert exited[3].strip().startswith(f'[ $told = {linux.EXIT_STOCK} ] && stock "$@"')
     assert "--relink" in text and "[ -n com.discord.libdiscord ]" in text
-    assert text.count('exec "$bin" "$@"') == 2   # stock(), and Cinder uninstalled from the question
+    assert text.count('exec "$bin" "$@"') == 3   # stock(), Cinder uninstalled from the question, a folder others can open
 
 
 # ---- the shell launcher itself (Linux)
@@ -262,6 +266,7 @@ def shell_home(t):
     if sys.platform != "linux" or not shutil.which("sh"):
         raise unittest.SkipTest("the shell launcher runs on Linux")
     root = os.path.join(t, "data")
+    os.makedirs(root, mode=0o700)
     os.makedirs(os.path.join(root, "runtime"))
     phoenix = os.path.join(t, "discord")
     with open(phoenix, "w") as f:

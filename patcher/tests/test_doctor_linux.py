@@ -17,7 +17,7 @@ def home(tmp_path, monkeypatch):
     root = tmp_path / "private-home"
     root.mkdir(mode=0o700)
     monkeypatch.setenv("CINDER_DATA_DIR", str(root))
-    monkeypatch.setenv("HOME", str(root))
+    monkeypatch.setenv("HOME", str(tmp_path / "private-user"))
     monkeypatch.setenv("WAYLAND_DISPLAY", "private-display")
     monkeypatch.setattr(linux, "scanner_runnable", lambda: False)
     monkeypatch.setattr(linux.shutil, "which",

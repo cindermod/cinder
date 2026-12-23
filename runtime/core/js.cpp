@@ -15,6 +15,7 @@
 #include "core/rest.h"
 #include "core/js_bundle.h"
 #include "core/context_menu.h"
+#include "core/menu_items.h"
 #include "core/gateway.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -1475,15 +1476,21 @@ void cinder_js_start() {
             if (res.empty()) return;
             json r = json::parse(res, nullptr, false);
             if (!r.is_object()) return;
-            for (const json& id : r["hide"]) m.hide.push_back(id.get<std::string>());
-            for (const json& it : r["add"]) {
+            // A value of the wrong type reads as missing (core/menu_items.h): this runs while Phoenix builds the menu.
+            auto hide = r.find("hide"), add = r.find("add");
+            if (hide != r.end() && hide->is_array())
+                for (const json& id : *hide) if (id.is_string()) m.hide.push_back(id.get<std::string>());
+            if (add == r.end() || !add->is_array()) return;
+            for (const json& it : *add) {
+                if (!it.is_object()) continue;
+                MenuJsonItem got = menu_json_item(it);
                 MenuItem item;
-                item.id = it.value("id", "");
-                item.label = it.value("label", "");
-                item.icon = it.value("icon", "");
-                item.danger = it.value("danger", false);
-                item.disabled = it.value("disabled", false);
-                item.after = it.value("after", "");
+                item.id = std::move(got.id);
+                item.label = std::move(got.label);
+                item.icon = std::move(got.icon);
+                item.danger = got.danger;
+                item.disabled = got.disabled;
+                item.after = std::move(got.after);
                 std::string id = item.id;
                 item.action = [name, id](uint64_t) { post([name, id] { call_cinder("menuAction", {name, id}); }); };
                 m.add.push_back(std::move(item));

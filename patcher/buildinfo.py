@@ -21,6 +21,9 @@ DEFAULT_RUNTIME = (os.path.join(os.path.dirname(sys.executable), "vpcore.dll") i
 # installer/build.py bundles exactly these (as data, for this hash) into Cinder.exe.
 PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py",
                  "anchor_rules.py", "native_anchors.py")
+# What finds Discord's functions on the Mac. A signed Mac map is only taken when exactly these made it
+# (mac_finders_hash), so a change to one of them sends every Mac back to scanning until there are new maps.
+MAC_FINDERS = ("mac_symbols.py", "macho.py", "native_anchors.py", "mac_ui_symbols.py")
 
 # What never goes into a log, because people share it when they ask for help: everything after the site in an address,
 # the user's name in a path, and ids. The same as runtime/core/log_clean.h, with the same cases: runtime/test/log_cases.json.
@@ -460,6 +463,25 @@ def patcher_hash(root=HERE, names=PATCHER_FILES):
         with open(os.path.join(root, name), "rb") as f:
             h.update(f.read())
     return h.hexdigest()
+
+
+def mac_finders_hash(root=HERE):
+    """One hash over MAC_FINDERS in root. Line endings don't count: maps can be made in a checkout on
+    Windows, and the Mac app is built from one on a Mac."""
+    h = hashlib.sha256()
+    for name in MAC_FINDERS:
+        with open(os.path.join(root, name), "rb") as f:
+            text = f.read().replace(b"\r\n", b"\n")
+        h.update(f"{name}\0{len(text)}\0".encode() + text)
+    return h.hexdigest()
+
+
+def map_finders(m):
+    """The mac_finders_hash of the finders behind a map, or None when the map doesn't say."""
+    checks = m.get("checks")
+    said = checks.get("scanner") if isinstance(checks, dict) else None
+    found = re.search(r" finders:([0-9a-f]{64})\Z", said) if isinstance(said, str) else None
+    return found[1] if found else None
 
 
 if __name__ == "__main__":   # the launcher on Linux (linux.py): buildinfo.py FOLDER <what a helper said
