@@ -2857,7 +2857,19 @@ bool native_page_init(uint8_t* exe) {
     vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT);
     g_text_fields = g_fn[F_FIELD_NEW] && g_fn[F_FIELD_TEXT] && g_fn[F_INPUT_NEW] && g_fn[F_INPUT_PLACEHOLDER] &&
                     g_fn[F_CHILD_INPUT] && g_fn[F_ENTITY_GET];
-#ifndef _WIN32
+#ifdef _WIN32
+    // TextInput is opaque here (InputBuf holds it); the finders prove where TextInput::new puts
+    // the entity and the placeholder for each size they write. 0x310 when the map has no field
+    // (maps made before the field existed); 0x328 on canary 2.0.102155 (grown at the end).
+    if (g_text_fields) {
+        int64_t ti = cinder_field("ui_text_input_size", (int64_t)kInput);
+        if ((ti != 0x310 && ti != 0x328) || (size_t)ti > sizeof(InputBuf)) {
+            vp_log("native page: TextInput is %#llx bytes on this build, a size not proven, no text fields",
+                   (unsigned long long)ti);
+            g_text_fields = false;
+        }
+    }
+#else
     if (g_text_fields && cinder_field("ui_text_input_size", -1) != (int64_t)kInput) {
         vp_log("native page: TextInput is not %#zx bytes on this build, no text fields", kInput);
         g_text_fields = false;
