@@ -31,6 +31,12 @@ class SiteTests(unittest.TestCase):
         for leak in ('<a>Alice</a>', '{"name":"Alice"}', r'\"Alice\"', '<span>Alice</span>', '<p>By Alice, Bob</p>'):
             with self.assertRaisesRegex(ValueError, 'author name'):
                 check_names('library.html', leak, names)
+        for leak in ('<dd>Alice’s work</dd>', "<p>Thanks to Alice's plugin</p>", '<p>Alice&#x27;s</p>', '{"a":"Alice’s work"}'):
+            with self.assertRaisesRegex(ValueError, 'author name'):
+                check_names('builds.html', leak, names)
+        with self.assertRaisesRegex(ValueError, 'author name'):
+            check_names('project.html', '<p>Based on work by <b>x</b> and Alice.</p>', names)
+        check_names('project.html', '<p aria-label="x">Malice’s</p><script>Alice.x()</script>', names)
 
     def test_public_ratings(self):
         with tempfile.TemporaryDirectory() as tmp:
