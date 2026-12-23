@@ -655,8 +655,9 @@ STOCK_BUTTON = "Open Discord without Cinder now"
 WAIT_TITLE = "Cinder: one moment"     # the one waiting window (wait_for_turn)
 
 
-def show_window(title):
-    """Bring the windows with this title that other Cinder starts opened to the front. Never raises."""
+def show_window(title, hidden=False):
+    """Bring the windows with this title that other Cinder starts opened to the front. hidden: also one that was closed
+    and only hidden (with_progress, calm). Never raises."""
     try:
         import ctypes
         from ctypes import wintypes
@@ -667,13 +668,15 @@ def show_window(title):
         def look(hwnd, _):
             text, pid = ctypes.create_unicode_buffer(64), wintypes.DWORD()
             user32.GetWindowTextW(wintypes.HWND(hwnd), text, 64)
-            if text.value == title and user32.IsWindowVisible(wintypes.HWND(hwnd)):
+            if text.value == title and (hidden or user32.IsWindowVisible(wintypes.HWND(hwnd))):
                 user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
                 if paths.get(pid.value) == os.path.normcase(sys.executable):
                     found.append(hwnd)
             return True
         user32.EnumWindows(look, 0)
         for hwnd in found:
+            if hidden:
+                user32.ShowWindow(wintypes.HWND(hwnd), 5)   # SW_SHOW
             if user32.IsIconic(wintypes.HWND(hwnd)):
                 user32.ShowWindow(wintypes.HWND(hwnd), 9)   # SW_RESTORE
             user32.SetForegroundWindow(wintypes.HWND(hwnd))
@@ -750,7 +753,7 @@ def wait_for_turn(a, take):
     if being_opened(a):     # its window says so already, and it passes the link on (open_discord)
         log.info("another start is opening Discord, and Windows takes its time: nothing to do here")
         leave_link(a)
-        show_window("Cinder")
+        show_window("Cinder", hidden=True)
         return False
     name = pick_build(a.source, load_config())
     src = os.path.join(a.source, name) if name else None

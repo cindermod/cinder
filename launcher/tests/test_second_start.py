@@ -100,7 +100,7 @@ def child(c):
     else:
         cinder.confirm_start = lambda started, a: None
     cinder.refresh_map = lambda a, name: None
-    cinder.show_window = lambda title: note("front", title) or 1
+    cinder.show_window = lambda title, hidden=False: note("front", title) or 1
     cinder.retry_shortcut = lambda on: None
     cinder.run_patcher = patch
     cinder.check_update = check
@@ -648,6 +648,54 @@ def test_only_the_slow_starts_window_is_not_on_top(w):
     w.go("checked by windows")
     w.done(p)
     assert w.notes("on top") == [True, False]
+
+
+# The real window, outside every screen. Closed once "close" is there; "seen" says whether its text can be seen.
+CLOSED = """
+import ctypes, os, sys, threading, tkinter as tk
+sys.path.insert(0, sys.argv[1])
+import cinder
+class Far(tk.Tk):
+    def geometry(self, at): super().geometry("+-4000+-4000")
+    def mainloop(self):
+        def look():
+            if os.path.exists("close"):
+                os.rename("close", "was closed")
+                self.tk.call(self.protocol("WM_DELETE_WINDOW"))
+            with open("seen", "w") as f:
+                f.write(str(ctypes.windll.user32.IsWindowVisible(self.winfo_children()[0].winfo_id())))
+            self.after(50, look)
+        look()
+        super().mainloop()
+tk.Tk = Far
+over = threading.Event()
+threading.Thread(target=lambda: (sys.stdin.read(), over.set()), daemon=True).start()
+cinder.with_progress("Cinder test window", cinder.SLOW_TEXT, over.wait, quiet=0, calm=True)
+"""
+
+
+def test_a_click_brings_the_closed_window_back(tmp_path):
+    pytest.importorskip("tkinter")
+    p = subprocess.Popen([sys.executable, "-c", CLOSED, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))], cwd=tmp_path,
+                         stdin=subprocess.PIPE)
+
+    def until(seen):
+        end = time.monotonic() + SLOW
+        while not (tmp_path / "seen").exists() or (tmp_path / "seen").read_text() != seen:
+            assert p.poll() is None and time.monotonic() < end
+            time.sleep(0.05)
+    try:
+        until("1")
+        T.write(str(tmp_path / "close"))
+        until("0")
+        assert cinder.show_window("Cinder test window") == 0       # (the other places leave a hidden one alone)
+        assert cinder.show_window("Cinder test window", hidden=True) == 1
+        until("1")
+        p.stdin.close()
+        assert p.wait(SLOW) == 0
+    finally:
+        p.kill()
+        p.wait()
 
 
 @pytest.mark.parametrize("stock", [False, True])
