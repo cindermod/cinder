@@ -24,19 +24,21 @@ function App-Exe($Folder) { 'Discord.exe' }
 function Start-Process($FilePath, $WorkingDirectory) { if ($script:Breaks) { throw 'no' }; $script:Opened += "$FilePath in $WorkingDirectory" }
 function Log($Text) { $script:Opened += "log: $Text" }
 $script:Fails = 0
+$at = "$env:SystemDrive\cinder-is-not-there"     # (Join-Path wants a drive that exists); X:\d in what is compared
 function Check($What, $Got, $Want) {
+    $Got = "$Got".Replace($at, 'X:\d')
     if ("$Got" -eq "$Want") { "PASS: $What" } else { "FAIL: $What`n  got  $Got`n  want $Want"; $script:Fails++ }
 }
 
 $script:Has = '2.0.5', '2.0.6', '2.0.7', '2.0.8'; $script:PhxVersion = '2.0.7'
-function Old($Checks, $Runs) { $CheckUpdate = $Checks; $script:Runs = $Runs; @(Old-Builds 'X:\d\' '2.0.8') -join ' ' }
+function Old($Checks, $Runs) { $CheckUpdate = $Checks; $script:Runs = $Runs; @(Old-Builds "$at\" '2.0.8') -join ' ' }
 Check 'the installer: all others go'             (Old $false '') 'X:\d\phoenix-2.0.5 X:\d\phoenix-2.0.6 X:\d\phoenix-2.0.7'
 Check 'a check keeps the one before'             (Old $true '') 'X:\d\phoenix-2.0.5 X:\d\phoenix-2.0.6'
-Check 'one that runs stays'                      (Old $true 'X:\d\phoenix-2.0.5') 'X:\d\phoenix-2.0.6'
-Check 'also with the installer'                  (Old $false 'X:\d\phoenix-2.0.7') 'X:\d\phoenix-2.0.5 X:\d\phoenix-2.0.6'
+Check 'one that runs stays'                      (Old $true "$at\phoenix-2.0.5") 'X:\d\phoenix-2.0.6'
+Check 'also with the installer'                  (Old $false "$at\phoenix-2.0.7") 'X:\d\phoenix-2.0.5 X:\d\phoenix-2.0.6'
 
 $DryRun = $false; $TestHome = ''
-function After($Click = '1', $Version = '2.0.7', $Cinder = $false, $Runs = '', $From = 'X:\d', $Breaks = $false) {
+function After($Click = '1', $Version = '2.0.7', $Cinder = $false, $Runs = '', $From = $at, $Breaks = $false) {
     $env:CINDER_OPENS_DISCORD = $Click
     $script:PhxVersion = $Version; $script:Cinder = $Cinder; $script:Runs = $Runs; $script:Breaks = $Breaks; $script:Opened = @()
     Open-AfterUninstall $From
@@ -46,7 +48,7 @@ Check 'a click: Discord opens'                   (After) 'X:\d\phoenix-2.0.7\Dis
 Check 'its version is not there: the newest'     (After -Version '1.0.0') 'X:\d\phoenix-2.0.8\Discord.exe in X:\d\phoenix-2.0.8'
 Check "the watcher's check opens nothing"        (After -Click $null) ''
 Check 'Cinder still runs: it opens Discord'      (After -Cinder $true) ''
-Check 'Discord is open'                          (After -Runs 'X:\d\phoenix-2.0.6') ''
+Check 'Discord is open'                          (After -Runs "$at\phoenix-2.0.6") ''
 Check 'no folder of Discord is known'            (After -From '') ''
 Check "it can't be opened: no error"             (After -Breaks $true) 'log: Discord could not be opened: no'
 $script:Has = @()
