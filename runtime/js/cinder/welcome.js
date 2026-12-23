@@ -1,6 +1,7 @@
 // One welcome per Cinder settings file. CONNECTION_OPEN follows the initial store load,
 // so starting Discord signed out doesn't consume the welcome on the login screen.
 import { FluxDispatcher } from "@webpack/common";
+import { Button } from "@components/Button";
 import { hasModalOpen, ModalRoot, ModalHeader, ModalContent, ModalFooter, openModal } from "@utils/modal";
 import { NoticeColors, showNotice } from "@api/Notices";
 import { openUrl } from "@utils/misc";
@@ -26,8 +27,8 @@ function welcome({ onClose }) {
             h("span", {}, "Use the switches to turn plugins on or off."),
             h("span", {}, "Client mods are against Discord's Terms of Service and can put your account at risk.")),
         h(ModalFooter, {},
-            h("button", { onClick: () => { onClose(); guide(); } }, "Read the guide"),
-            h("button", { onClick: onClose, style: { background: "#ffb76b", color: "#16182c" } }, "Got it")));
+            h(Button, { variant: "secondary", onClick: () => { onClose(); guide(); } }, "Read the guide"),
+            h(Button, { onClick: onClose, style: { background: "#ffb76b", color: "#16182c" } }, "Got it")));
 }
 
 function connected() {

@@ -38,6 +38,13 @@ check("one dialog across reconnects", s.dialogs, ["cinder-welcome"]);
 ok("welcome title", text(s.tree()).includes("Welcome to Cinder"));
 ok("the risk is said", text(s.tree()).includes("against Discord's Terms of Service and can put your account at risk"));
 ok("path to settings", text(s.tree()).includes("User Settings → Cinder Settings → Plugins"));
+// A bare "button" element is drawn as plain text: padding, round corners and a background come from @components/Button.
+const buttonShape = label => {
+    const st = nodes(s.tree()).find(x => x.click && text(x).trim() === label)?.st ?? {};
+    ok("looks like a button: " + label, st.p?.every(v => v > 0) && st.radius > 0 && !!st.bg && !!st.color, JSON.stringify(st));
+};
+buttonShape("Read the guide");
+buttonShape("Got it");
 check("opening alone does not consume the welcome", settings.size, 0);
 click(s, "Got it");
 check("dismissed in Discord", [s.closed, settings.get(key), s.links], [["cinder-welcome"], "true", []]);

@@ -2,6 +2,7 @@
 // (core/user_plugins.h decides, core/js.cpp keeps the answers). One question at a time. Closing it is
 // no answer: the plugin stays off, and Cinder asks at the next start or when it is switched on.
 import { FluxDispatcher, showToast, Toasts } from "@webpack/common";
+import { Button } from "@components/Button";
 import { hasModalOpen, ModalRoot, ModalHeader, ModalContent, ModalFooter, openModal } from "@utils/modal";
 import { NoticeColors, showNotice } from "@api/Notices";
 import { showNotification } from "@api/Notifications";
@@ -66,8 +67,8 @@ function Question({ q, reply }) {
                 ...POWERS.map(p => h("span", {}, "• " + p))),
             h("span", {}, TRUST)),
         h(ModalFooter, {},
-            h("button", { onClick: () => reply(true) }, ready ? "Allow" : "Allow (in a moment)"),
-            h("button", { onClick: () => reply(false), style: { background: "#ffb76b", color: "#16182c" } }, "Keep it off")));
+            h(Button, { variant: "secondary", onClick: () => reply(true) }, ready ? "Allow" : "Allow (in a moment)"),
+            h(Button, { onClick: () => reply(false), style: { background: "#ffb76b", color: "#16182c" } }, "Keep it off")));
 }
 
 function next() {
