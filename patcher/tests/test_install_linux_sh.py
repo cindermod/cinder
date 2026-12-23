@@ -29,7 +29,7 @@ class InstallLinux(unittest.TestCase):
             shutil.copy(os.path.join(REPO, name), os.path.join(self.repo, name))
         write(os.path.join(self.repo, "runtime/third_party/quickjs/quickjs.c"), "")
         write(os.path.join(self.repo, "runtime/build.sh"), 'cd "$(dirname "$0")"; mkdir -p out; echo "int f(void) { return 1; }" | gcc -x c -g -shared -fPIC - -o out/libcinder.so\n')
-        write(os.path.join(self.repo, "patcher/linux.py"), "import sys\nprint(*sys.argv[1:], sep='\\n')\n")
+        write(os.path.join(self.repo, "patcher/linux.py"), "import os, sys\nif '--find-phoenix' in sys.argv and os.environ.get('NO_PHOENIX'): sys.exit('cinder: no Phoenix')\nprint(*sys.argv[1:], sep='\\n')\n")
         for name, says in (("rustc", "rustc 1.90.0"), ("cargo", ""), ("node", "26"), ("npm", ""), ("git", "")):
             write(os.path.join(bin_dir, name), f"#!/bin/sh\necho {says}\n", 0o755)
         self.env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
@@ -54,6 +54,11 @@ class InstallLinux(unittest.TestCase):
 
     def test_a_runtime_that_was_named_wins(self):
         self.assertEqual(self.run_it("--runtime", "/mine.so")[-2:], ["--runtime", "/mine.so"])   # argparse takes the last
+
+    def test_without_phoenix_nothing_is_built(self):
+        r = subprocess.run(["sh", os.path.join(self.repo, "install-linux.sh")], env=dict(self.env, NO_PHOENIX="1"), capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", "cinder: no Phoenix\n"))
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "runtime/out")))
 
     def test_without_a_strip_that_works_the_build_is_installed_as_it_is(self):
         self.assertEqual(self.run_it(STRIP="false"), [])

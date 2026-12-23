@@ -54,6 +54,9 @@ case $rust in
     *) say "Cinder's scanner needs Rust 1.85 or newer. Update Rust ${rust% *} at https://rustup.rs"; exit 1 ;;
 esac
 
+# Without Discord there is nothing to install into: said now, not after the minutes the build takes.
+python3 patcher/linux.py --find-phoenix "$@" >/dev/null
+
 # Third-party sources (MinHook, QuickJS, JSON) are git submodules.
 if [ ! -f runtime/third_party/quickjs/quickjs.c ]; then
     if [ -e .git ]; then

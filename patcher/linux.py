@@ -2792,6 +2792,7 @@ def main():
     ap.add_argument("--update", action="store_true", help="pull, rebuild and reinstall from the source checkout")
     ap.add_argument("--scan-only", action="store_true", help="write the symbol map, don't start Discord")
     ap.add_argument("--rescan", action="store_true", help="ignore the symbol cache")
+    ap.add_argument("--find-phoenix", action="store_true", help=argparse.SUPPRESS)  # install-linux.sh, before it builds
     ap.add_argument("--refresh-map", action="store_true", help=argparse.SUPPRESS)   # the launcher's background look
     ap.add_argument("--expired", action="store_true", help=argparse.SUPPRESS)   # the launcher, once Discord is up
     ap.add_argument("--update-discord", action="store_true", help="a Discord the one-line installer downloaded: look for "
@@ -2827,6 +2828,9 @@ def main():
         return check_option(a.check_option, cinder_command(load_conf(root)))
     if a.running:
         return 0 if discord_running(load_conf(root).get("phoenix") or "") else 1
+    if a.find_phoenix:
+        print(choose_phoenix(a.phoenix, root)[0])
+        return 0
     if a.install:
         return install(a, root)
     if a.uninstall:
