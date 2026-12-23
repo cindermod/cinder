@@ -80,7 +80,7 @@ constexpr UINT kMsgDone = WM_APP + 1;     // worker finished; lParam: heap std::
 constexpr UINT kMsgStatus = WM_APP + 2;   // worker progress; lParam: heap std::wstring*
 constexpr UINT kMsgPercent = WM_APP + 3;  // worker progress; wParam: 0..100, or -1 for "unknown"
 constexpr UINT kMsgNewest = WM_APP + 4;   // newest.h; wParam: what
-constexpr UINT kMsgSetup = WM_APP + 5;    // a setup that went on in the background has ended; lParam: heap Setup*
+constexpr UINT kMsgSetup = WM_APP + 5;    // a setup that went on in the background has ended; lParam: heap Setup*; wParam: 1 when it did during another install
 
 enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kAccess, kChStable, kChPtb, kChCanary, kThisOne, kBtnCount };
 
@@ -653,10 +653,14 @@ bool stop_cinder_processes() {
     return stopped;
 }
 
+bool lock_held(const wchar_t* name);
+bool setup_stopped = false;   // by this install or uninstall (worker): no setup of an earlier one runs any more
+
 // Again until there is none left: the watcher may have started an applier while the list was made. Whether one was stopped.
 bool stop_cinder_watcher() {
     bool stopped = false;
     for (int i = 0; i < 5 && stop_cinder_processes(); i++) stopped = true;
+    setup_stopped = !lock_held(L"launcher.lock");
     return stopped;
 }
 
@@ -2232,6 +2236,7 @@ struct Job { bool install; bool flag; bool discord_goes; };
 DWORD WINAPI worker(LPVOID p) {
     Job j = *(Job*)p;
     delete (Job*)p;
+    setup_stopped = false;
     std::wstring r = !home_known() ? L"!Windows does not say where your app data is (LOCALAPPDATA). Nothing was changed."
                                    : j.install ? do_install(j.flag) : do_uninstall(j.flag, j.discord_goes);
     Setup left = j.install ? still_runs : Setup{};   // (a copy: the next install may start before this one's setup ends)
@@ -2333,7 +2338,6 @@ void start(bool install) {
                     L"Cinder", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) != IDOK)
         return;
     if (!close_cinder_discord()) return;
-    S.setup[S.channel] = 0;   // (its end is no news any more)
     S.busy = true;
     S.pct = -1;
     S.status_error = S.status_ok = false;
@@ -2565,6 +2569,8 @@ void click(int b) {
     InvalidateRect(S.wnd, nullptr, FALSE);
 }
 
+std::vector<LPARAM> ended_meanwhile;   // kMsgSetup's, that came while an install or uninstall of the same channel ran
+
 LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_PAINT: paint(w); return 0;
@@ -2615,19 +2621,26 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         S.status = s->substr(S.status_error || S.status_ok ? 1 : 0);
         delete s;
         S.busy = false;
-        S.setup[S.channel] = (int)wp;
+        // One from before still counts when this stopped before it stopped that one: its watcher has to start.
+        if (wp || setup_stopped) S.setup[S.channel] = (int)wp;
+        for (LPARAM e : ended_meanwhile) PostMessageW(w, kMsgSetup, 1, e);
+        ended_meanwhile.clear();
         KillTimer(w, kAnimTimer);
         refresh();
         InvalidateRect(w, nullptr, FALSE);
         return 0;
     }
     case kMsgSetup: {   // the setup that went on in the background has ended
+        if (S.busy && ((Setup*)lp)->channel == S.channel) {   // (whether it was stopped is known at the end, and a watcher would be in the way)
+            ended_meanwhile.push_back(lp);
+            return 0;
+        }
         Setup e = *(Setup*)lp;
         delete (Setup*)lp;
         if (e.id != S.setup[e.channel]) return 0;   // (stopped by what the user did since)
         S.setup[e.channel] = 0;
         start_watcher(e.exe, e.app);
-        if (S.busy || S.channel != e.channel) return 0;   // (something else is shown by now)
+        if (wp || S.busy || S.channel != e.channel) return 0;   // (something else is shown by now)
         std::wstring said = setup_said(e.code, true, e.awake, e.asks) + e.kept;
         S.status_error = said[0] == L'!';
         S.status_ok = said[0] == L'+';

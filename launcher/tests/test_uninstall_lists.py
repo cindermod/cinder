@@ -203,6 +203,19 @@ def test_an_install_stops_at_a_discord_for_arm_before_it_asks_or_closes_anything
     assert "Nothing was changed." in said and "S.status_error = true;" in said and said.rstrip().endswith("return;")
 
 
+def test_a_new_start_forgets_a_running_setup_only_once_it_was_stopped():
+    """A setup that an install left in the background starts the watcher when it ends. A Repair or Uninstall that ends before it
+    stopped anything must not take that away."""
+    assert "S.setup[S.channel] = 0" not in body(CPP, "void start(bool install) {")
+    assert "setup_stopped = false;" in body(CPP, "DWORD WINAPI worker(LPVOID p) {").split("do_install(")[0]
+    stop = body(CPP, "bool stop_cinder_watcher() {")
+    assert stop.index("stop_cinder_processes()") < stop.index('setup_stopped = !lock_held(L"launcher.lock");')
+    proc = body(CPP, "LRESULT CALLBACK wnd_proc(")
+    done, ended = proc[proc.index("case kMsgDone: {"):proc.index("case kMsgSetup: {")], proc[proc.index("case kMsgSetup: {"):]
+    assert done.index("if (wp || setup_stopped) S.setup[S.channel] = (int)wp;") < done.index("PostMessageW(w, kMsgSetup, 1, e)")
+    assert ended.index("ended_meanwhile.push_back(lp);") < ended.index("start_watcher(")
+
+
 def test_a_discord_in_builds_is_named_before_anything_is_changed():
     """The launcher does not build with one (buildinfo.overlap), so both installers say to move it."""
     does = body(PS, "function Do-Install {")
