@@ -1420,6 +1420,85 @@ def _settle(paths):
 
 # ---------------------------------------------------------------- swap and roll back
 
+# What Cinder itself puts into app\\ besides the files in the list that comes with every release (install/make_manifest.py).
+# install.ps1 ($CinderAppFiles) and installer.cpp (kAppFiles) have the same names. The list is the last to go.
+APP_LIST = "cinder-files.txt"
+APP_FILES = ("Cinder.exe", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", APP_LIST)
+KEPT = "kept-files"   # nothing of Cinder's ever deletes it, no uninstall either
+_PART = r'[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]'
+PLAIN_PATH = re.compile(f"{_PART}(?:/{_PART})*")
+
+
+def _app_names(folder):
+    """Cinder's own files in its app folder, "/" between the parts, Cinder.exe first: without it nobody puts that copy back."""
+    listed = []
+    if os.path.lexists(os.path.join(folder, APP_LIST)):
+        with open(os.path.join(folder, APP_LIST), encoding="utf-8-sig") as f:
+            listed = [n for n in f.read().split("\n") if PLAIN_PATH.fullmatch(n) and n not in APP_FILES]
+    return ["Cinder.exe", *listed, *APP_FILES[1:]]
+
+
+def set_aside(paths, folder):
+    """Makes the name of an old copy of app\\ (app.prev, app.failed) free. Cinder's own files in it are deleted. When anything
+    else is in there, the folder with the rest is renamed into kept-files, and the new place is returned: files only ever move by
+    that one rename. All that isn't known counts as somebody's: without a list that is most of an old release. OSError when
+    the name is not free afterwards. What isn't Cinder's is still in there then, and the next try goes on."""
+    if not os.path.lexists(folder):
+        return None
+    if _is_link(folder):   # only the link goes
+        (os.unlink if os.path.islink(folder) else os.rmdir)(folder)
+        return None
+    found = _discord_in(folder)
+    if found:
+        raise OSError(f"a copy of Discord's app is in {found}")
+    try:
+        names = _app_names(folder)
+    except (OSError, UnicodeError) as e:
+        _warn("%s can't be read (%s): the whole folder is kept", os.path.join(folder, APP_LIST), e)
+        names = []
+    dirs = set()
+    for n in names:
+        parts = n.split("/")
+        above = [os.path.join(folder, *parts[:i]) for i in range(1, len(parts))]
+        path = os.path.join(folder, *parts)
+        if any(map(_is_link, above)) or not os.path.isfile(path):
+            continue
+        dirs.update(above)
+        try:
+            os.remove(path)
+        except PermissionError:   # read-only, or a scanner looks at it
+            os.chmod(path, 0o666)
+            time.sleep(0.1)
+            os.remove(path)
+    for d in sorted(dirs, key=len, reverse=True):
+        with contextlib.suppress(OSError):   # something else is in it
+            os.rmdir(d)
+    if not os.listdir(folder):
+        os.rmdir(folder)
+        return None
+    inside = os.path.join(paths.home, KEPT)
+    os.makedirs(inside, exist_ok=True)
+    if _is_link(inside):
+        raise OSError(f"{inside} is a link")
+    first = to = os.path.join(inside, time.strftime("%Y-%m-%d"))
+    n = 1
+    while os.path.lexists(to):
+        n += 1
+        to = f"{first}-{n}"
+    _rename(folder, to)
+    _log("files in %s that aren't Cinder's are in %s now", paths.app, to)
+    return to
+
+
+def _set_aside_later(paths, folder):
+    """The same where nothing waits for the name."""
+    try:
+        return set_aside(paths, folder)
+    except OSError as e:
+        _warn("%s stays for now: %s", folder, e)
+        return None
+
+
 def swap_in(paths, version, *, expected=None):
     """updates\\<v>\\app -> app.new -> app, the old app kept as app.prev. On any failure app is as
     it was. Returns True when the old app was moved to app.prev."""
@@ -1447,7 +1526,11 @@ def swap_in(paths, version, *, expected=None):
     keep = os.path.join(paths.app, "CinderInstaller.exe")
     if os.path.isfile(keep) and not os.path.exists(os.path.join(new, "CinderInstaller.exe")):
         _copy_file(keep, os.path.join(new, "CinderInstaller.exe"))
-    shutil.rmtree(paths.prev, ignore_errors=True)
+    try:
+        set_aside(paths, paths.prev)
+    except OSError:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
     had = os.path.isdir(paths.app)
     with way_back(paths):
         if had:
@@ -1465,15 +1548,16 @@ def roll_back(paths):
     """app.prev back into place (the new app goes). True when done. Never leaves app\\ missing:
     when app.prev cannot go in, the new app comes back (False), or as a last resort app.prev is
     copied."""
-    if not os.path.isdir(paths.prev):
+    if not os.path.isfile(os.path.join(paths.prev, "Cinder.exe")):   # (set_aside was not done with it: no release any more)
         return False
     bad = paths.app + ".failed"
     moved = os.path.isdir(paths.app)
-    if not _discord_in(bad):
-        shutil.rmtree(bad, ignore_errors=True)
-    elif moved:
-        _warn("app.prev is not put back: a copy of Discord's app is in %s", _discord_in(bad))
-        return False
+    if moved:   # (else nothing needs the name, and app is missing: that comes first)
+        try:
+            set_aside(paths, bad)
+        except OSError as e:
+            _warn("app.prev is not put back: %s", e)
+            return False
     with way_back(paths):
         if moved:
             _rename(paths.app, bad)
@@ -1487,8 +1571,7 @@ def roll_back(paths):
             if os.path.isdir(paths.app):
                 return False
             copy_back(paths)   # last resort: never no app\
-    if not _discord_in(bad):   # (put into the new app since)
-        shutil.rmtree(bad, ignore_errors=True)
+    _set_aside_later(paths, bad)
     return True
 
 
@@ -1511,7 +1594,7 @@ def copy_back(paths):
 
 def recover(paths):
     """A swap cut short (power loss between the two renames): app missing, app.prev there."""
-    if not os.path.isdir(paths.app) and os.path.isdir(paths.prev):
+    if not os.path.isdir(paths.app) and os.path.isfile(os.path.join(paths.prev, "Cinder.exe")):
         _rename(paths.prev, paths.app)
         _warn("app was missing after an interrupted update: the previous release is back")
         return True
@@ -1850,7 +1933,8 @@ def confirmed(paths):
         build = installed_build(paths)
         if read_json(paths.record).get("version") not in (None, build):   # cut short just before it was written
             set_installed(paths, build)
-        if not _discord_in(paths.prev):
-            shutil.rmtree(paths.prev, ignore_errors=True)
+        kept = _set_aside_later(paths, paths.prev)
+        if kept:   # (the Updater page says so with the result of this update, and no longer after the next one)
+            update_state(paths, lambda st: st["last"].update(kept=kept) if isinstance(st.get("last"), dict) else None)
         return True
     return False

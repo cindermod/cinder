@@ -1727,6 +1727,7 @@ function Do-Install {
     $sub = if ($script:Side -ne 'stable') { "\$($script:Side)" } else { '' }
     $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder' + $sub + '\install.ps1" -Update'
     Section 'Done'
+    foreach ($k in $script:KeptFiles) { Say "  The files in Cinder's app folder that aren't Cinder's are in $k now." }
     # What this run took over (not what it planned): the box says how Cinder opens now.
     $tookLnk = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' }).Count -gt 0
     if ($script:Detailed) {
@@ -1866,12 +1867,12 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
         Assert-NoDiscord
         Remove-Whole $new
         Copy-Item -LiteralPath $stage $new -Recurse
-        Remove-Whole $old
+        Set-Aside $old
         if (Test-Path -LiteralPath $script:AppDir) { Move-Item -LiteralPath $script:AppDir $old }
         try { Move-Item -LiteralPath $new $script:AppDir }
         catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
         # a fresh app: no self-update state to roll back either (a folder called update.json is somebody else's)
-        foreach ($f in $old, "$($script:AppDir).prev") { Remove-Unused $f }
+        foreach ($f in $old, "$($script:AppDir).prev") { try { Set-Aside $f } catch { if ([CinderRemover2]::Halted) { throw }; Log "left behind: $_" } }
         $state = Join-Path $script:CinderHome 'update.json'
         if (Test-Path -LiteralPath $state -PathType Leaf) { Remove-Unused $state }
     }
@@ -2808,7 +2809,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
 # and the message names it: Cinder's folder also has things that are not Cinder's, like the key a developer's
 # PC signs patch maps with (map-signing, tools/mapkey.py).
 # The folders that an uninstall can leave besides userplugins and themes: the other channels', and what a stopped install leaves.
-$CinderLeft = 'phoenix', 'takeover', 'ptb', 'canary', 'app.new', 'app.setup'
+$CinderLeft = 'phoenix', 'takeover', 'kept-files', 'ptb', 'canary', 'app.new', 'app.setup'
 $CinderData = 'settings.json', 'settings.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
     'msglog.jsonl', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
     'import-vencord.json', 'import-vencord.imported.json', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
@@ -2827,6 +2828,7 @@ $script:StayedBehind = ''
 $script:KeptPhoenix = @()   # Remove-Tree: copies of Discord's app in a folder of Cinder's
 $script:StayedInPhoenix = ''
 $script:StayedInApp = ''
+$script:KeptFiles = @()   # Set-Aside: the folders it made in kept-files
 
 function Is-Link([string]$Path) {
     try { return [bool]([IO.File]::GetAttributes((Raw-Path $Path)) -band [IO.FileAttributes]::ReparsePoint) } catch { return $false }
@@ -2891,6 +2893,29 @@ function Remove-App([string]$Folder) {
     $script:StayedInApp += "$(if ($script:StayedInApp) { '; ' })${Folder}: $(($left | Select-Object -First 10) -join ', ')$more"
 }
 
+# Makes the name of an old copy of app free, for an install (launcher/updater.py set_aside does the same for an update).
+# Cinder's own files in it go. When anything else is in there, the folder with the rest is renamed into kept-files, which
+# nothing of Cinder's ever deletes. All that isn't known counts as somebody's: without a list that is most of an old
+# release, and with one that can't be read the whole folder. Throws when the name is not free afterwards; what isn't
+# Cinder's is still in there then.
+function Set-Aside([string]$Folder) {
+    if (-not (Is-There $Folder)) { return }
+    if (-not (Is-Link $Folder) -and (Has-Phoenix $Folder)) { throw "$Folder is still there: a copy of Discord's app is, or may be, in it. Move that somewhere else, then try again" }
+    $known = $true
+    try { [void](App-Names $Folder) } catch { $known = $false; Log "the whole of $Folder is kept: $_" }
+    if ($known) { Remove-App $Folder }
+    if (-not (Is-There $Folder)) { return }
+    if ([CinderRemover2]::Halted) { throw "$Folder was changed by something else at the same time" }
+    $in = Join-Path (Split-Path $Folder) 'kept-files'
+    [void][IO.Directory]::CreateDirectory((Raw-Path $in))
+    if (Is-Link $in) { throw "$Folder is still there: $in is a link, so nothing is moved into it" }
+    $first = $to = Join-Path $in (Get-Date -Format 'yyyy-MM-dd'); $n = 1
+    while (Is-There $to) { $n++; $to = "$first-$n" }
+    [IO.Directory]::Move((Raw-Path $Folder), (Raw-Path $to))   # (a rename: never a copy to another drive, as Move-Item makes)
+    $script:KeptFiles += $to
+    Log "files in $($script:AppDir) that aren't Cinder's are in $to now"
+}
+
 # A copy of Discord's app that only the record knows (no marker, no state) gets a mark of its own before anything is deleted:
 # the record goes with this uninstall, and CinderInstaller.exe, which goes on after it, and a second try don't have it then.
 function Mark-Recorded([string]$In) {
@@ -2951,7 +2976,7 @@ function Remove-Cinder {
     }
     $bk = Join-Path $script:CinderHome 'takeover'
     Remove-EmptyFolder $bk
-    if (-not $DryRun -and (Test-Path -LiteralPath $bk)) { $script:StayedBehind = 'takeover' }
+    if (-not $DryRun) { $script:StayedBehind = @($bk, "$($script:CinderHome)\kept-files" | Where-Object { Test-Path -LiteralPath $_ } | Split-Path -Leaf) -join ', ' }
     if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
         foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force)) {
             if (-not (Is-CinderName $e.Name $CinderData)) { continue }

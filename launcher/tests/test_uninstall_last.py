@@ -115,7 +115,7 @@ exit 0
 # Single steps of install.ps1, in a PowerShell session of their own: T_DO runs with all its functions there.
 STEPS = SCRIPT[:SCRIPT.index("$DryRun = $false")].replace("-or $PSScriptRoot -ne \"$env:LOCALAPPDATA\\Cinder\" ", "").replace("\\..\\script-failed", "\\script-failed") + r"""
 $DryRun = $Purge = $KeepPhoenix = $false; $TestHome = $Dir = $Phoenix = ''; $CinderDefaultBase = $CinderBaseUrl = 'https://example.com'
-$script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = $script:StayedInApp = ''
+$script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = $script:StayedInApp = ''; $script:KeptFiles = @()
 $script:Away = $script:OwnDir = $null; $script:PhxOwned = $script:Phx = $null; $script:Record = @{}; $script:LCfg = @{}
 $script:LocalAppData = $env:LOCALAPPDATA; $script:CinderHome = "$env:LOCALAPPDATA\Cinder"; $script:AppDir = "$script:CinderHome\app"
 $script:RecordPath = "$script:CinderHome\install.json"; $script:LauncherCfg = "$script:CinderHome\launcher.json"
@@ -721,6 +721,24 @@ def test_an_install_puts_nothing_into_a_folder_that_stays(pc, where):
     assert said.startswith("stopped: ") and where + " is still there" in said, said
     assert [n for n in ["app/Cinder.exe", *theirs] if n not in files(pc.home)] == []
     assert Path(pc.home, "app", "Cinder.exe").read_text() == "x" and not os.path.exists(os.path.join(pc.home, where, "app.new"))
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_an_install_keeps_what_is_not_cinders_in_app(pc, listed):
+    new_app(pc)
+    for d in ("app", "app.prev"):
+        for n in ("Cinder.exe", "_internal/old.dll", "_internal/mine.txt", "notes/a.txt"):
+            pc.put(f"{d}/{n}", f"{d}/{n}")
+        if listed:
+            pc.put(f"{d}/cinder-files.txt", "Cinder.exe\n_internal/old.dll\n")
+    said = pc.steps(PUT_APP)
+    assert said == "done", said
+    kept = os.path.join(pc.home, "kept-files")
+    assert len(os.listdir(kept)) == 2
+    for d in os.listdir(kept):
+        assert files(os.path.join(kept, d)) == ["_internal/mine.txt", *([] if listed else ["_internal/old.dll"]), "notes/a.txt"]
+    assert {Path(kept, d, "notes", "a.txt").read_text() for d in os.listdir(kept)} == {"app/notes/a.txt", "app.prev/notes/a.txt"}
+    assert [n for n in files(pc.home) if not n.startswith("kept-files/")] == ["app/Cinder.exe", "app/_internal/a.dll", "app/version.txt", "app/vpcore.dll", "install.ps1"]
 
 
 def test_an_install_into_somebody_elses_folder_stops_first(pc):

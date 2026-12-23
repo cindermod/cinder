@@ -247,3 +247,61 @@ def test_the_last_resort_copy_never_deletes_a_discord(sign):
     updater.copy_back(h.paths)
     assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and left.exists() == bool(sign)
     assert [n for n in os.listdir(h.paths.home) if n.startswith("app.new")] == (["app.new"] if sign else [])
+
+
+def everything(folder):
+    return sorted(p.relative_to(folder).as_posix() for p in Path(folder).rglob("*") if p.is_file())
+
+
+@pytest.mark.parametrize("listed", ["Cinder.exe\n_internal/a.dll\n_internal/b/c.dll\n../out.txt\n", None, b"\xff\xfe"])
+def test_what_is_not_cinders_in_app_is_kept(listed):
+    """With the list only somebody's files are kept, without one also what may be Cinder's, and everything when it can't be read."""
+    h, _ = _staged_home()
+    for n in ("_internal/a.dll", "_internal/b/c.dll", "_internal/mine.txt", "notes/a.txt"):
+        os.makedirs(os.path.dirname(os.path.join(h.paths.app, n)), exist_ok=True)
+        Path(h.paths.app, n).write_text(n)
+    if listed is not None:
+        Path(h.paths.app, updater.APP_LIST).write_bytes(listed if isinstance(listed, bytes) else listed.encode())
+    before = everything(h.paths.app)
+    out = Path(h.dir, "out.txt")
+    out.write_text("x")
+    st = h.state()
+    st.update(state="idle", last={"version": "0.15.0", "result": "ok"}, confirm=True)
+    updater.save_state(h.paths, st)
+    updater.swap_in(h.paths, "0.15.0")
+    assert everything(h.paths.prev) == before                # a rollback still has everything
+    assert updater.confirmed(h.paths) and not os.path.exists(h.paths.prev) and out.exists()
+    kept = h.state()["last"]["kept"]
+    assert os.path.dirname(kept) == os.path.join(h.paths.home, "kept-files")
+    mine = ["_internal/mine.txt", "notes/a.txt"]
+    assert everything(kept) == (before if isinstance(listed, bytes) else mine if listed else sorted([*mine, "_internal/a.dll", "_internal/b/c.dll"]))
+    assert Path(kept, "notes", "a.txt").read_text() == "notes/a.txt"
+    again = Path(h.paths.prev, "again.txt")                  # a second time on the same day
+    again.parent.mkdir()
+    again.write_text("x")
+    second = updater.set_aside(h.paths, h.paths.prev)
+    assert second == kept + "-2" and everything(second) == ["again.txt"]
+
+
+def test_an_app_without_other_files_leaves_nothing():
+    h, _ = _staged_home()
+    updater.swap_in(h.paths, "0.15.0")
+    assert updater.set_aside(h.paths, h.paths.prev) is None
+    assert not os.path.exists(h.paths.prev) and not os.path.exists(os.path.join(h.paths.home, "kept-files"))
+
+
+def test_an_old_app_that_can_not_be_moved_stops_the_swap():
+    h, _ = _staged_home()
+    mine = Path(h.paths.prev, "mine.txt")
+    mine.parent.mkdir()
+    mine.write_text("x")
+    real = updater._rename
+
+    def held(src, dst, tries=20):
+        if src == h.paths.prev:
+            raise PermissionError(5, "Access is denied")
+        real(src, dst, tries)
+    with mock.patch.object(updater, "_rename", held), pytest.raises(OSError):
+        updater.swap_in(h.paths, "0.15.0")
+    assert mine.exists() and h.read("app", "Cinder.exe") == b"MZ Cinder old" and not os.path.exists(h.paths.app + ".new")
+    assert not updater.roll_back(h.paths)   # (what is left in app.prev is no release)

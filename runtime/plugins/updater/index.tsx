@@ -76,7 +76,7 @@ export interface View {
     build?: string;          // the exact build of latest (update.json latest_build)
     notes?: string;
     notesUrl?: string;
-    last?: { version: string; result: string; at?: string; why?: string; };
+    last?: { version: string; result: string; at?: string; why?: string; kept?: string; };
 }
 
 // A "checking" or "downloading" this old means the launcher stopped (killed, signed out) midway.
@@ -291,7 +291,10 @@ export function UpdaterPage() {
 }
 
 function lastLine(last: NonNullable<View["last"]>) {
-    if (last.result === "ok") return `Last update: Cinder ${last.version} installed.`;
+    if (last.result === "ok") {
+        return `Last update: Cinder ${last.version} installed.` +
+            (last.kept ? ` The files in Cinder’s app folder that aren’t Cinder’s are in ${last.kept} now.` : "");
+    }
     if (last.result === "rolled-back") return `Cinder ${last.version} couldn’t prepare Discord. Your previous version of Cinder was restored.`;
     if (last.result === "retry") return `Cinder ${last.version} couldn’t be installed. The launcher will try again later.`;
     if (last.result === "not-installed") return `Cinder ${last.version} could not be installed: ${last.why ?? "see launcher.log"}.`;

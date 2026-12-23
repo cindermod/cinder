@@ -328,6 +328,13 @@ the watcher.
 `app.prev` and the previous build are deleted only after the new release has started Discord
 successfully once.
 
+Files in `app` that aren't Cinder's (not in `cinder-files.txt`, which comes with every release) are never deleted. They
+stay in `app.prev` as long as a rollback may need it. Then Cinder's own files in it go, and the folder with the rest is
+renamed to `kept-files\<date>`, beside `app`. From a release without that list everything that Cinder doesn't know by name
+is kept. The Updater page and `launcher.log` name the folder. The installers do the same with the `app` they replace, and
+name it at the end. Nothing of Cinder's deletes `kept-files`, an uninstall neither. When a program has a file in there open,
+the folder stays where it is and the next update or install tries again.
+
 ## When Cinder cannot run a Discord build
 
 Each of these ends in Discord starting without Cinder, with one message saying why, and an

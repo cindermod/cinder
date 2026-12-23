@@ -207,6 +207,23 @@ def test_check_update_looks_for_discord_before_it_saves():
     assert "if ($Gui) { Gui-Note $why } else { Say $why }" in body(PS, "function Discord-InTheWay {")
 
 
+def test_files_in_app_that_are_not_cinders_are_moved_and_never_deleted():
+    """The installers and the self-update: an old copy of app is never deleted as a whole."""
+    assert updater.KEPT == "kept-files" and updater.KEPT not in DIRS + APPS + FILES + DATA
+    assert list(updater.APP_FILES) == APP_FILES
+    cpp = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert set(re.findall(r'clear\(L"([^"]+)"\)', cpp)) == {"app.setup", "app.new"} and "clear(d)" not in cpp
+    aside = body(CPP, "bool set_aside(const OpenFolder& home, const std::wstring& name) {")
+    assert "remove_tree(" not in aside and "remove_ours(" not in aside and "raw(to).c_str(), 0)" in aside
+    ps = body(PS, "function Put-App(")
+    assert "Remove-Whole $old" not in ps and "Remove-Unused $f" not in ps
+    assert not re.search("Remove-(Item|Ours|Whole|Tree|Unused)", body(PS, "function Set-Aside("))
+    py = (ROOT / "launcher/updater.py").read_text(encoding="utf-8")
+    assert not re.search(r"rmtree\((paths\.(app|prev)|bad)\b", py) and "rmtree" not in body(py.replace("\n\n\n", "\n}\n"), "def set_aside(")
+    for text in (body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {"), body(PS, "function Remove-Cinder {")):
+        assert "kept-files" in text   # (it is named)
+
+
 def test_each_run_of_the_script_starts_afresh():
     """With irm | iex the class stays in the session."""
     assert "public static void Start() { halted = null; seen.Clear(); }" in PS
@@ -231,7 +248,7 @@ def test_a_relative_dir_is_made_a_full_path_once():
 def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
     """The same names in both, and only for an install."""
     left = ps_list("CinderLeft")
-    assert left == cpp_list("kLeftDirs") and {"phoenix", "takeover", "ptb", "canary"} < set(left)
+    assert left == cpp_list("kLeftDirs") and {"phoenix", "takeover", "kept-files", "ptb", "canary"} < set(left)
     assert "(install && holds_settings(*dir))" in body(CPP, "std::wstring check_home(")
     assert "($Install -and (Holds-Settings $at))" in body(PS, "function Linked-Elsewhere(")
     cpp, ps = body(CPP, "bool holds_settings(const OpenFolder& dir) {"), body(PS, "function Holds-Settings(")
@@ -243,8 +260,8 @@ def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
 
 def test_an_install_moves_nothing_into_a_folder_that_stayed():
     """Remove-Ours keeps a copy of Discord's app. Moved to a folder that is there, the new one would end up in it."""
-    for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Remove-Whole $old",
-                                                "Move-Item -LiteralPath $script:AppDir $old", "Move-Item -LiteralPath $new $script:AppDir", "Remove-Unused $f"]),
+    for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Set-Aside $old",
+                                                "Move-Item -LiteralPath $script:AppDir $old", "Move-Item -LiteralPath $new $script:AppDir", "Set-Aside $f"]),
                          ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Move-Item -LiteralPath $un $dest", "Remove-Unused "])):
         at = [body(PS, start).index(x) for x in order]
         assert at == sorted(at), start
