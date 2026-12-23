@@ -91,13 +91,16 @@ export function openModal(render, options = {}) {
 // opens by itself at the start waits for that: a try every TRY_MS, TRIES more times. Builds without modals never take one.
 const TRY_MS = 250, TRIES = 40;
 const waiting = new Map();   // key -> whether that wait still counts (its plugin runs)
+// Quitting Discord closes every window too, and Cinder can still hear of that. So one that wasn't closed with its own
+// button counts as seen only when Discord is still there this much later.
+const QUIT_MS = 3000;
 let gaveUp = false;          // waited in vain once: the next ones get one try
 
 /**
  * Cinder's: openModal for one that opens by itself at the start. options, besides openModal's: onOpen() when Phoenix took
  * it; onDrawn() when it is built into a frame; onUnavailable() when it didn't in time (say it another way); stillWanted(), asked
  * before each try: false ends the wait.
- * onCloseCallback(seen): seen is false when it was never built into a frame.
+ * onSeen(): the user closed it. What is remembered or sent then belongs here, not in onCloseCallback (see QUIT_MS).
  * Phoenix can drop one that it took: it waits up to 2 s for the workspace (ui/modal.cpp). Then it is opened once more,
  * and if that one is dropped too, onUnavailable() runs. onCloseCallback doesn't run for a dropped one.
  * One that waits or is open under the same modalKey isn't opened twice. A plugin's wait ends when the plugin is switched off.
@@ -112,13 +115,19 @@ export function openModalWhenReady(render, options = {}) {
     let start = C.startOf(owner);
     if (!start) queueMicrotask(() => { start = C.startOf(owner); });
     const runs = () => !!start && C.startOf(owner) === start;
-    let left = gaveUp ? 0 : TRIES, seen = false, again = true;
-    const content = props => render({ ...props, onClose() { seen = true; props.onClose(); } });   // (its own button)
+    let left = gaveUp ? 0 : TRIES, drawn = false, button = false, again = true;
+    const content = props => render({ ...props, onClose() { button = true; props.onClose(); } });   // (its own button)
     const taken = {
         ...options,
         runs,
-        onDrawn() { seen = true; options.onDrawn?.(); },
-        onCloseCallback: () => options.onCloseCallback?.(seen),
+        onDrawn() { drawn = true; options.onDrawn?.(); },
+        onCloseCallback() {
+            if (options.onSeen) {
+                if (button) C.runAs(owner, options.onSeen);
+                else if (drawn) setTimeout(() => { if (runs()) C.runAs(owner, options.onSeen); }, QUIT_MS);
+            }
+            options.onCloseCallback?.();
+        },
         onDropped() {
             if (!runs()) return;
             console.info(`[Cinder] Discord dropped a window before it was built into a frame, ${again ? "opened once more" : "said another way"}`);

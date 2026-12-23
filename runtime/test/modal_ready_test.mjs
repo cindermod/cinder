@@ -27,7 +27,8 @@ await bundle({ ts: `
             openModalWhenReady(() => null, {
                 ...how,
                 onOpen: () => globalThis.said.push("open" + tag),
-                onCloseCallback: seen => globalThis.said.push("closed " + seen),
+                onCloseCallback: () => globalThis.said.push("closed"),
+                onSeen: () => globalThis.said.push("seen"),
                 onUnavailable: () => globalThis.said.push("another way"),
             });
         },
@@ -105,9 +106,16 @@ start();
 C.modalDrawn("early");
 C.modalClosed("early");
 await pass(1000);
-check("closed once it was on the screen: closed", [opened.splice(0), news()], [["early"], ["open", "closed true"]]);
+check("closed once it was on the screen: closed, but not seen yet, Discord may be quitting", [opened.splice(0), news()], [["early"], ["open", "closed"]]);
+await pass(2500);
+check("... Discord is still there: seen, once", news(), ["seen"]);
 stop();
-news();
+start();
+C.modalDrawn("early");
+C.modalClosed("early");
+stop();
+await pass(4000);
+check("... the plugin was switched off meanwhile: nothing of it runs", [opened.splice(0), news()], [["early"], ["open", "closed"]]);
 // Dropped once the plugin runs again: the new start's window comes, and nothing of the old one
 globalThis.how = { modalKey: "early", tag: " 1" };
 start();
@@ -123,7 +131,7 @@ check("... dropped then: the new one's comes, once", [opened.splice(0), news()],
 C.modalDrawn("early");
 C.modalClosed("early");
 await pass(1000);
-check("... and closed it is closed", [opened.splice(0), news()], [[], ["closed true"]]);
+check("... and closed it is closed", [opened.splice(0), news()], [[], ["closed"]]);
 stop();
 start();
 await pass(50);

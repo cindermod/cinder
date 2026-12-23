@@ -438,6 +438,8 @@ check("only shown: not read yet, and no second window after a reconnect", [readN
 const banText = t();
 close(modal);
 await settle();
+check("Discord closed it, maybe because it quits: not marked read yet", readNow(), []);
+for (let i = 0; i < 14; i++) await settle();
 check("ban notification: a modal with its text, OK and Appeal; marked read once closed",
     [banText.includes("Banned"), banText.includes("You were banned for spam"), banText.includes("Appeal"), readNow()], [true, true, true, ["/notifications?id=99"]]);
 await checkAccount();
