@@ -175,7 +175,7 @@ own check before they ship.
 - RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
   old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
   rest_request); RestAPI is off for a size that core/request_opts.h doesn't know.
-  Canary 2.0.102155 has 0x2e0 bytes: only what starts as 0, behind +0x288, moved or is new. The
+  Canary 2.0.102155 has 0x2e0 bytes: only what starts as 0, from +0x280 on, moved or is new. The
   defaults of all three sizes, and where they were read, are in that file.
 - The message context menu builder now takes a 16-byte menu entry by reference: (out, &ctx,
   &entry), kind at +0, flag at +1 and a payload at +8 that only copy-project-id reads; the item ids
