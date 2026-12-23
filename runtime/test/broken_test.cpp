@@ -1,4 +1,4 @@
-// core/broken.cpp: the list of what a version of Discord broke. Run: test\broken_test.cmd
+// core/broken.cpp: the list of what a version of Discord broke. Run: test\broken_test.cmd (Windows), sh test/broken_test.sh (Linux)
 #include "core/broken.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -24,6 +24,15 @@ const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("line %d: %s\n", __LINE__, #c); } } while (0)
+
+static uint8_t image[0x1000] = {};   // a made-up program
+#ifdef _WIN32
+#define HERE "windows"
+#else
+#define HERE "linux"
+uint8_t* cinder_exe_hi() { return image + sizeof image; }   // (platform/linux/win32.cpp)
+bool cinder_exe_readable(const void* p, size_t n) { return (uint8_t*)p >= image && (uint8_t*)p + n <= image + sizeof image; }
+#endif
 
 static int g_broken_installs = 0, g_fine_installs = 0;
 static NativePatch g_broken_patch{"PinDMs", [] { g_broken_installs++; }, true};
@@ -92,10 +101,11 @@ int main(int argc, char** argv) {
     }
 
     // applied: files that change nothing first
-    static uint8_t image[0x1000] = {};
+#ifdef _WIN32
     IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)image;
     dos->e_lfanew = 0x100;
     ((IMAGE_NT_HEADERS*)(image + 0x100))->OptionalHeader.SizeOfImage = sizeof image;
+#endif
     image[0x800] = 0x55;
     const char* map = R"({"version": "phoenix-2.0.5", "symbols": {"dm_sort_key": {"rva": 2048, "head": "55"}, "ui_div": {"rva": 2048, "head": "55"}}})";
     cinder_symbols_load(map, image);
@@ -109,7 +119,7 @@ int main(int argc, char** argv) {
     cinder_broken_apply(dir);
     CHECK(nothing(cinder_broken()) && cinder_plugin_enabled("PinDMs", false) && cinder_symbol("dm_sort_key") == image + 0x800);
 
-    put(dir, R"({"format": 1, "entries": [{"platform": "windows", "build": "2.0.5", "plugins": ["PinDMs", "Settings"], "symbols": ["dm_sort_key", "ui_div"], "why": "Moved"}]})");
+    put(dir, R"({"format": 1, "entries": [{"platform": ")" HERE R"(", "build": "2.0.5", "plugins": ["PinDMs", "Settings"], "symbols": ["dm_sort_key", "ui_div"], "why": "Moved"}]})");
     cinder_broken_apply(dir);
     CHECK(!cinder_plugin_enabled("PinDMs", true) && cinder_plugin_blocked("PinDMs"));
     CHECK(cinder_plugin_enabled("Fine", false) && !cinder_plugin_blocked("Fine") && cinder_plugin_enabled("Settings", true));

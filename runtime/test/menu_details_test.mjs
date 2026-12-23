@@ -14,8 +14,9 @@ async function start(info, native = marks) {
     return { C: globalThis.__cinder, ui };
 }
 // The answer of the desktop core, from its source (core/js.cpp n_host_info).
-const answer = /n_host_info\(JSContext[\s\S]*?std::string s = (.*);/.exec(fs.readFileSync(new URL("../core/js.cpp", import.meta.url), "utf8"))[1];
-const DESKTOP = platform => JSON.parse(new Function("platform", "arch", `return ${answer.replaceAll("std::string", "String")}`)(platform, "x64"));
+// Without "off" (what this version of Discord broke), which it only puts in before the last brace when there is something.
+const [, answer, end] = /n_host_info\(JSContext[\s\S]*?std::string s = (.*);[\s\S]*?\n    s \+= ("\}");/.exec(fs.readFileSync(new URL("../core/js.cpp", import.meta.url), "utf8"));
+const DESKTOP = platform => JSON.parse(new Function("platform", "arch", `return ${answer.replaceAll("std::string", "String")} + ${end}`)(platform, "x64"));
 const CORES = [["an old core without an answer", undefined], ...["windows", "macos", "linux"].map(p => [`the ${p} core`, DESKTOP(p)])];
 const PHONE = { contract: 1, platform: "ios", features: { "menu.message": "yes" } };
 
