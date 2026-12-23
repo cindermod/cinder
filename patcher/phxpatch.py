@@ -4161,7 +4161,7 @@ def _menu_fn(img, name):
     return cache[name]
 
 
-# The server and group DM menus by what they are made of: the one function with a panic Location of
+# The server, group DM and channel menus by what they are made of: the one function with a panic Location of
 # the menu's source file that references every item id below. Their patterns and the neighbouring
 # strings their reference rules count on change from build to build (2.0.102168 moved two of the
 # server menu's); the ids are the menu's items. Other functions of the same file reference some of
@@ -4173,6 +4173,10 @@ _MENU_IDS = {
                           "SCHEDULE_EVENT", "LEAVE_SERVER", "HIDE_MUTED_CHANNELS", "MOVE_TO_MENU")),
     "menu_gdm_build": (_DESKTOP + "discord-desktop-friends/src\\nav\\menus\\group_dm.rs",
                        ("MARK_AS_READ", "INSTANT_INVITES", "EDIT_GDM", "LEAVE_GROUP_DM", "COPY_ID_CHANNEL")),
+    # channels and categories share one builder (OPEN_CHAT is gone since 2.0.101989)
+    "menu_channel_build": (_DESKTOP + "discord-desktop-channel-list/src\\channel_menu.rs",
+                           ("MARK_AS_READ", "EDIT_CHANNEL", "EDIT_CATEGORY", "DELETE_CATEGORY", "COLLAPSE_CATEGORY",
+                            "COLLAPSE_ALL_CATEGORIES")),
 }
 
 
@@ -8409,9 +8413,10 @@ NATIVE_FALLBACKS = {
     "menu_user_build": lambda img: _user_menu_kinds(img)["build"],
     "menu_profile_actions_build": sym_menu_profile_actions_build,
     "menu_finish": sym_menu_finish,
-    # the server and group DM menus where their patterns no longer fit (2.0.102168): by their ids
+    # the server, group DM and channel menus where their patterns no longer fit (2.0.102168): by their ids
     "menu_guild_build": lambda img: _menu_fn(img, "menu_guild_build"),
     "menu_gdm_build": lambda img: _menu_fn(img, "menu_gdm_build"),
+    "menu_channel_build": lambda img: _menu_fn(img, "menu_channel_build"),
     "menu_guild_finish": sym_menu_guild_finish,
     "menu_guild_click": sym_menu_guild_click,
     "menu_guild_item_new": sym_menu_guild_item_new,

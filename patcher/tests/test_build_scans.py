@@ -32,7 +32,7 @@ EXPECTED = {
     "101321": {
         "symbols": {
             "display_name_paint": 0xd147d3b, "display_name_glyphs": 0xd146b64, "paint_glyph": 0x9bbb8c0, "paint_glyph_plain": 0x9bbb500,
-            "menu_guild_build": 0x740398b, "menu_gdm_build": 0x2f63540,
+            "menu_guild_build": 0x740398b, "menu_gdm_build": 0x2f63540, "menu_channel_build": 0x40485e5,
             "ui_deferred_into_any": 0x9e47dc0,
             "masked_link_domain_trusted": 0xf132833, "masked_link_domain_trusted_ret": 0xf125a73,
             "masked_link_download_warning": 0xaec3480, "masked_link_download_ret": 0xf1258eb,
@@ -106,7 +106,7 @@ EXPECTED = {
         "symbols": {
             "display_name_paint_40": 0xa4303f3, "display_name_glyphs": 0xa42eb58, "paint_glyph": 0xb958150, "paint_glyph_plain": 0xb957df0,
             "rust_alloc": 0x69901c0,
-            "menu_guild_build": 0x122eef57, "menu_gdm_build": 0x2b8c900,
+            "menu_guild_build": 0x122eef57, "menu_gdm_build": 0x2b8c900, "menu_channel_build": 0x3c82a2d,
             # its pattern no longer fits here: found by its scan (the hover tooltips' bubble layer)
             "ui_deferred_into_any": 0xb10ed10,
             "masked_link_domain_trusted": 0x10c2b619, "masked_link_domain_trusted_ret": 0x10c2c39e,

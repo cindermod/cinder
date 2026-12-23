@@ -1,4 +1,4 @@
-"""phxpatch._menu_by_ids and _menu_fn: the server and group DM menu builders by their source file
+"""phxpatch._menu_by_ids and _menu_fn: the server, group DM and channel menu builders by their source file
 and item ids. Exactly one function of the file referencing every id is taken; two are refused; none
 leaves it to the reference rules, and those naming another function than the ids is refused.
 Made-up addresses and code, no Discord files."""
@@ -12,6 +12,7 @@ import phxpatch as P  # noqa: E402
 
 GUILD = "menu_guild_build"
 GDM = "menu_gdm_build"
+CHANNEL = "menu_channel_build"
 
 
 def make_img(monkeypatch, refs, located, pattern=None, anchor=None, uncovered=()):
@@ -60,7 +61,7 @@ def ids(name):
     return P._MENU_IDS[name][1]
 
 
-@pytest.mark.parametrize("name", [GUILD, GDM])
+@pytest.mark.parametrize("name", [GUILD, GDM, CHANNEL])
 def test_one_function_with_all_ids(monkeypatch, name):
     # the builder, a click handler of the same file with some of the ids, and another file's menu with all
     some = ids(name)[:2]
@@ -135,10 +136,10 @@ def test_nothing_found(monkeypatch):
 
 def test_other_menus_take_no_ids(monkeypatch):
     img = make_img(monkeypatch, {0x5000: ids(GUILD)}, {0x5000}, anchor=0x8000)
-    assert P._menu_fn(img, "menu_channel_build") == 0x8000
+    assert P._menu_fn(img, "menu_user_build") == 0x8000
 
 
-@pytest.mark.parametrize("name", [GUILD, GDM])
+@pytest.mark.parametrize("name", [GUILD, GDM, CHANNEL])
 def test_symbol_falls_back_to_the_ids(monkeypatch, name):
     img = make_img(monkeypatch, {0x5000: ids(name)}, {0x5000})
     assert P.NATIVE_FALLBACKS[name](img) == 0x5000
