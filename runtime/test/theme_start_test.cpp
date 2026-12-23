@@ -1,6 +1,6 @@
 // ui/themes.cpp at a start, without Phoenix: an enabled theme is used whether Cinder's hook or Discord's theme comes first,
 // once, and with one repaint at most. Phoenix's functions, MinHook and the UI thread's queue are stand-ins.
-// Run from runtime/: test\theme_start_test.cmd
+// Run from runtime/: test\theme_start_test.cmd, or sh test/theme_start_test.sh (Linux)
 #include <windows.h>
 static ULONGLONG g_now = 1000;
 #define GetTickCount64() g_now
@@ -10,6 +10,29 @@ static ULONGLONG g_now = 1000;
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#ifdef __linux__   // what platform/linux's windows.h has no stand-in for
+#include <filesystem>
+#include <x86intrin.h>
+using LPSECURITY_ATTRIBUTES = void*;
+static std::string unix_path(const wchar_t* p) {
+    std::string s;
+    for (; *p; p++) s += *p == L'\\' ? '/' : (char)*p;   // ASCII only here
+    return s;
+}
+static DWORD GetTempPathW(DWORD n, wchar_t* out) {
+    const char* dir = getenv("TMPDIR");
+    std::string s = std::string(dir && *dir ? dir : "/tmp") + "/";
+    if (s.size() >= n) return 0;
+    std::wstring w(s.begin(), s.end());
+    memcpy(out, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+    return (DWORD)w.size();
+}
+static BOOL RemoveDirectoryW(const wchar_t* p) {   // an empty one only
+    std::error_code ec;
+    std::string s = unix_path(p);
+    return std::filesystem::is_directory(s, ec) && std::filesystem::remove(s, ec);
+}
+#endif
 static std::wstring g_data;
 static bool g_no_data = false;     // as when the system doesn't name a data folder
 static int g_outside = 0;          // calls for a place outside of g_data
