@@ -2,7 +2,8 @@
 // without Phoenix: when Cinder starts it (the startup gate), the two one-byte changes to the ring's
 // roll and their undoing through the setRing helper, the check of all its bytes before every write,
 // and the page protection around it. Settings, symbols, VirtualProtect, VirtualQuery and
-// FlushInstructionCache are stubbed below; "Phoenix's code" is a buffer holding 989's bytes. What the
+// FlushInstructionCache are stubbed below; "Phoenix's code" is a buffer holding 989's bytes, then
+// 102180's (all of it runs with each). What the
 // changed code picks is checked in patcher/tests/test_ringtone_secret_roll.py.
 //   sh test/secretringtone_native_test.sh   (from runtime/; Linux)
 #include <windows.h>
@@ -43,8 +44,12 @@ nlohmann::json cinder_setting(const char* plugin, const char* key) {
 }
 
 // 2.0.101989 around the roll: cmp rdx, rcx; jae; movabs rcx, 1 << 32; and rax, rcx; mov rcx, rax.
-static const uint8_t k989[21] = {0x48, 0x39, 0xca, 0x73, 0x4c, 0x48, 0xb9, 0, 0, 0, 0, 1, 0, 0, 0, 0x48, 0x21, 0xc8, 0x48, 0x89, 0xc1};
-static uint8_t g_code[21];
+// 2.0.102180: a near jae. size: from the jae to the end of the and.
+struct Shape { uint8_t code[25]; int size, roll, pick; };
+static const Shape k989 = {{0x48, 0x39, 0xca, 0x73, 0x4c, 0x48, 0xb9, 0, 0, 0, 0, 1, 0, 0, 0, 0x48, 0x21, 0xc8, 0x48, 0x89, 0xc1}, 15, 1, 13};
+static const Shape k180 = {{0x48, 0x39, 0xca, 0x0f, 0x83, 0xa3, 0, 0, 0, 0x48, 0xb9, 0, 0, 0, 0, 1, 0, 0, 0, 0x48, 0x21, 0xc8, 0x48, 0x89, 0xc1}, 19, 2, 17};
+static const Shape* g_shape = &k989;
+static uint8_t g_code[25];
 static uint8_t* const g_jae = g_code + 3;
 
 // The page's protection as VirtualProtect leaves it. g_protect_fail: the number of the first call
@@ -52,7 +57,7 @@ static uint8_t* const g_jae = g_code + 3;
 static DWORD g_prot = PAGE_EXECUTE_READ;
 static int g_protects = 0, g_flushes = 0, g_protect_fail = 0, g_protect_fails = 1;
 static bool g_flush_fail = false, g_query_fail = false;
-static bool spans(const void* p, size_t n) { return p == g_jae + 1 && n == 13; }   // rel8 to the and's opcode
+static bool spans(const void* p, size_t n) { return p == g_jae + g_shape->roll && n == (size_t)(g_shape->pick - g_shape->roll + 1); }   // the distance's first byte to the and's opcode
 BOOL VirtualProtect(void* p, size_t n, DWORD prot, DWORD* old) {
     g_protects++;
     if (g_protect_fail && g_protects >= g_protect_fail && g_protects < g_protect_fail + g_protect_fails) return FALSE;
@@ -72,7 +77,7 @@ BOOL FlushInstructionCache(HANDLE, const void* p, size_t n) {
 }
 
 static void reset(const char* build, bool sym = true) {
-    memcpy(g_code, k989, sizeof g_code);
+    memcpy(g_code, g_shape->code, sizeof g_code);
     g_build = build;
     g_symbols.clear();
     if (sym) g_symbols["ringtone_secret_roll"] = g_jae;
@@ -87,13 +92,13 @@ static bool logged(const char* what) {
     return false;
 }
 static bool code_is(uint8_t roll, uint8_t pick) {
-    uint8_t want[sizeof k989];
-    memcpy(want, k989, sizeof want);
-    want[4] = roll;
-    want[16] = pick;
+    uint8_t want[sizeof g_code];
+    memcpy(want, g_shape->code, sizeof want);
+    want[3 + g_shape->roll] = roll;
+    want[3 + g_shape->pick] = pick;
     return memcmp(g_code, want, sizeof want) == 0;
 }
-static bool phoenix() { return code_is(0x4c, 0x21); }
+static bool phoenix() { return code_is(g_shape->code[3 + g_shape->roll], 0x21); }
 static bool secret() { return code_is(0x00, 0x21); }
 static bool snow() { return code_is(0x00, 0x89); }
 static nlohmann::json ring(nlohmann::json args) {
@@ -102,7 +107,7 @@ static nlohmann::json ring(nlohmann::json args) {
 }
 static nlohmann::json ring(bool on, bool only_snow) { return ring(nlohmann::json::array({on, only_snow})); }
 
-int main() {
+static void all() {
     // Startup on 2.0.101989 (off the baseline build only portable native patches install).
     const struct { nlohmann::json snow; bool only; } saved[] = {{nullptr, false}, {false, false}, {"true", false}, {true, true}};
     for (auto& s : saved) {
@@ -132,9 +137,9 @@ int main() {
         CHECK(ring(bad) == false && phoenix() && g_protects == protects);
     }
 
-    // Any of the 15 bytes changed by something else: refused and logged before any write.
-    for (int i = 0; i < 15; i++) {
-        memcpy(g_code, k989, sizeof g_code);
+    // Any of its bytes changed by something else: refused and logged before any write.
+    for (int i = 0; i < g_shape->size; i++) {
+        memcpy(g_code, g_shape->code, sizeof g_code);
         g_jae[i] ^= 0x10;
         uint8_t was[sizeof g_code];
         memcpy(was, g_code, sizeof was);
@@ -143,7 +148,7 @@ int main() {
         CHECK(ring(true, true) == false && memcmp(was, g_code, sizeof was) == 0 && g_protects == protects);
         CHECK(logged("not as Phoenix has it any more"));
     }
-    memcpy(g_code, k989, sizeof g_code);
+    memcpy(g_code, g_shape->code, sizeof g_code);
 
     // Not made writable: nothing written.
     g_protect_fail = g_protects + 1;
@@ -220,7 +225,12 @@ int main() {
     reset("phoenix-2.0.101989", false);
     cinder_install_native_patches(true);
     CHECK(logged("was not found on this build") && ring(true, true) == false && phoenix());
+}
 
+int main() {
+    all();
+    g_shape = &k180;
+    all();
     printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);
     return g_fail ? 1 : 0;
 }
