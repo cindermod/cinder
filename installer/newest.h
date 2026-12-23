@@ -15,9 +15,7 @@
 // works without a window mustn't call it either.
 namespace newest {
 
-#ifndef CINDER_NEWEST_HOST
-#define CINDER_NEWEST_HOST L"github.com"
-#endif
+constexpr wchar_t kHost[] = L"github.com";
 constexpr wchar_t kPath[] = L"/cindermod/cinder/releases/latest/download/manifest.txt";
 constexpr wchar_t kInstaller[] = L"CinderInstaller-windows-x86_64.exe";   // as launcher/newest.py has it
 constexpr ULONGLONG kLookFor = 4000;              // ms for the look, all of it
@@ -108,7 +106,7 @@ std::string first_bytes(const wchar_t* host, const wchar_t* path) {
 
 DWORD WINAPI look_thread(LPVOID) {
     ULONGLONG start = GetTickCount64();
-    Version v = version_in(first_bytes(CINDER_NEWEST_HOST, kPath));
+    Version v = version_in(first_bytes(kHost, kPath));
     // Later than that the user is already reading or clicking, and the button stays what it is.
     if (v.ok && GetTickCount64() - start < kLookFor) PostMessageW(S.wnd, kMsgNewest, kFound, (LPARAM) new Version(v));
     return 0;

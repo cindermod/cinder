@@ -19,7 +19,7 @@ bool put(const std::wstring& path, const std::string& text) { return write_file(
 int wmain(int argc, wchar_t** argv) {
     if (argc > 1 && !wcscmp(argv[1], L"net")) {
         ULONGLONG t = GetTickCount64();
-        std::string s = first_bytes(CINDER_NEWEST_HOST, kPath);
+        std::string s = first_bytes(kHost, kPath);
         printf("%zu bytes in %llu ms, version %ls\n", s.size(), GetTickCount64() - t, version_in(s).ok ? text_of(version_in(s)).c_str() : L"(none)");
         t = GetTickCount64();
         s = first_bytes(L"no-such-name.invalid", L"/");
