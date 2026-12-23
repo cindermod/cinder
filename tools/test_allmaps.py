@@ -1,5 +1,6 @@
 """tools/allmaps.py, hostinfo.py and mapimpact.py with a made-up feed, downloads and scans: no network
 and no Discord files. python -m pytest tools/test_allmaps.py"""
+import base64
 import hashlib
 import io
 import json
@@ -15,6 +16,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import allmaps as am  # noqa: E402
 import hostinfo  # noqa: E402
 import mapimpact as mi  # noqa: E402
+
+SEED = bytes(range(32))                                     # a made-up key
+
+
+def sign(m, seed=SEED):
+    return m | {"signature": am.mp.pm.SIG_PREFIX + base64.b64encode(am.mp.ed25519.sign(seed, am.mp.pm.signing_bytes(m))).decode()}
+
+
+def use_key(monkeypatch, seed=SEED):
+    import map_pubkey
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", base64.b64encode(am.mp.ed25519.public_key(seed)).decode())
+
 
 CORE = {"gateway_peek": {"rva": "0x10", "head": "90" * 16}}
 PINS = {"dm_sort_key": {"rva": "0x20", "head": "91" * 16}}
@@ -113,10 +126,11 @@ def test_a_run_makes_what_is_missing_and_the_next_one_nothing(tmp_path, monkeypa
 def test_changed_finders_make_the_map_again_and_an_equal_one_keeps_its_signature(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, scan=lambda t: {"found": a_map(t, w.symbols)})
     w.symbols = CORE | PINS
+    use_key(monkeypatch)
     only = ("--channels", "stable", "--platforms", "win", "--arches", "x64")
     w.run(*only)
     name = "stable-win-x64-2.0.9.json"
-    signed = w.read(name) | {"signature": "ed25519:AAAA"}
+    signed = sign(w.read(name))
     with open(os.path.join(w.root, "maps", name), "w") as f:
         json.dump(signed, f)
     w.finders = "finders 2"
@@ -148,6 +162,24 @@ def test_the_maps_say_which_finders_made_them(tmp_path, monkeypatch):
     assert list(am.mapbehind.fresh([folder])[0]) == [name] and w.maps("replaced") == []
     w.finders, w.symbols, w.made_by = "finders 3", CORE, None   # another map, by finders with a fix in them
     assert results(w.run(*only)[1]) == {WIN: "made"} and am.mapbehind.records(folder) == {}
+
+
+def test_a_map_signed_with_another_key_is_made_again(tmp_path, monkeypatch):
+    """After the map key was replaced: also when nothing else changed and the new map says the same."""
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"})
+    only, name = ("--channels", "stable", "--platforms", "win", "--arches", "x64"), "stable-win-x64-2.0.9.json"
+    use_key(monkeypatch)
+    w.run(*only)
+    old = sign(w.read(name))
+    with open(os.path.join(w.root, "maps", name), "w") as f:
+        json.dump(old, f)
+    r = w.run(*only)[1]
+    assert results(r) == {WIN: "current"} and r["targets"][0]["signed"] and r["unsigned"] == 0 and len(w.scans) == 1
+    use_key(monkeypatch, bytes(32))
+    r = w.run(*only)[1]
+    assert results(r) == {WIN: "made"} and not r["targets"][0]["signed"] and r["unsigned"] == 1
+    assert w.read(name)["signature"] is None and [w.read(n, "replaced") for n in w.maps("replaced")] == [old]
+    assert results(w.run(*only)[1]) == {WIN: "current"} and len(w.scans) == 2          # once
 
 
 def test_a_failure_stops_nothing_and_is_not_repeated_until_the_finders_change(tmp_path, monkeypatch):
