@@ -351,13 +351,14 @@ Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, fi
 with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
 variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GET are refused.
 
-While two accounts are connected, and after one of them left until Discord's next own request, only
-`GET` is sent: Cinder can't tell yet which of the two a change would be for. That request is very likely
-for the account that is left, not surely. The same goes, for 30 seconds at most, when Discord's requests
-go out with another login although no account signed in. While an account
-signs in after another one (or again), a change waits until Discord says which one it is, ten seconds at
-most, and is refused if it is another one. Anything else rejects with `twoAccounts: true` on the error,
-and Cinder tells the user once per plugin (`refused` in the options: your own words for it).
+While Cinder isn't sure which account a change would be for, only `GET` is sent. That is so while two
+accounts are connected, after one of them left until Discord's next own request (which is very likely for the
+account that is left, not surely), after a sign-in that didn't get through, and for 30 seconds at most when
+Discord's requests go out with another login although no account signed in. Every other request (`POST`, `PUT`,
+`PATCH`, `DELETE`) then rejects with `twoAccounts: true` on the error, and Cinder tells the user once per plugin
+(`refused` in the options: your own words for it). Only while an account signs in after another one (or again) does
+such a request wait first, until Discord says which account it is, ten seconds at most; it is sent if it is the
+same one, and rejects in the same way if not.
 `twoAccounts()` and `onAccountsChange(fn)` from `cinder/accounts` say when it is so and when it is over.
 `isConnected(id)` from there (`accountConnected(id)` underneath) tells any plugin whether an account
 whose id it already has is signed in here; it never names one.

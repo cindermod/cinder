@@ -22,7 +22,7 @@ const C = bootCinder({
     rest: (id, method, url, body) => {
         patches.push(`${method} ${url} ${body}`);
         const res = method === "GET" && url === "/users/@me" ? { id: restAs ?? signedIn } : method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: remote === null ? undefined : proto(remote) } : {};
-        if (method !== "GET" && accounts > 1) { setImmediate(() => globalThis.__cinderRestDone(id, "0", "", "two accounts are connected")); return true; }
+        if (method !== "GET" && accounts > 1) { setImmediate(() => globalThis.__cinderRestDone(id, "0", "", "not sure yet which account this is")); return true; }
         const answer = () => globalThis.__cinderRestDone(id, broken ? "0" : "200", broken ? "" : JSON.stringify(res), broken ? "no network" : "");
         if (hold?.(url)) held.push(answer); else setImmediate(answer);
         return true;
@@ -370,7 +370,7 @@ check("two accounts, a game, invisible to set: not even tried", patched(await af
 check("... it says that you are still visible, in the bar", [notices.length, notices[0]?.startsWith("You are still visible to others:"), toasts.length], [1, true, 0]);
 await presence("online", []); await after(3000); await presence("online", [GAME]); await after(3000);
 check("... once", notices.length, 1);
-check("... with no id in the log", logs.some(l => /two accounts/.test(l)) && !logs.some(l => /"1"|account 1/.test(l)), true);
+check("... with no id in the log", logs.some(l => /which account this is/.test(l)) && !logs.some(l => /"1"|account 1/.test(l)), true);
 await connected(1);
 check("one is left: invisible now", patched(await after(3000)), ["invisible"]);
 setting("invisible"); await presence("invisible", []);

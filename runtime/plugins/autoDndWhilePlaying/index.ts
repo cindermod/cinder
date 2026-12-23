@@ -91,19 +91,19 @@ function ready() {
     if (left && !twoAccounts()) look();
 }
 
-// What isn't done while two accounts are connected, in your words: once for each (cinder/accounts).
+// What isn't done while it isn't clear which account this is, in your words: once for each (cinder/accounts).
 const NAMES: Record<string, string> = { online: "Online", idle: "Idle", dnd: "Do Not Disturb", invisible: "Invisible" };
 const nameOf = (status: string) => NAMES[status] ?? status;
 function sorry(target: string, back: boolean) {
-    const why = "two accounts are connected or just were, and Cinder can't tell yet which one's status it would change";
-    if (back) return `AutoDNDWhilePlaying couldn't put your status back to ${nameOf(target)}: ${why}. It does soon after only one is left.`;
+    const why = "Cinder isn't sure yet which account this is";
+    if (back) return `AutoDNDWhilePlaying couldn't put your status back to ${nameOf(target)}: ${why}. It does once that is clear.`;
     if (target === "invisible") return `You are still visible to others: AutoDNDWhilePlaying couldn't set you to Invisible, as ${why}.`;
     return `Your status is still the one from before the game: AutoDNDWhilePlaying couldn't set ${nameOf(target)}, as ${why}.`;
 }
 function held() {
     const target = playing ? settings.store.statusToSet as string : savedStatus;
     if (!target || target === lastStatus || playing && lastStatus === "invisible") return;
-    logger.info(`${playing ? "playing" : "stopped playing"}: two accounts are connected, nothing written`);
+    logger.info(`${playing ? "playing" : "stopped playing"}: not sure which account this is, nothing written`);
     tellRefused("AutoDNDWhilePlaying", sorry(target, !playing));
 }
 
@@ -255,7 +255,7 @@ async function write(status: string, refused: string) {
         logger.info(`status set to ${status} (HTTP ${r?.status})`);
         return true;
     } catch (e: any) {
-        if (e?.twoAccounts) logger.info(`status ${status} not set: two accounts are connected`);
+        if (e?.twoAccounts) logger.info(`status ${status} not set: not sure which account this is`);
         else logger.error(`Failed to set status ${status}`, e);
         return false;
     }
@@ -321,7 +321,7 @@ async function apply() {
 // The plugin is switched off while it holds the status: put back, unless you pick one meanwhile. Its own
 // handlers no longer run then, so this listens for itself.
 async function putBack(status: string, ours: string | null, id?: string) {
-    const refused = `AutoDNDWhilePlaying is off, but your status is still ${nameOf(ours ?? "")}: two accounts are connected or just were, so it couldn't put it back to ${nameOf(status)}. Please change it yourself.`;
+    const refused = `AutoDNDWhilePlaying is off, but your status is still ${nameOf(ours ?? "")}: Cinder isn't sure yet which account this is, so it couldn't put it back to ${nameOf(status)}. Please change it yourself.`;
     if (twoAccounts()) return tellRefused("AutoDNDWhilePlaying", refused);
     const account = gen;
     let picked = false;

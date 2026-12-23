@@ -7,13 +7,13 @@
 // Like Discord's client it rejects when the request fails. An API error (4xx/5xx with a Discord
 // error) rejects with { ok: false, status, body: { code, message } }; a network failure or rate
 // limit rejects with status 0.
-// While two accounts are connected, or one just left, only GET is sent (cinder/accounts.js). Anything else rejects with twoAccounts: true, and
+// While Cinder isn't sure which account it would be for (two are connected, one signs in or just left), only GET is sent (cinder/accounts.js). Anything else rejects with twoAccounts: true, and
 // Cinder says so once per plugin; `refused` in the options: what it says instead.
 import { tellRefused } from "cinder/accounts";
 
 const C = globalThis.__cinder;
 const N = globalThis.__native;
-const TWO_ACCOUNTS = "two accounts are connected";   // (kRestHeld in core/rest.h)
+const TWO_ACCOUNTS = "not sure yet which account this is";   // (kRestHeld in core/rest.h)
 const pending = new Map();
 let seq = 0;
 // The address in an error's message, which often ends in the log: people share that, so without ids and the query.

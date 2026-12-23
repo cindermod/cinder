@@ -17,7 +17,7 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
 // may_change: the number Connections::may_ask gave when a change was asked for. It is refused with kRestHeld if that is no
 // longer so when its turn comes. While an account signs in it waits, at most kSignInWaitMs, and GETs go before it. 0: not
 // looked at (GET).
-constexpr char kRestHeld[] = "two accounts are connected";
+constexpr char kRestHeld[] = "not sure yet which account this is";
 constexpr uint64_t kSignInWaitMs = 10'000;
 
 // Whether a job goes on, is refused or has to wait, and which one of the queue is next: the first that doesn't have to
