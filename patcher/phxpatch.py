@@ -3336,7 +3336,10 @@ def sym_ui_field_state_new(img):
     Of the closures with the fewest calls (30 on 2.0.102155, 28 on 2.0.102154) each calls one
     constructor that the others don't all call: FieldState::new is the one most called of these, at
     least 3 times the next (152 callers against 43 on 2.0.102155, 158 against 45 on 2.0.102154), else
-    the build is refused. Its closures must be one code, and of them the most called copy is taken."""
+    the build is refused. Its closures must be one code, and of them the most called copy is taken.
+    The lead is no proof by itself (it is counted among those closures only), so the constructor must
+    also be what FieldState::new is: a small wrapper that calls the builder with the flag 0 (`xor edx,
+    edx`); the other wrapper around the same builder passes 1 (`mov dl, 1`)."""
     name = "mana_gpui::field_state::FieldState"
     named = set()
     for s in img.strings(name):
@@ -3371,8 +3374,13 @@ def sym_ui_field_state_new(img):
     if len(ranked) > 1 and ranked[0][0] < 3 * ranked[1][0]:
         raise PatchError(f"field_state_new: no clear FieldState::new: constructors with {ranked[0][0]} and "
                          f"{ranked[1][0]} callers")
-    # all of them calling the same functions: one constructor, which same_code below has to confirm
-    closures = by_new[ranked[0][1]] if ranked else list(tied)
+    if not ranked:
+        raise PatchError("field_state_new: no closure calls a constructor directly")
+    flag = _field_state_flag(img, ranked[0][1])
+    if flag != 0:
+        raise PatchError(f"field_state_new: the most called constructor {ranked[0][1]:#x} passes {flag}, "
+                         "FieldState::new passes 0")
+    closures = by_new[ranked[0][1]]
     if len(closures) > 1 and not same_code(img, closures):
         raise PatchError(f"field_state_new: the {len(closures)} closures calling FieldState::new are different code")
     best = max(closures, key=lambda b: (len(_call_sites(img, b)), b))
@@ -3380,6 +3388,36 @@ def sym_ui_field_state_new(img):
     if n < 3 or _stack_args(img, best) != 4:
         raise PatchError(f"field_state_new: best copy has {n} callers")
     return best
+
+
+_RDX = {"rdx", "edx", "dx", "dl", "dh"}
+
+
+def _field_state_flag(img, f):
+    """The flag a FieldState constructor passes its builder: a wrapper of at most 0x40 bytes with one
+    call, before which the last write to rdx is `xor r32, r32` (0) or `mov r, imm` (the value). Any
+    other shape, or another write to rdx, is refused."""
+    b, e = img.func_of(f)
+    if e - b > 0x40:
+        raise PatchError(f"field_state_new: constructor {f:#x} is {e - b:#x} bytes, not a wrapper")
+    ins = img.disasm(b, e)
+    calls = [i for i, x in enumerate(ins) if x.mnemonic == "call"]
+    if len(calls) != 1 or not ins[calls[0]].op_str.startswith("0x") or ins[-1].mnemonic != "ret" or \
+            any(x.mnemonic.startswith("j") for x in ins):
+        raise PatchError(f"field_state_new: constructor {f:#x} is not a wrapper with one call")
+    for x in reversed(ins[:calls[0]]):
+        ops = [o.strip() for o in x.op_str.split(",")]
+        if not ops or ops[0] not in _RDX or x.mnemonic in ("cmp", "test", "push"):
+            continue
+        if x.mnemonic == "xor" and len(ops) == 2 and ops[1] == ops[0] and ops[0] == "edx":
+            return 0
+        if x.mnemonic == "mov" and len(ops) == 2 and ops[0] in ("edx", "dl"):
+            try:
+                return int(ops[1], 0)
+            except ValueError:
+                pass
+        raise PatchError(f"field_state_new: constructor {f:#x} sets its flag with `{x.mnemonic} {x.op_str}`")
+    raise PatchError(f"field_state_new: constructor {f:#x} passes no flag")
 
 
 _RICH_TEXT_STATE = "mana_gpui::components::rich_text::state::RichTextState"

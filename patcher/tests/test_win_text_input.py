@@ -13,7 +13,9 @@ to 0x328 bytes at its end:
 - App::new::<FieldState>: a closure with one of its calls through a pointer is not taken for the
   plain one (it was, when only direct calls counted). Of the closures with the fewest calls, those
   of the constructor called most (FieldState::new) are taken, not the most called closure; without
-  a clear lead (3 times the next constructor's callers), or with different code, it is refused.
+  a clear lead (3 times the next constructor's callers), or with different code, it is refused. That
+  constructor must be a wrapper passing its builder the flag 0, as FieldState::new does; the other
+  wrapper passes 1, and a flag set in another way is refused.
 The real builds are covered by test_build_scans.py.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_win_text_input.py`.
 """
@@ -224,7 +226,14 @@ def test_different_copies_are_refused():
 
 # ---------------------------------------------------------------- App::new::<FieldState>
 
-HELPER, CTOR_A, CTOR_B = 0x1000, 0x7000, 0x7100
+HELPER, CTOR_A, CTOR_B, BUILDER = 0x1000, 0x7000, 0x7100, 0x7400
+FLAG_0, FLAG_1 = bytes.fromhex("31d2"), bytes.fromhex("b201")       # xor edx, edx; mov dl, 1
+
+
+def wrapper(img, at, flag):
+    """A constructor in the shape of FieldState::new: passes the flag in rdx to the builder."""
+    img.code(at, [bytes.fromhex("56" "4883ec20" "4d89c1" "4989d0" "4889ce") + flag, ("call", BUILDER),
+                  bytes.fromhex("4889f0" "4883c420" "5e" "c3")])
 
 
 def closure(img, at, ctor, extra=b""):
@@ -238,13 +247,15 @@ def closure(img, at, ctor, extra=b""):
     img.put(at, bytes(code) + b"\x90" * (0x150 - len(code)))
 
 
-def field_states(closures, ctor_callers=()):
-    """closures: [(address, constructor, callers, extra code)]; ctor_callers: [(constructor, more callers)]."""
+def field_states(closures, ctor_callers=(), flags=(FLAG_0, FLAG_1)):
+    """closures: [(address, constructor, callers, extra code)]; ctor_callers: [(constructor, more callers)];
+    flags: how CTOR_A and CTOR_B set theirs."""
     img = FakeImage()
     img.put(HELPER, bytes.fromhex("488d05") + struct.pack("<i", NAME - (HELPER + 7)) + b"\x90" * 0x58 + b"\xc3")
     img.named[FIELD_STATE] = HELPER
-    for f in (CTOR_A, CTOR_B):
-        img.put(f, b"\xc3")
+    img.put(BUILDER, b"\xc3")
+    for f, flag in zip((CTOR_A, CTOR_B), flags):
+        wrapper(img, f, flag)
     for i, (at, ctor, n, extra) in enumerate(closures):
         closure(img, at, ctor, extra)
         callers(img, 0x8000 + 0x200 * i, at, n)
@@ -276,9 +287,37 @@ def test_constructors_without_a_clear_lead_are_refused():
 
 
 def test_different_closures_of_one_constructor_are_refused():
-    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x3000, CTOR_A, 4, bytes.fromhex("31c0"))])   # xor eax, eax
+    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x2400, CTOR_A, 4, bytes.fromhex("31c0")),   # xor eax, eax
+                               (0x3000, CTOR_B, 1, b"")], [(CTOR_A, 7)])
     with patch:
         assert "different code" in refused(P.sym_ui_field_state_new, img)
+
+
+def test_only_the_other_constructor_is_refused():
+    # FieldState::new's closures aren't there (or not found): the one left passes 1, however many callers
+    img, patch = field_states([(0x2000, CTOR_B, 3, b""), (0x2400, CTOR_B, 4, b""), (0x3000, None, 5, b"")])
+    with patch:
+        assert "passes 1, FieldState::new passes 0" in refused(P.sym_ui_field_state_new, img)
+
+
+def test_the_flag_decides_with_both_constructors():
+    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x3000, CTOR_B, 4, b"")], [(CTOR_A, 7)])
+    with patch:
+        assert P.sym_ui_field_state_new(img) == 0x2000
+    # the same with the flags the other way round: the most called constructor passes 1
+    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x3000, CTOR_B, 4, b"")], [(CTOR_A, 7)], (FLAG_1, FLAG_0))
+    with patch:
+        assert "passes 1" in refused(P.sym_ui_field_state_new, img)
+
+
+def test_a_flag_set_another_way_is_refused():
+    for flag, said in ((bytes.fromhex("0fb6d0"), "sets its flag with `movzx edx, al`"),   # movzx edx, al
+                       (bytes.fromhex("30d2"), "sets its flag with `xor dl, dl`"),
+                       (bytes.fromhex("4889c2"), "sets its flag with `mov rdx, rax`"),
+                       (b"", "passes no flag")):
+        img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x3000, CTOR_B, 1, b"")], [(CTOR_A, 7)], (flag, FLAG_1))
+        with patch:
+            assert said in (refused(P.sym_ui_field_state_new, img) or ""), flag.hex()
 
 
 if __name__ == "__main__":
