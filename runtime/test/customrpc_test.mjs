@@ -4,6 +4,7 @@
 // settings version), from GET /users/@me/settings-proto/1; later USER_SETTINGS_PROTO_UPDATEs change it.
 // Until it is known, and from each login on, nothing is added. Run: node
 // runtime/test/customrpc_test.mjs (needs npm install in runtime/tools).
+import { sharingTable } from "./activity_sharing_table.mjs";
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
@@ -132,5 +133,13 @@ for (const partial of [false, true]) for (const proto of [SHARING_OFF.slice(0, 3
     check(`off, then ${partial ? "a partial" : "a full"} update that can't be read (${JSON.stringify(proto)}): not added`, added(), false);
     await flush();
 }
+
+// ---- Every event in every state ----
+await sharingTable({
+    C, check, flush, added,
+    answers: { get value() { return remote; }, set value(v) { remote = v; }, get held() { return held; }, set held(v) { held = v; } },
+    login: op => op === 2 ? login() : C.intercept("send:6", JSON.stringify({ op: 6, d: { token: "t", session_id: "s", seq: 1 } })) ? ["changed"] : [],
+    tick: async () => { added(); },
+});
 
 done();

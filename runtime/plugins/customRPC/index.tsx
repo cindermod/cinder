@@ -38,6 +38,7 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
 import { RestAPI, UserStore } from "@webpack/common";
+import { activitySharing } from "cinder/activities";
 
 import { RPCSettings } from "./RpcSettings";
 
@@ -314,89 +315,11 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
 
 // ---- Activity Sharing ------------------------------------------------------------------------------
 // Discord's client leaves an activity like this one out of your presence while you are invisible or
-// "Share your detected activities" (the synced setting status.showCurrentGame) is off
-// (SelfPresenceStore); Vencord's goes through that, so Cinder leaves it out the same way. The
-// setting comes from READY and USER_SETTINGS_PROTO_UPDATE. Phoenix identifies with the settings version
-// it has cached, so READY often leaves the proto out: then it is fetched (GET
-// /users/@me/settings-proto/1).
-const PRELOADED_STATUS = 11, STATUS_SHOW_CURRENT_GAME = 3;
-
-// A protobuf reader over a base64 string that decodes only the bytes it reads: skipping a
-// length-delimited field costs nothing, so finding one field in READY's settings is a few dozen
-// lookups, not a decode of the whole proto.
-const B64_INDEX = new Int8Array(128).fill(-1);
-for (let i = 0; i < 64; i++) B64_INDEX["ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".charCodeAt(i)] = i;
-function sextet(s: string, i: number) {
-    const c = s.charCodeAt(i), v = c < 128 ? B64_INDEX[c] : -1;
-    if (v < 0) throw new Error("not base64");
-    return v;
-}
-function byteAt(s: string, k: number) {
-    const q = (k / 3 | 0) * 4, r = k % 3;
-    if (r === 0) return sextet(s, q) << 2 | sextet(s, q + 1) >> 4;
-    if (r === 1) return (sextet(s, q + 1) & 15) << 4 | sextet(s, q + 2) >> 2;
-    return (sextet(s, q + 2) & 3) << 6 | sextet(s, q + 3);
-}
-const byteLength = (s: string) => { let n = s.length; while (n && s.charCodeAt(n - 1) === 61) n--; return n * 3 >> 2; };
-// The last field number `field` (wire type `wire`) between start and end: [start, end) of a
-// length-delimited one, or { value } of a varint. A repeated message field: the last one wins,
-// as protobuf merges them, which is enough for the singular fields read here.
-function lastField(s: string, field: number, wire: number, start: number, end: number) {
-    let i = start;
-    let found: { value?: number; start?: number; end?: number; } | null = null;
-    const varint = () => { let r = 0, m = 1, c; do { if (i >= end) throw new Error("truncated"); c = byteAt(s, i++); r += (c & 0x7f) * m; m *= 128; } while (c & 0x80); return r; };
-    while (i < end) {
-        const key = varint(), f = Math.floor(key / 8), w = key & 7;
-        if (w === 0) { const v = varint(); if (f === field && w === wire) found = { value: v }; }
-        else if (w === 2) { const len = varint(); if (f === field && w === wire) found = { start: i, end: i + len }; i += len; }
-        else if (w === 1) i += 8;
-        else if (w === 5) i += 4;
-        else throw new Error("unknown wire type");
-    }
-    if (i > end) throw new Error("truncated");
-    return found;
-}
-// status.showCurrentGame (a BoolValue) of a PreloadedUserSettings proto; undefined when it is not in
-// it, null when the proto can't be read (Discord's base64 is padded: another length was cut short).
-function showCurrentGameOf(base64: unknown): boolean | undefined | null {
-    try {
-        if (typeof base64 !== "string" || !base64 || base64.length % 4) return null;
-        const status = lastField(base64, PRELOADED_STATUS, 2, 0, byteLength(base64));
-        if (!status) return undefined;
-        const game = lastField(base64, STATUS_SHOW_CURRENT_GAME, 2, status.start!, status.end!);
-        if (!game) return undefined;
-        return Boolean(lastField(base64, 1, 0, game.start!, game.end!)?.value);   // BoolValue: false is an empty message
-    } catch { return null; }
-}
-
-// Of the account that is logged in. null: not known, so nothing is added.
-let sharing: boolean | null = null;
-let sharingChanges = 0;        // a fetch that an update or a login overtook is dropped
-let fetchingAt = -1;           // sharingChanges of the fetch that is out
-let loggedIn = false;
-
-function setSharing(on: boolean | null) {
-    sharing = on;
-    sharingChanges++;
-}
-
-function fetchSharing() {
-    if (!loggedIn || fetchingAt === sharingChanges) return;
-    const seen = fetchingAt = sharingChanges;
-    RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
-        if (seen !== sharingChanges) return;
-        const on = showCurrentGameOf(r?.body?.settings);
-        if (on !== null) setSharing(on ?? true);   // not in all of the settings: Discord's default
-    }, e => logger.error("Failed to fetch Activity Sharing", e)).finally(() => { if (fetchingAt === seen) fetchingAt = -1; });
-}
-
-function loggedOut() {
-    loggedIn = false;
-    setSharing(null);
-}
-
+// "Share your detected activities" is off (SelfPresenceStore); Vencord's goes through that, so Cinder
+// leaves it out the same way, and also while it isn't known (cinder/activities).
+const sharing = activitySharing();
 // For the warning in the settings: not while it isn't known.
-export const activitySharingEnabled = () => sharing !== false;
+export const activitySharingEnabled = () => sharing.allowed() || !sharing.isKnown();
 
 // ---- Preview -------------------------------------------------------------------------------------
 // The activity as createActivity builds it, with images resolved without the network: a link as
@@ -434,8 +357,8 @@ const withActivity = (activities: any) => [...(Array.isArray(activities) ? activ
 // Discord's SelfPresenceStore: no activity while invisible or with Activity Sharing off.
 function shouldAdd(status: unknown) {
     if (current == null || status === "invisible") return false;
-    if (sharing === null) fetchSharing();   // the last one failed: known for the next update
-    return sharing === true;
+    sharing.ask();   // if the last question failed: known for the next update
+    return sharing.allowed();
 }
 
 export default definePlugin({
@@ -450,46 +373,27 @@ export default definePlugin({
 
     start() {
         migrateProfiles();
-        loggedIn = !!UserStore.getCurrentUser()?.id;
-        fetchSharing();
+        sharing.start(UserStore.getCurrentUser());
         return setRpc();
     },
     stop() {
-        loggedOut();
+        sharing.stop();
         return setRpc(true);
     },
 
     flux: {
+        ...sharing.flux,
         // Vencord: START_SESSION. A new session starts its "since Discord open" time again.
         READY(e: any) {
-            loggedIn = true;
-            setSharing(null);
-            // Not in READY's settings: Discord's default (on). No settings in READY, or broken ones: fetched.
-            const on = showCurrentGameOf(e?.userSettingsProto);
-            if (on === null) fetchSharing();
-            else setSharing(on ?? true);
+            sharing.flux.READY(e);
             setRpc();
         },
-        USER_SETTINGS_PROTO_UPDATE(e: any) {
-            const type = e?.settings?.type;
-            if (type !== undefined && type !== 1) return;   // other settings
-            const on = showCurrentGameOf(e?.settings?.proto);
-            if (typeof on === "boolean") setSharing(on);
-            // Broken, or all of the settings without it: Discord is asked, unless it was on, the default.
-            else if (on === null || (e.partial !== true && sharing !== true)) {
-                setSharing(null);
-                fetchSharing();
-            }
-        },
-        LOGOUT: loggedOut,
     },
 
-    httpRequest: {
-        "POST /auth/logout": () => loggedOut(),
-    },
+    httpRequest: sharing.httpRequest,
 
     gatewaySend: {
-        IDENTIFY: () => loggedOut(),   // another account may be next
+        ...sharing.gatewaySend,
         PRESENCE_UPDATE(d: any) {
             if (!d || !shouldAdd(d.status)) return;
             return { ...d, activities: withActivity(d.activities) };

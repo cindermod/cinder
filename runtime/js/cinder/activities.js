@@ -1,0 +1,150 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// What plugins need that add an activity of their own to the presence Discord sends (CustomRPC).
+import { RestAPI } from "cinder/rest";
+
+// ---- Activity Sharing -------------------------------------------------------------------------------
+const PRELOADED_STATUS = 11, STATUS_SHOW_CURRENT_GAME = 3;
+
+// A protobuf reader over a base64 string that decodes only the bytes it reads: skipping a
+// length-delimited field costs nothing, so finding one field in READY's settings is a few dozen
+// lookups, not a decode of the whole proto.
+const B64_INDEX = new Int8Array(128).fill(-1);
+for (let i = 0; i < 64; i++) B64_INDEX["ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".charCodeAt(i)] = i;
+const sextet = (s, i) => B64_INDEX[s.charCodeAt(i)];
+function byteAt(s, k) {
+    const q = (k / 3 | 0) * 4, r = k % 3;
+    if (r === 0) return sextet(s, q) << 2 | sextet(s, q + 1) >> 4;
+    if (r === 1) return (sextet(s, q + 1) & 15) << 4 | sextet(s, q + 2) >> 2;
+    return (sextet(s, q + 2) & 3) << 6 | sextet(s, q + 3);
+}
+// How many bytes a whole base64 text holds. Throws for anything else: cut short, other characters,
+// padding that is missing, too long or not at the end, bits left over in the last character.
+function byteLength(s) {
+    if (typeof s !== "string" || s.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(s)) throw new Error("not base64");
+    const pad = s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0;
+    if (pad && sextet(s, s.length - pad - 1) & (pad === 2 ? 15 : 3)) throw new Error("not base64");
+    return s.length / 4 * 3 - pad;
+}
+// Every field number `field` between start and end: { start, end } of a length-delimited one, { value }
+// of a varint. Throws when what it walks over isn't whole, or the field isn't of the wire type `wire`.
+function fieldsOf(s, field, wire, start, end) {
+    let i = start;
+    const found = [];
+    const varint = () => {
+        let r = 0, m = 1, n = 0, c;
+        do {
+            if (i >= end || ++n > 10) throw new Error("truncated");
+            c = byteAt(s, i++); r += (c & 0x7f) * m; m *= 128;
+        } while (c & 0x80);
+        return r;
+    };
+    while (i < end) {
+        const key = varint(), f = Math.floor(key / 8), w = key & 7;
+        if (!f || f === field && w !== wire) throw new Error("not this message");
+        if (w === 0) { const v = varint(); if (f === field) found.push({ value: v }); }
+        else if (w === 2) { const len = varint(); if (f === field) found.push({ start: i, end: i + len }); i += len; }
+        else if (w === 1) i += 8;
+        else if (w === 5) i += 4;
+        else throw new Error("unknown wire type");
+        if (i > end) throw new Error("truncated");
+    }
+    return found;
+}
+// status.showCurrentGame (a BoolValue) of a PreloadedUserSettings proto: true or false, undefined when
+// the proto is whole and says nothing about it, null when it can't be read. Never take null for on.
+export function showCurrentGameOf(base64) {
+    try {
+        // A field that is there more than once counts as one, as protobuf merges them.
+        const inside = (parts, field, wire) => parts.flatMap(p => fieldsOf(base64, field, wire, p.start, p.end));
+        const all = [{ start: 0, end: byteLength(base64) }];
+        const game = inside(inside(all, PRELOADED_STATUS, 2), STATUS_SHOW_CURRENT_GAME, 2);
+        if (!game.length) return undefined;
+        return Boolean(inside(game, 1, 0).at(-1)?.value);   // BoolValue: false is an empty message
+    } catch { return null; }
+}
+
+// "Share your detected activities" (status.showCurrentGame) of the account that is logged in. An
+// activity may only be added while allowed() is true; whatever isn't certain counts as off.
+//
+//   state                                      | allowed
+//   logged out; login sent; resume sent        | no, and settings, answers and RESUMED (but after a
+//                                              |   resume) that still arrive are ignored
+//   READY with the setting                     | what it says
+//   READY whose settings leave it out          | yes, Discord's default
+//   READY without settings, or broken ones     | no, until Discord has answered
+//   resumed                                    | no, until Discord has answered: the session may be
+//                                              |   another account's, and changes may have been missed
+//
+// While logged in, an update that has the setting decides. A broken one, or a full one that leaves it
+// out while it isn't on, makes it unknown, and Discord is asked. Every login, resume and logout forgets
+// all of it. runtime/test/activity_sharing_table.mjs goes through every event in every state.
+//
+// The plugin passes on what it gets: { flux, httpRequest, gatewaySend } are handlers for its fields of
+// the same names, start(user) and stop() belong into its own. changed(allowed) runs after each change.
+export function activitySharing(changed = () => { }) {
+    let session = null;      // the login that is confirmed; null: none is
+    let resuming = false;    // a resume was sent, RESUMED confirms it
+    let known = null;        // { session, on }: what that login shares
+    let changes = 0;         // an answer that something newer overtook is dropped
+    let asking = -1;         // `changes` of the question that is out
+
+    // Both are looked at where it counts: a value from before a login never passes, whoever set it.
+    const allowed = () => session !== null && known?.session === session && known.on === true;
+
+    function set(on) {
+        known = session !== null && typeof on === "boolean" ? { session, on } : null;
+        changes++;
+        changed(allowed());
+    }
+    // Asks Discord if it isn't known. A question that failed is asked again with the next call.
+    function ask() {
+        if (session === null || known || asking === changes) return;
+        const mine = asking = changes;
+        const over = () => { if (asking === mine) asking = -1; };
+        RestAPI.get({ url: "/users/@me/settings-proto/1" }).then(r => {
+            over();
+            if (mine !== changes) return;
+            const on = showCurrentGameOf(r?.body?.settings);
+            if (on !== null) set(on ?? true);   // all of the settings, without it: Discord's default
+        }, over);
+    }
+    function leave(resume) {
+        session = null;
+        resuming = resume;
+        set(null);
+    }
+    function enter(on) {
+        session = {};
+        resuming = false;
+        set(on);
+        ask();
+    }
+
+    return {
+        allowed, ask,
+        isKnown: () => known !== null,
+        start(user) { if (user?.id) enter(null); else leave(false); },
+        stop() { leave(false); },
+        flux: {
+            READY(e) {
+                if (!e?.user?.id) return leave(false);
+                const on = showCurrentGameOf(e.userSettingsProto);
+                enter(on === undefined ? true : on);
+            },
+            RESUMED() { if (resuming || session !== null) enter(null); },
+            LOGOUT() { leave(false); },
+            USER_SETTINGS_PROTO_UPDATE(e) {
+                if (session === null) return;
+                const type = e?.settings?.type;
+                if (typeof type === "number" && type !== 1) return;   // other settings
+                const on = showCurrentGameOf(e?.settings?.proto);
+                if (typeof on === "boolean") set(on);
+                else if (on === null || e.partial !== true && !allowed()) { set(null); ask(); }
+            },
+        },
+        httpRequest: { "POST /auth/logout"() { leave(false); } },
+        gatewaySend: { IDENTIFY() { leave(false); }, RESUME() { leave(true); } },
+    };
+}
