@@ -360,7 +360,8 @@ std::string read_file(const std::wstring& path, bool* ok) {
 // A file picked in zenity's or kdialog's dialog, "" when cancelled or there is none.
 std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
     std::string err;
-    std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "", "*.json", err);
+    std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "",
+                                     save ? "*.json" : "*.json settings.json.damaged-*", err);   // (a copy Cinder's note names)
     if (!err.empty()) vp_log("backup: %s", err.c_str());
     return cinder_wide(p);
 }
@@ -371,7 +372,7 @@ std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_n
     HRESULT hr = CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(&dlg));
     if (FAILED(hr)) { vp_log("backup: file dialog unavailable (%08lx)", (unsigned long)hr); return L""; }
-    COMDLG_FILTERSPEC types[] = {{L"JSON files", L"*.json"}, {L"All files", L"*.*"}};
+    COMDLG_FILTERSPEC types[] = {{L"JSON files", save ? L"*.json" : L"*.json;settings.json.damaged-*"}, {L"All files", L"*.*"}};
     dlg->SetFileTypes(2, types);
     dlg->SetDefaultExtension(L"json");
     dlg->SetTitle(title);

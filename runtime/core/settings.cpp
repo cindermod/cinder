@@ -31,6 +31,7 @@ std::string g_warning;
 fs::path g_recovery;
 bool g_using_defaults = false;
 bool g_blocked = false;    // saving is paused: g_warning says why
+bool g_unkept = false;     // settings.json is gone, and the last good backup could not be copied yet (keep_last_good)
 bool g_linked = false;     // a link, or a file with a second name: read, never written
 uint64_t g_unreadable = 0; // since when a write waits for somebody else's edit to be complete
 constexpr uint64_t OUTSIDE_EDIT_MS = 5000;
@@ -220,7 +221,7 @@ bool read_last_good(const fs::path& file, std::string& bytes) {
 std::string recovery_notice() {
     if (std::string kept; read_last_good(g_recovery, kept))     // (keep_last_good)
         return "settings.json was gone. To go back to the settings of your last good start, use Import Settings and choose " +
-               utf8(g_recovery) + ". This note goes away when you delete that file.";
+               utf8(g_recovery.filename()) + " (the whole path is " + utf8(g_recovery) + "). This note goes away when you delete that file.";
     std::string text = "Cinder couldn't read settings.json. The original is at " + utf8(g_recovery) +
                        ". This note goes away when you delete that file.";
     std::string saved;
@@ -275,12 +276,15 @@ bool preserve(const std::string& bytes) {
 }
 
 // settings.json is gone, but not the backup of the last good start. The next start would replace that with the
-// defaults this one uses, so it is kept like a damaged file first. False when there is nothing to keep.
+// defaults this one uses, so it is kept like a damaged file first. False when there is nothing to keep. Without room
+// for the copy nothing is saved, and it is tried again at every look at the file.
 void recover(bool preserved);
 bool keep_last_good() {
     std::string bytes;
+    g_unkept = false;
     if (!read_last_good(last_good(g_path), bytes)) return false;
-    recover(preserve(bytes));
+    g_unkept = !preserve(bytes);
+    recover(!g_unkept);
     return true;
 }
 
@@ -297,6 +301,8 @@ void recover(bool preserved) {
     const char* using_now = g_using_defaults ? "Using defaults. " : "Keeping your current settings. ";
     std::string warning = std::string(using_now) + (preserved
         ? recovery_notice()
+        : g_unkept ? "Saving is paused: settings.json is gone, and there is no room for a copy of your last good settings, " +
+                     utf8(last_good(g_path)) + ". Check free space and permissions of that folder."
         : "Saving is paused: settings.json can't be read, or there is no room for a copy of it. Check free space and permissions of " + utf8(g_path));
     if (warning == g_warning) return;
     g_warning = warning;
@@ -317,10 +323,10 @@ void reload_locked(bool force = false, bool before_write = false) {
     int64_t mtime = 0;
     if (!plat::file_mtime(g_path, mtime)) {
         if (status.type() != fs::file_type::not_found) return recover(false);
+        if ((g_generation == 0 || g_unkept) && keep_last_good()) return;
         if (g_blocked) { g_warning.clear(); ++g_generation; }
         g_blocked = false;
         g_disk.clear();
-        if (g_generation == 0 && keep_last_good()) return;
         if (g_generation == 0) { g_settings = cinder_default_settings(); ++g_generation; }
         if (!before_write && !g_dirty) {
             auto text = serialized();
@@ -328,6 +334,7 @@ void reload_locked(bool force = false, bool before_write = false) {
         }
         return;
     }
+    g_unkept = false;
     if (!g_linked && !before_write && !g_blocked && g_generation && mtime == g_mtime) return;
     std::string bytes;
     if (!read_complete(g_path, bytes, g_linked)) return recover(false);

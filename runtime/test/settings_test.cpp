@@ -441,7 +441,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         const auto warning = cinder_settings_warning();
         CHECK(warning.find("settings.json was gone") != std::string::npos);
         CHECK(warning.find("settings.json.damaged-") != std::string::npos && warning.find("Import") != std::string::npos);
-        CHECK(cinder_setting("Test", "name").is_null());
+        CHECK(cinder_setting("Test", "name") == "image");
         CHECK(copies(path.parent_path()) == 1);
         if (mode == "gone") {
             CHECK(cinder_setting_set_bool("Cinder", "welcomeSeen", true));
@@ -459,6 +459,55 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
                     CHECK(cinder_setting("Test", "name") == "personal" && cinder_settings_warning().empty());
                 }
             }
+        return;
+    }
+    if (mode == "no room" || mode == "no room again") {
+        // settings.json is gone, and a copy of the backup can't be made while a small file still can: nothing may be saved
+        // as long as that is so, or the next start would replace the backup with the defaults.
+        const json kept = {{"cinder", 1}, {"lastGood", true},
+                           {"settings", {{"plugins", {{"Test", {{"name", "personal"}}}}}, {"extra", std::string(20000, 'x')}}}};
+        fs::path file = fs::absolute(path);
+#ifdef _WIN32
+        // The names of the copies are too long here (260 characters), those of settings.json and the backup are not.
+        const size_t dir = 226, have = file.parent_path().native().size();
+        if (have + 2 > dir) { printf("SKIP the folder's name is too long\n"); return; }
+        file = file.parent_path() / std::string(dir - have - 1, 'd') / "settings.json";
+        std::error_code ec;
+        fs::create_directory(file.parent_path(), ec);
+#else
+        struct rlimit limit{};      // (a file may have 8,000 bytes: the defaults fit)
+        if (getrlimit(RLIMIT_FSIZE, &limit) != 0) { CHECK(false); return; }
+        const auto all = limit.rlim_cur;
+        std::signal(SIGXFSZ, SIG_IGN);
+#endif
+        auto last = file;
+        last += ".last-good.json";
+        if (mode == "no room") std::ofstream(last, std::ios::binary) << kept.dump(2) << "\n";
+        const auto backup = file_bytes(last);
+        CHECK(backup.size() > 20000);
+#ifndef _WIN32
+        limit.rlim_cur = 8000;
+        if (setrlimit(RLIMIT_FSIZE, &limit) != 0) { CHECK(false); return; }
+#endif
+        { std::ofstream small(file.parent_path() / "small"); CHECK((bool)(small << "fits" << std::flush)); }
+        cinder_settings_init(file);
+        for (int look = 0; look < 3; ++look) {
+            CHECK(cinder_settings_warning().find("settings.json is gone") != std::string::npos);
+            CHECK(cinder_setting("Test", "name") == "image");
+            CHECK(!fs::exists(file) && copies(file.parent_path()) == 0 && file_bytes(last) == backup);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1100));       // (the file is looked at once a second)
+            cinder_settings_generation();
+        }
+        CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true) && !cinder_settings_flush());
+        CHECK(!fs::exists(file) && file_bytes(last) == backup);
+#ifndef _WIN32
+        if (mode == "no room") return;
+        limit.rlim_cur = all;       // and once there is room, the copy is made and the change is saved
+        if (setrlimit(RLIMIT_FSIZE, &limit) != 0) { CHECK(false); return; }
+        CHECK(cinder_setting_set_bool("Cinder", "welcomeSeen", true) && cinder_settings_flush());
+        CHECK(copies(file.parent_path()) == 1 && file_bytes(last) == backup && file_json(file).contains("_cinderRecoveryId"));
+        CHECK(cinder_settings_warning().find("settings.json was gone") != std::string::npos);
+#endif
         return;
     }
     if (mode == "unsaved") {        // starts that save nothing: one copy is enough
@@ -553,7 +602,7 @@ int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc == 3) {
         const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "snapshot", "broken",
-                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "dismissed", "named", "named again", "truncated", "again",
+                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "dismissed", "named", "named again", "truncated", "again",
 #ifndef _WIN32
                                      "short", "blocked",   // (a full disk and a read-only folder can't be made up on Windows)
 #endif
@@ -580,8 +629,10 @@ int main(int argc, char** argv) {
         else if (std::string mode = argv[2]; mode == "snapshot" || mode == "broken" ||
                  mode == "notice" || mode == "restored" || mode == "unsafe" ||
                  mode == "guard" || mode == "short" || mode == "unsaved" || mode == "dismissed" ||
+                 mode == "gone" || mode == "gone again" || mode == "no room" || mode == "no room again" ||
                  mode == "named" || mode == "named again") snapshot(path, mode);
-        else recovery(path, argv[2]);
+        else if (std::string mode = argv[2]; mode == "truncated" || mode == "again" || mode == "blocked") recovery(path, mode);
+        else { fprintf(stderr, "%s is in the list of steps, but has no test\n", argv[2]); return 2; }
         printf("%s: %d checks, %d failed\n", argv[2], g_checks, g_failed);
         return g_failed ? 1 : 0;
     }
