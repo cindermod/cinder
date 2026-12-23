@@ -281,12 +281,13 @@ Has 'win-gui' @('0.8.0 (not installed by this script)')
 # The live scan: the headline, the line naming the function being looked for, found ones under it.
 Has 'win-live' @("Looking for $total Discord functions", 'Locating ', ') at 0x', 'Get Cinder ready for your Discord') 'mid'
 Has 'win-live' @($works)
-# The web path ran (a GET for Discord's API and its package), and the download checked out.
+# The web path ran (a GET for Discord's API and its package), and the download checked out. The log names only the server.
 $log = Join-Path $Out "win-web.$shellName.log"
-foreach ($want in 'GET https://discord.com/api/updates/', 'GET https://stable.dl2.discordapp.net/', 'verified ') {
+foreach ($want in 'GET https://discord.com', 'GET https://stable.dl2.discordapp.net', 'verified ') {
     if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains($want)) { "{0,-18} log has '{1}'" -f 'win-web', $want }
     else { "{0,-18} log LACKS '{1}'" -f 'win-web', $want; $fail++ }
 }
+Lacks 'win-web' @('/api/updates/', '/distro/') 'log'
 # discord:// goes back to the handler from before Cinder wherever it points into Cinder's folder:
 # also after Cinder's own build (a Discord.exe) registered itself there. Replace keeps it in
 # launcher.json for the watcher to put back.
