@@ -445,7 +445,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
 
     if (out[0] != -1) {   // Ready(Ok(response))
         std::string key = "res:" + req->route;
-        bool js = cinder_js_wants(key);
+        bool js = cinder_js_wants(key) && !token_guard::key_is_private(key, req->url);   // (not even copied then)
         if (js || req->limit_from) {
             uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
             int status = *(uint16_t*)((uint8_t*)out + 0x60);
@@ -489,6 +489,10 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     // A message sent or edited: checked by MessageLogger's guard even when no plugin listens.
     bool message = req->route == "PATCH /channels/:id/messages/:id" || req->route == "POST /channels/:id/messages";
     bool js = cinder_js_wants(key);
+    if (js && token_guard::key_is_private(key, req->url)) {   // its body isn't even copied; that somebody logs out is told
+        if (token_guard::key_is_logout(key, req->url)) cinder_js_http(key, req->url, 0, std::string());
+        js = false;
+    }
     if (!js && !message) return r;
     if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
         if (js) cinder_js_http(key, req->url, 0, std::string());
