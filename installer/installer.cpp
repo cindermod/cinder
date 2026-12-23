@@ -1686,7 +1686,8 @@ std::wstring remove_app(const OpenFolder& home, const std::wstring& name, const 
     list = dir.find(L"cinder-files.txt");
     if (list.folder()) left.push_back(list.name);
     else if (!erase(dir, list)) return L"\n" + app + L"\\cinder-files.txt";
-    if (left.empty()) return !exists(keep) && !dir.remove() ? L"\n" + app : L"";
+    const bool waits = _wcsnicmp(keep.c_str(), (app + L"\\").c_str(), app.size() + 1) == 0 && exists(keep);   // (only the folder it is in)
+    if (left.empty()) return !waits && !dir.remove() ? L"\n" + app : L"";
     if (is_phoenix(dir)) {   // (install.ps1 -Dir with this very folder)
         *discords += L"\n" + app;
         return L"";

@@ -188,3 +188,12 @@ def test_the_running_installer_stays_until_it_ends(top, remove):
         pytest.skip("only the exe runs from there")
     app = home(top)
     assert remove(app, os.path.join(app, "CinderInstaller.exe")) == "LEFT" and left(app) == ["CinderInstaller.exe"]
+
+
+@pytest.mark.parametrize("name", ["app.prev", "app.old", "app.failed", "app.new-2"])
+def test_only_the_folder_it_runs_from_waits_for_the_installer(top, remove, name):
+    app = home(top)
+    old = os.path.join(os.path.dirname(app), name)
+    shutil.copytree(app, old)
+    assert remove(old, os.path.join(app, "CinderInstaller.exe")) == "LEFT" and not os.path.exists(old)
+    assert left(app) == sorted([*OURS, make_manifest.APP_LIST])
