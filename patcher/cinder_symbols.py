@@ -203,6 +203,7 @@ GROUPS = [
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
         ("paint_image", "wm", ""),
         ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
+        ("display_name_paint_40", "w", ""),          # the same where its glyphs are 0x40 bytes (2.0.101989)
         ("display_name_glyphs", "w", ""),
         ("paint_glyph", "w", ""),                    # gpui's glyph paints, where styled names' effects end
         ("paint_glyph_plain", "w", ""),
@@ -400,3 +401,9 @@ def group_of(name):
         if any(d[0] == name for d in ds):
             return heading
     return None
+
+
+def group_title(heading):
+    """A group's short name, for reports (`cinder-scan check`, patcher/check.py): its heading up to
+    the first ":" or " (" ("Startup safety", "Plugin element clicks and message rows")."""
+    return heading.split(":")[0].split(" (")[0].strip()

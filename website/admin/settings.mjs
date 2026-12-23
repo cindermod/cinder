@@ -20,6 +20,7 @@ export const reviews = {
   verified: 'Verified by owner',
   outdated: 'Needs update',
 };
+export const authorStates = { shown: 'Shown', anonymous: 'Anonymous', hidden: 'Hidden' };
 export const notices = { info: 'Info', success: 'Success', warning: 'Warning', critical: 'Critical' };
 export const defaults = {
   announcement: '',
@@ -40,6 +41,8 @@ export const defaults = {
   mapNotes: {},
   mapReviews: {},
   pluginNotes: {},
+  pluginAuthors: {},
+  pluginCredits: {},
   showScenery: true,
   showPlayground: true,
   showMapHistory: true,
@@ -51,6 +54,29 @@ export function publishedSettings(saved) {
   if (view.homeButton === 'Install Cinder') view.homeButton = defaults.homeButton;
   return view;
 }
+
+// Each returns what is wrong, or nothing. The editor shows it, the server refuses the settings.
+export function nameProblem(name) {
+  if (typeof name !== 'string' || name.length > 60) return 'Use at most 60 characters.';
+  // Emoji and some scripts need the two joiners. Everything else in these groups is invisible or turns the text around.
+  if (/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u.test(name.replace(/[\u200c\u200d]/g, '')))
+    return 'Remove the invisible characters.';
+  if (name.trim() && !/[\p{L}\p{N}\p{P}\p{S}]/u.test(name)) return 'Use visible characters.';
+}
+export function linkProblem(link) {
+  if (typeof link !== 'string' || link.length > 300) return 'Use at most 300 characters.';
+  if (!link.trim()) return;
+  const wrong = 'Use a full address that starts with https://';
+  if (!/^https:\/\/[^\s\\\p{C}]+$/iu.test(link.trim())) return wrong;
+  let url;
+  try {
+    url = new URL(link.trim());
+  } catch {
+    return wrong;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.href.length > 300) return wrong;
+}
+const cleanLink = (link) => link.trim() && new URL(link.trim()).href;
 
 export function settings(input) {
   function ensure(ok) {
@@ -73,8 +99,38 @@ export function settings(input) {
       result[key] = { ...value };
       continue;
     }
+    const isMap = (v, limit) =>
+      !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= limit;
+    const only = (v, keys) =>
+      isMap(v, keys.length) && keys.every((k) => Object.hasOwn(v, k) && typeof v[k] === 'string');
     const validID = (v) =>
       typeof v === 'string' && /^[a-zA-Z0-9._/-]{1,120}$/.test(v) && !Object.hasOwn(Object.prototype, v);
+    // Unknown ids are kept: the site ignores them, and new plugins don't have to wait for an update of this service.
+    if (key === 'pluginAuthors') {
+      ensure(isMap(value, 2000));
+      result[key] = {};
+      for (const [id, author] of Object.entries(value)) {
+        ensure(/^[a-f0-9]{12}$/.test(id) && only(author, ['name', 'link', 'show']));
+        ensure(Object.hasOwn(authorStates, author.show));
+        ensure(!nameProblem(author.name) && !linkProblem(author.link));
+        const entry = { name: author.name.trim(), link: cleanLink(author.link), show: author.show };
+        if (entry.name || entry.link || entry.show !== 'shown') result[key][id] = entry;
+      }
+      continue;
+    }
+    if (key === 'pluginCredits') {
+      ensure(isMap(value, 2000));
+      result[key] = {};
+      for (const [id, credits] of Object.entries(value)) {
+        ensure(validID(id) && Array.isArray(credits) && credits.length <= 20);
+        result[key][id] = credits.map((credit) => {
+          ensure(only(credit, ['name', 'link']) && credit.name.trim());
+          ensure(!nameProblem(credit.name) && !linkProblem(credit.link));
+          return { name: credit.name.trim(), link: cleanLink(credit.link) };
+        });
+      }
+      continue;
+    }
     if (Array.isArray(base)) {
       ensure(Array.isArray(value) && value.length <= 2000 && value.every(validID));
       result[key] = [...new Set(value)];

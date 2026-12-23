@@ -4,6 +4,7 @@ test_build_scans.py; these are the cases a build could bring.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_forum_defaults.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

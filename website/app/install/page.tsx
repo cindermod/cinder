@@ -1,5 +1,6 @@
 import { SiteText } from '../../components/Site';
 import PlatformPicker from '../../components/PlatformPicker';
+import links from '../../components/links.json';
 export const metadata = { title: 'Install Cinder' };
 
 function SetupHeading({ system }: { system: string }) {
@@ -471,6 +472,11 @@ export default function Install() {
               keep a downloaded copy of Phoenix. <code>--purge</code> deletes your settings.
             </p>
           </details>
+          <p className="ask">
+            Still stuck? <a href={links.discord}>Ask in our Discord server</a>. Tell us your operating
+            system and what you see. For a security problem,{' '}
+            <a href="/security#report">send a private report</a> instead.
+          </p>
           <a className="textlink" href="/security">
             What changes on your computer? →
           </a>
