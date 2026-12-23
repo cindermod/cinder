@@ -1,4 +1,4 @@
-// Probe: research tool, off unless %LOCALAPPDATA%\Cinder\probes.txt exists.
+// Probe: research tool, off unless %LOCALAPPDATA%\Cinder\probes.txt exists, and on any build but the baseline.
 // Hooks each listed function (one hex RVA per line) with a generic stub that keeps
 // every argument register (rcx, rdx, r8, r9, xmm0-3) intact, then looks through the
 // four integer args (and one pointer deref of each) for the marker text "CNDRPRB".
@@ -14,6 +14,7 @@
 #include "MinHook.h"
 
 #include "core/log.h"
+#include "core/symbols.h"
 
 namespace {
 
@@ -113,6 +114,11 @@ extern "C" void __cdecl probe_on_call(uintptr_t id, uintptr_t a0, uintptr_t a1, 
 void probes_install(const std::wstring& list_path, uint8_t* exe_base) {
     FILE* f = _wfopen(list_path.c_str(), L"rb");
     if (!f) return;
+    if (!cinder_is_baseline()) {
+        fclose(f);
+        vp_log("probes: probes.txt is not used: probes run on %s, not on %s", kCinderBaseline, *cinder_build() ? cinder_build() : "this build");
+        return;
+    }
     g_base = exe_base;
     char line[128]; int ok = 0, bad = 0;
     while (fgets(line, sizeof line, f) && g_count < kMaxProbes) {

@@ -5,6 +5,7 @@
 // settings.json under plugins.<name>.<key>; "enabled" is the plugin toggle.
 // Each plugin lives in plugins/<name>/ with its definition in index.ts(x), as in Vencord; native
 // hooks go in native.cpp next to it (NativePatch below). JS plugins register here at startup.
+#include <string>
 #include <vector>
 #include "json.hpp"
 
@@ -61,8 +62,9 @@ struct NativePatch {
     bool portable;
     NativePatch(const char* plugin, void (*install)(), bool portable = false);
 };
-// Runs every registered NativePatch's install() (only the portable ones when portable_only).
-void cinder_install_native_patches(bool portable_only = false);
+// Runs every registered NativePatch's install() (only the portable ones when portable_only). Returns the
+// plugins whose native side waits for the checked build ("A, B"), "" when none does.
+std::string cinder_install_native_patches(bool portable_only = false);
 // The plugins whose native side is left out by it (core/broken.h).
 void cinder_native_patches_skip(bool (*skip)(const char* plugin));
 #if defined(_M_ARM64)

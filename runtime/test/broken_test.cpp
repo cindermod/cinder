@@ -25,7 +25,7 @@ const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("line %d: %s\n", __LINE__, #c); } } while (0)
 
-static int g_broken_installs = 0, g_fine_installs = 0;
+static int g_broken_installs = 0, g_fine_installs = 0, g_fixed_installs = 0;
 static NativePatch g_broken_patch{"PinDMs", [] { g_broken_installs++; }, true};
 static NativePatch g_fine_patch{"Fine", [] { g_fine_installs++; }, true};
 
@@ -118,8 +118,11 @@ int main(int argc, char** argv) {
     CHECK(cinder_symbol("ui_div") == image + 0x800);
     cinder_symbols_load(map, image);   // loaded again: still off
     CHECK(!cinder_symbol("dm_sort_key"));
-    cinder_install_native_patches(true);
+    CHECK(cinder_install_native_patches(true).empty());   // all portable: nothing to report on any build
     CHECK(g_broken_installs == 0 && g_fine_installs == 1);
+    static NativePatch one{"One", [] { g_fixed_installs++; }}, two{"Two", [] { g_fixed_installs++; }};
+    CHECK(cinder_install_native_patches(true) == "One, Two" && g_fixed_installs == 0);
+    CHECK(cinder_install_native_patches(false).empty() && g_fixed_installs == 2);
 
     printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);
     return g_fail ? 1 : 0;
