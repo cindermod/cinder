@@ -133,6 +133,7 @@ $script:Scan = $null
 $script:Work = $null
 $script:AppZip = $null; $script:AppStage = $null   # the release's Cinder zip, and where it is unpacked
 $script:LogPath = $null
+$script:Asked = $false; $script:Began = $false   # -CheckUpdate: whether it asked the user in a window, whether a download began
 $script:RunArgs = (@($Bound.Keys | Sort-Object | ForEach-Object { if ($Bound[$_] -is [switch] -or $Bound[$_] -is [bool]) { "-$_" } else { "-$_ $($Bound[$_])" } }) -join ' ')
 
 function Get-Width { try { $w = [Console]::WindowWidth; if ($w -gt 20) { return [Math]::Min($w, 120) } } catch { }; return 80 }
@@ -3078,8 +3079,6 @@ function Remove-UninstallEntry {
 # release lists as bad is never patched, whatever map there is. State: launcher.json (paused, pin),
 # install.json.
 function Do-CheckUpdate {
-    $script:Asked = $false   # whether this check asked the user in a window
-    $script:Began = $false   # whether a download began
     if (-not $script:Record.Count -and -not (Test-Path -LiteralPath $script:RecordPath) -and -not $script:LCfg['check_update']) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
     Load-Manifest
@@ -3229,16 +3228,32 @@ function Do-CheckUpdate {
     }
 }
 
+# The free space where this folder really is: Windows follows links and mounted folders to another disk.
+function Free-Space([string]$Folder) {
+    if (-not ('CinderInstall.Disk' -as [type])) {
+        Add-Type -Namespace CinderInstall -Name Disk -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+static extern bool GetDiskFreeSpaceExW(string folder, out ulong mine, out ulong total, out ulong free);
+public static long Free(string folder) {
+    ulong mine, total, free;
+    if (!GetDiskFreeSpaceExW(folder, out mine, out total, out free)) throw new System.ComponentModel.Win32Exception();
+    return (long)mine;
+}
+'@
+    }
+    return [CinderInstall.Disk]::Free($Folder.TrimEnd('\') + '\')
+}
+
 # Stops before a download of Discord that can't fit. The package, the tar in it and the files in that are in the temp
 # folder at the same time, and the last two are no smaller than the package: what is asked for here is the least it takes.
 function Need-Space([long]$Package, [long]$App) {
     if ($Package -le 0 -or $DryRun) { return }
     $need = 3 * $Package + [Math]::Max([long]0, $App)
-    try { $disk = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($script:Work)); $free = $disk.AvailableFreeSpace }
+    try { $free = Free-Space $script:Work }
     catch { Log "the free space can't be read: $($_.Exception.Message)"; return }
     if ($free -ge $need) { return }
     $script:Began = $true   # for the watcher the same as a download that failed
-    $t = "There is not enough free space on $($disk.Name) to update Discord. It needs at least $(Human $need), and $(Human $free) is free. Free up some space. Cinder tries again later."
+    $t = "There is not enough free space to update Discord: $(Short (Split-Path $script:Work)) needs at least $(Human $need), and $(Human $free) is free there. Free up some space. Cinder tries again later."
     if ($script:Asked) { Gui-Note $t }
     Fail $t
 }
@@ -3251,8 +3266,10 @@ function Clear-OldDownloads {
         foreach ($d in Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'cinder-install-*' -ErrorAction Stop) {
             if ($d.Name -notmatch '^cinder-install-[0-9a-f]{8}\z' -or $d.FullName -eq $script:Work -or (Is-Link $d.FullName)) { continue }
             foreach ($n in 'phoenix.distro', 'phoenix.tar') {
-                $f = New-Object IO.FileInfo (Join-Path $d.FullName $n)
-                if ($f.Exists -and -not (Is-Link $f.FullName) -and $f.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-3)) { Log "delete an old download: $($f.FullName)"; $f.Delete() }
+                try {   # (one that can't be deleted keeps none of the others)
+                    $f = New-Object IO.FileInfo (Join-Path $d.FullName $n)
+                    if ($f.Exists -and -not (Is-Link $f.FullName) -and $f.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-3)) { Log "delete an old download: $($f.FullName)"; $f.Delete() }
+                } catch { Log "an old download stays: $($_.Exception.Message)" }
             }
         }
     } catch { Log "old downloads: $($_.Exception.Message)" }
