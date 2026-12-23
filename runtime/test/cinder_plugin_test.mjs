@@ -49,6 +49,13 @@ writeFileSync(at("helloThere", "index.tsx"), 'import { shout } from "./parts/shu
 r = run("build", "helloThere", "--out", "two.js");
 ok("build: everything that is missing", r.status === 1 && r.out.includes("./parts/shuot") && r.out.includes("Did you mean sleep?") && !existsSync(at("two.js")), r.out);
 
+// The example in docs/writing-plugins.md, as somebody would paste it.
+run("new", "CopyMessageThing");
+const example = /```tsx\n([^]*?)```/.exec(readFileSync(join(R, "..", "docs", "writing-plugins.md"), "utf8"))[1];
+writeFileSync(at("copyMessageThing", "index.tsx"), example);
+result = JSON.parse(run("check", "copyMessageThing", "--json").out);
+check("the example in the docs passes every check", [example.includes("CopyMessageThing"), result.ok, result.types, result.diagnostics], [true, true, [], []]);
+
 // A folder brought from elsewhere: its own tsconfig.json knows nothing of Cinder, and is left as it is.
 mkdirSync(at("port"));
 writeFileSync(at("port", "index.ts"), 'import definePlugin from "@utils/types";\nexport default definePlugin({ name: "Port", description: "", authors: [] });\n');
