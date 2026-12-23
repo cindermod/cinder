@@ -552,7 +552,7 @@ the draft and the `/dl` upload are published by hand.
      `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the
      `.dmg` is not a release asset).
    - Linux: `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
-     floor; `--collect` refuses a `libcinder.so` that needs more) and `sh scanner/build_release.sh`
+     floor, without debug information; `--collect` refuses a `libcinder.so` that needs more, exports more or is over 8 MB) and `sh scanner/build_release.sh`
      (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
      Gives `cinder-linux-x86_64.tar.gz`. Keep `runtime/out/libcinder.so.debug` of the build that is released:
      it isn't in the bundle, and only it can say what the offsets of a crash are ([building.md](building.md#the-log)). CI's `linux-runtime` job does the same when it is started by hand

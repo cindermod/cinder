@@ -57,22 +57,27 @@ def wrong_exports(path):
     return [f"exports {n}" for n in sorted(found - EXPORTS)] + [f"does not export {n}" for n in sorted(EXPORTS - found)]
 
 
-def main(argv):
-    path = argv[1] if len(argv) > 1 else "runtime/out/libcinder.so"
+def problem(path):
+    """Why this can't be a release's libcinder.so, or None."""
     bad = too_new(path)
     if bad:
-        print(f"{path} needs {', '.join(bad)}, newer than Phoenix's floor "
-              f"(GLIBC_2.35, GLIBCXX_3.4.30, CXXABI_1.3.13): it would not load on older systems. "
-              f"Build releases with runtime/tools/build_linux_release.sh.", file=sys.stderr)
-        return 1
+        return (f"{path} needs {', '.join(bad)}, newer than Phoenix's floor "
+                f"(GLIBC_2.35, GLIBCXX_3.4.30, CXXABI_1.3.13): it would not load on older systems. "
+                f"Build releases with runtime/tools/build_linux_release.sh.")
     if wrong := wrong_exports(path):
         more = f" and {len(wrong) - 8} more" if len(wrong) > 8 else ""
-        print(f"{path} {', '.join(wrong[:8])}{more}: what it shows to the process is listed in "
-              f"runtime/platform/linux/exports.map and in EXPORTS here.", file=sys.stderr)
-        return 1
+        return (f"{path} {', '.join(wrong[:8])}{more}: what it shows to the process is listed in "
+                f"runtime/platform/linux/exports.map and in EXPORTS of runtime/tools/check_linux_abi.py.")
     if (size := os.path.getsize(path)) > MAX_BYTES:
-        print(f"{path} has {size:,} bytes, more than {MAX_BYTES:,}: with its debug information still in it? "
-              f"runtime/tools/build_linux_release.sh takes it out (strip_lib.sh).", file=sys.stderr)
+        return (f"{path} has {size:,} bytes, more than {MAX_BYTES:,}: with its debug information still in it? "
+                f"runtime/tools/build_linux_release.sh takes it out (strip_lib.sh).")
+    return None
+
+
+def main(argv):
+    path = argv[1] if len(argv) > 1 else "runtime/out/libcinder.so"
+    if why := problem(path):
+        print(why, file=sys.stderr)
         return 1
     print(f"{path}: {os.path.getsize(path):,} bytes, exports only {', '.join(sorted(EXPORTS))}, within Phoenix's floor (GLIBC_2.35, GLIBCXX_3.4.30, CXXABI_1.3.13)")
     return 0
