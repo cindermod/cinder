@@ -47,6 +47,22 @@ def test_flat_layout_for_github_release_assets():
     assert "cinder-windows-x86_64.zip" in sums and "/" not in sums.replace("0.15.0+", "")
 
 
+def test_a_discord_known_not_to_work():
+    listed = {"windows-x86_64": {"builds": {"2.0.7": {"status": "bad", "note": "made up"}}}}
+    assert make_manifest.check_compat(listed) == listed
+    text = make_manifest.manifest_text({"schema": 1, "version": "1.0.0", "build": "1.0.0", "files": [], "missing": [], "discord": listed})
+    assert "compat\twindows-x86_64\t2.0.7\tbad\t-\t0\n" in text
+    wrong = ({"linux-x86_64": listed["windows-x86_64"]}, {"macos-arm64": listed["windows-x86_64"]},     # their installers don't know it
+             {"windows-x86_64": {"pin": "2.0.7", **listed["windows-x86_64"]}},
+             {"windows-x86_64": {"builds": {"2.0.7": {"status": "bad", "cinder": "1.0.0"}}}})
+    for compat in wrong:
+        try:
+            make_manifest.check_compat(compat)
+            raise AssertionError(f"accepted {compat}")
+        except ValueError:
+            pass
+
+
 def test_notes_go_into_manifest_json_only():
     m, out = _release(flat=True, notes="Fixes:\r\n- the crash at start\r\n",
                       notes_url="https://github.com/cindermod/cinder/releases/tag/v0.15.0")

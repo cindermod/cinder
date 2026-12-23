@@ -1256,7 +1256,7 @@ function Asset([string]$Role, [string]$Os = 'windows', [string]$Arch = $script:A
 
 function Version-Ge([string]$A, [string]$B) { return ([version]$A) -ge ([version]$B) }
 
-# Compat BUILD: @{ status = ok|partial|unlisted; cinder; gate; unlisted = pause|try }
+# Compat BUILD: @{ status = ok|partial|bad|unlisted; cinder; gate; unlisted = pause|try }
 function Compat([string]$Build) {
     $r = @{ status = 'unlisted'; cinder = $null; gate = $null; unlisted = 'pause' }   # gate $null: not known
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
@@ -1286,7 +1286,21 @@ function Older-Release {
 function Supported([string]$Build) {
     $c = Compat $Build
     if ($c.status -eq 'ok' -or $c.status -eq 'partial') { return (Version-Ge $script:Release $c.cinder) }
-    return $c.unlisted -eq 'try'
+    return $c.status -ne 'bad' -and $c.unlisted -eq 'try'
+}
+
+# Whether a signed patch map fits this installed Discord build exactly. The installed Cinder.exe checks it
+# (signature, Discord's files, what Cinder can't do without). An older one doesn't know the option: no.
+function Map-Fits([string]$Build) {
+    $exe = Join-Path $script:AppDir 'Cinder.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { return $false }
+    try {
+        $global:LASTEXITCODE = 1
+        & $exe --map-check $Build --source $script:Phx | Out-Null
+        $fits = $LASTEXITCODE -eq 0
+    } catch { Log "looking for a patch map: $_"; $fits = $false }
+    Log "patch map for Discord ${Build}: $(if ($fits) { 'fits' } else { 'none that fits' })"
+    return $fits
 }
 
 # ===================================================================== Phoenix downloads
@@ -1317,7 +1331,7 @@ function Phoenix-Offers {
         $at = $url -replace '^https://[^/]+'   # the same package, whichever of the servers it is on
         if ($offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at }) { continue }
         $sup = Supported $v
-        $t = if ($sup) { "supported by Cinder $($script:Release)" } else { 'not tested with Cinder yet' }
+        $t = if ($sup) { "supported by Cinder $($script:Release)" } elseif ((Compat $v).status -eq 'bad') { "doesn't work with Cinder yet" } else { 'not tested with Cinder yet' }
         $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $j.full.package_sha256
             Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch }
     }
@@ -2996,8 +3010,10 @@ function Remove-UninstallEntry {
 # ===================================================================== Discord update check
 
 # Is the Discord build installed (or, for a Phoenix Cinder installed, the one Discord offers)
-# supported by a Cinder release? Supported: update Cinder if needed and patch it. Not: ask
-# (pause Cinder / skip the update / uninstall). State: launcher.json (paused, pin), install.json.
+# supported by a Cinder release, or does a signed patch map fit it? Then: update Cinder if needed and
+# patch it. Not: ask (pause Cinder / skip the update / uninstall / try it with a scan). A build the
+# release lists as bad is never patched, whatever map there is. State: launcher.json (paused, pin),
+# install.json.
 function Do-CheckUpdate {
     if (-not $script:Record.Count -and -not (Test-Path -LiteralPath $script:RecordPath) -and -not $script:LCfg['check_update']) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
@@ -3028,9 +3044,14 @@ function Do-CheckUpdate {
         Fact 'Installed' $current -Show; if ($offered -and $offered -ne $current) { Fact 'New build' $offered -Show }
         Fact 'Cinder' "$($script:InstalledVersion) (release $($script:ReleaseBuild))" -Show
     }
-    if (Supported $target) {
-        $c = Compat $target
-        Say "Discord $target is supported by Cinder $($script:Release) ($($c.status))."
+    $c = Compat $target
+    $ok = Supported $target
+    $tried = $c.status -eq 'unlisted' -and $target -eq $script:Record['tried']
+    $map = -not $ok -and -not $tried -and $c.status -eq 'unlisted' -and (Map-Fits $target)
+    if ($tried) { Say "Discord ${target}: you chose to try it with Cinder; nothing to do."; return }
+    if ($ok -or $map) {
+        if ($map) { Say "Discord $target has a signed patch map for Cinder." }
+        else { Say "Discord $target is supported by Cinder $($script:Release) ($($c.status))." }
         $cfg = $script:LCfg
         # -Gui never installs: if only the new release supports $target, Cinder stays paused for it and
         # the launcher's updater is asked to check; it asks the user before installing that release
@@ -3069,13 +3090,15 @@ function Do-CheckUpdate {
         return
     }
     if ($target -eq $script:LCfg['paused']) { Say "Discord ${target}: still waiting for a Cinder release that supports it (Cinder is paused)."; return }
-    $q = "Discord $target is not yet supported by Cinder $($script:Release)."
-    if ($Gui) { $choice = Gui-Choice $q } else {
+    $try = $c.status -eq 'unlisted'
+    $q = if ($try) { "Discord $target is not yet supported by Cinder $($script:Release)." }
+        else { "Discord $target does not work with Cinder yet." }
+    if ($Gui) { $choice = Gui-Choice $q $try } else {
         Say $q
-        $choice = Menu 'How should Cinder handle this update?' 1 @(
+        $choice = Menu 'How should Cinder handle this update?' 1 @(@(
             "Update Discord, pause Cinder until it supports $target (recommended)",
             "Skip this Discord update for now (keep Discord $current with Cinder)",
-            'Update Discord and uninstall Cinder')
+            'Update Discord and uninstall Cinder') + @(if ($try) { 'Update Discord and try it with Cinder (some plugins may not work)' }))
     }
     $cfg = $script:LCfg
     switch ($choice) {
@@ -3099,6 +3122,12 @@ function Do-CheckUpdate {
             Set-Variable -Name KeepPhoenix -Value ([switch]$true) -Scope Script
             $script:Interactive = $false
             Do-Uninstall
+        }
+        4 {
+            $cfg.Remove('paused'); $cfg.Remove('pin'); Save-Json $script:LauncherCfg $cfg
+            $script:Record['tried'] = $target; $script:Record['discord_build'] = $target; Save-Json $script:RecordPath $script:Record
+            if ($script:PhxOwned -and $offered -ne $current) { Update-OwnedPhoenix }
+            Say "Cinder tries Discord ${target}: it looks for what it needs in it by itself, which takes a few minutes. If that fails, Discord can start without Cinder."
         }
     }
 }
@@ -3142,20 +3171,20 @@ function Gui-Note([string]$Text) {
     try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($Text, 'Cinder') } catch { Log "could not show a window: $_" }
 }
 
-# Three buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
-function Gui-Choice([string]$Text) {
-    if ($DryRun) { Log "would ask in a window: $Text (Pause / Skip / Uninstall); taking Pause"; return 1 }
+# Three or, with $Try, four buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
+function Gui-Choice([string]$Text, [bool]$Try = $false) {
+    if ($DryRun) { Log "would ask in a window: $Text (Pause / Skip / Uninstall$(if ($Try) { ' / Try it' })); taking Pause"; return 1 }
     try {
         Add-Type -AssemblyName System.Windows.Forms
         $f = New-Object Windows.Forms.Form
-        $f.Text = 'Cinder'; $f.Width = 520; $f.Height = 210; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
+        $f.Text = 'Cinder'; $f.Width = $(if ($Try) { 682 } else { 520 }); $f.Height = 225; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
         $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
         $l = New-Object Windows.Forms.Label
-        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip the update to keep your current version for now.`nUninstall Cinder and update Discord."
-        $l.SetBounds(14, 12, 480, 100); $f.Controls.Add($l)
+        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip the update to keep your current version for now.`nUninstall Cinder and update Discord.$(if ($Try) { "`nTry it: use Cinder anyway. Some plugins may not work." })"
+        $l.SetBounds(14, 12, $f.Width - 40, 115); $f.Controls.Add($l)
         $i = 0; $picked = @{ n = 1 }   # a reference the button closures share
-        foreach ($t in 'Pause Cinder', 'Skip update', 'Uninstall Cinder') {
-            $i++; $btn = New-Object Windows.Forms.Button; $btn.Text = $t; $btn.SetBounds(14 + ($i - 1) * 162, 120, 150, 32)
+        foreach ($t in @('Pause Cinder', 'Skip update', 'Uninstall Cinder') + @(if ($Try) { 'Try it' })) {
+            $i++; $btn = New-Object Windows.Forms.Button; $btn.Text = $t; $btn.SetBounds(14 + ($i - 1) * 162, 135, 150, 32)
             $n = $i; $btn.Add_Click({ $picked.n = $n; $f.Close() }.GetNewClosure()); $f.Controls.Add($btn)
             if ($i -eq 1) { $f.AcceptButton = $btn }
         }

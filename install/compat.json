@@ -5,11 +5,13 @@
     "pin: the build the installers offer first when they download Phoenix (its url, sha256 and size",
     "must be filled in; url must be https://*.dl2.discordapp.net/distro/phoenix/... or",
     "https://dl.discordapp.net/distro/phoenix/...).",
-    "builds.<version>.status: ok (tested, everything works), partial (tested, some features off).",
+    "builds.<version>.status: ok (tested, everything works), partial (tested, some features off), bad (Windows only: known not",
+    "to work, so Cinder stays off on it even when a signed patch map fits; no cinder, no url, and never the pin).",
     "builds.<version>.cinder: the oldest Cinder version that works with it.",
     "builds.<version>.gate: true when Cinder's app-access patch opens Discord's access gate on it (tested in a VM), false when it",
     "can't. Left out: not known, so both Windows installers ask \"if this version allows it\" and report afterwards.",
-    "A Discord build missing here counts as not supported yet (install.sh --check-update pauses Cinder).",
+    "A Discord build missing here counts as not supported yet (install.sh --check-update pauses Cinder). On Windows a",
+    "signed patch map that fits it exactly is enough: it needs no entry here.",
     "unlisted: what --check-update does with a Discord build missing here: pause (default) or try (start it with Cinder; the launcher scans it and falls back to stock Discord when the scan fails)."
   ],
   "windows-x86_64": {

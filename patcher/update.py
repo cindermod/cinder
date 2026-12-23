@@ -264,13 +264,36 @@ def try_map(source, out, name, src):
         lacks = [n for n in mapapply.not_looked_for(m) if n in cinder_symbols.required("w")]
         if lacks:
             raise mapapply.MapError(f"made before Cinder needed {', '.join(lacks)}")
-    expect = {"build": name.split("-", 1)[1], "platform": "win", "arch": "x64", "channel": channel_of(source)}
+    expect = buildinfo.win_discord(source, name)
     # the hosted map tree last (a few seconds at most); a map from it is cached in <out>/maps
     m, where, why = mapapply.find_map(expect, map_dirs(out), accept=accept, hosted=True,
                                       cache_dir=os.path.join(out, "maps"))
     for w in why:
         print(f"patch map refused: {w}")
     return m, where
+
+
+def map_fits(source, out, name):
+    """Whether there is a signed patch map that fits this Discord exactly (mapapply.check_fit): then Cinder
+    may run on it, also when the release's list of Discord versions doesn't have it (install.ps1 asks
+    through `Cinder.exe --map-check`). Prints why not. For a Discord that isn't there yet (install.ps1 may
+    download it), a map for its version is enough: this is asked again once its files can be checked."""
+    import cinder_symbols
+    import mapapply
+    src = os.path.join(source, name)
+    m, where = try_map(source, out, name, src)
+    if m is None:
+        return False
+    if not os.path.isdir(src):
+        print(f"patch map {where} is for {name}, which isn't installed yet")
+        return True
+    try:
+        mapapply.check_fit(m, src, buildinfo.app_exe(src), cinder_symbols.required("w"))
+    except (mapapply.MapError, OSError) as e:
+        print(f"patch map {where} doesn't fit this Discord: {e}")
+        return False
+    print(f"patch map {where} fits this Discord")
+    return True
 
 
 def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,

@@ -370,6 +370,11 @@ def channel_of(source):
     return "ptb" if base.endswith("ptb") else "canary" if base.endswith("canary") else "stable"
 
 
+def win_discord(source, name):
+    """The Discord a patch map for source\\<name> must be made for (mapapply.check_map)."""
+    return {"build": name.split("-", 1)[1], "platform": "win", "arch": "x64", "channel": channel_of(source)}
+
+
 def channel_source(channel):
     """Discord's own install folder for a channel (%LOCALAPPDATA%\\DiscordPTB, ...)."""
     return os.path.join(os.path.dirname(DEFAULT_SOURCE), CHANNEL_DIRS[channel])

@@ -13,7 +13,7 @@ local one only when it supersedes it. When the server is down or has no map, the
 or without one the lookup just finds nothing and the local scan runs.
 
 A map is stale when it was made by finders that never looked for a symbol this Cinder knows
-(not_looked_for). It is used all the same, and refresh_build takes a refreshed one later.
+(not_looked_for). It is used all the same, and refresh_build takes a newer one later.
 
 Pure stdlib: the signature is checked with PyNaCl when it is installed, else with ed25519.py.
 tools/patchmap.py (building, signing, checking maps) imports the shared parts from here.
@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import struct
 import sys
 import tempfile
 import threading
@@ -45,7 +46,7 @@ HOSTED_DEADLINE = 20.0 if sys.platform == "win32" else 5.0
 MAX_INDEX_BYTES = 1 << 20
 MAX_MAP_BYTES = 16 << 20
 MAX_HOSTED_TRIES = 3                    # maps downloaded per lookup when the name isn't known (Linux)
-REFRESH_EVERY = 6 * 3600                # seconds between looks for a refreshed map (stale maps only)
+REFRESH_EVERY = 6 * 3600                # seconds between looks for a newer map (Linux: stale maps only)
 REFRESH_DEADLINE = 60.0                 # that look runs in the background: it can wait for a slow server
 OFF = ("off", "none", "0")
 _TOKEN = re.compile(r"[a-z0-9][a-z0-9._]{0,63}\Z")    # a channel, platform, arch or build in a map name
@@ -412,40 +413,110 @@ def build_record(m, where):
     }
 
 
-def refresh_build(build_dir, cache_dir, lock=contextlib.nullcontext, **kw):
-    """Look for a refreshed map for a Windows build made from a stale one, and put its symbols and
-    fields into the build: vp-symbols.json, which the runtime reads at Discord's next start, and
-    build.json. Discord's files in the build stay as they are, so Discord may be running. Returns
-    (symbols gained, why nothing changed); (None, "") when the build isn't from a stale map.
-    lock: a context manager held while the build is written, not while the server is asked. kw: for
-    find_map. A map whose edits differ from the build's only waits in cache_dir for the next build."""
-    path = os.path.join(build_dir, "build.json")
+def _same_edits(m, info):
+    """Whether a build's byte edits are the map's. A build from a scan notes them in its own way (a reason,
+    no file offset), and the app-access patch is the user's setting, which no map brings."""
+    def plain(e):
+        drop = ("why",) if "kind" in e else ("why", "offset")
+        return {**{k: v for k, v in e.items() if k not in drop}, "file": str(e.get("file")).replace("\\", "/")}
+    return [plain(e) for e in m.get("edits", [])] == [plain(e) for e in info.get("edits") or []
+                                                      if e.get("patch") != "app-access"]
+
+
+def refresh_build(build_dir, cache_dir, lock=contextlib.nullcontext, expect=None, **kw):
+    """Look for a newer map for a Windows build, also one that Cinder's own scan made, and put its
+    symbols and fields into the build: vp-symbols.json, which the runtime reads at Discord's next
+    start, and build.json. Discord's files in the build stay as they are, so Discord may be running.
+    The map must have every symbol and field the build has, and supersede the map the build is from.
+    Returns (symbols gained, why nothing changed); (None, "") when this build takes no other map: it
+    failed, has no runtime, or is from a map of the user's own ("own_map").
+    lock: a context manager held while the build is written, not while the server is asked. expect:
+    the Discord to look for when the build isn't from a map. kw: for find_map. A map whose edits
+    differ from the build's only waits in cache_dir for the next build."""
+    path, symbols = os.path.join(build_dir, "build.json"), os.path.join(build_dir, "vp-symbols.json")
 
     def read():
-        with open(path, encoding="utf-8") as f:
-            info = json.load(f)
-        return info, info.get("patch_map") or {}
-    info, used = read()
-    if info.get("status") != "ok" or not used.get("not_looked_for"):
+        with open(path, encoding="utf-8") as f, open(symbols, encoding="utf-8") as g:
+            return json.load(f), json.load(g)
+    info, have = read()
+    used = info.get("patch_map") or {}
+    if info.get("status") != "ok" or not info.get("runtime") or info.get("own_map") or not (used or expect):
         return None, ""
-    m, where, why = find_map(used["discord"], [cache_dir], hosted=True, cache_dir=cache_dir,
+
+    def accept(m):
+        lost = sorted(n for k in ("symbols", "fields") for n in have.get(k) or {} if n not in (m.get(k) or {}))
+        if lost:
+            raise MapError(f"it lacks {', '.join(lost)}, which this build has")
+        if used and not supersedes(m, made(used), used.get("not_looked_for") or ()):
+            raise MapError("no newer than the map in use, or made by older finders")
+    expect = used.get("discord") or expect
+    kept = os.path.join(cache_dir, map_name(expect))
+    m, where, why = find_map(expect, [cache_dir], accept=accept, hosted=True, cache_dir=cache_dir,
+                             have=_sha256(kept) if os.path.isfile(kept) else None,
                              **{"deadline": REFRESH_DEADLINE, **kw})
-    if m is None or not supersedes(m, made(used), used["not_looked_for"]):
-        return [], "; ".join(why) or "no refreshed map yet"
+    if m is None:
+        return [], "; ".join(why) or "no newer map yet"
     with lock():
-        info, now = read()
-        if now != used:
+        if read() != (info, have):
             return [], "the build changed meanwhile"
         stock = {rel.replace("\\", "/"): h for rel, h in info.get("sources", {}).items()}
-        ours = [e for e in info.get("edits") or [] if e.get("patch") != "app-access"]   # added by update.py, not by a map
-        if m.get("edits", []) != ours or {f: h["stock_sha256"] for f, h in m["files"].items()} != stock:
+        if {f: h.get("stock_sha256") for f, h in m["files"].items()} != stock:
+            return [], f"{where} is for other files of Discord than this build's"
+        if not _same_edits(m, info):
             return [], f"{where} also changes how Discord's files are patched: the next build uses it"
         new = build_record(m, where)
         new["patch_map"]["files"] = used.get("files")
-        _write_atomic(os.path.join(build_dir, "vp-symbols.json"),
-                      json.dumps(symbol_map(m, info["version"]), indent=2).encode())
-        _write_atomic(path, json.dumps({**info, **new}, indent=2).encode())
-    return sorted(set(used["not_looked_for"]) & set(m.get("symbols", {}))), ""
+        new["warnings"] += [w for w in info.get("warnings") or [] if not str(w.get("patch")).startswith("symbol:")]
+        _write_atomic(symbols, json.dumps(symbol_map(m, info["version"]), indent=2).encode())
+        _write_atomic(path, json.dumps({**info, "scan": None, **new}, indent=2).encode())
+    return sorted(set(m.get("symbols", {})) - set(have.get("symbols") or {})), ""
+
+
+def _pe_reader(f):
+    """read(rva, size) for the open 64-bit PE file f, or MapError when it isn't one."""
+    try:
+        f.seek(0x3c)
+        at, = struct.unpack("<I", f.read(4))
+        f.seek(at)
+        sig, count, opt = struct.unpack("<4s2xH12xH2x", f.read(24))
+        f.seek(at + 24 + opt)
+        table = [struct.unpack("<8x4I16x", f.read(40)) for _ in range(min(count, 96))]
+    except struct.error:
+        sig = None
+    if sig != b"PE\0\0":
+        raise MapError("Discord's program can't be read")
+
+    def read(rva, size):
+        for _, start, raw, off in table:
+            if start <= rva and rva + size <= start + raw:
+                f.seek(off + rva - start)
+                return f.read(size)
+        return None
+    return read
+
+
+def check_fit(m, folder, exe, required=()):
+    """Raise MapError unless the map fits the unpatched Windows Discord in folder exactly: every file
+    has the hash the map is for, every symbol's first bytes are in the program exe where the map says,
+    and no symbol in `required` is missing. For a map that check_map has passed."""
+    lacks = [n for n in required if n not in (m.get("symbols") or {})]
+    if lacks:
+        raise MapError(f"it lacks {', '.join(lacks)}")
+    if exe not in m["files"]:
+        raise MapError(f"it isn't for {exe}")
+    for rel, h in m["files"].items():
+        path = _inside(folder, rel)
+        if not os.path.isfile(path) or _sha256(path) != h.get("stock_sha256"):
+            raise MapError(f"{rel}: not the file the map is for")
+    with open(os.path.join(folder, exe), "rb") as f:
+        read = _pe_reader(f)
+        for name, s in m["symbols"].items():
+            try:
+                rva, head = _int(s["rva"]), bytes.fromhex(s["head"])
+            except (KeyError, TypeError, ValueError):
+                raise MapError(f"{name}: its place can't be read") from None
+            if not head or read(rva, len(head)) != head:
+                raise MapError(f"{name}: other bytes at its place in {exe}")
 
 
 # --- finding a map
@@ -601,7 +672,7 @@ def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None, have=
 
 
 def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, cache_dir=None,
-             files_hint=None, deadline=None, opener=None):
+             files_hint=None, deadline=None, opener=None, have=None):
     """(map, where, why) for a map that loads and passes check_map (and `accept(map)`, if given, which
     raises MapError to refuse it), else (None, None, why); why lists each map refused on the way.
     That is the first one when $CINDER_MAP_URL names a map or a folder, else the best local one
@@ -611,7 +682,7 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
     names) within `deadline` seconds. A hosted map that passes, and supersedes the local one if there
     is one, is written to cache_dir as map_name (so the next lookup finds it locally). A server that
     is down, slow or has no map leaves the local map in use, or without one only adds a line to why. files_hint: {file name: sha256} picks the map when the build
-    isn't known (Linux)."""
+    isn't known (Linux). have: the SHA-256 of a map file that isn't worth downloading again."""
     why, best = [], None
     kind, base = map_source(env)
     for where in candidates(expect, dirs, env):
@@ -632,7 +703,7 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
     if not hosted or kind != "base":
         return local
     try:
-        offered = hosted_maps(base, expect, files_hint, deadline, opener, _sha256(best[1]) if best else None)
+        offered = hosted_maps(base, expect, files_hint, deadline, opener, _sha256(best[1]) if best else have)
     except OSError as e:
         if not best:
             why.append(f"hosted maps: {e}")
