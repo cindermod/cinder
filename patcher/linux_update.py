@@ -610,7 +610,8 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restar
         wait_exit(after_pid)
     # (the other start may have written the launcher anew: this one goes on with that)
     done = EXIT_RELAUNCH if not after_pid and _installing_elsewhere(paths) else 0
-    with _update_lock(paths, timeout=10 if after_pid else 0) as acquired:
+    # (2: a check, or another start that only looks whether it is free, has it for a moment)
+    with _update_lock(paths, timeout=10 if after_pid else 2) as acquired:
         if not acquired:
             return 0
         try:

@@ -532,6 +532,23 @@ def test_two_starts_at_once_install_an_update_once():
         assert h.apply(now=2000) == 0 and len(h.runs) == (1 if works else 0)
 
 
+def test_a_short_look_at_the_lock_does_not_cost_the_install():
+    """Another start tries update.lock for a moment, just when this one wants it: the release still goes in now."""
+    import threading
+    h, held = staged_home(), threading.Event()
+
+    def look():
+        with U.file_lock(h.paths.lock, timeout=0):
+            held.set()
+            time.sleep(0.5)
+    t = threading.Thread(target=look)
+    with mock.patch.object(LU, "_installing_elsewhere", return_value=False):    # (it had looked before that)
+        t.start()
+        assert held.wait(20)
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH and len(h.runs) == 1
+    t.join(20)
+
+
 def test_a_start_does_not_wait_for_a_check():
     """It has update.lock too, and may download for minutes. Nor longer than INSTALL_WAIT for an install."""
     h = staged_home()
