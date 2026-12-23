@@ -32,9 +32,10 @@ function Meanwhile($When) {
     if ($script:Meanwhile -eq "$When, unreadable") { $script:Held = $true }
 }
 function Gui-Note($Text) { $script:Did += 'told' }
-function Do-Uninstall { $script:Did += 'uninstall' }
+function Do-Uninstall { $script:Did += 'uninstall'; if ($script:Stuck) { throw 'a file is in use' } }
+function Open-AfterUninstall($Folder) { $script:Did += "open from $Folder" }
 function Do-Install { $script:Did += 'install' }
-function Discord-InTheWay { return $false }   # (test_download_folder.ps1)
+function Discord-InTheWay { if ($script:InWay) { $script:Did += 'in the way' }; return $script:InWay }   # (itself: test_download_folder.ps1)
 function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = '2.0.8' } }
 function Update-OwnedPhoenix { $script:Did += 'download'; Meanwhile 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
 function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
@@ -51,12 +52,13 @@ $script:Fails = 0
 # With: launcher.json (cfg), install.json (record), the Discord versions that are there and built (there), and who made the
 # install (by): 'script'; 'exe' (CinderInstaller.exe: no record, launcher.json names the script); 'owned' (Cinder
 # downloaded Discord itself: 2.0.7 is there and in the list, or bad there (old), 2.0.8 is out; its download fails: fails).
+# in the way: a copy of Discord's app is in a folder of Cinder's program. stuck: the uninstall fails.
 # twice: a second check after it, which reads launcher.json again.
 # Want: what it did, then launcher.json's paused, pin and allowed, and install.json's tried and skipped.
 function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     $by = $With['by']
     $builds = @{ '2.0.7' = @{ status = $(if ($With['old']) { $With['old'] } else { 'ok' }); cinder = '1.0.0' } }
-    $script:Comes = -not $With['fails']
+    $script:Comes = -not $With['fails']; $script:InWay = [bool]$With['in the way']; $script:Stuck = [bool]$With['stuck']
     if ($Status) { $builds['2.0.8'] = @{ status = $Status; cinder = $(if ($Status -eq 'bad') { $null } else { '1.0.0' }) } }
     $script:Man = @{ discord = @{ 'windows-x86_64' = @{ unlisted = 'pause'; builds = $builds } } } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
     $script:Map = $Map; $script:Answer = $Answer; $script:Did = @(); $script:Said = @()
@@ -82,7 +84,8 @@ $on = @{ paused = '2.0.8' }; $tried = @{ tried = '2.0.8' }; $both = '2.0.7', '2.
 Check 'a map fits: no question'                   ''    $true  1 'map-check; 2.0.8 by map'
 Check 'a map fits: the pause goes'                ''    $true  1 'map-check; 2.0.8 by map' @{ cfg = $on }
 Check 'no map, pause'                             ''    $false 1 'map-check, asked with try; paused 2.0.8'
-Check 'no map, uninstall'                         ''    $false 3 'map-check, asked with try, uninstall'
+Check 'no map, uninstall: Discord still opens'    ''    $false 3 'map-check, asked with try, uninstall, open from X'
+Check 'the uninstall fails: it opens as well'     ''    $false 3 'map-check, asked with try, uninstall, open from X' @{ stuck = $true }
 Check 'no map, try it'                            ''    $false 4 'map-check, asked with try; 2.0.8 by try; tried 2.0.8'
 Check 'tried before: not asked again'             ''    $false 1 '; 2.0.8 by try; tried 2.0.8' @{ record = $tried }
 Check 'tried, then paused: a map ends the pause'  ''    $true  1 'map-check; 2.0.8 by map; tried 2.0.8' @{ record = $tried; cfg = $on }
@@ -116,6 +119,11 @@ Check 'own Discord: tried, but it did not come'   ''    $false 1 'download; 2.0.
 Check 'own Discord: pause the new one, it comes'  ''    $false 1 'map-check, asked with try, download; paused 2.0.8; 2.0.7 by list' @{ by = 'owned' }
 Check 'the same, it fails: the next check gets it' ''   $false 1 'map-check, asked with try, download, map-check, asked with try, download; 2.0.7 by list' @{ by = 'owned'; fails = $true; twice = $true }
 Check 'own Discord: the pause of the old one'     'bad' $true  2 'asked; 2.0.7 by list; skipped 2.0.8' @{ by = 'owned'; cfg = @{ paused = '2.0.7' } }
+# A copy of Discord is in the way: the one that runs keeps its permission, and nothing is asked or downloaded
+$way = @{ by = 'owned'; 'in the way' = $true }
+Check 'in the way: a map fits the new one'        ''    $true  1 'map-check, in the way; 2.0.7 by list' $way
+Check 'in the way: nothing fits the new one'      ''    $false 4 'map-check, in the way; 2.0.7 by list' $way
+Check 'in the way: the pause of the old one goes' ''    $true  1 'map-check, in the way; 2.0.7 by list' ($way + @{ cfg = @{ paused = '2.0.7' } })
 # The one that runs is paused: that pause stays until the new one is really there
 $old = @{ by = 'owned'; old = 'bad'; cfg = @{ paused = '2.0.7' } }; $fails = $old + @{ fails = $true }
 Check 'own, paused: a map fits, it comes'         ''    $true  1 'map-check, download' $old

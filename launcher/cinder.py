@@ -565,22 +565,30 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False, maps_o
     return True, ""
 
 
-def with_progress(title, text, fn, stock=None, opened=None):
+def with_progress(title, text, fn, stock=None, opened=None, quiet=None):
     """Run fn() in a worker thread while a small window says what is happening. stock: what the
     window's "Open Discord without Cinder now" does; the window then closes and fn() goes on. It also
-    closes when opened() says that Discord was opened some other way."""
+    closes when opened() says that Discord was opened some other way. quiet: fn() has no steps to show
+    and can ask something in a window of its own, in the middle of the screen: this one comes only when
+    fn() takes longer than that many seconds, and above the middle."""
     result = {}
 
     def work():
         result["v"] = fn()
 
     t = threading.Thread(target=work, daemon=True)
+    if quiet is not None:
+        t.start()
+        t.join(quiet)
+        if not t.is_alive():
+            return result.get("v")
     try:
         import tkinter as tk
         from tkinter import ttk
         root = tk.Tk()
     except Exception:
-        t.start()
+        if quiet is None:
+            t.start()
         t.join()
         return result.get("v")
     asked, looks = [], []
@@ -589,30 +597,36 @@ def with_progress(title, text, fn, stock=None, opened=None):
     root.attributes("-topmost", True)
     root.protocol("WM_DELETE_WINDOW", lambda: None)
     tk.Label(root, text=text, justify="left", padx=16, pady=12).pack()
-    bar = ttk.Progressbar(root, mode="determinate", maximum=100, length=360)
-    bar.pack(padx=16)
-    step = tk.Label(root, text="Starting...", justify="left", anchor="w", width=52, padx=16, pady=8)
-    step.pack(pady=(0, 8))
+    bar = ttk.Progressbar(root, mode="determinate" if quiet is None else "indeterminate", maximum=100, length=360)
+    bar.pack(padx=16, pady=(0, 0 if quiet is None else 16))
+    if quiet is None:
+        step = tk.Label(root, text="Starting...", justify="left", anchor="w", width=52, padx=16, pady=8)
+        step.pack(pady=(0, 8))
+        with contextlib.suppress(OSError):
+            os.remove(PROGRESS_PATH)
+    else:
+        bar.start(20)
     if stock:
         tk.Button(root, text=STOCK_BUTTON, command=lambda: (asked.append(1), root.destroy())).pack(pady=(0, 12))
-    with contextlib.suppress(OSError):
-        os.remove(PROGRESS_PATH)
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()
-    root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 2}")
+    y = (root.winfo_screenheight() - h) // 2 if quiet is None else max(0, root.winfo_screenheight() // 2 - h - 180)
+    root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{y}")
 
     def poll():
-        with contextlib.suppress(OSError, ValueError):
-            pct, msg = open(PROGRESS_PATH, encoding="utf-8").read().split("\t", 1)
-            bar["value"] = int(pct)
-            step["text"] = msg
+        if quiet is None:       # (else the steps there are another start's)
+            with contextlib.suppress(OSError, ValueError):
+                pct, msg = open(PROGRESS_PATH, encoding="utf-8").read().split("\t", 1)
+                bar["value"] = int(pct)
+                step["text"] = msg
         looks.append(1)
         if t.is_alive() and not (opened and len(looks) % 5 == 0 and opened()):
             root.after(200, poll)
         else:
             root.destroy()
 
-    t.start()
+    if quiet is None:
+        t.start()
     root.after(200, poll)
     root.mainloop()
     if asked:
@@ -1402,16 +1416,51 @@ def stop_when_bad(a, cfg, name, now=None):
 
 def check_before_start(a):
     """The watcher checks a new Discord build (install.ps1 -CheckUpdate). When none runs, do it here, or
-    Discord would start without Cinder for good. A second start meanwhile waits for that check's answer."""
-    if a.stock or a.gate_only or a.build_only or a.force:
-        return
+    Discord would start without Cinder for good. That can take minutes, so a window says so and offers Discord
+    without Cinder; the check then goes on. A second start meanwhile has the waiting window (wait_for_turn) until
+    that check's answer. Returns True when this start is over: Discord was opened, or its window was closed.
+    Not while Discord is open: that click is for the Discord there is."""
+    if a.stock or a.gate_only or a.build_only or a.force or getattr(a, "was_open", False):
+        return False
 
     def script():
         cfg = load_config()
         name = pick_build(a.source, cfg)
         return None if not name or is_paused(cfg, name) or may_build(cfg, name, os.path.join(a.out, name)) else cfg["check_update"]
-    if script() and not updater.lock_held(os.path.join(CINDER_HOME, "watch.lock")):
-        run_check_update(script, wait=CHECK_TIMEOUT)
+    if not script() or updater.lock_held(os.path.join(CINDER_HOME, "watch.lock")):
+        return False
+    over, busy, name = [], object(), pick_build(a.source, load_config())
+
+    def stock():        # (which Discord is asked only now: the check can have brought another one)
+        if stock_now(os.path.join(a.source, pick_build(a.source, load_config()) or name), a):
+            over.append(1)
+
+    def opened():
+        if opened_meanwhile(a):
+            over.append(1)
+            send_own_link(a)        # (not only when the check is through)
+        return bool(over)
+    said = with_progress("Cinder", CHECK_TEXT, lambda: run_check_update(script, busy=busy, opens=True),
+                         stock=stock, opened=opened, quiet=CHECK_QUIET)
+    gc.collect()   # (that window's remains, as in wait_here)
+    if said is busy:
+        with contextlib.ExitStack() as held:
+            def take():
+                try:
+                    held.enter_context(single_instance(os.path.join(CINDER_HOME, "check.lock"), timeout=0))
+                    return True
+                except TimeoutError:
+                    return False
+            return not wait_for_turn(a, take)
+    if opened():        # also when that Discord was closed again since: this click has had its Discord
+        pass_on_links(a)
+        return True
+    return False
+
+
+CHECK_QUIET = 1.5      # seconds a check before a start may take before a window says so
+CHECK_TEXT = ("Cinder is checking whether it works with this version of Discord.\n"
+              "This can take a few minutes. Discord opens when it is done.")
 
 
 LIST_RETRY = 900       # seconds until the list of Discord versions is asked for again after a failure
@@ -1826,10 +1875,10 @@ CHECK_FAILED = 5       # its exit code when a download or the unpacking failed w
 DOWNLOAD_AGAIN = 300, 900, 3600   # seconds until the watcher tries that again: the first time, the second, every later one
 
 
-def run_check_update(script, wait=0):
+def run_check_update(script, busy=None, opens=False):
     """check_update(script), one at a time, or the user would be asked twice. script: its path, or a
     function that says it (None: no check is needed any more) once no other check runs. While another
-    one runs, this starts none and returns None, after at most `wait` seconds for that one's end.
+    one runs, this starts none and returns busy. opens: see check_update.
     Without a lock that can be opened it checks all the same: a question asked twice is better than none."""
     path = os.path.join(CINDER_HOME, "check.lock")
     with contextlib.ExitStack() as held:
@@ -1837,19 +1886,18 @@ def run_check_update(script, wait=0):
             held.enter_context(single_instance(path, timeout=0))
         except TimeoutError:         # (an OSError too, so it comes first)
             log.info("another check of Discord's version is running")
-            if wait:
-                with contextlib.suppress(OSError):
-                    held.enter_context(single_instance(path, timeout=wait))
-            return None
+            return busy
         except OSError as e:
             log.warning("checking Discord's version without %s: %s", path, e)
         script = script() if callable(script) else script
-        return check_update(script) if script else None
+        return check_update(script, **({"opens": True} if opens else {})) if script else None
 
 
-def check_update(script):
+def check_update(script, opens=False):
     """install.ps1 -CheckUpdate -Gui: asks with a window when no Cinder release supports the new build.
-    Returns its exit code: 0 when the check worked, whatever it said; None when it didn't run."""
+    Returns its exit code: 0 when the check worked, whatever it said; None when it didn't run.
+    opens: Discord is to open after it. The script does that itself when the user chooses to uninstall Cinder in its
+    window, as the uninstall ends this process."""
     if not os.path.isfile(script):
         log.info("watch: %s is gone; not checking Discord updates", script)
         return
@@ -1858,7 +1906,8 @@ def check_update(script):
     log.info("watch: %s", " ".join(cmd))
     try:
         rc = subprocess.call(cmd, creationflags=0x08000000, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=CHECK_TIMEOUT)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=CHECK_TIMEOUT,
+                             env={**os.environ, "CINDER_OPENS_DISCORD": "1"} if opens else None)
         log.info("watch: update check exited %d", rc)
         return rc
     except subprocess.TimeoutExpired as e:      # (it was stopped, perhaps in the middle of a slow download)
@@ -2101,7 +2150,8 @@ def main(argv=None):
         a.was_open, a.began = discord_exe(a) is not None, time.time()
         if not a.build_only and installing_now(a):
             return 0
-        check_before_start(a)
+        if check_before_start(a):
+            return 0
         if not a.build_only and installing_now(a):   # (that check can take minutes)
             return 0
         with contextlib.ExitStack() as held:
