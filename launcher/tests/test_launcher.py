@@ -1322,6 +1322,146 @@ def test_watch_looks_for_a_refreshed_map_only_when_the_build_is_current(tmp_path
             assert _watch(tmp_path, [], 2) == [] and len(seen) == 2 and seen[0].startswith("phoenix-")
 
 
+@contextlib.contextmanager
+def _reads(during=lambda path: None):
+    """The Discord.exe files that are read in full. during: called when one was read, before its hash is used."""
+    read, real = [], buildinfo.sha256_file
+
+    def counted(path):
+        got = real(path)
+        if os.path.basename(path) == "Discord.exe":
+            read.append(path)
+            during(path)
+        return got
+    with mock.patch.object(buildinfo, "sha256_file", counted):
+        yield read
+
+
+def _remembered(tmp_path):
+    """A current build whose Discord.exe the watcher has read: (a look at it, what the watcher remembers, its path)"""
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime)
+    look = lambda **kw: cinder.check_build(build, src_dir, runtime=runtime, app_access=False, patcher_hash=PHASH, **kw)
+    seen = {}
+    with _reads() as read:
+        assert look(seen=seen) is None and look(seen=seen) is None
+    assert len(read) == 1 and len(seen) == 1
+    return look, seen, read[0]
+
+
+def test_watch_reads_an_unchanged_discord_once(tmp_path):
+    """Both looks of a round, with the installer's check on, and every round after it."""
+    src_dir, runtime, build = _setup(tmp_path)
+    make_build(build, src_dir, runtime, phash=buildinfo.patcher_hash())
+    exe, rounds, script = os.path.join(src_dir, "Discord.exe"), [], write(str(tmp_path / "install.ps1"))
+
+    def after(a, name):     # (each round with a current build ends with this)
+        rounds.append(len(read))
+        if len(rounds) == 3:
+            os.utime(exe, ns=(10**18, 10**18))
+        if len(rounds) == 5:
+            write(exe, "exe 2.0.7 hotfix")
+    with mock.patch.object(cinder, "refresh_map", after), _reads() as read:
+        calls = _watch(tmp_path, [0, 0], 6, cfg={"check_update": script})
+    assert rounds == [1, 1, 1, 2, 2], rounds
+    assert len(calls) == 2 and "--build-only" in calls[1]      # the changed one: the installer's check, then a build
+
+
+def test_a_changed_discord_is_read_again(tmp_path):
+    look, seen, exe = _remembered(tmp_path)
+    data, st = open(exe, "rb").read(), os.stat(exe)
+
+    def later():
+        os.utime(exe, ns=(st.st_atime_ns, st.st_mtime_ns + 1000))
+
+    def replaced():         # the same bytes and times, but another file
+        write(exe + ".new", data)
+        os.utime(exe + ".new", ns=(st.st_atime_ns, st.st_mtime_ns + 1000))
+        os.replace(exe + ".new", exe)
+
+    def longer():           # with the time it had
+        write(exe, data + b"!")
+        os.utime(exe, ns=(st.st_atime_ns, st.st_mtime_ns + 1000))
+    for change, why in ((later, None), (replaced, None), (longer, "official Discord.exe changed")):
+        change()
+        with _reads() as read:
+            assert look(seen=seen) == why, change.__name__
+        assert read == [exe], change.__name__
+
+
+def test_a_discord_that_changes_while_it_is_read_is_not_remembered(tmp_path):
+    look, _, exe = _remembered(tmp_path)
+    seen = {}
+    with _reads(during=lambda path: write(path, "half of the next one")) as read:
+        look(seen=seen)
+    assert read == [exe] and seen == {}
+    assert look(seen=seen) == "official Discord.exe changed"
+
+
+def test_a_discord_that_differs_from_the_build_is_not_remembered(tmp_path):
+    look, _, exe = _remembered(tmp_path)
+    write(exe, "exe 2.0.7 hotfix")
+    seen = {}
+    with _reads() as read:
+        for _ in range(2):
+            assert look(seen=seen) == "official Discord.exe changed" and seen == {}
+    assert read == [exe, exe]
+
+
+def test_a_discord_without_a_readable_id_is_read_every_time(tmp_path):
+    look, _, exe = _remembered(tmp_path)
+    real = os.stat
+
+    def no_id(path, *a, **kw):
+        st = real(path, *a, **kw)
+        if path != exe:
+            return st
+        return mock.Mock(st_size=st.st_size, st_mtime_ns=st.st_mtime_ns, st_ctime_ns=st.st_ctime_ns, st_ino=0, st_dev=st.st_dev, st_mode=st.st_mode)
+
+    def refused(path, *a, **kw):
+        if path == exe:
+            raise PermissionError(13, "refused")
+        return real(path, *a, **kw)
+    for stat in (no_id, refused):
+        seen = {}
+        with mock.patch.object(os, "stat", stat):
+            assert cinder.file_key(exe) is None
+            with _reads() as read:
+                assert look(seen=seen) is None and look(seen=seen) is None
+        assert read == [exe, exe] and seen == {}, stat.__name__
+
+
+def test_only_the_watcher_remembers(tmp_path):
+    """check_build without seen: what the watcher remembers doesn't count, and nothing is added to it."""
+    look, seen, exe = _remembered(tmp_path)
+    before = dict(seen)
+    with _reads() as read:
+        assert look() is None and look() is None
+    assert read == [exe, exe] and seen == before
+    st = os.stat(exe)
+    write(exe, open(exe, "rb").read().upper())      # the change that the watcher can't see
+    os.utime(exe, ns=(st.st_atime_ns, st.st_mtime_ns))
+    with _reads() as read:
+        assert look(seen=seen) is None and read == []
+        for _ in range(2):
+            assert look() == "official Discord.exe changed"
+    assert read == [exe, exe] and seen == before
+
+
+def test_every_start_reads_discord_in_full(tmp_path):
+    """Also right after the watcher has read it; --build-only is the same way in."""
+    e = Env(tmp_path)
+    make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())
+    exe = os.path.join(e.src_dir, "Discord.exe")
+    seen = {}
+    assert cinder.check_build(e.build, e.src_dir, runtime=e.runtime, app_access=False, patcher_hash=buildinfo.patcher_hash(), seen=seen) is None and seen
+    for more in ((), (), ("--build-only",), ("--build-only",)):
+        with _reads() as read:
+            assert e.run(*more) == 0
+        assert read == [exe], more
+    assert e.patcher_calls == []
+
+
 def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
     calls = _watch(tmp_path, [1, 1, 1], 3)
     assert len(calls) == 1
