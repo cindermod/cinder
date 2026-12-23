@@ -1807,7 +1807,8 @@ DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MIL
               "install.log", "install.log.1",
               # the settings kept before an import (core/js.cpp n_settings_backup; -1 to -99: more in the same second)
               *(f"{BEFORE_IMPORT}{more}.json{tmp}" for more in ("", "-[0-9]", "-[0-9][0-9]") for tmp in ("", f".tmp.{SIX}")),
-              *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json")),
+              "user-plugins.json", "user-plugins.json.tmp",   # which of the user's plugins may run (core/js.cpp)
+              *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json", "user-plugins.json")),
               "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
 DATA_FOLDERS = ("userplugins", "themes")
 
