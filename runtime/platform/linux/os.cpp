@@ -427,9 +427,8 @@ void cinder_fetch_no_redirect(std::string method, std::string url, std::vector<s
     start(std::move(method), std::move(url), std::move(headers), std::move(body), std::move(done), false);
 }
 
-// ---------------------------------------------------------------- research probes / pre-hooks
-// core/prehook.cpp builds Windows-ABI stubs (rcx, rdx, r8, r9) and core/probe.cpp uses them for
-// research; neither is in the Linux build. A pre-hook asked for is not available.
+// ---------------------------------------------------------------- research probes
+// core/probe.cpp is for research on Windows, not in the Linux build. Pre-hooks: platform/linux/prehook.cpp.
 void probes_install(const std::wstring&, uint8_t*) {}
 
 // --- discord:// links. Phoenix (re)writes $XDG_DATA_HOME/applications/
