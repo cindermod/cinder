@@ -4,9 +4,11 @@
 //! One module per group of finders; each ports the Python named in its header.
 pub mod footer;
 pub mod gateway;
+pub mod menus;
 pub mod misc;
 pub mod modal;
 pub mod native;
+pub mod navmenus;
 pub mod net;
 pub mod settings;
 pub mod sites;
@@ -114,6 +116,35 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rest_encode_body", "net", net::symbol),
     ("rest_future_poll", "net", net::symbol),
     ("rest_future_drop", "net", net::symbol),
+    // cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY): no Python finder, so they come
+    // after the symbols the Python scan also looks for.
+    ("message_menu_entry_item", "menus", menus::symbol),
+    ("message_menu_collect", "menus", menus::symbol),
+    ("menu_user_build", "navmenus", navmenus::symbol),
+    ("menu_user_collect", "navmenus", navmenus::symbol),
+    ("menu_user_kind_build", "navmenus", navmenus::symbol),
+    ("menu_user_build_guild", "navmenus", navmenus::symbol),
+    ("menu_user_build_members", "navmenus", navmenus::symbol),
+    ("menu_channel_build", "navmenus", navmenus::symbol),
+    ("menu_gdm_build", "navmenus", navmenus::symbol),
+    ("menu_finish", "navmenus", navmenus::symbol),
+    ("menu_items_grow", "navmenus", navmenus::symbol),
+    ("menu_item_new_inner", "navmenus", navmenus::symbol),
+    ("menu_profile_actions_build", "navmenus", navmenus::symbol),
+    ("menu_guild_build", "navmenus", navmenus::symbol),
+    ("menu_guild_finish", "navmenus", navmenus::symbol),
+    ("menu_guild_click", "navmenus", navmenus::symbol),
+    ("menu_guild_item_new", "navmenus", navmenus::symbol),
+    ("menu_guild_items_grow", "navmenus", navmenus::symbol),
+    ("menu_search_result_build", "navmenus", navmenus::symbol),
+    ("menu_role_item", "navmenus", navmenus::symbol),
+    ("menu_role_open", "navmenus", navmenus::symbol),
+    ("menu_emoji_build", "navmenus", navmenus::symbol),
+    ("menu_chain_item_new", "navmenus", navmenus::symbol),
+    ("menu_chain_icon", "navmenus", navmenus::symbol),
+    ("menu_chain_set_click", "navmenus", navmenus::symbol),
+    ("menu_chain_push", "navmenus", navmenus::symbol),
+    ("menu_chain_alloc", "navmenus", navmenus::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -132,6 +163,9 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (misc::request_frame_force, None),              // _lx_request_frame_force
     (text::text_run_size, Some("text")),      // {"text_run_size": _lx_text_align(img)[1]}
     (net::rest_future_size, Some("net")),     // {"rest_future_size": _rest_future(img)["size"]}
+    // cinder-scan only (LINUX_RUST_ONLY_FIELDS), after the Python scan's fields
+    (menus::fields, Some("menus")),           // menu_ctx_message
+    (navmenus::fields, Some("navmenus")),     // menu_user_by_kind
 ];
 
 pub struct Found {
@@ -216,6 +250,8 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
         Some("misc") => 200,
         Some("modal") => 130,
         Some("themes") => 100,
+        Some("menus") => 100,
+        Some("navmenus") => 200,
         Some(_) => 20,
         // a UI site, or fields of their own: viewport and listener_fields (places 3 and 8 in FIELDS) take ~200 ms
         None => match jobs {
@@ -429,11 +465,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_89() {
+    fn symbols_are_unique_and_116() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 89);
+        assert_eq!(n.len(), 116);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 89);
+        assert_eq!(n.len(), 116);
     }
 }

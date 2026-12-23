@@ -43,7 +43,7 @@ These are the steps behind those commands and how to try the result in Discord.
 5. **Turn it on.** Plugins start off (unless `enabledByDefault: true`): the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
    outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
-   before relying on context menus, slash commands or toasts.
+   before relying on message decorations, slash commands or toasts.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.

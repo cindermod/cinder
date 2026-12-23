@@ -348,6 +348,114 @@
     "rest_future_drop": {
       "rva": 416074126,
       "head": "0fb687081f000085c0740e83f8037526"
+    },
+    "message_menu_entry_item": {
+      "rva": 246353427,
+      "head": "554157415641554154534881ecd80900"
+    },
+    "message_menu_collect": {
+      "rva": 245790848,
+      "head": "554157415641554154534881ec780400"
+    },
+    "menu_user_build": {
+      "rva": 198722743,
+      "head": "554157415641554154534881ecd80200"
+    },
+    "menu_user_collect": {
+      "rva": 334927356,
+      "head": "554157415641554154534881ec880400"
+    },
+    "menu_user_kind_build": {
+      "rva": 198710446,
+      "head": "554157415641554154534881ecb80b00"
+    },
+    "menu_user_build_guild": {
+      "rva": 198724116,
+      "head": "554157415641554154534881ec580700"
+    },
+    "menu_user_build_members": {
+      "rva": 198589318,
+      "head": "554157415641554154534881ece80800"
+    },
+    "menu_channel_build": {
+      "rva": 230167962,
+      "head": "554157415641554154534881ec001000"
+    },
+    "menu_gdm_build": {
+      "rva": 216009862,
+      "head": "554157415641554154534881ec001000"
+    },
+    "menu_finish": {
+      "rva": 297778886,
+      "head": "554157415641554154534881ec880400"
+    },
+    "menu_items_grow": {
+      "rva": 299524000,
+      "head": "50488b37ba01000000b90800000041b8"
+    },
+    "menu_item_new_inner": {
+      "rva": 229706951,
+      "head": "4156534881ecf80100004d89c64889fb"
+    },
+    "menu_profile_actions_build": {
+      "rva": 198590186,
+      "head": "554157415641554154534881ecc80600"
+    },
+    "menu_guild_build": {
+      "rva": 271272130,
+      "head": "554157415641554154534881ec001000"
+    },
+    "menu_guild_finish": {
+      "rva": 271267927,
+      "head": "554157415641554154534881ec480e00"
+    },
+    "menu_guild_click": {
+      "rva": 271268531,
+      "head": "554157415641554154534881ecd80200"
+    },
+    "menu_guild_item_new": {
+      "rva": 339010415,
+      "head": "4156534883ec184989ce4889fb4889e7"
+    },
+    "menu_guild_items_grow": {
+      "rva": 275823424,
+      "head": "50488b37ba01000000b90800000041b8"
+    },
+    "menu_search_result_build": {
+      "rva": 191114137,
+      "head": "554157415641554154534881ec380a00"
+    },
+    "menu_role_item": {
+      "rva": 195856306,
+      "head": "4157415641554154534881ec80000000"
+    },
+    "menu_role_open": {
+      "rva": 196076738,
+      "head": "554157415641554154534883ec684989"
+    },
+    "menu_emoji_build": {
+      "rva": 283849249,
+      "head": "554157415641554154534881ec780400"
+    },
+    "menu_chain_item_new": {
+      "rva": 338892863,
+      "head": "534889fb4883c738ff150bbe270731c0"
+    },
+    "menu_chain_icon": {
+      "rva": 350262608,
+      "head": "4156534883ec784889f34989fe488b46"
+    },
+    "menu_chain_set_click": {
+      "rva": 283492229,
+      "head": "4157415641554154534883ec104989d4"
+    },
+    "menu_chain_push": {
+      "rva": 338896537,
+      "head": "4157415641554154534881ecf0000000"
+    },
+    "menu_chain_alloc": {
+      "rva": 266223942,
+      "head": "415653504989f64889fb488b35e991b6"
     }
   },
   "fields": {
@@ -386,6 +494,8 @@
     "app_propagate": 1520,
     "request_frame_force": 17,
     "text_run_size": 48,
-    "rest_future_size": 7952
+    "rest_future_size": 7952,
+    "menu_ctx_message": 64,
+    "menu_user_by_kind": 1
   }
 }

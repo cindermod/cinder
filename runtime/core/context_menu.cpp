@@ -32,8 +32,9 @@
 // as they are, ours (and the donors') as {kind, flag, 0...}. Items are 0x220 bytes; the kinds moved
 // (0 is add-reaction there), so kKindTable is disproved by the first ids learned and stays off.
 // The id/label layout is checked on every item before use and the icon/danger offsets against the
-// stock reply and report items; anything that does not match turns that part off.
+// stock items' own icons (core/menu_item_style.h); anything that does not match turns that part off.
 #include "core/context_menu.h"
+#include "core/menu_item_style.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -323,8 +324,7 @@ bool hidden(uint8_t* ctx, const std::string& id) {
 std::set<size_t> g_id_cand, g_label_cand;
 int g_items_seen = 0;
 std::string g_first_id;
-uint8_t g_reply_item[kScan], g_report_item[kScan];
-bool g_have_reply = false, g_have_report = false;
+MenuStyleLearner g_style;   // the icon and danger offsets
 uint8_t* g_exe_lo_cm = nullptr; uint8_t* g_exe_hi_cm = nullptr;
 
 #ifndef __APPLE__
@@ -387,45 +387,42 @@ void discover(const uint8_t* out, uint8_t kind) {
     }
 }
 
-// Icon and danger variant: the u16 that holds the expected icon in both "reply" and a red item, and
-// after it the byte that is 0 in reply and 2 in the red one (0x15 bytes after the icon on 2.0.101321).
-// The red item is "report" (Flag), or "delete" (Trash) on your own messages, which have no report.
-const char* g_danger_sample = "";
-bool g_delete_failed = false;
-const char* danger_icon(const char* id) {
-    if (!strcmp(id, "report")) return "Flag";
-    if (!strcmp(id, "delete") && !g_delete_failed) return "Trash";
-    return nullptr;
+// Icon and danger variant (core/menu_item_style.h): from the stock items whose icon is known. An
+// offset ui/nav_menus.cpp took from a fresh item is checked by the same items.
+void learn_style(const uint8_t* out, const char* id) {
+    const char* name = menu_stock_icon(id);
+    uint8_t it[kScan];
+    if (!name || (g_style.icon() && g_style.variant()) || !copy_item(out, it)) return;
+    bool had_icon = g_style.icon(), had_variant = g_style.variant();
+    g_style.see(id, phoenix_icon(name), it, kId + 24, kScan);
+    if (!had_icon && g_style.icon()) {
+        if (kIcon && kIcon != g_style.icon())
+            vp_log("menu: icon at +%#zx, not +%#zx as taken from a fresh item", g_style.icon(), kIcon);
+        kIcon = g_style.icon();
+        g_icons = 1;
+        vp_log("menu: icon +%#zx, learned from %s and the items before it", kIcon, id);
+    }
+    if (!had_variant && g_style.variant()) {
+        kVariant = g_style.variant();
+        g_danger = 1;
+        vp_log("menu: danger variant +%#zx, learned from %s", kVariant, id);
+    }
 }
-void discover_style(const uint8_t* out, const char* id) {
-    if (!strcmp(id, "reply") && !g_have_reply) g_have_reply = copy_item(out, g_reply_item);
-    if (!g_have_report && danger_icon(id)) {
-        g_have_report = copy_item(out, g_report_item);
-        if (g_have_report) g_danger_sample = !strcmp(id, "report") ? "report" : "delete";
+
+// The baseline's fixed offsets, checked on the first reply and red item.
+void check_style(const uint8_t* out, const char* id) {
+    const bool red = menu_danger_id(id);
+    if (!red && strcmp(id, "reply")) return;
+    uint16_t icon = menu_u16(out + kIcon);
+    int want = phoenix_icon(menu_stock_icon(id));
+    if (g_icons >= 0) {
+        g_icons = (want >= 0 && icon == want) ? 1 : -1;
+        if (g_icons < 0) vp_log("menu: %s icon %u != %d, custom icons off", id, icon, want);
     }
-    if (!g_have_reply || !g_have_report || kIcon) return;
-    std::call_once(g_icon_once, load_icon_names);
-    int ri = phoenix_icon("ArrowAngleLeftUp"), fi = phoenix_icon(danger_icon(g_danger_sample));
-    std::vector<size_t> icons;
-    for (size_t o = kId + 24; o + 2 <= kScan; o += 2)
-        if (ri >= 0 && fi >= 0 && *(uint16_t*)(g_reply_item + o) == ri && *(uint16_t*)(g_report_item + o) == fi)
-            icons.push_back(o);
-    if (icons.size() != 1 && !strcmp(g_danger_sample, "delete")) {
-        // Not as expected on this build: wait for a "report" (someone else's message) instead.
-        vp_log("menu: icon field not found from delete (%zu candidates), waiting for report", icons.size());
-        g_have_report = false;
-        g_delete_failed = true;
-        g_danger_sample = "";
-        return;
-    }
-    if (icons.size() != 1) { g_icons = g_danger = -1; vp_log("menu: icon field not found (%zu candidates), custom icons and danger style off", icons.size()); return; }
-    kIcon = icons[0];
-    size_t best = 0;
-    for (size_t o = kIcon + 2; o < kScan && o < kIcon + 0x40; o++)
-        if (g_reply_item[o] == 0 && g_report_item[o] == 2 && (!best || (o > kIcon + 0x15 ? o - kIcon - 0x15 : kIcon + 0x15 - o) < (best > kIcon + 0x15 ? best - kIcon - 0x15 : kIcon + 0x15 - best)))
-            best = o;
-    if (best) kVariant = best; else g_danger = -1;
-    vp_log("menu: icon +%#zx, variant %s", kIcon, best ? "found" : "not found");
+    if (g_danger < 0) return;
+    uint8_t variant = out[kVariant];
+    if (variant != (red ? 2 : 0)) { g_danger = -1; vp_log("menu: %s variant byte %u unexpected, danger style off", id, variant); }
+    else if (red) g_danger = 1;
 }
 
 // Called after the stock builder produced an item: learn its id, check the layout.
@@ -460,23 +457,8 @@ void learn(uint8_t* out, uint8_t kind) {
             g_table_bad = true;
         } else if (!g_table_bad && ++g_table_agreed >= kTableProof) g_table_ok = true;
     }
-    if (!kIcon) { discover_style(out, id); if (!kIcon) return; }
-    uint16_t icon = *(uint16_t*)(out + kIcon);
-    // Checked against the item the field was learned from (delete is only a stand-in for report).
-    if (!strcmp(id, "reply") || (*g_danger_sample && !strcmp(id, g_danger_sample))) {
-        std::call_once(g_icon_once, load_icon_names);
-        int want = phoenix_icon(!strcmp(id, "reply") ? "ArrowAngleLeftUp" : danger_icon(id));
-        if (g_icons >= 0) {
-            g_icons = (want >= 0 && icon == want) ? 1 : -1;
-            if (g_icons < 0) vp_log("menu: %s icon %u != %d, custom icons off", id, icon, want);
-        }
-        uint8_t variant = kVariant ? out[kVariant] : 0xff;
-        if (g_danger >= 0) {
-            bool okv = !strcmp(id, "reply") ? variant == 0 : variant == 2;
-            if (!okv) { g_danger = -1; vp_log("menu: %s variant byte %u unexpected, danger style off", id, variant); }
-            else if (strcmp(id, "reply")) g_danger = 1;
-        }
-    }
+    if (g_style_fixed) check_style(out, id);
+    else learn_style(out, id);
 }
 
 const char* kind_id(uint8_t kind) {
@@ -557,9 +539,10 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_k
     out[kId] = (uint8_t)n;
     memcpy(out + kId + 1, item.id.data(), n);
 
-    if (kIcon && (g_icons == 1 || layout_known) && !item.icon.empty()) {
-        int icon = phoenix_icon(item.icon);
-        if (icon >= 0) *(uint16_t*)(out + kIcon) = (uint16_t)icon;
+    // Without an icon of its own (or with a name this build lacks) an item shows none, not the donor's.
+    if (kIcon && (g_icons == 1 || layout_known)) {
+        int icon = item.icon.empty() ? -1 : phoenix_icon(item.icon);
+        *(uint16_t*)(out + kIcon) = icon >= 0 ? (uint16_t)icon : kMenuIconNone;
     }
     if (kVariant && (g_danger == 1 || layout_known)) out[kVariant] = item.danger ? 2 : 0;
     // Always written where known: a donor item may have been disabled itself.
@@ -575,13 +558,43 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_k
     c = Click{data, donor_vt, std::make_shared<std::function<void(uint64_t)>>(std::move(fn)), message, item.id};
 }
 
+// A donor's click closure as convert() takes it over: Rc data at +0x10 and its vtable at +0x18
+// {drop, size, align, call_once, call_mut, call}, the vtable and its calls inside Phoenix's image.
+// Checked once, on the first donor (Windows' offsets, also those of the Linux builds' item
+// constructor: `mov [item + 0x10], rc; lea rax, [rip + vtable]; mov [item + 0x18], rax`); anything
+// else turns plugin items off rather than swap a pointer that is not a vtable.
+int g_donor_ok = 0;   // 0 unchecked, 1 ok, -1 off
+bool in_image(uint64_t p) { return p >= (uint64_t)g_exe_lo_cm && p < (uint64_t)g_exe_hi_cm; }
+#ifndef __APPLE__
+bool read_vtable(const uint64_t* vt, uint64_t* buf /*6*/) {
+    SEH_TRY { memcpy(buf, vt, 6 * sizeof(uint64_t)); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+#else
+bool read_vtable(const uint64_t* vt, uint64_t* buf /*6*/) { return mac_safe_read(buf, vt, 6 * sizeof(uint64_t)); }
+#endif
+bool donor_ok(const uint8_t* out) {
+    if (g_donor_ok) return g_donor_ok > 0;
+    uint64_t data = *(const uint64_t*)(out + kData), vt = *(const uint64_t*)(out + kVtable), v[6];
+    bool ok = data > 0x10000 && in_image(vt) && read_vtable((const uint64_t*)vt, v) && (!v[0] || in_image(v[0])) &&
+              v[1] < 0x10000 && v[2] && v[2] <= 64 && !(v[2] & (v[2] - 1)) && in_image(v[3]) && in_image(v[4]) &&
+              in_image(v[5]);
+    g_donor_ok = ok ? 1 : -1;
+    if (!ok) vp_log("menu: a stock item's click is not an Rc<dyn Fn> at +%#zx/+%#zx, plugin menu items off", kData, kVtable);
+    return ok;
+}
+
 bool build_donor(uint8_t* out, uint8_t* arg) {
+    if (g_donor_ok < 0) return false;
     for (const char* id : kDonors) {
         int k = 0;
         while (k < kKinds && !(g_kind_seen[k] && g_kind_id[k] == id)) k++;
         if (k == kKinds) continue;
         call_build(out, arg, (uint8_t)k, g_kind_flag[k]);
-        if (*(uint64_t*)out == 2) return true;
+        if (*(uint64_t*)out == 2) {
+            if (donor_ok(out)) return true;
+            *(uint64_t*)out = kNone;   // the item leaks once
+            return false;
+        }
         // tag 1 (row/submenu) items are not donors; leave none and try the next kind
         *(uint64_t*)out = kNone;
     }
@@ -742,10 +755,16 @@ uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
 
 } // namespace
 
-int phoenix_icon(const std::string& name) {
+int phoenix_icon(const std::string& icon) {
     std::call_once(g_icon_once, load_icon_names);
     for (size_t i = 0; i < g_icon_names.size(); i++)
-        if (g_icon_names[i] == name) return (int)i;
+        if (g_icon_names[i] == icon) return (int)i;
+    if (!g_icon_names.empty()) {   // a plugin's mistake, or an icon this build no longer has: say so once
+        static std::mutex mu;
+        static std::set<std::string> told;
+        std::lock_guard<std::mutex> lk(mu);
+        if (told.size() < 50 && told.insert(icon).second) vp_log("menu: this build has no icon named %s", icon.c_str());
+    }
     return -1;
 }
 
@@ -771,8 +790,15 @@ void context_menu_note_item_size(size_t size) {
 
 // ui/nav_menus.cpp proved where a fresh item of its own keeps its label and id (on a build where it
 // calls the item constructor without the baseline's wrapper): use that if the message menu has not
-// learned the layout yet; false if what it learned differs.
-bool context_menu_adopt_layout(size_t label, size_t id) {
+// learned the layout yet; false if what it learned differs. The icon's offset comes with it where
+// the item size tells it, so plugin items have their icons before a message menu was ever open.
+bool context_menu_adopt_layout(size_t label, size_t id, const uint8_t* fresh, size_t size) {
+    size_t icon = menu_icon_by_size(size);
+    if (!kIcon && menu_fresh_has_no_icon(fresh, icon)) {
+        kIcon = icon;
+        g_icons = 1;
+        vp_log("menu: icon +%#zx from a nav menu item of %#zx bytes", kIcon, size);
+    }
     if (kLabel && kId) return kLabel == label && kId == id;
     kLabel = label;
     kId = id;
