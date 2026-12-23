@@ -18,6 +18,8 @@ int32_t role_colors_name(const char* kind, const char* name, size_t n) {
     return k == "mention:Ada" || k == "typing:Ada" || k == "roleHeader:Admins" ? 0x00ff00 : -1;
 }
 bool shiki_active() { return g_shiki; }
+static bool g_overlay = false;
+bool msglog_overlay() { return g_overlay; }
 bool shiki_code_color(const float* c, float* out) {
     if (c[0] != 0.25f) return false;
     memcpy(out, c, 16);
@@ -70,6 +72,10 @@ int main() {
         g_logger_on = false;
         check(!draw(t, plain), "not with MessageLogger off");
         g_logger_on = true;
+        g_overlay = true;
+        check(!draw(t, plain), "nor with the red overlay: its row is red instead");
+        check(draw(marked("hello", Edited), plain) != nullptr, "an old version is dimmed all the same");
+        g_overlay = false;
     }
     {   // an old version in the text: dimmed once, however often it is painted
         std::string t = marked("hello", Edited);

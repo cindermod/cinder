@@ -14,6 +14,8 @@ struct MsgLogStats {
 };
 
 void msglog_open(const std::filesystem::path& path);
+// Size at which the log file is moved to <name>.old (10 MB; the test makes it small).
+void msglog_set_log_limit(long bytes);
 bool msglog_wants(const std::string& t);
 // t = gateway event name, p/n = raw JSON of the whole frame.
 // Returns a replacement frame for Phoenix to parse instead, or "" to leave it alone.
@@ -22,6 +24,12 @@ MsgLogStats msglog_stats();
 // True once the paint hook is live: a deleted message's words get invisible red markers (Vencord
 // look); without it its content stays as it was and index.tsx draws a "deleted" label.
 void msglog_set_styled(bool on);
+// Vencord's deleteStyle "overlay", where message rows can be tinted (native.cpp says whether): deleted
+// messages keep their own colours on a red row. False: the red text, or index.tsx's label.
+void msglog_set_can_overlay(bool (*can)());
+bool msglog_overlay();
+// The colour behind a message's row, 0xRRGGBBAA, 0 for none. Cheap: asked for every row drawn.
+uint32_t msglog_row_tint(uint64_t id);
 // MESSAGE_UPDATE dispatch frame for a cached message with the given content, "" if not cached.
 std::string msglog_update_frame(const std::string& id, const std::string& content);
 

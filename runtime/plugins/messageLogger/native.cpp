@@ -7,12 +7,18 @@
 //               message bodies, and the helpers index.tsx calls (portable, macOS too)
 //   render.cpp  paint side: recolors the marked words (deleted = red, fallback history = faded)
 //   native.cpp  lets those helpers hand Phoenix a frame (clear a deleted message, toggle
-//               its red) through the gateway injection (Windows and macOS)
+//               its red) through the gateway injection (Windows and macOS), and tints the rows of
+//               deleted messages for the "Red overlay" style (Windows and Linux)
 //   index.tsx   the plugin's definition, settings, edit history drawing and context menu items
 #include "core/gateway.h"
 #include "plugins/messageLogger/logger.h"
 
 #include "core/log.h"
+
+#ifndef __APPLE__   // no message row hook there: the "deleted" label
+void click_actions_set_row_tint(uint32_t (*tint)(uint64_t message));   // ui/click_actions.cpp
+bool click_actions_rows();                                             // the same
+#endif
 
 namespace {
 
@@ -27,7 +33,13 @@ bool inject(const std::string& frame) {
 }
 
 struct Register {
-    Register() { msglog_set_injector(&inject, &gateway_can_inject); }
+    Register() {
+        msglog_set_injector(&inject, &gateway_can_inject);
+#ifndef __APPLE__
+        msglog_set_can_overlay(&click_actions_rows);
+        click_actions_set_row_tint(&msglog_row_tint);
+#endif
+    }
 } g_register;
 
 } // namespace

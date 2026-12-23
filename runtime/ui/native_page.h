@@ -28,6 +28,8 @@ bool modal_refresh_soon();
 // Wraps an AnyElement in a vertical flex div; `decorate` may change the div first (listeners).
 void* native_alloc(size_t align, size_t size);
 bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
+// For `decorate`: fills the div with a colour (0xRRGGBBAA). False: this build's style is not known.
+bool native_div_background(uint8_t* div, uint32_t rgba);
 // Same for an absolutely positioned element: the wrapper is absolute at the bottom of the parent,
 // full width and `height` tall (see native_page.cpp).
 // Phoenix's Div size, and wrapping one of its Divs in place in a column (to append under it).

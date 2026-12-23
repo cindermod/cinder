@@ -192,8 +192,9 @@ Translate sends the text to the translator you pick, and Dearrow sends the ids o
 ### Message history
 
 MessageLogger keeps its history in memory by default. Saving messages to `msglog.jsonl`, including
-direct messages, requires enabling file logging. Existing preferences and logs are preserved.
-Disable file logging to stop future writes.
+direct messages, requires enabling file logging. At 10 MB the file is renamed to `msglog.jsonl.old`,
+in place of the one before it, so only the newest records are kept. Disable file logging to stop
+future writes; the two files stay until you delete them.
 
 ## Where the signing key lives
 
