@@ -3,7 +3,7 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs
 
 const settings = new Map();
 let clock = 1000;
-async function session({ modal = true, bar = true } = {}) {
+async function session({ modal = true, bar = true, toasts = [] } = {}) {
     const slots = new Map(), tries = [], dialogs = [], closed = [], notices = [], notifications = [], links = [];
     const C = bootCinder({
         now: () => clock,
@@ -14,9 +14,10 @@ async function session({ modal = true, bar = true } = {}) {
         uiSet: (slot, json) => slots.set(slot, json),
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
         notify: (title, body, id) => notifications.push({ title, body, id }),
+        toast: text => { toasts.push(text); return true; },
         openUrl: url => links.push(url),
     });
-    const api = await bundle("@api/Notices", { imports: BOOT_IMPORTS });
+    const api = await bundle({ ts: `export * from "@api/Notices"; export { Settings } from "@api/Settings";` }, { imports: BOOT_IMPORTS });
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
     const tree = () => JSON.parse(slots.get("modal:" + dialogs[0]) || "null");
     // Time passes in steps of 50 ms.
@@ -110,6 +111,16 @@ check("system notification when both surfaces are missing", [s.notifications.len
 ok("notification includes welcome", s.notifications[0]?.body.includes("Welcome to Cinder"));
 s.C.notificationClick(s.notifications[0]?.id);
 check("a click on it: the guide, and seen", [s.links, settings.get(key)], [[guide], "true"]);
+
+// Notifications set to "never": a toast, which can't be clicked. It was on the screen, so it doesn't come at every start
+settings.clear();
+const toasts = [];
+s = await session({ modal: false, bar: false, toasts });
+s.api.Settings.notifications.useNative = "never";
+s.ready();
+await s.pass(12000);
+check("notifications off: a toast, and that is seen", [toasts.length, s.notifications.length, settings.get(key)], [1, 0, "true"]);
+s.api.Settings.notifications.useNative = "not-focused";
 
 // ---- Discord takes no window yet when it is connected
 settings.clear();
