@@ -167,6 +167,16 @@ struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
 struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
 struct alignas(16) InputBuf { uint8_t b[0x340]; };
 constexpr size_t kInput = 0x310;
+// TextInput sizes whose layout the finders prove (patcher TEXT_INPUT_SIZES): 0x310, and 0x328 on
+// canary 2.0.102155. A map without the field means 0x310 (cinder_field_opt's default below).
+constexpr bool text_input_size_ok(int64_t n) {
+    return (n == 0x310 || n == 0x328) && n > 0 && (uint64_t)n <= sizeof(InputBuf);
+}
+static_assert(text_input_size_ok((int64_t)kInput), "the size of a map without the field");
+static_assert(text_input_size_ok(0x310) && text_input_size_ok(0x328), "the proven sizes");
+static_assert(!text_input_size_ok(0x320) && !text_input_size_ok(0x340) && !text_input_size_ok(0) &&
+              !text_input_size_ok(-1) && !text_input_size_ok(INT64_MIN), "anything else: no text fields");
+static_assert(sizeof(InputBuf) >= 0x328, "InputBuf holds every TextInput the runtime builds");
 
 // SharedString with tag 0x18: a &'static str, never freed by Phoenix.
 struct SStr { uint8_t tag; uint8_t pad[7]; const char* ptr; size_t len; };
@@ -2857,7 +2867,19 @@ bool native_page_init(uint8_t* exe) {
     vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT);
     g_text_fields = g_fn[F_FIELD_NEW] && g_fn[F_FIELD_TEXT] && g_fn[F_INPUT_NEW] && g_fn[F_INPUT_PLACEHOLDER] &&
                     g_fn[F_CHILD_INPUT] && g_fn[F_ENTITY_GET];
-#ifndef _WIN32
+#ifdef _WIN32
+    // TextInput is opaque here (InputBuf holds it); the finders prove where TextInput::new puts
+    // the entity and the placeholder for each size they write. 0x310 when the map has no field
+    // (maps made before the field existed); 0x328 on canary 2.0.102155 (grown at the end).
+    if (g_text_fields) {
+        int64_t ti = cinder_field_opt("ui_text_input_size", (int64_t)kInput);
+        if (!text_input_size_ok(ti)) {
+            vp_log("native page: TextInput is %#llx bytes on this build, a size not proven, no text fields",
+                   (unsigned long long)ti);
+            g_text_fields = false;
+        }
+    }
+#else
     if (g_text_fields && cinder_field("ui_text_input_size", -1) != (int64_t)kInput) {
         vp_log("native page: TextInput is not %#zx bytes on this build, no text fields", kInput);
         g_text_fields = false;
