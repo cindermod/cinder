@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <MinHook.h>
 #include <intrin.h>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -68,9 +69,22 @@ static void* phoenix_new(void* out, const char*, size_t, uint8_t colour, void*, 
     ((uint8_t*)out)[0x58] = 0xff;
     return out;
 }
-static void phoenix_dismiss(void*, void*, void*, void*) { g_own_dismissals++; }
-
-void vp_log(const char*, ...) {}
+static void phoenix_dismiss(void* self, void*, void*, void*);
+static std::string g_log;
+void vp_log(const char* f, ...) {
+    char line[300];
+    va_list v;
+    va_start(v, f);
+    vsnprintf(line, sizeof line, f, v);
+    va_end(v);
+    g_log += std::string(line) + "\n";
+}
+// How often the log has that text.
+static int logged(const std::string& text) {
+    int n = 0;
+    for (size_t at = g_log.find(text); at != std::string::npos; at = g_log.find(text, at + 1)) n++;
+    return n;
+}
 void native_page_request_redraw() {}
 bool cinder_smolstr_make(void* out, const char* p, size_t n) {
     memset(out, 0, 24);
@@ -110,15 +124,32 @@ static NOINLINE void renderer_get(get_t get, void* out, uint64_t a, uint64_t b) 
 }
 static NOINLINE uint64_t probe(void*, uint64_t, uint64_t, void*) { g_bar_call = (uint8_t*)_ReturnAddress(); return 0; }
 
+// Discord's other look-ups (as in 2.0.101989): its list of notices asks whether there is one, and so does an update.
+static NOINLINE bool list_has(uint64_t a, uint64_t b) {
+    static int app;
+    ShownNotice n;
+    uint64_t r = ((get_t)g_hooks.at(f_get))(&n, a, b, &app);
+    g_after = g_after + r + 2;
+    return n.text.cap != kNone;
+}
+// The Dismiss click of a notice of Discord's own: looks it up, then empties the slot.
+static void phoenix_dismiss(void* self, void*, void*, void*) {
+    const uint64_t* s = (const uint64_t*)self;
+    g_own_dismissals++;
+    list_has(s[0], s[1]);
+    g_slot.erase({s[0], s[1]});
+}
+
 struct Account { uint64_t a, b; };
 static const Account A{1, 10}, B{1, 20};
 struct Bar { std::string text, button; int colour = -1; void* data = nullptr; void* const* vtable = nullptr; };
 
-// Draws the bar of an account a few frames long; what it shows then.
+// Draws the bar of an account a few frames long; what it shows then. The renderer is only called for a slot with a notice.
 static Bar look(Account who) {
     Bar bar;
     for (int frame = 0; frame < 4; frame++) {
         bar = {};
+        if (!list_has(who.a, who.b)) continue;
         ShownNotice n;
         renderer_get((get_t)g_hooks.at(f_get), &n, who.a, who.b);
         if (n.text.cap == kNone) continue;
@@ -225,7 +256,8 @@ int main() {
     CHECK(bar.text == "Failed to launch game" && bar.colour == 4);
     dismiss(B);
     CHECK(g_own_dismissals == 1);
-    CHECK(g_slot.count({B.a, B.b}) == 1);   // (Phoenix's own click, stubbed here, would clear it)
+    CHECK(g_slot.count({B.a, B.b}) == 0);   // (nothing of Cinder's went in while Phoenix emptied it)
+    CHECK(look(B).text == "stopped");
     bar = look(A);
     CHECK(bar.text == "stopped" && bar.colour == 3);
     CHECK(events().empty());
@@ -360,6 +392,32 @@ int main() {
     CHECK(look(B).text == "for B");
     CHECK(look(A).text == "private");
     look(C);
+
+    // Nobody looks the slot up, as before Discord draws anything: it waits, and is there once somebody does
+    reset();
+    g_log.clear();
+    notice_show(1, "one", "", 5, NoticeStay::any_account);
+    CHECK(logged("notice: #1 waits for the bar") == 1 && logged("notice: shown") == 0);
+    CHECK(!list_has(A.a, A.b));   // (the look-up that put it there was told what was there before)
+    CHECK(logged("notice: shown #1") == 1 && logged("is drawn") == 0);
+    CHECK(look(A).text == "one" && look(A).text == "one");
+    CHECK(logged("notice: #1 is drawn") == 1);
+    // The log says why one doesn't come: once each
+    reset();
+    g_log.clear();
+    g_slot[{A.a, A.b}] = {"Failed to launch game", ""};
+    notice_show(1, "one", "", 5, NoticeStay::any_account);
+    look(A); look(A);
+    CHECK(logged("notice: #1 waits, a notice of Discord's is up") == 1 && logged("shown") == 0);
+    notice_clear(1);
+    CHECK(logged("notice: #1 taken back before it was in the bar") == 1);
+    reset();
+    g_log.clear();
+    look(A);   // (accounts 10 and 20 are connected, the scope is known to be one)
+    notice_show(1, "for B", "", 5, NoticeStay::this_account, 20);
+    CHECK(look(A).text.empty() && look(A).text.empty());
+    CHECK(logged("notice: #1 waits, it isn't for the account of this bar") == 1 && logged("shown") == 0);
+    CHECK(look(B).text == "for B");
 
     for (std::string* s : g_strings) delete s;
     printf("notice_native: %d checks, %d failed\n", g_checks, g_fail);

@@ -4,8 +4,10 @@
 // Phoenix 2.0.101321 keeps one free-text notice, the "shown notice" (shown_notice.rs; Phoenix only
 // uses it for "Failed to launch game", in red with a Dismiss button), in an App-global slot per
 // account scope (a, b):
-//   shown_notice_get (0x72e0f72): (Option<ShownNotice>* out, a, b, App*), a clone of the slot. The
-//     window's notice list calls it every frame, so a detour learns (a, b) and whether ours is up.
+//   shown_notice_get (0x72e0f72): (Option<ShownNotice>* out, a, b, App*), a clone of the slot. Its callers (2.0.101989):
+//     the window's list of notices (is there one? then it's an entry of the list), the renderer below (only for that
+//     entry, so never for an empty slot), the Dismiss click, and an update that only asks whether there is one. All have
+//     the App (the UI thread), work with the clone and hold nothing of the slot. So a detour learns (a, b) from any of them.
 //   shown_notice_set (0x72e0ee1): (a, b, ShownNotice* moved, App*), stores it and refreshes windows.
 //   shown_notice_clear (0x72e10c0): ({u32 1, pad, a, b}*, u8, App*), empties that scope's slot.
 //   ShownNotice (0x30): String text {cap, ptr, len}; Option<String> key (unused by Phoenix: Cinder
@@ -20,7 +22,7 @@
 // and the second button is added; Dismiss is the close button. Dismissing Cinder's notice clears
 // it without Phoenix's own dismiss (which reports a game-launch failure event).
 // Discord empties the slot when it likes (opening a server is enough), and its own notices go over Cinder's. So Cinder
-// keeps its notices itself (g_notes) and looks at each bar when it is drawn: an empty one gets the notice that belongs
+// keeps its notices itself (g_notes) and looks at a slot when Discord looks it up: an empty one gets the notice that belongs
 // there (back), one with a notice of Discord's is left alone. A notice ends when the user closes it, when it is taken
 // back (notice_clear), or when Discord goes on emptying a slot right after Cinder filled it (lost()).
 // Each account has its slot: which notice may be in which one says NoticeStay.
@@ -80,6 +82,8 @@ struct Note {
     bool again = false;          // said once more, before it ended: stays closed where it was closed, but for the bar that is up
     bool bound = false;          // this_account: in the bar of scope (a, b)
     uint64_t a = 0, b = 0;
+    // Each is in the log once, so that it says why a notice wasn't seen:
+    bool put = false, drawn = false, said_other = false, said_account = false;
 };
 std::mutex g_mu;
 std::vector<Note> g_notes;       // (g_mu) those that didn't end yet, the oldest first
@@ -209,13 +213,37 @@ bool lost(Slot& s, uint64_t now) {
     return false;
 }
 
-// This account's bar is being drawn, and held that notice. Puts the one there that belongs there, for the next frame.
-void drawn(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
+// Why a notice that was in no slot yet doesn't come into this one.
+void say_waiting(const Slot& s, bool discords) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (Note& n : g_notes) {
+        if (n.put) continue;
+        if (discords && !n.said_other) {
+            n.said_other = true;
+            vp_log("notice: #%llu waits, a notice of Discord's is up", (unsigned long long)n.id);
+        } else if (!discords && !n.said_account && !belongs(n, s)) {
+            n.said_account = true;
+            vp_log("notice: #%llu waits, it isn't for the account of this bar", (unsigned long long)n.id);
+        }
+    }
+}
+
+void say_drawn(uint64_t id) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Note* n = find_note(id);
+    if (!n || n->drawn) return;
+    n->drawn = true;
+    vp_log("notice: #%llu is drawn", (unsigned long long)id);
+}
+
+// Discord looked this account's slot up, and it held that notice. Puts the one there that belongs there, for the next frame.
+void looked_up(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
     Slot& s = slot_of(a, b);
     const uint64_t now = GetTickCount64();
     if (what == Holds::other) {   // Discord's own: Cinder's waits until the bar is free
         s.id = 0;
         s.next_at = 0;
+        say_waiting(s, true);
         return;
     }
     if (what == Holds::nothing && s.id) {
@@ -227,6 +255,7 @@ void drawn(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
     }
     if (what == Holds::ours) s.id = id;
     if (!g_scope_is_account) g_scope_is_account = cinder_js_account_connected(a) || cinder_js_account_connected(b);
+    say_waiting(s, false);
     Note n{};
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -248,7 +277,7 @@ void drawn(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
                 f.fresh = false;
             }
         }
-        p->bound = true;
+        p->bound = p->put = true;
         p->a = a;
         p->b = b;
         n = *p;
@@ -268,16 +297,17 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
         t_busy = false;
     }
     uint64_t r = g_get_orig(out, a, b, app);
+    uint64_t id;
+    const Holds what = holds(out, &id);
     if ((uint8_t*)_ReturnAddress() == g_render_ret) {
-        uint64_t id;
-        const Holds what = holds(out, &id);
         t_rendering = id;
+        if (id) say_drawn(id);
         cinder_js_notice_scope(a, b);
-        if (!t_busy && app) {
-            t_busy = true;
-            drawn(a, b, what, id, app);
-            t_busy = false;
-        }
+    }
+    if (!t_busy && app) {
+        t_busy = true;
+        looked_up(a, b, what, id, app);
+        t_busy = false;
     }
     return r;
 }
@@ -322,7 +352,12 @@ void* hook_new(void* out, const char* id, size_t id_len, uint8_t colour, void* t
 
 void hook_dismiss(void* self, void* event, void* window, void* app) {
     Slot* s = find_slot(((uint64_t*)self)[0], ((uint64_t*)self)[1]);
-    if (!s || !s->id) return g_dismiss_orig(self, event, window, app);   // Phoenix's own notice
+    if (!s || !s->id) {   // Phoenix's own notice. It looks the slot up and then empties it: nothing goes in between
+        t_busy = true;
+        g_dismiss_orig(self, event, window, app);
+        t_busy = false;
+        return;
+    }
     uint64_t id = s->id;
     uint64_t sel[3] = {1, s->a, s->b};
     s->id = 0;
@@ -388,7 +423,8 @@ void notice_show(uint64_t id, const std::string& text, const std::string& button
         g_ended.erase(std::remove(g_ended.begin(), g_ended.end(), id), g_ended.end());
         g_notes.push_back({id, utf8_cut(text, 2000), utf8_cut(button, 100), colour < 0 || colour > 12 ? 0 : colour, stay, account, true, again});
     }
-    native_page_request_redraw();   // the bar takes it when it is drawn
+    vp_log("notice: #%llu waits for the bar", (unsigned long long)id);
+    native_page_request_redraw();   // it goes in when Discord looks the slot up
 }
 
 void notice_clear(uint64_t id) {
@@ -397,6 +433,7 @@ void notice_clear(uint64_t id) {
         std::lock_guard<std::mutex> lk(g_mu);
         for (size_t i = g_notes.size(); i--;)
             if (!id || g_notes[i].id == id) {
+                if (!g_notes[i].put) vp_log("notice: #%llu taken back before it was in the bar", (unsigned long long)g_notes[i].id);
                 g_ended.push_back(g_notes[i].id);
                 g_notes.erase(g_notes.begin() + i);
             }

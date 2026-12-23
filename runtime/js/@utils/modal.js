@@ -25,6 +25,7 @@
 // from @components/Button.
 
 import { addSlotRenderer, removeSlotRenderer, renderAll } from "cinder/ui";
+import { setTimeout } from "cinder/timers";
 
 const C = globalThis.__cinder;
 const N = globalThis.__native;
@@ -48,6 +49,22 @@ function cleanup(key) {
 // From the native side: Phoenix closed the modal (closeModal, or a click on the backdrop).
 C.modalClosed = key => cleanup(String(key));
 
+const noWindows = () => console.warn("[Cinder] openModal: modals are not available on this Phoenix build yet");
+
+// Whether Phoenix took the modal.
+function tryOpen(key, render, options, owner) {
+    const props = { transitionState: ModalTransitionState.ENTERED, onClose: () => closeModal(key) };
+    const renderer = () => render(props);
+    // The modal renders (and its onCloseCallback runs) under the owner that opened it.
+    open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, owner });
+    addSlotRenderer("modal:" + key, renderer);
+    renderAll();   // the tree is ready before Phoenix first draws the modal
+    if (N.modalOpen?.(key)) return true;
+    open.delete(key);
+    removeSlotRenderer("modal:" + key, renderer);
+    return false;
+}
+
 /**
  * Opens a modal. render(props) returns its content; props.onClose closes it.
  * options: { modalKey, onCloseRequest, onCloseCallback }. Returns the modal's key.
@@ -55,17 +72,54 @@ C.modalClosed = key => cleanup(String(key));
 export function openModal(render, options = {}) {
     const key = String(options?.modalKey ?? `m${nextKey++}`);
     if (open.has(key)) return key;
-    const props = { transitionState: ModalTransitionState.ENTERED, onClose: () => closeModal(key) };
-    const renderer = () => render(props);
-    // The modal renders (and its onCloseCallback runs) under the owner that opened it.
-    open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, owner: C.currentOwner() });
-    addSlotRenderer("modal:" + key, renderer);
-    renderAll();   // the tree is ready before Phoenix first draws the modal
-    if (!N.modalOpen?.(key)) {
-        open.delete(key);
-        removeSlotRenderer("modal:" + key, renderer);
-        console.warn("[Cinder] openModal: modals are not available on this Phoenix build yet");
-    }
+    if (!tryOpen(key, render, options, C.currentOwner())) noWindows();
+    return key;
+}
+
+// Discord can be connected (CONNECTION_OPEN) before it has drawn anything, and it takes no modal until then. So what
+// opens by itself at the start waits for that: a try every TRY_MS, TRIES more times. Builds without modals never take one.
+const TRY_MS = 250, TRIES = 40;
+const waiting = new Set();   // the keys that wait
+// Phoenix can still drop one that it took: it waits up to 2 s for the workspace (ui/modal.cpp) and then only says "closed",
+// as for a click beside it. So one that closes this early without its own buttons doesn't count as seen.
+const UNSURE_MS = 3000;
+let gaveUp = false;          // waited in vain once: the next ones get one try
+
+/**
+ * Cinder's: openModal for one that opens by itself at the start. options, besides openModal's: onOpen() when Phoenix took
+ * it; onUnavailable() when it didn't in time (say it another way); stillWanted(), asked before each try: false ends the wait.
+ * onCloseCallback(seen): seen is false when it may never have been on the screen (see UNSURE_MS).
+ * One that waits or is open under the same modalKey isn't opened twice. A plugin's wait ends when the plugin is switched off.
+ */
+export function openModalWhenReady(render, options = {}) {
+    const key = String(options.modalKey ?? `m${nextKey++}`);
+    if (open.has(key) || waiting.has(key)) return key;
+    const owner = C.currentOwner(), start = C.startOf(owner);
+    let left = gaveUp ? 0 : TRIES, seen = false;
+    const content = props => render({ ...props, onClose() { seen = true; props.onClose(); } });
+    const taken = { ...options, onCloseCallback: () => options.onCloseCallback?.(seen) };
+    const attempt = () => {
+        waiting.delete(key);
+        if (options.stillWanted && !C.runAs(owner, options.stillWanted)) return;
+        if (open.has(key)) return;
+        if (tryOpen(key, content, taken, owner)) {
+            setTimeout(() => { seen = true; }, UNSURE_MS);
+            if (left < TRIES && !gaveUp) console.info(`[Cinder] a window had to wait for Discord, opened at try ${TRIES - left + 1}`);
+            if (options.onOpen) C.runAs(owner, options.onOpen);
+        } else if (left > 0) {
+            left--;
+            waiting.add(key);
+            setTimeout(() => {
+                if (C.startOf(owner) === start) attempt();
+                else waiting.delete(key);
+            }, TRY_MS);
+        } else {
+            gaveUp = true;
+            noWindows();
+            if (options.onUnavailable) C.runAs(owner, options.onUnavailable);
+        }
+    };
+    attempt();
     return key;
 }
 
@@ -84,6 +138,8 @@ export function closeAllModals() {
 }
 
 export function hasModalOpen(key) { return open.has(String(key)); }
+// (Cinder's) Whether it waits in openModalWhenReady.
+export function isModalWaiting(key) { return waiting.has(String(key)); }
 
 export function openMediaModal() {
     console.warn("[Cinder] openMediaModal is not available on Phoenix");

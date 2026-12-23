@@ -7,7 +7,7 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.
 
 const saved = new Map();
 async function session(off, { bar = true } = {}) {
-    const notices = [], notifications = [], started = [];
+    const ids = [], notices = [], notifications = [], started = [];
     globalThis.startedHere = started;
     const C = bootCinder({
         now: () => 1000,
@@ -16,8 +16,8 @@ async function session(off, { bar = true } = {}) {
         pluginEnabled: (p, def) => typeof off?.plugins?.[p] === "string" ? false : saved.has(p + ".enabled") ? saved.get(p + ".enabled") === "true" : def,
         settingGet: (p, k) => saved.get(p + "." + k),
         settingSet: (p, k, v) => { saved.set(p + "." + k, v); return true; },
-        noticeShow: (id, text) => { if (bar) notices.push(text); return bar; },
-        notify: (title, body) => notifications.push(body),
+        noticeShow: (id, text) => { if (bar) { notices.push(text); ids.push(id); } return bar; },
+        notify: (title, body, id) => { notifications.push(body); ids.push(id); },
     });
     await bundle({ ts: `
         import definePlugin from "@utils/types";
@@ -32,7 +32,7 @@ async function session(off, { bar = true } = {}) {
     C.sync();
     const page = Object.fromEntries(JSON.parse(C.describe()).map(p => [p.name, p]));
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "100000000000000001", username: "alice" } } }));
-    return { C, notices, notifications, started, page, ready };
+    return { C, ids, notices, notifications, started, page, ready };
 }
 const fresh = (more = {}) => {
     saved.clear();
@@ -62,12 +62,24 @@ check("one notice: the plugins that were on, and what isn't protected", s.notice
     ["This version of Discord broke Pins, Quiet and Dots, so they are off for now and come back by themselves. Not protected until then: that you are typing (Quiet)."]);
 check("the switches are still saved as on", ["Pins", "Quiet", "Dots"].map(p => saved.get(p + ".enabled")), ["true", "true", "true"]);
 
+check("shown isn't told: a bar can be missed", saved.get("Cinder.offTold"), undefined);
+s = await session({ plugins: { Pins: "", Quiet: "" }, features: { "text.typing": "" } });
+s.ready();
+check("not closed: again at the next start", s.notices.length, 1);
+s.C.noticeEvent(s.ids[0], "gone");
+check("taken away by Discord: not told", saved.get("Cinder.offTold"), undefined);
+s = await session({ plugins: { Pins: "", Quiet: "" }, features: { "text.typing": "" } });
+s.ready();
+s.C.noticeEvent(s.ids[0], "close");
+s.ready();
+check("closed: not again in this session", s.notices.length, 1);
 s = await session({ plugins: { Pins: "", Quiet: "" }, features: { "text.typing": "" } });
 s.ready();
 check("not again at the next start", s.notices, []);
 s = await session({ plugins: { Pins: "", Quiet: "", Fine: "" }, features: { "text.typing": "" } });
 s.ready();
 check("a new one is told alone", s.notices, ["This version of Discord broke Fine, so it is off for now and comes back by itself."]);
+s.C.noticeEvent(s.ids[0], "close");
 s = await session();
 s.ready();
 check("list gone: all on again, nothing to say", [s.started.toSorted(), s.notices, saved.get("Cinder.offTold")], [["Fine", "NoTrack", "Pins", "Quiet"], [], "[]"]);
@@ -79,6 +91,7 @@ fresh();
 s = await session({ plugins: { Pins: "" } }, { bar: false });
 s.ready();
 ok("no notice bar: a notification", s.notifications.length === 1 && s.notifications[0].includes("Pins"));
+check("... told when it was clicked", [saved.get("Cinder.offTold"), (s.C.notificationClick(s.ids[0]), saved.get("Cinder.offTold"))], [undefined, '["Pins"]']);
 
 for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins: 1 } }, null]) {
     fresh();
