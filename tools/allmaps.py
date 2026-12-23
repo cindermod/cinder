@@ -48,6 +48,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hostinfo  # noqa: E402
 import mapai  # noqa: E402
+import mapbehind  # noqa: E402
 import mapfix  # noqa: E402
 import mapimpact  # noqa: E402
 import maplook  # noqa: E402
@@ -408,6 +409,8 @@ def scan(t, root, run, args, stock, run_worker, **fix):
     if answer.get("map"):
         answer["found"] = _read_json(answer["map"])
         answer["debug"] = _read_text(answer["map"][:-len(".json")] + ".debug.jsonc")
+        if not fix.get("edits") and not fix.get("given"):      # an AI's work in it: not this checkout's finders alone
+            answer["made_by"] = mapbehind.records(os.path.dirname(answer["map"])).get(t["name"], (None,))[0]
     return answer | {"peak_mb": peak}
 
 
@@ -510,6 +513,7 @@ def _put_away(t, answer, root, run):
         old = _read_map(root.maps, name)
         if old and mapimpact.same(m, old) and (not old.get("signature") or _signed(old)) and (not t.get("ai") or mapverify.ai_ok(old)[0] and "ai" in old["checks"]):
             t.update(result="same", signed=_signed(old))
+            _note_finders(root, name, old, answer.get("made_by"), run)        # they say the same as that map
             return
         if old and old.get("signature"):
             t["notes"].append("The map it replaces was signed (it is in replaced/). The new one needs a signature.")
@@ -519,10 +523,18 @@ def _put_away(t, answer, root, run):
     put(files | {os.path.join(folder, name): text}, root.replaced, run)
     if t["result"] == "made" and answer.get("excerpts"):
         write_own(os.path.join(root.excerpts, name), json.dumps({"build": t["build"], "symbols": answer["excerpts"]}) + "\n", run)
+    if t["result"] == "made":
+        _note_finders(root, name, m, answer.get("made_by"), run)
     try:
         root.write_indexes(run)
     except (OSError, NotOurs) as e:
         t["notes"].append(f"The map is in its place, but index.json isn't up to date: {e}. The next run writes it.")
+
+
+def _note_finders(root, name, m, made_by, run):
+    """Note in maps/finders.txt which finders made the map, for the check before a release (tools/mapbehind.py)."""
+    if made_by or name in mapbehind.records(root.maps):
+        write_own(os.path.join(root.maps, mapbehind.FINDERS), mapbehind.noted(root.maps, name, m, made_by), run)
 
 
 # --- with --ai

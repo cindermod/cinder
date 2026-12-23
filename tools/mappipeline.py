@@ -15,7 +15,8 @@ build: runs the patcher's scan on a stock Discord into a temp folder, makes the 
 files in memory, and every stock hash, every edit's old bytes, every patched hash and every symbol's
 head must match. The map's status is "verified-static" when they all do, else "experimental", and
 checks.static says why. It writes DIR/<channel>-<platform>-<arch>-<build>.json (unsigned), its
-.debug.jsonc and DIR/index.json. It never overwrites a signed map.
+.debug.jsonc, DIR/index.json and DIR/finders.txt (which finders made it: tools/mapbehind.py). It never
+overwrites a signed map.
 
 fetch: Discord's manifest feed (tools/discord_manifests.py) for the latest build of every channel,
 platform and arch; for each one an adapter (tools/mapplatforms.py) can scan, the full .distro
@@ -58,6 +59,7 @@ import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
 import discord_manifests as dm  # noqa: E402
 import ed25519  # noqa: E402
 from mapapply import made, map_name, not_looked_for  # noqa: E402
+import mapbehind  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import mapshape  # noqa: E402
@@ -222,6 +224,7 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
     if work is None:
         work = tmp = tempfile.mkdtemp(prefix="cinder-map-")
     os.makedirs(work, exist_ok=True)
+    made_by = mapbehind.finders(platform)       # before the scan: the files may change while it runs
     try:
         with timer.phase(target, "scan"):
             folder = scan(stock, work)
@@ -240,6 +243,7 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
                 m["discord"]["app_build"] = info["app_build"]
             pm.check_plain(m)
             path = write_map(m, out, info, folder)
+            mapbehind.record(out, os.path.basename(path), m, made_by)
             note["note"] = f"{len(m.get('symbols', {}))} symbols, {len(m.get('fields', {}))} fields, {m['status']}"
     finally:
         if tmp:

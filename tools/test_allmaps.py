@@ -146,6 +146,24 @@ def test_changed_finders_make_the_map_again_and_an_equal_one_keeps_its_signature
     assert results(w.run(*only)[1]) == {WIN: "same"}
 
 
+def test_the_maps_say_which_finders_made_them(tmp_path, monkeypatch):
+    """maps/finders.txt, which the check before a release reads. A scan with somebody's fix in it says nothing."""
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, scan=lambda t: {"found": a_map(t, w.symbols), "made_by": w.made_by})
+    only, name = ("--channels", "stable", "--platforms", "win", "--arches", "x64"), "stable-win-x64-2.0.9.json"
+    w.symbols, w.made_by = CORE | PINS, "a" * 64
+    folder = os.path.join(w.root, "maps")
+    w.run(*only)
+    assert am.mapbehind.records(folder) == {name: ("a" * 64, am.mapbehind.says(w.read(name)))}
+    monkeypatch.setattr(am.mapbehind, "finders", lambda platform: w.made_by)
+    good, bad = am.mapbehind.fresh([folder])
+    assert list(good) == [name] and bad == []
+    w.finders, w.made_by = "finders 2", "b" * 64                # newer finders say the same: that map counts for them, too
+    assert results(w.run(*only)[1]) == {WIN: "same"} and am.mapbehind.records(folder)[name][0] == "b" * 64
+    assert list(am.mapbehind.fresh([folder])[0]) == [name] and w.maps("replaced") == []
+    w.finders, w.symbols, w.made_by = "finders 3", CORE, None   # another map, by finders with a fix in them
+    assert results(w.run(*only)[1]) == {WIN: "made"} and am.mapbehind.records(folder) == {}
+
+
 def test_a_map_signed_with_another_key_is_made_again(tmp_path, monkeypatch):
     """After the map key was replaced: also when nothing else changed and the new map says the same."""
     w = World(tmp_path, monkeypatch, {WIN: "2.0.9"})
@@ -295,6 +313,7 @@ def test_make_unpacks_runs_the_worker_and_gives_the_space_back(tmp_path):
         os.makedirs(spec["out"])
         path = os.path.join(spec["out"], "m.json")
         json.dump(a_map(t), open(path, "w"))
+        am.mapbehind.record(spec["out"], t["name"], a_map(t), "c" * 64)
         json.dump({"map": path, "phases": {"scan": 2}}, open(os.path.join(job, "answer.json"), "w"))
         return 0, 123
 
@@ -302,6 +321,17 @@ def test_make_unpacks_runs_the_worker_and_gives_the_space_back(tmp_path):
     assert a["again"] and "cut off" in a["error"] and len(am.runs(root.work, "package")) == 1
     a = am.make(t, root, run, args, download, works)            # goes on from a copy, in a folder of its own
     assert a["found"]["discord"]["build"] == "2.0.9" and a["peak_mb"] == 123 and a["phases"]["scan"] == 2 and asked == [0, 500]
+    assert a["made_by"] == "c" * 64
+
+    def scans(cmd, log, timeout):
+        out = json.load(open(cmd[-1]))["out"]
+        os.makedirs(out)
+        json.dump(a_map(t), open(os.path.join(out, "m.json"), "w"))
+        am.mapbehind.record(out, t["name"], a_map(t), "c" * 64)
+        json.dump({"map": os.path.join(out, "m.json")}, open(os.path.join(os.path.dirname(cmd[-1]), "answer.json"), "w"))
+        return 0, 1
+    for fix, by in (({}, "c" * 64), ({"edits": [{}]}, None), ({"given": {"x": 1}}, None)):
+        assert am.scan(t, root, run, args, a["stock"], scans, **fix).get("made_by") == by        # with a fix, not these finders alone
     exe = os.path.join(run, "stable-win-x64-2.0.9", "stock", "Discord", "phoenix-2.0.9", "Discord.exe")
     assert os.path.getsize(exe) == 0 and os.path.getsize(os.path.join(run, "stable-win-x64-2.0.9-scan", "copy")) == 5000
     # the next run uses the package that is there, and says why a worker gave no answer
