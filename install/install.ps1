@@ -1307,11 +1307,23 @@ function Allow([string]$Build, [string]$By) {
     $script:LCfg['allowed'] = $a
 }
 
+# Reads launcher.json again: it can have changed during a download or a question. $false: it can't be read now, or
+# is gone, and then nothing older may be written over it.
+function Reload-Settings {
+    for ($n = 0; $n -lt 4; $n++) {
+        if ($n) { Start-Sleep -Milliseconds 200 }
+        $now = Read-Json $script:LauncherCfg
+        if ($null -ne $now) { $script:LCfg = To-Hash $now; return $true }
+    }
+    return $false
+}
+
 # Downloads the Discord $Build that Cinder installs itself. The pause and the pin are for the one that runs now, so
 # they go only once $Build is there. $Pause: the build that Cinder is paused for then.
 function Get-NewDiscord([string]$Build, [string]$Pause) {
     Update-OwnedPhoenix
     if (-not (Phoenix-Builds $script:Phx | Where-Object { $_.Version -eq $Build })) { return }
+    if (-not (Reload-Settings)) { Say "Cinder's settings can't be read now, so they stay as they are."; return }
     $script:LCfg.Remove('pin')
     if ($Pause) { $script:LCfg['paused'] = $Pause } else { $script:LCfg.Remove('paused') }
     Save-Json $script:LauncherCfg $script:LCfg
@@ -3167,6 +3179,8 @@ function Do-CheckUpdate {
             "Skip this Discord update for now (keep Discord $current with Cinder)",
             'Update Discord and uninstall Cinder') + @(if ($try) { 'Update Discord and try it with Cinder (some plugins may not work)' }))
     }
+    # (the question can have been open for long)
+    if ($choice -ne 3 -and -not (Reload-Settings)) { Fail "Cinder's settings can't be read now, so your answer was not saved. Cinder asks again later." }
     $cfg = $script:LCfg
     switch ($choice) {
         1 {

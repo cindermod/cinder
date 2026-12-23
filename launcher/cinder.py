@@ -1430,18 +1430,22 @@ CHECK_TIMEOUT = 3600   # seconds an install.ps1 -CheckUpdate may take, with its 
 def run_check_update(script, wait=0):
     """check_update(script), one at a time, or the user would be asked twice. script: its path, or a
     function that says it (None: no check is needed any more) once no other check runs. While another
-    one runs, this starts none and returns None, after at most `wait` seconds for that one's end."""
-    lock = os.path.join(CINDER_HOME, "check.lock")
-    try:
-        with single_instance(lock, timeout=0):
-            script = script() if callable(script) else script
-            return check_update(script) if script else None
-    except TimeoutError:
-        log.info("another check of Discord's version is running")
-    if wait:
-        with contextlib.suppress(TimeoutError), single_instance(lock, timeout=wait):
-            pass
-    return None
+    one runs, this starts none and returns None, after at most `wait` seconds for that one's end.
+    Without a lock that can be opened it checks all the same: a question asked twice is better than none."""
+    path = os.path.join(CINDER_HOME, "check.lock")
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(single_instance(path, timeout=0))
+        except TimeoutError:         # (an OSError too, so it comes first)
+            log.info("another check of Discord's version is running")
+            if wait:
+                with contextlib.suppress(OSError):
+                    held.enter_context(single_instance(path, timeout=wait))
+            return None
+        except OSError as e:
+            log.warning("checking Discord's version without %s: %s", path, e)
+        script = script() if callable(script) else script
+        return check_update(script) if script else None
 
 
 def check_update(script):

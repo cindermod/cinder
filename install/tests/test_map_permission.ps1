@@ -10,7 +10,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -and ((Get-CimInstance Win32_ComputerSystem).
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
-foreach ($name in 'Version-Ge', 'Needs-NewCinder', 'Older-Release', 'Compat', 'Supported', 'To-Hash', 'Allowed-By', 'Allow', 'Get-NewDiscord', 'Pin-Works', 'Do-CheckUpdate') {
+foreach ($name in 'Version-Ge', 'Needs-NewCinder', 'Older-Release', 'Compat', 'Supported', 'To-Hash', 'Allowed-By', 'Allow', 'Reload-Settings', 'Get-NewDiscord', 'Pin-Works', 'Do-CheckUpdate') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -20,19 +20,28 @@ function Find-Phoenix { }
 function Phoenix-Builds($Dir) { foreach ($v in $script:There) { [pscustomobject]@{ Name = "phoenix-$v"; Version = $v } } }
 function Test-Path { return $true }   # (what Phoenix-Builds says is there)
 function Say($Text) { $script:Said += $Text }
-function Save-Json($Path, $Value) { }
+# launcher.json ('L') is kept as text, so what is compared below is what was saved. $script:Meanwhile: what somebody else
+# does to it during the download ('download') or the question ('question'): updates off, or it can't be read any more.
+function Save-Json($Path, $Value) { if ($Path -eq 'L') { $script:File = $Value | ConvertTo-Json -Depth 6 } }
+function Read-Json($Path) { if ($Path -eq 'L' -and -not $script:Held) { return $script:File | ConvertFrom-Json } }
+function Start-Sleep { }
+function Fail($Text) { $script:Did += 'failed'; throw $Text }
+function Meanwhile($When) {
+    if ($script:Meanwhile -eq "$When, updates off") { $h = To-Hash ($script:File | ConvertFrom-Json); $h['updates'] = 'off'; Save-Json 'L' $h }
+    if ($script:Meanwhile -eq "$When, unreadable") { $script:Held = $true }
+}
 function Gui-Note($Text) { $script:Did += 'told' }
 function Do-Uninstall { $script:Did += 'uninstall' }
 function Do-Install { $script:Did += 'install' }
 function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = '2.0.8' } }
-function Update-OwnedPhoenix { $script:Did += 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
+function Update-OwnedPhoenix { $script:Did += 'download'; Meanwhile 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
 function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
-function Gui-Choice($Text, $Try) { $script:Did += "asked$(if ($Try) { ' with try' })"; return $script:Answer }
+function Gui-Choice($Text, $Try) { $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
 
 $Gui = $true
 $script:OsArch = 'windows-x86_64'; $script:Release = '1.0.0'; $script:ReleaseBuild = '1.0.0+a'; $script:InstalledVersion = '1.0.0+a'
 $script:PhxVersion = '2.0.8'; $script:PhxOwned = $false; $script:Phx = 'X'; $script:BuildsDir = 'X'
-$script:CinderHome = 'X'; $script:LauncherCfg = 'X'; $script:RecordPath = 'X'
+$script:CinderHome = 'X'; $script:LauncherCfg = 'L'; $script:RecordPath = 'X'
 $script:PhxChannel = 'stable'; $script:ChannelNow = 'stable'; $script:PickPhx = $null; $Channel = 'stable'
 $script:Fails = 0
 
@@ -55,9 +64,10 @@ function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     $script:PhxOwned = $by -eq 'owned'; $script:PhxVersion = $(if ($script:PhxOwned) { '2.0.7' } else { '2.0.8' })
     $script:There = @(if ($With['there']) { $With['there'] } else { $script:PhxVersion })
     $script:Release = $(if ($With['offers']) { $With['offers'] } else { '1.0.0' })
-    Do-CheckUpdate | Out-Null
-    $a = $script:LCfg['allowed']; if ($a -isnot [hashtable]) { $a = To-Hash $a }
-    $got = @($script:Did -join ', ') + @(foreach ($k in 'paused', 'pin') { if ($script:LCfg[$k]) { "$k $($script:LCfg[$k])" } }) +
+    $script:Meanwhile = $With['meanwhile']; $script:Held = $false; Save-Json 'L' $script:LCfg
+    try { Do-CheckUpdate | Out-Null } catch { $script:Said += "$_" }
+    $saved = To-Hash ($script:File | ConvertFrom-Json); $a = To-Hash $saved['allowed']
+    $got = @($script:Did -join ', ') + @(foreach ($k in 'paused', 'pin', 'updates') { if ($saved[$k]) { "$k $($saved[$k])" } }) +
         @(foreach ($k in @($a.Keys) | Sort-Object) { "$k by $($a[$k])" }) + @(foreach ($k in 'tried', 'skipped') { if ($script:Record[$k]) { "$k $($script:Record[$k])" } }) -join '; '
     if ($got -eq $Want) { "PASS: $What" } else { "FAIL: $What`n  got  $got`n  want $Want`n  said $($script:Said -join ' | ')"; $script:Fails++ }
 }
@@ -105,6 +115,13 @@ Check 'own, paused: pause the new one, it comes'  ''    $false 1 'map-check, ask
 Check 'own, paused: pause the new one, it fails'  ''    $false 1 'map-check, asked with try, download; paused 2.0.7' $fails
 Check 'own, paused: try it, it comes'             ''    $false 4 'map-check, asked with try, download; tried 2.0.8' $old
 Check 'own, paused: try it, it fails'             ''    $false 4 'map-check, asked with try, download; paused 2.0.7; tried 2.0.8' $fails
+
+# Settings that somebody changes during the download or the question stay; one that can't be read is not written over
+Check 'updates off during the download'           ''    $true  1 'map-check, download; updates off' ($old + @{ meanwhile = 'download, updates off' })
+Check 'the same, and the new one is paused'       ''    $false 1 'map-check, asked with try, download; paused 2.0.8; updates off' ($old + @{ meanwhile = 'download, updates off' })
+Check 'unreadable after the download'             ''    $true  1 'map-check, download; paused 2.0.7' ($old + @{ meanwhile = 'download, unreadable' })
+Check 'updates off during the question'           ''    $false 1 'map-check, asked with try; paused 2.0.8; updates off' @{ meanwhile = 'question, updates off' }
+Check 'unreadable after the question'             ''    $false 4 'map-check, asked with try, failed' @{ meanwhile = 'question, unreadable' }
 
 # The server offers a release older than the installed one: what it lists doesn't count, and it allows nothing
 $older = @{ offers = '0.9.0' }

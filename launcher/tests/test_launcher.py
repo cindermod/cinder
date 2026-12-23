@@ -1123,6 +1123,36 @@ def test_two_quick_starts_check_once(tmp_path):
         _two_starts(tmp_path, answer)
 
 
+def test_a_lock_that_cannot_be_opened_stops_no_check(tmp_path):
+    windows_only("the lock is Windows' own")
+    script = write(str(tmp_path / "install.ps1"), "#")
+    (tmp_path / "check.lock").mkdir()
+    asked = []
+    with mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)):
+        with mock.patch.object(cinder, "check_update", lambda path: asked.append(path) or 0):
+            assert cinder.run_check_update(script) == 0 and asked == [script]
+            assert cinder.run_check_update(lambda: script, wait=5) == 0 and asked == [script] * 2
+
+        def broken(path):                                  # the check's own errors are not taken for the lock's
+            asked.append(path)
+            raise error("from the check")
+        with mock.patch.object(cinder, "check_update", broken):
+            for error in (OSError, TimeoutError):
+                for _ in range(2):                         # without the lock, then with it
+                    del asked[:]
+                    try:
+                        cinder.run_check_update(script)
+                        assert False, "the error is lost"
+                    except error as e:
+                        assert str(e) == "from the check" and asked == [script]
+                    if (tmp_path / "check.lock").is_dir():
+                        (tmp_path / "check.lock").rmdir()
+    # and the watcher goes on to its other work: it asks, then builds
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "check.lock").mkdir()
+    assert kinds(_watch(tmp_path, [allows("list"), 0], 1, cfg={"check_update": script})) == ["check", "build"]
+
+
 def _two_starts(tmp_path, answer):
     script = write(str(tmp_path / "install.ps1"), "#")
     e = Env(tmp_path)
