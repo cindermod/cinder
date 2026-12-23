@@ -262,6 +262,57 @@ def test_no_scan_begins_when_the_end_comes_during_the_step_before(tmp_path, monk
     assert scans == ["stable"] and unpacks == (["stable"] if step == "download" else ["stable", "ptb"])
 
 
+CTRL_C = """
+import json, os, signal, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+import allmaps as am, hostinfo
+def ctrl_c(after):
+    threading.Timer(after, signal.raise_signal, [signal.SIGINT]).start()
+begun, start = [], time.monotonic()
+if sys.argv[2] == "scans":
+    hostinfo.memory = lambda: (16000, 90000)
+    def step(name, seconds, answer):
+        begun.append(name)
+        time.sleep(seconds)
+        return answer
+    def make(t, root, run, args, download, run_worker):
+        download(t, run)
+        step("unpack", 1, None)
+        run_worker([], None, 60)
+        return {}
+    am.make = make
+    todo = [{"platform": "win", "arch": "x64", "channel": c, "build": "2.0.9", "why": ""} for c in ("stable", "ptb")]
+    args = am.parser().parse_args(["run", "--jobs", "1"])
+    results = am._side_by_side(todo, None, None, args, {}, lambda *a: step("download", 2, "x"), lambda *a: step("scan", 1, (0, 5)), lambda text: None)
+    ctrl_c(0.5)
+    try:
+        for _ in results:
+            pass
+        begun.append("not noticed")
+    except KeyboardInterrupt:
+        pass
+else:
+    ctrl_c(1)
+    with open(os.devnull, "wb") as log:
+        try:
+            hostinfo.run([sys.executable, "-c", "import time; time.sleep(20)"], log, 60)
+            begun.append("not noticed")
+        except KeyboardInterrupt:
+            pass
+print(json.dumps([begun, time.monotonic() - start]))
+"""
+
+
+@pytest.mark.parametrize("what", ["scans", "child"])
+def test_ctrl_c_is_noticed_while_something_runs(what):
+    """In a process of its own, so that the signal is a real one. On Windows a wait without a time limit sees it
+    only at its end: the unpack and the scan had begun by then."""
+    r = subprocess.run([sys.executable, "-c", CTRL_C, os.path.dirname(os.path.abspath(__file__)), what], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    begun, seconds = json.loads(r.stdout.splitlines()[-1])
+    assert begun == (["download"] if what == "scans" else []) and seconds < 12
+
+
 def test_what_was_measured_is_kept_with_the_scanner(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {("stable", "win", "x64"): "2.0.9", ("stable", "linux", "x64"): "2.0.9"})
     seen = []

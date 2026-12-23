@@ -993,8 +993,11 @@ def _side_by_side(todo, root, run, args, state, download, run_worker, log):
     with concurrent.futures.ThreadPoolExecutor(room.jobs) as pool:
         try:
             waiting = {pool.submit(one, t): t for t in todo}
-            for done in concurrent.futures.as_completed(waiting):
-                yield waiting[done], done.result()
+            left = set(waiting)
+            while left:                               # in short steps: Windows sees Ctrl+C only between two waits
+                done, left = concurrent.futures.wait(left, timeout=0.5, return_when=concurrent.futures.FIRST_COMPLETED)
+                for f in sorted(done, key=lambda f: numbers[id(waiting[f])]):
+                    yield waiting[f], f.result()
         finally:                                      # an error or Ctrl+C: the step that runs ends, no other one begins
             room.close()
             pool.shutdown(wait=False, cancel_futures=True)
