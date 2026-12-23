@@ -87,3 +87,38 @@ def test_only_the_halves_is_none(monkeypatch):
 def test_one_of_a_group_is_not_enough(monkeypatch):
     img = make_img({0x5000: FAV[:1] + COPY}, {0x5000}, monkeypatch=monkeypatch)
     assert P._emoji_menu_builders(img) == []
+
+
+# --- the Mac's finder (mac_symbols.py)
+
+def mac_map(funcs, monkeypatch):
+    """(rva or None, problems) for menu_emoji_build from build_map_image, with an image that has only these labels."""
+    import macho
+    import mac_symbols as mac
+    import native_anchors
+    img = make_img(funcs, set(), monkeypatch=monkeypatch)
+    img.rva_to_off = lambda rva: rva
+    img.data = bytes(0x10000)
+    monkeypatch.setattr(native_anchors, "ANCHORS", {"menu_emoji_build": [{"refs": ["S:" + t for t in ALL], "need": 6}]})
+
+    def nothing(*_):
+        raise macho.MachOError("not in this image")
+    for name in ("gateway_parsers", "crash_gate_branches", "rest_future", "rest_request", "tokio", "rust_dealloc", "bytes_static_clone"):
+        monkeypatch.setattr(mac, name, nothing)
+    m, problems = mac.build_map_image(img, "mac-1")
+    return m["symbols"].get("menu_emoji_build", {}).get("rva"), [p for p in problems if p.startswith("menu_emoji_build")]
+
+
+def test_mac_takes_the_only_builder(monkeypatch):
+    assert mac_map({0x5000: ALL, 0x7000: COPY, 0x8000: FAV}, monkeypatch) == (0x5000, [])
+
+
+def test_mac_refuses_two_builders(monkeypatch):
+    # the rule fits the old one better, as on 2.0.101989
+    rva, problems = mac_map({0x5000: ALL, 0x6000: FAV[:2] + COPY[:3]}, monkeypatch)
+    assert rva is None and len(problems) == 1 and "built by 2 functions (0x5000, 0x6000), its rule fits 0x5000" in problems[0]
+
+
+def test_mac_looks_for_the_same_labels():
+    import mac_symbols as mac
+    assert (mac.EMOJI_FAVORITE, mac.EMOJI_COPY) == (P._EMOJI_FAVORITE, P._EMOJI_COPY)
