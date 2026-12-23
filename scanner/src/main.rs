@@ -263,6 +263,10 @@ fn query(cmd: &str, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Which source this program was built from (build.rs). tools/mapplatforms.py reads it out of the file, without
+/// running it: the text before the checksum has to stay as it is.
+const SOURCE: &str = concat!("cinder-scan-source:", env!("CINDER_SCAN_SOURCE"));
+
 const USAGE: &str = "\
 usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]
        cinder-scan check <phoenix binary> [--json] [--baseline map.json] [--out map.json] [--threads N] [--only a,b]
@@ -271,6 +275,7 @@ usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors
        cinder-scan callers <phoenix binary> <func addr> [--depth N] [--limit N]
        cinder-scan dis <phoenix binary> <addr> [--len N | --func]
        cinder-scan dump-index <phoenix binary> [strings...]
+       cinder-scan --version
 <phoenix binary>: a Linux build (x86-64 ELF), or an Intel Mac one (x86-64 Mach-O, or a fat file's x86_64 slice).
 scan: write the symbol map (vp-symbols.json).
 check: every symbol and field, grouped as patcher/cinder_symbols.py declares them, one report (text,
@@ -287,6 +292,7 @@ fn main() {
     purge_at_once();
     let args: Vec<String> = std::env::args().collect();
     let r = match args.get(1).map(String::as_str) {
+        Some("--version") => { println!("cinder-scan {} {SOURCE}", env!("CARGO_PKG_VERSION")); Ok(()) }
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
         Some("scan") if args.len() >= 3 => scan(&args[2..]),
         Some("check") if args.len() >= 3 => match check(&args[2..]) {

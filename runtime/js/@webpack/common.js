@@ -62,12 +62,10 @@ export const Toasts = {
     Position: { TOP: 0, BOTTOM: 1 },
     genId: () => String(Math.random()).slice(2),
     // Phoenix's own toast: message (neutral), success (check icon) and failure (error icon); the
-    // other Vencord types show as a message.
+    // other Vencord types show as a message (js/cinder.js turns the words into the host's numbers).
     show(data) {
         const message = String(data?.message ?? data?.text ?? data ?? "");
-        const type = data?.type ?? data?.variant;
-        const kind = type === "success" ? 1 : type === "failure" || type === "critical" || type === "error" ? 2 : 0;
-        if (!N.toast?.(message, kind)) console.info("a toast can't be shown here");
+        if (!N.toast?.(message, data?.type ?? data?.variant)) console.info("a toast can't be shown here");
     },
     pop() {},
     create: (message, type, options) => ({ message, type, id: Toasts.genId(), options }),

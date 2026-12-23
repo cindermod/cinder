@@ -98,6 +98,21 @@ def test_a_list_without_an_end_is_not_downloaded(tmp_path, deadline):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
+@pytest.mark.parametrize("deadline", [False, True])
+def test_a_long_log_still_gets_the_reason(tmp_path, deadline):
+    """The limit is for the download. What curl says goes to a log that may be longer than that."""
+    (tmp_path / "bin").mkdir()
+    curl = tmp_path / "bin/curl"
+    curl.write_text("#!/bin/sh\necho 'curl: (22) made up' >&2\nexit 22\n")
+    curl.chmod(0o755)
+    (tmp_path / "log").write_text("x" * 20000)
+    by = "net_by=$(($(date +%s) + 30))\n" if deadline else ""
+    r = shell(tmp_path, f'PATH=$work/bin:$PATH\n{by}fetch_small https://example.test/x "$work/x" 8192 2>>"$log"; echo "ended $?"\n')
+    assert r.stdout.split()[-1] == "22", r.stdout + r.stderr
+    assert (tmp_path / "log").read_text() == "x" * 20000 + "curl: (22) made up\n" and not (tmp_path / "net.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
 def test_the_version_has_three_numbers(tmp_path):
     for version, good in {"1.2.3": 1, "10.20.30": 1, "": 0, "1": 0, "1.2": 0, "1.2.3.4": 0, "1..3": 0, ".2.3": 0, "1.2.": 0, "1.2.x": 0, "...": 0}.items():
         (tmp_path / "source").write_text(f"cinder\t1\nversion\t{version}\nbuild\tx\n")
