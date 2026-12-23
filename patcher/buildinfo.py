@@ -484,6 +484,15 @@ def map_finders(m):
     return found[1] if found else None
 
 
+def overlap(a, b):
+    """Whether two folders are the same one, or one is in the other, however their paths are written."""
+    a, b = (os.path.normcase(os.path.realpath(p)) for p in (a, b))
+    try:
+        return os.path.commonpath((a, b)) in (a, b)
+    except ValueError:   # (on two drives)
+        return False
+
+
 if __name__ == "__main__":   # the launcher on Linux (linux.py): buildinfo.py FOLDER <what a helper said
     home = sys.argv[1]
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
@@ -496,12 +505,3 @@ if __name__ == "__main__":   # the launcher on Linux (linux.py): buildinfo.py FO
             out.write(said.encode("utf-8", "replace"))
     except OSError as e:
         sys.exit(f"launcher.log isn't written: {e}")
-
-
-def overlap(a, b):
-    """Whether two folders are the same one, or one is in the other, however their paths are written."""
-    a, b = (os.path.normcase(os.path.realpath(p)) for p in (a, b))
-    try:
-        return os.path.commonpath((a, b)) in (a, b)
-    except ValueError:   # (on two drives)
-        return False
