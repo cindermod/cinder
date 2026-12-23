@@ -49,6 +49,7 @@ uint8_t g_pages[kMaxPages] = {};
 int g_npages = 0;
 uint32_t g_page_off = 0;
 uint16_t* g_jump = nullptr;   // dispatcher's u16 table
+bool g_set_page_flags = false;   // set_page's own stores known: page, page - 1 = 0, page - 3 = 1
 
 std::atomic<bool> g_active{false};
 std::atomic<int> g_mode{0};   // 0 = not known yet, 1 = Cinder pages, 2 = staff (stay out)
@@ -149,8 +150,10 @@ void debug_apply(uint8_t* state) {
     if (!ours()) return;
     vp_log("settings entry: debug: showing page %d (%s)", g_pages[i], kNames[i]);
     state[g_page_off] = g_pages[i];
-    state[g_page_off - 1] = 0;
-    state[g_page_off - 3] = 1;
+    if (g_set_page_flags) {   // only where set_page itself was checked: elsewhere these bytes are other fields
+        state[g_page_off - 1] = 0;
+        state[g_page_off - 3] = 1;
+    }
 }
 
 void sidebar_pre(uint64_t* regs, uint64_t*) {
@@ -198,17 +201,31 @@ bool find_category() {
     return g_category && g_npages > 0;
 }
 
-// set_page must store the page byte at the offset the map says (`strb w1, [x0, #off]`), and the
-// dispatcher's table must send page 1 (drawn elsewhere) to the Empty case (entry 0).
+// The page byte must be at the offset the map says: set_page stores it there (`strb w1, [x0, #off]`).
+// Builds whose set_page stores it through a conversion call (2.0.101966 and later) have no
+// settings_set_page in the map; there the dispatcher must read it from its state argument
+// (`ldrb wN, [xS, #off]`, xS = x0 or a copy of it) before its jump. And the dispatcher's table
+// must send page 1 (drawn elsewhere) to the Empty case (entry 0).
 bool check_layout() {
     int64_t off = cinder_field("settings_page_off", -1);
     if (off <= 0 || off >= 0x1000) return false;
     g_page_off = (uint32_t)off;
-    const uint32_t* sp = (const uint32_t*)cinder_symbol("settings_set_page");
-    if (!sp) return false;
-    uint32_t want = 0x39000000u | (g_page_off << 10) | (0u << 5) | 1u;   // strb w1, [x0, #off]
     bool seen = false;
-    for (int i = 0; i < 16 && !seen; i++) seen = sp[i] == want;
+    if (const uint32_t* sp = (const uint32_t*)cinder_symbol_opt("settings_set_page")) {
+        uint32_t want = 0x39000000u | (g_page_off << 10) | (0u << 5) | 1u;   // strb w1, [x0, #off]
+        for (int i = 0; i < 16 && !seen; i++) seen = sp[i] == want;
+        g_set_page_flags = seen;
+    } else if (const uint32_t* d = (const uint32_t*)cinder_symbol("settings_page_dispatch")) {
+        uint32_t state = 1u;   // registers holding the state argument: x0, and copies of it
+        for (int i = 0; i < 0x80 && !seen; i++) {
+            uint32_t w = d[i];
+            if ((w & 0xFFE0FFE0u) == 0xAA0003E0u) {   // mov xD, xM (orr xD, xzr, xM)
+                uint32_t bit = 1u << (w & 31);
+                state = (state >> ((w >> 16) & 31)) & 1u ? state | bit : state & ~bit;
+            } else if ((w & 0xFFFFFC00u) == (0x39400000u | (g_page_off << 10)))   // ldrb wN, [xS, #off]
+                seen = (state >> ((w >> 5) & 31)) & 1u;
+        }
+    }
     if (!seen) return false;
     g_jump = (uint16_t*)cinder_symbol("settings_page_dispatch_table");
     if (!g_jump || g_jump[1] != 0) return false;
@@ -248,8 +265,7 @@ int settings_entry_mac_seen_page(int* cinder_index, long* age_ms) {
 
 void settings_entry_mac_install() {
     static const char* const kSyms[] = {"settings_page_title", "settings_page_visible", "settings_category_header",
-                                        "settings_page_icons", "settings_page_dispatch", "settings_page_dispatch_table",
-                                        "settings_set_page"};
+                                        "settings_page_icons", "settings_page_dispatch", "settings_page_dispatch_table"};
     for (const char* s : kSyms)
         if (!cinder_symbol(s)) { vp_log("settings entry: %s missing, no Cinder category", s); return; }
     if (!find_category() || !check_layout()) {
