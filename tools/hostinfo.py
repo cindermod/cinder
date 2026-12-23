@@ -71,6 +71,12 @@ def _vm_stat_free(text):
     return sum(pages.get(k, 0) for k in ("free", "inactive", "speculative", "purgeable")) * page // MB
 
 
+def build_jobs(each=700):
+    """How many compilers at once, when each takes so many MB: by what is free now, at least one."""
+    free = memory()[1]
+    return max(1, min(os.cpu_count() or 1, (4000 if free is None else free) // each))
+
+
 def disk_free(path):
     """Free disk space at path (or at its nearest folder that exists)."""
     path = os.path.abspath(path)
@@ -102,10 +108,10 @@ def _run_windows(cmd, log, timeout, env):
                              creationflags=_CREATE_SUSPENDED | subprocess.CREATE_NO_WINDOW)
         in_job = _k32.AssignProcessToJobObject(job, int(p._handle))
         _resume(int(p._handle))
-        try:
-            code = p.wait(timeout)
-        except subprocess.TimeoutExpired:
-            code = None
+        code, end = None, time.monotonic() + timeout
+        while code is None and (left := end - time.monotonic()) > 0:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                code = p.wait(min(0.5, left))         # in short steps: Windows sees Ctrl+C only between two waits
         ok = in_job and _k32.QueryInformationJobObject(job, _EXTENDED_LIMITS, ctypes.byref(limits),
                                                        ctypes.sizeof(limits), None)
         return code, (limits.peak_job // MB if ok else None)

@@ -15,7 +15,8 @@ build: runs the patcher's scan on a stock Discord into a temp folder, makes the 
 files in memory, and every stock hash, every edit's old bytes, every patched hash and every symbol's
 head must match. The map's status is "verified-static" when they all do, else "experimental", and
 checks.static says why. It writes DIR/<channel>-<platform>-<arch>-<build>.json (unsigned), its
-.debug.jsonc and DIR/index.json. It never overwrites a signed map.
+.debug.jsonc, DIR/index.json and DIR/finders.txt (which finders made it: tools/mapbehind.py). It never
+overwrites a signed map.
 
 fetch: Discord's manifest feed (tools/discord_manifests.py) for the latest build of every channel,
 platform and arch; for each one an adapter (tools/mapplatforms.py) can scan, the full .distro
@@ -58,6 +59,7 @@ import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
 import discord_manifests as dm  # noqa: E402
 import ed25519  # noqa: E402
 from mapapply import made, map_name, not_looked_for  # noqa: E402
+import mapbehind  # noqa: E402
 import mapkey  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
@@ -191,9 +193,9 @@ def index_of(out, new=None):
                     m = json.load(f)
         except (OSError, ValueError, RecursionError):
             continue
-        if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
-            continue
         try:
+            if not mappublish.is_map(fn, m) or not mapverify.ai_ok(m)[0]:     # other JSON lying there, or no approval
+                continue
             maps.append(mappublish.index_entry(fn, m, path, hashlib.sha256(new[fn].encode()).hexdigest() if fn in new else None))
         except (AttributeError, TypeError):       # a map in a form no map has: never signed, not worth listing
             continue
@@ -223,6 +225,7 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
     if work is None:
         work = tmp = tempfile.mkdtemp(prefix="cinder-map-")
     os.makedirs(work, exist_ok=True)
+    made_by = mapbehind.finders(platform)       # before the scan: the files may change while it runs
     try:
         with timer.phase(target, "scan"):
             folder = scan(stock, work)
@@ -241,6 +244,7 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
                 m["discord"]["app_build"] = info["app_build"]
             pm.check_plain(m)
             path = write_map(m, out, info, folder)
+            mapbehind.record(out, os.path.basename(path), m, made_by)
             note["note"] = f"{len(m.get('symbols', {}))} symbols, {len(m.get('fields', {}))} fields, {m['status']}"
     finally:
         if tmp:
@@ -342,13 +346,15 @@ def sign_file(path, encoded, pubkey=None, unchecked=False):
         del seed
 
 
-def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False):
+def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False, ai="any"):
     """Sign the map at path with the 32-byte seed; writes it only when the seed gives the expected
     key and the new signature verifies. statuses: only maps with one of these statuses are signed
     (PermissionError otherwise). Any map must look like one Cinder's tools make (mapshape.why_not),
     unless unchecked is set: that is for one map a person has looked at (`sign MAP --unchecked`), and
     signs any status when statuses is None. Either way a verified or supported map is signed only with
-    a passing live launch in checks.live (mapverify.live_ok), else PermissionError."""
+    a passing live launch in checks.live (mapverify.live_ok), else PermissionError.
+    ai: which maps that went through allmaps.py --ai are signed, if approved: "any" (a person signs this
+    one map), "unfixed" (only where the AI added nothing itself) or "none" (nobody is there)."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
     import base64
@@ -365,8 +371,15 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False):
     if not ok:
         raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
                               f"attestation first, or keep it verified-static)")
+    ok, why = mapverify.ai_ok(m)
+    said = m["checks"].get("ai") if isinstance(m.get("checks"), dict) else None
+    if ok and said is not None and (ai == "none" or ai == "unfixed" and "fix" in said):
+        ok, why = False, (f"an AI's own work is in it ({str(said['fix'])[:300]}). Look at that" if "fix" in said else
+                          "an AI approved it, not a person. Look at it") + ", then sign it by itself, by hand: sign MAP"
+    if not ok:
+        raise PermissionError(f"{path}: {why}: nothing was written")
     m = {**m, "signature": None}
-    why = None if unchecked else mapshape.why_not(os.path.basename(path), m, statuses or SIGNABLE)
+    why = None if unchecked else mapshape.why_not(os.path.basename(path), m, statuses or SIGNABLE, ai=True)
     if why:
         raise PermissionError(f"{path}: {why}: nothing was written")
     sig = ed25519.sign(seed, pm.signing_bytes(m))
@@ -457,9 +470,10 @@ def skipped(what):
     return what.startswith(SKIPPED)
 
 
-def sign_all(folder, seed, pubkey=None):
+def sign_all(folder, seed, pubkey=None, ai="unfixed"):
     """Sign every unsigned map in folder whose status is in SIGNABLE (never an experimental one) and that
-    looks like a map Cinder's tools make (mapshape).
+    looks like a map Cinder's tools make (mapshape). ai: as for sign_with_seed; one with an AI's own work
+    in it is never signed among others, so that a person sees it.
     Returns [(path, "signed" or why not)]."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
@@ -471,7 +485,7 @@ def sign_all(folder, seed, pubkey=None):
             done.append((path, f"{SKIPPED}{status!r} (only {', '.join(SIGNABLE)} are)"))
             continue
         try:
-            sign_with_seed(path, seed, pubkey, SIGNABLE)
+            sign_with_seed(path, seed, pubkey, SIGNABLE, ai=ai)
             done.append((path, "signed"))
         except (PermissionError, RuntimeError, OSError, ValueError, TypeError, AttributeError) as e:
             done.append((path, f"not signed: {e}"))      # only this one: the others still get signed
@@ -645,12 +659,12 @@ def main(argv=None):
                 return 1
         try:
             if a.all:
-                results = sign_all(a.all, seed)
+                results = sign_all(a.all, seed, ai="unfixed" if a.key_store is None else "none")
                 for path, what in results:
                     print(mapshape.shown(f"{path}: {what}"))
                 return 0 if all(w == "signed" or skipped(w) for _, w in results) else 1
             sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None,
-                           unchecked=a.unchecked)
+                           unchecked=a.unchecked, ai="any" if a.key_store is None else "none")
         except PermissionError as e:
             print(mapshape.shown(e), file=sys.stderr)
             return 1
