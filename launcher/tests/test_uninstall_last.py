@@ -317,6 +317,8 @@ def test_what_has_no_name_of_cinders_stays_whatever_the_record_says(pc, record):
               *(f"{d}/{n}" for d in ("app", "app.prev", "app.new", "app.old", "app.failed") for n in ("mine/a.txt", "a.txt"))]
     for n in [*theirs, "builds/phoenix-2.0.7/Discord.exe", "updates/.new-0.15.0/files/x", "app.prev/_internal/a.dll", "app.old/licenses/a.txt", "app.new/Cinder.exe"]:
         pc.put(n)
+    pc.put("app.prev/cinder-files.txt", "_internal/a.dll\n")   # (the list that a release has of its files)
+    pc.put("app.old/cinder-files.txt", "licenses/a.txt\n")
     for _ in range(2):
         said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
         assert said.startswith("+") and "my notes" in said and "photos" in said, said
