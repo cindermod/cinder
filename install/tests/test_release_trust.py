@@ -19,6 +19,8 @@ def sign(folder):
 
 @pytest.fixture
 def signed(tmp_path, monkeypatch):
+    if not shutil.which("ssh-keygen"):
+        pytest.skip("needs ssh-keygen (test_installer_signature.py checks signatures without it)")
     for name in sign_release.PINS:
         dest = tmp_path / name
         dest.parent.mkdir(exist_ok=True)
