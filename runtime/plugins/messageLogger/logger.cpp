@@ -48,9 +48,24 @@ namespace {
 constexpr size_t kMaxCached = 5000;
 
 struct Cached {
-    json full;                              // the message object as Discord sent it (latest)
+    // The message object as Discord sent it (latest), as text: a json tree takes several times as much, and few of the
+    // thousands of cached messages are ever read again.
+    std::string text;
+    std::string channel;                    // its channel_id
     std::string original;                   // content before any of our markers
+    // What Cinder knows of it, for a message that is deleted or was edited: deleted, history, hl_off, in_content (the
+    // fallback's history is in its text), marked, first_edit, and the message's timestamp.
+    json notes;
     std::list<std::string>::iterator lru;
+
+    json full() const { return json::parse(text, nullptr, false); }
+    void set(const json& full) {
+        text = full.dump(-1, ' ', false, json::error_handler_t::replace);
+        text.shrink_to_fit();
+    }
+    bool has(const char* note) const { return notes.is_object() && notes.value(note, false); }
+    json history() const { return notes.is_object() ? notes.value("history", json::array()) : json::array(); }
+    void drop(const char* note) { if (notes.is_object()) notes.erase(note); }
 };
 
 std::mutex g_mu;
@@ -116,10 +131,10 @@ template <class F>
 void with_history(const std::string& channel_id, F fn) {
     for (auto it = g_with_history.begin(); it != g_with_history.end();) {
         auto at = g_cache.find(*it);
-        const bool deleted = at != g_cache.end() && at->second.full.value("_cinder_deleted", false);
-        const json hist = at != g_cache.end() ? at->second.full.value("_cinder_history", json::array()) : json::array();
+        const bool deleted = at != g_cache.end() && at->second.has("deleted");
+        const json hist = at != g_cache.end() ? at->second.history() : json::array();
         if (!deleted && hist.empty()) { it = g_with_history.erase(it); continue; }
-        if (str(at->second.full, "channel_id") == channel_id) fn(at->first, at->second, deleted, hist);
+        if (at->second.channel == channel_id) fn(at->first, at->second, deleted, hist);
         ++it;
     }
 }
@@ -145,27 +160,22 @@ json trim(const json& d) {
     return m;
 }
 
-// The message without Cinder's own fields, as Phoenix may see it.
-json clean(const json& full) {
-    json d = full;
-    for (const char* k : {"_cinder_deleted", "_cinder_history", "_cinder_hl_off", "_cinder_in_content", "_cinder_marked", "_cinder_first_edit"})
-        d.erase(k);
-    return d;
-}
-
 Cached* find(const std::string& id) {
     auto it = g_cache.find(id);
     return it == g_cache.end() ? nullptr : &it->second;
 }
 
-void put(const std::string& id, json full) {
+void put(const std::string& id, const json& full) {
     if (Cached* c = find(id)) {
         g_order.erase(c->lru);
         g_cache.erase(id);
     }
     g_order.push_front(id);
-    std::string original = str(full, "content");
-    g_cache.emplace(id, Cached{std::move(full), std::move(original), g_order.begin()});
+    Cached& c = g_cache[id];
+    c.channel = str(full, "channel_id");
+    c.original = str(full, "content");
+    c.set(full);
+    c.lru = g_order.begin();
     while (g_cache.size() > kMaxCached) {
         g_with_history.erase(g_order.back());
         g_cache.erase(g_order.back());
@@ -406,7 +416,7 @@ bool history_in_content(const json& msg) {
 // The content for a cached message as Phoenix should show it now (deleted marker, fallback history),
 // noted for the outgoing guard.
 std::string content_for(const std::string& id, Cached* c, bool deleted) {
-    json hist = c->full.value("_cinder_in_content", false) ? c->full.value("_cinder_history", json::array()) : json::array();
+    json hist = c->has("in_content") ? c->history() : json::array();
     if (!hist.is_array()) hist = json::array();
     std::string prefix = history_prefix(hist);
     std::string out = prefix + (deleted && g_styled ? mark_lines(c->original, kMarkDeleted) : c->original);
@@ -426,20 +436,21 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
         emit(rec);
         return {};
     }
-    if (ignored(c->full) || !log_deletes()) return {};
-    rec["message"] = trim(c->full);
+    json d = c->full();
+    if (ignored(d) || !log_deletes()) return {};
+    rec["message"] = trim(d);
     rec["message"]["content"] = c->original;
     emit(rec);
     g_stats.deletes_logged++;
-    if (c->full.value("_cinder_deleted", false)) return {};
+    if (c->has("deleted")) return {};
     // The fallback's history stays in a deleted message only where it was already in its content.
-    if (!history_in_content(c->full)) c->full.erase("_cinder_in_content");
-    c->full["_cinder_deleted"] = true;
+    if (!history_in_content(d)) c->drop("in_content");
+    c->notes["deleted"] = true;
+    c->notes["timestamp"] = d.value("timestamp", json());
     g_with_history.insert(id);
     // Whether the red is in the content; else index.tsx draws its label. A message of only links, emoji
     // and mentions has no word that takes a mark.
-    c->full["_cinder_marked"] = g_styled && mark_lines(c->original, kMarkDeleted) != c->original;
-    json d = clean(c->full);
+    c->notes["marked"] = g_styled && mark_lines(c->original, kMarkDeleted) != c->original;
     d["content"] = content_for(id, c, true);
     json out = {{"t", own ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
     if (frame.contains("s")) out["s"] = frame["s"];
@@ -541,41 +552,41 @@ std::string process(const std::string& t, const json& frame) {
             if (d.contains("content") && d.contains("author")) put(id, d);
             return {};
         }
-        if (!d.contains("content") || !d["content"].is_string()) {
-            // embed unfurl etc.: merge so the cached copy stays current
-            for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
-            return {};
-        }
+        // Merged, also for an embed unfurl etc., so that the cached copy stays current.
+        json full = c->full();
+        json prev_edited = full.value("edited_timestamp", json());   // when the text so far was written
+        for (auto it = d.begin(); it != d.end(); ++it) full[it.key()] = it.value();
+        c->set(full);
+        if (!d.contains("content") || !d["content"].is_string()) return {};
         std::string before = c->original, after = d["content"].get<std::string>();
-        json prev_edited = c->full.value("edited_timestamp", json());   // when `before` was written
-        for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
         if (before == after) return {};
         c->original = after;
         // Discord's text goes to Phoenix as it is (the frame passes through), so no history is in
         // the content any more unless the fallback below writes it again.
-        c->full.erase("_cinder_in_content");
-        if (ignored(c->full) || !log_edits()) return {};
+        c->drop("in_content");
+        if (ignored(full) || !log_edits()) return {};
         json rec = {{"type", "edit"}, {"at", now_iso()}, {"id", id}, {"channel_id", str(d, "channel_id")},
-                    {"before", before}, {"after", after}, {"message", trim(c->full)}};
+                    {"before", before}, {"after", after}, {"message", trim(full)}};
         if (d.contains("edited_timestamp")) rec["edited_timestamp"] = d["edited_timestamp"];
         emit(rec);
         g_stats.edits_logged++;
         // Vencord's makeEdit: the old text, stamped with the time of the edit that replaced it.
-        json hist = c->full.value("_cinder_history", json::array());
+        json hist = c->history();
         // Vencord's firstEditTimestamp: when the oldest logged version was written (the message's
         // own time unless it had been edited before Cinder saw it).
-        if (hist.empty() && !c->full.contains("_cinder_first_edit"))
-            c->full["_cinder_first_edit"] = prev_edited.is_string() ? prev_edited : c->full.value("timestamp", json());
+        if (hist.empty() && !c->notes.contains("first_edit"))
+            c->notes["first_edit"] = prev_edited.is_string() ? prev_edited : full.value("timestamp", json());
         json at = d.value("edited_timestamp", json());
         hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
-        c->full["_cinder_history"] = hist;
+        c->notes["history"] = hist;
+        c->notes["timestamp"] = full.value("timestamp", json());
         g_with_history.insert(id);
         // The history is drawn under the message (index.tsx), never written into its text: Phoenix's
         // edit box starts from the stored content, so history there would be sent to Discord with
         // the next edit. The editsInContent fallback (off by default) writes it into other people's
         // messages only, which the user cannot edit.
-        if (!history_in_content(c->full)) return {};
-        c->full["_cinder_in_content"] = true;
+        if (!history_in_content(full)) return {};
+        c->notes["in_content"] = true;
         json nd = d;
         nd["content"] = content_for(id, c, false);
         json out = {{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", nd}};
@@ -591,7 +602,7 @@ std::string process(const std::string& t, const json& frame) {
             if (x.is_string()) {
                 Cached* c = find(x.get<std::string>());
                 json rec = {{"type", "delete"}, {"at", now_iso()}, {"id", x}, {"channel_id", str(d, "channel_id")}, {"bulk", true}};
-                if (c) { rec["message"] = trim(c->full); rec["message"]["content"] = c->original; g_stats.deletes_logged++; }
+                if (c) { rec["message"] = trim(c->full()); rec["message"]["content"] = c->original; g_stats.deletes_logged++; }
                 else { rec["uncached"] = true; g_stats.deletes_uncached++; }
                 emit(rec);
             }
@@ -625,13 +636,6 @@ static std::string handle(const std::string& t, json frame) {
     if (frame.is_discarded() || !frame.contains("d") || !frame["d"].is_object()) {
         g_stats.parse_errors++;
         return {};
-    }
-    // Gateway fields cannot set private cache flags or seed edit history.
-    if (t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE") {
-        auto& d = frame["d"];
-        for (auto it = d.begin(); it != d.end();)
-            if (it.key().starts_with("_cinder_")) it = d.erase(it);
-            else ++it;
     }
     try { return process(t, frame); }
     catch (const json::exception&) { g_stats.parse_errors++; return {}; }
@@ -738,14 +742,13 @@ std::string msglog_message_json(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
     if (!c) return {};
-    json d = c->full;
-    d["deleted"] = d.value("_cinder_deleted", false);
+    json d = c->full();
+    d["deleted"] = c->has("deleted");
     json hist = json::array();
-    for (const json& h : d.value("_cinder_history", json::array()))
+    for (const json& h : c->history())
         hist.push_back(h.is_object() ? h : json{{"content", h}});
     d["editHistory"] = hist;
-    if (d.contains("_cinder_first_edit")) d["firstEditTimestamp"] = d["_cinder_first_edit"];
-    d = clean(d);
+    if (c->notes.contains("first_edit")) d["firstEditTimestamp"] = c->notes["first_edit"];
     d["content"] = c->original;
     return d.dump(-1, ' ', false, json::error_handler_t::replace);
 }
@@ -756,9 +759,9 @@ MsgLogMenuState msglog_menu_state(const std::string& id) {
     Cached* c = find(id);
     if (!c) return st;
     st.cached = true;
-    st.deleted = c->full.value("_cinder_deleted", false);
-    st.edited = !c->full.value("_cinder_history", json::array()).empty();
-    st.highlight_off = c->full.value("_cinder_hl_off", false);
+    st.deleted = c->has("deleted");
+    st.edited = !c->history().empty();
+    st.highlight_off = c->has("hl_off");
     return st;
 }
 
@@ -772,12 +775,12 @@ std::vector<std::string> msglog_history_ids(const std::string& channel_id) {
 std::string msglog_toggle_highlight(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
-    if (!c || !c->full.value("_cinder_deleted", false)) return {};
-    bool off = !c->full.value("_cinder_hl_off", false);
-    c->full["_cinder_hl_off"] = off;
+    if (!c || !c->has("deleted")) return {};
+    bool off = !c->has("hl_off");
+    c->notes["hl_off"] = off;
     // Without the paint hook the red is index.tsx's label, which reads the flag: nothing to send.
-    if (!c->full.value("_cinder_marked", false)) return {};
-    json d = clean(c->full);
+    if (!c->has("marked")) return {};
+    json d = c->full();
     d["content"] = content_for(id, c, !off);
     return dump_frame("MESSAGE_UPDATE", d);
 }
@@ -786,11 +789,12 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
     if (!c) return {};
-    if (c->full.value("_cinder_deleted", false) && can_remove) {
+    if (c->has("deleted") && can_remove) {
         // Vencord: a deleted message leaves the chat. Forgotten here at once (its label and history
         // go on the next draw); the MESSAGE_DELETE removes the row.
-        json d = {{"id", id}, {"channel_id", str(c->full, "channel_id")}};
-        if (c->full.contains("guild_id")) d["guild_id"] = c->full["guild_id"];
+        json d = {{"id", id}, {"channel_id", c->channel}};
+        const json full = c->full();
+        if (full.contains("guild_id")) d["guild_id"] = full["guild_id"];
         g_order.erase(c->lru);
         g_cache.erase(id);
         return dump_frame("MESSAGE_DELETE", d);
@@ -799,11 +803,11 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
     // marked deleted rather than look like a live message) loses its edit history. It is drawn from
     // the cache, so it is gone on the next draw. Only the fallback's history in the content needs a
     // frame to take it out again.
-    c->full.erase("_cinder_history");
-    c->full.erase("_cinder_first_edit");
-    if (!c->full.value("_cinder_in_content", false)) return {};
-    c->full.erase("_cinder_in_content");
-    json d = clean(c->full);
+    c->drop("history");
+    c->drop("first_edit");
+    if (!c->has("in_content")) return {};
+    c->drop("in_content");
+    json d = c->full();
     d["content"] = c->original;
     return dump_frame("MESSAGE_UPDATE", d);
 }
@@ -812,7 +816,7 @@ std::string msglog_update_frame(const std::string& id, const std::string& conten
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
     if (!c) return {};
-    json d = clean(c->full);
+    json d = c->full();
     d["content"] = content;
     return dump_frame("MESSAGE_UPDATE", d);
 }
@@ -823,15 +827,15 @@ std::string msglog_entries_json(const std::string& channel_id) {
     with_history(channel_id, [&](const std::string& id, const Cached& c, bool deleted, const json& hist) {
         json e = json::object();
         json edits = json::array();
-        if (!c.full.value("_cinder_in_content", false))   // else the fallback already shows it
+        if (!c.has("in_content"))   // else the fallback already shows it
             for (const json& h : hist) edits.push_back(h.is_object() ? h : json{{"content", hist_text(h)}});
         e["edits"] = edits;
         // For the history modal: the current text and when the oldest logged version was written.
         e["content"] = c.original;
-        e["timestamp"] = c.full.value("timestamp", json());
-        e["firstEditTimestamp"] = c.full.value("_cinder_first_edit", c.full.value("timestamp", json()));
+        e["timestamp"] = c.notes.value("timestamp", json());
+        e["firstEditTimestamp"] = c.notes.value("first_edit", c.notes.value("timestamp", json()));
         e["deleted"] = deleted;
-        e["label"] = deleted && !c.full.value("_cinder_hl_off", false) && !c.full.value("_cinder_marked", false);
+        e["label"] = deleted && !c.has("hl_off") && !c.has("marked");
         out[id] = e;
     });
     return out.dump(-1, ' ', false, json::error_handler_t::replace);

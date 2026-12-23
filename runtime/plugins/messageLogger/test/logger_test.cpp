@@ -15,6 +15,9 @@
 #include <sstream>
 #include <string>
 #include "core/log.h"
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 void vp_log(const char*, ...) {}
 using json = nlohmann::json;
 static int fails = 0;
@@ -481,6 +484,25 @@ int main() {
         }
         check(!wrong, "20,000 random changes: the same histories as from asking about every message");
     }
+
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 33) && !defined(__SANITIZE_ADDRESS__)
+    // The memory 5000 messages take: about their text, not a tree of it (six times as much).
+    {
+        settings("");
+        json d = {{"channel_id", "901"}, {"content", "of typical length"}, {"author", {{"id", "45"}, {"username", "u"}, {"avatar", nullptr}, {"clan", nullptr}}},
+                  {"member", {{"roles", {"1100000000000000001", "1100000000000000002"}}, {"nick", nullptr}, {"mute", false}, {"deaf", false}}},
+                  {"attachments", json::array()}, {"embeds", json::array()}, {"mentions", json::array()}, {"components", json::array()},
+                  {"timestamp", "2026-01-01T10:00:00.000000+00:00"}, {"edited_timestamp", nullptr}, {"pinned", false}, {"tts", false}, {"flags", 0}};
+        auto fill = [&](int from) { for (int i = 0; i < 5000; i++) { d["id"] = std::to_string(from + i); event("MESSAGE_CREATE", d); if (i % 100 == 0) cinder_defer_drain(); } cinder_defer_drain(); };
+        fill(1000000);   // (the cache is full from here on)
+        const size_t with = mallinfo2().uordblks;
+        for (int i = 0; i < 5000; i++) event("MESSAGE_CREATE", {{"id", std::to_string(2000000 + i)}});
+        cinder_defer_drain();
+        const size_t each = (with - mallinfo2().uordblks) / 5000, text = d.dump().size();
+        printf("     a cached message takes %zu bytes more than an empty one, its text has %zu\n", each, text);
+        check(each < 2 * text, "a cached message takes about as much memory as its text");
+    }
+#endif
 
     settings(R"("logToFile":true)");
     create("995", "44", "before");
