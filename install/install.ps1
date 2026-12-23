@@ -3070,6 +3070,7 @@ function Remove-UninstallEntry {
 # release lists as bad is never patched, whatever map there is. State: launcher.json (paused, pin),
 # install.json.
 function Do-CheckUpdate {
+    $script:Asked = $false   # whether this check asked the user in a window
     if (-not $script:Record.Count -and -not (Test-Path -LiteralPath $script:RecordPath) -and -not $script:LCfg['check_update']) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
     Load-Manifest
@@ -3172,7 +3173,7 @@ function Do-CheckUpdate {
     $try = $c.status -eq 'unlisted'
     $q = if ($try) { "Discord $target is not yet supported by Cinder $($script:Release)." }
         else { "Discord $target does not work with Cinder yet." }
-    if ($Gui) { $choice = Gui-Choice $q $try } else {
+    if ($Gui) { $choice = Gui-Choice $q $try; $script:Asked = $true } else {
         Say $q
         $choice = Menu 'How should Cinder handle this update?' 1 @(@(
             "Update Discord, pause Cinder until it supports $target (recommended)",
@@ -3342,6 +3343,8 @@ catch {
 }
 # for CinderInstaller.exe: Discord's shortcuts could not be put back, and nothing was deleted
 if ($rc -eq 1 -and $script:NotBack.Count -and $Uninstall) { $rc = 3 }
+# for the watcher (launcher/cinder.py CHECK_ASKED): the user answered, then it failed, so it doesn't ask again right away
+if ($rc -eq 1 -and $CheckUpdate -and $script:Asked) { $rc = 4 }
 $rc
 }
 $CinderInstallRc = @($CinderInstallRc)[-1]

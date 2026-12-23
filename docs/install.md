@@ -494,7 +494,8 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   again every round. The installers allow the build they set up (`Cinder.exe --build-only --allow-build`); exit
   code 3 says that Cinder paused itself instead, as the patch map it needs didn't fit. A
   Discord that the check itself downloaded gets a check of its own in the next round, and a pause for the one before
-  it stays until the new one is there. Only one check runs at a time (`check.lock`). When the
+  it stays until the new one is there. When the user answered the question and the download then failed, the watcher
+  checks and asks again after an hour; a check by hand asks at once. Only one check runs at a time (`check.lock`). When the
   server offers a release older than the installed one, its list doesn't count: a new Discord then needs a map that fits.
   A version that is already paused stays paused as long as the server offers that older release, even when a signed map fits it.
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.

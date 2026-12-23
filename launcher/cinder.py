@@ -1057,6 +1057,7 @@ def watch(a):
     log.info("watch: started, every %d s", a.interval)
     failed = {}   # build name -> (patcher hash, runtime mtime) it failed with
     asked = set()  # builds install.ps1 -CheckUpdate already ran for, without an error
+    ask_at = {}    # build name -> when it is checked again after CHECK_ASKED (monotonic: a changed clock doesn't matter)
     if buildinfo.FROZEN:
         with contextlib.suppress(OSError):
             paths = updater.Paths(CINDER_HOME)
@@ -1079,21 +1080,26 @@ def watch(a):
             if buildinfo.FROZEN:   # the installed Cinder.exe: what the shortcuts start
                 retake_shortcuts(load_config(RECORD_PATH), sys.executable, [a.source, DISCORD_SOURCE])
             name = pick_build(a.source, cfg)
-            if name and name not in asked and cfg.get("check_update") and \
+            waits = time.monotonic() < ask_at.get(name, 0)
+            if name and name not in asked and not waits and cfg.get("check_update") and \
                     check_build(os.path.join(a.out, name), os.path.join(a.source, name), runtime=a.runtime,
                                 app_access=config_app_access(cfg), patcher_hash=buildinfo.patcher_hash()):
                 # A Discord build Cinder has not built yet: let the installer check that a Cinder
                 # release supports it, and ask what to do when none does (it may pause Cinder).
                 checked = name
-                if run_check_update(cfg["check_update"]) == 0:
+                rc = run_check_update(cfg["check_update"])
+                if rc == 0:
                     asked.add(name)
+                elif rc == CHECK_ASKED:
+                    ask_at[name] = time.monotonic() + ASK_AGAIN
+                    log.info("watch: what the user chose didn't work; asking again in %d minutes", ASK_AGAIN // 60)
                 cfg = load_config()
                 name = pick_build(a.source, cfg)
                 if name != checked:   # it brought another Discord, or went back to one: that one's turn is next round
                     log.info("watch: the current Discord is %s now; looking at it next round", name)
                     woke = idle(a.interval)
                     continue
-            elif name and is_paused(cfg, name) and cfg.get("check_update") and map_for_paused(a, name):
+            elif name and not waits and is_paused(cfg, name) and cfg.get("check_update") and map_for_paused(a, name):
                 # A patch map for it is out: install.ps1 lifts the pause, unless its list says no.
                 run_check_update(cfg["check_update"])
                 failed.pop(name, None)
@@ -1425,6 +1431,8 @@ def save_app_access(on):
 
 
 CHECK_TIMEOUT = 3600   # seconds an install.ps1 -CheckUpdate may take, with its question
+CHECK_ASKED = 4        # its exit code when the user answered, but what they chose failed (a download, a full disk)
+ASK_AGAIN = 3600       # seconds until the watcher checks again after that, and so asks again
 
 
 def run_check_update(script, wait=0):

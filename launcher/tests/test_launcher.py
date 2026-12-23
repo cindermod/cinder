@@ -796,11 +796,12 @@ class _Stop(Exception):
     pass
 
 
-def _watch(tmp_path, rcs, rounds, cfg=None, bad=OSError("no network in a test")):
+def _watch(tmp_path, rcs, rounds, cfg=None, bad=OSError("no network in a test"), passes=0):
     """Runs watch() for `rounds` looks at the folder; each child (a build, a check) exits with the next of rcs,
-    or with what it returns when that is a function. bad: the versions the release's list calls bad."""
+    or with what it returns when that is a function. bad: the versions the release's list calls bad.
+    passes: seconds between two looks, while the PC's clock runs backwards."""
     src_dir, runtime, build = _setup(tmp_path)
-    calls, left = [], [rounds]
+    calls, left, passed = [], [rounds], [1000]
 
     def fake_call(cmd, **kw):
         calls.append(cmd)
@@ -814,6 +815,7 @@ def _watch(tmp_path, rcs, rounds, cfg=None, bad=OSError("no network in a test"))
 
     def fake_sleep(_):
         left[0] -= 1
+        passed[0] += passes
         if left[0] <= 0:
             raise _Stop
 
@@ -828,7 +830,9 @@ def _watch(tmp_path, rcs, rounds, cfg=None, bad=OSError("no network in a test"))
             mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "launcher-state.json")), \
             mock.patch.object(cinder.subprocess, "call", fake_call), \
             mock.patch.object(cinder.updater, "known_bad", fake_list), \
-            mock.patch.object(cinder, "idle", fake_sleep):
+            mock.patch.object(cinder, "idle", fake_sleep), \
+            mock.patch.object(cinder.time, "monotonic", (lambda: passed[0]) if passes else time.monotonic), \
+            mock.patch.object(cinder.time, "time", (lambda: 10**9 - passed[0]) if passes else time.time):
         try:
             cinder.watch(a)
         except _Stop:
@@ -1029,6 +1033,17 @@ def test_nothing_is_built_before_a_check_that_worked(tmp_path):
     assert kinds(calls) == ["check"]
     write(str(tmp_path / "builds" / "phoenix-2.0.7" / "build.json"), json.dumps({"status": "ok"}))
     assert kinds(_watch(tmp_path, [1, 0], 1, cfg={"check_update": script})) == ["check", "build"]     # Cinder ran on it before
+
+
+def test_after_a_failed_download_the_question_waits_an_hour(tmp_path):
+    """The user chose, the download failed: not the same question every 2 minutes. Discord paused or not."""
+    script = write(str(tmp_path / "install.ps1"), "#")
+    for more in ({}, {"paused": "2.0.7"}):
+        for rounds, checks in ((1, 1), (3, 1), (4, 2), (6, 2), (7, 3)):       # one every 20 minutes
+            calls = _watch(tmp_path, [cinder.CHECK_ASKED] * 9, rounds, cfg={"check_update": script, **more}, passes=1200)
+            assert kinds(calls) == ["check"] * checks, (more, rounds)
+    with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
+        assert f"$CheckUpdate -and $script:Asked) {{ $rc = {cinder.CHECK_ASKED} }}" in f.read()
 
 
 def test_a_discord_that_came_with_the_check_is_checked_too(tmp_path):
