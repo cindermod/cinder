@@ -1299,15 +1299,18 @@ supported() {
 # of the two for the same package. install.ps1, make_manifest.py and tools/discord_manifests.py have the same rule
 # (tools/test_package_address.py compares them).
 discord_url_ok() {
-   case $1 in https://*) ;; *) return 1 ;; esac
-   h=${1#https://}
-   h=${h%%/*}
-   case $h in
-      dl.discordapp.net) ;;
-      *.dl2.discordapp.net) case ${h%.dl2.discordapp.net} in *[!a-z0-9-]* | '') return 1 ;; esac ;;
-      *) return 1 ;;
-   esac
-   case ${1#https://"$h"} in *[!A-Za-z0-9._/-]* | *..*) return 1 ;; /distro/phoenix/?*) return 0 ;; *) return 1 ;; esac
+   (  # a shell of its own for LC_ALL: elsewhere a-z can take in letters like é
+      LC_ALL=C
+      case $1 in https://*) ;; *) exit 1 ;; esac
+      h=${1#https://}
+      h=${h%%/*}
+      case $h in
+         dl.discordapp.net) ;;
+         *.dl2.discordapp.net) case ${h%.dl2.discordapp.net} in *[!a-z0-9-]* | '') exit 1 ;; esac ;;
+         *) exit 1 ;;
+      esac
+      case ${1#https://"$h"} in *[!A-Za-z0-9._/-]* | *..*) exit 1 ;; /distro/phoenix/?*) exit 0 ;; *) exit 1 ;; esac
+   )
 }
 
 # passed_over WHAT URL: a Discord build that isn't offered because of its address. Said, not only logged.
