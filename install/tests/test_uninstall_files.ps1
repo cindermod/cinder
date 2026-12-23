@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
+. (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 $functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
@@ -68,16 +69,16 @@ function Run([string]$Side, [bool]$All) {
 # install.ps1 is really in the folder: the uninstall of the script under test, with the paths of this test and
 # without a window, and nothing that this process knows.
 function Put-Script {
-    $text = @('param([switch]$Uninstall)', 'Set-StrictMode -Version 2', "`$ErrorActionPreference = 'Stop'")
+    $text = @('param([switch]$Uninstall)', 'Set-StrictMode -Version 2', "`$ErrorActionPreference = 'Stop'", (Not-Copied $ast))
     foreach ($name in 'Side', 'LnkName', 'CinderHome', 'ProgramsDir', 'DesktopDir', 'RunKey', 'RunOnceKey', 'UninstallKey') {
         $text += "`$script:$name = '$((Get-Variable -Scope Script -Name $name -ValueOnly).Replace("'", "''"))'" }
     $text += "`$script:LocalAppData = '$($top.Replace("'", "''"))'"
     $text += '$script:AppDir = "$script:CinderHome\app"; $script:RecordPath = "$script:CinderHome\install.json"'
     $text += "`$script:ProtoRoot = '$reg\discord'; `$script:ProtoKey = `"`$script:ProtoRoot\shell\open\command`"; `$script:ProtoIcon = `"`$script:ProtoRoot\DefaultIcon`""
-    $text += '$DryRun = $false; $Purge = $false; $KeepPhoenix = $false; $TestHome = ""; $script:Record = @{}; $script:PhxOwned = $null; $script:Phx = $null; $script:KeptPhoenix = @(); $script:InstalledVersion = $null'
+    $text += '$DryRun = $false; $Purge = $false; $KeepPhoenix = $false; $TestHome = ""; $script:Record = @{}; $script:PhxOwned = $null; $script:Phx = $null; $script:KeptPhoenix = @(); $script:InstalledVersion = $null; $script:Away = $null'
     $text += '$script:StayedBehind = ""; $script:StayedInApp = ""; $script:StayedInPhoenix = ""; $script:NotBack = @(); $script:Steps = New-Object Collections.ArrayList'
     foreach ($name in $lists) { $text += $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true).Extent.Text }
-    foreach ($name in $functions + 'Do-Uninstall', 'Proto-Now', 'Into-Cinder', 'Prop', 'Get-RegValue') {
+    foreach ($name in $functions + 'Do-Uninstall', 'Data-Note', 'Proto-Now', 'Into-Cinder', 'Prop', 'Get-RegValue') {
         $text += $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true).Extent.Text }
     foreach ($name in 'Banner', 'Find-Phoenix', 'Show-Facts', 'Section', 'Say', 'Draw-Plan', 'End-Plan', 'Box', 'Close-Cinder', 'Restore-EntryPoints', 'Taken-Shortcuts') { $text += "function $name { }" }
     $text += 'function Short([string]$Path) { $Path }', 'function Step([string]$Title) { $script:Steps.Add($Title) }', 'function Run-Step([int]$I, [scriptblock]$Body) { $null = & $Body }'

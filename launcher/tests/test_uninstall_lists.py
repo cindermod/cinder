@@ -414,6 +414,19 @@ def test_a_file_the_script_was_still_writing_is_removed():
     assert names == {"launcher.json", "install.json", "update-request.json"} and all(gone(n + ".new") for n in names)
 
 
+def test_a_test_that_copies_functions_of_the_script_notices_a_missing_one():
+    """install/tests/copied.ps1. Not needed where all of them are copied."""
+    took = {}
+    for f in [*(ROOT / "install/tests").glob("*.ps1"), *(ROOT / f"launcher/tests/test_uninstall_{n}.py" for n in ("app", "matching"))]:
+        text = f.read_text(encoding="utf-8-sig")
+        if re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
+            took[f.name] = text
+    assert len(took) == 13
+    for name, text in took.items():
+        at = text.find("copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))")
+        assert 0 < at < text.index("FunctionDefinitionAst]"), name
+
+
 def test_a_recorded_download_is_marked_before_anything_goes():
     ps = PS[PS.index("function Remove-Cinder {"):]
     assert ps.index("{ Mark-Recorded $script:CinderHome }") < ps.index("Act ")
