@@ -30,7 +30,7 @@ await build({
 
 const stored = new Map();
 const uiSlots = new Map();
-const calls = [];
+const calls = [], toasts = [];
 let requestOk = true;
 const shown = [];
 const noticeIds = [], cleared = [];
@@ -45,6 +45,7 @@ globalThis.__native = new Proxy({
     uiSet: (slot, json) => uiSlots.set(slot, json),
     noticeShow: (id, text) => { if (!noticeIdOk(id)) return false; shown.push(text); noticeIds.push(id); return true; },   // (core/notice_id.h)
     noticeClear: id => cleared.push(id),
+    toast: text => { toasts.push(text); return true; },
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
@@ -305,6 +306,33 @@ check("tried again: gone and seen", [cleared.length, told()], [1, "available|0.9
 requestOk = false;
 check("a notification's click says that it failed", [U.notificationClick("install", false), U.notificationClick("restart", true)], ["failed", "sent"]);
 requestOk = true;
+
+// Update now, and the download fails: the click took the notice away, so a toast says it.
+U.stopSoon();
+const realSet = globalThis.setInterval, realClear = globalThis.clearInterval;
+let round = null;
+globalThis.setInterval = fn => { round = fn; return 1; };
+globalThis.clearInterval = () => { round = null; };
+const at = (state, checked_at, extra) => mk({ state, latest: "0.9.5", latest_build: "0.9.5", checked_at, error: state === "failed" ? "download failed: HTTP 404" : null }, { mode: "notify", pagesReady: true, ...extra });
+info = at("failed", 100);   // from an earlier check
+U.request("install", { version: "0.9.5", build: "0.9.5" });
+toasts.length = 0;
+info = at("failed", 100, { requested: true }); round?.();
+check("Update now, not taken yet: the older failure isn't told, and it goes on looking", [toasts, !!round], [[], true]);
+info = at("downloading", 200); round?.();
+check("... downloading: nothing to say yet", [toasts, !!round], [[], true]);
+info = at("failed", 200); round?.();
+check("... it fails: told once, with where the reason is", [toasts, !!round],
+    [["Cinder 0.9.5 couldn’t be downloaded. Cinder tries again later. User Settings → Cinder Settings → Plugins → Updater says why."], false]);
+U.request("install", { version: "0.9.5", build: "0.9.5" });
+toasts.length = 0;
+info = at("failed", 300, { pagesReady: false }); round?.();
+check("... without the settings pages: the log", toasts, ["Cinder 0.9.5 couldn’t be downloaded. Cinder tries again later. See launcher.log for the reason."]);
+U.request("install", { version: "0.9.5", build: "0.9.5" });
+toasts.length = 0;
+info = at("staged", 400); round?.();
+check("... it works: no such toast", [toasts, !!round], [[], false]);
+globalThis.setInterval = realSet; globalThis.clearInterval = realClear;
 
 process.stdout.write(`${n - bad} passed, ${bad} failed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });

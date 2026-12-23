@@ -203,12 +203,18 @@ export function stopSoon() {
 function tellSoon() {
     stopSoon();
     let rounds = 0;
+    // An older failure can still stand there until the launcher takes the request; each check has its own time.
+    const before = readInfo()?.state?.checked_at;
     soonTimer = setInterval(() => {
         const info = readInfo();
         const st = info?.state ?? {};
-        const done = st.state === "staged" || st.state === "failed" || (st.state === "idle" && !info?.requested) ||
+        const failed = st.state === "failed" && st.checked_at !== before;
+        const done = st.state === "staged" || failed || (st.state === "idle" && !info?.requested) ||
             (st.state === "available" && !!st.error);
         if (++rounds >= SOON_ROUNDS || done) stopSoon();
+        // The click took the notice away, so nothing else says this. (The wish stays: the launcher tries again.)
+        if (failed) showToast(`${st.latest ? `Cinder ${st.latest}` : "The Cinder update"} couldn’t be downloaded. Cinder tries again later. ` +
+            (info!.pagesReady ? "User Settings → Cinder Settings → Plugins → Updater says why." : "See launcher.log for the reason."), Toasts.Type.FAILURE);
         tellNow(info);
     }, SOON_EVERY_MS);
 }
