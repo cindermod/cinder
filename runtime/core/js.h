@@ -9,6 +9,9 @@
 bool cinder_js_init(const std::filesystem::path& user_dir);
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
+// In the fallback of a guarded block (core/seh.h) that JS may have run in: if this thread faulted
+// inside JS, turns JS off for the session and lets its lock go. True: it did.
+bool cinder_js_after_fault();
 // Every inbound gateway dispatch (raw frame JSON); queued to plugins' flux handlers if any wants it.
 void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len);
 // Whether a JS plugin registered this interceptor key ("send:3", "req:POST /channels/:id/messages", ...).

@@ -40,3 +40,10 @@ inline std::string http_guard_default(const std::unordered_map<std::string, std:
         return j.dump();
     } catch (...) { return {}; }
 }
+
+// Whether a protecting plugin covers sending a message, for Enter in the message box (core/js.cpp
+// cinder_js_refuse_send): while JavaScript gives no answer, such a message stays in the box.
+inline bool http_guards_messages(const std::unordered_map<std::string, std::string>& guarded) {
+    auto it = guarded.find("req:POST /channels/:id/messages");
+    return it != guarded.end() && it->second == "refuse";
+}
