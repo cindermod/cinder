@@ -630,7 +630,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #endif
     if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
-           cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
+           cinder_is_baseline() ? "" : ", not the version Cinder was first written for: every part checks what it needs before it starts");
 #if defined(_M_ARM64)
     // Windows on ARM64: every hook below is written for the x64 Rust ABI (results through a first
     // pointer argument where AArch64 Rust uses x8, x64 code stubs), so none starts until it is
