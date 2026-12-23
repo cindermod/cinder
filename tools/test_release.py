@@ -2,6 +2,8 @@
 
 Fake assets (shaped like install/tests/make_fixtures.py's), a real run of release.py --dry-run
 --dl-out, and --draft against a fake GitHub on 127.0.0.1. No network, no token needed."""
+import testguard
+testguard.start_alone()   # before the code under test works out its paths
 import contextlib, filecmp, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
 import plistlib, tempfile, threading, types, zipfile
 
@@ -497,7 +499,7 @@ def test_dry_run_and_dl_out(tmp_path):
 
     # the /dl tree: what make_manifest.py writes for the same inputs, and --dl-out is a copy of it
     # (with a Linux bundle among the assets, make_manifest.py also writes the .deb: install/linux-pkg)
-    want = ["SHA256SUMS", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb"] + [f"{VERSION}/{n}" for n in NAMES]
+    want = ["SHA256SUMS", "index.html", f"{VERSION}/manifest.json", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb"] + [f"{VERSION}/{n}" for n in NAMES]
     assert _tree(dl_out) == sorted(want), _tree(dl_out)
     ref = os.path.join(root, "ref")
     # release.py adds the changelog the updater shows (from the commits since the last tag)
@@ -519,6 +521,15 @@ def test_dry_run_and_dl_out(tmp_path):
     assert "CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl" in open(os.path.join(dl_out, "install.sh"), encoding="utf-8").read()
     notes = open(os.path.join(out, "notes.md"), encoding="utf-8").read()
     assert notes.startswith(f"Cinder {VERSION}.") and "SHA256SUMS" in notes
+
+    # --older: a page that lists the versions which are online
+    old = os.path.join(root, "online")
+    make_manifest.make(dist, old, compat, version="0.0.1", build="0.0.1+abc", now=RELEASED)
+    r = run_release("--dist", dist, "--compat", compat, "--out", os.path.join(root, "next"), "--older", old,
+                    "--version", VERSION, "--build", BUILD, "--released", RELEASED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    page = open(os.path.join(root, "next", "dl", "index.html"), encoding="utf-8").read()
+    assert "<summary>Cinder 0.0.1" in page and "0.0.1/" in page
 
 
 def test_missing_and_wrong_names(tmp_path):

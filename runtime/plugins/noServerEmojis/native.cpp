@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NoServerEmojis: server (custom) emoji left out of the ":" emoji autocomplete, as Vencord's skips
 // emoji of type 1 in the autocomplete search unless the setting lets them through.
 //

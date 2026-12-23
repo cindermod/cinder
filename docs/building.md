@@ -125,17 +125,54 @@ CINDER_SANITIZE=address,undefined sh runtime/build.sh
 for t in runtime/test/*.sh; do CINDER_SANITIZE=address,undefined sh "$t" || echo "FAILED: $t"; done
 ```
 
+## The log
+
+People share `vpcore.log` (`cinder.log` on a Mac), `launcher.log` and `install.log` when they ask for help. A line may have
+kinds, counts, lengths, times, versions, the names of Cinder's own plugins, status numbers and routes, and never a name, a
+link or anything somebody typed or received. `runtime/test/private_core_logs_test.mjs` and `private_logs_test.mjs` read every
+line in the sources; a new text in one has to go on the list there.
+
+Ids, what follows the site in an address, and the user's name in a path are taken out of each line as it is written, so a line
+can have an id. Four places do that the same way: `runtime/core/log_clean.h`, `patcher/buildinfo.py` (`clean_log`, for the
+launchers), `install/install.sh` and `install/install.ps1`. Their cases are in one list, `runtime/test/log_cases.json`. A change
+goes into all four, and the number in the first line of a log goes up with it (`Cinder's log (2).`).
+
+That first line says what isn't in the log. Whichever of Cinder's programs starts first empties every log that begins with
+another line, with the older half beside it (`.log.1`), so the line is true for all of it.
+
+Only a plain file with one name is a log. A link, a second name of another file (a hard link), a folder or something that can't
+be written stays exactly as it is, and that log isn't written: whatever went into it would change somebody's own file. There is
+no other file instead, because nobody would look for it, and it would need the same care everywhere. The other logs, the log
+viewer, `cinder --status` and the installers say so. Cinder's folder itself may be a link, for example to another disk, if it
+belongs to the user. A channel's folder in it (`ptb`, `canary`) may not: behind such a link can be any folder, and names like
+`install.log` exist in many. It is left alone and named once, like a linked log. So a log is opened with `cinder_log_open` (`runtime/core/log_file.h`) or `open_log` (`patcher/buildinfo.py`)
+and never in another way: they open it without following a link, look at the open file, and use that same handle for everything.
+The two installers can't do that in their languages. They write a new file and give it the log's name, which never follows a link.
+
+To see ids while debugging, make an empty file `log-ids.txt` in Cinder's folder, beside the log, and restart Discord. The first
+line then says not to share it.
+
 ## Tests
 
 | What | Command |
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
 | C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
-| Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_version.py` |
+| Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
+
+The JS and Python tests can change files in a temporary folder of their own only. The home, app data
+and temporary folders they see are in there, and a test that reaches outside fails, also when the code
+it tests caught the error. For Python that is `tools/testguard.py`, started by `conftest.py`
+(`CINDER_KEEP_TEST_DIR=1` keeps the folder to look at); for JS `runtime/test/test_folder.mjs`, with
+Node's permission model. A test file that also runs by itself imports `keep_in_folder` first
+(`testguard` in `tools/` and `install/tests/`), as does a JS test without `harness.mjs`. Programs a test
+starts get the same folders in their environment, but nothing stops them from writing elsewhere.
+The patcher tests that can check a real Discord build look for it in `_ref/` or where
+`PHX_EXE_<build>` says, never at the installed one.
 
 `.github/workflows/ci.yml` runs them in three jobs. Until 2027-01-01 it only runs when started by hand
 (Actions → ci → Run workflow), to save Actions minutes, so run the tests yourself before a PR:
@@ -172,6 +209,6 @@ One list per role, read by every place that installs or checks them:
 
 | File | For | Read by |
 |---|---|---|
-| `patcher/requirements-scan.txt` | the Python scanner (`phxpatch.py`: the Windows and macOS scans, and the reference `scanner/tests` compares the Rust Linux scanner with) | `installer/requirements-build.txt`, `patcher/requirements-test.txt` (Linux installs need none of it: their scanner is `cinder-scan`) |
+| `patcher/requirements-scan.txt` | https on Windows and Mac (`net.py`: truststore) and the Python scanner (`phxpatch.py`: the Windows and macOS scans, and the reference `scanner/tests` compares the Rust Linux scanner with) | `installer/requirements-build.txt`, `patcher/requirements-test.txt` (Linux installs need none of it: their scanner is `cinder-scan`) |
 | `patcher/requirements-test.txt` | the Python tests and installer dry runs | CI (`pip install -r`) |
 | `installer/requirements-build.txt` | `installer/build.py` (Cinder.exe, scanner frozen in) | `installer/build.py`, which checks it before building |

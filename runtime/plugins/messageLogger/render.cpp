@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // MessageLogger look, Vencord-style: recolor deleted message lines red and fade old
 // edit versions, at paint time.
 //
@@ -311,8 +314,6 @@ bool render_install(int kind, const char* name, uint8_t* target) {
     if (first) CreateThread(nullptr, 0, [](LPVOID) -> DWORD { for (;;) { Sleep(15000); render_report(); } }, nullptr, 0, nullptr);
     return g_ok;
 }
-
-bool render_active() { return g_ok; }
 
 #ifdef __linux__
 const uint8_t* render_line_runs(const uint8_t* t, size_t n, const uint8_t* runs, size_t nruns) {

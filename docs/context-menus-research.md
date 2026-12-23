@@ -313,6 +313,13 @@ menu; they are probably the server settings role list and mention menus.
   (tag, id), &'static [&str] location (ptr, len), user, u8 0}`. The location is analytics only;
   the member list's is `["member list", "guild channel user menu", "context menu"]` (from
   `0xd8729cc`). Cinder passes `["user profile overflow menu"]`.
+- **The request's size is 0x68 bytes**, an enum: kinds 3 to 11 and the one below 2 use more or less of it, kind 2 the
+  first 0x48. `0x8355bfe` always copied 0x68 (`push 0x68` + `rep movsb`; `mov ecx, 0xd` + `rep movsq`
+  since 2.0.101652). On 2.0.101321, 101652, 101989, 102086 and 102113 the item's click copies kind 2 the same
+  way, the reader (`0x6c07a40`; 101989: `0x63e2e40`) hands on `(app, user, server?, server, channel?, channel,
+  from, from len)`, and the two functions it calls (the flag picks one) are the same instructions. Nothing of
+  kind 2 is freed. Not certain: Phoenix's DM menu puts a channel id behind a channel tag of 0, so Cinder opens
+  a profile only with a server and a channel.
 - **Click arguments**: Cinder's click thunk keeps the three arguments of the click closure in a
   thread-local for the action (`context_menu_click_args`), which is how `phoenixAction` calls
   `0x8355bfe`.

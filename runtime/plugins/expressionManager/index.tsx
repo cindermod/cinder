@@ -8,11 +8,14 @@
  * Cinder port of Vencord's ExpressionManager (formerly ExpressionCloner / EmoteCloner;
  * Devs.Ven, Devs.Nuckyz, Devs.Kyuuhachi, Devs.Kodarru).
  *
- * Phoenix has no emoji upload or confirm dialogs Cinder can open, so the items in the emoji
- * picker's menu act directly:
+ * Phoenix has no emoji studio or upload dialog Cinder can open. In the emoji picker's menu:
  * - "Clone Emoji to <server>" uploads the emoji to the server you have open, when you may create
  *   emojis there (Vencord opens Discord's upload dialog, where you pick the server and name).
- * - "Delete Emoji" asks for a second click within a few seconds instead of a confirm dialog.
+ * - "Edit Emoji" opens a dialog of Cinder's with the name, the one thing Discord lets you change
+ *   on an emoji that is already there.
+ * - "Delete Emoji" asks first, as Vencord does. Where Cinder can't open a window (macOS for now)
+ *   it asks in Discord's notice bar, whose button deletes. Where that isn't there either, nothing is
+ *   deleted.
  * In the message menu (Phoenix's does not say which emoji, sticker or image was right-clicked, so
  * each one in the message gets its own item, named):
  * - "Clone :name: to <server>" for each custom emoji in the text (FakeNitro emoji links included),
@@ -27,25 +30,28 @@
  *   left out: on Phoenix they would be injected as gateway events, and Discord sends
  *   GUILD_STICKERS_UPDATE itself, which keeps the slot counts current.
  * - "Copy Sticker Link" / "Open Sticker Link" for each sticker but Lottie ones (stickerCopyAndOpen).
- * Not ported: sticker items in the picker (its menu reaches Cinder for emojis only), Edit
- * (Discord's emoji and sticker studios), "Remove From Recents" (a write to your synced settings),
+ * - "Edit Sticker" (name, description, related emoji) and "Delete Sticker" for stickers of servers
+ *   where you may do that. Vencord has them in the picker, whose menu reaches Cinder for emojis only.
+ * Not ported: sticker items in the picker, "Remove From Recents" (a write to your synced settings),
  * and the image, forum tag and status emoji menus (none on Phoenix).
  */
 
+import { currentNotice, showNotice } from "@api/Notices";
 import { migratePluginSettings, definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { copyWithToast, getGuildAcronym } from "@utils/discord";
-import { ModalContent, ModalHeader, ModalRoot, ModalSize, openModalLazy } from "@utils/modal";
+import { ConfirmModal } from "@components/ConfirmModal";
+import { hasModalOpen, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal, openModalLazy } from "@utils/modal";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { EmojiStore, GuildStore, Menu, PermissionsBits, PermissionStore, RestAPI, SelectedGuildStore, showToast, TextInput, Toasts, UserStore, useState } from "@webpack/common";
+import { EmojiStore, GuildStore, Menu, Modal, PermissionsBits, PermissionStore, RestAPI, SelectedGuildStore, showToast, TextInput, Toasts, UserStore, useRef, useState } from "@webpack/common";
 
 const logger = new Logger("ExpressionManager");
 
 const settings = definePluginSettings({
     editAndDelete: {
         type: OptionType.BOOLEAN,
-        description: 'Add a "Delete" option to the expression picker context menu (Edit is not available in Phoenix)',
+        description: 'Add "Edit" and "Delete" options to the expression picker context menu, and to messages with your servers\' stickers',
         default: true,
     },
     stickerCopyAndOpen: {
@@ -73,11 +79,11 @@ function canCreate(guild) {
         || PermissionStore.can(PermissionsBits.MANAGE_GUILD_EXPRESSIONS, guild);
 }
 
-function canManage(guild, emoji) {
+function canManage(guild, expression) {
     if (!guild) return false;
     if (PermissionStore.can(PermissionsBits.MANAGE_GUILD_EXPRESSIONS, guild)) return true;
     // CREATE_GUILD_EXPRESSIONS lets you change the ones you uploaded.
-    return emoji.user?.id === UserStore.getCurrentUser()?.id && PermissionStore.can(PermissionsBits.CREATE_GUILD_EXPRESSIONS, guild);
+    return expression.user?.id === UserStore.getCurrentUser()?.id && PermissionStore.can(PermissionsBits.CREATE_GUILD_EXPRESSIONS, guild);
 }
 
 async function imageDataUrl(id: string, animated: boolean) {
@@ -102,22 +108,172 @@ async function cloneEmoji(id: string, name: string, animated: boolean, guild) {
     }
 }
 
-let pendingDelete: { id: string; until: number; } | null = null;
+type Kind = "Emoji" | "Sticker";
+const urlOf = (kind: Kind, expression, guild) => `/guilds/${guild.id}/${kind === "Emoji" ? "emojis" : "stickers"}/${expression.id}`;
 
-async function deleteEmoji(emoji, guild) {
-    if (pendingDelete?.id !== emoji.id || Date.now() > pendingDelete.until) {
-        pendingDelete = { id: emoji.id, until: Date.now() + 6000 };
-        showToast(`Delete :${emoji.name}: from ${guild.name}? Choose Delete Emoji again to confirm.`, Toasts.Type.MESSAGE);
+// Asked again right before anything is written: while a question or dialog was open, the plugin or its
+// setting may have been switched off, the account changed, your rights gone, or the thing itself.
+let running = false;
+function mayWrite(kind: Kind, expression, guild) {
+    const now = GuildStore.getGuild(guild.id);
+    const list = (kind === "Emoji" ? now?.emojis : now?.stickers) ?? [];
+    const it = list.find(e => e.id === expression.id);
+    return running && !!settings.store.editAndDelete && !!it && canManage(now, it);
+}
+
+// ---- delete -----------------------------------------------------------------------------------------
+async function deleteExpression(kind: Kind, expression, guild) {
+    if (!mayWrite(kind, expression, guild)) {
+        showToast(`Nothing was deleted: you can't delete this ${kind.toLowerCase()} now`, Toasts.Type.FAILURE);
         return;
     }
-    pendingDelete = null;
     try {
-        await RestAPI.del({ url: `/guilds/${guild.id}/emojis/${emoji.id}` });
-        showToast("Emoji deleted successfully.", Toasts.Type.SUCCESS);
+        await RestAPI.del({ url: urlOf(kind, expression, guild) });
+        showToast(`${kind} deleted successfully.`, Toasts.Type.SUCCESS);
     } catch (e: any) {
-        logger.error("Failed to delete emoji", e);
-        showToast("Failed to delete Emoji", Toasts.Type.FAILURE);
+        logger.error(`Failed to delete ${kind}`, e);
+        showToast(`Failed to delete ${kind}`, Toasts.Type.FAILURE);
     }
+}
+
+// The question in the notice bar that still counts. Any later question, a stop and the answer itself
+// end it: the button of an older notice then deletes nothing.
+let asked: { id: string; } | null = null;
+
+function askDelete(kind: Kind, expression, guild) {
+    const key = `vc-em-delete-${expression.id}`;
+    let answered = false;   // the first click counts: the next can come before the window is drawn again
+    openModal(props => (
+        <ConfirmModal
+            {...props}
+            title={`Delete ${expression.name}`}
+            subtitle={`Are you sure you want to delete this ${kind.toLowerCase()} from ${guild.name}?`}
+            confirmText="Delete"
+            onCancel={() => { answered = true; }}
+            onConfirm={() => {
+                if (answered) return;
+                answered = true;
+                return deleteExpression(kind, expression, guild);
+            }}
+        />
+    ), { modalKey: key });
+    if (hasModalOpen(key)) {
+        asked = null;
+        return;
+    }
+
+    if (asked?.id === expression.id && (currentNotice as any)?.question === asked) return;   // it is on screen
+    const question = asked = { id: expression.id };
+    showNotice({
+        message: `Delete ${expression.name} from ${guild.name}?`,
+        buttonText: "Delete",
+        question,
+        callback({ dismiss }) {
+            const counts = asked === question;
+            if (counts) asked = null;
+            dismiss();
+            if (counts) return deleteExpression(kind, expression, guild);
+        },
+        // No notice bar: the question comes as a system notification, and a click on one is no yes.
+        onNotificationClick() {
+            showToast(`Nothing was deleted: Cinder can't ask in Discord here`, Toasts.Type.FAILURE);
+        }
+    } as any);
+}
+
+// ---- edit -------------------------------------------------------------------------------------------
+// The fields Discord's API takes for an emoji or sticker that exists, and its rules for them.
+interface Field { key: string; label: string; check(v: string): true | string; }
+const FIELDS: Record<Kind, Field[]> = {
+    Emoji: [
+        { key: "name", label: "Name", check: v => /^\w{2,32}$/.test(v) || "The name takes 2 to 32 letters, digits and underscores" }
+    ],
+    Sticker: [
+        { key: "name", label: "Name", check: v => (v.length >= 2 && v.length <= 30) || "The name takes 2 to 30 characters" },
+        { key: "description", label: "Description (can be empty)", check: v => !v || (v.length >= 2 && v.length <= 100) || "The description takes 2 to 100 characters, or none" },
+        { key: "tags", label: "Related emoji, by name (like wave)", check: v => (v.length >= 1 && v.length <= 200) || "A sticker needs a related emoji" }
+    ]
+};
+
+function EditModal({ kind, expression, guild, ...modalProps }: any) {
+    const fields = FIELDS[kind as Kind];
+    const before = Object.fromEntries(fields.map(f => [f.key, String(expression[f.key] ?? "")]));
+    const [values, setValues] = useState<Record<string, string>>(before);
+    const [saving, setSaving] = useState(false);
+    const busy = useRef(false);   // from the first click on, `saving` only from the next drawing
+    const [error, setError] = useState<string | undefined>();
+
+    // Only what you changed is checked and sent: a field left alone keeps its spaces, and an old
+    // sticker may break a rule of today.
+    const changed = fields.filter(f => values[f.key] !== before[f.key] && values[f.key].trim() !== before[f.key]);
+    const wrong = changed.map(f => f.check(values[f.key].trim())).find(r => r !== true);
+
+    async function save() {
+        if (busy.current || wrong) return;
+        if (!changed.length) return modalProps.onClose();
+        if (!mayWrite(kind, expression, guild)) return setError(`Nothing was saved: you can't edit this ${kind.toLowerCase()} now`);
+        busy.current = true;
+        setSaving(true);
+        setError(undefined);
+        try {
+            await RestAPI.patch({ url: urlOf(kind, expression, guild), body: Object.fromEntries(changed.map(f => [f.key, values[f.key].trim()])) });
+            showToast(`${kind} saved.`, Toasts.Type.SUCCESS);
+            modalProps.onClose();
+        } catch (e: any) {
+            logger.error(`Failed to edit ${kind}`, e);
+            setError(e?.body?.message ?? "Something went wrong.");
+            busy.current = false;
+            setSaving(false);
+        }
+    }
+
+    const message = wrong ?? error;
+    return (
+        <Modal
+            {...modalProps}
+            size="sm"
+            title={`Edit ${expression.name}`}
+            subtitle={guild.name}
+            notice={message ? { message, type: "critical" } : undefined}
+            actions={[
+                { text: "Cancel", variant: "secondary", onClick: () => { if (!busy.current) { busy.current = true; modalProps.onClose(); } }, disabled: saving },
+                { text: "Save", variant: "primary", onClick: save, disabled: saving || !!wrong }
+            ]}
+        >
+            {fields.map(f => (
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <span style={{ fontWeight: 600 }}>{f.label}</span>
+                    <TextInput id={`vc-em-edit-${f.key}`} value={values[f.key]} onChange={(v: string) => setValues(old => ({ ...old, [f.key]: v }))} />
+                </div>
+            ))}
+        </Modal>
+    );
+}
+
+function openEdit(kind: Kind, expression, guild) {
+    const key = `vc-em-edit-${expression.id}`;
+    openModal(props => <EditModal {...props} kind={kind} expression={expression} guild={guild} />, { modalKey: key });
+    if (!hasModalOpen(key)) showToast("Cinder can't open a window here yet", Toasts.Type.FAILURE);
+}
+
+// "Edit" and "Delete" for an emoji or sticker of a server where you may do that.
+function manageItems(kind: Kind, expression, guild, suffix = "", n = "") {
+    if (!settings.store.editAndDelete || !canManage(guild, expression)) return [];
+    return [
+        <Menu.MenuItem
+            id={`vc-em-edit${n}`}
+            label={`Edit ${kind}${suffix}`}
+            icon="Pencil"
+            action={() => openEdit(kind, expression, guild)}
+        />,
+        <Menu.MenuItem
+            id={`vc-em-delete${n}`}
+            label={`Delete ${kind}${suffix}`}
+            icon="Trash"
+            color="danger"
+            action={() => askDelete(kind, expression, guild)}
+        />
+    ];
 }
 
 // ---- the message menu ------------------------------------------------------------------------------
@@ -233,6 +389,7 @@ const validateName = (v: string) => (v.length >= 2 && v.length <= 30) || "Name m
 // servers are drawn again after each clone (the slot counts come from the stores).
 function CloneModal({ sticker }: { sticker: any; }) {
     const [isCloning, setIsCloning] = useState(false);
+    const cloning = useRef(false);
     const [name, setName] = useState(sticker.name);
     const [error, setError] = useState<string | undefined>();
     const guilds = getGuildCandidates();
@@ -257,9 +414,10 @@ function CloneModal({ sticker }: { sticker: any; }) {
                         key={g.id}
                         style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: 6, borderRadius: 8, ...(isCloning ? { opacity: 0.5 } : {}) }}
                         onClick={() => {
-                            if (isCloning) return;
+                            if (cloning.current) return;
+                            cloning.current = true;
                             setIsCloning(true);
-                            doClone(g.id, sticker).finally(() => setIsCloning(false));
+                            doClone(g.id, sticker).finally(() => { cloning.current = false; setIsCloning(false); });
                         }}
                     >
                         {g.icon
@@ -382,16 +540,25 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
         }
     }
 
+    for (const [i, { id }] of cloneable.entries()) {
+        const sticker = cachedSticker(id);
+        const guild = sticker && (Object.values(GuildStore.getGuilds()) as any[]).find(g => g.stickers?.includes(sticker));
+        if (guild) items.push(...manageItems("Sticker", sticker, guild, cloneable.length > 1 ? ` (${sticker.name})` : "", `-sticker-${i}`));
+    }
+
     if (items.length) children.push(<Menu.MenuGroup>{items}</Menu.MenuGroup>);
 }
 
 migratePluginSettings("ExpressionManager", "ExpressionCloner", "EmoteCloner");
 export default definePlugin({
     name: "ExpressionManager",
-    description: "Allows you to clone and delete emojis",
+    description: "Clone, edit and delete emojis and stickers, and copy sticker links",
     tags: ["Emotes", "Utility"],
-    authors: [Devs.Ven, Devs.Nuckyz, Devs.Kyuuhachi],
+    authors: [Devs.Ven, Devs.Nuckyz, Devs.scattagain, Devs.sadan, Devs.Kyuuhachi],
     settings,
+
+    start() { running = true; },
+    stop() { running = false; asked = null; },
 
     contextMenus: {
         "message": patchMessageContextMenu,
@@ -414,20 +581,7 @@ export default definePlugin({
                 );
             }
 
-            if (settings.store.editAndDelete && own) {
-                const guild = GuildStore.getGuild(own.guildId);
-                if (guild && canManage(guild, own)) {
-                    children.push(
-                        <Menu.MenuItem
-                            id="vc-em-delete"
-                            label="Delete Emoji"
-                            icon="Trash"
-                            color="danger"
-                            action={() => deleteEmoji(own, guild)}
-                        />
-                    );
-                }
-            }
+            if (own) children.push(...manageItems("Emoji", own, GuildStore.getGuild(own.guildId)));
         },
     },
 });

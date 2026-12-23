@@ -89,7 +89,7 @@ def test_sign():
         with pytest.raises(PermissionError):
             mp.sign_file(path, "wrong", pub)
         assert open(path, "rb").read() == before         # nothing written
-        signed = mp.sign_file(path, password, pub)
+        signed = mp.sign_file(path, password, pub, unchecked=True)
         assert mp.pm.check_signature(json.load(open(path)), pub) and signed["signature"]
         assert json.load(open(os.path.join(out, "index.json")))["maps"][0]["signed"] is True
 
@@ -99,7 +99,7 @@ def test_fetch_unpacks_and_builds():
     with tempfile.TemporaryDirectory() as d:
         src = stock_folder(os.path.join(d, "src"))
         buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as t:
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
             for rel in ("Discord.exe", "modules/clips/clips.exe"):
                 t.add(os.path.join(src, rel), arcname="files/" + rel)
             t.add(os.path.join(src, "Discord.exe"), arcname="not-the-app.bin")
@@ -125,13 +125,17 @@ def test_fetch_unpacks_and_builds():
         finally:
             mpl.Win.FILES = files
         assert (NAME, "verified-static") in done and any("skipped" in w for _, w in done)
-        stock = os.path.join(work, "stock", "win-x64", "Discord", "phoenix-2.0.101989")
+        (run, _), = mp.ownfolder.runs(work, "run")
+        stock = os.path.join(run, "stable-win-x64-2.0.101989", "stock", "Discord", "phoenix-2.0.101989")
         assert sorted(os.listdir(stock)) == ["Discord.exe", "modules"]
+        assert os.path.getsize(os.path.join(stock, "Discord.exe")) == 0            # its space is given back
         assert mp.fetch(out, work, ("stable",), "0.36.0", poll, download, fake_scan())[1] == (NAME, "has a map already")
         shutil.rmtree(work)
 
 
 def test_adapter_registry():
+    for package in ("capstone", "pefile"):          # adapter("win", "x64") says no without them
+        pytest.importorskip(package, reason=f"the Windows scan needs {package}; CI has it (patcher/requirements-test.txt)")
     import mapplatforms as mpl
     assert set(mpl.PLATFORMS) == {"win", "linux", "osx", "ios", "android"}
     win = mpl.adapter("win", "x64")
@@ -205,7 +209,8 @@ def test_fetch_skips_unscannable_and_survives_failures():
         downloads.append((b["channel"], b["platform"], b["arch"]))
         if b["channel"] == "ptb":
             raise OSError("connection reset")
-        return "unused"
+        write(os.path.join(folder, "x.distro"), b"unused")
+        return os.path.join(folder, "x.distro")
 
     class Unpacked(Exception):
         pass
@@ -215,7 +220,7 @@ def test_fetch_skips_unscannable_and_survives_failures():
         orig, avail, lavail = mpl.Win.unpack, mpl.Win.available, mpl.Linux.available
         oorig, oavail = mpl.Osx.unpack, mpl.Osx.available
         aorig, aavail = mpl.WinArm64.unpack, mpl.WinArm64.available
-        mpl.Win.unpack = mpl.Osx.unpack = mpl.WinArm64.unpack = lambda self, distro, dest: (_ for _ in ()).throw(Unpacked("stop here"))
+        mpl.Win.unpack = mpl.Osx.unpack = mpl.WinArm64.unpack = lambda self, distro, dest, keep=None: (_ for _ in ()).throw(Unpacked("stop here"))
         mpl.Win.available = mpl.Osx.available = mpl.WinArm64.available = lambda self: (True, "")
         mpl.Linux.available = lambda self: (False, "linux: needs cinder-scan (no cinder-scan here)")   # a host without it
         try:
@@ -260,7 +265,7 @@ def test_win_unpack_in_python_only():
         info.type, info.linkname, info.size = kind, link, (len(data) if kind == tarfile.REGTYPE else 0)
         t.addfile(info, io.BytesIO(data) if kind == tarfile.REGTYPE else None)
 
-    with tarfile.open(fileobj=buf, mode="w") as t:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
         add(t, "files/Discord.exe", b"exe")
         add(t, "./files/modules/discord_clips-0/discord_clips/discord_clips.exe", b"clips")
         add(t, "files/resources/app.pak", b"not needed")
@@ -287,7 +292,7 @@ def test_status_local_map(tmp_path, monkeypatch):
     password = "test only"
     pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", pub)
-    signed = mp.sign_file(path, password, pub)
+    signed = mp.sign_file(path, password, pub, unchecked=True)
     assert mp.local_status(root, target) == "signed"
     write(path, json.dumps({**signed, "status": "changed"}).encode())
     assert mp.local_status(root, target) == "invalid-signature"
@@ -344,6 +349,28 @@ def test_macho_sections(tmp_path):
         mpl.macho_sections(str(p))
 
 
+def test_the_log_says_where_the_two_mac_finders_disagree(monkeypatch, capsys):
+    """Which one is taken doesn't change: mac_symbols' answer, as before."""
+    import mac_symbols
+    import mac_ui_symbols
+    import mapplatforms as mpl
+    first = {"same": 0x10, "other": 0x20, "refused": 0x30}
+    monkeypatch.setattr(mac_symbols, "build_map_image", lambda img, version: (
+        {"symbols": {n: {"rva": rva} for n, rva in first.items()}, "fields": {}}, ["gone: no unique match"]))
+
+    def build(img, problems):
+        problems += ["refused: expected 1, found 2", "gone: not here"]
+        return {"same": 0x10, "other": 0x21, "own": 0x40}
+    monkeypatch.setattr(mac_ui_symbols, "build", build)
+    monkeypatch.setattr(mac_ui_symbols, "fields", lambda img: {})
+    syms, _, problems, _ = mpl.PLATFORMS["osx"].find(None)
+    assert syms == first | {"own": 0x40}
+    assert problems == ["gone: no unique match", "refused: expected 1, found 2", "gone: not here"]
+    assert capsys.readouterr().err.splitlines() == [
+        "note: other: 0x20 is taken, its own Mac finder says 0x21",
+        "note: refused: 0x30 is taken, its own Mac finder refuses: expected 1, found 2"]
+
+
 @pytest.mark.parametrize("platform", ["ios", "osx"])
 def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
     """ios and osx maps: the mac finders' symbols, no edits, the binary's patched hash its stock one,
@@ -356,8 +383,13 @@ def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
         import plistlib
         write(os.path.join(stock, *plat.PLIST.split("/")), plistlib.dumps({"CFBundleVersion": "127764"}))
     monkeypatch.setattr(type(plat), "image", lambda self, path: FakeImg(path))
-    monkeypatch.setattr(type(plat), "find", lambda self, img: ({"gateway_poll": 0x140}, {"rest_future_size": 8},
-                                                               ["rest_request: not here"], ["gateway_poll", "rest_request"]))
+    import buildinfo
+    ours = buildinfo.mac_finders_hash()
+
+    def find(self, img):
+        monkeypatch.setattr(buildinfo, "mac_finders_hash", lambda *a: "f" * 64)      # the files change during the scan
+        return {"gateway_poll": 0x140}, {"rest_future_size": 8}, ["rest_request: not here"], ["gateway_poll", "rest_request"]
+    monkeypatch.setattr(type(plat), "find", find)
     monkeypatch.setattr(type(plat), "REQUIRED_KEY", None)
     out = tmp_path / "out"
     path, m = mp.make_map(str(stock), "stable", "0.39.0", str(out), platform, "arm64", str(tmp_path / "work"),
@@ -370,6 +402,7 @@ def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
     assert h["patched_sha256"] == h["stock_sha256"]
     assert m["discord"].get("app_build") == ("127764" if platform == "ios" else None)
     assert m["checks"]["scanner"].startswith("python mac finders")
+    assert buildinfo.map_finders(m) == (ours if platform == "osx" else None)       # the ones from before the scan
     # a head that doesn't match fails the gate
     exe = os.path.join(stock, *plat.EXE.split("/"))
     b = bytearray(open(exe, "rb").read())
@@ -504,7 +537,7 @@ def test_win_unpack_keeps_the_ptb_and_canary_exe():
     brotli = pytest.importorskip("brotli")
     import mapplatforms as mpl
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as t:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
         for name, data in (("files/DiscordCanary.exe", b"exe"), ("files/discord-packaging.json",
                            b'{"runtime_executable": "DiscordCanary.exe"}'), ("files/DiscordHookHelper.exe", b"no")):
             info = tarfile.TarInfo(name)
@@ -526,7 +559,7 @@ def test_fetch_times_each_phase_and_reuses_kept_downloads():
     with tempfile.TemporaryDirectory() as d:
         src = stock_folder(os.path.join(d, "src"))
         buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as t:
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
             t.add(os.path.join(src, "Discord.exe"), arcname="files/Discord.exe")
         packed = brotli.compress(buf.getvalue())
         build = {"channel": "stable", "platform": "win", "arch": "x64", "build": "2.0.101989",
@@ -550,10 +583,8 @@ def test_fetch_times_each_phase_and_reuses_kept_downloads():
         for run in (1, 2):
             out = os.path.join(d, f"out{run}")
             t = mp.Timer(lines)
-            stock = os.path.join(work, "stock", "win-x64", "Discord", "phoenix-2.0.101989")
-            write(os.path.join(stock, "modules", "clips", "clips.exe"), b"dll bytes")   # not in the tar
             mp.fetch(out, work, ("stable",), "0.36.0", lambda *a: ([build], []), download, scan,
-                     timer=t, keep_downloads=True)
+                     timer=t)
             phases = [p for _, p, _, _ in t.rows]
             assert phases == ["poll", "download", "unpack", "scan", "map + static gate", "total"]
             notes = {p: n for _, p, _, n in t.rows}
@@ -563,3 +594,34 @@ def test_fetch_times_each_phase_and_reuses_kept_downloads():
         text = lines.getvalue()
         assert "time: stable-win-x64-2.0.101989 scan " in text and "time: feed poll " in text
         assert mp.peak_ram_mb() is None or mp.peak_ram_mb() > 0
+
+
+def test_fetch_leaves_everything_in_its_work_folder(tmp_path):
+    """A failed unpack, a download with our old name, folders of the old layout, another run at work."""
+    brotli = pytest.importorskip("brotli")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
+        t.add(os.path.join(stock_folder(str(tmp_path / "src")), "Discord.exe"), arcname="files/Discord.exe")
+    good = brotli.compress(buf.getvalue())
+    work, out = tmp_path / "work", str(tmp_path / "out")
+    theirs = [work / "downloads" / "stable-win-x64-2.0.101989.distro.part", work / "notes" / "sample.txt", work / "notes" / "made.jsonl",
+              work / "stock" / "win-x64" / "Discord" / "phoenix-2.0.101989" / "Discord.exe"]
+    for p in theirs:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("somebody's")
+
+    def fetch(packed):
+        build = {"channel": "stable", "platform": "win", "arch": "x64", "build": "2.0.101989",
+                 "package_sha256": hashlib.sha256(packed).hexdigest(), "url": "x", "deltas": []}
+
+        def download(b, folder):
+            path = os.path.join(folder, "stable-win-x64-2.0.101989.distro")
+            write(path, packed)
+            return path
+        return mp.fetch(out, str(work), ("stable",), "0.36.0", lambda *a: ([build], []), download, fake_scan(), timer=mp.Timer(io.StringIO()))[0][1]
+    assert fetch(good[:len(good) // 2]).startswith("failed")
+    with mp.ownfolder.Lock(str(work / "work.lock")), pytest.raises(mp.ownfolder.Locked):
+        fetch(good)
+    assert fetch(good) == "experimental"                                  # the made-up scan patches a file that isn't in the package
+    assert len(mp.ownfolder.runs(str(work), "run")) == len(mp.ownfolder.runs(str(work), "package")) == 2
+    assert all(p.read_text() == "somebody's" for p in theirs)

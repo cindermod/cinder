@@ -182,6 +182,7 @@ DESCRIPTIONS = {
     "text_align_x": "the text alignment",
     "paint_image": "the image painter",
     "display_name_paint": "the styled name painter",
+    "display_name_paint_40": "the styled name painter",
     "display_name_glyphs": "the styled name's letters",
     "paint_glyph": "the letter painter",
     "paint_glyph_plain": "the plain letter painter",
@@ -294,15 +295,16 @@ DESCRIPTIONS = {
     "spotify_auto_pause_poll": "the Spotify auto-pause check",
     "forum_default_layout": "the forum default layout",
     "forum_default_sort": "the forum default sort order",
-    # Detections
-    "client_mods_false": "the client mods flag",
+    # Checks only
+    "client_mods_false": "a request setting",
 }
 
 # The binary patches (phxpatch.PATCHES and OPTIONAL_PATCHES), plus the loader update.py adds.
 PATCHES = {
     "crash-reports-off": "turn off crash reports",
     "krisp-host-check": "keep noise suppression working",
-    "app-access": "unlock the new app for test accounts",
+    "app-access": "open Discord's access gate",
+    "app-access-off": "give Discord's access gate back",
     "entry-loader": "let Cinder load",
 }
 

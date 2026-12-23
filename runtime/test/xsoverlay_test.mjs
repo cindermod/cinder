@@ -44,16 +44,16 @@ const post = async (m, guild_id) => {
 
 flux("READY", {
     session_id: "s",
-    user: user(ME, "inimi"),
+    user: user(ME, "alice"),
     users: [user(BOB, "bob"), user(BOT, "robot", { bot: true }), user(BLOCKED, "pest"), user(NOAVATAR, "plain")],
     relationships: [{ id: BLOCKED, type: 2 }],
     private_channels: [{ id: DM, type: 1, recipient_ids: [BOB] }, { id: GDM, type: 3, name: "", recipient_ids: [BOB, NOAVATAR] }],
     guilds: [
         {
-            id: G, name: "test server", default_message_notifications: 0,
+            id: G, name: "cedar club", default_message_notifications: 0,
             roles: [{ id: ROLE, name: "devs", color: 0xff0000 }, { id: OTHER_ROLE, name: "ops", color: 0 }],
             channels: [{ id: GEN, name: "general", type: 0 }, { id: MUTED_CH, name: "spam", type: 0 }, { id: MENTIONS_CH, name: "busy", type: 0 }],
-            members: [{ user: user(ME, "inimi"), roles: [ROLE] }],
+            members: [{ user: user(ME, "alice"), roles: [ROLE] }],
         },
         { id: G2, name: "big server", default_message_notifications: 1, roles: [], channels: [{ id: G2CH, name: "chat", type: 0 }] },
         { id: MUTED_G, name: "muted server", default_message_notifications: 0, roles: [], channels: [{ id: MG_CH, name: "x", type: 0 }] },
@@ -70,7 +70,7 @@ await settle();
 check("start opens XSOverlay's WebSocket on the default port", connects, [42070]);
 
 check("a server message: title and content as Vencord's", await post(msg(GEN, user(BOB, "bob"), "hello there"), G),
-    [{ title: "bob (test server, #general)", content: "hello there" }]);
+    [{ title: "bob (cedar club, #general)", content: "hello there" }]);
 sent = [];
 flux("MESSAGE_CREATE", { ...msg(GEN, user(BOB, "bob"), "x".repeat(150)), guild_id: G });
 await settle();
@@ -80,7 +80,7 @@ check("notification fields (length based timeout and height, avatar as base64)",
     [notif.type, notif.timeout, notif.height, notif.opacity, notif.volume, notif.audioPath, notif.useBase64Icon, notif.icon, notif.sourceApp],
     [1, 4, 150, 1, 0.2, "default", true, "AQID", "Cinder"]);
 
-check("your own messages don't notify", await post(msg(GEN, user(ME, "inimi"), "mine"), G), []);
+check("your own messages don't notify", await post(msg(GEN, user(ME, "alice"), "mine"), G), []);
 check("bots don't notify by default", await post(msg(GEN, user(BOT, "robot", { bot: true }), "beep"), G), []);
 Plugin.settings.store.botNotifications = true;
 check("bots notify with \"Allow bot notifications\"", (await post(msg(GEN, user(BOT, "robot", { bot: true }), "beep"), G)).length, 1);
@@ -91,14 +91,14 @@ check("a muted channel doesn't notify", await post(msg(MUTED_CH, user(BOB, "bob"
 check("a muted server doesn't notify", await post(msg(MG_CH, user(BOB, "bob"), "hi"), MUTED_G), []);
 check("an only-mentions channel: a plain message doesn't notify", await post(msg(MENTIONS_CH, user(BOB, "bob"), "hi"), G), []);
 check("an only-mentions channel: mentioning you notifies, mention made readable",
-    await post(msg(MENTIONS_CH, user(BOB, "bob"), `hi <@${ME}>`, { mentions: [user(ME, "inimi")] }), G),
-    [{ title: "bob (test server, #busy)", content: "hi <color=#7289da><b>@inimi</color></b>" }]);
+    await post(msg(MENTIONS_CH, user(BOB, "bob"), `hi <@${ME}>`, { mentions: [user(ME, "alice")] }), G),
+    [{ title: "bob (cedar club, #busy)", content: "hi <color=#7289da><b>@alice</color></b>" }]);
 check("a server defaulting to only mentions: @everyone notifies",
     (await post(msg(G2CH, user(BOB, "bob"), "@everyone hi", { mention_everyone: true }), G2)).length, 1);
 check("... a plain message doesn't", await post(msg(G2CH, user(BOB, "bob"), "hi"), G2), []);
 check("a mention of one of your roles notifies, colored as the role",
     await post(msg(MENTIONS_CH, user(BOB, "bob"), `<@&${ROLE}> look`, { mention_roles: [ROLE] }), G),
-    [{ title: "bob (test server, #busy)", content: "<b><color=#ff0000>@devs</color></b> look" }]);
+    [{ title: "bob (cedar club, #busy)", content: "<b><color=#ff0000>@devs</color></b> look" }]);
 check("a mention of a role you don't have doesn't", await post(msg(MENTIONS_CH, user(BOB, "bob"), `<@&${OTHER_ROLE}>`, { mention_roles: [OTHER_ROLE] }), G), []);
 
 check("a DM: the author as title", await post(msg(DM, user(BOB, "bob"), "psst")), [{ title: "bob", content: "psst" }]);
@@ -114,11 +114,11 @@ Plugin.settings.store.serverNotifications = true;
 
 check("replies, embeds, stickers, images, attachments, emoji and channel mentions",
     await post(msg(GEN, user(BOB, "bob"), `see <#${GEN}> <:cool:123456>`, {
-        referenced_message: { id: "1", author: user(ME, "inimi") },
+        referenced_message: { id: "1", author: user(ME, "alice") },
         embeds: [{ type: "rich" }], sticker_items: [{ id: "9", name: "wave" }],
         attachments: [{ filename: "cat.png", content_type: "image/png" }, { filename: "notes.txt", content_type: "text/plain" }],
     }), G),
-    [{ title: "bob (test server, #general) (reply)", content: "see <b><color=#8a2be2>#general</color></b> :cool: [embed]  [sticker]  [image: cat.png]  [attachment: notes.txt] " }]);
+    [{ title: "bob (cedar club, #general) (reply)", content: "see <b><color=#8a2be2>#general</color></b> :cool: [embed]  [sticker]  [image: cat.png]  [attachment: notes.txt] " }]);
 check("only an embed: \"sent message embed(s)\"", (await post(msg(GEN, user(BOB, "bob"), "", { embeds: [{}] }), G))[0]?.content, "sent message embed(s)");
 
 sent = [];
@@ -143,7 +143,7 @@ Plugin.settings.store.preferUDP = true;
 sent = [];
 flux("MESSAGE_CREATE", { ...msg(GEN, user(BOB, "bob"), "over udp"), guild_id: G });
 await settle();
-check("Prefer UDP: the notification object goes to the UDP helper", [sent[0]?.via, sent[0]?.data?.title, sent[0]?.data?.content], ["udp", "bob (test server, #general)", "over udp"]);
+check("Prefer UDP: the notification object goes to the UDP helper", [sent[0]?.via, sent[0]?.data?.title, sent[0]?.data?.content], ["udp", "bob (cedar club, #general)", "over udp"]);
 Plugin.settings.store.preferUDP = false;
 
 connects = [];

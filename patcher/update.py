@@ -308,9 +308,11 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         images[rel] = (img, edits)
         all_edits += [{"file": rel, "patch": n, "rva": hex(r), "old": o.hex(), "new": w.hex(), "why": y} for n, r, o, w, y in edits]
         # app_access="auto" (the installer's "open the access gate where Cinder can"): a build the
-        # app-access patch is not ported to still builds, with the gate left as Discord has it.
-        errors += [(f"{rel}:{n}", e) for n, e in errs if not (app_access == "auto" and n == "app-access")]
-        soft += [(f"{rel}:{n}", e) for n, e in errs if app_access == "auto" and n == "app-access"]
+        # app-access patch is not ported to still builds, with the gate left as Discord has it. So does
+        # one where the gate can't be put back ("app-access-off"): it stays as it was found.
+        left = [(n, e) for n, e in errs if n == "app-access-off" or (n == "app-access" and app_access == "auto")]
+        errors += [(f"{rel}:{n}", e) for n, e in errs if (n, e) not in left]
+        soft += [(f"{rel}:{n}", e) for n, e in left]
     # Symbols depend only on the app's exe and the patcher: a repair, a reinstall or a runtime-only
     # change reuses them instead of scanning the exe again.
     exe_sha = hashlib.sha256(images[exe][0].data).hexdigest()
@@ -358,7 +360,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     errors += [(f"symbol:{n}", e) for n, e in sym_errors if n not in phxpatch.OPTIONAL_SYMBOLS]
     warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS] + soft
     for n, e in soft:
-        print(f"[{n}] not applied, Discord's access gate stays as it is: {e}")
+        print(f"[{n}] not applied, the access gate stays as it is: {e}")
     for n, e in warnings:
         if (n, e) in soft:
             continue
@@ -452,7 +454,7 @@ def main():
     ap.add_argument("--runtime", default=DEFAULT_RUNTIME, help="vpcore.dll to bundle")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--no-runtime", action="store_true", help="patches only, no vpcore.dll")
-    ap.add_argument("--app-access", action="store_true", help="TEMP: bypass the phoenix-app-access gate (test accounts)")
+    ap.add_argument("--app-access", action="store_true", help="also apply the app-access patch (Discord's access gate)")
     a = ap.parse_args()
     return build(source=a.source, out=a.out, version=a.version, force=a.force,
                  no_runtime=a.no_runtime, app_access=a.app_access, runtime=a.runtime)
