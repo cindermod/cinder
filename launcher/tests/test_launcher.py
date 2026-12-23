@@ -317,9 +317,10 @@ def test_no_build_with_discords_app_in_it_is_deleted(tmp_path, capsys):
         write(os.path.join(out, *n.split("/")), "x")
     cinder.prune(out, keep=0, protect=("phoenix-2.0.7", "phoenix-2.0.8.partial"))
     assert sorted(os.listdir(out)) == ["phoenix-2.0.4.partial", "phoenix-2.0.5", "phoenix-2.0.7", "phoenix-2.0.8.partial"]
-    assert "Discord's app" in update.clear_partial(os.path.join(out, "phoenix-2.0.4.partial"))
+    said = update.clear_partial(os.path.join(out, "phoenix-2.0.4.partial"))
+    assert "Discord's app is, or may be, in" in said and "a program has" not in said   # (one reason, not two)
     assert update.swap_in(os.path.join(out, "phoenix-2.0.8.partial"), os.path.join(out, "phoenix-2.0.7")) == update.SWAP_FAILED
-    assert "FAILED: a copy of Discord's app is in" in capsys.readouterr().out
+    assert "FAILED: a copy of Discord's app is, or may be, in" in capsys.readouterr().out
     assert sorted(os.listdir(out)) == ["phoenix-2.0.4.partial", "phoenix-2.0.5", "phoenix-2.0.7"]
 
 

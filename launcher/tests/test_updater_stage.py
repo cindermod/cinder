@@ -911,7 +911,7 @@ def test_no_download_with_discords_app_in_it_is_deleted(tmp_path):
             open(os.path.join(paths.updates, n, "mine", ".cinder-phoenix"), "w").close()
     updater._prune_stages(paths, ())
     updater._drop(paths, paths.stage("0.13.0"))
-    with pytest.raises(OSError, match="A copy of Discord's app is in"):
+    with pytest.raises(OSError, match="A copy of Discord's app is, or may be, in"):
         with updater.new_stage(paths, "0.14.0"):
             raise AssertionError("it went on")
     assert sorted(os.listdir(paths.updates)) == [".new-0.14.0", "0.13.0"]

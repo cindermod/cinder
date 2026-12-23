@@ -119,12 +119,12 @@ def clear_partial(tmp):
         return None
     found = buildinfo.discord_in(tmp)
     if found:
-        return f"a copy of Discord's app is in {found}: move that somewhere else"
+        return f"a copy of Discord's app is, or may be, in {found}. Move that somewhere else, then start Cinder again"
     errors = []
     shutil.rmtree(tmp, onerror=lambda f, p, ei: errors.append(f"{p}: {ei[1]}"))
     if not os.path.exists(tmp):
         return None
-    return errors[0] if errors else "it could not be removed"
+    return f"{errors[0] if errors else 'unknown reason'}: a program has a file in it open, or a file in it is read-only"
 
 
 def swap_in(tmp, dst):
@@ -137,7 +137,7 @@ def swap_in(tmp, dst):
     found = buildinfo.discord_in(dst)   # (put there with install.ps1 -Dir: it would go with the old build)
     if found:
         shutil.rmtree(tmp, ignore_errors=True)
-        print(f"[swap] FAILED: a copy of Discord's app is in {found}. Move it somewhere else, then start Cinder again")
+        print(f"[swap] FAILED: a copy of Discord's app is, or may be, in {found}. Move it somewhere else, then start Cinder again")
         return SWAP_FAILED
     if os.path.exists(dst):
         running = buildinfo.running_from(dst)     # (Windows would move it all the same, and we delete it then)
@@ -194,7 +194,7 @@ def build_from_map(m, where, src, dst, name, runtime, step, app_access=False, ac
     tmp = dst + ".partial"
     left = clear_partial(tmp)
     if left:
-        print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}): a program has a file in it open, or a file in it is read-only")
+        print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed: {left}")
         return SWAP_FAILED
     step(20, "Copying Discord")
     shutil.copytree(src, tmp)
@@ -471,7 +471,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         step(80, "Removing an unfinished earlier build")
         left = clear_partial(tmp)
         if left:
-            print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}): a program has a file in it open, or a file in it is read-only")
+            print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed: {left}")
             return 1
     # A few big files (Discord.exe alone is ~300 MB) are most of the copy: count bytes, not files.
     total = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(src) for f in fs) or 1

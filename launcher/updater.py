@@ -796,7 +796,7 @@ def _clear(paths, path):
         raise OSError(f"{paths.updates} is a link. Delete the link, then update again.")
     found = _discord_in(path)
     if found:
-        raise OSError(f"A copy of Discord's app is in {found}. Move it somewhere else, then update again.")
+        raise OSError(f"A copy of Discord's app is, or may be, in {found}. Move it somewhere else, then update again.")
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -1471,7 +1471,7 @@ def set_aside(paths, folder):
         return None
     found = _discord_in(folder)
     if found:
-        raise OSError(f"a copy of Discord's app is in {found}")
+        raise OSError(f"a copy of Discord's app is, or may be, in {found}")
     try:
         names = _app_names(folder)
     except (OSError, UnicodeError) as e:
@@ -1529,7 +1529,7 @@ def swap_in(paths, version, *, expected=None):
     for folder in (paths.app, paths.prev, new, paths.app + ".failed"):
         found = _discord_in(folder)
         if found:
-            raise OSError(f"A copy of Discord's app is in {found}. Move it somewhere else, then update again.")
+            raise OSError(f"A copy of Discord's app is, or may be, in {found}. Move it somewhere else, then update again.")
     shutil.rmtree(new, ignore_errors=True)
     _copy_tree(src, new)
     # Check the copy before adding the existing local uninstaller or moving app.

@@ -231,7 +231,7 @@ def test_a_discord_in_the_app_folder_stops_the_swap(where, sign):
     at.parent.mkdir(parents=True, exist_ok=True)
     at.write_text("x")
     before = sorted(p.relative_to(h.paths.home) for p in Path(h.paths.home).rglob("*"))
-    with pytest.raises(OSError, match="A copy of Discord's app is in"):
+    with pytest.raises(OSError, match="A copy of Discord's app is, or may be, in"):
         updater.swap_in(h.paths, "0.15.0")
     assert sorted(p.relative_to(h.paths.home) for p in Path(h.paths.home).rglob("*")) == before
 
