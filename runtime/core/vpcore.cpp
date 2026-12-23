@@ -19,6 +19,7 @@
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include "platform/linux/same_program.h"
 #endif
 #include "core/platform.h"
 #include "core/data_dir.h"
@@ -748,7 +749,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     const char* target = getenv("CINDER_TARGET");
     char exe[4096] = {};
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    bool ours = target && *target && n > 0 && strcmp(exe, target) == 0;
+    bool ours = n > 0 && same_program(exe, target);
     // Children (helpers, the crash reporter, xdg-open) must not load Cinder: drop our entry from
     // LD_PRELOAD but keep anyone else's (entries are separated by ':' or spaces). A runtime built
     // with CINDER_SANITIZE=address also drops the libasan the launcher put first for it (linux.py
