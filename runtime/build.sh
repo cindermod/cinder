@@ -62,8 +62,10 @@ SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp co
 # read the freed one). A plain call only reads them. test/hook_stack_args_test.sh
 CXXFLAGS="-O2 -fno-optimize-sibling-calls -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/linux/include -I$MH/include -Ithird_party/json -I$QJ \
   -Wall -Wextra -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"
-CFLAGS="-O2 -fPIC -std=gnu11 -w -D_GNU_SOURCE"
-LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now"
+# QuickJS: -O3, and hidden, so that its calls to itself go straight and can be inlined.
+CFLAGS="-O3 -fPIC -fvisibility=hidden -std=gnu11 -w -D_GNU_SOURCE"
+EXPORTS=platform/linux/exports.map
+LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now -Wl,--version-script=$EXPORTS"
 SANITIZE=${CINDER_SANITIZE:-}
 case ",$SANITIZE," in
   ,,) ;;
@@ -144,7 +146,7 @@ cmd="$CXX -shared -o out/libcinder.so$link $LDFLAGS"
 relink=""
 [ -f out/libcinder.so ] && [ "$cmd" = "$(cat out/obj/link 2>/dev/null)" ] || relink=1
 if [ -z "$relink" ]; then
-  for o in $link; do [ "$o" -nt out/libcinder.so ] && { relink=1; break; }; done
+  for o in $link $EXPORTS; do [ "$o" -nt out/libcinder.so ] && { relink=1; break; }; done
 fi
 if [ -n "$relink" ]; then
   # shellcheck disable=SC2086

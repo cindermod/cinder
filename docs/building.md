@@ -12,6 +12,10 @@ itself the first time) and python3. `JOBS=n` sets the parallel compiles (default
 `CINDER_SKIP_JS=1` takes the JS bundle already in `out/gen` (the release build,
 `runtime/tools/build_linux_release.sh`, bundles on the host and compiles in an Ubuntu 22.04 container).
 
+The library shows the process only what `platform/linux/exports.map` lists: it is preloaded, so everything else would come
+before Discord's own libraries. `runtime/tools/check_linux_abi.py` fails for another list, and for a release that needs a newer
+system than Phoenix does.
+
 The build is incremental, and a rebuild gives the same `libcinder.so` as a clean build:
 
 - **JS.** `tools/build_plugins.mjs` rebundles a plugin only when something its bundle came from
@@ -166,7 +170,7 @@ line then says not to share it.
 | What | Command |
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
-| C++ tests (Linux; `qjs_smoke` and `preload_test` after a build) | `sh runtime/test/<name>.sh`, each |
+| C++ tests (Linux; `qjs_smoke`, `preload_test` and `release_lib_test` after a build) | `sh runtime/test/<name>.sh`, each |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 
