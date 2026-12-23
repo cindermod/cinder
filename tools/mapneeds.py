@@ -73,7 +73,7 @@ NEEDS = {
                 "rest_future_drop text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs icon_names",
         "settings": f"{ENTRY} settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page",
         "pages": f"{WIN} {WIN_WIDGETS}",
-        "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS}",
+        "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS} #ui_text_input_size",
         "version": f"ui_site_settings_footer {WIN}",
         "text": "text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs paint_svg #text_run_size",
         "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
@@ -118,13 +118,16 @@ TAKES = {
         "ui_switch_size": range(1, 0x281), "ui_switch_inner": range(1, 0x201), "ui_switch_slot": range(1, 0x281),
         "ui_button_size": range(1, 0x361), "ui_button_slot": range(1, 0x361),
         "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
+        "ui_text_input_size": (0x310, 0x328),     # the proven TextInputs; 0 = the finder couldn't prove it
     },
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that
 # cinder_min or a later one, so that no older Cinder uses it. None: that Cinder's number isn't known yet, so no map may
 # have it. After the change landed, python tools/version.py at that commit of main has to say the number that is here.
-SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0"}}
+SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
+                           # an older Cinder takes every TextInput for 0x310 bytes
+                           ("ui_text_input_size", 0x328): "0.96.0"}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
                          ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}
