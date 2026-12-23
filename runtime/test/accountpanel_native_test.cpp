@@ -57,6 +57,10 @@ extern "C" MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 extern "C" const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
 int64_t cinder_field(const char*, int64_t v) { return v; }
+int64_t cinder_field_opt(const char*, int64_t v) { return v; }
+#ifdef __linux__
+short cinder_key_state(int) { return 0; }
+#endif
 uint8_t* cinder_exe_base() { return nullptr; }
 bool cinder_plugin_enabled(const char*, bool d) { return d; }
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
@@ -64,7 +68,10 @@ unsigned cinder_settings_generation() { return 1; }
 void* cinder_near_slot(void*) { return nullptr; }
 bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
 void modal_capture(void*, void*) {}
-void modal_redraw_pane() {}
+bool modal_redraw_pane() { return false; }
+void modal_redraw_front() {}
+void modal_redraw_front_from_event() {}
+void native_page_request_page_redraw() {}
 void modal_redraw_note_pane(void*) {}
 bool message_top_install(uint8_t*) { return true; }
 bool native_page_ready() { return g_ready_stub; }

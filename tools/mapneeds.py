@@ -134,6 +134,7 @@ AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES} #text_run_size #rest_opts_siz
 # What the same source files ask for and can do without: names -> what is lost
 NICE = {
     "ui_flex ui_flex_col": "nothing on Windows: the runtime has stand-ins",
+    "#ui_text_input_size": "nothing on Windows: the runtime then takes the size it knows",
     "ui_spacing": "spacing in steps of 4 pixels",
     "ui_deferred_into_any": "zIndex",
     "ui_gpui_wndproc #ui_redraw_msg #ui_redraw_token ui_app_notify": "pages and toasts redraw a little late",

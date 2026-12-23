@@ -27,6 +27,12 @@ void native_page_request_redraw() { g_redraws++; }
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
 void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 void vp_log(const char*, ...) {}
+bool cinder_js_after_fault() { return false; }
+// (TypingTweaks' names: test/typing_runs_test.cpp)
+uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
+bool cinder_setting_bool(const char*, const char*, bool fallback) { return fallback; }
+void* native_alloc(size_t, size_t) { return nullptr; }
+bool typing_several_names(std::string_view, typing_runs::Names*) { return false; }
 #ifdef _WIN32
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_ERROR_NOT_INITIALIZED; }
 MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_ERROR_NOT_INITIALIZED; }
