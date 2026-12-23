@@ -2,11 +2,12 @@
 else in launcher/ or patcher/ opens a URL: patcher/tests/test_net.py.) Addresses are https, also after a
 redirect. Only this computer itself (LOCAL) may be asked over http, for tests.
 
-On Windows the system itself decides whether a server's certificate is good (truststore). Python's own ssl
+On Windows and Mac the system itself decides whether a server's certificate is good (truststore). Python's own ssl
 only reads the root certificates that are in the Windows store at that moment, and Windows puts most of
 them there the first time one of its own checks needs them. On a new PC the root of Cinder's server, and
 of GitHub's, is missing, so every request failed until some other program had been there. Windows' check
-fetches it, and it also knows the roots a company adds for its proxy.
+fetches it, and it also knows the roots a company adds for its proxy. On a Mac the same goes for another
+reason: Cinder.app brings its own Python, whose list of roots is where it was built, not on the user's Mac.
 
 The check is never switched off. Without truststore (a checkout whose Python lacks it), and on every other
 system, it is Python's own, as before.
@@ -27,7 +28,7 @@ UNTRUSTED = ("This PC could not make sure that the server is the real one: check
 
 def context():
     """A client context that checks the certificate and the server's name, over TLS 1.2 or newer."""
-    ctx = _windows_context() if sys.platform == "win32" else None
+    ctx = _system_context() if sys.platform in ("win32", "darwin") else None
     if ctx is None:
         ctx = ssl.create_default_context()
     if ctx.minimum_version < ssl.TLSVersion.TLSv1_2:      # (MINIMUM_SUPPORTED, "whatever OpenSSL allows", is -2)
@@ -38,18 +39,18 @@ def context():
     return ctx
 
 
-def _windows_context():
+def _system_context():
     """truststore's context, or None where it can't be loaded."""
     try:
-        import truststore       # (a frozen Cinder.exe always has it: installer/build.py)
+        import truststore       # (a frozen Cinder always has it: installer/build.py, installer/mac/build.sh)
         return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)     # (checks both unless told otherwise)
     except Exception as e:      # noqa: BLE001  (whatever it is: Python's own check takes over)
         why = f"{type(e).__name__}: {e}"
         if why not in _said:
             _said.add(why)
             logging.getLogger("cinder").warning(
-                "https: Windows can't check certificates for Cinder (%s). Python does it, and may refuse good "
-                "servers on a new PC", why)
+                "https: the system can't check certificates for Cinder (%s). Python does it, and may refuse good "
+                "servers", why)
         return None
 
 

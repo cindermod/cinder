@@ -50,11 +50,14 @@ def download(url, path, size, sha256):
         raise SystemExit(f"{url}: not one of Discord's Phoenix download URLs")
     h, n = hashlib.sha256(), 0
     req = urllib.request.Request(url, headers={"User-Agent": "cinder-fetch-phoenix"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as f:
-        while chunk := r.read(1 << 20):
-            h.update(chunk)
-            n += len(chunk)
-            f.write(chunk)
+    try:
+        with dm._open(req) as r, open(path, "wb") as f:      # a redirect too only goes to Discord's package servers
+            while n <= size and (chunk := r.read(min(1 << 20, size + 1 - n))):
+                h.update(chunk)
+                n += len(chunk)
+                f.write(chunk)
+    except dm.Refused as e:
+        raise SystemExit(str(e)) from None
     if n != size or h.hexdigest() != sha256:
         os.remove(path)
         raise SystemExit(f"{url}: got {n} bytes, sha256 {h.hexdigest()}; compat.json says {size} bytes, {sha256}")

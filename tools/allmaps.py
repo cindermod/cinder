@@ -59,6 +59,7 @@ import mappublish  # noqa: E402
 import mapshape  # noqa: E402
 import mapverify  # noqa: E402
 import discord_manifests as dm  # noqa: E402
+import buildinfo  # noqa: E402
 import mapapply  # noqa: E402
 from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, a_person_is_here, new_run, put, runs, size_of, write_own  # noqa: E402
 from ownfolder import age, clean, hide, read_json as _read_json  # noqa: E402
@@ -226,6 +227,23 @@ def _signed(m):
     return mapapply.check_signature(m, mapapply.default_pubkey())
 
 
+PATCHED_MAC = ("an AI's finder patch made it, so Macs take this map only once that patch is in the repository "
+               "and in the Cinder they have. Until then they scan")
+
+
+def _other_mac_finders(m):
+    """Whether m is a Mac map that this checkout's Cinder passes over: other finders than its own made it, or it
+    doesn't say which (buildinfo.map_finders)."""
+    return m["discord"]["platform"] == "osx" and buildinfo.map_finders(m) != buildinfo.mac_finders_hash(mapplatforms.PATCHER)
+
+
+def _patched_mac(m):
+    """Whether that is because of an AI's finder patch. Making the map again would give the same, on every run."""
+    said = m["checks"].get("ai")
+    return _other_mac_finders(m) and buildinfo.map_finders(m) is not None and isinstance(said, dict) \
+        and "finder patch" in str(said.get("fix"))
+
+
 def plan(targets, root, state, served=(), force=False, ai=False):
     """Fill in each target's "result" ("todo": a map must be made), "why", "name", "finders" and
     "new" (nobody has a map for this build: neither ROOT/maps nor the public index). ai: what waits for
@@ -240,6 +258,8 @@ def plan(targets, root, state, served=(), force=False, ai=False):
         if have:
             t["signed"] = _signed(have)
         foreign = bool(have and have.get("signature") and not t["signed"])
+        patched = bool(have and _patched_mac(have))
+        passed_over = bool(have and _other_mac_finders(have) and not patched)
         try:
             mapplatforms.adapter(*key(t), need_scan=False)
         except mapplatforms.NotScannable as e:
@@ -249,19 +269,23 @@ def plan(targets, root, state, served=(), force=False, ai=False):
             t["finders"] = mapplatforms.adapter(*key(t)).finders()
             t["scanner"] = mapsetup.scanner(t)
         except mapplatforms.NotScannable as e:
-            t.update(result="current" if have else "setup", why="" if have else str(e))
+            t.update(result="setup" if not have or passed_over else "current", why=str(e) if not have or passed_over else PATCHED_MAC if patched else "")
             continue
         before, package = state["targets"].get(name, {}), t["feed"]["package_sha256"]
         unchanged = before.get("finders") == t["finders"] and before.get("package") == package and not force
         waits = _read_json(os.path.join(root.waiting, _review_name(name)))
+        saved = _read_map(root.waiting, name) if waits else None
+        if saved and _other_mac_finders(saved) and not _patched_mac(saved):
+            waits, passed_over = {}, True
         if not force and waits.get("finders") == t["finders"] and waits.get("package") == package:
             t.update(result="todo" if ai else "waiting", why="waits for an AI's approval", waits=waits if ai else None)
-        elif have and unchanged and not foreign:
-            t.update(result="current", why="")
+        elif have and unchanged and not foreign and not passed_over:
+            t.update(result="current", why=PATCHED_MAC if patched else "")
         elif unchanged and before.get("result") in STICKY and (before.get("ai") or not ai):
             t.update(result=before["result"], why=f"{before.get('why')} (nothing changed since: not tried again)")
         else:
-            t.update(result="todo", why="new build" if not have else "asked for" if force else
+            t.update(result="todo", why="other Mac finders made it" if passed_over and not force else
+                     "new build" if not have else "asked for" if force else
                      "another key than this Cinder's signed it" if foreign and unchanged else
                      "Discord replaced this build" if before.get("package") not in (None, package) else
                      "it failed, and no AI has looked at it" if before.get("finders") == t["finders"] else
@@ -492,6 +516,8 @@ def put_away(t, answer, root, run):
     """_put_away(), and then what waited for an AI's answer about this target isn't open any more. It stays when
     nothing took its place: no map came of this, or it could not be written."""
     _put_away(t, answer, root, run)
+    if t["result"] in ("made", "same") and _patched_mac(answer["found"]):
+        t["notes"].append(PATCHED_MAC[0].upper() + PATCHED_MAC[1:] + ".")
     if t["result"] != "waiting" and (answer.get("found") or t.get("ai")):
         try:
             for fn in (_review_name(t["name"]), t["name"], t["name"][:-len(".json")] + ".debug.jsonc"):       # the record first

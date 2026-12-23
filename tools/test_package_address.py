@@ -1,6 +1,7 @@
 """Which addresses a Discord package may come from: install.ps1, install.sh, install/make_manifest.py,
 tools/discord_manifests.py and tools/fetch_phoenix.py have to agree. The two scripts' own functions are cut out and
 run with addresses as text; nothing is asked or downloaded.  python -m pytest tools/test_package_address.py"""
+import hashlib
 import json
 import os
 import re
@@ -16,6 +17,7 @@ sys.path[:0] = [os.path.join(REPO, "install"), os.path.join(REPO, "tools")]
 import discord_manifests as dm  # noqa: E402
 import fetch_phoenix  # noqa: E402
 import make_manifest  # noqa: E402
+from test_discord_manifests import Web  # noqa: E402
 
 PKG = "/distro/phoenix/stable/win/x64/2.0.101989/full.distro"
 GOOD = ["https://stable.dl2.discordapp.net" + PKG, "https://ptb.dl2.discordapp.net/distro/phoenix/ptb/linux/x64/2.0.1/full.distro",
@@ -31,7 +33,8 @@ BAD = ["", "http://dl.discordapp.net" + PKG, "http://stable.dl2.discordapp.net" 
        "https://user:pass@dl.discordapp.net" + PKG, "https://dl.discordapp.net@example.com" + PKG,   # private-check: ok, a made-up address on example.com
        "https://example.com\\@dl.discordapp.net" + PKG, "https://dl.discordapp.net:443" + PKG, "https://dl.discordapp.net:8443" + PKG,
        "https://stable.dl2.discordapp.net:443" + PKG, "https://dl.discordapp.net" + PKG + "?x=1", "https://dl.discordapp.net" + PKG + "#x",
-       "https://dl.discordapp.net" + PKG + "|x", "https://dl.discordapp.net" + PKG + " x", "https://dl.discordapp.net" + PKG + "\n"]
+       "https://dl.discordapp.net" + PKG + "|x", "https://dl.discordapp.net" + PKG + " x", "https://dl.discordapp.net" + PKG + "\n",
+       "https://st\u00e4ble.dl2.discordapp.net" + PKG, "https://dl.discordapp.net" + PKG + "\u00e9"]
 WANT = [True] * len(GOOD) + [False] * len(BAD)
 
 
@@ -96,6 +99,33 @@ def test_install_sh():
     out, _ = run_sh(sh_function("discord_url_ok") + '\nset -- '
                     + " ".join(shlex.quote(u) for u in GOOD + BAD) + '\nfor u; do discord_url_ok "$u" && echo yes || echo no; done\n')
     assert not wrong([x == "yes" for x in out.split()])
+
+
+def test_fetch_phoenix_redirects(tmp_path, monkeypatch):
+    """It follows a redirect only to Discord's package servers, and stops after the size."""
+    asked, to, real = [], [], dm.allowed
+
+    def serve(h):
+        asked.append(h.path)
+        h.send_response(302 if h.path == "/" and to else 200)
+        if h.path == "/" and to:
+            h.send_header("Location", to[0])
+        h.end_headers()
+        h.wfile.write(b"x" * 5000)
+    path = str(tmp_path / "x.distro")
+    with Web(serve) as web:
+        monkeypatch.setattr(dm, "allowed", lambda url, where: url == web.url or real(url, where))   # only the first request
+        for bad in (web.url + "evil", "https://example.com" + PKG, "http://dl.discordapp.net" + PKG):
+            to[:] = [bad]
+            with pytest.raises(SystemExit, match="redirects to"):
+                fetch_phoenix.download(web.url, path, 5000, "0" * 64)
+        assert asked == ["/"] * 3 and not os.path.exists(path)
+        to.clear()
+        with pytest.raises(SystemExit, match="got 11 bytes"):
+            fetch_phoenix.download(web.url, path, 10, "0" * 64)
+        assert not os.path.exists(path)
+        fetch_phoenix.download(web.url, path, 5000, hashlib.sha256(b"x" * 5000).hexdigest())
+        assert os.path.getsize(path) == 5000
 
 
 def answer(url):
