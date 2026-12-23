@@ -259,6 +259,21 @@ def test_five_quick_clicks_give_one_window_and_one_discord(w):
     assert sorted(r[2] for r in rows if r[0] == "handed") == links      # each once
 
 
+def test_a_link_outlives_the_failed_start_before_the_one_that_opens_discord(w):
+    """The first start fails and its question is answered with No. Its end is not the end of the link that a third start
+    left for the second one: that asks again, and with a Yes it opens Discord."""
+    p = w.first(ok=False, slow_answer=True, answer=NO)
+    window = w.waiting(answer=cinder.IDYES)
+    w.done(w.start("--", LINK))
+    w.go()
+    w.until("boxes")
+    w.go("answer")
+    assert w.done(p) == 1
+    w.done(window)
+    assert w.settled(2) == [("open", w.stock, ""), ("handed", w.stock, LINK)] and len(w.notes("boxes")) == 2
+    assert not json.loads(read_text(os.path.join(w.dir, "Cinder", "launcher-state.json"))).get("links")
+
+
 def test_the_waiting_window_opens_discord_without_cinder(w):
     p = w.first("--", LINK)
     other, third = "discord://-/channels/9/9", "discord://-/channels/3/3"

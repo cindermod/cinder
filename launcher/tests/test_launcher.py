@@ -509,6 +509,21 @@ def test_failed_build_is_not_patched_again_on_every_start(tmp_path):
     assert len(e.boxes) == 2 and "gateway_peek" in e.boxes[1] and e.started == []
 
 
+def test_links_of_other_starts_wait_for_a_discord_that_is_open(tmp_path):
+    """A start that failed has nobody to give them to: they stay for the one that waits for its turn."""
+    e = Env(tmp_path)
+    links, sent, exe = [["discord://-/channels/1/2"], ["discord://-/channels/3/4"]], [], None
+    write(e.state, json.dumps({"links": [[time.time(), x] for x in links]}))
+    with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "discord_exe", lambda a: exe), \
+            mock.patch.object(cinder, "start_detached", lambda exe, args=(): sent.append((exe, list(args)))):
+        cinder.pass_on_links(e.args())
+        assert sent == [] and [x for _, x in e.state_now()["links"]] == links
+        exe = "Discord.exe"
+        cinder.pass_on_links(e.args())
+        cinder.pass_on_links(e.args())
+    assert sent == [(exe, x) for x in links] and "links" not in e.state_now()    # each once
+
+
 def test_failure_without_a_patcher_record_is_retried(tmp_path):
     e = Env(tmp_path)
     e.patch_result = (False, "MemoryError: ")                  # or files in use, missing deps...

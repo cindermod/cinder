@@ -661,7 +661,7 @@ def wait_for_turn(a, take):
         take_links()            # what was clicked for that window goes with it
     elif what != "turn":
         send_own_link(a)
-        send_links(a, take_links())
+        pass_on_links(a)
     return what == "turn"
 
 
@@ -961,6 +961,14 @@ def take_links():
         st.pop("links", None)
         return found
     return update_state(take)
+
+
+def pass_on_links(a):
+    """Give the Discord that is open the links other starts left. Without one they stay where they are: the start that
+    has the waiting window goes on when this one failed, and passes them on once Discord is open."""
+    exe = discord_exe(a) if load_state().get("links") else None
+    if exe:
+        send_links(a, take_links(), exe)
 
 
 def stock_now(src, a):
@@ -1768,7 +1776,7 @@ def main(argv=None):
                 return 0
             rc = launch(a)
         if not a.build_only:
-            send_links(a, take_links())     # of the starts that ended while this one waited for its turn
+            pass_on_links(a)     # of the starts that ended while this one waited for its turn
         show_notes(a)
         if a.started and not a.build_only:
             confirm_start(a.started, a)   # outside the lock: a second start is not held up
