@@ -20,6 +20,12 @@ SEED = mapkey.seed_from_password(PASSWORD)
 PUB = mapkey.public_key(SEED)
 
 
+@pytest.fixture(autouse=True)
+def not_the_real_place(tmp_path, monkeypatch):
+    """A key stored elsewhere leaves a note at the usual place: never at this machine's."""
+    monkeypatch.setattr(mapkey, "default_path", lambda: str(tmp_path / "usual" / "key"))
+
+
 def test_seed_is_derived_as_sign_does():
     assert SEED == hashlib.sha256(PASSWORD.encode()).digest()
 
@@ -54,6 +60,7 @@ def posix_store(monkeypatch, tmp_path, path):
     """store() as on POSIX (on any host): chmod recorded, not done; every folder ours."""
     chmods = []
     checked = []
+    monkeypatch.setattr(mapkey, "default_path", lambda: os.path.abspath(path))      # so there is no note to write
     monkeypatch.setattr(mapkey, "_posix", lambda: True)
     monkeypatch.setattr(mapkey.os, "chmod", lambda p, mode: chmods.append((os.path.abspath(p), mode)))
     real_check = mapkey._check_folder

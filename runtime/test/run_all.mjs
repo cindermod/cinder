@@ -1,5 +1,6 @@
 // Runs every node test in this folder (*_test.mjs), each in its own process, a few at a time, and
 // prints one line per test and a summary. A failing test's output is printed after the summary.
+// They can change files in a temporary folder of this run only (test_folder.mjs).
 // Exits 1 if any test fails. Each test runs with quickjs_env.mjs loaded first (no Intl, as in Cinder).
 //   node runtime/test/run_all.mjs               all tests
 //   node runtime/test/run_all.mjs url menus     only tests whose name contains "url" or "menus"
@@ -10,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { makeFolder } from "./test_folder.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -26,10 +28,12 @@ if (!tests.length) {
     process.exit(1);
 }
 
+const folder = makeFolder();
+
 function run(file) {
     return new Promise(resolve => {
         const started = Date.now();
-        const child = spawn(process.execPath, ["--import", "./test/quickjs_env.mjs", path.join(dir, file)], { cwd: path.join(dir, ".."), stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(process.execPath, [...folder.flags, "--import", "./test/quickjs_env.mjs", path.join(dir, file)], { cwd: path.join(dir, ".."), env: folder.env, stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
         child.stdout.on("data", d => { out += d; });
         child.stderr.on("data", d => { out += d; });
@@ -51,6 +55,7 @@ const workers = Array.from({ length: Math.min(4, os.availableParallelism?.() ?? 
     }
 });
 await Promise.all(workers);
+folder.remove();
 
 const failed = results.filter(r => !r.ok);
 if (failed.length && !verbose) for (const r of failed) process.stdout.write(`\n---- ${r.file} ----\n${r.out}`);

@@ -19,8 +19,9 @@
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include "core/platform.h"
 #endif
+#include "core/platform.h"
+#include "core/data_dir.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -416,13 +417,19 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
 }
 #endif
 
+#ifndef _WIN32
+// Asked once, before anything else runs: with a second answer Cinder could run in a folder it holds no lock for.
+// (In a function: the constructor below runs before this file's own objects are made.)
+static const std::filesystem::path& linux_data_dir() {
+    static const std::filesystem::path dir = plat::data_dir();
+    return dir;
+}
+#endif
+
 static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef _WIN32
-    wchar_t* local = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        std::wstring dir = std::wstring(local) + L"\\Cinder";
-        CoTaskMemFree(local);
-        CreateDirectoryW(dir.c_str(), nullptr);
+    // %LOCALAPPDATA%\Cinder, or CINDER_DATA_DIR (plat::data_dir)
+    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty()) {
         g_dir = dir;
     }
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
@@ -455,10 +462,22 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
-    g_dir = plat::data_dir().wstring();
+    g_dir = linux_data_dir().wstring();
     uint8_t* exe = cinder_exe_lo();
 #endif
-    if (!g_dir.empty()) {
+    // Without its folder Cinder stays off: a path built on an empty one lands in the working directory
+    // or at the root of the drive.
+    if (g_dir.empty()) {
+        vp_log("vpcore: no data folder, Discord runs without Cinder");
+#ifdef _WIN32
+        if (const std::wstring set = plat::data_dir_setting(); !set.empty())
+            MessageBoxW(nullptr, (std::wstring(L"Cinder cannot use the folder that CINDER_DATA_DIR names:\n\n") + set +
+                                  L"\n\nIt has to be the full path of a folder that Cinder can write to, and not a whole drive. Discord runs without Cinder.").c_str(),
+                        L"Cinder", MB_OK | MB_ICONWARNING);
+#endif
+        return 0;
+    }
+    {
         const std::filesystem::path dir(g_dir);
         cinder_settings_init(dir / "settings.json");
         msglog_open(dir / "msglog.jsonl");
@@ -723,7 +742,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     unsetenv("CINDER_TARGET");
     if (!ours) return;
     bool second = false;
-    if (std::filesystem::path dir = plat::data_dir(); !dir.empty()) {
+    if (const std::filesystem::path& dir = linux_data_dir(); !dir.empty()) {
         // Single instance, as on Windows. Without the lock nobody knows whether this one is alone: Cinder runs, but the log
         // is left as it is.
         const CinderLock lock = cinder_take_lock(dir / "core.lock");
