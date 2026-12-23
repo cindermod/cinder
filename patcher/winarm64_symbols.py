@@ -15,7 +15,8 @@ on a win arm64 Discord.exe: the same functions, found the way the build differs.
 - ws_buffer_frame_a/b: the WebSocketContext test of self+0xf8 loads into any register.
 
 fields() works out struct sizes the runtime needs from the code that uses them:
-- rest_opts_size: sizeof(RequestOpts), from rest_encode_body's reads of its opts argument.
+- rest_opts_size: sizeof(RequestOpts), from the routes' copies of their options before rest_request
+  (all the same size), checked against rest_encode_body's reads of its opts argument.
 
 Each locator takes the mac_ui_symbols context (c.img is the PeArm64Image) and returns an rva or
 raises MachOError. find() runs the ones the mac finders left out.
@@ -350,20 +351,99 @@ def _opts_reads(ins):
     return out
 
 
-def rest_opts_size(c, encode):
-    """sizeof(RequestOpts) (field rest_opts_size; core/rest.cpp builds it for Cinder's own requests):
-    the layout whose own offset rest_encode_body reads through its opts argument, besides the raw
-    body and multipart fields all layouts share. Exactly one size must match, else MachOError
-    (and the field stays out of the map: the runtime then makes no requests of its own). So for now
-    only 0x2a0 is ever found. The bigger ones need the size from where routes copy their options
-    before rest_request, as phxpatch._rest_opts_size has it on x64."""
+def _encode_sizes(c, encode):
+    """The RequestOpts sizes rest_encode_body's reads through its opts argument allow: the layouts
+    whose own offset it reads, besides the raw body and multipart fields all layouts share."""
     reads = _opts_reads(c.ins(encode))
     if not all(o in reads for o in OPTS_COMMON):
         raise M.MachOError(f"rest_opts_size: rest_encode_body does not read opts+{OPTS_COMMON[0]:#x}/+{OPTS_COMMON[1]:#x}")
-    hits = [size for off, sizes in OPTS_LAYOUTS.items() if off in reads for size in sizes]
-    if len(hits) != 1:
-        raise M.MachOError(f"rest_opts_size: layouts matching rest_encode_body's reads: {[hex(h) for h in hits]}")
-    return hits[0]
+    return [size for off, sizes in OPTS_LAYOUTS.items() if off in reads for size in sizes]
+
+
+_ADDR = re.compile(r"^(x\d+), (sp|x\d+)(?:, #(0x[0-9a-f]+|\d+))?$")
+
+
+def _writes(x, reg):
+    """Whether instruction x writes reg (x or w form)."""
+    if x.mnemonic.startswith("st") or x.mnemonic in ("cmp", "cmn", "tst") or x.mnemonic.startswith("b"):
+        return x.mnemonic == "bl" and reg not in CALLEE_SAVED
+    dests = x.op_str.split(", ")[:2 if x.mnemonic == "ldp" else 1]
+    return any(d in (reg, "w" + reg[1:]) for d in dests)
+
+
+CALLEE_SAVED = {f"x{n}" for n in range(19, 29)} | {"sp", "x29"}
+
+
+def _where(ins, k, reg, limit=24):
+    """(base, offset) that reg holds at ins[k]: the last `mov reg, xB` or `add reg, B, #O` before
+    it, within limit instructions, or None."""
+    for j in range(k - 1, max(k - 1 - limit, -1), -1):
+        x = ins[j]
+        if not _writes(x, reg):
+            continue
+        mm = _ADDR.match(x.op_str) if x.mnemonic in ("mov", "add") else None
+        if not mm or mm.group(1) != reg or (x.mnemonic == "mov" and mm.group(3)):
+            return None
+        return j, mm.group(2), int(mm.group(3), 0) if mm.group(3) else 0
+    return None
+
+
+def _route_sizes(c, request, limit=96):
+    """{size: [call sites]}: at each `bl rest_request`, where x5 (&RequestOpts, the 6th argument;
+    the future comes back in x0:x1) points, and the size of the `mov w2, #size; ...; bl` copy
+    into that same place (x0 = the same base and offset, the base unchanged since) before it."""
+    out = {}
+    for f in c.caller_funcs(request):
+        ins = c.ins(f)
+        for k, x in enumerate(ins):
+            if not (x.mnemonic == "bl" and x.op_str.startswith("#") and c.resolve(int(x.op_str[1:], 16)) == request):
+                continue
+            at = _where(ins, k, "x5")
+            if not at:
+                continue
+            _, base, off = at
+            for j in range(k - 1, max(k - 1 - limit, -1), -1):
+                y = ins[j]
+                if base != "sp" and _writes(y, base):
+                    break
+                if y.mnemonic != "bl":
+                    continue
+                dst = _where(ins, j, "x0", limit=8)
+                size = next((_imm_of(ins[i].op_str) for i in range(j - 1, max(j - 9, -1), -1)
+                             if ins[i].mnemonic == "mov" and ins[i].op_str.startswith(("w2, #", "x2, #"))), None)
+                if dst and dst[1:] == (base, off) and size and 0x100 <= size < 0x1000:
+                    out.setdefault(size, []).append(x.address)
+                    break
+    return out
+
+
+def _imm_of(op):
+    try:
+        return int(op.rsplit("#", 1)[1], 0)
+    except (IndexError, ValueError):
+        return None
+
+
+def rest_opts_size(c, encode, request=None):
+    """sizeof(RequestOpts) (field rest_opts_size; core/rest.cpp builds it for Cinder's own requests).
+    As phxpatch._rest_opts_size on x64: the routes copy their options into their future right
+    before rest_request, and every such copy must have the same size. That size must also be one
+    rest_encode_body's reads allow (_encode_sizes). Without rest_request, only the reads: exactly
+    one layout must match them, which tells 0x2a0 alone (0x2b8 and 0x2e0 are read alike).
+    MachOError otherwise (the field stays out of the map: the runtime then makes no requests of
+    its own)."""
+    allowed = _encode_sizes(c, encode)
+    if request is None:
+        if len(allowed) != 1:
+            raise M.MachOError(f"rest_opts_size: layouts matching rest_encode_body's reads: {[hex(h) for h in allowed]}")
+        return allowed[0]
+    sizes = _route_sizes(c, request)
+    if len(sizes) != 1:
+        raise M.MachOError(f"rest_opts_size: callers of rest_request copy RequestOpts of sizes {sorted(map(hex, sizes))}")
+    (size, sites), = sizes.items()
+    if size not in allowed:
+        raise M.MachOError(f"rest_opts_size: the routes copy {size:#x} bytes, rest_encode_body's reads allow {[hex(h) for h in allowed]}")
+    return size
 
 
 def fields(img, syms, problems):
@@ -373,7 +453,8 @@ def fields(img, syms, problems):
     out = {}
     if "rest_encode_body" in syms:
         try:
-            out["rest_opts_size"] = rest_opts_size(c, int(syms["rest_encode_body"]))
+            out["rest_opts_size"] = rest_opts_size(c, int(syms["rest_encode_body"]),
+                                                   int(syms["rest_request"]) if "rest_request" in syms else None)
         except M.MachOError as e:
             problems.append(f"fields: win arm64: {e}")
     return out

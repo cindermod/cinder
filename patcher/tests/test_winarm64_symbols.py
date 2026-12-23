@@ -251,3 +251,52 @@ def test_fields(monkeypatch):
     assert problems and problems[0].startswith("fields: win arm64: rest_opts_size")
     monkeypatch.setattr(W, "context", lambda img: Fake({0x100: (0x30, encode_body(True))}))
     assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {} and len(problems) == 2     # no size in the map: no requests
+
+
+# --- rest_opts_size from the routes' copies of their options before rest_request (as on x64)
+
+REQ, COPY = 0x800, 0x900
+
+
+def route(size, base="sp", off=0x40, between=()):
+    """A route poll: memcpy(base+off, src, size), then rest_request(..., x5 = base+off)."""
+    dst = f"x0, {base}, #{off:#x}" if off else f"x0, {base}"
+    x5 = f"x5, {base}, #{off:#x}" if off else f"x5, {base}"
+    return [("add" if off else "mov", dst), ("mov", "x1, x20"), ("mov", f"w2, #{size:#x}"), ("bl", f"#{COPY:#x}"),
+            *between, ("mov", "x0, x21"), ("add" if off else "mov", x5), ("bl", f"#{REQ:#x}"), ("ret", "")]
+
+
+def opts_funcs(*routes, late=True):
+    f = {0x100: (0x30, encode_body(late))}
+    for k, r in enumerate(routes):
+        f[0x1000 + 0x100 * k] = (4 * len(r), r)
+    return Fake(f)
+
+
+def test_rest_opts_size_from_the_routes():
+    assert W.rest_opts_size(opts_funcs(route(0x2b8), route(0x2b8, "x19", 0)), 0x100, REQ) == 0x2b8
+    assert W.rest_opts_size(opts_funcs(route(0x2e0), route(0x2e0, "x22", 0x10)), 0x100, REQ) == 0x2e0
+    assert W.rest_opts_size(opts_funcs(route(0x2a0), late=False), 0x100, REQ) == 0x2a0
+    with pytest.raises(M.MachOError, match=r"sizes \['0x2b8', '0x2e0'\]"):           # routes that disagree
+        W.rest_opts_size(opts_funcs(route(0x2b8), route(0x2e0)), 0x100, REQ)
+    with pytest.raises(M.MachOError, match="reads allow"):                           # a size the reads rule out
+        W.rest_opts_size(opts_funcs(route(0x2a0)), 0x100, REQ)
+    with pytest.raises(M.MachOError, match=r"sizes \[\]"):                           # a copy elsewhere is no copy of the opts
+        W.rest_opts_size(opts_funcs(route(0x2b8)[:4] + [("add", "x5, sp, #0x80"), ("bl", f"#{REQ:#x}")]), 0x100, REQ)
+    # a caller-saved base dies at a call, a callee-saved one doesn't
+    assert W.rest_opts_size(opts_funcs(route(0x2b8, "x19", 8, between=[("bl", "#0xa00")])), 0x100, REQ) == 0x2b8
+    with pytest.raises(M.MachOError, match=r"sizes \[\]"):
+        W.rest_opts_size(opts_funcs(route(0x2b8, "x9", 8, between=[("bl", "#0xa00")])), 0x100, REQ)
+    with pytest.raises(M.MachOError, match=r"sizes \[\]"):                           # the base written in between
+        W.rest_opts_size(opts_funcs(route(0x2b8, "x19", 8, between=[("ldr", "x19, [sp, #8]")])), 0x100, REQ)
+    with pytest.raises(M.MachOError, match=r"sizes \[\]"):                           # x5 set before a call: not the argument
+        W.rest_opts_size(opts_funcs([("add", "x0, sp, #0x40"), ("mov", "w2, #0x2b8"), ("bl", f"#{COPY:#x}"),
+                                     ("add", "x5, sp, #0x40"), ("bl", "#0xa00"), ("bl", f"#{REQ:#x}")]), 0x100, REQ)
+
+
+def test_fields_takes_rest_request(monkeypatch):
+    monkeypatch.setattr(W, "context", lambda img: opts_funcs(route(0x2e0)))
+    problems = []
+    assert W.fields(None, {"rest_encode_body": 0x100, "rest_request": REQ}, problems) == {"rest_opts_size": 0x2e0} and problems == []
+    assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {}                # without it the reads alone can't tell
+    assert "0x2b8" in problems[0] and "0x2e0" in problems[0]
