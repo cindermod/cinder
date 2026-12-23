@@ -89,9 +89,12 @@ const slots: Slot[] = [];
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
 const lastPart = (u: unknown) => typeof u === "string" ? u.slice(u.lastIndexOf("/") + 1) : "";
 
+// Off only when it is switched off: a value that is neither (settings.json can hold anything) counts as on.
+const on = () => settings.store.anonymiseByDefault !== false;
+
 // The name this slot asks for: a new anonymised one, or the original with the setting off.
 function nameFor(originalFileName: string) {
-    if (typeof originalFileName !== "string" || !settings.store.anonymiseByDefault) return originalFileName;
+    if (typeof originalFileName !== "string" || !on()) return originalFileName;
     return anonymise(originalFileName);
 }
 
@@ -162,22 +165,16 @@ function anonymise(fileName: string) {
     const spoiler = spoilerOf(fileName), originalFileName = unmarked(fileName);
     const ext = endingOf(originalFileName);   // only what says which kind of file it is
 
-    const newFilename = (() => {
-        switch (settings.store.method) {
-            case Methods.Random:
-                const chars = "0123456789bdfhjkmnpqrstvwxz";
-                return Array.from(
-                    { length: settings.store.randomisedLength },
-                    () => chars[Math.floor(Math.random() * chars.length)]
-                ).join("") + ext;
-            case Methods.Consistent:
-                return settings.store.consistent + ext;
-            case Methods.Timestamp:
-                return Date.now() + ext;
-        }
-    })() ?? originalFileName;
-
-    return spoiler + newFilename;
+    // Never the original: a method that isn't known, or a consistent name that is no text or empty, is Random.
+    const { method, consistent } = settings.store;
+    if (method === Methods.Timestamp) return spoiler + Date.now() + ext;
+    if (method === Methods.Consistent && typeof consistent === "string" && consistent) return spoiler + consistent + ext;
+    const chars = "0123456789bdfhjkmnpqrstvwxz";
+    const length = Math.floor(Number(settings.store.randomisedLength));
+    return spoiler + Array.from(
+        { length: length >= 1 ? Math.min(length, 200) : 7 },
+        () => chars[Math.floor(Math.random() * chars.length)]
+    ).join("") + ext;
 }
 
 export default definePlugin({
@@ -193,7 +190,7 @@ export default definePlugin({
     // would change is never held back for it, failing or cut off (a message without files, an
     // upload with the setting off).
     httpGuards: {
-        "POST /channels/:id/attachments": body => !!settings.store.anonymiseByDefault && Array.isArray(body?.files) && body.files.some(f => typeof f?.filename === "string"),
+        "POST /channels/:id/attachments": body => on() && Array.isArray(body?.files) && body.files.some(f => typeof f?.filename === "string"),
         "POST /channels/:id/messages": body => Array.isArray(body?.attachments) && body.attachments.some(a => a?.filename),
     },
 
