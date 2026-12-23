@@ -8694,6 +8694,12 @@ def _lx_to_return(ins):
     return ins[:end + 1]
 
 
+def _lx_steps(ins, at):
+    """_lx_code up to the first return, for generic code: of the calls only ins[at] keeps its target. A
+    crate can call its own copies of the other generic functions."""
+    return ["call" if c.startswith("call ") and i != at else c for i, c in enumerate(_lx_code(_lx_to_return(ins)))]
+
+
 def _lx_only_makes_field(ins, at):
     """Whether an App::new::<FieldState> only makes the field; ins[at] is its call of FieldState::new.
     Cinder passes (out, app, window), FieldNew in native_page.cpp: the third argument has to go on to
@@ -9119,8 +9125,8 @@ def _linux_native_text(img, S, F):
     # Every App::new::<FieldState> calls the most-called small helper that names the type; the
     # single-line FieldState::new thunk is `push rbx; mov rcx, rdx; mov rdx, rsi; mov rbx, rdi;
     # xor esi, esi; call` (multiline: `mov esi, 1`). Most of those callers add something to the field;
-    # the plain one is compiled into many crates (one of them calls its own copies of the entity map's
-    # reserve and insert, through the GOT, which _lx_code leaves out).
+    # the plain one is compiled into many crates, and one of them calls its own copies of the entity
+    # map's reserve and insert.
     named = [(b, e) for b, e in funcs_referencing(img, "mana_gpui::field_state::FieldState") if 0x40 <= e - b <= 0xc0]
     if not named:
         raise PatchError("ui_field_state_new: no FieldState helper")
@@ -9134,7 +9140,7 @@ def _linux_native_text(img, S, F):
         ins = _lx_to_return(img.disasm(*fe))
         at = next((i for i, x in enumerate(ins) if thunks & set(_lx_direct(img, [x]))), None)
         if at is not None and _lx_only_makes_field(ins, at):
-            fsn.append((fe[0], _lx_code(ins), _lx_ncallers(img, fe[0])))
+            fsn.append((fe[0], _lx_steps(ins, at), _lx_ncallers(img, fe[0])))
     S["ui_field_state_new"] = fsn = _lx_one_function(fsn, "ui_field_state_new")
 
     # FieldState::text(out, field, app): EntityMap::get(app + 0x28, field+0xb0 ids) for the

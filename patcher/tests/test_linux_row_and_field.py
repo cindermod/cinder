@@ -71,6 +71,20 @@ def test_the_cleanup_after_the_return_does_not_count():
     assert phxpatch._lx_to_return(code("10 nop\n14 jmp 0x10"))[-1].mnemonic == "jmp" and phxpatch._lx_to_return([]) == []
 
 
+@pytest.mark.parametrize("other", [
+    FIELD.replace("38 call 0x900", "38 call 0x908"),                 # another function in place of FieldState::new
+    FIELD.replace("50 call 0x980\n", ""),                            # a call less
+    FIELD.replace("50 call 0x980\n54 mov rax, r14", "50 mov rax, r14\n54 call 0x980"),   # in another order
+])
+def test_copies_of_a_plain_field_share_field_state_new(other):
+    at = next(i for i, x in enumerate(code(FIELD)) if x.op_str == "0x900")
+    kind = lambda lines: phxpatch._lx_steps(code(lines), at)  # noqa: E731
+    own = FIELD.replace("call 0x980", "call 0x988")                  # the crate's own copy of what puts the state into the entity
+    assert phxpatch._lx_one_function([(0x10, kind(FIELD), 1), (0x110, kind(own), 16)], "x") == 0x110
+    with pytest.raises(phxpatch.PatchError, match="ui_field_state_new: 2 different functions fit"):
+        phxpatch._lx_one_function([(0x10, kind(FIELD), 1), (0x110, kind(other), 16)], "ui_field_state_new")
+
+
 def test_a_missing_row_is_missing_alone(monkeypatch):
     found = {"ui_select_new": 1, "_alone": {"ui_switch_row": "ui_switch_row: not found"}}
     monkeypatch.setattr(phxpatch, "_linux_native", lambda img: found)

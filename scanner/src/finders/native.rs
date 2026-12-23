@@ -176,6 +176,13 @@ fn to_return(ins: &[Ins]) -> &[Ins] {
     ins.iter().position(|x| x.mnemonic == "ret").map_or(ins, |end| &ins[..=end])
 }
 
+/// `_lx_steps(ins, at)`: `code_of` up to the first return, for generic code: of the calls only ins[at]
+/// keeps its target. A crate can call its own copies of the other generic functions.
+fn steps(ins: &[Ins], at: usize) -> Vec<String> {
+    code_of(to_return(ins)).into_iter().enumerate()
+        .map(|(i, c)| if i != at && c.starts_with("call ") { "call".into() } else { c }).collect()
+}
+
 /// `_lx_only_makes_field(ins, at)`: whether an App::new::<FieldState> only makes the field; ins[at] is
 /// its call of FieldState::new. Cinder passes (out, app, window), FieldNew in native_page.cpp: the
 /// third argument has to go on to FieldState::new as it came, and the new state has to go into the
@@ -707,9 +714,8 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     o.sym("ui_text_input_placeholder", ph);
 
     // cx.new(|window, cx| FieldState::new(window, cx)) -> Entity<FieldState>: (out, app, window). Most
-    // callers of the helper add something to the field; the plain one is compiled into many crates
-    // (one of them calls its own copies of the entity map's reserve and insert, through the GOT, which
-    // code_of leaves out).
+    // callers of the helper add something to the field; the plain one is compiled into many crates, and
+    // one of them calls its own copies of the entity map's reserve and insert.
     let named: Vec<(u64, u64)> = s.funcs_referencing("mana_gpui::field_state::FieldState")?.into_iter()
         .filter(|&(b, e)| 0x40 <= e - b && e - b <= 0xc0).collect();
     if named.is_empty() { miss!("ui_field_state_new: no FieldState helper"); }
@@ -724,8 +730,8 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
         let body = s.disasm(fe.0, fe.1)?;
         let ins = to_return(&body);
         let at = (0..ins.len()).find(|&i| s.lx_direct(&ins[i..=i]).iter().any(|t| thunks.contains(t)));
-        if at.is_some_and(|at| only_makes_field(ins, at)) {
-            fsn.push((fe.0, code_of(ins), s.lx_ncallers(fe.0)));
+        if let Some(at) = at.filter(|&at| only_makes_field(ins, at)) {
+            fsn.push((fe.0, steps(ins, at), s.lx_ncallers(fe.0)));
         }
     }
     let fsn = one_function(fsn, "ui_field_state_new")?;
@@ -918,6 +924,20 @@ mod tests {
         assert_ne!(look(FIELD), look(&FIELD.replace("call 0x980", "call 0x988")));
         assert_eq!(to_return(&code("10 nop\n14 jmp 0x10")).len(), 2);
         assert!(to_return(&[]).is_empty());
+    }
+
+    #[test]
+    fn copies_of_a_plain_field_share_field_state_new() {
+        let at = code(FIELD).iter().position(|x| x.op_str == "0x900").unwrap();
+        let kind = |lines: &str| steps(&code(lines), at);
+        let own = FIELD.replace("call 0x980", "call 0x988");   // the crate's own copy of what puts the state into the entity
+        assert_eq!(one_function(vec![(0x10, kind(FIELD), 1), (0x110, kind(&own), 16)], "x"), Ok(0x110));
+        // another function in place of FieldState::new, a call less, the same steps in another order
+        for other in [FIELD.replace("38 call 0x900", "38 call 0x908"), FIELD.replace("50 call 0x980\n", ""),
+                      FIELD.replace("50 call 0x980\n54 mov rax, r14", "50 mov rax, r14\n54 call 0x980")] {
+            assert_eq!(one_function(vec![(0x10, kind(FIELD), 1), (0x110, kind(&other), 16)], "ui_field_state_new"),
+                       Err(Miss::Error("ui_field_state_new: 2 different functions fit".into())));
+        }
     }
 
     /// The first 16 instructions of `hex`.
