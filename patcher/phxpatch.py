@@ -10899,6 +10899,7 @@ HOOK_ARGS = {
     "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
     "header_author_name": 16, "header_time_build": 20, "ui_site_rail_item": 12, "ui_site_typing": 12,
+    "profile_roles_section": 16,
     **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
 }
 LAYOUT_CHECKS = {"paint_image": _check_paint_image,

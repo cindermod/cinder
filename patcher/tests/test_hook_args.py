@@ -73,6 +73,7 @@ HOOKS = {
     "rtc_panel_text": ("plugins/callTimer/native.cpp", "panel_hook"), "rtc_status_label": ("plugins/callTimer/native.cpp", "label_hook"),
     "char_counter_render": ("plugins/characterCounter/native.cpp", "render_hook"),
     "emoji_query": ("plugins/favoriteEmojiFirst/native.cpp", "hook"),
+    "profile_roles_section": ("plugins/alwaysExpandRoles/native.cpp", "section_hook"),
     "header_author_name": ("ui/message_header.cpp", "name_hook"), "header_time_build": ("ui/message_header.cpp", "time_hook"),
     "ui_site_rail_item": ("ui/ui_inject.cpp", "site_hook"), "ui_site_typing": ("ui/ui_inject.cpp", "site_hook"),
     **{f"ui_site_chatbar_{kind}": ("ui/ui_inject.cpp", "chat_hook") for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},

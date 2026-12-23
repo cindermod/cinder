@@ -28,8 +28,14 @@ namespace {
 using u64 = uint64_t;
 #define ARGS12 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12
 #define PASS12 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12
-using fn_t = u64(__fastcall*)(ARGS12);
-fn_t g_count_orig = nullptr, g_section_orig = nullptr;
+// The section takes 13 (2.0.101321 to 2.0.102154): with 12 the last one only arrived where the
+// compiler made the call a jump. 16 leaves room (phxpatch.HOOK_ARGS refuses a section with more).
+#define ARGS16 ARGS12, u64 a13, u64 a14, u64 a15, u64 a16
+#define PASS16 PASS12, a13, a14, a15, a16
+using count_t = u64(__fastcall*)(ARGS12);
+using section_t = u64(__fastcall*)(ARGS16);
+count_t g_count_orig = nullptr;
+section_t g_section_orig = nullptr;
 thread_local bool t_armed = false;
 
 
@@ -44,12 +50,12 @@ u64 __fastcall count_hook(ARGS12) {
     return g_count_orig(PASS12);
 }
 
-u64 __fastcall section_hook(ARGS12) {
+u64 __fastcall section_hook(ARGS16) {
     if (t_armed) {
         t_armed = false;
         if ((a10 & 0xff) <= 1) a10 ^= 1;
     }
-    return g_section_orig(PASS12);
+    return g_section_orig(PASS16);
 }
 
 void start() {
