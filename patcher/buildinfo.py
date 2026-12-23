@@ -320,11 +320,31 @@ class LogFormatter(logging.Formatter):
         return clean_log(super().format(record))   # with the traceback
 
 
+LOG_MAX = 1_000_000     # bytes: a full log gets the name .1, in place of the one before
+
+
+def _put_aside(home, name):
+    """The full log gets the name .1. When something else has that name, the log starts again instead."""
+    moved, ours = False, _is_ours(home, name + ".1")
+    with _folder(home, name) as (at, file):
+        if ours and _is_plain(at, file) and _is_plain(at, file + ".1"):
+            moved = True
+            with contextlib.suppress(OSError):      # another program has it open: it grows on, until it can be renamed
+                if os.name == "nt":
+                    os.replace(os.path.join(at, file), os.path.join(at, file + ".1"))
+                else:
+                    os.replace(file, file + ".1", src_dir_fd=at, dst_dir_fd=at)
+    if not moved:
+        fd = open_log(home, name)
+        os.ftruncate(fd, 0)
+        os.close(fd)
+
+
 class LogFile(logging.handlers.RotatingFileHandler):
     """A log of Cinder's: cleaned, and with its first line, also after the old half was put aside."""
     def __init__(self, home, name):
         self.home, self.log = home, name
-        super().__init__(os.path.join(home, name), maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+        super().__init__(os.path.join(home, name), maxBytes=LOG_MAX, backupCount=1, encoding="utf-8")
         self.setFormatter(LogFormatter("%(asctime)s %(levelname)s %(message)s"))
 
     def _open(self):
@@ -337,23 +357,10 @@ class LogFile(logging.handlers.RotatingFileHandler):
             raise
 
     def doRollover(self):
-        """The full half gets the name .1. When something else has that name, this log starts again instead."""
         if self.stream:
             self.stream.close()
             self.stream = None
-        moved, ours = False, _is_ours(self.home, self.log + ".1")
-        with _folder(self.home, self.log) as (at, file):
-            if ours and _is_plain(at, file) and _is_plain(at, file + ".1"):
-                moved = True
-                with contextlib.suppress(OSError):      # another program has it open: it grows on, until it can be renamed
-                    if os.name == "nt":
-                        os.replace(os.path.join(at, file), os.path.join(at, file + ".1"))
-                    else:
-                        os.replace(file, file + ".1", src_dir_fd=at, dst_dir_fd=at)
-        if not moved:
-            fd = open_log(self.home, self.log)
-            os.ftruncate(fd, 0)
-            os.close(fd)
+        _put_aside(self.home, self.log)
         self.stream = self._open()
 
 
@@ -523,6 +530,11 @@ if __name__ == "__main__":   # the launcher on Linux (linux.py): buildinfo.py FO
     try:
         log_fd = open_log(home, "launcher.log")
         _restart(log_fd, "launcher.log", True)
+        if os.fstat(log_fd).st_size + len(said) > LOG_MAX:
+            os.close(log_fd)
+            _put_aside(home, "launcher.log")
+            log_fd = open_log(home, "launcher.log")
+            _restart(log_fd, "launcher.log", True)
         with os.fdopen(log_fd, "ab") as out:
             out.write(said.encode("utf-8", "replace"))
     except OSError as e:
