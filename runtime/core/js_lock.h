@@ -175,13 +175,27 @@ inline std::deque<JsJob> js_take_io(JsQueue& q) {
     return io;
 }
 
+// Enters JS for one piece of work: lets a waiting thread in first, takes the lock with scope() (a JsScope
+// with its budget), and runs fn unless a fault has stopped JS (JsLock::abandon). That is asked under the
+// lock: the thread let in, or one that held the lock meanwhile, may be the one that faulted, so an
+// answer from before counts for nothing. False: fn didn't run.
+template <class Scope, class Fn>
+bool js_enter(JsLock& lock, Scope&& scope, Fn&& fn) {
+    lock.yield();
+    [[maybe_unused]] auto held = scope();
+    if (lock.dead()) return false;
+    fn();
+    return true;
+}
+
 // Runs the jobs that were queued when it was called, one by one, each under the JS lock of its own:
 // in_scope(job) enters JS (a JsScope with the job's budget), calls job() and leaves. Jobs queued
 // meanwhile (also by the jobs it runs) wait for the next pass, so a steady stream of them never
 // keeps the JS thread from its timers and the plugin sync. A job is taken from the queue only once
 // the lock is held: code waiting in __native.waitIO holds JS and runs the completions it waits for
 // itself, so they must stay queued until then (seq, not a count, marks the end of the pass for
-// that reason). Returns how many ran.
+// that reason). After a fault no further job runs (asked under the lock, as in js_enter). Returns how many
+// ran.
 template <class InScope>
 unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
     unsigned n = 0;
@@ -199,6 +213,7 @@ unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
         lock.yield();
         bool ran = false;
         in_scope([&] {
+            if (lock.dead()) return;
             std::function<void()> fn;
             {
                 std::lock_guard<std::mutex> lk(q.mu);

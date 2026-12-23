@@ -1085,8 +1085,10 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
     return compile_module(ctx, n, src);
 }
 
-// Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder.
+// Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder. The caller holds
+// the JS lock. False too once a fault has stopped JS.
 bool eval_entry(const std::string& name, const std::string& src) {
+    if (g_mu.dead()) return false;
     JSValue v = JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
     if (JS_IsException(v)) { log_exception(name.c_str()); return false; }
     run_jobs(false);
@@ -1362,7 +1364,7 @@ void js_thread() {
         }
         unsigned gen = cinder_settings_generation();
         if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
-        if (!g_dev_dir.empty()) { g_mu.yield(); JsScope js(10000); dev_reload(); }
+        if (!g_dev_dir.empty()) js_enter(g_mu, [] { return JsScope(10000); }, dev_reload);
         g_mu.yield();
         std::string next;
         {

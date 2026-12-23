@@ -688,6 +688,43 @@ int main() {
         lock.unlock();
     }
 
+    // And while it gives the lock away before a job of its own (a plugin loaded again): it asked before,
+    // JS was fine, and the thread it lets in faults. The job must not run, nor any queued one.
+    {
+        JsLock lock;
+        JsQueue q;
+        int entered = 0, jobs = 0;
+        auto scope = [&] { return std::unique_lock<JsLock>(lock); };
+        auto in_scope = [&](const auto& job) { auto held = scope(); job(); };
+        CHECK(js_enter(lock, scope, [&] { entered++; }));
+        post(q, [&] { jobs++; });
+        CHECK(js_run_queued(lock, q, in_scope) == 1);
+        CHECK(entered == 1 && jobs == 1);
+        for (bool queued_job : {false, true}) {
+            JsLock l;
+            auto its_scope = [&] { return std::unique_lock<JsLock>(l); };
+            post(q, [&] { jobs++; });
+            std::atomic<bool> dead_before{true}, asked{false};
+            l.lock();   // a rewrite of Phoenix's holds it
+            std::thread js([&] {
+                dead_before = l.dead();
+                asked = true;
+                if (queued_job) js_run_queued(l, q, [&](const auto& job) { auto held = its_scope(); job(); });
+                else js_enter(l, its_scope, [&] { entered++; });
+            });
+            while (!asked || l.waiting() == 0) std::this_thread::yield();
+            CHECK(l.abandon());
+            js.join();
+            CHECK(!dead_before);
+        }
+        printf("fault before a job: %d of 2 entered JS after it\n", entered - 1 + jobs - 1);
+        CHECK(entered == 1);
+        CHECK(jobs == 1);
+        CHECK(queued(q) == 2);   // (left for js_queue_close)
+        CHECK(lock.try_lock());
+        lock.unlock();
+    }
+
     // The lock stays recursive: a thread that holds it gets it again at once.
     {
         JsLock lock;
