@@ -25,7 +25,7 @@ const KNOWN = {
     // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
-    "core/js.cpp": ['strncmp(where, "user:", 5) == 0 ? "a user plugin" : where', "what.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()",
+    "core/js.cpp": ['strncmp(where, "user:", 5) == 0 ? "a user plugin" : where', "what.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why",
         "error.c_str()", "p.name.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
         // what core/log_clean.h made of a request's route
         "route.c_str()"],

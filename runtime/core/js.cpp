@@ -40,6 +40,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/identify_state.h"
 #include "core/http_guard.h"
 #include "core/link_schemes.h"
+#include "core/token_guard.h"
 #include "quickjs.h"
 // The QuickJS commit this build compiled (tools/qjs_stamp.py header, from the build scripts).
 #if __has_include("out/gen/qjs_commit.h")
@@ -716,7 +717,12 @@ JSValue n_image_ready(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }
 JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !gateway_can_inject()) return JS_FALSE;
-    gateway_inject(arg_str(ctx, argv[0]));
+    std::string frame = arg_str(ctx, argv[0]);
+    if (!token_guard::dispatch_ok(frame)) {
+        vp_log("js: an event a plugin made up was refused (no dispatch, or one that starts a connection)");
+        return JS_FALSE;
+    }
+    gateway_inject(std::move(frame));
     return JS_TRUE;
 }
 JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -833,7 +839,14 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     for (auto& [name, t] : kTags) if (method == name) tag = t;
     if (!tag) return JS_FALSE;
     std::string content_type = argc > 4 && !JS_IsUndefined(argv[4]) ? arg_str(ctx, argv[4]) : std::string();
-    cinder_rest(tag, arg_str(ctx, argv[2]), arg_bytes(ctx, argv[3]), [id](int status, std::string body, std::string error) {
+    const std::string path = arg_str(ctx, argv[2]);
+    if (token_guard::route_is_private(method, path)) {
+        post([id] { call_cinder("restDone", {id, "0", "", "plugins can't use Discord's sign-in routes"}); });
+        return JS_TRUE;
+    }
+    const bool account = token_guard::route_is_account(method, path);
+    cinder_rest(tag, path, arg_bytes(ctx, argv[3]), [id, account](int status, std::string body, std::string error) {
+        if (account) token_guard::hide_answer(&body);
         post([id, status, body = std::move(body), error = std::move(error)] {
             call_cinder("restDone", {id, std::to_string(status), body, error});
         });
@@ -1806,6 +1819,10 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
     }
     // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
     auto text = std::make_shared<std::string>((const char*)frame, len);
+    if (std::string secret; type == "READY" && !token_guard::hide_ready(text.get(), &secret)) {
+        vp_log("js: READY not handed to plugins, it isn't as expected");
+        return;
+    }
     if (len < kFluxSlicedFrameBytes) {
         // Its store update may run early, from a gateway rewrite (js_feed_ahead): id ties it to this
         // job, which then hands the event to the plugins without feeding the stores again.
@@ -1856,6 +1873,16 @@ constexpr uint32_t kHttpStartupWaitMs = 1000;
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
                            const std::string& asked) {
     if (!cinder_js_wants(key)) return {};
+    if (!token_guard::key_is_logout(key, path)) {
+        if (token_guard::key_is_private(key, path)) return {};
+    } else {   // told, nothing more: no body, no answer
+        auto tell = [key] { call_cinder("http", {key, "/auth/logout", "0", "{}", ""}); };
+        if (!g_mu.lock_for(kHttpStartupWaitMs)) { post(tell); return {}; }   // (JS still starting)
+        std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+        JsScope js(150);
+        tell();
+        return {};
+    }
     // While JS starts, the JS lock can be held for seconds (cinder_js_init loads every plugin under
     // it, a plugin's start may take its 3 s): a request waits at most kHttpStartupWaitMs on Phoenix's
     // REST worker. Then it goes as for a fault: refused or changed where a protecting plugin that is on
@@ -1966,19 +1993,30 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
         if (!wanted) return {};
         guarded = (op == 2 || op == 3) && guarded_locked(type);
     }
-    std::string res;
+    std::string shown = text, secret, res;   // shown: what JavaScript gets (core/token_guard.h)
     bool unchecked = true;
-    if (g_mu.lock_for(kGatewaySendWaitMs)) {
+    const char* why = "the plugins were busy";
+    if (!token_guard::hide_command(op, &shown, &secret)) {
+        why = "it isn't as expected";
+        if (op == 2) cinder_health("startup", "IDENTIFY", false, "went on without the plugins: it isn't as expected");
+    } else if (g_mu.lock_for(kGatewaySendWaitMs)) {
         std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
         unchecked = false;
         JsScope js(kGatewaySendBudgetMs);
-        res = call_cinder("intercept", {type, text}, &unchecked);
+        res = call_cinder("intercept", {type, shown}, &unchecked);
     }
-    if (unchecked) vp_log("js: plugins busy, op %d went on without them", op);
-    if (res.compare(0, 4, "HOLD") == 0) { unchecked = true; res.erase(0, 4); }
+    if (res.compare(0, 4, "HOLD") == 0) { unchecked = true; why = "a plugin wasn't ready or failed"; res.erase(0, 4); }
     if (res == "DROP") res.clear();   // a command cannot be dropped, only changed
-    if (!unchecked) return res;
-    std::string bare = guarded ? presence_bare(op, text, res) : std::string();
+    if (!res.empty() && !token_guard::restore_command(op, &res, secret)) {
+        res.clear();
+        unchecked = true;
+        why = "the plugins' answer can't be sent";
+        if (op == 2) cinder_health("startup", "IDENTIFY", false, "went on without the plugins: their answer can't be sent");
+    } else if (op == 2 && !unchecked) cinder_health("startup", "IDENTIFY", true);
+    if (unchecked) vp_log("js: gateway command %d went on without all of the plugins' changes: %s", op, why);
+    if (!unchecked || !guarded) return res;
+    // From Discord's own text, or the plugins' with the sign-in put back: never from shown.
+    std::string bare = presence_bare(op, text, res);
     return bare.empty() ? res : bare;
 }
 
@@ -2033,7 +2071,8 @@ static bool wanted_now(const std::string& type) {
     return wanted_locked(type, true);
 }
 
-std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
+    shown->clear();
     bool ready = js_carries_session(type), held = ready && g_startup.running();
     if (type == "READY" && !login_seen()) cinder_js_presence_unchecked(2, "its login wasn't seen");
     if (!g_ctx && !held) return {};   // (held: JS is still being set up, READY waits for it below)
@@ -2074,13 +2113,24 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         JsScope js(kGatewayRewriteBudgetMs);
         feed();
     });
-    std::string text((const char*)frame, len), res;
+    std::string text((const char*)frame, len), secret, res;
+    if (ready && !token_guard::hide_ready(&text, &secret)) {
+        vp_log("js: READY not handed to plugins, it isn't as expected");
+        return {};
+    }
     {
         // runs on Phoenix's gateway task: keep it short
         JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs);
         res = call_cinder("intercept", {type, text});
     }
-    if (res != "DROP") return res;
+    if (res.empty()) return {};
+    if (res != "DROP") {
+        if (token_guard::restore_event(std::string_view((const char*)frame, len), &res, shown)) return res;
+        shown->clear();
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 3) vp_log("js: %s goes to Phoenix as it came, the plugins' answer is another event or none", type.c_str());
+        return {};
+    }
     // Phoenix still gets a dispatch with the same sequence number (resume depends on it), under a
     // type it does not know.
     json f = json::parse(text, nullptr, false);

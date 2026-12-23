@@ -46,7 +46,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url welcome",
+        "cinder": "activities canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -1262,7 +1262,9 @@
         QOS_HEARTBEAT: 40, UPDATE_TIME_SPENT_SESSION_ID: 41,
     };
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
-    // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
+    // What gatewaySend handlers see as d.token (IDENTIFY, RESUME). The desktop core has put it there
+    // already (core/token_guard.h), so the token isn't in this engine at all. What intercept does with
+    // it is for a host that hands over the whole frame.
     const TOKEN_HIDDEN = "[token hidden by Cinder]";
     // Whether what a plugin made of IDENTIFY or a presence update (d) still is one, as Discord's own (came, as text) was.
     function readablePresence(type, d, came) {

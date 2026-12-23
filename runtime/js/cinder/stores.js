@@ -22,7 +22,10 @@ const lastMessageIds = new Map(); // channelId -> newest message id seen
 const sessions = new Map();      // sessionId -> Session (this account's logged-in clients)
 const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
 const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
-let me = undefined;
+let me = undefined;       // stays through a logout and the next login, until READY: currentLogin() says whether it holds
+let login = null;         // the login that is confirmed (currentLogin)
+let resuming = null;      // a resume was sent: the login it will be, as far as it is known
+const sessionUsers = new Map();   // gateway session -> its account's id, for resumes
 let mySessionId = null;   // this client's gateway session (READY), as AuthenticationStore.getSessionId()
 let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
 let selectedChannelId = undefined, selectedGuildId = undefined;
@@ -532,6 +535,12 @@ const handlers = {
         const switched = !!d.user?.id && switchAccount(String(d.user.id));
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
+        login = d.user?.id ? { id: String(d.user.id) } : null;
+        resuming = null;
+        if (login && mySessionId) {
+            if (sessionUsers.size >= 20) sessionUsers.delete(sessionUsers.keys().next().value);
+            sessionUsers.set(mySessionId, login.id);
+        }
         if (switched) accountSwitched();
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
@@ -625,6 +634,10 @@ const handlers = {
         let k = 0;
         for (const m of d.members ?? []) { putMember(d.guild_id, m); if (++k % STEP === 0) yield; }
         for (const p of d.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
+    },
+    RESUMED() {
+        if (login || resuming) login = resuming ?? { id: undefined };
+        resuming = null;
     },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     PRESENCE_UPDATE(d) { putPresence(d); presencesChanged(); },
@@ -1175,6 +1188,17 @@ import { RestAPI } from "cinder/rest";
 
 // Message history Phoenix loads over REST (Vencord's MessageStore has these too).
 import { addHttpInterceptor } from "@api/Http";
+
+// The login that Discord has confirmed, or null: from when a login or resume is sent, or somebody logs
+// out, until READY or RESUMED. A new object each time, so code can keep it and compare. id: whose it is,
+// undefined after a resume of a session whose READY wasn't seen. For what must not reach the wrong
+// account: UserStore.getCurrentUser() is still the last one while the next logs in.
+export const currentLogin = () => login;
+const leaveLogin = next => { login = null; resuming = next; };
+watchGatewayDispatch("send:2", () => leaveLogin(null));
+watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
+addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
+
 addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
     if (status === 200 && Array.isArray(body)) for (const m of body) putMessage(m);
 });
