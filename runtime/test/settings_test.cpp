@@ -1,5 +1,6 @@
 // core/settings.cpp's test, without Phoenix: the cache, the writer thread, outside edits.
 // Built and run by test/settings_test.sh (Linux).
+#include <algorithm>
 #include <atomic>
 #ifndef _WIN32
 #include <csignal>
@@ -395,6 +396,25 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         CHECK(file_json(good)["settings"]["plugins"]["Cinder"]["welcomeSeen"] == true);
         return;
     }
+    if (mode == "named") {          // copies somebody made and named, with the same content: not taken for Cinder's own
+        const char* theirs[] = {"mine", "24976187-0", "1700000000123-07", "1700000000123-100", "1700000000123-1.txt", "1700000000123"};
+        for (const char* name : theirs) std::ofstream(path.parent_path() / (std::string("settings.json.damaged-") + name)) << broken;
+        std::ofstream(path) << broken;
+        cinder_settings_init(path);
+        const auto warning = cinder_settings_warning();
+        for (const char* name : theirs) CHECK(warning.find(std::string("damaged-") + name + ".") == std::string::npos);
+        CHECK(copies(path.parent_path()) == 7);
+        CHECK(cinder_setting_set_bool("Cinder", "welcomeSeen", true));
+        CHECK(cinder_settings_flush());
+        return;
+    }
+    if (mode == "named again") {    // and the next start still knows the one it made
+        cinder_settings_init(path);
+        CHECK(cinder_settings_warning().find("settings.json.damaged-") != std::string::npos);
+        CHECK(cinder_setting_bool("Cinder", "welcomeSeen", false));
+        CHECK(copies(path.parent_path()) == 7);
+        return;
+    }
     if (mode == "unsaved") {        // starts that save nothing: one copy is enough
         std::ofstream(path) << broken;
         cinder_settings_init(path);
@@ -472,15 +492,35 @@ static std::filesystem::path own_folder(const char* given) {
     return base / name;
 }
 
+// One step of settings_test.sh. Steps share a folder, so it stays, and only one that such a step made is used: the file
+// beside it says so (not in it: some steps look at everything in there).
+static bool step_folder(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path mark = dir;
+    mark += ".settings-test";
+    if (fs::create_directory(dir, ec)) return (bool)(std::ofstream(mark) << "made by settings_test");
+    return !ec && fs::is_directory(fs::symlink_status(dir, ec)) && fs::is_regular_file(fs::symlink_status(mark, ec));
+}
+
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
-    if (argc == 3) {   // one step of settings_test.sh, in the folder that script made for it: nothing here deletes it
-        if (!*argv[1]) {
-            fprintf(stderr, "no folder given\n");
+    if (argc == 3) {
+        const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "snapshot", "broken",
+                                     "notice", "restored", "unsafe", "guard", "unsaved", "dismissed", "named", "named again", "truncated", "again",
+#ifndef _WIN32
+                                     "short", "blocked",   // (a full disk and a read-only folder can't be made up on Windows)
+#endif
+        };
+        if (std::find(std::begin(steps), std::end(steps), argv[2]) == std::end(steps)) {
+            fprintf(stderr, "%s is not a step of this test\n", argv[2]);
+            return 2;
+        }
+        if (!*argv[1] || !step_folder(argv[1])) {
+            fprintf(stderr, "'%s' is not a folder this test made: name one that isn't there yet\n", argv[1]);
             return 2;
         }
         const fs::path dir = argv[1], path = dir / "settings.json";
-        fs::create_directories(dir);
         if (std::string(argv[2]) == "restart") {
             cinder_settings_init(path);
             CHECK(cinder_setting("Test", "name") == "saved");
@@ -493,7 +533,8 @@ int main(int argc, char** argv) {
                  mode == "linked" || mode == "hardlink" || mode == "collision" || mode == "stays") compatible(path, mode);
         else if (std::string mode = argv[2]; mode == "snapshot" || mode == "broken" ||
                  mode == "notice" || mode == "restored" || mode == "unsafe" ||
-                 mode == "guard" || mode == "short" || mode == "unsaved" || mode == "dismissed") snapshot(path, mode);
+                 mode == "guard" || mode == "short" || mode == "unsaved" || mode == "dismissed" ||
+                 mode == "named" || mode == "named again") snapshot(path, mode);
         else recovery(path, argv[2]);
         printf("%s: %d checks, %d failed\n", argv[2], g_checks, g_failed);
         return g_failed ? 1 : 0;

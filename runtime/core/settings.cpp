@@ -186,15 +186,23 @@ bool save_snapshot(const fs::path& path, const json& settings) {
     return false;
 }
 
+// The part of a copy's name after ".damaged-": the date in milliseconds, always 13 digits, a dash and 0 to 99. An
+// uninstall deletes these copies only by exactly these names (DATA_NAMES in patcher/linux.py, dataNames in
+// CinderInstaller.swift); test/settings_test.sh and installer/mac/tests/uninstall_names.sh compare both sides.
+bool is_copy_id(const std::string& id) {
+    const auto digits = [&](size_t from, size_t to) {
+        return std::all_of(id.begin() + from, id.begin() + to, [](char c) { return c >= '0' && c <= '9'; });
+    };
+    return (id.size() == 15 || (id.size() == 16 && id[14] != '0')) && digits(0, 13) && id[13] == '-' && digits(14, id.size());
+}
+
 // The copy of a damaged file that these settings came after, while it is there: the notice stays until a backup is
 // imported or the copy is deleted. The file has only the digits of its name, so no path in it is ever opened.
 fs::path recovered_copy(const json& settings) {
     auto it = settings.find(recovery_id);
     if (it == settings.end() || !it->is_string()) return {};
     const auto& id = it->get_ref<const std::string&>();
-    auto dash = id.find('-');
-    if (id.empty() || id.size() > 23 || !dash || dash == std::string::npos || dash + 1 == id.size() ||
-        id.rfind('-') != dash || id.find_first_not_of("0123456789-") != std::string::npos) return {};
+    if (!is_copy_id(id)) return {};
     auto copy = g_path;
     copy += ".damaged-" + id;
     std::error_code ec;
@@ -217,16 +225,16 @@ std::string recovery_notice() {
 bool preserve(const std::string& bytes) {
     std::string saved;
     if (!g_recovery.empty() && read_complete(g_recovery, saved) && saved == bytes) return true;
-    // One from an earlier start, when nothing was saved after it.
+    // One from an earlier start, when nothing was saved after it. Not a copy somebody made and named: the next start
+    // would not know it (recovered_copy), and it is theirs.
     std::error_code ec;
     const std::string names = utf8(g_path.filename()) + ".damaged-";
     for (fs::directory_iterator it(g_path.has_parent_path() ? g_path.parent_path() : fs::path("."), ec), end; !ec && it != end; it.increment(ec))
-        if (utf8(it->path().filename()).starts_with(names) && read_complete(it->path(), saved) && saved == bytes) {
+        if (const std::string name = utf8(it->path().filename()); name.starts_with(names) && is_copy_id(name.substr(names.size())) &&
+            read_complete(it->path(), saved) && saved == bytes) {
             g_recovery = it->path();
             return true;
         }
-    // Always 13 digits, the date in milliseconds: an uninstall deletes these copies only by their exact names
-    // (DATA_NAMES in patcher/linux.py, dataNames in CinderInstaller.swift).
     char stamp[24];
     snprintf(stamp, sizeof stamp, "%013lld", (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count());
