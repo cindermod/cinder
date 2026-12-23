@@ -3,6 +3,7 @@
 // notification was clicked. Checks: a click runs on_click, a dismissed one does not, no on_click
 // means no waiting, "--" before the title and body, at most 8 notifications waiting at once, and
 // an old notify-send without --action (FAKE_OLD, the "old" run) shows it without a click.
+// Without any notify-send (the "none" run) the text is a toast in Discord.
 // Run: runtime/test/linux_notify_test.sh (Linux only).
 #include <atomic>
 #include <chrono>
@@ -20,6 +21,8 @@
 #include "core/log.h"
 
 void vp_log(const char*, ...) {}
+static std::vector<std::string> g_toasts;
+void toast_show(const std::string& text, int kind) { g_toasts.push_back(std::to_string(kind) + " " + text); }
 
 static int n = 0, bad = 0;
 static void check(const char* name, bool ok) {
@@ -54,6 +57,14 @@ int main(int argc, char** argv) {
         auto r = runs();
         check("old notify-send (no --action): shown without waiting for a click",
               r.size() == 1 && r[0] == "--app-name=Cinder -- T B" && !clicked);
+        printf("\n%d/%d passed\n", n - bad, n);
+        return bad ? 1 : 0;
+    }
+
+    if (argc > 1 && strcmp(argv[1], "none") == 0) {
+        cinder_notify("Title", "Body", [] {});
+        cinder_notify("", "Body", nullptr);
+        check("no notify-send: a toast instead", g_toasts == std::vector<std::string>{"0 Title: Body", "0 Body"});
         printf("\n%d/%d passed\n", n - bad, n);
         return bad ? 1 : 0;
     }
@@ -97,6 +108,7 @@ int main(int argc, char** argv) {
     wait_for([] { return runs().size() == 1; });
     check("once they are closed, notifications wait again", runs().size() == 1 && runs()[0].find("--action") != std::string::npos);
 
+    check("no toast where notify-send is", g_toasts.empty());
     printf("\n%d/%d passed\n", n - bad, n);
     return bad ? 1 : 0;
 }

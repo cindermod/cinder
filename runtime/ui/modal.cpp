@@ -776,6 +776,9 @@ void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_li
 // The SmolStr constructor (symbol smol_str_new), resolved at install; null when absent.
 void* modal_key_new() { return (void*)g_key_new; }
 
+// Whether modal_run_ui has a way to run anything on this build.
+bool modal_can_run_ui() { return handoff_ok(); }
+
 // Runs fn on the UI thread between frames (like modal open/close: not inside a render), with the
 // window's Workspace handle (borrowed), the App and the Window.
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn) {

@@ -64,6 +64,7 @@ extern char** environ;
 #include "core/settings.h"
 #include "core/user_plugins.h"
 #include "core/starts_win.h"
+#include "ui/data_folder.h"
 #include "ui/native_page.h"
 #include "ui/page_parts.h"
 #include "core/symbols.h"
@@ -899,7 +900,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: vpcore.log
         std::wstring dir = native_page_cinder_dir();
         if (dir.empty()) return;
-        if (opt_of(a) == 1) dir += L"\\userplugins";
+        if (opt_of(a) == 1) dir = data_folder(dir, L"userplugins");
         if (opt_of(a) == 2) dir = themes_dir();
         if (opt_of(a) == 3) dir = log_path().wstring();
         else CreateDirectoryW(dir.c_str(), nullptr);

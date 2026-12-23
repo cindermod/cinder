@@ -10,6 +10,7 @@ import { BOOT_IMPORTS, NATIVE_HELPERS, R, bootCinder, bundle, done, ok } from ".
 const stored = new Map(), keys = new Map();
 let enabled = null;   // the one plugin on
 const C = bootCinder({
+    composerAtEnter: () => true, serverMenus: () => true,   // (hooks that the plugins may need)
     now: () => 1000, pluginEnabled: name => name === enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     nativeHelpers: plugin => JSON.stringify(NATIVE_HELPERS[plugin] ?? []),   // their calls return undefined

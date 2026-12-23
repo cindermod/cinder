@@ -47,7 +47,7 @@ check("clearing sets the overlay of Phoenix's windows to none",
 
 // Tray: state 1 (unread) -> 0 (plain) in the stub's saved rdx (core/prehook.cpp: entry_rsp - 0x10).
 check("only state 1 changes, to 0",
-    [/if \(\(rdx & 0xff\) != 1 \|\| !cinder_plugin_enabled\(kPlugin, false\)\) return;/.test(native),
+    [/if \(\(state & 0xff\) != 1 \|\| !cinder_plugin_enabled\(kPlugin, false\)\) return;/.test(native),
      /uintptr_t\* saved = \(uintptr_t\*\)\(entry_rsp - 0x10\);/.test(native), /\*saved &= ~\(uintptr_t\)0xff;/.test(native)],
     [true, true, true]);
 const pre = fs.readFileSync(path.join(R, "core/prehook.cpp"), "utf8");
@@ -55,6 +55,6 @@ check("prehook stub saves rdx second (entry_rsp - 0x10)", /emit\(\{0x51, 0x52, 0
 
 check("logs once per session for each", [/g_logged_taskbar\.exchange\(true\)/.test(native), /g_logged_tray\.exchange\(true\)/.test(native)], [true, true]);
 check("forces no redraw", /request_redraw|refresh_windows|InvalidateRect|RedrawWindow/.test(native.replace(/^\s*\/\/.*$/gm, "")), false);
-check("Windows only, a no-op elsewhere", /#else\n\/\/ Linux and macOS: nothing yet/.test(native), true);
+check("the tray on Linux too, nothing on macOS", [/#elif defined\(__linux__\)[^#]*reg\{"NoSystemBadge", hook_tray, true\}/.test(native), /#else\n\/\/ macOS: nothing yet/.test(native)], [true, true]);
 
 done();

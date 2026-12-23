@@ -356,8 +356,8 @@ static void* g_tramps[5];
 
 bool render_install(int kind, const char* name, uint8_t* target) {
     void* stub = make_prehook_stub((void*)&on_text_paint, (uintptr_t)kind, &g_tramps[kind]);
-    if (!stub) {   // Linux: no pre-hook stubs (platform/linux/os.cpp)
-        vp_log("hook %s: no pre-hook stub (none on Linux)", name);
+    if (!stub) {
+        vp_log("hook %s: no pre-hook stub", name);
         return false;
     }
     MH_STATUS st = MH_CreateHook(target, stub, &g_tramps[kind]);

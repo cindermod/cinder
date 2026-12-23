@@ -31,11 +31,9 @@
 #include "core/plugins.h"
 #include "core/log.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 #include <windows.h>
-#include <shobjidl.h>
 #include <atomic>
-#include <mutex>
 #include <cstdint>
 #include "MinHook.h"
 #include "core/prehook.h"
@@ -45,6 +43,38 @@
 namespace {
 
 constexpr char kPlugin[] = "NoSystemBadge";
+
+// Tray: state 1 (unread) -> 0 (plain) for the loader's call, in its second argument's low byte (saved
+// at entry_rsp - 0x10: core/prehook.h).
+std::atomic<bool> g_logged_tray{false};
+void* g_tray_tramp = nullptr;
+void __cdecl on_tray_load(uintptr_t, uintptr_t, uintptr_t state, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
+    if ((state & 0xff) != 1 || !cinder_plugin_enabled(kPlugin, false)) return;
+    uintptr_t* saved = (uintptr_t*)(entry_rsp - 0x10);
+    *saved &= ~(uintptr_t)0xff;
+    if (!g_logged_tray.exchange(true)) vp_log("NoSystemBadge: the tray's unread icon was drawn as the plain one (logged once)");
+}
+
+void hook_tray() {
+    uint8_t* exe = cinder_exe_base();
+    uint8_t* fn = cinder_symbol_opt("tray_icon_load");
+    if (!exe || !fn) { vp_log("NoSystemBadge: tray icon loader not found on this build, the tray's unread icon stays"); return; }
+    void* stub = make_prehook_stub((void*)&on_tray_load, 0, &g_tray_tramp);
+    if (!stub) { vp_log("NoSystemBadge: no pre-hook stub, the tray's unread icon stays"); return; }
+    MH_STATUS st = MH_CreateHook(fn, stub, &g_tray_tramp);
+    if (st == MH_OK) st = MH_EnableHook(fn);
+    vp_log("NoSystemBadge: tray icon loader pre-hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
+}
+
+}  // namespace
+#endif
+
+#ifdef _WIN32
+#include <shobjidl.h>
+#include <mutex>
+
+namespace {
+
 // CLSID_TaskbarList {56FDF344-FD6D-11d0-958A-006097C9A090}, here so uuid.lib is not needed.
 constexpr GUID kClsidTaskbarList = {0x56fdf344, 0xfd6d, 0x11d0, {0x95, 0x8a, 0x00, 0x60, 0x97, 0xc9, 0xa0, 0x90}};
 // 3 IUnknown + 5 ITaskbarList + 1 ITaskbarList2 + SetProgressValue..ThumbBarSetImageList (9 of
@@ -55,7 +85,7 @@ constexpr DWORD kHookWaitMs = 2000;
 using SetOverlayIconFn = HRESULT(STDMETHODCALLTYPE*)(ITaskbarList3* self, HWND hwnd, HICON icon, LPCWSTR description);
 SetOverlayIconFn g_overlay_orig = nullptr;
 void* g_overlay_fn = nullptr;
-std::atomic<bool> g_logged_taskbar{false}, g_logged_tray{false};
+std::atomic<bool> g_logged_taskbar{false};
 
 HRESULT STDMETHODCALLTYPE overlay_hook(ITaskbarList3* self, HWND hwnd, HICON icon, LPCWSTR description) {
     if (icon && cinder_plugin_enabled(kPlugin, false)) {
@@ -131,27 +161,6 @@ void run_taskbar(bool clear, DWORD wait_ms) {
     CloseHandle(t);
 }
 
-// Tray: state 1 (unread) -> 0 (plain) for the loader's call. The stub saved rdx at entry_rsp - 0x10
-// (core/prehook.cpp: it pushes rcx, rdx, r8, r9 below the return address).
-void* g_tray_tramp = nullptr;
-void __cdecl on_tray_load(uintptr_t, uintptr_t, uintptr_t rdx, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
-    if ((rdx & 0xff) != 1 || !cinder_plugin_enabled(kPlugin, false)) return;
-    uintptr_t* saved = (uintptr_t*)(entry_rsp - 0x10);
-    *saved &= ~(uintptr_t)0xff;
-    if (!g_logged_tray.exchange(true)) vp_log("NoSystemBadge: the tray's unread icon was drawn as the plain one (logged once)");
-}
-
-void hook_tray() {
-    uint8_t* exe = cinder_exe_base();
-    uint8_t* fn = cinder_symbol_opt("tray_icon_load");
-    if (!exe || !fn) { vp_log("NoSystemBadge: tray icon loader not found on this build, the tray's unread icon stays"); return; }
-    void* stub = make_prehook_stub((void*)&on_tray_load, 0, &g_tray_tramp);
-    if (!stub) { vp_log("NoSystemBadge: no pre-hook stub, the tray's unread icon stays"); return; }
-    MH_STATUS st = MH_CreateHook(fn, stub, &g_tray_tramp);
-    if (st == MH_OK) st = MH_EnableHook(fn);
-    vp_log("NoSystemBadge: tray icon loader pre-hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
-}
-
 void install() {
     hook_tray();
     if (cinder_plugin_enabled(kPlugin, false)) run_taskbar(false, kHookWaitMs);   // else when turned on
@@ -173,7 +182,11 @@ nlohmann::json clear_overlay(const nlohmann::json&) {
 static NativePatch reg{"NoSystemBadge", install, true};
 static NativeHelper clear{"NoSystemBadge", "clearOverlay", clear_overlay, true};
 
+#elif defined(__linux__)
+// Linux: the tray only, once something finds the loader there (a Windows only symbol so far). The count on
+// a dock is Phoenix's own message to the desktop, left as it is.
+static NativePatch reg{"NoSystemBadge", hook_tray, true};
 #else
-// Linux and macOS: nothing yet (no taskbar overlay; the tray loader is a Windows symbol).
-static NativePatch reg{"NoSystemBadge", [] { vp_log("NoSystemBadge: Windows only for now, off on this platform"); }, true};
+// macOS: nothing yet.
+static NativePatch reg{"NoSystemBadge", [] { vp_log("NoSystemBadge: off on this platform"); }, true};
 #endif

@@ -11,7 +11,8 @@
 // Cinder. Cinder is preloaded, so its posix_spawnp and execvp are the ones Phoenix calls (Rust's
 // Command uses posix_spawnp, or fork + execvp): exactly those restarts, with this process's own
 // executable as <app>, get Cinder's launcher (CINDER_LAUNCHER) as <app> instead, which starts
-// Phoenix with Cinder as at launch. Every other call goes to libc unchanged.
+// Phoenix with Cinder as at launch. A web link that Phoenix hands to the desktop's opener goes past the
+// plugins on the way (platform/linux/link_spawn.h). Every other call goes to libc unchanged.
 //
 // execvp runs in a forked child, where only async-signal-safe work is allowed: no allocation and no
 // dlsym there (libc's functions are looked up once, at load).
@@ -20,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <string>
+#include "platform/linux/link_spawn.h"
 
 namespace {
 
@@ -84,6 +87,21 @@ extern "C" __attribute__((visibility("default"))) int posix_spawnp(
     SpawnP real = g_spawnp ? g_spawnp : (SpawnP)dlsym(RTLD_NEXT, "posix_spawnp");   // only before find_libc ran
     char* args[kMaxArgs + 1];
     if (relaunch_args(argv, args)) return real(pid, file, actions, attr, args, envp);
+    if (int at = opener_link(argv); at > 0) {
+        std::string link;
+        switch (ask_opener_link(argv, at, link)) {
+            case LinkAnswer::same: case LinkAnswer::refused: break;
+            case LinkAnswer::cancel: {   // Phoenix would try the next opener if none started
+                char* none[] = {(char*)"true", nullptr};
+                return real(pid, none[0], actions, attr, none, envp);
+            }
+            case LinkAnswer::other: {
+                char* other[4] = {argv[0], argv[1], nullptr, nullptr};
+                other[at] = link.data();
+                return real(pid, file, actions, attr, other, envp);
+            }
+        }
+    }
     return real(pid, file, actions, attr, argv, envp);
 }
 

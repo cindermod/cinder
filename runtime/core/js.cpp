@@ -95,6 +95,9 @@ void click_actions_run_later(const std::string& res);              // ui/click_a
 bool click_actions_on();                                           // ui/click_actions.cpp
 bool click_actions_drop_key_commands();                            // ui/click_actions.cpp
 bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
+#ifndef __APPLE__
+bool nav_menus_guild_on();                                         // ui/nav_menus.cpp
+#endif
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
@@ -764,13 +767,13 @@ JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) 
     return JS_FALSE;
 #endif
 }
-// serverMenus(): whether this platform's Cinder can add to the menu of a server (ui/nav_menus.cpp; Windows
-// only for now).
-JSValue n_server_menus(JSContext*, JSValueConst, int, JSValueConst*) {
-#ifdef _WIN32
-    return JS_TRUE;
+// serverMenus(): whether Cinder can add to the menu of a server on this build (ui/nav_menus.cpp, installed
+// before the plugins start; not on macOS).
+JSValue n_server_menus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+#ifdef __APPLE__
+    return JS_NewBool(ctx, false);
 #else
-    return JS_FALSE;
+    return JS_NewBool(ctx, nav_menus_guild_on());
 #endif
 }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -1158,7 +1161,8 @@ JSValue n_key_pressed_within(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewBool(ctx, cinder_key_pressed_within(vk, (unsigned)ms));
 }
 
-// __native.keyWant(vk, mods, on): count a plugin keybind in or out (core/links.cpp swallows it).
+// __native.keyWant(vk, mods, on): count a plugin keybind in or out (core/links.cpp or
+// platform/linux/keys.cpp swallows it).
 JSValue n_key_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     int32_t vk = 0, mods = 0;
     if (argc < 3 || JS_ToInt32(ctx, &vk, argv[0]) || JS_ToInt32(ctx, &mods, argv[1])) return JS_FALSE;
@@ -2104,6 +2108,10 @@ void cinder_js_start() {
     vp_log("js: starting the plugins, %llu ms after they were loaded (Cinder's hooks went in meanwhile)",
            (unsigned long long)(t0 - g_loaded_ms));
     g_startup.begin();
+    {   // cinder.js asked what works while it was loaded, before Cinder's hooks went in
+        JsScope js(1000);
+        call_cinder("hostReady", {});
+    }
     sync_plugins();
     g_startup.end();
     vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));

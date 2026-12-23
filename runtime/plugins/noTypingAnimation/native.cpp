@@ -17,8 +17,7 @@
 //
 // The driver returns two registers (eax and xmm0), so this is a pre-hook (core/prehook.h): a stub
 // that runs on_anim with every register saved, then jumps into the original. on_anim swaps the
-// spec by rewriting the stub's saved rdx: the stub pushes rcx, rdx, r8, r9 in that order below the
-// return address, so the saved rdx is at entry_rsp - 0x10 (core/prehook.cpp).
+// spec by rewriting the stub's saved second argument, at entry_rsp - 0x10 (core/prehook.h).
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
@@ -49,22 +48,20 @@ void* g_tramp = nullptr;
 
 void __cdecl on_anim(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
     if (*(uint8_t**)entry_rsp != g_ret || !cinder_plugin_enabled("NoTypingAnimation", false)) return;
-    uintptr_t* rdx = (uintptr_t*)(entry_rsp - 0x10);   // the stub's saved rdx: the dots' spec
-    if (!*rdx) return;
-    memcpy(t_spec, (const void*)*rdx, kSpec);
+    uintptr_t* spec = (uintptr_t*)(entry_rsp - 0x10);   // the stub's saved second argument: the dots' spec
+    if (!*spec) return;
+    memcpy(t_spec, (const void*)*spec, kSpec);
     const uint64_t secs = 0;
     const uint32_t nanos = 0, first_state = 1000000000;
     memcpy(t_spec + 0x00, &secs, 8);
     memcpy(t_spec + 0x08, &nanos, 4);
     memcpy(t_spec + 0x18, &first_state, 4);
-    *rdx = (uintptr_t)t_spec;
+    *spec = (uintptr_t)t_spec;
 }
 
 void start() {
-#ifndef _WIN32
-    // The patcher finds the dots on Windows only (typing_dots_* are "w" symbols), and Linux has no
-    // pre-hook stub yet (platform/linux/os.cpp).
-    vp_log("NoTypingAnimation: Windows only for now, off on this platform");
+#if !defined(_WIN32) && !defined(__linux__)
+    vp_log("NoTypingAnimation: off on this platform");
     return;
 #endif
     uint8_t* exe = cinder_exe_base();
@@ -84,6 +81,7 @@ void start() {
 }  // namespace
 
 // The plugin itself (definition) is index.ts; this is its native side.
+// Linux: nothing finds the dots there yet (typing_dots_* are Windows only symbols), so it stays off.
 // Portable: the driver's spec layout and its exit are checked by the patcher on each build; the
 // hook only swaps a pointer argument for the one call site from the map. Compared on 2.0.101321,
 // 2.0.101652 and 2.0.101989.

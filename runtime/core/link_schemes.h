@@ -2,7 +2,7 @@
 // Links Cinder may hand to the OS (ShellExecute, xdg-open, NSWorkspace), which would also run
 // programs, open local files or start dangerous protocol handlers (ms-msdt:, search-ms:, file:).
 // Only these schemes, as in Vencord's openExternal (ALLOWED_PROTOCOLS). Used for a plugin's
-// replacement link (core/links.cpp) and __native.openUrl (core/js.cpp).
+// replacement link (core/links.cpp, platform/linux/link_spawn.h) and __native.openUrl (core/js.cpp).
 #include <cstring>
 #include <string>
 

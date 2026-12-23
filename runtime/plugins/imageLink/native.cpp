@@ -29,7 +29,7 @@
 
 namespace {
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 using hide_t = bool(__fastcall*)(void*, uintptr_t, void*, uintptr_t, uintptr_t, uintptr_t);
 using reply_t = bool(__fastcall*)(void*);
 hide_t g_orig = nullptr;
@@ -63,12 +63,13 @@ void start() {
     hook(exe, "msg_image_link_reply", "the reply quote's image link check", (void*)&reply_hook, (void**)&g_orig_reply);
 }
 #else
-void start() { vp_log("ImageLink: Windows only for now, off on this platform"); }
+void start() { vp_log("ImageLink: off on this platform"); }
 #endif
 
 }  // namespace
 
 // The plugin itself (definition) is index.ts; this is its native side.
+// Linux: nothing finds the checks there yet (the symbols are Windows only), so it stays off.
 // Portable: the checks' arguments and bool results. Compared on 2.0.101321, 2.0.101652 and
 // 2.0.101989: the same code, but for the link kinds' bit mask and its bound (0xb00000 and 0x17 on
 // 2.0.101321 and 2.0.101652, 0x1600000 and 0x18 on 2.0.101989), which the hooks do not read.

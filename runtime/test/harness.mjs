@@ -93,9 +93,11 @@ export function fakeNative(impl = {}, opts = {}) {
     });
 }
 
+// opts.hooksOut: as the desktop core loads cinder.js, before its hooks are in (hostReady tells it).
 export function bootCinder(impl, opts) {
     globalThis.__native = fakeNative(impl, opts);
     new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
+    if (!opts?.hooksOut) globalThis.__cinder.hostReady();
     return globalThis.__cinder;
 }
 
