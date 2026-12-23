@@ -525,6 +525,8 @@ void append_b(void* vec, const Ctx& c) {
         if (it.disabled || !it.phoenix.empty()) {
             // Phoenix's flag (as on its "Mark As Read"); a click on the id finds no action either way.
             if (size_t kd = guild_disabled_offset()) buf[kd] = 1;
+            std::lock_guard<std::mutex> lk(g_guild_mu);
+            g_guild_actions.erase(id);   // it may have run something in a menu before
         } else {
             std::lock_guard<std::mutex> lk(g_guild_mu);
             if (g_guild_actions.size() > 512) g_guild_actions.clear();
@@ -686,17 +688,10 @@ void append_chain(uint8_t* menu, const Ctx& c) {
 // starts with its image URL as a String ("https://cdn.discordapp.com/emojis/<id>.webp?size=32", checked
 // live for a still emoji; an animated one is expected as .gif); a standard emoji has none (u64::MAX).
 bool emoji_from_url(u64 s, u64& id, bool& animated) {
-    u64 str[3] = {};
-    if (!s || !read_bytes((const void*)s, str, sizeof str) || str[2] == 0 || str[2] > 512 || str[2] > str[0]) return false;
-    char url[513] = {};
-    if (!read_bytes((const void*)str[1], url, (size_t)str[2])) return false;
-    const char* p = strstr(url, "/emojis/");
-    if (!p) return false;
-    p += 8;
-    id = 0;
-    while (*p >= '0' && *p <= '9') id = id * 10 + (u64)(*p++ - '0');
-    animated = strncmp(p, ".gif", 4) == 0 || strstr(p, "animated=true") != nullptr;
-    return id != 0;
+    uint64_t found = 0;
+    if (!menu_emoji_from_url(s, read_bytes, found, animated)) return false;
+    id = found;
+    return true;
 }
 
 u64 __fastcall emoji_build_hook(ARGS20) {

@@ -44,9 +44,8 @@ def make_img(funcs, called, pattern=None, monkeypatch=None):
         return [pattern]
     monkeypatch.setattr(P, "pattern_copies", pat)
 
-    def no_records(img):
-        raise P.PatchError("not in this image")
-    monkeypatch.setattr(P, "sym_menu_guild_item_new", no_records)
+    monkeypatch.setattr(P, "sym_menu_guild_item_new", lambda img: ITEM_NEW)
+    monkeypatch.setattr(P, "_menu_ins", lambda img, f: [])
     return Img()
 
 
@@ -66,7 +65,7 @@ def test_one_builder_matching_its_pattern(monkeypatch):
 
 
 def test_two_builders_refused(monkeypatch):
-    # nothing tells them apart (menu_guild_item_new not found)
+    # neither makes the server menu's records
     img = make_img({0x5000: ALL, 0x9000: ALL[1:]}, {0x5000, 0x9000}, monkeypatch=monkeypatch)
     with pytest.raises(P.Refused, match="built by 2 functions"):
         P._emoji_build(img)
@@ -174,6 +173,20 @@ def test_only_the_record_kind(monkeypatch):
     with pytest.raises(P.Refused, match="chain is built by 0 functions"):
         P._emoji_build(img)
     assert P._emoji_record_menu(img)["open"] == OPEN
+
+
+@pytest.mark.parametrize("builders", [[BUILDER], [0x5000], [0x5000, BUILDER]])
+def test_refused_when_nothing_tells_the_kinds_apart(monkeypatch, builders):
+    # without menu_guild_item_new, a record builder that is alone looked like the older kind
+    img = record_img(monkeypatch)
+    monkeypatch.setattr(P, "_emoji_menu_builders", lambda img: builders)
+
+    def not_found(img):
+        raise P.PatchError("menu_guild_item_new: no dominant record constructor")
+    monkeypatch.setattr(P, "sym_menu_guild_item_new", not_found)
+    for find in (P._emoji_build, P.sym_menu_emoji_build, P._chain_fns, P._emoji_record_menu):
+        with pytest.raises(P.Refused, match="can't be told apart .*no dominant record constructor"):
+            find(img)
 
 
 def test_two_record_builders_refused(monkeypatch):

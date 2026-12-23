@@ -4370,11 +4370,12 @@ def _emoji_menu_builders(img):
 
 def _emoji_record_builders(img, builders):
     """Those of the emoji menu builders that make the server menu's records (they call
-    menu_guild_item_new). Empty if that function isn't found: then nothing tells the kinds apart."""
+    menu_guild_item_new). Refused if that function isn't found: then nothing tells the kinds apart, and a single
+    builder can be of either."""
     try:
         new = hex(sym_menu_guild_item_new(img))
-    except PatchError:
-        return []
+    except PatchError as e:
+        raise Refused(f"menu_emoji_build: the emoji menu's two kinds can't be told apart ({e})")
     return [b for b in builders if any(x.mnemonic == "call" and x.op_str == new for x in _menu_ins(img, b))]
 
 
