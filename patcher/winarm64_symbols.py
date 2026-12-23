@@ -417,6 +417,50 @@ def _route_sizes(c, request, limit=96):
     return out
 
 
+_SUBWORD = re.compile(r"^w(?:\d+|zr), \[(x\d+)(?:, #(-?0x[0-9a-f]+|-?\d+))?\]$")
+_WIDTH = {"strb": 1, "sturb": 1, "strh": 2, "sturh": 2}
+
+
+def _inline_ends(c, request, lo=0x2a0, hi=0x2e0, limit=200):
+    """{end: [call sites]}: routes that write RequestOpts' defaults inline (ARM64 Phoenix copies
+    none: the routes build their options in place, then call rest_request with x5 pointing at
+    them). The end of the last byte or halfword field they write through x5 (or a register made
+    from it with `add xN, x5, #imm`) at +lo..+hi: past the 0x2a0 layout's end, the byte fields of
+    the 0x2b8 layout end at +0x2b8 (+0x2b5..+0x2b7), the 0x2e0 layout's at +0x2d7 (+0x2c8, +0x2d5,
+    +0x2d6). What the future keeps after the options there is in whole registers (path, client,
+    the options' address). A route whose x5 is made right before the call (a finished struct
+    passed on) says nothing."""
+    out = {}
+    for f in c.caller_funcs(request):
+        ins = c.ins(f)
+        for k, x in enumerate(ins):
+            if not (x.mnemonic == "bl" and x.op_str.startswith("#") and c.resolve(int(x.op_str[1:], 16)) == request):
+                continue
+            start = max(k - limit, 0)
+            for j in range(k - 1, start - 1, -1):
+                if _writes(ins[j], "x5"):
+                    start = j + 1
+                    break
+            regs, end = {"x5": 0}, 0
+            for y in ins[start:k]:
+                mm = _SUBWORD.match(y.op_str) if y.mnemonic in _WIDTH else None
+                if mm and mm.group(1) in regs:
+                    off = regs[mm.group(1)] + (int(mm.group(2), 0) if mm.group(2) else 0)
+                    if lo <= off < hi:
+                        end = max(end, off + _WIDTH[y.mnemonic])
+                    continue
+                ma = _ADDR.match(y.op_str) if y.mnemonic == "add" else None
+                dests = y.op_str.split(", ")[:2 if y.mnemonic == "ldp" else 1]
+                for d in dests:
+                    if d != "x5":
+                        regs.pop(d, None)
+                if ma and ma.group(2) in regs and ma.group(3) and ma.group(1) != "x5":
+                    regs[ma.group(1)] = regs[ma.group(2)] + int(ma.group(3), 0)
+            if end:
+                out.setdefault(end, []).append(x.address)
+    return out
+
+
 def _imm_of(op):
     try:
         return int(op.rsplit("#", 1)[1], 0)
@@ -428,7 +472,10 @@ def rest_opts_size(c, encode, request=None):
     """sizeof(RequestOpts) (field rest_opts_size; core/rest.cpp builds it for Cinder's own requests).
     As phxpatch._rest_opts_size on x64: the routes copy their options into their future right
     before rest_request, and every such copy must have the same size. That size must also be one
-    rest_encode_body's reads allow (_encode_sizes). Without rest_request, only the reads: exactly
+    rest_encode_body's reads allow (_encode_sizes). ARM64 Phoenix copies none (2.0.102170): its routes
+    fill the options in place, and the end of the byte fields they write past +0x2a0 tells the
+    layout (_inline_ends; the smallest size the reads allow from there). All routes that show
+    either must agree. Without rest_request, only the reads: exactly
     one layout must match them, which tells 0x2a0 alone (0x2b8 and 0x2e0 are read alike).
     MachOError otherwise (the field stays out of the map: the runtime then makes no requests of
     its own)."""
@@ -437,12 +484,15 @@ def rest_opts_size(c, encode, request=None):
         if len(allowed) != 1:
             raise M.MachOError(f"rest_opts_size: layouts matching rest_encode_body's reads: {[hex(h) for h in allowed]}")
         return allowed[0]
-    sizes = _route_sizes(c, request)
+    sizes = set(_route_sizes(c, request))
+    for end in _inline_ends(c, request):
+        fits = [s for s in sorted(allowed) if s >= end]
+        sizes.add(fits[0] if fits else end)
     if len(sizes) != 1:
-        raise M.MachOError(f"rest_opts_size: callers of rest_request copy RequestOpts of sizes {sorted(map(hex, sizes))}")
-    (size, sites), = sizes.items()
+        raise M.MachOError(f"rest_opts_size: callers of rest_request copy or fill RequestOpts of sizes {sorted(map(hex, sizes))}")
+    size = sizes.pop()
     if size not in allowed:
-        raise M.MachOError(f"rest_opts_size: the routes copy {size:#x} bytes, rest_encode_body's reads allow {[hex(h) for h in allowed]}")
+        raise M.MachOError(f"rest_opts_size: the routes copy or fill {size:#x} bytes, rest_encode_body's reads allow {[hex(h) for h in allowed]}")
     return size
 
 

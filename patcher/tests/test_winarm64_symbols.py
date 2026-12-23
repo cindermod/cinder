@@ -300,3 +300,38 @@ def test_fields_takes_rest_request(monkeypatch):
     assert W.fields(None, {"rest_encode_body": 0x100, "rest_request": REQ}, problems) == {"rest_opts_size": 0x2e0} and problems == []
     assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {}                # without it the reads alone can't tell
     assert "0x2b8" in problems[0] and "0x2e0" in problems[0]
+
+
+def inline_route(flags, x5_before=None):
+    """A route that fills its options in place as on win arm64 2.0.102170: defaults through x5 and a
+    register made from it, then the future's own fields after the options, then rest_request."""
+    body = [("mov", "w8, #-1"), ("str", "w8, [x5, #0x230]"), ("str", "w8, [x5, #0x250]"), ("stp", "q0, q0, [x5, #0x258]")]
+    for off, m in flags:
+        if off == 0x2b5:
+            body += [("add", "x9, x5, #0x2b5"), ("mov", "w8, #1"), (m, "w8, [x9]")]
+        else:
+            body.append((m, f"wzr, [x5, #{off:#x}]"))
+    body += [("str", "x22, [x5, #0x2b8]"), ("str", "x2, [x5, #0x2c0]"), ("str", "x5, [x5, #0x2d0]"),
+             ("strb", "wzr, [x5, #0x2e8]"), ("mov", "x0, x22"), ("mov", "x4, xzr")]
+    head = [("add", f"x5, x19, #{x5_before:#x}")] if x5_before is not None else []
+    return head + body + [("bl", f"#{REQ:#x}"), ("ret", "")]
+
+
+def test_rest_opts_size_from_inline_defaults():
+    ptb = [(0x2b5, "strh"), (0x2b7, "strb")]
+    canary = [(0x2c8, "strb"), (0x2d5, "strb"), (0x2d6, "strb")]
+    assert W.rest_opts_size(opts_funcs(inline_route(ptb), inline_route(ptb)), 0x100, REQ) == 0x2b8
+    assert W.rest_opts_size(opts_funcs(inline_route(canary)), 0x100, REQ) == 0x2e0
+    # with one route that passes a finished struct on (x5 made right before the call): the others decide
+    passed = [("add", "x5, x8, #0xd8"), ("mov", "w3, #0xc"), ("bl", f"#{REQ:#x}"), ("ret", "")]
+    assert W.rest_opts_size(opts_funcs(inline_route(ptb), passed), 0x100, REQ) == 0x2b8
+    # the store before x5 is made belongs to something else
+    assert W.rest_opts_size(opts_funcs([("strb", "wzr, [x5, #0x2d6]")] + inline_route(ptb, x5_before=0x40)), 0x100, REQ) == 0x2b8
+    with pytest.raises(M.MachOError, match=r"sizes \['0x2b8', '0x2e0'\]"):           # routes that disagree
+        W.rest_opts_size(opts_funcs(inline_route(ptb), inline_route(canary)), 0x100, REQ)
+    with pytest.raises(M.MachOError, match=r"sizes \['0x2b8', '0x2e0'\]"):           # a copy and a fill that disagree
+        W.rest_opts_size(opts_funcs(route(0x2e0), inline_route(ptb)), 0x100, REQ)
+    with pytest.raises(M.MachOError, match=r"sizes \[\]"):                           # nothing to go by
+        W.rest_opts_size(opts_funcs(passed), 0x100, REQ)
+    with pytest.raises(M.MachOError, match="reads allow"):                           # a fill the old reads rule out
+        W.rest_opts_size(opts_funcs(inline_route(ptb), late=False), 0x100, REQ)
