@@ -56,7 +56,10 @@ static void phoenix_clone(RString* out, const RString* src) {
     g_strings.push_back(new std::string((const char*)src->ptr, src->len));
     *out = {src->len, (const uint8_t*)g_strings.back()->data(), src->len};
 }
-static void* phoenix_new(void* out, const char*, size_t, uint8_t colour, void*, void*) {
+static uint64_t g_extra[2];
+static void* phoenix_new(void* out, const char*, size_t, uint8_t colour, void*, void*, uint64_t a7, uint64_t a8) {
+    g_extra[0] = a7;
+    g_extra[1] = a8;
     memset(out, 0, 0x98);
     ((uint8_t*)out)[0] = colour;
     ((uint8_t*)out)[0x58] = 0xff;
@@ -90,7 +93,7 @@ MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 void cinder_js_notice_scope(uint64_t, uint64_t) {}
 
 using get_t = uint64_t (*)(void*, uint64_t, uint64_t, void*);
-using new_t = void* (*)(void*, const char*, size_t, uint8_t, void*, void*);
+using new_t = void* (*)(void*, const char*, size_t, uint8_t, void*, void*, uint64_t, uint64_t);
 using click_t = void (*)(void*, void*, void*, void*);
 
 // The renderer's one call of get: notice.cpp knows it by its return address, which probe tells first.
@@ -115,7 +118,8 @@ static Bar look(Account who) {
         renderer_get((get_t)g_hooks.at(f_get), &n, who.a, who.b);
         if (n.text.cap == kNone) continue;
         alignas(8) uint8_t m[0x98];
-        ((new_t)g_hooks.at(f_new))(m, "id", 2, 4, nullptr, nullptr);
+        ((new_t)g_hooks.at(f_new))(m, "id", 2, 4, nullptr, nullptr, 7, 8);   // (two more than Phoenix has now)
+        CHECK(g_extra[0] == 7 && g_extra[1] == 8);
         bar.text.assign((const char*)n.text.ptr, n.text.len);
         bar.colour = m[0];
         if (m[0x58] != 0xff) {

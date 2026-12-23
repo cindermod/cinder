@@ -80,13 +80,40 @@ HOOKS = {
 }
 
 
+def count(args):
+    listed = re.fullmatch(r"(?:ARGS|PASS)(\d+)", args)
+    return int(listed[1]) if listed else args.count(",") + 1
+
+
+def source(path):
+    with open(os.path.join(os.path.dirname(PATCHER), "runtime", *path.split("/")), encoding="utf-8") as f:
+        return f.read()
+
+
 def test_as_many_as_the_hook_passes():
     assert set(HOOKS) == set(P.HOOK_ARGS)
     for name, (path, hook) in HOOKS.items():
-        with open(os.path.join(os.path.dirname(PATCHER), "runtime", *path.split("/")), encoding="utf-8") as f:
-            args = re.search(rf"\b{hook}\(([^;{{]*?)\) \{{", f.read())[1]
-        listed = re.fullmatch(r"ARGS(\d+)", args)
-        assert P.HOOK_ARGS[name] == (int(listed[1]) if listed else args.count(",") + 1), (name, args)
+        args = re.search(rf"\b{hook}\(([^;{{]*?)\) \{{", source(path))[1]
+        assert P.HOOK_ARGS[name] == count(args), (name, args)
+
+
+# {symbol: (file, hook, its original, the original's type, how many it passes on)}: hooks that had no argument to
+# spare. Those not in HOOK_ARGS pass on two more than their function has instead of a check.
+SPARE = {
+    "profile_roles_section": ("plugins/alwaysExpandRoles/native.cpp", "section_hook", "g_section_orig", "section_t", 16),
+    "gateway_on_message": ("core/vpcore.cpp", "on_message_hook", "g_on_message_orig", "on_message_t", 8),
+    "message_notice_new": ("core/notice.cpp", "hook_new", "g_new_orig", "New", 8),
+    "composer_sticker_draft": ("ui/composer_sticker.cpp", "decide_hook", "g_orig", "Decide", 7),
+}
+
+
+def test_the_hook_its_original_and_the_type_agree():
+    for name, (path, hook, orig, kind, n) in SPARE.items():
+        text = source(path)
+        taken = [re.search(rf"\b{hook}\(([^;{{]*?)\) \{{", text)[1], re.search(rf"using {kind} = [^;]*\(([^;()]*)\);", text)[1]]
+        passed = re.findall(rf"\b{orig}\(((?:[^;()]|\([^()]*\))*)\);", text)
+        assert passed and {count(a) for a in taken + passed} == {n}, (name, taken, passed)
+        assert P.HOOK_ARGS.get(name, n) == n
 
 
 if __name__ == "__main__":

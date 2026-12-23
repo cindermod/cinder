@@ -23,14 +23,14 @@ bool cinder_js_sticker_to_draft(uint64_t channel_id);   // core/js.cpp
 namespace {
 
 using u64 = uint64_t;
-using Decide = u64(__fastcall*)(u64 core, u64 channel, u64 source, u64 text, u64 len);
+using Decide = u64(__fastcall*)(u64 core, u64 channel, u64 source, u64 text, u64 len, u64 a6, u64 a7);
 Decide g_orig = nullptr;
 
 constexpr uint8_t kPicker = 0;
 
-// All five are passed on whole. The answer is a bool: only its low byte counts.
-u64 __fastcall decide_hook(u64 core, u64 channel, u64 source, u64 text, u64 len) {
-    u64 r = g_orig(core, channel, source, text, len);
+// All five are passed on whole, and a6 and a7 in case a new Discord adds some. The answer is a bool: only its low byte counts.
+u64 __fastcall decide_hook(u64 core, u64 channel, u64 source, u64 text, u64 len, u64 a6, u64 a7) {
+    u64 r = g_orig(core, channel, source, text, len, a6, a7);
     if ((uint8_t)r || (uint8_t)source != kPicker || !cinder_js_sticker_to_draft(channel)) return r;
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 5) vp_log("composer: a picked sticker goes in the message box (a plugin asked)");

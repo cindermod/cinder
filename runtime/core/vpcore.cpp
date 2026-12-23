@@ -221,7 +221,8 @@ static void utf8_install(uint8_t* exe) {
 // decodes one uncompressed text frame into the transport's event queue. Queued frames are decoded
 // inside gateway_on_message with that call's transport and trailing arguments; ws_next_hook below
 // makes that happen right away instead of with the next real message.
-using on_message_t = void*(__fastcall*)(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6);
+// It takes 6 arguments; a7 and a8 are passed on in case a new Discord adds some.
+using on_message_t = void*(__fastcall*)(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8);
 using decode_text_t = void*(__fastcall*)(void* out, void* transport, const uint8_t* p, size_t n, uint64_t a5, uint64_t a6);
 static on_message_t g_on_message_orig = nullptr;
 static decode_text_t g_decode_text = nullptr;
@@ -351,7 +352,7 @@ static void* __fastcall ws_next_hook(void* out, void* stream, void* cx) {
 }
 
 
-static void* __fastcall on_message_hook(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6) {
+static void* __fastcall on_message_hook(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8) {
     g_n_on_message.fetch_add(1, std::memory_order_relaxed);
     if (inject_pending() && g_decode_text) drain_injected(transport, a5, a6);
     if (r8 == (void*)kEmptyMessage) {   // ours (see ws_next_hook): nothing of its own to decode
@@ -359,7 +360,7 @@ static void* __fastcall on_message_hook(void* out, void* transport, void* r8, si
         *(int64_t*)out = -1;            // None
         return out;
     }
-    return g_on_message_orig(out, transport, r8, nbytes, a5, a6);
+    return g_on_message_orig(out, transport, r8, nbytes, a5, a6, a7, a8);
 }
 
 

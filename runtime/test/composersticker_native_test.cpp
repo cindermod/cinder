@@ -36,12 +36,12 @@ uint8_t* cinder_symbol_opt(const char* name) { return g_symbol && std::string(na
 bool cinder_js_sticker_to_draft(uint64_t channel) { g_js_calls++; g_js_channel = channel; return g_js; }
 
 // Phoenix's check: records its arguments, answers g_answer.
-static uint64_t g_seen[5], g_answer = 0;
+static uint64_t g_seen[7], g_answer = 0;
 static int g_orig_calls = 0;
-static uint64_t __fastcall check_orig(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e) {
+static uint64_t __fastcall check_orig(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g) {
     g_orig_calls++;
-    uint64_t in[5] = {a, b, c, d, e};
-    for (int i = 0; i < 5; i++) g_seen[i] = in[i];
+    uint64_t in[7] = {a, b, c, d, e, f, g};
+    for (int i = 0; i < 7; i++) g_seen[i] = in[i];
     return g_answer;
 }
 
@@ -61,7 +61,7 @@ MH_STATUS WINAPI MH_EnableHook(LPVOID target) {
 MH_STATUS WINAPI MH_RemoveHook(LPVOID target) { g_hooks.erase(target); return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS st) { return st == MH_OK ? "MH_OK" : "failed"; }
 
-using check_t = uint64_t(__fastcall*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+using check_t = uint64_t(__fastcall*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 constexpr uint64_t kChannel = 0xfedcba9876543210ull, kCore = 0x1111111111111111ull, kText = 0xa5a5a5a5a5a5a5a5ull, kLen = 0x8000000000000001ull;
 
 // Calls the hook as Phoenix does; the arguments have to reach its check as they were.
@@ -70,9 +70,10 @@ static uint64_t ask(uint64_t source, uint64_t answer, bool js) {
     g_answer = answer;
     g_js = js;
     g_js_calls = g_orig_calls = 0;
-    uint64_t r = hook(kCore, kChannel, source, kText, kLen);
+    uint64_t r = hook(kCore, kChannel, source, kText, kLen, 6, 7);   // (two more than Phoenix has now)
     CHECK(g_orig_calls == 1);
     CHECK(g_seen[0] == kCore && g_seen[1] == kChannel && g_seen[2] == source && g_seen[3] == kText && g_seen[4] == kLen);
+    CHECK(g_seen[5] == 6 && g_seen[6] == 7);
     return r;
 }
 
