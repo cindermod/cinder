@@ -496,6 +496,7 @@
     "theme_def_id": 3108,
     "listeners_mouse_down": 408,
     "app_propagate": 1520,
+    "listeners_mouse_move": 480,
     "request_frame_force": 17,
     "text_run_size": 48,
     "rest_future_size": 7952,

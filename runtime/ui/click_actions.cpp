@@ -56,8 +56,8 @@ constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // po
 constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0, kPhaseCapture = 1;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
 // The listener Vecs and the propagate byte as used: the symbol map's fields (Windows: with the
-// constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known (Linux has no
-// verified offset): onMouseEnter/Leave and keybind commands stay off there.
+// constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known: onMouseEnter/Leave
+// and keybind commands stay off there.
 size_t g_mouse_down_list = kMouseDownList, g_app_propagate = kAppPropagate, g_mouse_move_list = 0;
 
 using row_render_t = void*(__fastcall*)(void* sret, uint8_t* row, uint8_t* a2, void* a3,
@@ -234,6 +234,7 @@ const void* const kPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (voi
 // window) that reports when the element's hitbox starts or stops being hovered.
 void (*g_ui_hover)(uint64_t id, bool on) = nullptr;
 std::unordered_map<uint64_t, bool> g_hovered;   // id -> hovered as last reported (UI thread only)
+std::atomic<bool> g_hover_ended{false};         // the pointer left the window: g_hovered is out of date
 std::atomic<int> g_move_logs{0};
 int hovered_guarded(const void* hitbox, void* window) {
     SEH_TRY { return ((hovered_t)g_fn[S_HOVERED])(hitbox, window) ? 1 : 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
@@ -244,8 +245,8 @@ void __fastcall ui_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, vo
     int h = hovered_guarded(hitbox, window);
     if (g_move_logs.load() < 2) { g_move_logs++; vp_log("ui hover: first move event (id %llu, hovered %d)", (unsigned long long)id, h); }
     if (h < 0) return;
-    // Ids are new with each render of the tree, so the first state seen for an id is always
-    // reported; the JS side keeps the hovered state under a key that outlives renders.
+    if (g_hover_ended.load(std::memory_order_relaxed) && g_hover_ended.exchange(false)) g_hovered.clear();
+    // The first state seen for an id is always reported; the JS side ignores one it already knows.
     auto it = g_hovered.find(id);
     if (it != g_hovered.end() && it->second == (h == 1)) return;
     if (g_hovered.size() > 4096) g_hovered.clear();
@@ -390,8 +391,11 @@ static void plugin_clicks_linux() {
     g_alloc = &lx_alloc8;
     g_dealloc = &lx_free;
     g_push = &own_push;
-    vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#llx, propagate at App+%#llx)",
-           (unsigned long long)down, (unsigned long long)prop);
+    // As on Windows: gpui keeps mouse-move 0x48 after mouse-down, anything else is not that Vec.
+    int64_t move = cinder_field_opt("listeners_mouse_move", kNoField);
+    g_mouse_move_list = move < 0x1000 && move == down + 0x48 ? (size_t)move : 0;
+    vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#llx, propagate at App+%#llx), hovers %s",
+           (unsigned long long)down, (unsigned long long)prop, g_mouse_move_list ? "on" : "off (mouse-move listeners not found)");
 }
 #endif
 
@@ -580,6 +584,15 @@ bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t
         return false;
     }
 }
+
+// Whether the element with this click id is under the mouse (UI thread, building it).
+bool click_actions_hovered(uint64_t id) {
+    if (g_hover_ended.load(std::memory_order_relaxed)) return false;
+    auto it = g_hovered.find(id);
+    return it != g_hovered.end() && it->second;
+}
+// Any thread: nothing is hovered any more, until the next mouse move.
+void click_actions_hover_end() { g_hover_ended = true; }
 
 // A mouse-move listener on a Div for onMouseEnter / onMouseLeave (see ui_move).
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on)) {
