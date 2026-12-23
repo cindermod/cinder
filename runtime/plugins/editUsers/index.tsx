@@ -12,7 +12,8 @@
  * replies. The member list, mentions and DMs keep Discord's name: Vencord changes the name in
  * Discord's stores, which Phoenix has no such place for. The pronouns go into the profile Discord
  * fetches, so a profile that is already loaded shows them once it is fetched again. Your own profile
- * keeps its pronouns: Discord's profile editor starts from them.
+ * keeps its pronouns: Discord's profile editor starts from them. So while it isn't known whose login
+ * this is (from a login or logout until READY), no profile is changed.
  *
  * Not ported: colours, avatars, banners, decorations, effects, nameplates, frames and tags.
  */
@@ -35,12 +36,29 @@ function nameFor(author: any, shown: string): string | undefined {
         ?? (hasFlag(getUserOverride(author.id).flags, OverrideFlags.DisableNicks) ? ownName : undefined);
 }
 
+let ownId: string | undefined;   // of the account that is logged in; undefined: not known (yet)
+
 export default definePlugin({
     name: "EditUsers",
     description: "Customize how users appear in your Discord client.",
     tags: ["Appearance", "Customisation"],
     authors: [Devs.Ven],
     settings,
+
+    start() { ownId = UserStore.getCurrentUser()?.id; },
+
+    flux: {
+        READY(e: any) { ownId = e?.user?.id; },
+        LOGOUT() { ownId = undefined; },
+    },
+
+    // Another account may be next.
+    gatewaySend: {
+        IDENTIFY() { ownId = undefined; },
+    },
+    httpRequest: {
+        "POST /auth/logout"() { ownId = undefined; },
+    },
 
     contextMenus: {
         "user-context"(children, { user }) {
@@ -62,7 +80,7 @@ export default definePlugin({
     httpResponse: {
         "GET /users/:id/profile"(body: any, { status }: { status: number; }) {
             const id = body?.user?.id;
-            if (status !== 200 || !id || id === UserStore.getCurrentUser()?.id) return;
+            if (status !== 200 || !id || !ownId || id === ownId) return;
             const { pronouns } = getUserOverride(id);
             if (!pronouns || !body.user_profile) return;
             const out = { ...body, user_profile: { ...body.user_profile, pronouns } };

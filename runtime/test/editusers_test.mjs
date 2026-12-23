@@ -15,7 +15,8 @@ const C = bootCinder({
 });
 const [, { renderAll }] = await bundle(["plugins/editUsers/index.tsx", "cinder/ui"]);
 C.sync();
-C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { session_id: "s", user: { id: "1", username: "me" }, users: [{ id: "2", username: "alice", global_name: "Alice" }], guilds: [] } }));
+const ready = user => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { session_id: "s", user, users: [{ id: "2", username: "alice", global_name: "Alice" }], guilds: [] } }));
+const login = () => C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "t", presence: { status: "online", activities: [] } } }));
 
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
@@ -36,6 +37,29 @@ const author = { id: "2", username: "alice", global_name: "Alice" };
 const above = (name, extra = {}) => C.messageAuthorName(JSON.stringify({ id: "9", channel_id: "7", author, ...extra }), name);
 const reply = name => C.messageReplyName(JSON.stringify({ id: "9", channel_id: "7", author: { id: "2" } }), name, JSON.stringify({ id: "10" }));
 const profile = (id, body) => { const r = C.http("res:GET /users/:id/profile", `/users/${id}/profile`, 200, JSON.stringify(body)); return r ? JSON.parse(r) : body; };
+
+// ---- Whose login it is isn't known yet ----
+// Pronouns saved for 4, who logs in next: they must not get into the profile 4's editor starts from.
+const pronounsOf = id => profile(id, { user: { id }, user_profile: { pronouns: "real" } }).user_profile.pronouns;
+const saved = JSON.stringify({ 1: { pronouns: "saved" }, 2: { pronouns: "saved" }, 4: { pronouns: "saved" } });
+stored.set("EditUsers.users", saved);
+check("before the first READY: every profile stays", ["1", "2", "4"].map(pronounsOf), ["real", "real", "real"]);
+login();
+check("a login is sent: every profile stays", ["1", "2", "4"].map(pronounsOf), ["real", "real", "real"]);
+ready({ id: "4", username: "other" });
+check("READY: others' profiles have the saved pronouns, the own one doesn't", ["1", "2", "4"].map(pronounsOf), ["saved", "saved", "real"]);
+login();
+check("the next account's login is sent: every profile stays", ["1", "2", "4"].map(pronounsOf), ["real", "real", "real"]);
+ready({ id: "1", username: "me" });
+check("READY of the next account", ["1", "2", "4"].map(pronounsOf), ["real", "saved", "saved"]);
+C.http("req:POST /auth/logout", "/auth/logout", 0, "{}");
+check("logged out: every profile stays", ["1", "2", "4"].map(pronounsOf), ["real", "real", "real"]);
+ready(undefined);
+check("READY without a user: every profile stays", ["1", "2", "4"].map(pronounsOf), ["real", "real", "real"]);
+ready({ id: "1", username: "me" });
+enabled = false; C.sync(); enabled = true; C.sync();
+check("turned on while logged in: the own profile is known", ["1", "2"].map(pronounsOf), ["real", "saved"]);
+stored.delete("EditUsers.users");
 
 check("nobody is edited: Discord's names", [above("Alice"), above("Nick"), reply("Alice")], ["", "", ""]);
 
