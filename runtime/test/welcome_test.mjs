@@ -3,13 +3,13 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs
 
 const settings = new Map();
 let clock = 1000;
-async function session({ modal = true, bar = true, toasts = [] } = {}) {
+async function session({ modal = true, draws = true, bar = true, toasts = [] } = {}) {
     const slots = new Map(), tries = [], dialogs = [], closed = [], notices = [], notifications = [], links = [];
     const C = bootCinder({
         now: () => clock,
         settingGet: (p, k) => settings.get(p + "." + k),
         settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
-        modalOpen: key => { tries.push(key); const ok = typeof modal === "function" ? modal() : modal; if (ok) dialogs.push(key); return ok; },
+        modalOpen: key => { tries.push(key); const ok = typeof modal === "function" ? modal() : modal; if (ok) { dialogs.push(key); if (draws) queueMicrotask(() => C.modalDrawn?.(key)); } return ok; },
         modalClose: key => { closed.push(key); C.modalClosed(key); },
         uiSet: (slot, json) => slots.set(slot, json),
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
@@ -64,17 +64,28 @@ check("guide closes the modal and opens only the project guide", [s.closed, s.li
 settings.clear();
 s = await session();
 s.ready();
-await s.pass(3100);
+await s.pass(100);
 s.C.modalClosed(s.dialogs[0]);
 check("backdrop dismissal counts too", settings.get(key), "true");
 settings.clear();
-s = await session();
+s = await session({ draws: false });
 s.ready();
 await s.pass(2200);
 s.C.modalClosed(s.dialogs[0]);
+await s.pass(300);
+check("Phoenix took it but dropped it after its 2 s: not seen, and opened once more", [settings.get(key), s.dialogs.length, s.notices.length], [undefined, 2, 0]);
+s.C.modalDrawn?.(s.dialogs[1]);
+s.C.modalClosed(s.dialogs[1]);
 await s.pass(15000);
 s.ready();
-check("Phoenix took it but dropped it after its 2 s: not seen, and not again in this session", [settings.get(key), s.dialogs.length, s.notices.length], [undefined, 1, 0]);
+check("... that one was on the screen: closed is seen", [settings.get(key), s.dialogs.length, s.notices.length], ["true", 2, 0]);
+settings.clear();
+s = await session({ draws: false });
+s.ready();
+for (let i = 0; i < 2; i++) { await s.pass(2200); s.C.modalClosed("cinder-welcome"); }
+await s.pass(15000);
+s.ready();
+check("dropped twice: the bar in the same session, once", [settings.get(key), s.dialogs.length, s.notices.length], [undefined, 2, 1]);
 
 settings.clear();
 s = await session({ modal: false });

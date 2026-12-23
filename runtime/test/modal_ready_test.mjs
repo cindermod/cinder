@@ -69,4 +69,18 @@ start();
 await pass(11000);
 check("never ready: said another way, once", [opened.splice(0), news()], [[], ["another way"]]);
 stop();
+
+// ---- Phoenix takes it and drops it
+windows = true;
+start();
+stop();
+C.modalClosed("early");
+await pass(1000);
+check("dropped after the plugin was switched off: not opened again", [opened.splice(0), news()], [["early"], ["open"]]);
+start();
+C.modalDrawn("early");
+C.modalClosed("early");
+await pass(1000);
+check("closed once it was on the screen: closed", [opened.splice(0), news()], [["early"], ["open", "closed true"]]);
+stop();
 done();

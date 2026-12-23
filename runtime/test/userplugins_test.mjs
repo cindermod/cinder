@@ -78,6 +78,7 @@ check("no more questions", s.dialogs.length, 2);
 
 s = await session([fresh]);
 s.ready();
+await s.wait(0);
 globalThis.__native.modalClose("cinder-user-plugin");
 await s.wait(500);
 s.ready();
@@ -115,6 +116,13 @@ s.C.modalDrawn?.("cinder-user-plugin");   // (said once more: the time doesn't s
 await s.pass(1000);
 click(s, "Allow");
 check("for 2 s: yes", s.answers, [["foo.js", "11", true]]);
+s = await session([fresh, changed], { draws: false });
+s.ready();
+for (let i = 0; i < 2; i++) { await s.pass(2200); s.C.modalClosed("cinder-user-plugin"); }
+await s.pass(200);
+check("dropped twice before it was on the screen: asked in the bar, no answer", [s.dialogs.length, s.notices.length, s.notices[0]?.message.includes("Run foo.js?"), s.answers], [2, 1, true, []]);
+await s.pass(500);
+check("... and the next question goes on", [s.dialogs.length, text(s.tree()).includes("BarPlugin")], [3, true]);
 {
     const modal = fs.readFileSync(path.join(R, "ui/modal.cpp"), "utf8").replace(/\r\n/g, "\n");
     check("ui/modal.cpp says so only for a tree that is in the frame, once", [/if \(built == 1\) \{ say_drawn\(id\); return out; \}/.test(modal), modal.split("say_drawn(").length - 1, modal.includes("|| it->second.drawn) return;")], [true, 2, true]);
