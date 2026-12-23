@@ -48,7 +48,7 @@ Your settings stay ([install.md](install.md#modes)).
 |---|---|---|
 | **Cinder can't get ready for this Discord,** for example after a Discord update | Yes, if you say so | "Cinder could not prepare Discord ... to run with plugins", the reason, and whether to start without Cinder. After a Yes to a reason that would be the same again, it opens without Cinder until Discord or Cinder updates. To try sooner: Start menu, **Cinder (try again)** |
 | **Getting ready takes long or hangs** | Yes, if you click | The progress window has **Open Discord without Cinder now**. Cinder goes on getting ready for the next start |
-| **You start Cinder twice** | Yes | The second start says "Cinder is already getting Discord ready" and has the same button. It ends by itself when Discord opens. The link you clicked isn't lost |
+| **You start Cinder twice** | Yes | The second start says "Cinder is already getting Discord ready" and has the same button. It ends by itself when Discord opens. The link you clicked isn't lost, unless you close that window |
 | **Discord closes twice in a row** within 90 seconds after a start with Cinder | Yes, if you say so | "Start Discord without Cinder?" Yes: until either one updates, or **Cinder (try again)**. No: another try now. Ending Discord yourself doesn't count |
 | **The log can't be written** | Yes, with Cinder | Nothing. It goes on without a log, and an error message then doesn't name one |
 | **The disk is full** | Yes, or if you say so | If Cinder was ready for this Discord, nothing. Else the first row, with the reason. Free some space |
@@ -64,7 +64,7 @@ Your settings stay ([install.md](install.md#modes)).
 |---|---|---|
 | **Cinder can't get ready for this Discord** | Yes, without Cinder | The notice "Cinder could not start". The next start tries again. Only when the scan of Discord itself failed the same way twice in a row, it opens without Cinder until Discord or Cinder updates. To try sooner: `cinder --retry` |
 | **The check for a new version gets no answer** | Yes | After 2 seconds "Getting Discord ready. It opens in a moment.", after 10 seconds at most it goes on without the check. `cinder --status` says so |
-| **You start Cinder twice** while it gets ready | Yes, both | The second waits for the first, 30 seconds at most, and then opens Discord with its own link. If that isn't enough: "Cinder is still getting ready", and Discord opens without it this time |
+| **You start Cinder twice** while it gets ready | Yes, both | The second waits for the first, 30 seconds at most (60 while a Cinder update is installed), and then opens Discord with its own link. If that isn't enough: "Cinder is still getting ready", and Discord opens without it this time |
 | **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates, or until `cinder --retry`. Ending Discord yourself doesn't count |
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
 | **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: "Cinder could not start", at every start until you install Cinder again |
