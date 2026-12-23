@@ -1159,6 +1159,7 @@
     }
     function startPlugin(p) {
         if (p.started) return;
+        stopping.delete(p.name); unreadHeld.delete(p.name);
         globalThis.__cinder.currentPlugin = p.name;
         let failed = false;
         busy.add(p.name);
@@ -1191,6 +1192,7 @@
     // Cleared timers are counted in the log line ("left 2 timer(s) running, cleared"), which
     // points at a plugin whose stop() forgets them.
     function stopPlugin(p) {
+        stopping.delete(p.name); unreadHeld.delete(p.name);
         if (!p.started) return;
         p.started = false;
         const left = timersOf(p.name);
@@ -1397,13 +1399,16 @@
     // protecting plugin a handler that fails for what the field may be about (heldKeys), so that is held back like after any
     // failure and names the plugin. Of another plugin's field nothing is left.
     const unreadTold = new Set();
+    const unreadHeld = new Set();   // names of the plugins that got it since their start (protectFailed says so)
     const unreadHandler = () => { throw mistake("its handlers can't be read"); };
     // key: "req:POST /route", "block:POST /route", "url:GET /route", "send:3"
     function handlerOf(p, field, key) {
         try { return field === "gatewaySend" ? sendHandler(p, key) : p[field]?.[key.slice(key.indexOf(":") + 1)]; } catch (e) {
             tellUnread(p, field, e);
             if (field === "flux" || field === "gateway") missesEvents(p);
-            return protects(p.name) && heldKeys(p, field).includes(key) ? unreadHandler : undefined;
+            if (!protects(p.name) || !heldKeys(p, field).includes(key)) return undefined;
+            unreadHeld.add(p.name);
+            return unreadHandler;
         }
     }
     function tellUnread(p, field, e) {
@@ -1413,10 +1418,16 @@
     // A protecting plugin that runs and gets no events any more: what it knows may be out of date, so its checks say
     // nothing. It is stopped (from the next turn: this can be in the middle of an event), and as it is on, what it
     // checks is held back as for one that couldn't be described (syncOne).
+    const stopping = new Set();   // names (unread doesn't say it: describe() may have found the same before)
     function missesEvents(p) {
-        if (!p.started || !protects(p.name) || unread.has(p.name)) return;
+        if (!p.started || !protects(p.name) || stopping.has(p.name)) return;
         unread.add(p.name);
-        addTimer(() => { stopPlugin(p); globalThis.__cinder.syncOne(p.name); }, 0, false, [], null);
+        stopping.add(p.name);
+        addTimer(() => {
+            if (!stopping.has(p.name)) return;   // stopped meanwhile (and maybe started again)
+            stopPlugin(p);
+            globalThis.__cinder.syncOne(p.name);
+        }, 0, false, [], null);
     }
     // Any other field: undefined when it can't be read. can(): the plugin runs and has this function. Every place that asks
     // all plugins reads their fields with these or handlerOf(), else one plugin would stop it for the others.
@@ -1424,7 +1435,12 @@
     const can = (p, field) => !!p.started && typeof fieldOf(p, field) === "function";
     // A pre-send or pre-edit listener given as a field: a protecting plugin's that can't be read fails, which stops the message.
     const listenerOf = (p, field) => {
-        try { return p[field] ? p[field].bind(p) : null; } catch (e) { tellUnread(p, field, e); return protects(p.name) ? () => unreadHandler() : null; }
+        try { return p[field] ? p[field].bind(p) : null; } catch (e) {
+            tellUnread(p, field, e);
+            if (!protects(p.name)) return null;
+            unreadHeld.add(p.name);
+            return () => unreadHandler();   // (one of its own: a listener is claimed by its plugin)
+        }
     };
     const refusables = p => { try { return Array.isArray(p.httpRefusable) ? p.httpRefusable.map(r => "req:" + r) : []; } catch { return []; } };
     // What a protecting plugin holds back when a field can't be read: what a user writes, their files' names, and what others
@@ -2135,11 +2151,14 @@
     // o failed on a host that can't stop the request (protectFailed said so, logged): its turn is
     // over, it isn't owed.
     const settled = (job, o) => { if (o) job.doneBy.set(o, startOf(o)); };
+    const DOWN = "isn't running (its start failed or was cut off)", SWITCH_OFF = "Switch it off to send this.";
     // A protecting plugin failed or ran out of time on a request. True when the request must not be
     // sent (a host that can stop it: the message stays where the user typed it); else it is logged
     // and the request goes on without that plugin's changes, as before.
     // then: what the note tells the user to do.
     function protectFailed(o, key, why, then) {
+        // (trying again is no use then)
+        if ((why === "failed" || why === DOWN) && (unread.has(o) || unreadHeld.has(o))) { why = "can't be read"; then = SWITCH_OFF; }
         const what = protects(o) || "something";
         if (hostFull() && !key.startsWith("res:")) {
             console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
@@ -2206,7 +2225,7 @@
         else if (guardedKeys.has(key)) fallback("");   // (nothing to protect in it: not the core's default)
         if (downs) {
             const o = down(route, "httpRequest", json ? JSON.parse(text) : text, info);
-            if (o) { const s = failSafe({ key, first: text }, o, "isn't running (its start failed or was cut off)"); if (s !== null) return s; }
+            if (o) { const s = failSafe({ key, first: text }, o, DOWN); if (s !== null) return s; }
         }
         // snap: the body after the last handler that finished, as sent; first: the same before any.
         const first = json ? JSON.stringify(body) : text;
@@ -2890,7 +2909,7 @@
                 try { own = p.refuseSend; } catch (e) {
                     tellUnread(p, "refuseSend", e);
                     if (!protects(p.name)) continue;
-                    stopToast("req:POST /channels/:id/messages", `${p.name} (protects ${protects(p.name)}) can't be read`, "It needs an update. Switch it off to send this.");
+                    stopToast("req:POST /channels/:id/messages", `${p.name} (protects ${protects(p.name)}) can't be read`, SWITCH_OFF);
                     return true;
                 }
                 if (typeof own !== "function") continue;

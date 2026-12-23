@@ -67,7 +67,7 @@ check("one that protects nothing is on: nothing is held back", [all(), notices.s
 for (const [name, what] of [["Known", "message text"], ["Closed", "file names"]]) {
     on.add(name); C.syncOne(name);
     check(`${name} is on: held back, and named`, all(), ["{}", "BLOCK", "HOLD", 1]);
-    check("... in the note", toasts[0].startsWith(`Not sent: ${name} (protects ${what}) isn't running`), true);
+    check("... in the note", toasts[0], `Not sent: ${name} (protects ${what}) can't be read. Switch it off to send this.`);
     check("... and in a notice", [...notices.values()], [`${name} can't be read, so Cinder holds back what it would check (${what}). It needs an update. Switch it off to go on without it.`]);
     check("... the core's own default too", [guarded[SEND], guarded[TYPING]], ["refuse", "block"]);
     on.delete(name); C.syncOne(name);
@@ -79,7 +79,8 @@ globalThis.bad = false;
 C.describe(); on.add("Closed"); C.syncOne("Closed");
 check("it runs: nothing is held back", all(), ["", "", "", 0]);
 globalThis.bad = true;
-check("then its handlers can't be read: as when one fails", all(), ["{}", "BLOCK", "HOLD", 1]);
+check("then its handlers can't be read: as when one fails", [all(), toasts[0]],
+    [["{}", "BLOCK", "HOLD", 1], "Not sent: Closed (protects file names) can't be read. Switch it off to send this."]);
 check("said once in the log per field", logs.filter(l => l.startsWith("Closed: its httpRequest can't be read")).length, 1);
 on.delete("Closed"); C.syncOne("Closed"); globalThis.bad = false;
 
@@ -118,7 +119,7 @@ on.add("Guards"); C.syncOne("Guards");
 check("it runs: a message goes out", [message(), C.refuseSend("hi", "7")], ["", false]);
 globalThis.broken.add("Guards"); toasts.length = 0;
 check("its refuseSend can't be read: the text stays in the box, with a note", [C.refuseSend("hi", "7"), toasts],
-    [true, ["Not sent: Guards (protects message text) can't be read. It needs an update. Switch it off to send this."]]);
+    [true, ["Not sent: Guards (protects message text) can't be read. Switch it off to send this."]]);
 globalThis.seen.length = 0;
 C.flux("MESSAGE_CREATE", event);
 check("the event still comes to the others", globalThis.seen, ["flux"]);
@@ -127,6 +128,25 @@ check("then it is stopped, and its messages are held back", [globalThis.seen, me
 check("and named", [...notices.values()], ["Guards can't be read, so Cinder holds back what it would check (message text). It needs an update. Switch it off to go on without it."]);
 on.delete("Guards"); C.syncOne("Guards");
 check("switched off: nothing is", [message(), C.refuseSend("hi", "7"), notices.size], ["", false, 0]);
+
+// The same when it was described again before the event came, as when another user plugin is loaded.
+globalThis.broken.delete("Guards"); C.describe(); on.add("Guards"); C.syncOne("Guards");
+const running = () => C.plugins.find(p => p.name === "Guards").started;
+check("described again and switched on: it runs", [running(), message()], [true, ""]);
+globalThis.broken.add("Guards");
+C.beginUser(); C.endUser();
+C.flux("MESSAGE_CREATE", event); C.tick();
+check("described while it can't be read, then an event: stopped, held back and named", [running(), message(), [...notices.values()].map(n => n.split(",")[0])], [false, "{}", ["Guards can't be read"]]);
+on.delete("Guards"); C.syncOne("Guards");
+// Switched off and on before its turn to be stopped came: that turn is over.
+globalThis.broken.delete("Guards"); C.describe(); on.add("Guards"); C.syncOne("Guards");
+globalThis.broken.add("Guards"); C.flux("MESSAGE_CREATE", event); globalThis.broken.delete("Guards");
+on.delete("Guards"); C.syncOne("Guards"); C.describe(); on.add("Guards"); C.syncOne("Guards");
+C.tick();
+check("switched off and on again meanwhile: it runs", [running(), message(), notices.size], [true, "", 0]);
+globalThis.broken.add("Guards"); C.flux("MESSAGE_CREATE", event); C.tick();
+check("and is stopped the next time too", [running(), message()], [false, "{}"]);
+on.delete("Guards"); C.syncOne("Guards");
 
 // The check of a message, given as a field, can't be read when the plugin starts.
 await bundle([{ ts: `
@@ -140,7 +160,8 @@ globalThis.late = false; C.describe(); globalThis.late = true;
 on.add("LatePlain"); C.syncOne("LatePlain");
 check("of one that protects nothing: messages go out", message(), "");
 on.add("LateGuard"); C.syncOne("LateGuard");
-check("of a protecting one: they don't", message(), "{}");
+toasts.length = 0;
+check("of a protecting one: they don't", [message(), toasts], ["{}", ["Not sent: LateGuard (protects message text) can't be read. Switch it off to send this."]]);
 on.delete("LateGuard"); C.syncOne("LateGuard");
 check("switched off: they do again", message(), "");
 done();
