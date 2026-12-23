@@ -25,6 +25,7 @@
 #include "core/notice.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "ui/native_page.h"
 #include "MinHook.h"
 #include <windows.h>
@@ -292,7 +293,7 @@ void notice_set_listener(NoticeListener l) { g_listener = std::move(l); }
 
 void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour, bool keep) {
     if (!g_ok || !id) return;
-    queue_op({true, id, text.substr(0, 2000), button.substr(0, 100), colour < 0 || colour > 12 ? 0 : colour, keep});
+    queue_op({true, id, utf8_cut(text, 2000), utf8_cut(button, 100), colour < 0 || colour > 12 ? 0 : colour, keep});
 }
 
 void notice_clear(uint64_t id) {

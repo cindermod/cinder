@@ -18,6 +18,7 @@
 #include "core/json_get.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "ui/native_page.h"
 #include "ui/themes.h"
 #include "core/log.h"
@@ -350,7 +351,7 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
         if (p == std::string::npos) return std::string();
         p += strlen(tag);
         size_t e = raw.find('\n', p);
-        return trim(raw.substr(p, e == std::string::npos ? std::string::npos : e - p));
+        return utf8_repair(trim(raw.substr(p, e == std::string::npos ? std::string::npos : e - p)));   // shown by Phoenix
     };
     if (!meta("@name").empty()) info.name = meta("@name");
     info.author = meta("@author");
