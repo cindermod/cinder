@@ -333,6 +333,7 @@ public:
     std::vector<Item> items;
     nlohmann::json stubs = nlohmann::json::array();   // describe()-like entries of the plugins that are not loaded
     std::map<std::string, size_t> by_name;            // the name on the Plugins page -> items
+    std::set<std::string> seen_on;                    // the plugins that were on when their switch was last looked at
 
     void load(const Disk& d, int& loaded, int& failed) {
         if (!d.listed) vp_log("js: the user plugins folder could not be read to its end");
@@ -435,8 +436,6 @@ public:
     }
 
 private:
-    std::set<std::string> seen_on;   // the plugins that were on when their switch was last looked at
-
     // The user has switched off a plugin of this file. That is newer than a yes whose switch is still to be turned
     // on at the next start, so the record forgets that part. The files stay allowed.
     void switched_off(Item& u) {
