@@ -19,4 +19,6 @@ for %%s in (named "named again") do out\settings_test.exe "%D%\named" %%s || exi
 for %%s in (truncated again) do out\settings_test.exe "%D%\recovery" %%s || exit /b 1
 for %%s in (backups restart) do out\settings_test.exe "%D%\backups" %%s || exit /b 1
 out\settings_test.exe "%D%\basic" || exit /b 1
+rem "Delete all data" goes by exact names: install.ps1 has to know every one that was really written here.
+powershell -NoProfile -ExecutionPolicy Bypass -File ..\install\tests\test_uninstall_names.ps1 "%D%\recovery" "%D%\persistent" || exit /b 1
 echo The names it wrote are in %D%
