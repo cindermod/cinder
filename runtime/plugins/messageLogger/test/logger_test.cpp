@@ -235,6 +235,35 @@ int main() {
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
     check(s.cached == 17 && s.deletes_logged == 10 && s.deletes_uncached == 1 && s.edits_logged == 10 && s.parse_errors == 1 &&
           s.frames_rewritten == 10 && s.outgoing_stripped == 5, "stats");
+    // ---- A saved ignore setting of the wrong type: nobody knows who should be ignored, so everyone is
+    {
+        int id = 16000;
+        auto logged = [&](const char* opts, const char* author, bool bot = false) {
+            settings(opts);
+            const std::string m = std::to_string(++id);
+            create(m.c_str(), author, "one", bot);
+            edit(m.c_str(), author, "two", bot);
+            cinder_defer_drain();
+            return !entry("900", m.c_str()).is_null();
+        };
+        for (const char* odd : {"0", "7", "false", "[]", R"(["99"])", "{}"}) {
+            for (const char* key : {"ignoreUsers", "ignoreChannels"}) {
+                const std::string opts = std::string("\"") + key + "\":" + odd;
+                check(!logged(opts.c_str(), "44"), ("unreadable list, nothing is logged: " + opts).c_str());
+            }
+        }
+        for (const char* odd : {"1", R"("false")", R"("true")", "[]", "{}"}) {
+            const std::string opts = std::string("\"ignoreSelf\":") + odd;
+            check(!logged(opts.c_str(), "41"), ("unreadable, your own messages aren't logged: " + opts).c_str());
+            check(logged(opts.c_str(), "44"), ("others' are: " + opts).c_str());
+        }
+        check(!logged(R"("ignoreBots":"false")", "44", true), "ignoreBots, unreadable: bots stay ignored");
+        // readable ones, and null (as if never set), are what they were
+        check(logged(R"("ignoreUsers":null,"ignoreChannels":null,"ignoreGuilds":null,"ignoreSelf":null)", "41"), "null: the defaults");
+        check(logged(R"("ignoreUsers":"","ignoreSelf":false)", "41") && !logged(R"("ignoreSelf":true)", "41"), "readable ones count as saved");
+        settings(R"("ignoreUsers":"99, 46","ignoreChannels":"777")");
+    }
+
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
