@@ -23,7 +23,7 @@ Both modes keep your original Discord installation. Pick the one that matches ho
 | Mode | Open Discord with Cinder | Open regular Discord |
 |---|---|---|
 | **Alongside** | Open **Cinder**. | Quit Cinder and use your usual Discord shortcut. |
-| **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. On Linux: `sh ~/.local/share/cinder/install.sh --repair --mode alongside`. |
+| **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. On Linux: `cinder --mode alongside`. |
 
 The Windows graphical installer creates a separate Cinder shortcut. In PowerShell, a first
 Stable install defaults to Replace. Choose `-Mode Alongside` to keep your usual shortcut.
@@ -88,8 +88,10 @@ after you sign in again if the folder is new. Until then, use the full path, for
   builds in the background. A copy you installed yourself is yours to update.
 - Discord stops connecting with a build that is too old. Cinder then tells you, and offers the new build the next time
   you open Discord. `cinder --update-discord` asks for it right away.
+- `cinder --help` lists everything the command can do. `cinder --safe` opens Discord without your plugins once, to find
+  out whether one of them is the problem. `cinder --repair` installs the same Cinder again.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
-  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well.
+  downloaded Discord goes too (`--keep-phoenix` keeps it), and keeps your Cinder settings. `cinder --purge` deletes those as well.
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
 If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is

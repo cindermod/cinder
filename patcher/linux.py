@@ -23,17 +23,8 @@ It writes ~/.local/bin/cinder, the Discord menu entry and the discord:// handler
 desktop id (com.discord.libdiscord; --desktop-id ID for another, --desktop-id none to leave the
 menu alone). Entries they replace are kept and restored by --uninstall.
 
-The `cinder` launcher:
-  cinder [ARGS...]     start Discord with Cinder (ARGS, e.g. a discord:// link, go to Discord)
-  cinder --status      what is installed, for which Discord build, what was found
-  cinder --doctor      check the helper programs Cinder uses and say how to install missing ones
-  cinder --doctor --share (or --status --share)  print a support summary without paths or raw logs
-  cinder --rescan      scan Discord again (normally automatic after a Discord update)
-  cinder --update      rebuild and reinstall from the checkout it was installed from
-  cinder --uninstall   remove the launcher and menu entries (settings stay; --purge removes them)
-  cinder --retry       forget crashes at start and failed scans, then start Discord with Cinder
-  cinder --update-now  a release install: check for a new Cinder now; it goes in at the next start
-  cinder --updates M   a release install: auto (install new releases), notify (default) or off
+The `cinder` launcher: `cinder --help` (HELP below) lists its options. Everything else, e.g. a discord://
+link, goes to Discord, and so does all after --.
 
 A release install (the one-line installer's) updates itself (linux_update.py, docs/updater.md):
 the launcher checks for a new release in the background every 6 hours, and a release that is
@@ -108,6 +99,34 @@ NET_SECS = 4
 SELF_UPDATE_FILES = ("update.json", "update.json.lock", "update-request.json", "update.lock", "update-check.lock",
                      "update-stage.lock", "linux.json.prev")
 SELF_UPDATE_DIRS = ("updates", "app.prev", "app.failed")
+
+
+ONE_LINE = "curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh"   # the one-line installer (docs/install.md)
+HELP = """Discord with Cinder's plugins and themes.
+
+  cinder                   open Discord with Cinder
+  cinder --safe            open it without your plugins, this once
+  cinder --retry           forget crashes and failed scans, and try again
+
+  cinder --status          what is installed and what works
+  cinder --doctor          check the programs Cinder uses (--share: to post)
+  cinder --version         Cinder's version
+
+  cinder --update          the newest Cinder (--update-now: at the next start)
+  cinder --updates MODE    new versions by themselves: auto, notify or off
+  cinder --update-discord  a newer build of the Discord that Cinder downloaded
+  cinder --repair          install this Cinder again (--mode replace or
+                           alongside, --channel stable, ptb or canary)
+  cinder --rescan          look through Discord again
+  cinder --uninstall       remove Cinder (--purge: settings and plugins too,
+                           --keep-phoenix: keep the Discord it downloaded)
+
+Links and everything after -- go to Discord. For developers: --help-dev"""
+# What the launcher takes for itself: what a word that looks like one of these was probably meant to be (near_option).
+OPTIONS = ("--safe", "--retry", "--status", "--doctor", "--share", "--version", "--update", "--update-now", "--updates",
+           "--update-discord", "--repair", "--mode", "--channel", "--rescan", "--uninstall", "--purge", "--keep-phoenix",
+           "--help", "--help-dev")
+EXIT_TYPO = 7        # --check-option: that is one of OPTIONS with a slip in it
 
 
 def data_dir():
@@ -1273,6 +1292,14 @@ tell() {{
    }} </dev/null >/dev/null 2>&1 9>&- & )
 }}
 say() {{ [ "$1" = /dev/null ] || {{ "$py" "$clean" "$data" <"$1" 2>/dev/null; rm -f "$1"; }}; }}
+# The Python this was installed with is gone (a venv, conda, an update of the system): another one will do.
+if [ ! -x "$py" ]; then
+   for p in python3 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9; do
+      p=$(command -v "$p" 2>/dev/null) && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null && py=$p && break
+   done
+fi
+unset CINDER_SAFE   # (only --safe sets it: a Discord that restarts itself would hand it on)
+safe=${{CINDERLAUNCH_SAFE:-}}
 # Handle sharing before any update, scan or launch. Arguments after -- belong to Discord.
 for arg in "$@"; do
    case "$arg" in
@@ -1296,20 +1323,42 @@ fi
 if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
-      --status|--doctor|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+      --status|--doctor|--rescan|--update|--update-now|--updates|--updates=*|--update-discord|--uninstall|--purge|--keep-phoenix) exit 1 ;;
+      --repair|--mode|--mode=*|--channel|--channel=*|--help|-h|--help-dev|--version|--retry|--safe) exit 1 ;;
    esac
    tell "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder."
    exec "$bin" "$@" 9>&-   # (the lock below, when this script is here again)
 fi
 [ -d "$rt" ] || (umask 077 && mkdir -p "$rt") 2>/dev/null
 case "${{1:-}}" in
-   --status|--doctor|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
+   --version) printf 'Cinder %s\n' {shown_version}; exit 0 ;;
+   --status|--doctor|--rescan|--update|--update-now|--updates|--updates=*|--update-discord|--uninstall|--purge|--keep-phoenix|\
+   --repair|--mode|--mode=*|--channel|--channel=*|--help|-h|--help-dev)
+      if [ ! -x "$py" ]; then
+         echo "cinder: this needs Python 3.9 or newer, and there is none any more. Install python3, then try again." >&2
+         exit 1
+      fi
+      CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
+   # Discord with Cinder but without the plugins that can be off (the runtime reads CINDER_SAFE), for this start.
+   --safe)
+      shift
+      if CINDER_DATA_DIR="$data" "$py" "$cli" --running 2>/dev/null; then
+         tell "Discord is still open" "Quit Discord first, then start it in safe mode."
+         exit 1
+      fi
+      safe=1 ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
    # A loaded copy of the runtime that isn't the installed one (damaged) is made again too.
    --retry)
       shift
       rm -f "$rt/stock" "$rt/told" "$data/launcher-state.json"
       cmp -s "$so" "$rt/libcinder.so" 2>/dev/null || rm -f "$rt/stamp" ;;
+   # Anything else is Discord's. Typed in a terminal it may be a slip ("--updtae").
+   ''|--|*://*) ;;
+   *) if [ -t 2 ]; then
+         CINDER_DATA_DIR="$data" "$py" "$cli" --check-option="$1" </dev/null
+         [ $? != {typo} ] || exit 2
+      fi ;;
 esac
 # Discord without Cinder, by Cinder's choice (paused, a failed scan, crashes at start). Discord then
 # points discord:// at itself; `linux.py --relink` points it back at this script while it starts,
@@ -1402,8 +1451,9 @@ fi
 unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
    [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
    exec 9>&-
-   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_NET_SECS
+   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_NET_SECS CINDERLAUNCH_SAFE
 }}
+[ -n "$safe" ] && export CINDERLAUNCH_SAFE=1   # (this script can be here again before Discord starts)
 waited="${{CINDERLAUNCH_WAITED:-}}" ready=
 unset CINDERLAUNCH_WAITED
 if {{ [ "$want" != "$have" ] || [ -z "$whole" ] || [ -n "$again" ]; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
@@ -1461,7 +1511,8 @@ if [ -f "$data/paused" ] && [ "$(sed -n 2p "$data/paused")" = "$bin_is" ]; then
 fi
 # Remembered (linux.py --exited, a failed scan): Discord crashed right after starting with Cinder, or
 # the scan failed in itself, too often for this Phoenix and runtime. Said at most once in 18 hours.
-if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
+# (Safe mode is the way to find out which plugin it was, so it starts with Cinder all the same.)
+if [ -z "$safe" ] && [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    if [ -z "$(find "$rt/told" -mmin -1080 2>/dev/null)" ]; then
       tell "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates; now: $cinder --retry"
       (: >"$rt/told") 2>/dev/null   # (a shell of its own: where it can't be written, dash would end this one before Discord starts)
@@ -1490,6 +1541,7 @@ pre=
 # (docs/updater.md "Crash loop"); signals to this script go on to it, and its exit status comes back.
 # (A child started with & ignores SIGINT, as sh does for background jobs: Ctrl+C becomes a SIGTERM.)
 t0=$(date +%s)
+[ -n "$safe" ] && export CINDER_SAFE=1
 CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} \\
    "$bin" "$@" &
 pid=$!
@@ -1506,7 +1558,15 @@ trap - TERM HUP INT
 # linux.py counts it (launcher-state.json): only after a start that ended within {crash_secs} s with
 # something other than 0 (0: a second Discord handed its link to the first), or to clear a count.
 secs=$(($(date +%s) - t0))
-if {{ [ "$rc" != 0 ] && [ "$secs" -lt {crash_secs} ]; }} || [ -f "$data/launcher-state.json" ]; then
+if [ -n "$safe" ]; then   # says nothing about a start with the plugins, so it isn't counted
+   unset CINDER_SAFE
+   case $rc in
+      {crash_codes}) [ "$secs" -ge {crash_secs} ] || {{
+         tell "Discord started without Cinder" "Discord also closed in safe mode, so it was none of your plugins. Details: $cinder --status"
+         stock "$@"
+      }} ;;
+   esac
+elif {{ [ "$rc" != 0 ] && [ "$secs" -lt {crash_secs} ]; }} || [ -f "$data/launcher-state.json" ]; then
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --exited "$want" "$rc" "$secs" </dev/null >"$said" 2>&1
    told=$?
@@ -1531,7 +1591,13 @@ Categories=Network;InstantMessaging;
 StartupWMClass={id}
 MimeType=x-scheme-handler/discord;
 Terminal=false
-""" + MARK + "\n"
+Actions=safe;
+""" + MARK + """
+
+[Desktop Action safe]
+Name=Safe mode (without plugins)
+Exec="{launcher}" --safe
+"""
 # Byte for byte what the runtime writes back while Discord runs (platform/linux/os.cpp
 # restore_url_handler), since Phoenix rewrites this file at every start.
 URL_HANDLER = """[Desktop Entry]
@@ -1625,6 +1691,26 @@ def copy_app(root, runtime, scanner):
     return app
 
 
+def near_option(word):
+    """The option of Cinder's that this argument nearly is ("--updtae", "status"), or None."""
+    import difflib
+    word = word.split("=", 1)[0].lower()
+    near = difflib.get_close_matches("--" + word.lstrip("-"), OPTIONS, 1, 0.8)
+    return near[0] if near else None
+
+
+def check_option(word, command):
+    """--check-option: the launcher asks about an argument it doesn't know, in a terminal only. Discord has options of
+    its own, and its menu entries may use them: nothing but a slip of the hand keeps it from starting."""
+    near = near_option(word)
+    if near:
+        print(f"cinder: there is no {word}. Did you mean {command} {near}? ({command} --help lists everything; "
+              f"{command} -- {word} gives it to Discord.)", file=sys.stderr)
+        return EXIT_TYPO
+    print(f"cinder: {word} is not an option of Cinder's, so Discord gets it ({command} --help)", file=sys.stderr)
+    return 0
+
+
 def is_our_launcher(path):
     try:
         with open(path, encoding="utf-8") as f:
@@ -1649,7 +1735,8 @@ def write_launcher(conf, root):
     # shlex.quote, not repr: Python's quoting is not the shell's (a path with a quote or a `$` would
     # be cut or run).
     q = shlex.quote
-    body = LAUNCHER.format(start_wait=START_WAIT, version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
+    body = LAUNCHER.format(start_wait=START_WAIT, version=conf.get("version", ""), shown_version=q(conf.get("version") or "(unknown version)"),
+                           typo=EXIT_TYPO, mode=" --dev" if conf.get("dev") else "",
                            custom="yes" if root != default_data_dir() else "no",
                            new_folder=q(folder_advice(root, False)), repair=q(folder_advice(root, True)),
                            linked=q(folder_advice(root, True, True)), gone=q(link_gone_advice(root)),
@@ -2228,7 +2315,7 @@ def remove_parts(root, entries):
                 os.remove(os.path.join(own_backup(root, folder), n + PART))
 
 
-def uninstall(root, purge, force):
+def uninstall(root, purge, force, keep_phoenix=False):
     problem = unsafe_base(root)
     if problem:
         sys.exit(f"cinder: nothing was deleted. {problem}")
@@ -2244,7 +2331,7 @@ def uninstall(root, purge, force):
     # CINDER_INSTALLER: install.sh runs this itself, so its call does the work here.
     one_line = os.path.join(root, "install.sh")
     if not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER"):
-        os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
+        os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []) + (["--keep-phoenix"] if keep_phoenix else []),
                    dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
     by_installer = bool(os.environ.get("CINDER_INSTALLER"))
     owned = owned_phoenix(root)
@@ -2351,15 +2438,21 @@ def owned_phoenix(root):
     return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
 
 
-def update(root):
+def update(root, repair=False, mode=None, channel=None):
+    """--update, and --repair (the same Cinder again); mode and channel are the one-line installer's."""
     src = load_conf(root).get("source")
     script = os.path.join(src or "", "install-linux.sh")
     one_line = os.path.join(root, "install.sh")   # saved by install/install.sh (release installs)
     if not src and os.path.isfile(one_line):
-        os.execvp("sh", ["sh", one_line, "--update"])
-    if not src or not os.path.isfile(script):
+        os.execvp("sh", ["sh", one_line, "--repair" if repair else "--update"] + (["--mode", mode] if mode else [])
+                  + (["--channel", channel] if channel else []))
+    if not src:   # (an install that failed half way leaves neither)
+        sys.exit(f"cinder: this install of Cinder is not complete. Run the installer again: {ONE_LINE}")
+    if not os.path.isfile(script):
         sys.exit("cinder: the checkout Cinder was installed from is gone; run install-linux.sh from a new one")
-    if subprocess.call(["git", "-C", src, "pull", "--ff-only"]) != 0:
+    if mode or channel:
+        sys.exit("cinder: --mode and --channel are for an install made by the one-line installer, and this one comes from a checkout")
+    if not repair and subprocess.call(["git", "-C", src, "pull", "--ff-only"]) != 0:
         log("git pull failed; installing the checkout as it is")
     os.execvp("sh", ["sh", script] + (["--dev"] if load_conf(root).get("dev") else []))
 
@@ -2612,7 +2705,17 @@ def main():
             return 1
         return 0
 
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 add_help=False, allow_abbrev=False)
+    ap.add_argument("-h", "--help", action="store_true", help="the options for users")
+    ap.add_argument("--help-dev", action="help", help="this text")
+    ap.add_argument("--version", action="store_true", help="Cinder's version")
+    ap.add_argument("--repair", action="store_true", help="install the same Cinder again")
+    ap.add_argument("--mode", choices=("replace", "alongside"), help="with or as --repair, a release install: which shortcut opens Cinder")
+    ap.add_argument("--channel", choices=("stable", "ptb", "canary"), help="with or as --update, a release install: Discord's channel")
+    ap.add_argument("--keep-phoenix", action="store_true", help="with --uninstall: keep the Discord the installer downloaded")
+    ap.add_argument("--check-option", help=argparse.SUPPRESS)                  # the launcher, for a word it doesn't know
+    ap.add_argument("--running", action="store_true", help=argparse.SUPPRESS)  # the launcher: exit 0 while Discord runs
     ap.add_argument("--phoenix", help="the Phoenix folder or an executable in it (default: see above)")
     ap.add_argument("--runtime", help="libcinder.so to install or load (default: the installed one, else "
                     "runtime/out/libcinder.so of this checkout)")
@@ -2647,23 +2750,33 @@ def main():
     a = ap.parse_args()
     if a.purge:
         a.uninstall = True
+    if a.help:
+        print(HELP)
+        return 0
 
     root = data_dir()
     problem = unsafe_base(root)   # before anything is written or deleted
     if problem:
         sys.exit(f"cinder: {problem}")
+    if a.version:
+        print(f"Cinder {load_conf(root).get('version') or git_version(REPO)}")
+        return 0
+    if a.check_option:
+        return check_option(a.check_option, cinder_command(load_conf(root)))
+    if a.running:
+        return 0 if discord_running(load_conf(root).get("phoenix") or "") else 1
     if a.install:
         return install(a, root)
     if a.uninstall:
         private_root(root)
-        return uninstall(root, a.purge, a.force)
+        return uninstall(root, a.purge, a.force, a.keep_phoenix)
     if a.status:
         return status(root)
     if a.doctor:
         return doctor(root)
     private_root(root)
-    if a.update:
-        return update(root)
+    if a.update or a.repair or a.mode or a.channel:
+        return update(root, a.repair or not (a.update or a.channel), a.mode, a.channel)
     if a.update_discord:
         return update_discord(root)
     if a.expired:
