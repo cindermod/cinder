@@ -3615,6 +3615,55 @@ def sym_voice_name_leaf(img):
     return hits[0]
 
 
+def sym_channel_list_label(img):
+    """The channel list's name label (out, &ElementId, ArcInner<str>*, len): the one function that gets both a
+    channel's and a category's name. Each caller fills the id {u8 5, u64 at +8, the key as a static SmolStr at
+    +0x10} and takes a reference on the name for the call:
+        mov byte [K + 0x10], 0x18; lea r, "ch-name"; mov [K + 0x18], r; mov [K + 0x20], 7; mov [K + 8], id;
+        mov byte [K], 5; mov r8, name; lock inc [r8]; jle abort; mov r9, len; ...; call label"""
+    def called(key):
+        out = set()
+        for at in img.strings(key):
+            for site in img.refs(at):
+                try:
+                    _, end = img.func_of(site)
+                except PatchError:
+                    continue
+                f = _label_call(img, site, min(end, site + 0x90), len(key))
+                if f is not None:
+                    out.add(f)
+        return out
+    hits = called("ch-name") & called("cat-name")
+    if len(hits) != 1:
+        raise Refused(f"channel_list_label: {len(hits)} functions get both a channel's and a category's name")
+    f = hits.pop()
+    if _stack_args(img, f) != 4:
+        raise Refused(f"channel_list_label: {f:#x} does not take 4 arguments")
+    return f
+
+
+def _label_call(img, site, end, key_len):
+    """The function called with the element id whose key string is taken at `site` (sym_channel_list_label), or None."""
+    ins = img.disasm(site, end)
+    call = next((k for k, x in enumerate(ins) if x.mnemonic == "call"), None)
+    if call is None or not ins[call].op_str.startswith("0x") or ins[0].mnemonic != "lea":
+        return None
+    reg = ins[0].op_str.split(",")[0]
+    wrote = {}      # {(register, displacement): value} of the moves to memory
+    for x in ins[1:call]:
+        m = re.fullmatch(r"(byte|qword) ptr \[(\w+)(?: ([+-]) (0x[0-9a-f]+|\d+))?\], (\w+)", x.op_str) if x.mnemonic == "mov" else None
+        if m:
+            wrote[m[2], int(m[4] or "0", 0) * (-1 if m[3] == "-" else 1)] = (m[1], m[5])
+    texts = [f"{x.mnemonic} {x.op_str}" for x in ins[1:call]]
+    ids = [(b, d) for (b, d), v in wrote.items() if v == ("byte", "5") and wrote.get((b, d + 0x18)) == ("qword", reg)
+           and wrote.get((b, d + 0x20)) == ("qword", str(key_len)) and wrote.get((b, d + 8), ("",))[0] == "qword"]
+    if len(ids) != 1 or "lock inc qword ptr [r8]" not in texts or not any(t.startswith("mov r9, qword ptr") for t in texts):
+        return None
+    if [t for t in texts if t.startswith(("mov r8", "lea r8"))][-1:] != [t for t in texts if t.startswith("mov r8, qword ptr")][-1:]:
+        return None
+    return int(ins[call].op_str, 16)
+
+
 def sym_channel_list_item(img):
     """The channel list's text row builder (&item, ...): of the two functions with the sidebar
     channel row strings, the one taking 7 arguments (the other, the voice row, takes 4)."""
@@ -7865,6 +7914,7 @@ NATIVE_FALLBACKS = {
     "message_notice_new": sym_message_notice_new,
     "shown_notice_dismiss_click": sym_shown_notice_dismiss_click,
     "channel_list_item": sym_channel_list_item,
+    "channel_list_label": sym_channel_list_label,
     "voice_name_leaf": sym_voice_name_leaf,
     "menu_emoji_build": sym_menu_emoji_build,
     "member_row_a": lambda img: _member_rows(img)["a"],

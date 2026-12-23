@@ -5,7 +5,8 @@
 // ArcInner<str>*, len). The ElementId holds a key SmolStr at +0x10 ("ch-name" for channel rows,
 // "cat-name" for categories) and the channel id at +8. The name Arc is moved in, as in the message
 // header's author name producer (ui/message_header.cpp): a plugin's name goes in as a new Arc<str>
-// from Phoenix's allocator and the caller's reference is released here.
+// from Phoenix's allocator and the caller's reference is released here. The arguments are the same on 2.0.101989,
+// 2.0.102154 and 2.0.102155; the patcher checks how both callers fill them (sym_channel_list_label).
 // See docs/research-text-injection.md (section 3).
 //
 // Only voice channel rows build their name this way. Text channel rows come from a sidebar item
