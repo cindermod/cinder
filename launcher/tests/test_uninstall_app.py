@@ -19,7 +19,7 @@ PS = """
 Set-StrictMode -Version 2; $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_PS1, [ref]$null, [ref]$null)
 . (Join-Path (Split-Path $env:T_PS1) 'tests\\copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($n in 'Is-Link', 'App-Names', 'Files-In', 'Remove-App', 'Remove-Ours', 'Load-Remover', 'Raw-Path', 'Is-There', 'Copies-In', 'Is-Phoenix', 'Is-Marked', 'Is-Recorded') {
+foreach ($n in 'Is-Link', 'App-Names', 'Files-In', 'Remove-App', 'Remove-Ours', 'Load-Remover', 'Raw-Path', 'Is-There', 'Copies-In', 'Is-Phoenix', 'Is-Marked', 'Is-Recorded', 'Real-Path') {
     . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text)) }
 $a = $ast.Find({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -eq '$CinderAppFiles' }, $true)
 . ([scriptblock]::Create($a.Extent.Text))

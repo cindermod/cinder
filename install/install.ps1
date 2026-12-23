@@ -2565,8 +2565,8 @@ function Remove-OwnedPhoenix([string]$Folder) {
 
 # -Dir can be any folder, also one deep in Cinder's own. So before a folder of Cinder's goes as a whole: is a copy of
 # Discord's app in it, at any depth? Known by what every copy has in it, and by the record. The record can write the path
-# another way (a short name, through a link), so its folder is also known by its times: those are the same however
-# the path is written. At worst a folder too many stays.
+# another way (a short name, through a link), so both are compared as Windows writes them, as CinderInstaller.exe does. Only
+# where it can't say, by their times: those are the same however the path is written. At worst a folder too many stays then.
 # (The paths go to Windows with \\?\ in front, which takes every name as it is written: without it a space or a dot at the end
 # of the last one is dropped, and "x" answers for "x ".)
 function Raw-Path([string]$Path) {
@@ -2575,7 +2575,7 @@ function Raw-Path([string]$Path) {
     return $Path
 }
 function Is-Marked([string]$Folder) {
-    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml', '.cinder-keep') { if ([IO.File]::Exists((Raw-Path "$Folder\$f"))) { return $true } }
+    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml', '.cinder-keep') { if ([IO.File]::Exists((Raw-Path "$($Folder.TrimEnd('\'))\$f"))) { return $true } }   # (a record can end with "\")
     return $false
 }
 function Is-Phoenix([string]$Folder) {
@@ -2588,10 +2588,15 @@ function Is-Phoenix([string]$Folder) {
     return (Is-Recorded $Folder)
 }
 function Is-Recorded([string]$Folder) {
-    $times = { param($d) "$([IO.Directory]::GetCreationTimeUtc($d).Ticks) $([IO.Directory]::GetLastWriteTimeUtc($d).Ticks)" }
-    $mine = & $times (Raw-Path $Folder)
+    # (not by the times alone: folders that are made in the same moment have the same ones)
+    $which = { param($d) $at = Real-Path $d; if ($at) { $at } else { "$([IO.Directory]::GetCreationTimeUtc($d).Ticks) $([IO.Directory]::GetLastWriteTimeUtc($d).Ticks)" } }
+    $mine = ''
     foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
-        try { if ($p -and [IO.Directory]::Exists($p) -and (& $times $p) -eq $mine) { return $true } } catch { }
+        try {
+            if (-not $p -or -not [IO.Directory]::Exists($p)) { continue }
+            if (-not $mine) { $mine = & $which (Raw-Path $Folder) }
+            if ([string]::Equals((& $which ([IO.Path]::GetFullPath($p))), $mine, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        } catch { }
     }
     return $false
 }
