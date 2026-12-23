@@ -19,6 +19,8 @@
 // For Cinder's notice the colour argument is replaced (Vencord's NoticeColors map to the same enum)
 // and the second button is added; Dismiss is the close button. Dismissing Cinder's notice clears
 // it without Phoenix's own dismiss (which reports a game-launch failure event).
+// Each account has its slot, so what Cinder put there is kept per slot too: a notice left in one account
+// neither hides the one that stays (keep) in another, nor is lost when a notice is closed there.
 #include "core/notice.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
@@ -59,20 +61,26 @@ Click g_dismiss_orig = nullptr;
 uint8_t* g_exe = nullptr;
 bool g_ok = false;
 
-struct Op { bool show; uint64_t id; std::string text, button; int colour; bool keep = false; };
+// back: the notice that stays, put back into the free slot of account scope (a, b).
+struct Op { bool show; uint64_t id; std::string text, button; int colour; bool keep = false, back = false; uint64_t a = 0, b = 0; };
 std::mutex g_mu;
 std::deque<Op> g_ops;
 std::atomic<bool> g_pending{false};
 
 // UI thread only:
-uint64_t g_cur = 0;            // id of Cinder's notice in the slot (0: none / not ours)
-uint64_t g_cur_a = 0, g_cur_b = 0;   // the scope it was set in
-std::string g_cur_button;      // its second button's label ("" = none)
-int g_cur_colour = 4;
-Op g_keep{};                   // a notice that stays until it is dismissed (id 0: none)
-uint64_t g_kept_at = 0;        // when it was last put back
+struct Slot {
+    uint64_t a = 0, b = 0;     // the account scope
+    uint64_t id = 0;           // Cinder's notice in it (0: none / not ours)
+    std::string button;        // its second button's label ("" = none)
+    int colour = 4;
+    bool closed = false;       // the notice that stays was dismissed here
+    uint64_t back_at = 0;      // when that one was last put back here
+};
+std::deque<Slot> g_slots;      // one per account scope Cinder had something to do with
+Op g_keep{};                   // a notice that stays until it is dismissed, in each account (id 0: none)
 thread_local bool t_busy = false;
-thread_local uint64_t t_rendering = 0;
+thread_local uint64_t t_rendering = 0;               // id of the notice being drawn, and its scope
+thread_local uint64_t t_rendering_a = 0, t_rendering_b = 0;
 NoticeListener g_listener;
 
 bool is_some(uint64_t cap) { return cap <= 0x7fffffffffffffffull; }
@@ -91,6 +99,27 @@ bool empty(const void* opt) {
     return false;
 }
 
+Slot* find_slot(uint64_t a, uint64_t b) {
+    for (Slot& s : g_slots) if (s.a == a && s.b == b) return &s;
+    return nullptr;
+}
+Slot& slot_of(uint64_t a, uint64_t b) {
+    if (Slot* s = find_slot(a, b)) return *s;
+    g_slots.emplace_back();
+    g_slots.back().a = a;
+    g_slots.back().b = b;
+    return g_slots.back();
+}
+// A notice that stays, new: no account has dismissed it yet, or was tried with it.
+void set_keep(const Op& op) {
+    if (op.id != g_keep.id)
+        for (Slot& s : g_slots) {
+            s.closed = false;
+            s.back_at = 0;
+        }
+    g_keep = op;
+}
+
 RString phoenix_string(const std::string& s) {
     RString fake{s.size(), (const uint8_t*)s.data(), s.size()}, out{};
     g_clone(&out, &fake);
@@ -106,25 +135,53 @@ void run_ops(uint64_t a, uint64_t b, void* app) {
     }
     for (Op& op : ops) {
         if (op.show) {
+            Slot& s = op.back ? slot_of(op.a, op.b) : slot_of(a, b);
+            if (op.back && (op.id != g_keep.id || s.id || s.closed)) continue;   // (dismissed or replaced meanwhile)
             ShownNotice v{phoenix_string(op.text), phoenix_string("cinder:" + std::to_string(op.id))};
-            g_set(a, b, &v, app);
-            g_cur = op.id;
-            g_cur_a = a;
-            g_cur_b = b;
-            g_cur_button = op.button;
-            g_cur_colour = op.colour;
-            if (op.keep) g_keep = op;
+            g_set(s.a, s.b, &v, app);
+            s.id = op.id;
+            s.button = op.button;
+            s.colour = op.colour;
+            if (op.keep && !op.back) {
+                set_keep(op);
+                s.closed = false;
+            }
             vp_log("notice: shown #%llu", (unsigned long long)op.id);
-        } else if (op.id && op.id == g_keep.id && op.id != g_cur) {
-            g_keep = {};
-        } else if (g_cur && (op.id == 0 || op.id == g_cur)) {
-            if (g_cur == g_keep.id) g_keep = {};
-            uint64_t sel[3] = {1, a, b};
-            g_clear(sel, 0, app);
-            vp_log("notice: cleared #%llu", (unsigned long long)g_cur);
-            g_cur = 0;
+            continue;
         }
+        // Taken back: out of every account it is in.
+        bool kept = op.id && op.id == g_keep.id;
+        for (Slot& s : g_slots) {
+            if (!s.id || (op.id && s.id != op.id)) continue;
+            kept |= s.id == g_keep.id;
+            uint64_t sel[3] = {1, s.a, s.b};
+            g_clear(sel, 0, app);
+            vp_log("notice: cleared #%llu", (unsigned long long)s.id);
+            s.id = 0;
+        }
+        if (kept) g_keep = {};
     }
+}
+
+void queue_op(Op op) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_ops.push_back(std::move(op));
+    g_pending = true;
+    native_page_request_redraw();   // the next frame's notice lookup runs it
+}
+
+// This account's bar is being drawn and is free: the notice that stays comes (back) there. Not more than
+// once a second, in case it doesn't take. (Apart from hook_get: no __try beside an object to destroy.)
+void bring_back(uint64_t a, uint64_t b) {
+    Slot& s = slot_of(a, b);
+    uint64_t now = GetTickCount64();
+    if (s.closed || (s.back_at && now - s.back_at <= 1000)) return;
+    s.back_at = now;
+    Op op = g_keep;
+    op.back = true;
+    op.a = a;
+    op.b = b;
+    queue_op(std::move(op));
 }
 
 uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
@@ -136,41 +193,46 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
     uint64_t r = g_get_orig(out, a, b, app);
     uint64_t id = 0;
     SEH_TRY { id = ours((const uint8_t*)out); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { id = 0; }
-    if (g_cur && a == g_cur_a && b == g_cur_b && id != g_cur && !t_busy) {
-        // Our notice is gone (an account switch, a game-launch failure took the slot...).
-        uint64_t gone = g_cur;
-        g_cur = 0;
+    Slot* s = t_busy ? nullptr : find_slot(a, b);
+    if (s && s->id && id != s->id) {
+        // Our notice is gone (a game-launch failure took the slot...).
+        uint64_t gone = s->id;
+        s->id = 0;
         if (g_listener) g_listener(gone, "gone");
     }
     if ((uint8_t*)_ReturnAddress() == g_render_ret) {
         t_rendering = id;
-        // The bar is being drawn and is free: the notice that stays comes back. Not more than once a
-        // second, in case it doesn't take.
-        if (g_keep.id && !g_cur && !t_busy && empty(out) && GetTickCount64() - g_kept_at > 1000) {
-            g_kept_at = GetTickCount64();
-            notice_show(g_keep.id, g_keep.text, g_keep.button, g_keep.colour, true);
-        }
+        t_rendering_a = a;
+        t_rendering_b = b;
+        if (g_keep.id && !t_busy && empty(out)) bring_back(a, b);
     }
     return r;
 }
 
-// The second button's click: a zero-size closure (data pointer 1); fires the notice's callback.
-void __fastcall on_button(void*, void*, void*, void*) {
-    if (g_cur && g_listener) g_listener(g_cur, "button");
+// The second button's click: a zero-size closure whose data pointer, never read through, is the notice's
+// id; fires the notice's callback.
+void __fastcall on_button(void* self, void*, void*, void*) {
+    uint64_t id = (uint64_t)self;
+    for (const Slot& s : g_slots)
+        if (id && s.id == id) {
+            if (g_listener) g_listener(id, "button");
+            return;
+        }
 }
 const void* const kButtonVtable[6] = {nullptr, (void*)0, (void*)1, (void*)&on_button, (void*)&on_button, (void*)&on_button};
 
 void* hook_new(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label) {
     uint64_t mine = t_rendering;
     t_rendering = 0;
-    if (!mine || mine != g_cur) return g_new_orig(out, id, id_len, colour, text, label);
-    void* r = g_new_orig(out, id, id_len, (uint8_t)g_cur_colour, text, label);
+    const Slot* s = mine ? find_slot(t_rendering_a, t_rendering_b) : nullptr;
+    if (!s || mine != s->id) return g_new_orig(out, id, id_len, colour, text, label);
+    void* r = g_new_orig(out, id, id_len, (uint8_t)s->colour, text, label);
     uint8_t* n = (uint8_t*)out;
-    if (!g_cur_button.empty() && n[0x58] == 0xff) {
-        uint8_t s[24];
-        if (cinder_smolstr_make(s, g_cur_button.data(), g_cur_button.size())) {
-            memcpy(n + 0x58, s, 24);
-            *(void**)(n + 0x70) = (void*)1;
+    if (!s->button.empty() && n[0x58] == 0xff) {
+        uint8_t label2[24];
+        if (cinder_smolstr_make(label2, s->button.data(), s->button.size())) {
+            memcpy(n + 0x58, label2, 24);
+            *(void**)(n + 0x70) = (void*)mine;
             *(const void**)(n + 0x78) = kButtonVtable;
         }
     }
@@ -178,11 +240,12 @@ void* hook_new(void* out, const char* id, size_t id_len, uint8_t colour, void* t
 }
 
 void hook_dismiss(void* self, void* event, void* window, void* app) {
-    if (!g_cur) return g_dismiss_orig(self, event, window, app);
-    uint64_t id = g_cur;
-    uint64_t sel[3] = {1, ((uint64_t*)self)[0], ((uint64_t*)self)[1]};
-    g_cur = 0;
-    if (id == g_keep.id) g_keep = {};
+    Slot* s = find_slot(((uint64_t*)self)[0], ((uint64_t*)self)[1]);
+    if (!s || !s->id) return g_dismiss_orig(self, event, window, app);   // Phoenix's own notice
+    uint64_t id = s->id;
+    uint64_t sel[3] = {1, s->a, s->b};
+    s->id = 0;
+    if (id == g_keep.id) s->closed = true;   // in this account; in the others it is still up
     g_clear(sel, 0, app);
     vp_log("notice: #%llu closed", (unsigned long long)id);
     if (g_listener) g_listener(id, "close");
@@ -226,16 +289,10 @@ void notice_set_listener(NoticeListener l) { g_listener = std::move(l); }
 
 void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour, bool keep) {
     if (!g_ok || !id) return;
-    std::lock_guard<std::mutex> lk(g_mu);
-    g_ops.push_back({true, id, text.substr(0, 2000), button.substr(0, 100), colour < 0 || colour > 12 ? 0 : colour, keep});
-    g_pending = true;
-    native_page_request_redraw();   // the next frame's notice lookup shows it
+    queue_op({true, id, text.substr(0, 2000), button.substr(0, 100), colour < 0 || colour > 12 ? 0 : colour, keep});
 }
 
 void notice_clear(uint64_t id) {
     if (!g_ok) return;
-    std::lock_guard<std::mutex> lk(g_mu);
-    g_ops.push_back({false, id, "", "", 0});
-    g_pending = true;
-    native_page_request_redraw();
+    queue_op({false, id, "", "", 0});
 }
