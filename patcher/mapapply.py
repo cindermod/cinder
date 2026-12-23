@@ -239,7 +239,7 @@ def check_map(m, expect, pubkey=None):
     if not pub:
         raise MapError("no public key to check the map's signature with")
     if not check_signature(m, pub):
-        raise MapError("the signature doesn't verify")
+        raise MapError("it isn't signed with the key this Cinder trusts")
     if m.get("status") not in ("verified-static", "verified", "supported"):
         raise MapError("unapproved map status")
     if _version(m.get("cinder_min")) > _client_version():

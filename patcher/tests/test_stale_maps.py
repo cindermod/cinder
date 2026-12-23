@@ -100,7 +100,7 @@ def test_a_server_cannot_roll_a_client_back(tmp_path, offered):
     with serve(str(tmp_path / "srv")) as (base, _):
         found, where, why = lookup(base, cache)
     assert found == new_map() == cached(cache) and where == str(cache / NAME)
-    assert len(why) == 1 and ("signature" if offered == "forged" else "no newer than") in why[0]
+    assert len(why) == 1 and ("signed with the key" if offered == "forged" else "no newer than") in why[0]
 
 
 def test_the_best_local_map_is_used(tmp_path):
