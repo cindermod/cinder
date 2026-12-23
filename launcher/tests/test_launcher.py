@@ -843,23 +843,30 @@ def test_set_app_access_and_files_it_cannot_read(tmp_path):
         assert open(e.config + ".broken").read() == '{"source": "X:'
         assert open(tmp_path / "install.json").read() == "{broken"
         # there, but it can't be opened: never written over
-        with mock.patch("builtins.open", side_effect=PermissionError(13, "in use")), pytest.raises(PermissionError):
-            cinder.save_app_access(True)
+        try:
+            with mock.patch("builtins.open", side_effect=PermissionError(13, "in use")):
+                cinder.save_app_access(True)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("no error for a file it could not open")
         assert json.load(open(e.config)) == {"app_access": False}
 
 
-@pytest.mark.parametrize("word, want", [("on", "auto"), ("off", False)])
-def test_set_app_access_counts_for_the_same_run(tmp_path, word, want):
+def test_set_app_access_counts_for_the_same_run(tmp_path):
     e = Env(tmp_path)
-    e.configure(app_access=want is False)
+    e.configure(app_access=False)
     seen = []
     with mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "setup_logging"), \
          mock.patch.object(cinder, "CINDER_HOME", str(tmp_path)), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
          mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")), \
          mock.patch.object(cinder, "show_notes"), \
          mock.patch.object(cinder, "launch", lambda a: seen.append(a.app_access) or setattr(a, "started", None) or 0):
-        assert cinder.main(["--build-only", "--set-app-access", word]) == 0
-    assert seen == [want] and json.load(open(e.config))["app_access"] is (word == "on")
+        assert cinder.main(["--build-only", "--set-app-access", "on"]) == 0
+        assert json.load(open(e.config))["app_access"] is True
+        assert cinder.main(["--build-only", "--set-app-access", "off"]) == 0
+        assert json.load(open(e.config))["app_access"] is False
+    assert seen == ["auto", False]
 
 
 def test_config_app_access_change_rebuilds(tmp_path):
