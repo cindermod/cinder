@@ -164,6 +164,17 @@ def test_a_recorded_download_is_marked_before_anything_goes():
     assert PS.count("'.cinder-keep'") == 2 and CPP.count('.cinder-keep"') == 2
 
 
+def test_the_exe_writes_the_settings_when_nothing_else_does():
+    """do_install: looked at before anything is unpacked or stopped, written after the watcher is stopped and before
+    anything is replaced. The pause ends once the new files are in place."""
+    cpp = CPP[CPP.index("std::wstring do_install(bool desktop) {"):]
+    cpp = cpp[:cpp.index("\n}\n")]
+    steps = ["remember_phoenix(&big, true)", "find_phoenix(S.channel)", "unpack(fresh", "stop_cinder_watcher()", "remember_phoenix(&big))",
+             "remove_tree(old)", "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
+    at = [cpp.index(s) for s in steps]
+    assert at == sorted(at), dict(zip(steps, at))
+
+
 def test_the_uninstall_entry_goes_last():
     """A file in use can stop an uninstall halfway: Windows' settings must still offer it then, with the
     record and the program it starts."""
