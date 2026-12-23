@@ -87,7 +87,8 @@ mkdirSync(stampRoot, { recursive: true });
 let n = 0, skipped = 0, failed = 0;
 for (const [name, entry] of entries) {
     if (!entry) continue;   // a C++ plugin
-    const options = pluginBuildOptions(root, entry, join(outRoot, name, "index.js"));   // tools/plugin_syntax.mjs
+    // tools/plugin_syntax.mjs; index.js.map next to it is for plugin-dev.log (core/dev_log.h) and isn't embedded
+    const options = { ...pluginBuildOptions(root, entry, join(outRoot, name, "index.js")), sourcemap: "external", sourcesContent: false };
     const key = createHash("sha256").update(JSON.stringify([esbuildVersion, options])).digest("hex");
     if (upToDate(name, key)) { skipped++; continue; }
     rmSync(join(stampRoot, `${name}.json`), { force: true });

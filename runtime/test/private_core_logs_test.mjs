@@ -139,7 +139,11 @@ for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_
     ok(`${f}: the log is opened after ${only}`, s.includes(only) && s.indexOf(open) > s.indexOf(only));
 }
 check("only one place writes an error of JavaScript, and not what it says", [/JSValue e = JS_GetException\(g_ctx\);[^}]*g_error_log\.line\(g_ctx, e, loading\);[^}]*vp_log\("js: %s: %s", where, line\.c_str\(\)\);/.test(source("core/js.cpp")),
-    /cinder_js_error\(field\(ctx, e, "name"\), field\(ctx, e, "stack"\), ours_\)/.test(source("core/error_log.h")), /\w\((?:\w+, )*"message"/.test(source("core/js.cpp") + source("core/error_log.h"))], [true, true, false]);
+    /cinder_js_error\(field\(ctx, e, "name"\), field\(ctx, e, "stack"\), ours_\)/.test(source("core/error_log.h")), /\w\((?:\w+, )*"message"/.test(source("core/js.cpp") + source("core/error_log.h").replace(/    static std::string full\([^]*?\n    \}\n/, ""))], [true, true, false]);
+// All of an error is for plugin-dev.log alone (core/dev_log.h), which is only there for who asked for it.
+check("... and all of it only goes where its author asked for it", [...source("core/js.cpp").matchAll(/^.*ErrorLog::full\(.*$/gm)].map(m => m[0].trim()),
+    ['if (g_dev_log.on()) g_dev_log.write("error: " + std::string(where) + ": " + ErrorLog::full(g_ctx, e));']);
+check("... CINDER_DEV or CINDER_JS_DIR", [source("core/js.cpp").match(/g_dev_log\.open\(/g).length, /if \(!g_dev_dir\.empty\(\) \|\| \(dev_flag && !strcmp\(dev_flag, "1"\)\)\) \{\n[^\n]*g_dev_log\.open\(/.test(source("core/js.cpp"))], [1, true]);
 // Every log is opened in one place, which looks at what is there (core/log_file.h).
 check("nobody opens a log another way", files.filter(f => f !== "core/log_file.h" && /(\b_?w?fs?open|\bofstream \w*)\s*\([^;\n]*\.log\b/i.test(source(f))), []);
 ok("the debug commands say that the log isn't to be shared", /DON'T SHARE THIS LOG/.test(source(DEBUG)) && /DON'T SHARE THIS LOG/.test(source("core/probe.cpp")));

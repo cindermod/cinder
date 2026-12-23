@@ -28,7 +28,7 @@
         [/^cannot read propert.* of (undefined|null)$|^cannot read properties of (undefined|null)/i, m => `cannot read property of ${m[1] ?? m[2]}`],
         [/^cannot set propert.* of (undefined|null)$|^cannot set properties of (undefined|null)/i, m => `cannot set property of ${m[1] ?? m[2]}`],
         // What core/js.cpp says about an import. One of Vencord's modules is named; anything else could be a path.
-        [/^Cinder has no module '(?:js\/)?([^']*?)(?:\.js)?'$/, m => VENCORD_ONLY.has(m[1]) ? `Cinder has no module ${m[1]}` : "it imports a module that Cinder doesn't have"],
+        [/^Cinder has no module '(?:js\/)?([^']*?)(?:\.js)?'$/, m => VENCORD_ONLY.has(m[1]) ? `Cinder has no module ${m[1]} (${GUIDE})` : `it imports a module that Cinder doesn't have (${GUIDE})`],
         [/^Cinder has no module /, () => "it imports a module that Cinder doesn't have"],
         [/^cannot read module /, () => "a file that it imports can't be read (Cinder only finds what is named in quotes, \"./x.js\")"],
         ...Object.entries({
@@ -73,9 +73,15 @@
     // The names of a user plugin's files (core/user_modules.h): numbers, whoever says them.
     const USER_FILE = /^(?:user plugin \d{1,5} of \d{1,5}|a user plugin)(?:, file \d{1,5})?$/;
     // loading: a file was being read, so what can't be parsed is code.
+    const GUIDE = "docs/writing-plugins.md lists what there is; tools/check-plugin.mjs names it";
+    // An import of something that a module of ours doesn't have. Only while a file is loaded: then no plugin wrote this text.
+    const noExport = text => {
+        const m = /^Could not find export '([\w$]{1,60})' in module '([^']*)'$/.exec(text), file = m && MODULES.has(m[2]) && FILES.get(m[2]);
+        return file ? `${file.slice(3, -3)} has no export ${m[1]} (${GUIDE})` : undefined;
+    };
     const errorWords = (e, loading) => {
         const name = read(e, "name"), text = read(e, "message"), status = read(e, "status"), code = read(e, "code") ?? read(read(e, "body") ?? {}, "code");
-        const reason = ours.get(e) ?? (loading && name === "SyntaxError" ? "not JavaScript, or an import of something that isn't there" : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined);
+        const reason = ours.get(e) ?? (loading && name === "SyntaxError" ? noExport(String(text)) ?? "not JavaScript, or an import of something that isn't there" : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined);
         const where = placesOf(read(e, "stack")).filter(m => FILES.has(m[1]) || USER_FILE.test(m[1])).map(m => `    at ${FILES.get(m[1]) ?? m[1]}:${m[2]}`);
         return [KINDS.has(name) ? name : "Error", ...reason ? [reason] : [], ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
             + (where.length ? `\n${where.join("\n")}` : "");
@@ -90,7 +96,14 @@
     // The last look, also for a plugin of the user's own: no ids, and of an address only the site. After that everything
     // goes until white space, or a character that no address has. A bracket and an apostrophe can be in one.
     const clean = s => s.replace(/(?<!\d)(?<!\d\.)\d{16,}/g, ":id").replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s\/?#"<>`]*@)?([\w.-]*(?::\d+)?)[^\s"<>`]*/gi, "$1$2");
+    // CINDER_DEV or CINDER_JS_DIR: the same lines with everything in them, and the plugin's name, in plugin-dev.log
+    // (core/dev_log.h). Only whoever writes a plugin has that file.
+    let dev = false, devOwner = () => null;
+    try { dev = N.devLog?.() === true; } catch { }
+    const inFull = a => isError(a) ? `${read(a, "name") ?? "Error"}: ${read(a, "message")}\n${read(a, "stack") ?? ""}`.trimEnd() + (read(a, "cause") === undefined ? "" : `\ncaused by ${inFull(a.cause)}`)
+        : typeof a === "string" ? a : json(a);
     const log = level => (...args) => {
+        if (dev) try { N.devLog(`${level}: ${devOwner() ? `[${devOwner()}] ` : ""}${args.map(inFull).join(" ")}`); } catch { }
         let line;
         try { line = clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")); } catch { line = "(a line that can't be read)"; }
         N.log(level, line);
@@ -418,6 +431,7 @@
     // code whose owner is not known runs as null, and shared modules (cinder/*, @api/*) never use
     // the global timers: their timers are unowned (__cinder.timers, cinder/timers).
     let owner = null;
+    devOwner = () => owner;
     const fnOwners = new WeakMap();   // a callback kept by a registry -> the owner it was added under
     // Runs fn(...args) with `this` = self under owner o (null: none), then restores the previous one.
     // Settings code (onChange, hidden(), disabled()) also runs while its plugin is off; it is the

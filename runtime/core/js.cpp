@@ -56,6 +56,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/js_budget.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
+#include "core/dev_log.h"
 #include "core/error_log.h"
 #include "core/user_modules.h"
 #include "core/flux_slices.h"
@@ -173,6 +174,7 @@ bool g_interrupted = false;
 
 bool is_our_file(const std::string& path) { return embedded(path) != nullptr; }
 ErrorLog g_error_log{is_our_file};   // what may be in the log of an error, under g_mu
+DevLog g_dev_log;                    // CINDER_DEV or CINDER_JS_DIR: plugin-dev.log, with all of it
 
 void log_exception(const char* where, bool loading = false) {
     JSValue e = JS_GetException(g_ctx);
@@ -182,6 +184,7 @@ void log_exception(const char* where, bool loading = false) {
     const bool interrupted = g_interrupted;
     g_deadline = js_clock_ms() + 50;
     const std::string line = g_error_log.line(g_ctx, e, loading);
+    if (g_dev_log.on()) g_dev_log.write("error: " + std::string(where) + ": " + ErrorLog::full(g_ctx, e));
     g_deadline = deadline;
     g_interrupted = interrupted;
     vp_log("js: %s: %s", where, line.c_str());
@@ -385,6 +388,11 @@ JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string text = argc > 1 ? arg_str(ctx, argv[1]) : "";
     vp_log("js %s: %s", level.c_str(), text.c_str());
     return JS_UNDEFINED;
+}
+// __native.devLog(line): a line for plugin-dev.log (core/dev_log.h), with everything in it. True when there is one.
+JSValue n_dev_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc > 0 && g_dev_log.on()) g_dev_log.write(arg_str(ctx, argv[0]));
+    return JS_NewBool(ctx, g_dev_log.on());
 }
 // __native.httpFallback(body): see cinder_js_http. Outside one, nothing. Per thread (JS runs on the
 // thread that holds the JS lock): each request's call has its own.
@@ -1136,7 +1144,7 @@ void install_native() {
         {"loadingQuotes", n_loading_quotes, 1},
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
-        {"settingsBackup", n_settings_backup, 0},
+        {"settingsBackup", n_settings_backup, 0}, {"devLog", n_dev_log, 1},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
@@ -1797,6 +1805,13 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         g_dev_dir = upath(dev);
         plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", g_dev_reload_mtime);
         vp_log("js: development mode, JS from the folder in CINDER_JS_DIR first");
+    }
+    const char* dev_flag = getenv("CINDER_DEV");
+    if (!g_dev_dir.empty() || (dev_flag && !strcmp(dev_flag, "1"))) {
+        const bool on = g_dev_log.open(user_dir.parent_path() / "plugin-dev.log", g_dev_dir,
+            [](const std::string& name) { const std::string* p = g_user_modules.path(name); return p ? *p : std::string(); });
+        vp_log("js: %s", on ? "plugin errors are in full in plugin-dev.log, which has private things in it: don't share that one"
+                            : "plugin-dev.log can't be written");
     }
     // Without cinder.js there is no __cinder to call: g_ctx is cleared again (after the scope, whose
     // promise jobs may still log through it), so every entry point sees JS plugins as off.

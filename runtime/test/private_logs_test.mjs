@@ -175,10 +175,13 @@ const PRIVATE = /\b(message|reason|stack|statusText|error|err|e|\w*([uU]rl|[cC]o
         "TypeError, not a function\n    at user plugin 3 of 5, file 2:12");
     check("code that can't be read", text(error(SyntaxError, "unexpected token 'alice'"), true), "SyntaxError, not JavaScript, or an import of something that isn't there");
     check("... after loading it is data", text(error(SyntaxError, "unexpected token 'alice'")), "SyntaxError, invalid JSON");
-    check("an import that is a path", text(error(ReferenceError, "Cinder has no module 'C:/Users/you/alice.js'"), true), "ReferenceError, it imports a module that Cinder doesn't have");
-    check("... or looks like one of Cinder's", text(error(ReferenceError, "Cinder has no module 'js/@alice/x.js'"), true), "ReferenceError, it imports a module that Cinder doesn't have");
-    check("one of Cinder's that isn't there", text(error(ReferenceError, "Cinder has no module 'js/@api/Styles.js'"), true), "ReferenceError, Cinder has no module @api/Styles");
-    check("... by a name nobody knows", ["js/@utils/alice.js", "js/@api/Styles/alice.js", "js/cinder/alice.js", "@webpack/common/alice"].map(m => text(error(ReferenceError, `Cinder has no module '${m}'`), true)).filter(t => t !== "ReferenceError, it imports a module that Cinder doesn't have"), []);
+    check("an import that is a path", text(error(ReferenceError, "Cinder has no module 'C:/Users/you/alice.js'"), true), "ReferenceError, it imports a module that Cinder doesn't have (docs/writing-plugins.md lists what there is; tools/check-plugin.mjs names it)");
+    check("... or looks like one of Cinder's", text(error(ReferenceError, "Cinder has no module 'js/@alice/x.js'"), true), "ReferenceError, it imports a module that Cinder doesn't have (docs/writing-plugins.md lists what there is; tools/check-plugin.mjs names it)");
+    check("one of Cinder's that isn't there", text(error(ReferenceError, "Cinder has no module 'js/@api/Styles.js'"), true), "ReferenceError, Cinder has no module @api/Styles (docs/writing-plugins.md lists what there is; tools/check-plugin.mjs names it)");
+    check("... by a name nobody knows", ["js/@utils/alice.js", "js/@api/Styles/alice.js", "js/cinder/alice.js", "@webpack/common/alice"].map(m => text(error(ReferenceError, `Cinder has no module '${m}'`), true)).filter(t => t !== "ReferenceError, it imports a module that Cinder doesn't have (docs/writing-plugins.md lists what there is; tools/check-plugin.mjs names it)"), []);
+    check("something that a module of Cinder's doesn't have", text(error(SyntaxError, "Could not find export 'sleepy' in module 'js/@utils/misc.js'"), true), "SyntaxError, @utils/misc has no export sleepy (docs/writing-plugins.md lists what there is; tools/check-plugin.mjs names it)");
+    check("... of another file, or said by a plugin later", [text(error(SyntaxError, "Could not find export 'alice' in module 'C:/Users/you/alice.js'"), true), text(error(SyntaxError, "Could not find export 'alice' in module 'js/@utils/misc.js'"))],
+        ["SyntaxError, not JavaScript, or an import of something that isn't there", "SyntaxError, invalid JSON"]);
     let own; try { C.definePlugin({}); } catch (e) { own = e; }
     check("Cinder's own words to an author", text(own).split("\n")[0], "Error, definePlugin: name required");
     own.message = "alice wrote this";

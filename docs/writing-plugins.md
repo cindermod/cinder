@@ -47,7 +47,11 @@ These are the steps behind those commands and how to try the result in Discord.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
-   An error is logged as its kind, a status number and the place in the code. Its text can have an address or a
+   To see everything, start Discord with `CINDER_DEV=1` (or [`CINDER_JS_DIR`](#trying-a-change-in-discord-without-a-runtime-build)):
+   `plugin-dev.log` next to it then has the full text of every error and line, with the plugin's name, from this start
+   on. With `CINDER_JS_DIR` the places are lines of your `index.tsx`. That file can have messages, names and
+   addresses in it, so it is yours alone: Cinder's reports never read it, and you shouldn't share it either.
+   In `vpcore.log` an error is logged as its kind, a status number and the place in the code. Its text can have an address or a
    piece of an answer in it, so only what the JavaScript engine itself says is there ("cannot read property of
    undefined"), without the name. The place in the code leads to that. The same goes for a thrown text or an object after the first
    text of `console.warn` and `console.error`. While you try something out, `console.log` shows objects whole.
