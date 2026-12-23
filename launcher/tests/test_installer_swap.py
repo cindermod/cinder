@@ -25,6 +25,12 @@ BOOL renamed(LPCWSTR from, LPCWSTR to, DWORD flags) {
     if (left > 0 && --left == 0) TerminateProcess(GetCurrentProcess(), 77);
     return ::MoveFileExW(from, to, flags);
 }
+// Windows' own scanner can hold a folder for a moment: what stands for deleting waits for it, like the real one
+BOOL again(const std::wstring& from, const std::wstring& to) {
+    for (int i = 0; i < 20; i++, ::Sleep(50))
+        if (::MoveFileExW(from.c_str(), to.c_str(), 0)) return TRUE;
+    return FALSE;
+}
 // T_HOLD=<file>: a program has it open from the start, and T_FREE=<n>: until the n-th time that setup waits.
 // T_LATER=<file>: a program opens it when setup waits for the third time.
 HANDLE held = INVALID_HANDLE_VALUE, later = INVALID_HANDLE_VALUE;
@@ -54,7 +60,8 @@ bool gone(const std::wstring& name) {
     auto there = [](const std::wstring& at) { return GetFileAttributesW((top + L"\\" + at).c_str()) != INVALID_FILE_ATTRIBUTES; };
     int n = 1;
     while (n < 100 && there(L"gone-" + std::to_wstring(n))) n++;
-    return !there(name) || MoveFileExW((top + L"\\" + name).c_str(), (top + L"\\gone-" + std::to_wstring(n)).c_str(), 0);
+    const std::wstring from = top + L"\\" + name, to = top + L"\\gone-" + std::to_wstring(n);
+    return !there(name) || MoveFileExW(from.c_str(), to.c_str(), 0) || again(from, to);
 }
 bool set_aside(const OpenFolder&, const std::wstring& name) { return gone(name); }
 void old_copy_goes(const OpenFolder&, const std::wstring& name) { gone(name); }
