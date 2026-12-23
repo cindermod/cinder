@@ -3,8 +3,11 @@
 After each failure: app is one whole release (or app.prev is, when the process ended between the two renames);
 "installed" is only reported when update.json says so too; and while the new release is in but not settled, the
 record, app.prev and the staged copy are all there. Then the next rounds run, and everything has to agree.
+
+On Windows only the renames fail: a virus scanner makes the whole list take half an hour there. CINDER_ALL_STEPS=1
+makes every step fail in every mode there too, goes on after a wrong one, and names them all at the end.
 """
-import os, sys
+import contextlib, os, sys
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -13,6 +16,8 @@ import faults  # noqa: E402
 import test_updater as t  # noqa: E402
 import updater  # noqa: E402
 
+ALL = os.environ.get("CINDER_ALL_STEPS") == "1"
+SHORT = os.name == "nt" and not ALL
 OLD, NEW = "0.14.0+abc", "0.15.0+def"
 PAUSED = {"paused": "phoenix-2.0.7", "source": "x"}
 UPDATED = {"source": "x", "allowed": {"2.0.7": "list"}}   # the new release lists that build (updater.unpause)
@@ -80,30 +85,51 @@ def check(h, where, rc=None, ended=False):
             assert f.read() in (b"# install.ps1 old", b"# install.ps1 0.15.0"), where
 
 
+def chosen(name, steps, hits, short):
+    """(mode, number, step) of every fault to make. After each mode it says how many there were (pytest -s shows it).
+    hits: the caller adds one for each fault that was reached. short(mode, step): whether the short list has it."""
+    for mode in faults.MODES:
+        every = [(n, step) for n, step in enumerate(steps, 1) if mode != "half" or step.startswith("write ")]
+        some = [(n, step) for n, step in every if not SHORT or short(mode, step)]
+        before = len(hits)
+        for n, step in some:
+            yield mode, n, step
+        print(f"\nSTEPS {name}, {mode}: {len(some)} of {len(every)} tried, {len(hits) - before} reached", flush=True)
+
+
+@contextlib.contextmanager
+def noted(wrong, where):
+    try:
+        yield
+    except Exception as e:
+        if not ALL:
+            raise
+        wrong.append(where)
+        print(f"\nWRONG {where}: {e!r}", flush=True)
+
+
 def every_step(exit_code):
-    h = home()
+    h, hits, wrong = home(), [], []
     with mock.patch.object(updater.time, "sleep", lambda s: None):
         steps = faults.count(h.dir, lambda: apply(h, exit_code))
         check(h, "no failure", ended=exit_code == 0)
         assert len(steps) > 15, steps
-        for mode in faults.MODES:
-            for n, step in enumerate(steps, 1):
-                if mode == "half" and not step.startswith("write "):
-                    continue
-                if os.name == "nt" and not (mode == "rest" and step.startswith("replace ")):
-                    continue   # (a virus scanner makes the whole list take half an hour there: only the renames)
+        for mode, n, step in chosen(f"exit {exit_code}", steps, hits, lambda mode, step: mode == "rest" and step.startswith("replace ")):
+            where = f"exit {exit_code}, {mode}, step {n}: {step}"
+            with noted(wrong, where):
                 h, rc = home(), None
                 with faults.Faults(h.dir, n, mode) as f:
                     try:
                         rc = apply(h, exit_code)
                     except OSError:
                         pass   # reported: --apply-update ends with an error
-                where = f"exit {exit_code}, {mode}, step {n}: {step}"
                 if not f.hit:
                     continue   # (a retry took another way)
+                hits.append(where)
                 check(h, where, rc)
                 next_rounds(h)
                 check(h, where + ", afterwards", ended=True)
+    assert not wrong, wrong
     return steps
 
 
@@ -116,7 +142,7 @@ def test_every_step_of_an_update_that_cannot_patch():
 
 
 def test_every_step_of_an_update_the_patcher_gives_up():
-    if os.name == "nt":
+    if SHORT:
         return
     every_step(updater.EXIT_REPORTED)
 
@@ -208,25 +234,24 @@ def test_a_found_release_that_cannot_be_recorded():
 
 
 def test_every_step_of_a_newer_download():
-    h = home()
+    h, hits, wrong = home(), [], []
     h.request("check")
     with mock.patch.object(updater.time, "sleep", lambda s: None):
         steps = faults.count(h.dir, lambda: newer(h, 1e9))
         check_downloads(h, "no failure")
         assert len(steps) > 15, steps
-        for mode in faults.MODES:
-            for n, step in enumerate(steps, 1):
-                if mode == "half" and not step.startswith("write "):
-                    continue
-                if os.name == "nt" and not (mode == "rest" and step.startswith("replace ")
-                                            or mode == "once" and step == "write update.json.lock"):   # (each record)
-                    continue
+        for mode, n, step in chosen("download", steps, hits, lambda mode, step: mode == "rest" and step.startswith("replace ")
+                                    or mode == "once" and step == "write update.json.lock"):   # (each record)
+            where = f"download, {mode}, step {n}: {step}"
+            with noted(wrong, where):
                 h = home()
                 h.request("check")
                 with faults.Faults(h.dir, n, mode) as f:
                     newer(h, 1e9)
                 if f.hit:
-                    check_downloads(h, f"{mode}, step {n}: {step}")
+                    hits.append(where)
+                    check_downloads(h, where)
+    assert not wrong, wrong
 
 
 def test_a_pause_that_cannot_be_put_back_is_not_forgotten():
