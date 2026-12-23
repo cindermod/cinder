@@ -45,9 +45,11 @@ open at the end. See [Modes](#modes) to override that choice.
 
 | System | Command |
 |---|---|
-| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli` |
-| Fedora | `sudo dnf install curl python3 tar brotli` |
-| Arch | `sudo pacman -S --needed curl python tar brotli` |
+| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli openssh-client` |
+| Fedora | `sudo dnf install curl python3 tar brotli openssh` |
+| Arch | `sudo pacman -S --needed curl python tar brotli openssh` |
+
+`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
@@ -155,7 +157,7 @@ pure Python, the same bytes for the same inputs).
 
 The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
-(`python3`, `python3-brotli | brotli`, `curl | wget`, `tar`, `zenity`), so the installer never has to ask for
+(`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`), so the installer never has to ask for
 sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
@@ -602,26 +604,25 @@ the draft and the `/dl` upload are published by hand.
    - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
      (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
      it with `CINDER_ALLOW_LOCAL=1` (see below).
-5. **Draft**, from a clean worktree of main (the everyday checkout has untracked files, which stop a
+5. **Sign** the tested `/dl` folder (docs/updater.md, "Signing a release"): `python install/sign_release.py look ../rel/dl`
+   prints its code, `python install/sign_release.py sign ../rel/dl --tested CODE` signs it.
+6. **Draft**, from a clean worktree of main (the everyday checkout has untracked files, which stop a
    draft), into a new out folder:
 
    ```
    git worktree add ../cinder-release origin/main && cd ../cinder-release
-   set -- $(python -c 'import json, sys
-   m = json.load(open("../rel/dl/manifest.json"))
-   sys.stdout.write("--released " + m["released"] + (" --min-updater " + m["min_updater"] if m.get("min_updater") else ""))')
-   [ $# -ge 2 ] && echo "$@" && GITHUB_TOKEN=... python tools/release.py "$@" --new-maps ../rel/maps --dist ../rel/dist --out ../rel/draft --draft
-   cmp ../rel/dl/manifest.json ../rel/draft/dl/manifest.json && cmp ../rel/dl/manifest.txt ../rel/draft/dl/manifest.txt
+   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --new-maps ../rel/maps --out ../rel/draft --draft --signed ../rel/dl --tested CODE
    ```
 
-   The options come from the manifest that was tested, so the time and `--min-updater` can't be forgotten. The two `cmp`
-   say nothing when the draft is what was tested. If they differ, delete the draft and find out why: another commit or
-   other files.
+   It takes the time and `--min-updater` from the signed release, makes the release again and stops when a byte differs
+   from the signed one: another commit or other files. `manifest.json`, `manifest.txt` and their signatures become assets
+   as well, so GitHub and `/dl` have the same list. An older CinderInstaller.exe finds the release through them.
 
    The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs
    `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
    before anything is created when:
+   - `--signed` isn't the folder with that code, isn't signed with Cinder's key, or isn't the release made here;
    - `--version`, `--build`, `CINDER_VERSION` or `CINDER_BUILD_HASH` is given (a draft's version always
      comes from the commit titles), or the version is 0.0.0;
    - `git status` shows changes or untracked files (`--dist`, `--out`, `--dl-out` and the `--asset`
@@ -638,26 +639,24 @@ the draft and the `/dl` upload are published by hand.
    release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
    one back to check its size and SHA-256. A mismatch names the file and exits 1: delete the draft on
    GitHub and run it again.
-6. **Publish, by hand**:
+7. **Publish, by hand**:
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
      The website has no download button yet; https://cinder.inimi.dev/dl/ shows the page from step 3.
    - The one-line installers and Cinder's updater read only the `/dl` tree
-     (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`). Updating from
-     GitHub's `releases/latest/download` links is not supported, so a release is not out for
-     existing installs until the `/dl` tree is uploaded.
+     (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`), so a release is
+     not out for existing installs until the `/dl` tree is uploaded. CinderInstaller.exe reads only the
+     newest published GitHub release (docs/updater.md). It doesn't see drafts and pre-releases.
    - Keep a copy of the `/dl` tree that is online now, so it can be put back as a whole. Files that are
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
      (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
-     which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
+     which is harmless). HTTPS only. The folder has to be signed first (docs/updater.md, "Signing a release").
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
 
-For a GitHub release, add `--flat` (every file at the top of `out/`, each `url` its bare name) and
-upload everything in `out/` as the release's assets; the base URL is then
-`https://github.com/<owner>/<repo>/releases/latest/download` (anonymous downloads need a public
-repository). `--notes FILE` and `--notes-url URL` add a short changelog and the release page to
+`make_manifest.py --flat` puts every file at the top of `out/`, each `url` its bare name. Cinder's releases don't
+use it: that list would be another one than `/dl`'s, with a signature of its own. `--notes FILE` and `--notes-url URL` add a short changelog and the release page to
 `manifest.json` for the update notice (`docs/updater.md`).
 
 ## Tests (no system changes)
@@ -672,6 +671,7 @@ pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]  
 sh install/tests/test_uninstall_keeps.sh                                                # what stays when something cannot be put back
 sh installer/mac/tests/uninstall_keeps.sh                                              # the same for Cinder Installer.app (macOS)
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back
+pwsh -File install/tests/test_uninstall_setup.ps1                                      # an uninstall after a setup that was cut off
 ```
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).

@@ -462,9 +462,16 @@ def test_idle_wakes_for_a_request_and_for_a_staged_restart_only(tmp_path):
         d = paths.stage("0.15.0")
         os.makedirs(os.path.join(d, "app"))
         open(os.path.join(d, "app", "Cinder.exe"), "w").close()
-        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0", "build": "0.15.0+old"})
-        assert cinder.idle(0.3, step=0.1) is None                # another build than update.json's: not that stage
-        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0", "build": "0.15.0"})
+        stage = os.path.join(d, "staged.json")
+        offer = {"version": "0.15.0", "build": "0.15.0"}
+        cinder.updater.write_json(stage, offer)
+        assert cinder.idle(0.3, step=0.1) is None                # predates verification
+        cinder.updater.write_json(stage, dict(offer, trust="retired key"))
+        assert cinder.idle(0.3, step=0.1) is None                # verified under a different key
+        offer["trust"] = cinder.updater.RELEASE_KEY
+        cinder.updater.write_json(stage, dict(offer, build="0.15.0+old"))
+        assert cinder.idle(0.3, step=0.1) is None                # another build
+        cinder.updater.write_json(stage, offer)
         assert cinder.idle(10, step=0.1) == "restart"
         cinder.updater.write_json(paths.request, {"action": "check"})
         assert cinder.idle(10, step=0.1) == "request"
@@ -1643,8 +1650,7 @@ def test_use_channel_moves_the_launcher_files():
 
 def test_the_paused_update_question_writes_an_install_request_only_on_yes(tmp_path):
     # updater.tick's ask() while Cinder is paused: a window on its own thread; Yes is an "install"
-    # request naming the release and Discord build shown, No writes nothing (the release manifest
-    # is not signed yet).
+    # request naming the release and Discord build shown, No writes nothing.
     home = str(tmp_path / "home")
     os.makedirs(home)
     request = os.path.join(home, "update-request.json")

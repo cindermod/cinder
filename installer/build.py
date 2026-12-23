@@ -210,7 +210,8 @@ def main():
                 'rc /nologo installer.rc || exit /b 1\n'
                 'cl /nologo /O2 /MT /EHsc /std:c++20 /DUNICODE /D_UNICODE ..\\installer.cpp installer.res '
                 '/Fe:CinderInstaller.exe /link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /WX '
-                'delayimp.lib /DELAYLOAD:dwmapi.dll /DELAYLOAD:cabinet.dll /DELAYLOAD:gdiplus.dll || exit /b 1\n')
+                'delayimp.lib /DELAYLOAD:dwmapi.dll /DELAYLOAD:cabinet.dll /DELAYLOAD:gdiplus.dll '
+                '/DELAYLOAD:winhttp.dll /DELAYLOAD:bcrypt.dll || exit /b 1\n')
     subprocess.run(["cmd", "/c", script], check=True)
     exe = os.path.join(OUT, "CinderInstaller.exe")
     print(f"built {exe} ({os.path.getsize(exe) // 1024} KiB, {n} files, version {ver})")
