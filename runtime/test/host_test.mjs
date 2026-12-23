@@ -66,11 +66,14 @@ for (const [platform, want] of [["linux", [false, false, true]], ["macos", [fals
 {
     // The core loads cinder.js before its hooks go in, and says so when they are (core/js.cpp cinder_js_start).
     let hooked = false;
-    const C = bootCinder({ ...base, composerAtEnter: () => hooked, serverMenus: () => hooked });
+    const C = bootCinder({ ...base, composerAtEnter: () => hooked, serverMenus: () => hooked }, { hooksOut: true });
     const before = ["message.cancel", "menu.guild"].map(C.host.state);
     hooked = true;
     C.hostReady();
-    check("what depends on a hook is known once the hooks are in", [before, ["message.cancel", "menu.guild"].map(C.host.state)], [["no", "no"], ["yes", "yes"]]);
+    check("what depends on a hook is known once the hooks are in", [before, ["message.cancel", "menu.guild"].map(C.host.state)], [["starting", "starting"], ["yes", "yes"]]);
+    hooked = false;
+    C.hostReady();
+    check("... and no when they didn't go in", ["message.cancel", "menu.guild"].map(C.host.state), ["no", "no"]);
 }
 {
     const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, client: "phoenix" }) }, { without: ["toast", "keyWant"] });

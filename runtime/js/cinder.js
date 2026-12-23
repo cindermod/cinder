@@ -206,6 +206,9 @@
     //   and has every plugin's C++.
     // hostInfo().off: what this version of Discord broke, turned off until Cinder is updated
     // (core/broken.h): { plugins: { name: why }, features: { name: why } }. Those features are "missing".
+    // hooksIn: the desktop core's hooks are in (hostReady), so it can say what works through them. Until
+    // then that is "starting": describe() runs before, and what it says is off stays off for the session.
+    let hooksIn = false;
     let hostInfo = null, listedStates = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map();
     const whyMap = v => new Map(v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v).filter(([, why]) => typeof why === "string") : []);
     function deepFreeze(v) {
@@ -231,13 +234,13 @@
         if (featureState["message.cancel"] === "yes") {
             let on = false;
             try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
-            featureState["message.cancel"] = on ? "yes" : "no";
+            featureState["message.cancel"] = on ? "yes" : hooksIn ? "no" : "starting";
         }
         // And the menu of a server takes entries only where ui/nav_menus.cpp found it.
         if (featureState["menu.guild"] === "yes") {
             let on = false;
             try { on = N.serverMenus() === true; } catch (e) { report("serverMenus", e); }
-            featureState["menu.guild"] = on ? "yes" : "no";
+            featureState["menu.guild"] = on ? "yes" : hooksIn ? "no" : "starting";
         }
     }
     readHost();
@@ -2467,7 +2470,7 @@
         },
         // The desktop core's hooks are in (core/js.cpp cinder_js_start): some of its answers come from
         // them. It starts the plugins next.
-        hostReady() { readHost(); },
+        hostReady() { hooksIn = true; readHost(); },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.

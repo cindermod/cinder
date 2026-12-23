@@ -87,6 +87,27 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
 }
 
 {
+    // The core reads describe() before its hooks are in, and a plugin that is off there stays off: one whose
+    // server menu is still to come isn't.
+    let hooked = false;
+    const C = bootCinder({
+        hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64", off: { features: { "menu.message": "x" } } }),
+        pluginEnabled: () => true, serverMenus: () => hooked,
+    }, { hooksOut: true });
+    await bundle({ ts: `
+        import definePlugin from "@utils/types";
+        definePlugin({ name: "Menus", description: "d", authors: [], contextMenus: { message() {}, "guild-context"() {} } });
+    ` }, { imports: BOOT_IMPORTS });
+    const off = () => "off" in JSON.parse(C.describe())[0];
+    const before = off();
+    C.hostReady();
+    const without = off();
+    hooked = true;
+    C.hostReady();
+    check("a plugin with a menu that works isn't off, also before the hooks are in", [before, without, off()], [false, true, false]);
+}
+
+{
     const { offText } = await bundle("cinder/offNotice");
     const many = Array.from({ length: 7 }, (_, i) => ({ name: `P${i}`, protects: i === 6 ? "file names" : "" }));
     check("many: shortened, but what isn't protected is always named", offText(many),

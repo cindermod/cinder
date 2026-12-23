@@ -132,6 +132,7 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
             return started = start.apply(this, args);
         };
         try {
+            C.hostReady();   // as the desktop core, before it starts the plugins
             C.sync();
             try { await settle(C, started); }
             catch (e) { if (!offline.has(e)) throw e; }
