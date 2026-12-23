@@ -1377,6 +1377,9 @@ def git_version(src):
         return "unknown"
 
 
+LICENSE_TEXTS = ("LICENSE", "THIRD_PARTY_NOTICES.md")   # in the bundle and the checkout, next to patcher/
+
+
 def copy_app(root, runtime, scanner):
     """libcinder.so, cinder-scan and the patcher (app_modules) into <root>/app, replaced as a whole."""
     app = app_dir(root)
@@ -1404,6 +1407,9 @@ def copy_app(root, runtime, scanner):
         sys.exit(cannot_run(os.path.join(app, SCANNER)) + f" ({root} has to allow running programs)")
     with open(os.path.join(new, "VERSION"), "w") as f:
         f.write(git_version(REPO) + "\n")
+    for name in LICENSE_TEXTS:   # they belong with the programs: the bundle they came in is deleted
+        if os.path.isfile(os.path.join(REPO, name)):
+            shutil.copy2(os.path.join(REPO, name), new)
     old = app + ".old"
     shutil.rmtree(old, ignore_errors=True)
     if os.path.isdir(app):
@@ -1930,7 +1936,7 @@ def our_files(folder):
         if os.path.isdir(folder) and not os.path.islink(folder):
             names = [n for n in sorted(os.listdir(folder)) if RUNTIME_SAID.fullmatch(n)] + names
     else:
-        names = [SCANNER, "VERSION"]
+        names = [SCANNER, "VERSION", *LICENSE_TEXTS]
         modules, cache = our_modules(folder), os.path.join(folder, "patcher", "__pycache__")
         names += [f"patcher/{m}.py" for m in sorted(modules)]
         if os.path.isdir(cache) and not os.path.islink(cache):

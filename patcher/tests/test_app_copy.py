@@ -25,6 +25,8 @@ def test_the_copied_patcher_starts():
         r = subprocess.run([sys.executable, os.path.join(app, "patcher", "linux.py"), "--help"],
                            capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, r.stderr
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):    # an uninstall deletes them too
+            assert os.path.getsize(os.path.join(app, name)) and os.path.join(app, name) in linux.our_files(app)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
