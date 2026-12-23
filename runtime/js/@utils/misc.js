@@ -22,3 +22,18 @@ export function redrawChannelNames() {
     const N = globalThis.__native;
     if (N.channelListRows?.() !== 0) N.requestRedraw?.();
 }
+export const isPluginDev = () => false, shouldShowContributorBadge = () => false;   // (Cinder has no list of Vencord's authors)
+export const identity = value => value;
+export function isObjectEmpty(obj) { return !Object.keys(obj).length; }
+export function parseUrl(url) { try { return new URL(url); } catch { return null; } }
+export function interpolateIfDefined(strings, ...args) { return args.some(a => a == null) ? "" : String.raw({ raw: strings }, ...args); }
+export function tryOrElse(func, fallback) {
+    try {
+        const res = func();
+        return res instanceof Promise ? res.catch(() => fallback) : res;
+    } catch { return fallback; }
+}
+export function removeFromArray(arr, predicate) {
+    const i = arr.findIndex(predicate);
+    if (i !== -1) arr.splice(i, 1);
+}

@@ -5,6 +5,7 @@
  */
 
 // Vencord: src/api/Settings.ts
+import { noFunction } from "cinder/missing";
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 export const definePluginSettings = C.definePluginSettings;
@@ -59,6 +60,13 @@ export function setUiElement(kind, id, enabled) {
     all[kind] = { ...all[kind], [id]: { ...all[kind]?.[id], enabled } };
     N.settingSet("Cinder", "uiElements", JSON.stringify(all));
 }
+// Vencord's settings without defaults, and the store around them. Here a change is saved when it is made.
+export const PlainSettings = Settings;
+export const SettingsStore = {
+    store: Settings, plain: Settings, markAsChanged() { },
+    addChangeListener: noFunction("SettingsStore.addChangeListener"), removeChangeListener() { },
+    addGlobalChangeListener: noFunction("SettingsStore.addGlobalChangeListener"), removeGlobalChangeListener() { },
+};
 export function useSettings() { return Settings; }
 
 // Vencord: migratePluginSettings(name, ...oldNames). For a renamed plugin: when there are no

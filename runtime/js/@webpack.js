@@ -9,6 +9,7 @@
 // and does nothing (calls return undefined, properties are further stand-ins).
 import * as Stores from "cinder/stores";
 import * as Common from "@webpack/common";
+import { inventory } from "cinder/missing";
 
 const missing = new Set();
 function stub(what) {
@@ -32,7 +33,7 @@ export const filters = {
 export const find = (filter, opts) => undefined;
 export const findAll = () => [];
 export const findBulk = (...f) => f.map(() => undefined);
-export const findByProps = (...props) => Object.values({ ...Stores, ...Common }).find(m => m && typeof m === "object" && props.every(p => m[p] !== undefined)) ?? stub(`findByProps(${props.join(",")})`);
+export const findByProps = (...props) => Object.values({ ...Stores, ...Common }).find(m => m && typeof m === "object" && !inventory.has(m) && props.every(p => m[p] !== undefined)) ?? stub(`findByProps(${props.join(",")})`);
 export const findByPropsLazy = findByProps;
 export const findByCode = (...code) => stub(`findByCode(${code.join(",")})`);
 export const findByCodeLazy = findByCode;
@@ -55,3 +56,5 @@ export const waitFor = () => { };
 export const onceReady = Promise.resolve();
 export const search = () => ({});
 export const wreq = undefined, cache = {};
+export const DefaultExtractAndLoadChunksRegex = /(?!)/;   // (there are no chunks: it matches nothing)
+export const findModuleId = () => null, findModuleFactory = () => null, extract = () => null;
