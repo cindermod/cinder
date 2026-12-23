@@ -1182,6 +1182,10 @@ C.navMenuProps = (navId, a, b) => {
         }
         case "guild-context":
             return { guild: guilds.get(a) ?? { id: a } };
+        case "search-result": {   // a message in the search results (with FullSearchContext on)
+            const message = C.findMessage(a) ?? { id: a, channel_id: b };
+            return { message, channel: channels.get(b) ?? { id: b } };
+        }
         case "dev-context":   // Phoenix's role menu (a role in a profile): Vencord passes the id alone
             return { id: a };
         case "expression-picker": {   // the emoji picker's menu; a = custom emoji id ("0": a standard one), b = animated

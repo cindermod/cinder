@@ -507,13 +507,15 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   plugin's settings then say "This plugin hides: edit, reply", and it can hide nothing else there.
 - `contextMenus: { "user-context"(children, props) {...} }`, and `"channel-context"`,
   `"gdm-context"`, `"guild-context"`, `"expression-picker"`, `"dev-context"`, `"user-profile-actions"`
-  (also through `addContextMenuPatch`): the user menu (members, avatars, DM list), a server
+  and `"search-result"` (also through `addContextMenuPatch`): the user menu (members, avatars, DM list), a server
   channel's menu, a group DM's menu, the server icon's menu, the emoji picker's menu, and a
   profile's "..." menu (Share Profile, Copy User Info; `{ user, guildId }`). Props as Vencord's: `{ user, guildId }` (no
   guild outside servers), `{ channel, guild }`, `{ channel }`, `{ guild }`, from Cinder's stores
   (`{ id }` alone when it has not seen them). For the emoji picker there is no DOM element:
   `{ target: { dataset: { type: "emoji", id, name, animated }, firstChild: { src } } }`, where `src`
   is the emoji's CDN URL; a standard emoji has an empty `id` and `name` (Phoenix does not say which).
+  `"search-result"` is the menu of a message in the search results, with `{ message, channel }`, while
+  FullSearchContext is on. The items of the message menu are in it by themselves.
 - `ContextMenuApi.openContextMenu(event, () => <Menu.Menu ...>...</Menu.Menu>)` (from `@webpack/common`),
   in an element's `onContextMenu`: opens the menu as a Phoenix menu where the element
   was clicked. Its `Menu.MenuItem`s (nested ones flattened as "Parent: Child") become plain items
