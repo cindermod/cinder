@@ -133,6 +133,29 @@ def test_a_discord_that_is_known_not_to_work_is_not_supported():
     assert updater.good_builds(d) == ["2.0.7"]
 
 
+def test_a_discord_for_arm_is_not_the_one_a_release_lists():
+    """It has the same version number as the x64 one. Nothing is offered or installed for it, also what is downloaded already."""
+    for paused in (None, "2.0.7"):
+        for mode in ("auto", "notify"):
+            h, asked = Home(mode=mode), []
+            if paused:
+                h.cfg["paused"] = paused
+            h.paths.arm = True
+            assert h.tick(Web(unlisted="try"), ask=asked.append) is None
+            assert asked == [] and h.started == [] and h.state()["state"] == "available"
+            assert h.state()["error"] == "Cinder 0.15.0 does not support Windows on ARM yet." and not os.path.exists(h.paths.updates)
+    h = Home(mode="notify")
+    h.tick(Web())
+    h.request("install", version="0.15.0", build="0.15.0+def")
+    h.tick(Web(), procs={5: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")})   # (open: it waits)
+    assert h.state()["state"] == "staged"
+    h.paths.arm = True
+    assert h.tick(Web()) is None and h.started == [] and h.state()["state"] == "available"
+    h.paths.arm = False   # and the x64 one as before
+    h.request("install", version="0.15.0", build="0.15.0+def")
+    assert h.tick(Web(), now=time.time() + 10 ** 6) == "exit"
+
+
 def test_a_discord_that_runs_from_a_map_needs_no_entry_in_the_list(tmp_path):
     m = Web(discord=["2.0.7"]).manifest
     m["discord"]["windows-x86_64"]["builds"]["2.0.9"] = {"status": "bad"}

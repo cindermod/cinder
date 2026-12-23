@@ -1822,6 +1822,7 @@ def update_round(a, cfg, name):
     paths = updater.Paths(CINDER_HOME)
     record = load_config(paths.record)
     discord = name.removeprefix("phoenix-") if name else None
+    paths.arm = bool(name) and buildinfo.is_arm64(os.path.join(a.source, name))
     try:
         return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid(),
                             ask=ask_paused_update)

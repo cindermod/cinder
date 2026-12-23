@@ -65,6 +65,8 @@ def _warn(msg, *args):
 
 
 class Paths:
+    arm = False   # not a path: the Discord there is now is the one for Windows on ARM (cinder.update_round), which no release is for yet
+
     def __init__(self, home):
         self.home = home
         self.app = os.path.join(home, "app")
@@ -453,7 +455,11 @@ def known_bad(paths, cfg, record, opener=open_url):
 
 def staged_supports(paths, s, discord_build):
     """supports() and runs_from_map() for a downloaded release, by its staged.json."""
-    if not discord_build or discord_build in s["discord_builds"]:
+    if not discord_build:
+        return True
+    if paths.arm:   # (the list is for x64, and the versions have the same numbers)
+        return False
+    if discord_build in s["discord_builds"]:
         return True
     if discord_build in (s.get("discord_bad") or ()):
         return False
@@ -834,6 +840,8 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st["state"] = "idle"
     elif given_up(st, latest, discord_build):
         st.update(state="idle", error=f"Cinder {latest} did not work with Discord {discord_build or ''}. Cinder rolled back to the previous version and will wait for an update to either app.")
+    elif discord_build and paths.arm:
+        st.update(state="available", error=f"Cinder {latest} does not support Windows on ARM yet.")
     elif not supports(m, discord_build) and not runs_from_map(paths, m, discord_build):
         st.update(state="available", error=f"Cinder {latest} does not yet list Discord {discord_build} as supported.")
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
