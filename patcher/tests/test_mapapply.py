@@ -831,13 +831,24 @@ def test_destination_escape_is_refused_before_any_writes(tmp_path):
     src, dst = tmp_path / "source", tmp_path / "dest"
     install(src)
     dst.mkdir()
+    link = dst / "modules"
+    before = {p.relative_to(src): p.read_bytes() for p in src.rglob("*") if p.is_file()}
     try:
-        (dst / "modules").symlink_to(src, target_is_directory=True)
+        link.symlink_to(src, target_is_directory=True)
     except OSError:
-        pytest.skip("directory links unavailable")
-    with pytest.raises(mapapply.MapError, match="outside"):
-        mapapply.apply_map(make_map()[0], src, pubkey=PUB, out_dir=dst)
-    assert not (dst / "Discord.exe").exists()
+        if os.name != "nt":
+            pytest.skip("directory links unavailable")
+        import _winapi
+        _winapi.CreateJunction(str(src), str(link))      # needs no rights, unlike a symbolic link
+    try:
+        assert os.path.samefile(link, src)
+        with pytest.raises(mapapply.MapError, match="outside"):
+            mapapply.apply_map(make_map()[0], src, pubkey=PUB, out_dir=dst)
+        assert os.listdir(dst) == ["modules"]
+        assert {p.relative_to(src): p.read_bytes() for p in src.rglob("*") if p.is_file()} == before
+    finally:
+        (os.rmdir if os.name == "nt" else os.unlink)(link)      # the link alone, never what it leads to
+    assert src.is_dir()
 
 
 def test_deep_map_falls_back(tmp_path):
