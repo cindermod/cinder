@@ -72,7 +72,7 @@ const KNOWN = {
     "platform/mac/ui_inject_mac.cpp": ["name"],
     "plugins/alwaysTrust/native.cpp": ["fmt"],
     "plugins/imageLink/native.cpp": ["what"],
-    "plugins/messageLogger/logger.cpp": ["method.c_str()", "key"],   // key: the name of one of its settings
+    "plugins/messageLogger/logger.cpp": ["method.c_str()", "ignore_setting"],   // key: the name of one of its settings
     "plugins/messageLogger/render.cpp": ["name"],
     "plugins/noSystemBadge/native.cpp": ["base"],
     "plugins/noUnblockToJump/native.cpp": ["text"],

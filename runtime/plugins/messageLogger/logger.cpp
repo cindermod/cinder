@@ -87,11 +87,11 @@ bool log_deletes() { return opt("logDeletes", opt("showDeleted", true)); }
 bool log_edits() { return opt("logEdits", true); }
 bool edits_in_content() { return opt("editsInContent", false); }
 // Says once per start that an ignore setting can't be read: else nobody sees why nothing is logged. Never its value.
-void say_unreadable(const char* key) {
+void say_unreadable(const char* ignore_setting) {
     static std::mutex mu;
     static std::unordered_set<std::string> said;
     std::lock_guard<std::mutex> lk(mu);
-    if (said.insert(key).second) vp_log("msglog: what is saved for MessageLogger.%s can't be read, so all it could mean is ignored", key);
+    if (said.insert(ignore_setting).second) vp_log("msglog: what is saved for MessageLogger.%s can't be read, so all it could mean is ignored", ignore_setting);
 }
 // Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids. A saved list that can't be
 // read lists everyone: who should have been ignored isn't known, and logging them can't be taken back.
