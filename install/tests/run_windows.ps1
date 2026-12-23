@@ -59,6 +59,9 @@ $runs = [ordered]@{
     # -Purge with the Discord Cinder downloaded kept: recorded with a backslash at the end, and in a folder of its own
     'win-purge'        = @('-Uninstall', '-Purge', '-Yes', '-TestHome', (Join-Path $Out 'home-windows-purge'))
     'win-purge-in'     = @('-Uninstall', '-Purge', '-Yes', '-TestHome', (Join-Path $Out 'home-windows-purge-in'))
+    # -Dir in Cinder's own folder: refused, and with nobody to ask the normal place is used; elsewhere it is taken
+    'win-dir-own'      = @('-Yes', '-Dir', (Join-Path $Fixtures 'home-windows-empty\AppData\Local\Cinder\app\discord'), '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
+    'win-dir-else'     = @('-Yes', '-Dir', (Join-Path $Out 'my discord'), '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     # a patch map named in CINDER_MAP_URL: the log says it is used if it verifies, else the scan
     'win-map'          = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     # killed between Put-App's two renames: app\ is missing, the old Cinder is app.old; it goes back
@@ -227,6 +230,10 @@ Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder 
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
 Lacks 'win-update' @("Download Discord's new app")
 Has 'win-no-phoenix' @('Dry run: this downloads Cinder (', ") and Discord's app (", 'into a temporary folder,')
+Has 'win-dir-own' @("in Cinder's own folder, where Cinder replaces and deletes files.", 'It goes to %LOCALAPPDATA%\Cinder\phoenix instead.')
+Has 'win-dir-own' @('\AppData\Local\Cinder\phoenix and move the unpacked Phoenix to') 'log'
+Lacks 'win-dir-else' @("Cinder's own folder", "can't tell")
+Has 'win-dir-else' @('\my discord and move the unpacked Phoenix to') 'log'
 Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
 Has 'win-channel' @("Download Discord's new app from Discord")
 foreach ($name in 'win-replace', 'win-no-phoenix', 'win-alongside') {

@@ -21,7 +21,8 @@
 #                  (or \canary), Discord PTB's own install (%LOCALAPPDATA%\DiscordPTB) as its Phoenix,
 #                  "Cinder PTB" in the Start Menu, and never Discord's shortcuts or discord:// links.
 #                  Its own install.ps1 (in that folder) knows its channel.
-#   -Dir DIR       where a downloaded Phoenix goes (default %LOCALAPPDATA%\Cinder\phoenix)
+#   -Dir DIR       where a downloaded Phoenix goes (default %LOCALAPPDATA%\Cinder\phoenix; no other
+#                  folder in %LOCALAPPDATA%\Cinder)
 #   -Gate Open|Leave   let you in where Discord shows "No Access", on the versions of Discord Cinder
 #                  can do that on, or leave that page alone. Without it: asked, else the last choice, else Open
 #   -Desktop       also a desktop shortcut
@@ -1212,6 +1213,7 @@ function Choose-Phoenix {
     if ($script:PhxOwned -and $offers[$pick - 1].Version -eq $script:PhxVersion) { Log "Phoenix build: keeping $($script:PhxVersion)"; return }
     Log "Phoenix build: $($offers[$pick - 1].Label)"
 
+    Check-Dir
     $script:PickPhx = $offers[$pick - 1]
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
     $script:WantPhoenix = $true
@@ -1293,6 +1295,79 @@ function Stage-App([string]$Zip) {
         $script:AppStage = $stage
     }
     return $stage
+}
+
+# The folder $Path is once links, short names and other drive letters are followed. What isn't there yet stays as
+# it is written. $null: can't tell.
+function Real-Folder([string]$Path) {
+    try {
+        if (-not ('CinderInstall.Folder' -as [type])) {
+            Add-Type -Namespace CinderInstall -Name Folder -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle file, System.Text.StringBuilder path, uint size, uint flags);
+// null: it can't be opened
+public static string Final(string folder) {
+    using (var h = CreateFileW(folder, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+        if (h.IsInvalid) return null;
+        var path = new System.Text.StringBuilder(32768);
+        uint n = GetFinalPathNameByHandleW(h, path, 32768, 0);
+        return n == 0 || n >= 32768 ? null : path.ToString();
+    }
+}
+'@
+        }
+        $at = [IO.Path]::GetFullPath(($Path -replace '^\\\\\?\\(?=[A-Za-z]:)', '')).TrimEnd('\')
+        $rest = ''
+        while ($at) {
+            $real = [CinderInstall.Folder]::Final("$at\")
+            if ($real) { return ($real -replace '^\\\\\?\\(?=[A-Za-z]:)', '').TrimEnd('\') + $rest }
+            # there, but no folder that opens (a file, a link to nowhere)
+            try { [void][IO.File]::GetAttributes($at); return $null }
+            catch { $e = $_.Exception.GetBaseException(); if ($e -isnot [IO.FileNotFoundException] -and $e -isnot [IO.DirectoryNotFoundException]) { return $null } }
+            $up = [IO.Path]::GetDirectoryName($at)
+            if (-not $up) { return $null }
+            $rest = '\' + [IO.Path]::GetFileName($at) + $rest
+            $at = $up.TrimEnd('\')
+        }
+    } catch { Log "can't tell what folder $Path is: $_" }
+    return $null
+}
+
+# Why Discord can't be downloaded into $Folder ('': it can). Cinder replaces and deletes its own folders with every
+# install, update and uninstall; of what is in there only the normal place for Discord is left alone.
+function Dir-Problem([string]$Folder) {
+    $cinder = Join-Path $script:LocalAppData 'Cinder'   # (PTB's and Canary's Cinder are in there too)
+    $at = Real-Folder $Folder; $own = Real-Folder $cinder
+    if (-not $at -or -not $own) { return "Setup can't tell what folder $(Short $Folder) is, so Discord can't be downloaded there." }
+    if ($at -eq (Real-Folder (Join-Path $script:CinderHome 'phoenix'))) { return '' }
+    # (as it is written too: app itself may be a link)
+    if ((In-Folder $Folder $cinder) -ne $true -and -not "$at\".StartsWith("$own\", [StringComparison]::OrdinalIgnoreCase)) { return '' }
+    return "Discord can't be downloaded to $(Short $Folder): that is in Cinder's own folder, where Cinder replaces and deletes files."
+}
+
+# Checks -Dir before a download into it: another folder is asked for until one is good. Nobody to ask: the normal place.
+function Check-Dir {
+    if (-not $script:Dir) { return }
+    $normal = Join-Path $script:CinderHome 'phoenix'
+    $d = $script:Dir
+    while ($true) {
+        try {
+            $provider = $null; $drive = $null
+            $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($d.Trim(' "'), [ref]$provider, [ref]$drive)
+            $why = if ($provider.Name -eq 'FileSystem') { Dir-Problem $full } else { "$d is not a folder." }
+        } catch { $why = "Setup can't tell what folder $d is, so Discord can't be downloaded there." }
+        if (-not $why) { break }
+        Log $why
+        W ''; Say-Para $why
+        if (-not $script:Interactive -or $Update) { $full = $normal; Say "  It goes to $(Short $normal) instead."; break }
+        W "  Another folder (Enter for $(Short $normal)): " -NoNewline
+        $d = [Console]::ReadLine()
+        if ([string]::IsNullOrWhiteSpace($d)) { $full = $normal; break }
+    }
+    Log "folder for Discord: $full"
+    $script:Dir = $full; $script:OwnedDefault = $full
 }
 
 # Discord's .distro: a brotli-compressed tar; the app is under files/. Unpacked beside its target
@@ -2125,6 +2200,7 @@ function Do-CheckUpdate {
 }
 
 function Update-OwnedPhoenix {
+    Check-Dir
     $script:Steps.Clear()
     $a = Step "Download Discord's new app $($script:PickPhx.Version) from Discord"
     # nothing else unpacks Discord's package here: the release's Cinder.exe does (the installed one
