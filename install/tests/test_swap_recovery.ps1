@@ -72,8 +72,9 @@ $h = New-Home @('app.old')
 foreach ($n in 'app.old\cinder-files.txt', 'app.old\_internal\a.dll', 'app.old\mine\a.txt', 'app\_internal\b.dll', 'app\mine\b.txt', 'app\version.txt') {
     New-Item -ItemType Directory -Force -Path (Split-Path "$h\$n") | Out-Null; [IO.File]::WriteAllText("$h\$n", $n) }
 App-Leftovers
-$there = @(Get-ChildItem -LiteralPath $h -Recurse -File | ForEach-Object { $_.FullName.Substring($h.Length + 1) } | Sort-Object) -join ' '
-Check 'both halves are one Cinder again' ($there -eq 'app\_internal\a.dll app\_internal\b.dll app\Cinder.exe app\cinder-files.txt app\mine\a.txt app\mine\b.txt app\version.txt' -and (App-Is 'app.old'))
+$there = @(Get-ChildItem -LiteralPath $h -Recurse -File | ForEach-Object { $_.FullName.Substring($h.Length + 1) })
+$want = 'app\Cinder.exe', 'app\cinder-files.txt', 'app\version.txt', 'app\_internal\a.dll', 'app\_internal\b.dll', 'app\mine\a.txt', 'app\mine\b.txt'
+Check 'both halves are one Cinder again' (-not (Compare-Object $there $want) -and (App-Is 'app.old'))
 Check 'and app.old is gone' (-not (Test-Path -LiteralPath "$h\app.old"))
 Remove-Item -LiteralPath $h -Recurse -Force
 
