@@ -111,9 +111,10 @@ int main() {
     ok("... a message", !key_is_private("req:POST /channels/:id/messages", "/channels/1/messages"));
     for (const char* body : {R"({"global_name":"Alice"})", R"({"avatar":null,"bio":"my password"})", R"({"bio":"{\"password\":1}"})", R"({"bio":"half \ud83d"})", "{}"})
         ok("a changed account: name, picture, bio", account_change_ok(body), body);
-    for (const char* body : {R"({"email":"a@example.com"})", R"({"bio":"x","password":"p"})", R"({"new_password":"p"})", R"({"p\u0061ssword":"p"})", R"({ "a" : [1,{"b":2}] , "\u0065mail" : null })",
+    for (const char* body : {R"({"email":"a@example.com"})", R"({"bio":"x","password":"p"})", R"({"new_password":"p"})", R"({"email_token":"x"})", R"({"Email":"x"})", R"({"PASSWORD":"p"})", R"({"p\u0061ssword":"p"})", R"({ "a" : [1,{"b":2}] , "\u0065mail" : null })",
                              R"({"bio":"x","bio":"y","email":"a"})", R"(["password"])", R"({"bio":"x")", R"({"bio":"x"} {"password":"p"})", R"({"bio":x,"password":"p"})", "\xef\xbb\xbf{\"password\":1}", "--b\r\n", ""})
         ok("... not the address or the password, however it is written, nor what can't be read", !account_change_ok(body), body);
+    ok("... nor one with a NUL byte in it", !account_change_ok(std::string("{\"bio\":1}\0{\"email\":1}", 21)) && !account_change_ok(std::string("{\"bio\":1}\0", 10)));
     std::string answer = R"({"id":"1","token":"mfa.made-up_TOKEN.123","bio":"token"})";
     hide_answer(&answer);
     is("the answer to a changed account, without its token", answer, R"({"id":"1","token":"[token hidden by Cinder]","bio":"token"})");

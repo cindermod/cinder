@@ -292,9 +292,16 @@ inline std::string plain_path(std::string_view path) {
 inline bool route_is_account(std::string_view method, std::string_view path) { return method != "GET" && plain_path(path) == "/users/@me"; }
 // What a plugin may send there: nothing that changes how you sign in. False as well for a text that isn't a whole object.
 inline bool account_change_ok(std::string body) {
-    std::vector<Member> v;
     mend_halves(&body);
-    return nlohmann::json::accept(body) && members(body, 0, {"email", "password", "new_password"}, &v) && v.empty();
+    if (body.find('\0') != std::string::npos) return false;   // (the parser would stop there)
+    const auto j = nlohmann::json::parse(body, nullptr, false);
+    if (!j.is_object()) return false;
+    for (const auto& member : j.items()) {
+        std::string name = member.key();
+        for (char& c : name) if (c >= 'A' && c <= 'Z') c += 32;
+        for (const char* no : {"email", "email_token", "password", "new_password"}) if (name == no) return false;
+    }
+    return true;
 }
 // Routes that sign in, approve a login elsewhere, prove who is there or change how to sign in, close
 // the account, or say where the gateway is. BetterSessions reads the list of sessions, which has none of that.
