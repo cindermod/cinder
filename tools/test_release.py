@@ -806,7 +806,14 @@ def _draft_takes_the_signed_folder(tmp_path):
 
     args.out = str(tmp_path / "again")
     again = release.build(args)
-    release.add_signed(again, args.signed)
+    args.tested = S.look(root, signed)
+    good = (signed / "manifest.txt.sig").read_bytes()
+    (signed / "manifest.txt.sig").write_bytes((signed / "manifest.json.sig").read_bytes())   # changed since the first check
+    with refused(""):
+        release.add_signed(again, args.signed, args.tested)
+    (signed / "manifest.txt.sig").write_bytes(good)
+    assert len(again["assets"]) == 4       # nothing was added
+    release.add_signed(again, args.signed, args.tested)
     names = ["manifest.json", "manifest.json.sig", "manifest.txt", "manifest.txt.sig"]
     assert [r["name"] for r in again["assets"]] == NAMES[:3] + ["SHA256SUMS"] + names
     with fake_github(head="a" * 40) as (st, api):
@@ -818,7 +825,7 @@ def _draft_takes_the_signed_folder(tmp_path):
     (Path(args.dist) / NAMES[1]).write_bytes(b"MZ built again" + qjs_mark(QJS))
     args.out = str(tmp_path / "other")
     with refused("not the signed one"):
-        release.add_signed(release.build(args), args.signed)
+        release.add_signed(release.build(args), args.signed, args.tested)
 
 
 @contextlib.contextmanager

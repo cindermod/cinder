@@ -599,12 +599,13 @@ def use_signed_options(args):
         setattr(args, name, m.get(name))
 
 
-def add_signed(plan, signed):
+def add_signed(plan, signed, tested):
     """Puts the signed folder's manifests and signatures among the assets. ValueError unless the release just
-    made is that folder, byte by byte."""
+    made is that folder, byte by byte, and the folder is still the tested and signed one."""
     sums = [(Path(folder) / sign_release.SUMS).read_bytes() for folder in (plan["dl"], signed)]
     if sums[0] != sums[1]:
         raise ValueError("the release made from --dist is not the signed one: other files, or another commit")
+    sign_release.check(Path(REPO), Path(signed), tested)     # again: making the release took a while
     for name in SIGNED_ASSETS:
         dst = os.path.join(plan["out"], "assets", name)
         shutil.copy2(os.path.join(signed, name), dst)
@@ -1011,7 +1012,7 @@ def main(argv=None):
         return 0
 
     try:
-        add_signed(plan, args.signed)
+        add_signed(plan, args.signed, args.tested)
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
