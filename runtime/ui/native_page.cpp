@@ -412,6 +412,11 @@ std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_n
 
 DWORD WINAPI backup_thread(LPVOID param) {
     bool do_export = param != nullptr;
+    if (native_page_cinder_dir().empty()) {
+        set_backup_status("Cinder has no data folder.");
+        g_backup_busy = false;
+        return 0;
+    }
 #ifdef _WIN32
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog is COM
 #endif
@@ -897,6 +902,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
 #ifndef __APPLE__
     if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: vpcore.log
         std::wstring dir = native_page_cinder_dir();
+        if (dir.empty()) return;
         if (opt_of(a) == 1) dir += L"\\userplugins";
         if (opt_of(a) == 2) dir = themes_dir();
         if (opt_of(a) == 3) dir = log_path().wstring();
@@ -2215,9 +2221,8 @@ void logs_modal(DivBuf& root) {
 void credit_modal(DivBuf& root, size_t i) {
     const Credit& c = kCredits[i];
     std::vector<FooterButton> buttons;
-    // No "View Profile": Phoenix's profile request grew on 2.0.101652 (user_profile_open copies
-    // 0x68 bytes, kinds renumbered; Cinder's 0x48-byte kind 2 faults there) and Cinder has no way
-    // to open a DM. nav_open_user_profile stays for when the new request layout is known.
+    // No "View Profile": Cinder can open a profile only from a menu item's click
+    // (nav_open_user_profile), and it has no way to open a DM.
     if (c.github) buttons.push_back({pooled(std::string("cinder-credit-gh-") + c.name), "GitHub", BV_PRIMARY, "LinkExternalSmall", action(K_LINK, i, 0)});
     if (c.website) buttons.push_back({pooled(std::string("cinder-credit-web-") + c.name), "Website", BV_SECONDARY, "GlobeEarth", action(K_LINK, i, 1)});
     cinder_modal(root, credit_key(i), c.name, action(K_MODAL_CLOSE, i, M_CREDIT), 440, false, [&](DivBuf& b) {

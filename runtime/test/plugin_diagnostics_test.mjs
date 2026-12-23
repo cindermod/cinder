@@ -1,4 +1,5 @@
 // Static checks only. None of the example plugins below should run.
+import "./keep_in_folder.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { diagnose } from "../tools/check-plugin/diagnostics.mjs";
