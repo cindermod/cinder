@@ -141,7 +141,8 @@ def test_the_values_are_the_runtimes_own():
     assert len(dims) == 8 and {n: range(1, (buffers[b] if b else int(most, 16)) + 1) for n, b, most in dims} == \
         {n: r for n, r in takes.items() if n.startswith("ui_") and n not in ("ui_style_box", "ui_text_input_size")}
     assert "if (box < 0x100 || box >= 0x1000 || box % 8)" in text and takes["ui_style_box"] == range(0x100, 0x1000, 8)
-    assert "if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton || kSelectSlot + 16 > kSelect)" in text
+    assert "if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton)" in text
+    assert "if (kSelectSlot + 16 > kSelect) no_dropdowns(" in text      # (without it the pages stay, but a map should have all of it)
     with open(os.path.join(RUNTIME, "core", "inline_icons.cpp"), encoding="utf-8") as src:
         assert "if (rs < 0x20 || rs > 0x80 || rs % 8)" in src.read() and takes["text_run_size"] == range(0x20, 0x81, 8)
 

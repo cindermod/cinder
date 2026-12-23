@@ -168,7 +168,7 @@ check("... nothing is left over for a request: it asks them all again, and the c
 // ---- "/..." that isn't Cinder's: a command of Discord or a bot, or sent as a message -------------
 reset();
 check("\"/...\" at Enter: not cancelled", C.preSend("/gif teh secret", "1"), "");
-check("... as a command it leaves as it was typed", C.http("req:POST /interactions", "/interactions", 0, JSON.stringify({ type: 2, channel_id: "1", data: { name: "gif", options: [{ name: "query", value: "teh secret" }] } })), "");
+check("... as a command it is stopped: the protecting listener would change it, and a command is never changed", C.http("req:POST /interactions", "/interactions", 0, JSON.stringify({ type: 2, channel_id: "1", data: { name: "gif", options: [{ name: "query", value: "teh secret" }] } })), "{}");
 check("... sent as a message, it has what the plugins changed", rest("/gif teh secret").content, "/gif the *****");
 for (const text of ["/gif cat once", " \n\u3000/gif cat once"]) {
     reset();
