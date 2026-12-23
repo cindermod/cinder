@@ -2,7 +2,7 @@
 """Builds and runs Cinder's native tests on Windows (Visual Studio's C++ tools), one after the other.
 
     python runtime\\test\\run_all.py              every test that is harmless on any PC
-    python runtime\\test\\run_all.py NAME...      only these
+    python runtime\\test\\run_all.py NAME...      only these (one that is skipped then counts as bad)
     python runtime\\test\\run_all.py --vm         also those that delete or strain something: only in a virtual machine
                                                for tests (installer\\tests\\only_vm.cmd decides)
     python runtime\\test\\run_all.py --check      builds nothing: is every test file in the lists below? (on any system)
@@ -13,7 +13,7 @@ runtime\\out\\native-tests. Exit code 0: nothing is red, not built or unknown. 1
 qjs_smoke needs runtime\\build.cmd first. A new test needs a script (NAME.cmd, or NAME.sh when it only works on Linux)
 and a line here. test/native_list_test.sh checks that in CI too.
 """
-import argparse, os, re, subprocess, sys, time
+import argparse, ctypes, os, re, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -137,6 +137,28 @@ def programs(name):
     return {p: p.stat().st_mtime_ns for p in ROOT.glob(pattern)} if pattern else None
 
 
+def run(command, out):
+    """Its exit code, or None after MINUTES. It starts inside a job object, so what is stopped then is exactly what it started."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = ctypes.c_void_p
+    job = ctypes.c_void_p(k.CreateJobObjectW(None, None))
+    p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out, cwd=RUNTIME, creationflags=0x4)   # CREATE_SUSPENDED
+    handle = ctypes.c_void_p(int(p._handle))
+    try:
+        if not k.AssignProcessToJobObject(job, handle):
+            p.kill()
+            raise ctypes.WinError(ctypes.get_last_error())
+        ctypes.WinDLL("ntdll").NtResumeProcess(handle)
+        return p.wait(MINUTES * 60)
+    except subprocess.TimeoutExpired:
+        return None
+    finally:
+        if p.poll() is None:   # too long, or Ctrl+C
+            k.TerminateJobObject(job, 1)
+            p.wait()
+        k.CloseHandle(job)
+
+
 def one(name, vm):
     """(state, what more there is to say, the script's output)"""
     log = LOGS / (Path(name).name + ".txt")
@@ -144,13 +166,7 @@ def one(name, vm):
     command = ["cmd", "/c", str(ROOT / script(name))] + (["run"] if name == LOGGER and run_it else [])
     before = programs(name)
     with open(log, "wb") as f:
-        p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=f, stderr=f, cwd=RUNTIME)
-        try:
-            code = p.wait(MINUTES * 60)
-        except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)   # it, and what it started
-            p.wait()
-            code = None
+        code = run(command, f)
     text = log.read_text(encoding="utf-8", errors="replace").strip()
     # A new program, or else exit code 0 would say nothing; where it is gone by now, what the compiler said.
     built = programs(name) != before if before is not None else not re.search(r"\berror (C|D|LNK)\d+", text)
@@ -191,7 +207,6 @@ def main():
         todo = [n for n in todo if Path(n).name in a.names]
     if not visual_studio(a.vm):
         return 2
-    import ctypes
     ctypes.windll.kernel32.SetErrorMode(0x8003)   # a test that crashes ends, without a window that waits (its children too)
     LOGS.mkdir(parents=True, exist_ok=True)
     count, bad = {}, []
@@ -205,8 +220,8 @@ def main():
             state, more, text = one(n, a.vm)
         count[state] = count.get(state, 0) + 1
         print(f"{state:<10} {Path(n).name:<28} {time.monotonic() - start:6.1f} s  {more}", flush=True)
-        if state in ("RED", "NOT BUILT"):
-            bad.append((n, text))
+        if state in ("RED", "NOT BUILT") or a.names and state == "skipped":   # (asked for by name, and it didn't run)
+            bad.append((n, text or more))
     for n, text in bad:
         print(f"\n---- {Path(n).name} ----\n" + "\n".join(text.splitlines()[-40:]))
     if not a.names:
