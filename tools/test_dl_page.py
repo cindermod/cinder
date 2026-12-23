@@ -55,9 +55,9 @@ def test_page_shows_the_release(tmp_path):
     assert pin in win and "stays off until" in win
     for title in ("Linux", "macOS"):
         assert "Not available yet." in section(text, title) and "<code>" not in section(text, title)
-    assert "Older versions" not in text and ".sig" not in text and "<script" not in text
+    assert "Older versions" not in text and "<script" not in text
     for link in re.findall(r'href="([^"/][^":]*)"', text):              # every file it links is there
-        assert os.path.isfile(os.path.join(out, link)), link
+        assert link in dl_page.SIGNATURES or os.path.isfile(os.path.join(out, link)), link
 
 
 def test_page_without_the_window_installer(tmp_path):
@@ -72,15 +72,36 @@ def test_linux_has_its_deb(tmp_path):
     assert 'href="cinder-setup_1.2.10_all.deb"' in linux
 
 
-def test_older_versions_and_signatures(tmp_path):
+def test_signed_release(tmp_path):
+    """The page links the signatures before they are there, so that signing changes nothing else."""
+    out = release(str(tmp_path))
+    script = os.path.join(out, "install.sh")
+    text = re.sub(r"^release_key=.*\n", "", read(out, "install.sh"), flags=re.M)
+    with open(script, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    dl_page.main([out])
+    assert ".sig" not in read(out)
+    with open(script, "a", encoding="utf-8", newline="\n") as f:
+        f.write("release_key='ssh-ed25519 AAAA'\n")
+    dl_page.main([out])
+    page, sums = read(out), read(out, "SHA256SUMS")
+    assert 'href="manifest.json.sig"' in page and 'href="manifest.txt.sig"' in page
+    for name in dl_page.SIGNATURES:
+        with open(os.path.join(out, name), "w") as f:
+            f.write("signature")
+    with pytest.raises(SystemExit, match="signed already"):
+        dl_page.main([out])
+    assert (read(out), read(out, "SHA256SUMS")) == (page, sums)
+    dl_page.write_sums(out)
+    assert read(out, "SHA256SUMS") == sums                               # it doesn't list them
+
+
+def test_older_versions(tmp_path):
     root = str(tmp_path)
     online = release(root, "1.2.9", day="2026-12-30")
     os.rename(os.path.join(release(root, "1.2.2", day="2026-12-24"), "1.2.2"), os.path.join(online, "1.2.2"))
     os.makedirs(os.path.join(online, "1.2.11"))                          # no manifest: not listed
     new = release(root)
-    for ext in ("json", "txt"):
-        with open(os.path.join(new, f"manifest.{ext}.sig"), "w") as f:
-            f.write("signature " + ext)
     before = read(new, "manifest.json")
     r = subprocess.run([sys.executable, os.path.join(REPO, "install", "dl_page.py"), new, "--older", online],
                        capture_output=True, text=True)
@@ -89,9 +110,7 @@ def test_older_versions_and_signatures(tmp_path):
     old = section(text, "Older versions")
     assert re.findall(r"<summary>Cinder ([\d.]+), ([^<]+)<", old) == [("1.2.9", "30 December 2026"), ("1.2.2", "24 December 2026")]
     assert 'href="1.2.9/cinder-windows-x86_64.zip"' in old and "install.ps1" not in old
-    assert 'href="manifest.json.sig"' in text and 'href="manifest.txt.sig"' in text
-    assert read(new, "1.2.10/manifest.json.sig") == "signature json"
-    assert read(new, "manifest.json") == before                          # it is signed: never written again
+    assert read(new, "manifest.json") == before
 
 
 def test_sums_cover_the_page(tmp_path):

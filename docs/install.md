@@ -574,6 +574,17 @@ the draft and the `/dl` upload are published by hand.
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
    `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
+   The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
+   `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand. After the
+   first release, make it again now with a copy of the tree that is online, so that it lists the older versions.
+   Later is too late: `SHA256SUMS` changes with it, and a signed tree is refused.
+
+   ```
+   python install/dl_page.py ../rel/dl --older ../rel/online
+   ```
+
+   Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
+   download yet.
 4. **Check** before the draft:
    - no MISSING line and no Warnings. Every asset that records its build must say
      `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
@@ -618,22 +629,10 @@ the draft and the `/dl` upload are published by hand.
    release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
    one back to check its size and SHA-256. A mismatch names the file and exits 1: delete the draft on
    GitHub and run it again.
-6. **The download page.** Every `/dl` tree has an `index.html`, made by `install/dl_page.py` from the tree's
-   `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand.
-   Make it again as the last step before the upload, with a copy of the tree that is online now, so that it
-   lists the older versions, and the signature when the manifest has one:
-
-   ```
-   python install/dl_page.py ../rel/dl --older ../rel/online
-   ```
-
-   Leave `--older` out for the first release. This also writes `SHA256SUMS` again and never touches the manifest.
-   A system without files says "Not available yet". Before the first release,
-   `python install/dl_page.py --none ../rel/none` makes the page that says so.
-7. **Publish, by hand**:
+6. **Publish, by hand**:
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
-     The website has no download button yet; https://cinder.inimi.dev/dl/ shows the page from step 6.
+     The website has no download button yet; https://cinder.inimi.dev/dl/ shows the page from step 3.
    - The one-line installers and Cinder's updater read only the `/dl` tree
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`). Updating from
      GitHub's `releases/latest/download` links is not supported, so a release is not out for

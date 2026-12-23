@@ -4,8 +4,8 @@ SHA-256, the one-line command for each system, and older versions.
   python install/dl_page.py TREE [--older DIR]     write (or renew) TREE/index.html
   python install/dl_page.py --none OUT             the page for the time before the first release
 
-make_manifest.py writes the page with every release. Run this again after the release is signed, so
-that the page links the signature.
+make_manifest.py writes the page with every release. Run this again only to add older versions, and
+before the release is tested and signed: SHA256SUMS lists the page, and the signing checks SHA256SUMS.
 
 Everything on the page comes from TREE/manifest.json and the files next to it. DIR is a copy of the
 tree that is online now: each version keeps its manifest as <version>/manifest.json, and the older
@@ -20,6 +20,8 @@ from buildinfo import sha256_file  # noqa: E402
 
 BASE = "https://cinder.inimi.dev/dl"
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
+SIGNATURES = ("manifest.json.sig", "manifest.txt.sig")
+KEY_RE = re.compile(r"^release_key *= *'ssh-ed25519 ", re.M)    # install.sh checks signatures: there will be some
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 PROJECT = "https://github.com/cindermod/cinder"
 # (heading, os-arch, script, command, how to open a terminal, what is said when it has no files)
@@ -196,13 +198,13 @@ your account at risk.</p></div></footer>
 
 
 def write_sums(tree):
-    """TREE/SHA256SUMS: every file in the tree."""
+    """TREE/SHA256SUMS: every file in the tree but itself and the signatures, which come later."""
     sums = []
     for root, _, names in os.walk(tree):
         for n in names:
             path = os.path.join(root, n)
             rel = os.path.relpath(path, tree).replace(os.sep, "/")
-            if rel != "SHA256SUMS":
+            if rel not in ("SHA256SUMS",) + SIGNATURES:
                 sums.append(f"{sha256_file(path)}  {rel}")
     with open(os.path.join(tree, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(sorted(sums, key=lambda s: s[66:])) + "\n")
@@ -219,9 +221,11 @@ def write(tree, older=None):
     m = read_manifest(os.path.join(tree, "manifest.json"))
     v = m["version"]
     os.makedirs(os.path.join(tree, v), exist_ok=True)
-    signatures = [s for s in ("manifest.json.sig", "manifest.txt.sig") if os.path.isfile(os.path.join(tree, s))]
-    for name in ["manifest.json"] + signatures:
-        shutil.copyfile(os.path.join(tree, name), os.path.join(tree, v, name))
+    if any(os.path.exists(os.path.join(tree, s)) for s in SIGNATURES):
+        fail(f"{tree} is signed already; a new page would no longer be what was tested")
+    shutil.copyfile(os.path.join(tree, "manifest.json"), os.path.join(tree, v, "manifest.json"))
+    with open(os.path.join(tree, "install.sh"), encoding="utf-8") as f:
+        signatures = SIGNATURES if KEY_RE.search(f.read()) else ()
     extra = []
     deb = f"cinder-setup_{v}_all.deb"      # not in the manifest: the installers have no use for it
     if os.path.isfile(os.path.join(tree, deb)):
