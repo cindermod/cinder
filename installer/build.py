@@ -232,6 +232,11 @@ def main():
     with open(os.path.join(OUT, "installer.rc"), "w") as f:
         f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n3 RCDATA "runtime.stamp"\n4 RCDATA "access.txt"\n')
         f.write('1 24 "../manifest.xml"\n')
+        f.write('5 RCDATA "install.ps1"\n')
+    # the script the watcher starts for a Discord version no release supports yet (installer.cpp set_update_check)
+    sys.path.insert(0, os.path.join(REPO, "install"))
+    from make_manifest import write_script
+    write_script(os.path.join(REPO, "install", "install.ps1"), os.path.join(OUT, "install.ps1"))
     script = os.path.join(OUT, "compile.cmd")
     with open(script, "w") as f:
         f.write(f'@echo off\ncall "{VCVARS}" >nul || exit /b 1\ncd /d "%~dp0"\n'

@@ -403,6 +403,48 @@ int wmain() {
     check("in use: said, not ignored", (saved ? L"saved " : L"not saved ") + config(), L"not saved " + widen(broken));
     check("nothing left behind", exists(launcher_json(0) + L".new") ? L"launcher.json.new" : L"", L"");
 
+    // the question about a new Discord version: install.ps1 beside the app, and launcher.json names it
+    {
+        const uint8_t script[] = "# the script\r\n";
+        const size_t size = sizeof script - 1;
+        const std::wstring ps = g_top + L"\\Cinder\\install.ps1";
+        auto state = [&](bool ok) {
+            return std::wstring(ok ? L"saved" : L"not saved") + (read_text(ps) == "# the script\r\n" ? L", script" : L", no script") +
+                   (json_string(read_text(launcher_json(0)), "check_update") == ps ? L", named" : L", not named") + (exists(ps + L".cinder00.tmp") ? L", left over" : L"");
+        };
+        pc("2.0.9", nullptr, nullptr);
+        check("update check: a new install", state(set_update_check(script, size)), L"saved, script, named");
+        before = config();
+        check("update check: a second time", state(set_update_check(script, size)), L"saved, script, named");
+        check("update check: and nothing else is written", config(), before);
+        pc("2.0.9", nullptr, &more);
+        set_update_check(script, size);
+        check("update check: the other settings stay", config(), L"{\"check_update\": " + widen(quoted(ps)) + L", \"updates\": \"auto\"}");
+        pc("2.0.9", nullptr, nullptr, 1);
+        set_update_check(script, size);
+        check("update check: PTB has its own", json_string(read_text(launcher_json(1)), "check_update"), g_top + L"\\Cinder\\ptb\\install.ps1");
+        pc("2.0.9", nullptr, nullptr);
+        check("update check: no script in the installer", state(set_update_check(nullptr, 0)), L"not saved, no script, not named");
+        CreateDirectoryW(cinder_home().c_str(), nullptr);
+        CreateDirectoryW((ps + L".cinder00.tmp").c_str(), nullptr);
+        check("update check: the script can't be written", set_update_check(script, size) || exists(ps) || exists(launcher_json(0)) ? L"went on" : L"stopped", L"stopped");
+
+        // who made the install: the check writes a record of its own, which isn't install.ps1's
+        pc("2.0.9", nullptr, nullptr);
+        set_update_check(script, size);
+        auto by = [&](const char* record) { if (record) put(L"Cinder\\install.json", record); return made_by_script(g_top + L"\\Cinder") ? L"script" : L"exe"; };
+        check("made by: no record", by(nullptr), L"exe");
+        check("made by: only what the update check wrote", by("{\"discord_build\": \"2.0.9\"}"), L"exe");
+        check("made by: a skipped version", by("{\"skipped\": \"2.0.9\"}"), L"exe");
+        check("made by: install.ps1's record", by("{\"mode\": \"Alongside\", \"gate\": \"Open\"}"), L"script");
+        check("made by: the same with a BOM", by("\xEF\xBB\xBF{\"mode\": \"Replace\"}"), L"script");
+        check("made by: a record from before the mode was in it", by("{\"takeover\": []}"), L"script");
+        check("made by: a broken record", by("{\"mode"), L"script");
+        put(L"Cinder\\install.json", "{\"discord_build\": \"2.0.9\"}");
+        put(L"Cinder\\launcher.json", "{\"cut");
+        check("a broken launcher.json: the check's record doesn't switch the access choice off", widen(settings(0)), L"{\"check_update\": " + widen(quoted(ps)) + L"}");
+    }
+
     // only finished builds
     pc("2.0.7", nullptr, nullptr);
     for (const wchar_t* n : {L"phoenix-2.0.9.partial", L"phoenix-2.0.9.old-1", L"phoenix-2.0.9x", L"phoenix-2.0.9 copy"}) put(std::wstring(L"Discord\\") + n + L"\\Discord.exe");

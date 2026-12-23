@@ -891,7 +891,8 @@ std::string settings_of(int ch, const Launcher& now, bool* known = nullptr) {
         s = json_set(s, "url_handler", json_quote(exe + L" -- --url -- \"%1\""));
     }
     if (exists(script)) s = json_set(s, "check_update", json_quote(script));
-    s = json_set(s, "app_access", json_string(rec, "gate") == L"Open" ? "true" : "false");
+    std::wstring gate = json_string(rec, "gate");   // (none: a record of the update check alone, see made_by_script)
+    if (!gate.empty()) s = json_set(s, "app_access", gate == L"Open" ? "true" : "false");
     if (!phoenix.empty() && !same_folder(phoenix, discord_dir(ch))) s = json_set(s, "source", json_quote(phoenix));
     return s;
 }
@@ -1075,6 +1076,32 @@ bool remember_phoenix(bool* big = nullptr, bool look = false) {
 // sends people to this installer then, and takes it away too when it installs (Register-Cinder). "pin" stays: a choice.
 bool end_pause() {
     return change_settings(S.channel, [](const std::string& s) { return json_remove(s, "paused"); });
+}
+
+// The question before Cinder tries a Discord version that no release supports yet (pause, skip or uninstall): the
+// watcher starts install.ps1 -CheckUpdate for it, so that script goes into Cinder's folder here too, and
+// launcher.json names it, as install.ps1's Register-Cinder does. False: that could not be saved.
+bool set_update_check(const uint8_t* script, size_t size) {
+    std::wstring path = cinder_home() + L"\\install.ps1", tmp = path + L".cinder00.tmp";
+    if (!script || !size) return false;
+    make_dirs(cinder_home());
+    if (!write_file(tmp, script, size, true) || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+    return change_settings(S.channel, [&](const std::string& s) { return json_set(s, "check_update", json_quote(path)); });
+}
+
+// Whether install.ps1 made this install. The script and an install.json alone don't say so: the update check of an
+// install made by this exe writes a record too, but only install.ps1 itself writes "mode", and "takeover", what it
+// has to give back. A record that can't be read counts as the script's.
+bool made_by_script(const std::wstring& home) {
+    if (!exists(home + L"\\install.ps1") || !exists(home + L"\\install.json")) return false;
+    bool all;
+    std::string rec = read_text(home + L"\\install.json", nullptr, &all);
+    if (rec.compare(0, 3, "\xEF\xBB\xBF") == 0) rec = rec.substr(3);
+    size_t from, to;
+    return !all || !json_whole(rec) || !json_string(rec, "mode").empty() || json_member(rec, "takeover", &from, &to);
 }
 
 // An install.ps1 install that opens Discord's links in Cinder (launcher.json url_handler): Discord
@@ -1274,9 +1301,13 @@ std::wstring install_app(bool desktop) {
     if (!state.folder()) erase(home, state);
     restore_url_handler();
     bool awake = end_pause();   // (only now: the old files don't support that Discord)
-    home.close();               // (held until its settings are written)
     const std::wstring paused = L"!Cinder is installed, but it may still be paused, and Discord then starts without it: Cinder's settings could not be saved. Close programs that use " +
                                 launcher_json(S.channel) + L", then select Repair / Update.";
+    const uint8_t* script = nullptr;
+    size_t script_size = 0;
+    resource(5, &script, &script_size);
+    bool asks = set_update_check(script, script_size);
+    home.close();               // (held until its settings are written)
 
     post_status(L"Adding Cinder to the Start Menu...");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -1324,7 +1355,8 @@ std::wstring install_app(bool desktop) {
     // The patcher's own word on this version of Discord (nothing is said where it left no record)
     if (S.access && says_false(builds_dir() + L"\\phoenix-" + S.phoenix_version + L"\\build.json", "gate_open"))
         scan += (scan.empty() ? L"" : L"\n") + std::wstring(L"If you see \"No Access\": Cinder can't change that on this version of Discord.");
-    return L"+Cinder is ready. Open \"" + lnk_name() + L"\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan);
+    return L"+Cinder is ready. Open \"" + lnk_name() + L"\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan) +
+           (asks ? L"" : L"\nCinder can't ask you before it tries a new version of Discord: that setting could not be saved. Select Repair / Update to retry.");
 }
 
 std::wstring do_install(bool desktop) {
@@ -1866,7 +1898,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     DWORD script = 0;   // (0 also without one)
     bool has_script = own && exists(home + L"\\install.ps1"), readable = true, old_script = has_script && !script_keeps(home + L"\\install.ps1", &readable) && readable;
-    if (halted.empty() && has_script && readable && !old_script && (exists(home + L"\\install.json") || !taken_shortcuts().empty())) script = undo_script_install();
+    if (halted.empty() && has_script && readable && !old_script && (made_by_script(home) || !taken_shortcuts().empty())) script = undo_script_install();
     std::wstring left = !readable ? L"\n" + home + L"\\install.ps1 could not be read." : script ? L"\nDetails: " + home + L"\\install.log" : give_back();
     if (SUCCEEDED(com)) CoUninitialize();
     // Back where the uninstall entry in Windows' settings names it, so that it can start a second try. Also when this

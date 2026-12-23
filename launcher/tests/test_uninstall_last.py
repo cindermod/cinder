@@ -177,7 +177,7 @@ class Pc:
         """An install whose entry in Windows' settings starts STARTS."""
         for n in ("app/Cinder.exe", "launcher.json"):
             self.put(n)
-        self.put("install.json", "{}")
+        self.put("install.json", '{"mode": "Alongside"}')   # (as install.ps1 writes it: CinderInstaller.exe starts the script for it)
         self.put("install.ps1", "exit 0   # .cinder-keep\n")   # (its own uninstall, which CinderInstaller.exe starts first, does nothing here)
         shutil.copy(self.exe, self.app_exe)
         self.set(UNINSTALL, "DisplayName", "Cinder")
@@ -336,6 +336,23 @@ def test_a_script_that_does_not_know_what_to_keep_is_not_started(pc, stuck):
         wait_until_gone(pc.app_exe, os.path.join(pc.home, "CinderInstaller.removing.exe"))
     assert not os.path.exists(os.path.join(pc.top, "local", "started.txt"))
     assert files(pc.home) == ["updates/mine/.cinder-keep", "updates/mine/files/Discord.exe"]
+
+
+@pytest.mark.parametrize("record, starts", [({"discord_build": "2.0.9"}, False), ({"skipped": "2.0.9"}, False), (None, False),
+                                            ({"mode": "Replace"}, True), ({"takeover": []}, True), ("{\"mode", True)])
+def test_the_script_is_started_only_for_an_install_it_made(pc, record, starts):
+    """CinderInstaller.exe brings the script too, for its question about a new Discord, and that leaves a record. A marked
+    Discord stays, and is named, either way."""
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    pc.put("install.ps1", 'Set-Content "$PSScriptRoot\\..\\started.txt" x\nexit 0   # .cinder-keep\n')
+    os.remove(os.path.join(pc.home, "install.json"))
+    if record is not None:
+        pc.put("install.json", record if isinstance(record, str) else json.dumps(record))
+    pc.put("builds/mine/.cinder-phoenix")
+    said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
+    assert said.startswith("+") and said.count(os.path.join(pc.home, "builds", "mine")) == 1, said
+    assert os.path.exists(os.path.join(pc.top, "local", "started.txt")) == starts
+    assert files(pc.home) == ["builds/mine/.cinder-phoenix"]
 
 
 def test_a_script_that_cannot_be_read_stops(pc):
