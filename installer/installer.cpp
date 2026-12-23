@@ -1433,7 +1433,7 @@ bool matches(const wchar_t* pattern, const wchar_t* name) {
                                       {L"<seconds>", L"0123456789", 10, 10}, {L"<ms>", L"0123456789", 13, 13},
                                       {L"<n>", L"0123456789", 1, 3}, {L"<nn>", L"0123456789", 1, 2}};
     for (; *pattern && *pattern != L'<'; pattern++, name++)
-        if (towlower(*pattern) != towlower(*name)) return false;
+        if (*name > 0x7f || towlower(*pattern) != towlower(*name)) return false;   // (no name of Cinder's has a letter outside ASCII)
     if (!*pattern) return !*name;
     for (const Part& p : kParts) {
         size_t len = wcslen(p.token), n = wcsspn(name, p.chars);

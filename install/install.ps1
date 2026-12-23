@@ -2839,6 +2839,7 @@ $CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-
 # gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
 # <ms> one in milliseconds, <n> a number up to 999, <nn> one up to 99 (neither is ever 0). The same rules as CinderInstaller.exe's matches().
 function Is-CinderName([string]$Name, [string[]]$Names) {
+    if ($Name -cmatch '[^\x00-\x7f]') { return $false }   # (-match takes a dotted capital I or the Kelvin sign for an i or a k)
     foreach ($n in $Names) {
         $r = [regex]::Escape($n).Replace('<mkstemp>', '(?-i:[0-9a-z_]{8})').Replace('<guid>', '(?-i:[0-9a-f]{32})').Replace('<seconds>', '[0-9]{10}')
         $r = $r.Replace('<ms>', '[0-9]{13}').Replace('<n>', '[1-9][0-9]{0,2}').Replace('<nn>', '[1-9][0-9]?')
