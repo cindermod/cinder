@@ -233,6 +233,7 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         return   # (runs the launcher with sh)
     with temp_home() as h:
         data, app = os.path.join(h.home, "data"), os.path.join(h.home, "app", "patcher")
+        os.mkdir(data, 0o700)
         write(os.path.join(data, "launcher.log"), "2026-12-22 12:00:01,250 INFO SECRET\n")
         write(os.path.join(data, "vpcore.log"), "12:00:01.250 SECRET\n")
         write(os.path.join(data, "redirect.log"), "12:00 my own letter\n")
@@ -266,6 +267,7 @@ def test_the_check_before_a_start_gets_the_data_folder():
     with temp_home() as h:
         del os.environ["CINDER_DATA_DIR"]       # as for a start from the menu
         data, out = os.path.join(h.home, "else where"), os.path.join(h.home, "out")
+        os.mkdir(data, 0o700)
         write(os.path.join(data, "install.sh"), f'echo "$CINDER_DATA_DIR" "$@" >>"{out}"\n')
         ok = write(os.path.join(h.home, "true"), "#!/bin/sh\nexit 0\n", 0o755)
         conf = {"python": ok, "cli": "linux.py", "phoenix": ok, "runtime": write(os.path.join(h.home, "libcinder.so"), ""),
@@ -866,6 +868,354 @@ def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
         with contextlib.redirect_stderr(err):
             assert run_main("--uninstall") == 0
         assert px in err.getvalue() and os.path.isdir(px)
+
+
+def refused(f, *a):
+    """The message f(*a) stops with, which the user sees as it is: no traceback."""
+    try:
+        f(*a)
+    except SystemExit as e:
+        assert isinstance(e.code, str) and e.code.startswith("cinder: "), e.code
+        return e.code
+    raise AssertionError("not refused")
+
+
+def test_private_directory_and_settings():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        os.chmod(h.root, 0o755)
+        linux.private_root(h.root)
+        linux.save_conf(h.root, {})
+        assert os.stat(h.root).st_mode & 0o777 == 0o700
+        assert os.stat(os.path.join(h.root, "linux.json")).st_mode & 0o777 == 0o600
+        custom = os.path.join(h.home, "shared")
+        os.mkdir(custom)
+        os.chmod(custom, 0o755)
+        assert "chmod 700 -- " in refused(linux.private_root, custom)
+        assert os.stat(custom).st_mode & 0o777 == 0o755
+
+
+def test_shared_override_rejected_before_installer_handoff():
+    if os.name != "posix":
+        return
+    from unittest.mock import patch
+    with temp_home() as h:
+        custom = os.path.join(h.home, "shared")
+        os.mkdir(custom)
+        os.chmod(custom, 0o755)
+        os.environ["CINDER_DATA_DIR"] = custom
+        with patch.object(linux, "load_conf", side_effect=AssertionError("read settings before checking permissions")):
+            for option in ("--update", "--uninstall", "--purge"):
+                assert "chmod 700 -- " in refused(run_main, option), option
+        assert os.stat(custom).st_mode & 0o777 == 0o755
+        assert not os.listdir(custom)
+
+
+def test_status_explains_custom_folder_permissions_without_changing_them():
+    if os.name != "posix":
+        return
+    import shlex
+    with temp_home() as h:
+        root = os.path.join(h.home, "Cinder's data $HOME")
+        os.mkdir(root)
+        os.chmod(root, 0o755)
+        os.environ["CINDER_DATA_DIR"] = root
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert run_main("--status") == 1
+        assert "chmod 700 -- " + shlex.quote(root) in out.getvalue()
+        assert "shared" in out.getvalue() and "CINDER_DATA_DIR" in out.getvalue()
+        assert os.stat(root).st_mode & 0o777 == 0o755 and not os.listdir(root)
+
+
+def test_launcher_explains_why_discord_opens_without_cinder():
+    if os.name != "posix":
+        return
+    import shlex
+    with temp_home() as h:
+        root = os.path.join(h.home, "Cinder's data $HOME")
+        os.mkdir(root)
+        os.chmod(root, 0o755)
+        # Stand-ins for Linux stat, the notification service and both commands.
+        write(os.path.join(h.home, "stat"), '#!/bin/sh\n[ "$1" = -c ] && exec id -u\necho "$(id -u):755"\n', 0o755)
+        write(os.path.join(h.home, "notify-send"), '#!/bin/sh\necho "$*"\n', 0o755)
+        bin = write(os.path.join(h.home, "discord"), '#!/bin/sh\necho "Discord $*"\n', 0o755)
+        cli = write(os.path.join(h.home, "cli"), '#!/bin/sh\necho "cli $*"\n', 0o755)
+        conf = {"python": "/bin/sh", "cli": cli, "phoenix": bin, "runtime": "/missing",
+                "launcher": os.path.join(h.home, "bin", "cinder")}
+        script = linux.write_launcher(conf, root)
+        env = dict(os.environ, PATH=h.home + os.pathsep + os.environ["PATH"])
+        out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
+        assert out.returncode == 0 and "Discord link" in out.stdout
+        assert "private" in out.stdout and f"Run {linux.cinder_command(conf)} --status" in out.stdout and "chmod 700 -- " in out.stderr
+        status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert status.returncode == 1 and not status.stdout and status.stderr == out.stderr
+        assert shlex.split(status.stderr.splitlines()[1]) == ["chmod", "700", "--", root]
+        # A link must never get a chmod command to copy, even if the target is ours.
+        moved = root + ".real"
+        os.rename(root, moved)
+        os.symlink(moved, root)
+        status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert status.returncode == 1 and "chmod" not in status.stderr and "reinstall" in status.stderr
+        private = '#!/bin/sh\n[ "$1" = -c ] && exec id -u\necho "$(id -u):700"\n'
+        # It is followed when it leads to a private folder, but not when somebody else made it.
+        write(os.path.join(h.home, "stat"), private, 0o755)
+        ok = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert ok.returncode == 0 and ok.stdout.strip() == "cli --status" and not ok.stderr
+        write(os.path.join(h.home, "stat"), private.replace("exec id -u", "echo 12345 && exit"), 0o755)
+        status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert status.returncode == 1 and "you own" in status.stderr
+        # Its disk is not there: said, and Discord still starts.
+        os.rename(moved, moved + ".away")
+        out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
+        assert out.returncode == 0 and "Discord link" in out.stdout and "Is its disk connected" in out.stderr
+        os.rename(moved + ".away", root + ".back")
+        os.unlink(root)
+        os.rename(root + ".back", root)
+        write(os.path.join(h.home, "stat"), private, 0o755)
+        ok = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert ok.returncode == 0 and ok.stdout.strip() == "cli --status" and not ok.stderr
+        # (the launcher makes one folder in it, private too)
+        assert os.stat(root).st_mode & 0o777 == 0o755 and os.listdir(root) == ["runtime"]
+        assert mode_of(os.path.join(root, "runtime")) == 0o700 and not os.listdir(os.path.join(root, "runtime"))
+
+
+def linked_folder(h, mode, custom=False):
+    """Cinder's data folder as a link to one on "another disk"."""
+    real = os.path.join(h.home, "disk", "cinder data")
+    os.makedirs(real)
+    os.chmod(real, mode)
+    if custom:
+        h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "linked")
+    else:
+        os.rmdir(h.root)
+    os.symlink(real, h.root)
+    return real
+
+
+def mode_of(path):
+    return os.stat(path).st_mode & 0o777
+
+
+def test_install_into_a_linked_data_folder():
+    if os.name != "posix":
+        return
+    for custom, mode in ((False, 0o755), (False, 0o700), (True, 0o700)):
+        with temp_home() as h:
+            real = linked_folder(h, mode, custom)
+            write(os.path.join(real, "install.log"), "the installer was here first")
+            with contextlib.redirect_stderr(io.StringIO()):
+                fake_install(h, checkout=False)
+            assert os.path.islink(h.root) and os.path.isfile(os.path.join(real, "linux.json"))
+            assert mode_of(real) == 0o700 and linux.folder_problem(h.root) is None
+
+
+def test_a_linked_data_folder_from_before_becomes_private():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        real = linked_folder(h, 0o755)
+        write(os.path.join(real, "linux.json"), "{}")
+        write(os.path.join(real, "settings.json"), "{}")
+        linux.private_root(h.root)
+        assert mode_of(real) == 0o700
+
+
+def test_a_link_to_an_unrelated_or_missing_folder_is_refused():
+    if os.name != "posix":
+        return
+    for custom in (False, True):
+        with temp_home() as h:
+            real = linked_folder(h, 0o755, custom)
+            write(os.path.join(real, "holiday.jpg"), "")
+            said = refused(linux.private_root, h.root)
+            assert "is a link to a folder that others can open" in said and "chmod" not in said
+            assert mode_of(real) == 0o755 and os.listdir(real) == ["holiday.jpg"]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                assert run_main("--status") == 1
+            assert "is a link to a folder that others can open" in out.getvalue()
+            os.rename(real, real + ".away")
+            for option in ("--uninstall", "--update"):
+                assert "Is its disk connected" in refused(run_main, option)
+            assert not os.path.exists(real)
+
+
+def installer(h, *args, **env):
+    """install.sh itself, without a release to install and without the network."""
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    os.makedirs(os.path.join(h.home, "no release"), exist_ok=True)   # (a folder without a manifest: it stops there)
+    env = {"HOME": h.home, "PATH": os.environ["PATH"], "TMPDIR": h.home, "CINDER_ALLOW_LOCAL": "1",
+           "CINDER_BASE_URL": os.path.join(h.home, "no release"), **env}
+    r = subprocess.run([shutil.which("sh"), script, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout + r.stderr
+
+
+def test_the_installer_leaves_a_refused_data_folder_untouched():
+    if not sys.platform.startswith("linux"):
+        return
+    with temp_home() as h:
+        shared, linked = os.path.join(h.home, "shared"), os.path.join(h.home, "linked")
+        write(os.path.join(shared, "notes.txt"), "not Cinder's")
+        marker = write(os.path.join(shared, ".brotli-venv", "marker"), "")
+        os.chmod(shared, 0o755)
+        os.symlink(shared, linked)
+        before = os.stat(shared)
+        for folder in (shared, shared + "/", linked, h.home, "shared"):
+            for args in (("--yes",), ("--update", "--yes"), ("--uninstall", "--purge", "--yes"), ("--check-update",)):
+                rc, said = installer(h, *args, CINDER_DATA_DIR=folder)
+                assert rc == 1 and "CINDER_DATA_DIR" in said and "install.log" not in said, (folder, args, said)
+                assert sorted(os.listdir(shared)) == [".brotli-venv", "notes.txt"] and os.path.isfile(marker), (folder, args)
+        after = os.stat(shared)
+        assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
+        assert not os.path.exists(os.path.join(h.home, "install.log"))
+
+
+def test_the_installer_keeps_its_log_private():
+    if not sys.platform.startswith("linux"):
+        return
+    saved = os.umask(0o022)
+    try:
+        with temp_home() as h:      # the default folder, with a log others can read from an older installer
+            log = write(os.path.join(h.root, "install.log"), "===== 2026-12-22T12:00:00  install.sh --yes  (ok)\nolder\n", 0o644)
+            rc, said = installer(h, "--yes")
+            text = open(log).read()
+            assert rc == 1 and mode_of(log) == 0o600 and "older" not in text and "install.sh --yes  (failed)" in text, (said, text)
+        with temp_home() as h:      # a new custom folder
+            for n, end in enumerate(("", "/", "//", "/.", "/./")):     # however it is written
+                root = os.path.join(h.home, f"new{n}", "cinder")
+                rc, said = installer(h, "--yes", CINDER_DATA_DIR=root + end)
+                assert rc == 1 and mode_of(root) == 0o700 and mode_of(os.path.join(root, "install.log")) == 0o600, said
+                root = os.path.join(h.home, f"newer{n}", "cinder")      # and for linux.py by itself
+                os.environ["CINDER_DATA_DIR"] = root + end
+                assert linux.data_dir() == root
+                linux.private_root(linux.data_dir())
+                assert mode_of(root) == 0o700
+        with temp_home() as h:      # the default folder is a link to one others can open
+            real = linked_folder(h, 0o755)
+            write(os.path.join(real, "notes.txt"), "not Cinder's")
+            marker = write(os.path.join(real, ".brotli-venv", "marker"), "")
+            for args in (("--yes",), ("--update", "--yes")):
+                rc, said = installer(h, *args)
+                assert rc == 1 and "install.log" not in said, said
+                assert sorted(os.listdir(real)) == [".brotli-venv", "notes.txt"] and os.path.isfile(marker), args
+    finally:
+        os.umask(saved)
+
+
+BROTLI_RUN = """
+want() { sed -n "/^$1() {/,/^}/p" "$SCRIPT"; }
+for f in brotli_venv remove_brotli_venv brotli_python; do eval "$(want $f)"; done
+py_has_brotli() { return 1; }
+phoenix_home() { printf '%s' "$APPS/cinder-phoenix"; }
+python3() { [ "$STOP" = venv ] && return 1; mkdir -p "$3/bin" && printf '#!/bin/sh\\n[ "$STOP" != pip ]\\n' >"$3/bin/python" && chmod +x "$3/bin/python"; }
+dry_run= state_dir=$APPS/data
+remove_brotli_venv; ls -A "$APPS" >"$work/before"
+py=$(brotli_python) && [ -x "$py" ] && echo made
+cat "$work/brotli-venv.made" 2>/dev/null || echo none
+remove_brotli_venv
+ls -A "$APPS" >"$work/after"; cmp "$work/before" "$work/after" && echo clean
+echo "$OTHER" >"$work/brotli-venv.made"; remove_brotli_venv
+"""
+
+
+def test_the_installer_removes_only_the_brotli_folder_it_made():
+    if not sys.platform.startswith("linux"):
+        return
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    seen = set()
+    for stop in ("", "", "venv", "pip"):
+        with temp_home() as h:
+            apps, work = os.path.join(h.home, "app s"), os.path.join(h.home, "work")
+            os.makedirs(work)
+            kept = [write(os.path.join(apps, *p), "") for p in ((".cinder-brotli.abcdef", "marker"), (".brotli-venv", "marker"),
+                                                                ("data", ".brotli-venv", "marker"))]
+            r = subprocess.run(["sh", "-c", BROTLI_RUN], capture_output=True, text=True, timeout=30, env=dict(
+                os.environ, SCRIPT=script, APPS=apps, work=work, STOP=stop, OTHER=os.path.join(apps, "data")))
+            out = r.stdout.splitlines()
+            assert ("made" in out) == (not stop) and out[-1] == "clean", (stop, r)
+            made = os.path.relpath(next(ln for ln in out if ln.startswith("/")), apps)
+            assert made.startswith(".cinder-brotli.") and made not in seen, (stop, made)
+            seen.add(made)
+            assert all(os.path.isfile(k) for k in kept), (stop, kept)
+
+
+def test_purge_does_not_delete_through_a_link():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        real = linked_folder(h, 0o700)
+        with contextlib.redirect_stderr(io.StringIO()):
+            fake_install(h, checkout=True)
+        write(os.path.join(real, "settings.json"), "{}")
+        before, saved = sorted(os.listdir(real)), linux.discord_running
+        linux.discord_running = lambda p: False
+        try:
+            said = refused(run_main, "--purge")
+            assert "Nothing was removed" in said and os.path.realpath(real) in said, said
+            assert sorted(os.listdir(real)) == before and os.path.islink(h.root)
+            os.environ["CINDER_DATA_DIR"] = h.root + "/"      # (with the slash it no longer looks like a link)
+            assert "Nothing was removed" in refused(run_main, "--purge")
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert run_main("--uninstall") == 0
+        finally:
+            linux.discord_running = saved
+        assert os.path.isfile(os.path.join(real, "settings.json")) and os.path.islink(h.root)
+        assert not os.path.exists(os.path.join(real, "linux.json"))
+
+
+def test_purge_says_so_when_something_stays():
+    from unittest.mock import patch
+    with temp_home() as h:
+        settings, remove = write(os.path.join(h.root, "settings.json"), "{}"), os.remove
+
+        def held(path, *a, **k):
+            if os.path.abspath(path) == os.path.abspath(settings):
+                raise PermissionError(13, "Permission denied", path)
+            return remove(path, *a, **k)
+        err = io.StringIO()
+        with patch.object(linux.os, "remove", held), contextlib.redirect_stderr(err):
+            assert linux.uninstall(h.root, purge=True, force=True) == 1
+        assert os.path.isfile(settings)
+        said = err.getvalue()
+        assert f"not completely uninstalled: settings.json in {h.root}" in said and f"removed {h.root}" not in said, said
+
+
+def test_the_root_and_the_home_folder_are_never_the_data_folder():
+    from unittest.mock import patch
+
+    def touched(*a, **k):
+        raise AssertionError(f"touched {a}")
+    with temp_home() as h:
+        write(os.path.join(h.home, "photo.jpg"), "")
+        top = os.path.abspath(os.sep)
+        for bad in (top, h.home, os.path.dirname(h.home), os.path.join(h.home, "x", os.pardir), "", ".", "data"):
+            assert linux.unsafe_base(bad), bad
+        assert linux.unsafe_base(h.root) is None and linux.unsafe_base(h.home + "-too") is None
+        # (nothing here may delete or write, should the check ever be lost)
+        with patch.multiple(linux.shutil, rmtree=touched), patch.multiple(linux.os, remove=touched, makedirs=touched, replace=touched):
+            for bad in (h.home, h.home + "/", "data"):
+                os.environ["CINDER_DATA_DIR"] = bad
+                for option in ("--install", "--uninstall", "--purge", "--update", "--status", "--rescan", "--scan-only", "--relink"):
+                    assert "CINDER_DATA_DIR has to be" in refused(run_main, option), (bad, option)
+                assert "CINDER_DATA_DIR has to be" in refused(linux.uninstall, bad, True, True)
+        assert os.path.isfile(os.path.join(h.home, "photo.jpg"))
+
+
+def test_install_refuses_a_shared_folder_without_a_traceback():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "shared")
+        os.mkdir(h.root)
+        os.chmod(h.root, 0o755)
+        assert "chmod 700 -- " in refused(fake_install, h, False)
+        assert not os.listdir(h.root) and mode_of(h.root) == 0o755
+        os.rmdir(h.root)
+        write(h.root, "a file")
+        assert "cannot use the data folder" in refused(fake_install, h, False)
+
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

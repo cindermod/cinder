@@ -1,9 +1,18 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
+import AuthorList from '../../components/AuthorList';
+import SourceCredit from '../../components/SourceCredit';
 import links from '../../components/links.json';
 import content from '../../generated/content.json';
+import plugins from '../../generated/plugins.json';
 
 export const metadata = { title: 'About Cinder' };
+
+function authorsOf(plugin: string) {
+  const entry = plugins.find(([name]) => name === plugin);
+  if (!entry) throw new Error('No plugin called ' + plugin);
+  return { plugin, ids: entry[3] };
+}
 
 export default function About() {
   return (
@@ -55,19 +64,10 @@ export default function About() {
         <section id="authors">
           <h2>Plugin authors</h2>
           <p>
-            Thank you to the Vencord community and everyone whose work made these ports possible. The{' '}
-            {content.count} bundled plugins credit {content.author_count} names. Open a name to find
-            their plugins.
+            Thank you to the Vencord community and everyone whose work made the {content.count} bundled
+            plugins possible.
           </p>
-          <details className="author-list">
-            <summary>Browse {content.author_count} plugin authors</summary>
-            <label id="find-author" hidden>
-              Find an author or plugin
-              <input type="search" autoComplete="off" placeholder="Name or plugin" />
-              <span role="status"></span>
-            </label>
-            <div className="authors" dangerouslySetInnerHTML={{ __html: content.authors }} />
-          </details>
+          <AuthorList plugins={plugins.map(([name, , , authors]) => [name, authors])} />
         </section>
         <section id="foundations">
           <h2>Projects behind Cinder</h2>
@@ -88,11 +88,23 @@ export default function About() {
             </div>
             <div>
               <dt>BetterFormattingRedux</dt>
-              <dd>Zerebos’s work is the basis for BetterFormatting.</dd>
+              <dd>
+                <SourceCredit
+                  {...authorsOf('BetterFormatting')}
+                  work="work is the basis for BetterFormatting."
+                  unnamed="The basis for BetterFormatting."
+                />
+              </dd>
             </div>
             <div>
               <dt>UpsideDownText</dt>
-              <dd>smokeygigabit’s Vencord plugin, adapted for Cinder.</dd>
+              <dd>
+                <SourceCredit
+                  {...authorsOf('UpsideDownText')}
+                  work="Vencord plugin, adapted for Cinder."
+                  unnamed="A Vencord plugin, adapted for Cinder."
+                />
+              </dd>
             </div>
             <div>
               <dt>DiscordPhoenixPatcher</dt>
