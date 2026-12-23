@@ -60,6 +60,7 @@ LINES = {
         "modals": (("modal: ready",), ("modals off",)),
         "menu": (hooks("message_menu_entry_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
+        "requests": REQUESTS,
     },
     "osx": {
         "settings": (ENTRY + ("settings entry: pages ",), ("no Cinder category",)),
