@@ -12,10 +12,13 @@
 
 namespace {
 
-void start() {
-    if (!cinder_exe_base()) return;
-    if (!experiment_overrides_install())
+bool start() {
+    if (!cinder_exe_base()) return false;
+    if (!experiment_overrides_install()) {
         vp_log("PictureInPicture: not available on this build (no experiment check); Phoenix's player stays as the account has it");
+        return false;
+    }
+    return true;
 }
 
 // Whether the override is in (index.tsx shows "not available on this build" when not). Portable:

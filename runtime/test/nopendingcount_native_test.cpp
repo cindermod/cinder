@@ -25,6 +25,7 @@ static unsigned g_gen = 1;
 static nlohmann::json g_settings = nlohmann::json::object();
 static std::vector<std::string> g_logs;
 
+void cinder_feature(const char*, bool) {}
 void vp_log(const char* fmt, ...) {
     char buf[512];
     va_list ap;

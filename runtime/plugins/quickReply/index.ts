@@ -113,6 +113,7 @@ function reset() {
 export default definePlugin({
     name: "QuickReply",
     authors: [Devs.fawn, Devs.Ven, Devs.pylix],
+    requires: ["keys"],
     description: `Reply to (${PRIMARY_KEY} + up/down) and edit (${PRIMARY_KEY} + shift + up/down) messages via keybinds`,
     tags: ["Chat", "Shortcuts"],
     settings,

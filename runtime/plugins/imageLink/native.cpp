@@ -56,14 +56,15 @@ void hook(uint8_t* exe, const char* sym, const char* what, void* detour, void** 
     vp_log("ImageLink: %s hook @ +%#llx: %s", what, (unsigned long long)(fn - exe), MH_StatusToString(st));
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     hook(exe, "msg_image_link_hide", "the image link check", (void*)&hide_hook, (void**)&g_orig);
     hook(exe, "msg_image_link_reply", "the reply quote's image link check", (void*)&reply_hook, (void**)&g_orig_reply);
+    return g_orig || g_orig_reply;
 }
 #else
-void start() { vp_log("ImageLink: Windows only for now, off on this platform"); }
+bool start() { vp_log("ImageLink: Windows only for now, off on this platform"); return false; }
 #endif
 
 }  // namespace

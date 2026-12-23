@@ -63,6 +63,46 @@ for (const [platform, want] of [["linux", [false, false, true]], ["macos", [fals
     const h = await bundle("cinder/host");
     check(`desktop ${platform}: cinder/host`, [h.hostPlatform(), h.hostHas("toast"), h.hostState("keys"), h.hostInfo().client], [platform, true, "yes", "phoenix"]);
 }
+
+// ---- hostInfo().states: what the desktop core's installs came to (core/health.h cinder_feature) -------
+{
+    let states;   // none until the hooks have gone in, after the plugins were defined
+    const saved = new Map([["Native.enabled", "true"], ["Half.enabled", "true"], ["Fine.enabled", "true"], ["Needs.enabled", "true"], ["Keys.enabled", "true"], ["Either.enabled", "true"]]);
+    const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64", ...(states && { states }) }),
+        pluginEnabled: p => saved.get(`${p}.enabled`) === "true", settingGet: (p, k) => saved.get(`${p}.${k}`), settingSet: (p, k, v) => saved.set(`${p}.${k}`, v) }, { without: ["fetch"] });
+    const { all } = await bundle({ ts: `
+        import definePlugin from "@utils/types";
+        const p = o => definePlugin({ description: "d", authors: [], ...o });
+        export const all = {
+            Native: p({ name: "Native", choices: { "a.b": "c" } }),
+            Half: p({ name: "Half", start() { this.ran = true; }, renderMessageDecoration: () => "" }),
+            Needs: p({ name: "Needs", start() { this.ran = true; }, requires: ["hook.Needs"] }),
+            Keys: p({ name: "Keys", onKeyDown() { }, renderMessageDecoration: () => "" }),
+            Either: p({ name: "Either", start() { this.ran = true; }, requires: [["text.messageHeader", "toast"]] }),
+            Neither: p({ name: "Neither", start() { }, requires: [["text.messageHeader", "keys"]] }),
+            Core: p({ name: "Core", required: true, requires: ["keys"], start() { this.ran = true; } }),
+            Fine: p({ name: "Fine", choices: { "a.b": "c" } }),
+        };
+    ` });
+    check("before the hooks: nothing is said to be missing", JSON.parse(C.hostReady()), []);
+    states = { "hook.Native": "missing", "hook.Half": "missing", "hook.Needs": "missing", "hook.Fine": "yes", "keys": "no", "text.messageHeader": "no", "toast": "yes", "fetch": "yes", "rest": "maybe" };
+    const before = JSON.stringify([...saved]);
+    const lacks = Object.fromEntries(JSON.parse(C.hostReady()).map(p => [p.name, p]));
+    check("a plugin that is all native.cpp", lacks.Native, { name: "Native", off: "Does nothing on this version of Discord", note: "" });
+    check("... or requires it", lacks.Needs.off, "Does nothing on this version of Discord");
+    check("one that only lost a part keeps its switch and says which", lacks.Half,
+        { name: "Half", off: "", note: "Not available on this platform: text and icons after the time of a message\nDoesn't work with this version of Discord: its own change inside Discord" });
+    check("every way in is gone: each is named", lacks.Keys.off, "Not available on this platform: text and icons after the time of a message; keyboard shortcuts");
+    check("a list in requires: one of them is enough", [lacks.Either.off, lacks.Neither.off], ["", "Not available on this platform: text and icons after the time of a message; keyboard shortcuts"]);
+    check("a required plugin stays on, what works stays unmentioned", [lacks.Core.off, "Fine" in lacks], ["", false]);
+    C.sync();
+    check("only what can do something starts", Object.values(all).filter(p => p.started).map(p => p.name).sort(), ["Core", "Either", "Fine", "Half"]);
+    check("the saved switches stay", JSON.stringify([...saved]), before);
+    check("the page's data has it too", [describe(C).Native.off, describe(C).Native.unusable, describe(C).Fine.off], ["Does nothing on this version of Discord", true, undefined]);
+    check("a state can't bring back a function that isn't there, and an unknown word is no state", [C.host.state("fetch"), C.host.state("rest")], ["no", "yes"]);
+    check("not a phone: requests are still waited for, not cancelled", C.host.full(), false);
+    check("not said to be broken by Discord", C.host.offWanted(), []);
+}
 {
     const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, client: "phoenix" }) }, { without: ["toast", "keyWant"] });
     check("desktop core without a function: its feature is no", [C.host.state("toast"), C.host.state("keys"), C.host.state("clipboard")], ["no", "no", "yes"]);
@@ -98,6 +138,7 @@ const { h1, h2, h3, h4, h5 } = await bundle({ ts: `
     export const h3 = definePlugin({ name: "Windowed", description: "d", authors: [],
         start() { this.opened = (globalThis.__native.modalOpen("{}")); this.again = globalThis.__native.modalClose(1); } });
     export const h4 = definePlugin({ name: "Speaks", description: "d", authors: [], requires: ["speech"], start() { } });
+    export const h6 = definePlugin({ name: "OwnHook", description: "d", authors: [], requires: ["hook.OwnHook"], start() { this.ran = true; } });
     export const h5 = definePlugin({ name: "Toasts", description: "d", authors: [], start() { }, contextMenus: { message() { } } });
 ` });
 C.sync();
@@ -121,6 +162,7 @@ check("phone: logged once per plugin, with the feature", logs.filter(([l, t]) =>
 check("phone: ... and its settings page says so", describe(C).Windowed.notes, ["Not available on this platform: a plugin’s own window: an element tree, text fields, pictures"]);
 check("phone: requires a feature that isn't there: can't be used", [h4.started, describe(C).Speaks.unusable, describe(C).Speaks.notes],
     [false, true, ["Not available on this platform: speak a text aloud"]]);
+check("phone: a plugin's own native.cpp is for desktops: not asked of a phone", d.OwnHook.unusable, undefined);
 check("phone: everything there: no lines", [h5.started, "notes" in d.Toasts, "unusable" in d.Toasts], [true, false, false]);
 
 // Hooks only some hosts have (#279 StickerPaste, #284 onChannelClick, #287 the author's colour): a

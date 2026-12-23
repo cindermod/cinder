@@ -58,26 +58,27 @@ uint8_t __fastcall poll_hook(uint8_t* fut, void* cx) {
     return g_orig(fut, cx);
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* p = cinder_symbol_opt("spotify_auto_pause_poll");
-    if (!p) { vp_log("SpotifyCrack: Spotify auto-pause not found on this build"); return; }
+    if (!p) { vp_log("SpotifyCrack: Spotify auto-pause not found on this build"); return false; }
     // The field and the poll's own dispatch must agree where both exist; either alone will do
     // (a map from an older patcher has no field).
     const int64_t field = cinder_field_opt("spotify_poll_state", 0), code = state_from_code(p);
     if (field && (field < 0 || field >= kStateMax || (code && code != field))) {
         vp_log("SpotifyCrack: the auto-pause task's state byte is unclear (field %#llx, code %#llx), plugin off",
                (long long)field, (long long)code);
-        return;
+        return false;
     }
     const int64_t st_off = field ? field : code;
-    if (st_off <= 0) { vp_log("SpotifyCrack: the auto-pause task's state byte not found on this build"); return; }
+    if (st_off <= 0) { vp_log("SpotifyCrack: the auto-pause task's state byte not found on this build"); return false; }
     g_state = (size_t)st_off;
     MH_STATUS st = MH_CreateHook(p, (void*)&poll_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
     vp_log("SpotifyCrack: auto-pause hook @ +%#llx (state +%#zx): %s", (unsigned long long)(p - exe), g_state,
            MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

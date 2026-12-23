@@ -95,19 +95,20 @@ u64 __fastcall plus_hook(void* view, u64 count, void* window, void* cx) {
     return g_plus_orig(view, count == 1 ? 2 : count, window, cx);
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* plus = cinder_symbol_opt("composer_plus_clicked");
     uint8_t* render = cinder_symbol_opt("composer_render");
-    if (!plus || !render) { vp_log("BetterUploadButton: the composer's + button not found on this build"); return; }
+    if (!plus || !render) { vp_log("BetterUploadButton: the composer's + button not found on this build"); return false; }
     g_bounds_cell = cinder_field("composer_plus_bounds", 0x410);
-    if (g_bounds_cell == kNoField) { vp_log("BetterUploadButton: the + button's bounds not found on this build"); return; }
+    if (g_bounds_cell == kNoField) { vp_log("BetterUploadButton: the + button's bounds not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(plus, (void*)&plus_hook, (void**)&g_plus_orig);
     if (st == MH_OK) st = MH_EnableHook(plus);
     if (st == MH_OK) st = MH_CreateHook(render, (void*)&render_hook, (void**)&g_render_orig);
     if (st == MH_OK) st = MH_EnableHook(render);
     vp_log("BetterUploadButton: hooks %s", MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

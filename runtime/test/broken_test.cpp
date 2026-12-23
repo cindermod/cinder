@@ -6,6 +6,7 @@
 #include <MinHook.h>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include "core/health.h"
@@ -13,7 +14,6 @@
 
 namespace fs = std::filesystem;
 void vp_log(const char*, ...) {}
-void cinder_health(const char*, const char*, bool, const std::string&) {}
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
 MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 MH_STATUS WINAPI MH_DisableHook(LPVOID) { return MH_OK; }
@@ -35,8 +35,11 @@ bool cinder_exe_readable(const void* p, size_t n) { return (uint8_t*)p >= image 
 #endif
 
 static int g_broken_installs = 0, g_fine_installs = 0;
-static NativePatch g_broken_patch{"PinDMs", [] { g_broken_installs++; }, true};
-static NativePatch g_fine_patch{"Fine", [] { g_fine_installs++; }, true};
+static NativePatch g_broken_patch{"PinDMs", [] { g_broken_installs++; return true; }, true};
+static NativePatch g_fine_patch{"Fine", [] { g_fine_installs++; return true; }, true};
+
+static NativePatch g_absent_patch{"Absent", [] { return false; }, true, "text.typing"};
+static NativePatch g_waiting_patch{"Waiting", [] { return true; }, false};
 
 static BrokenList parse(const std::string& entries, const char* build = "phoenix-2.0.5") {
     return cinder_broken_parse("{\"format\": 1, \"entries\": [" + entries + "]}", "windows", build);
@@ -48,6 +51,7 @@ int main(int argc, char** argv) {
     // A new folder of its own, given by broken_test.cmd.
     if (argc < 2 || !*argv[1] || !fs::is_directory(argv[1]) || !fs::path(argv[1]).is_absolute()) { printf("no folder\n"); return 2; }
     const fs::path dir = argv[1];
+    CHECK(cinder_features_json().empty());   // before any install: the core says nothing
 
     BrokenList l = parse(R"({"platform": "windows", "build": "2.0.5", "plugins": ["PinDMs"], "features": ["text.typing"], "symbols": ["dm_sort_key"], "why": "Moved", "later": 1})");
     CHECK(l.plugins.size() == 1 && l.plugins["PinDMs"] == "Moved");
@@ -130,6 +134,30 @@ int main(int argc, char** argv) {
     CHECK(!cinder_symbol("dm_sort_key"));
     cinder_install_native_patches(true);
     CHECK(g_broken_installs == 0 && g_fine_installs == 1);
+
+    // what the installs came to, for the Plugins page; nothing about one that the list has off
+#ifdef _WIN32
+    const char* typing = "missing";
+#else
+    const char* typing = "no";   // nothing for it on Linux yet
+#endif
+    cinder_feature("menu.message", false);
+    cinder_feature("menu.message", true);
+    cinder_feature("menu.user", false);
+    CHECK(nlohmann::json::parse(cinder_features_json()) == nlohmann::json({{"hook.Fine", "yes"}, {"hook.Absent", "missing"}, {"hook.Waiting", "missing"},
+        {"text.typing", typing}, {"menu.message", "yes"}, {"menu.user", "missing"}}));
+    CHECK(nlohmann::json::parse(cinder_health_json())["features"]["text.typing"] == typing);
+
+    // core/js.cpp plugins_lack: the pages read it from the plugin
+    PluginDef def;
+    def.name = "Lacking", def.description = "d";
+    cinder_register_plugin(def);
+    cinder_plugin_lacks("Nobody", "Off here", nullptr);
+    cinder_plugin_lacks("Lacking", nullptr, "A part");
+    const PluginDef& lacking = cinder_plugins().back();
+    CHECK(!lacking.off && !strcmp(lacking.note, "A part"));
+    cinder_plugin_lacks("Lacking", "Does nothing", nullptr);
+    CHECK(!strcmp(lacking.off, "Does nothing") && !lacking.note);
 
     printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);
     return g_fail ? 1 : 0;

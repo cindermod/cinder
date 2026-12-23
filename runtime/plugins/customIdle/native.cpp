@@ -122,19 +122,20 @@ const Found& idle_timer() {
     return found;
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     auto [fn, off] = idle_timer();
     if (!fn) {
         vp_log("CustomIdle: the idle timer not found on this build (%lld)", (long long)off);
-        return;
+        return false;
     }
     g_off = off;
     MH_STATUS st = MH_CreateHook(fn, (void*)&poll_hook, (void**)&g_poll);
     if (st == MH_OK) st = MH_EnableHook(fn);
     vp_log("CustomIdle: idle timer poll hook @ +%#llx (timeout at +%#llx): %s",
            (unsigned long long)(fn - exe), (unsigned long long)off, MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

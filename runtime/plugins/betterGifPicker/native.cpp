@@ -196,18 +196,20 @@ bool read_view(const uint8_t* p, uint32_t* view) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     start_tab(exe);
+    const bool tab = g_tab_orig != nullptr;   // the tab alone already works
     uint8_t* fn = cinder_symbol_opt("gif_picker_new");
     uint8_t* store = cinder_symbol_opt("gif_picker_view_store");
-    if (!fn || !store) { vp_log("BetterGifPicker: GIF picker not found on this build"); return; }
-    if (!read_view(store, &g_view)) { vp_log("BetterGifPicker: GIF picker view not recognised on this build"); return; }
+    if (!fn || !store) { vp_log("BetterGifPicker: GIF picker not found on this build"); return tab; }
+    if (!read_view(store, &g_view)) { vp_log("BetterGifPicker: GIF picker view not recognised on this build"); return tab; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&new_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(fn);
     vp_log("BetterGifPicker: GIF picker hook @ +%#llx (view +%#x): %s", (unsigned long long)(fn - exe), g_view,
            MH_StatusToString(st));
+    return st == MH_OK || tab;
 }
 
 }  // namespace

@@ -25,6 +25,7 @@ export default definePlugin({
     description: "Disables automatically getting kicked from a DM voice call after 3 minutes.",
     tags: ["Voice", "Utility"],
     authors: [Devs.Nuckyz],
+    requires: ["hook.DisableCallIdle"],   // its native.cpp does the work
 
     // For hosts that read choices (phones).
     choices: { "calls.idle": "stay" },

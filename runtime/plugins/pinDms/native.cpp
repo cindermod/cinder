@@ -116,18 +116,18 @@ json set_pins(const json& args) {
     return nullptr;
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* key = cinder_symbol_opt("dm_sort_key");
     uint8_t* upd = cinder_symbol_opt("dm_order_update");
     uint8_t* reb = cinder_symbol_opt("dm_order_rebuild");
-    if (!key || !upd || !reb) { vp_log("PinDMs: the DM list's order not found on this build (%p %p %p)", key, upd, reb); return; }
+    if (!key || !upd || !reb) { vp_log("PinDMs: the DM list's order not found on this build (%p %p %p)", key, upd, reb); return false; }
     int64_t flag = cinder_field("dm_key_flag", 0x10), channel = cinder_field("dm_key_channel", 0x18),
             changed = cinder_field("dm_update_changed", 0x18);
     if (flag == kNoField || channel == kNoField || changed == kNoField) {
         vp_log("PinDMs: the DM list's order fields not found on this build");
-        return;
+        return false;
     }
     g_flag = flag, g_channel = channel, g_changed = changed;
     g_rebuild = (rebuild_t)reb;
@@ -136,9 +136,10 @@ void start() {
     if (st == MH_OK) st = MH_CreateHook(upd, (void*)&update_hook, (void**)&g_update_orig);
     if (st == MH_OK) st = MH_EnableHook(upd);
     vp_log("PinDMs: hooks %s", MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace
 
-static NativePatch reg{"PinDMs", start, true};
+static NativePatch reg{"PinDMs", start, true, "hook.dmOrder"};
 static NativeHelper h1{"PinDMs", "setPins", set_pins, true};   // Cinder's own state

@@ -975,3 +975,14 @@ bool nav_menus_install() {
 // 2.0.101652; and there is no server or channel to open it in (phoenix_action_ready).
 bool nav_user_profile_ready() { return false; }
 bool nav_open_user_profile(uint64_t, void*, void*, void*) { return false; }
+
+// Whether a menu takes plugin items here (js/cinder.js's features "menu.<menu>").
+bool nav_menus_has(const char* menu) {
+    const std::string_view m = menu;
+    if (m == "user") return g_orig[USER_BUILD];
+    if (m == "channel") return g_orig[CHAN_BUILD] || g_orig[GDM_BUILD];
+    if (m == "guild") return g_orig[GUILD_BUILD];
+    if (m == "role") return g_role_open_orig;
+    if (m == "expression") return g_orig[EMOJI_BUILD];
+    return m == "element" && g_ok_a && (cinder_is_baseline() || cinder_symbol_opt("context_menu_open"));
+}

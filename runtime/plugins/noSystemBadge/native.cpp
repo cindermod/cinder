@@ -152,9 +152,10 @@ void hook_tray() {
     vp_log("NoSystemBadge: tray icon loader pre-hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
 }
 
-void install() {
+bool install() {
     hook_tray();
     if (cinder_plugin_enabled(kPlugin, false)) run_taskbar(false, kHookWaitMs);   // else when turned on
+    return true;
 }
 
 // index.ts start(): hooks SetOverlayIcon if that was not done yet, and clears the badges already
@@ -175,5 +176,5 @@ static NativeHelper clear{"NoSystemBadge", "clearOverlay", clear_overlay, true};
 
 #else
 // Linux and macOS: nothing yet (no taskbar overlay; the tray loader is a Windows symbol).
-static NativePatch reg{"NoSystemBadge", [] { vp_log("NoSystemBadge: Windows only for now, off on this platform"); }, true};
+static NativePatch reg{"NoSystemBadge", [] { vp_log("NoSystemBadge: Windows only for now, off on this platform"); return false; }, true};
 #endif

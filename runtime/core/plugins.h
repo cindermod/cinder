@@ -40,6 +40,7 @@ struct PluginDef {
     void (*start)() = nullptr;
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
+    const char* note = nullptr;   // what of it doesn't work here, one line each, for its page; the rest does
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);
@@ -47,19 +48,24 @@ PluginOption plugin_bool(const char* key, const char* description, bool def);
 // A plugin's native side (Vencord: a plugin's native.ts). plugins/<name>/native.cpp holds the
 // hooks a TSX plugin cannot do from JS (per-frame drawing, per-keystroke work) and registers them:
 //     static NativePatch reg{"CharacterCounter", install};
-// install() runs once at load, before JS starts; the hooks must check the plugin's enabled flag
-// (cinder_plugin_enabled) and settings (cinder_setting) themselves. The plugin's definition and
+// install() runs once at load, before JS starts, and says whether any of it works on this Discord:
+// that is the feature "hook.<plugin>" (core/health.h), and false is what the plugin's page then
+// tells the user. The hooks must check the plugin's enabled flag (cinder_plugin_enabled) and
+// settings (cinder_setting) themselves. The plugin's definition and
 // settings stay in its index.tsx.
 // portable: the hooks use only symbols from the map, the hooked functions' arguments and struct
 // offsets from cinder_field (turning themselves off on kNoField), and were compared on every build
 // Cinder supports, so install() also runs on builds whose struct offsets are not checked; the
 // others wait for the checked build. It runs on every platform whose build compiles the plugin:
 // a symbol the platform's patcher does not find (cinder_symbol_opt null) must turn it off.
+// feature: the id of js/cinder.js's FEATURES that this patch alone provides, or another host's name
+// for the hook ("hook.dmOrder").
 struct NativePatch {
     const char* plugin;
-    void (*install)();
+    bool (*install)();
     bool portable;
-    NativePatch(const char* plugin, void (*install)(), bool portable = false);
+    const char* feature;
+    NativePatch(const char* plugin, bool (*install)(), bool portable = false, const char* feature = nullptr);
 };
 // Runs every registered NativePatch's install() (only the portable ones when portable_only).
 void cinder_install_native_patches(bool portable_only = false);
@@ -94,5 +100,8 @@ std::vector<std::string> cinder_native_helper_names(const std::string& plugin);
 const std::vector<PluginDef>& cinder_plugins();
 // Adds a plugin defined at runtime (JS plugins). Only before the settings window starts.
 void cinder_register_plugin(const PluginDef& def);
+// What the hooks that went in mean for a registered plugin (js/cinder.js hostReady): its off, or its note. Before the
+// settings can be open. The texts must stay.
+void cinder_plugin_lacks(const std::string& name, const char* off, const char* note);
 // { "plugins": { "<name>": { "enabled": ..., "<key>": <default>, ... } } }
 nlohmann::json cinder_default_settings();

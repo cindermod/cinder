@@ -206,6 +206,10 @@ done();
 
 Expect **4/4 passed**. For additional features the host cannot infer, declare the dependency
 on the plugin, for example `requires: ["clipboard", "toast"]` for a command that needs both.
+A list inside it needs only one of its features: `requires: [["text.memberRow", "text.dmRow"]]`.
+A plugin whose `start()` only serves its own `native.cpp` requires that: `requires: ["hook.MyPlugin"]`.
+Where Cinder's hooks don't go in (some never do on Linux), the plugin's page names what is missing,
+and a plugin that can do nothing without it has no switch.
 Check `p.status(name).missing` with one capability removed at a time. These tests exercise
 the JavaScript and host contract. Native UI, permissions and device behavior need a separate run.
 

@@ -163,17 +163,18 @@ void start_calls() {
     vp_log("NotificationVolume: ring and call sound hooks %s", MH_StatusToString(st));
 }
 
-void start() {
+bool start() {
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("NotificationVolume: off, the sound player was not compared on %s", *build ? build : "this build"); return; }
+    if (!checked_build(build)) { vp_log("NotificationVolume: off, the sound player was not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* play = cinder_symbol_opt("sound_play");
-    if (!play) { vp_log("NotificationVolume: sound player not found on this build"); return; }
+    if (!play) { vp_log("NotificationVolume: sound player not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(play, (void*)&play_hook, (void**)&g_play_orig);
     bool made = st == MH_OK;
     if (st == MH_OK) st = MH_EnableHook(play);
     if (st != MH_OK && made) MH_RemoveHook(play);
     vp_log("NotificationVolume: hook %s", MH_StatusToString(st));
     if (st == MH_OK) start_calls();
+    return st == MH_OK;
 }
 
 }  // namespace

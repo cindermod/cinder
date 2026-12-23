@@ -1015,7 +1015,8 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
-// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. Nothing about the account or the user is in it.
+// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. "states": what the installs came to (core/health.h cinder_feature), once
+// they ran. Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
 // in): js/cinder.js's feature "message.cancel".
 std::atomic<bool> g_composer_at_enter{false};
@@ -1043,6 +1044,7 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
     const BrokenList& off = cinder_broken();
     if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
+    if (const std::string states = cinder_features_json(); !states.empty()) s += ", \"states\": " + states;
     s += "}";
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
@@ -1878,6 +1880,20 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file) {
     return true;
 }
 
+// The hooks have gone in or not: what each plugin lacks here goes on its page, and one that can do nothing is off for
+// as long as this Discord runs. Its saved choice stays.
+static void plugins_lack() {
+    JsScope js(3000);
+    const json list = json::parse(json_from_js(call_cinder("hostReady", {})), nullptr, false);
+    int off = 0;
+    if (list.is_array()) for (const json& p : list) {
+        const std::string name = json_str(p, "name", ""), why = json_str(p, "off", ""), note = json_str(p, "note", "");
+        cinder_plugin_lacks(name, why.empty() ? nullptr : keep(why), note.empty() ? nullptr : keep(note));
+        if (!why.empty()) cinder_plugin_block(name), off++;
+    }
+    vp_log("js: %d plugin(s) can do nothing on this version of Discord, so they have no switch", off);
+}
+
 void cinder_js_start() {
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
         g_startup.end();
@@ -1896,6 +1912,7 @@ void cinder_js_start() {
     uint64_t t0 = plat::now_ms();
     vp_log("js: starting the plugins, %llu ms after they were loaded (Cinder's hooks went in meanwhile)",
            (unsigned long long)(t0 - g_loaded_ms));
+    plugins_lack();
     g_startup.begin();
     sync_plugins();
     g_startup.end();

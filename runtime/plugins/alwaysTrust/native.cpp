@@ -122,8 +122,8 @@ void* __fastcall download_hook(void* out, const char* url, uintptr_t url_len) {
     return g_orig_download(out, url, url_len);
 }
 
-void start() {
-    if (!cinder_exe_base()) return;
+bool start() {
+    if (!cinder_exe_base()) return false;
     g_domain_ret = cinder_symbol_opt("masked_link_domain_trusted_ret");
     g_domain_ret2 = cinder_symbol_opt("masked_link_domain_trusted_ret2");
     if (g_domain_ret)
@@ -138,9 +138,10 @@ void start() {
         vp_log("AlwaysTrust: the attachment classifier's download warning call is not found; attachments keep the warning");
     if (g_download_ret || g_download_attachment_ret)
         cinder_hook("masked_link_download_warning", (void*)&download_hook, (void**)&g_orig_download);
+    return g_orig_trusted || g_orig_download;
 }
 #else
-void start() { vp_log("AlwaysTrust: Windows only for now, off on this platform"); }
+bool start() { vp_log("AlwaysTrust: Windows only for now, off on this platform"); return false; }
 #endif
 
 }  // namespace

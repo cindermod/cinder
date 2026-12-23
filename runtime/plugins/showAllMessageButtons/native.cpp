@@ -91,21 +91,22 @@ u64 __fastcall render_hook(ARGS8) {
     return r;
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* p = cinder_symbol_opt("hover_bar_render");
-    if (!p) { vp_log("ShowAllMessageButtons: hover bar not found on this build"); return; }
+    if (!p) { vp_log("ShowAllMessageButtons: hover bar not found on this build"); return false; }
     int64_t ptr = cinder_field("hover_bar_extra_kinds", 0x20), del = cinder_field("hover_bar_delete_only", 0x4c);
     if (ptr == kNoField || del == kNoField || ptr < 8 || del < 0) {
         vp_log("ShowAllMessageButtons: hover bar fields not found on this build");
-        return;
+        return false;
     }
     g_vec = ptr - 8;   // RawVec: cap, then the pointer and the length
     g_delete_only = del;
     MH_STATUS st = MH_CreateHook(p, (void*)&render_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
     vp_log("ShowAllMessageButtons: hover bar hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

@@ -2400,6 +2400,7 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
+    if (p.note) add_label(c, p.note, 14, 0, g_look.muted);
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);

@@ -51,14 +51,15 @@ u64 __fastcall pick_hook(u64 self, u64 url, u64 a3, u64 a4, u64 insert, u64 wind
     return g_orig(self, url, a3, a4, insert, window, cx);
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* fn = cinder_symbol_opt("gif_picker_chat_pick");
-    if (!fn) { vp_log("GifPaste: GIF pick handler not found on this build"); return; }
+    if (!fn) { vp_log("GifPaste: GIF pick handler not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&pick_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(fn);
     vp_log("GifPaste: GIF pick hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

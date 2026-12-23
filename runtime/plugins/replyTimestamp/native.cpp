@@ -138,23 +138,24 @@ u64 __fastcall hook(ARGS12) {
     return r;
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     uint8_t* p = cinder_symbol_opt("reply_quote");
-    if (!p || !g_dealloc) { vp_log("ReplyTimestamp: reply preview not found on this build"); return; }
+    if (!p || !g_dealloc) { vp_log("ReplyTimestamp: reply preview not found on this build"); return false; }
     int64_t ref = cinder_field("reply_ref_id", 0x18), len = cinder_field("reply_author_name_len", 0x118);
-    if (ref == kNoField || len == kNoField || len < 8) { vp_log("ReplyTimestamp: reply preview fields not found on this build"); return; }
+    if (ref == kNoField || len == kNoField || len < 8) { vp_log("ReplyTimestamp: reply preview fields not found on this build"); return false; }
     g_ref_id = ref;
     g_name = len - 8;
     MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
     vp_log("ReplyTimestamp: hook %s", MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Portable: every offset of out comes from fields (off without them), the message id is checked.
-static NativePatch reg{"ReplyTimestamp", start, true};
+static NativePatch reg{"ReplyTimestamp", start, true, "text.replyName"};

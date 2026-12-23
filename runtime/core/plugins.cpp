@@ -1,6 +1,7 @@
 #include "core/plugins.h"
 #include <string>
 
+#include "core/health.h"
 #include "core/log.h"
 
 using json = nlohmann::json;
@@ -23,7 +24,8 @@ static std::vector<const NativePatch*>& native_patches() {
     static std::vector<const NativePatch*> list;   // filled by static constructors, before vp_main
     return list;
 }
-NativePatch::NativePatch(const char* p, void (*i)(), bool portable) : plugin(p), install(i), portable(portable) {
+NativePatch::NativePatch(const char* p, bool (*i)(), bool portable, const char* feature)
+    : plugin(p), install(i), portable(portable), feature(feature) {
     native_patches().push_back(this);
 }
 static bool g_native_installed = false;
@@ -33,8 +35,11 @@ void cinder_install_native_patches(bool portable_only) {
     std::string waiting;
     for (const NativePatch* n : native_patches()) {
         if (g_skip && g_skip(n->plugin)) continue;
-        if (n->install && (n->portable || !portable_only)) n->install();
-        else if (n->install) waiting += std::string(waiting.empty() ? "" : ", ") + n->plugin;
+        if (!n->install) continue;
+        const bool runs = n->portable || !portable_only, on = runs && n->install();
+        cinder_feature((std::string("hook.") + n->plugin).c_str(), on);
+        if (n->feature) cinder_feature(n->feature, on);
+        if (!runs) waiting += std::string(waiting.empty() ? "" : ", ") + n->plugin;
     }
     if (!waiting.empty()) vp_log("native plugin hooks waiting for a checked build: %s", waiting.c_str());
     if (!portable_only) g_native_installed = true;
@@ -83,6 +88,9 @@ bool cinder_plugin_has_native(const std::string& plugin) {
 }
 #endif
 void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
+void cinder_plugin_lacks(const std::string& name, const char* off, const char* note) {
+    for (PluginDef& p : registry()) if (name == p.name) p.off = off, p.note = note;
+}
 
 json cinder_default_settings() {
     json plugins = json::object();

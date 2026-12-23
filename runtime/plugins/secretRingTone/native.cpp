@@ -136,7 +136,7 @@ bool checked_build(const char* build) {
     return false;
 }
 
-void start() {
+bool start() {
     {
         std::lock_guard<std::mutex> lock(g_mu);
         // A protection still to give back belongs to the roll found before: try it, then forget it.
@@ -146,20 +146,21 @@ void start() {
         g_roll = nullptr;   // set again below only when this build's roll is found and right
     }
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("SecretRingToneEnabler: off, the ring's roll was not compared on %s", *build ? build : "this build"); return; }
+    if (!checked_build(build)) { vp_log("SecretRingToneEnabler: off, the ring's roll was not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* roll = cinder_symbol_opt("ringtone_secret_roll");
-    if (!roll) { vp_log("SecretRingToneEnabler: the ring's roll was not found on this build"); return; }
+    if (!roll) { vp_log("SecretRingToneEnabler: the ring's roll was not found on this build"); return false; }
     if (memcmp(roll, kPhoenix, sizeof kPhoenix) != 0) {
         vp_log("SecretRingToneEnabler: the ring's roll is not Phoenix's, off");
-        return;
+        return false;
     }
     {
         std::lock_guard<std::mutex> lock(g_mu);
         g_roll = roll;
     }
-    if (!cinder_plugin_enabled(kPlugin, false)) return;
+    if (!cinder_plugin_enabled(kPlugin, false)) return true;
     nlohmann::json snow = cinder_setting(kPlugin, "onlySnow");
     set_ring(true, snow.is_boolean() && snow.get<bool>());
+    return true;
 }
 
 }  // namespace

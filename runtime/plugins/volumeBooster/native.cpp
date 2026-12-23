@@ -70,15 +70,15 @@ float __fastcall curve_hook(float volume) {
     return (float)fmin(pos, 200 * m);
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* slider = cinder_symbol_opt("slider_new");
     uint8_t* curve = cinder_symbol_opt("volume_to_slider_position");
     uint8_t* ret = cinder_symbol_opt("volume_slider_call_ret");
     if (!slider || !curve || !ret) {
         vp_log("VolumeBooster: volume slider not found on this build (%d%d%d)", !!slider, !!curve, !!ret);
-        return;
+        return false;
     }
     g_volume_slider_ret = ret;
     MH_STATUS a = MH_CreateHook(slider, (void*)&slider_hook, (void**)&g_slider);
@@ -86,6 +86,7 @@ void start() {
     MH_STATUS b = MH_CreateHook(curve, (void*)&curve_hook, (void**)&g_curve);
     if (b == MH_OK) b = MH_EnableHook(curve);
     vp_log("VolumeBooster: slider hook %s, curve hook %s", MH_StatusToString(a), MH_StatusToString(b));
+    return a == MH_OK || b == MH_OK;
 }
 
 }  // namespace

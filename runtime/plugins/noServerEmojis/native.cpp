@@ -188,20 +188,21 @@ nlohmann::json set_guilds(const nlohmann::json& args) {
     return nullptr;
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* search = cinder_symbol_opt("emoji_search");
     uint8_t* drop = cinder_symbol_opt("emoji_rows_drop");
     if (!search || !drop) {
         vp_log("NoServerEmojis: emoji autocomplete %s not found on this build, off", search ? "row drop" : "search");
-        return;
+        return false;
     }
     g_drop = (drop_t)drop;
     MH_STATUS st = MH_CreateHook(search, (void*)&search_hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(search);
     vp_log("NoServerEmojis: hook @ +%#llx (rows dropped by +%#llx): %s", (unsigned long long)(search - exe),
            (unsigned long long)(drop - exe), MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

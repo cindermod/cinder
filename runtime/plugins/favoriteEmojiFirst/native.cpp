@@ -113,14 +113,15 @@ u64 __fastcall hook(ARGS12) {
     return r;
 }
 
-void start() {
+bool start() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return;
+    if (!exe) return false;
     uint8_t* p = cinder_symbol_opt("emoji_query");
-    if (!p) { vp_log("FavoriteEmojiFirst: emoji autocomplete not found on this build"); return; }
+    if (!p) { vp_log("FavoriteEmojiFirst: emoji autocomplete not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
     if (st == MH_OK) st = MH_EnableHook(p);
     vp_log("FavoriteEmojiFirst: hook %s", MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 }  // namespace

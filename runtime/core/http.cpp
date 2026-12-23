@@ -463,6 +463,7 @@ const void* cinder_bytes_static_vtable() { return g_static_vtable; }
 // Phoenix's image (core/gateway_out.cpp checks a frame's payload with it before dropping it).
 void* cinder_bytes_drop_checked(const uint64_t* b) { return (void*)bytes_drop(b); }
 uint32_t cinder_rest_future_size() { return g_state_off ? g_state_off + 8 : 0; }
+bool cinder_url_rewrites_on() { return g_url_rewrites; }
 bool cinder_rest_hooks_on() { return g_poll != nullptr && g_drop != nullptr; }
 void cinder_rest_future_drop_raw(uint8_t* future) { g_drop(future); }
 
