@@ -94,5 +94,8 @@ std::vector<std::string> cinder_native_helper_names(const std::string& plugin);
 const std::vector<PluginDef>& cinder_plugins();
 // Adds a plugin defined at runtime (JS plugins). Only before the settings window starts.
 void cinder_register_plugin(const PluginDef& def);
+// Plugin development (core/js.cpp) adds plugins later than that: room for `more`, so the list stays where it is
+// while the settings window reads it.
+void cinder_plugins_reserve(size_t more);
 // { "plugins": { "<name>": { "enabled": ..., "<key>": <default>, ... } } }
 nlohmann::json cinder_default_settings();

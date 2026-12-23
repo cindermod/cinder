@@ -94,7 +94,16 @@
         let line;
         try { line = clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")); } catch { line = "(a line that can't be read)"; }
         N.log(level, line);
+        wholeLog(level, args);
     };
+    // While somebody works on a plugin (CINDER_PLUGIN_DEV, core/js.cpp), the same line with the whole text of an error or
+    // an object goes to a file of its own, plugin-dev.log, which is not for sharing. Anywhere else the first call says no.
+    let wholeOn = true;
+    const whole = a => isError(a) ? `${read(a, "name")}: ${read(a, "message")}\n${read(a, "stack") ?? ""}`.trimEnd() : typeof a === "string" ? a : json(a);
+    function wholeLog(level, args) {
+        if (!wholeOn) return;
+        try { wholeOn = N.devLog?.(level, `${owner ? `[${owner}] ` : ""}${args.map(whole).join(" ")}`) === true; } catch { }
+    }
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
     function report(where, e) {
@@ -107,7 +116,7 @@
     // page ("Not available on this platform: keyboard shortcuts"). test/host_test.mjs checks this
     // list against core/js.cpp, and against contract.json where that file is.
     const FEATURES = Object.fromEntries([
-        ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
+        ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall devLog", "Log, clock, timers, settings, plugin data, the list of plugins"],
         ["settings.backup", "settingsBackup", "A copy of the settings in a file, before an import changes them"],
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
@@ -893,7 +902,8 @@
     // ---- plugins -----------------------------------------------------------------------------------
     // Plugins defined while a reload runs (CINDER_JS_DIR, core/js.cpp): a definition under a name
     // already taken replaces that plugin, stopped first, in its place in the load order.
-    let reloading = null;
+    // mine: null, or the plugins of the user plugin that is evaluated again; it can't replace any other.
+    let reloading = null, mine = null;
     // Plugins from the user plugins folder. They are on only when the user switched them on, whatever
     // they say about themselves (enabledByDefault, required), and always on the Plugins page (hidden).
     // core/js.cpp loads the built-in plugins first, then calls beginUser(): from there on every new
@@ -921,7 +931,7 @@
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
         const old = byName.get(name);
-        if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
+        if (old && (!reloading || (mine && !mine.has(name)))) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
@@ -931,7 +941,7 @@
             plugins[plugins.indexOf(old)] = p;
         } else {
             plugins.push(p);
-            if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
+            if (reloading ? mine : usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
         }
         byName.set(p.name, p);
         checkProtects(p);
@@ -2531,10 +2541,22 @@
 
         // A plugin module evaluated again (core/js.cpp, CINDER_JS_DIR): between these two calls a
         // definePlugin() replaces the plugin of its name. endReload returns the names defined.
-        beginReload() { reloading = []; },
+        // names: a user plugin's, as JSON, else nothing.
+        beginReload(names) { reloading = []; mine = names ? new Set(JSON.parse(names)) : null; },
         // What the core writes into the log of an error that nobody caught.
-        errorText: (e, loading) => clean(isError(e) ? errorWords(e, loading) : fmt(e, true)),
-        endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
+        errorText: (e, loading) => { wholeLog("error", [e]); return clean(isError(e) ? errorWords(e, loading) : fmt(e, true)); },
+        endReload() { const names = reloading ?? []; reloading = mine = null; return JSON.stringify(names); },
+        // A user plugin that its file no longer defines (plugin development): stopped and forgotten.
+        dropPlugin(name) {
+            const p = byName.get(name);
+            if (!p || !fromUser.has(name)) return;
+            stopPlugin(p);
+            plugins.splice(plugins.indexOf(p), 1);
+            byName.delete(name);
+            fromUser.delete(name);
+            colorPlugins = colorPlugins.filter(x => x !== p);
+            noteGuarded();
+        },
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined, and whether each would have switched

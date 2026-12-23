@@ -3,6 +3,8 @@
 // core/js.cpp runs a user plugin only when user_plugins.json says yes to exactly these files, and
 // only while the plugin is on. A plugin's code can do anything the user can do in Discord, so a file
 // that turns up in the folder, or changes there, is asked about first (js/cinder/userplugins.js).
+// Only while the user has plugin development on (CINDER_PLUGIN_DEV) does a yes also count for later changes. Those
+// are not written down as allowed: a normal start asks about them.
 // No Phoenix and no JS in here: test/user_plugins_test.cpp runs it.
 #include <algorithm>
 #include <cstdint>
@@ -240,6 +242,7 @@ struct Disk {
     std::string record;
     bool noted = false;
     bool ask = true;                   // false: Cinder's own JavaScript is being worked on (CINDER_JS_DIR)
+    bool dev = false;                  // a plugin is being worked on (CINDER_PLUGIN_DEV): a yes also counts for its changes
     Reader read;
     std::function<bool(const std::string&)> write_record;
     std::function<void()> write_note;
@@ -278,6 +281,11 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
     for (auto& [p, what] : s.plugins) {
         what = decide(s.record, p, on);
         if (what == Load::Ask && !d.ask && !p.hash.empty()) what = Load::Run;
+        const nlohmann::json e = entry_of(s.record, p.key);
+        if (d.dev && !p.hash.empty() && text_of(e, "sha256") != p.hash && flag_of(e, "allowed")) {
+            const std::vector<std::string> names = names_of(e);
+            what = names.empty() || flag_of(e, "fresh") || std::any_of(names.begin(), names.end(), on) ? Load::Run : Load::Off;
+        }
     }
     if (d.listed) forget_missing(s.record, d.keys);
     // A damaged record stays as it is until there is an answer to write: maybe it can be read next time.

@@ -28,8 +28,10 @@ const KNOWN = {
         // what core/log_clean.h made of a request's route
         "route.c_str()",
         // a user plugin by its number, a plugin's own name but never the name of a file, an error by its number
-        "user_number(u).c_str()", "userplugins::log_name(p.name.c_str())", 'userplugins::log_name(json_str(p, "name", "?").c_str())', "error_number(e).c_str()",
+        "user_number(u).c_str()", "userplugins::log_name(p.name.c_str())", "userplugins::log_name(name.c_str())", 'userplugins::log_name(json_str(p, "name", "?").c_str())', "error_number(e).c_str()",
         'g_user_problem == "write" ? "user-plugins.json can\'t be written" : "their folder can\'t be read"',
+        // reload_module: the folder of one of Cinder's own plugins, or the number of a user's
+        "label.c_str()",
         // why a presence went out unchecked: a fixed text of the caller's
         "why"],
     "core/links.cpp": ["name"],

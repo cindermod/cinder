@@ -26,6 +26,18 @@ public:
         for (size_t i = 0; i < files_.size(); i++) add(files_[i], "user plugin " + std::to_string(i + 1) + " of " + std::to_string(files_.size()));
     }
     const std::vector<std::string>& plugins() const { return files_; }
+    // Plugin development: one that turned up while Discord runs. The others keep their numbers.
+    void add_plugin(const std::string& file) {
+        files_.push_back(file);
+        const std::string n = std::to_string(files_.size());
+        add(file, "user plugin " + n + " of " + n);
+    }
+    // ... and one whose files changed. The engine keeps every module it has read under its name, so what a plugin
+    // imports gets a new one. The plugin's own file keeps its number.
+    void renew(const std::vector<std::string>& files) {
+        for (const std::string& f : files)
+            if (std::find(files_.begin(), files_.end(), f) == files_.end()) names_.erase(f);
+    }
 
     // The engine's name for a file: the same one every time.
     std::string name(const std::string& path) {

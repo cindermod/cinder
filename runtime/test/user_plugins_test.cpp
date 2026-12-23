@@ -99,12 +99,12 @@ int main() {
     struct Machine {
         std::map<std::string, std::string> files{{"/u/old.js", "old"}};
         std::string record;
-        bool has_record = false, note = false, full = false, listed = true, ask = true;
+        bool has_record = false, note = false, full = false, listed = true, ask = true, dev = false;
         std::vector<std::string> log;   // what was written and what ran, in order
         std::set<std::string> enabled;
         Start start() {
             Disk d;
-            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.noted = note; d.ask = ask;
+            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.noted = note; d.ask = ask; d.dev = dev;
             for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
             d.read = [&](const std::string& p, std::string& out) { auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
             d.write_record = [&](const std::string& s) { return write(s); };
@@ -135,6 +135,18 @@ int main() {
     check("changed between two starts: asked, not run", what(s, "old.js") == Load::Ask);
     s = m.start();
     check("... and at the start after that as well", what(s, "old.js") == Load::Ask);
+
+    // ---- plugin development: a yes also counts for what the file is changed to
+    m = Machine(); m.start();
+    m.files["/u/old.js"] = "old, changed"; m.files["/u/new.js"] = "new"; m.dev = true;
+    s = m.start();
+    check("development: changed since the yes: runs", what(s, "old.js") == Load::Run);
+    check("... a new one is asked about", what(s, "new.js") == Load::Ask);
+    m.files["/u/old.js"] = "old, changed again"; m.enabled.clear();
+    check("... one that is off stays off", what(m.start(), "old.js") == Load::Off);
+    answer(s.record, "old.js", collect("/u", "old.js", [&](const std::string& p, std::string& out) { out = m.files[p]; return true; }).hash, false);
+    m.record = dump(s.record); m.files["/u/old.js"] = "refused, then changed"; m.enabled = {"old.js"};
+    check("... and one that was refused is asked about", what(m.start(), "old.js") == Load::Ask);
 
     m = Machine(); m.start(); m.has_record = false; m.record = "";
     s = m.start();
