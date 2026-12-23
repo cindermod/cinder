@@ -5,6 +5,7 @@
 // test/cinder_plugin_npm_test.sh installs it elsewhere and tests that.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { symbolPlatforms } from "./check-plugin/linux.mjs";
 import { BOOT_IMPORTS, NATIVE_HELPERS, NATIVE_NAMES, R } from "./core_facts.mjs";
 
 const fail = text => { process.stderr.write(text + "\n"); process.exit(2); };
@@ -17,7 +18,7 @@ mkdirSync(to, { recursive: true });
 for (const path of ["js", "types", "test/quickjs_env.mjs", "tools/check-plugin", ...["cinder-plugin", "check-plugin", "core_facts", "plugin_bundle", "plugin_syntax"].map(f => `tools/${f}.mjs`)])
     cpSync(join(R, path), join(to, path), { recursive: true });
 cpSync(join(R, "..", "LICENSE"), join(to, "LICENSE"));
-writeFileSync(join(to, "core_facts.json"), JSON.stringify({ names: [...NATIVE_NAMES], helpers: NATIVE_HELPERS, boot: BOOT_IMPORTS }));
+writeFileSync(join(to, "core_facts.json"), JSON.stringify({ names: [...NATIVE_NAMES], helpers: NATIVE_HELPERS, boot: BOOT_IMPORTS, symbols: [...symbolPlatforms()] }));
 
 const { devDependencies: { esbuild, typescript } } = JSON.parse(readFileSync(join(R, "tools", "package.json"), "utf8"));
 writeFileSync(join(to, "package.json"), JSON.stringify({

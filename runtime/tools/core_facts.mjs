@@ -9,7 +9,8 @@ export const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 
 // In the npm package (tools/pack_cli.mjs) there are no C++ sources, but what was read from them.
 const packed = path.join(R, "core_facts.json");
-const facts = fs.existsSync(packed) ? JSON.parse(fs.readFileSync(packed, "utf8")) : fromSources();
+export const PACKED = fs.existsSync(packed) ? JSON.parse(fs.readFileSync(packed, "utf8")) : undefined;
+const facts = PACKED ?? fromSources();
 
 function fromSources() {
     const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8");

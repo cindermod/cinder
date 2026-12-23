@@ -5,6 +5,7 @@
 // core/vpcore.cpp records the same features from what its installs came to (cinder_feature), and core/health.cpp says
 // which of them are "no" on Linux; test/linux_features_test.mjs compares all three.
 import { readFileSync } from "node:fs";
+import { PACKED } from "../core_facts.mjs";
 
 export const FEATURE_SYMBOLS = {
     "http.request": ["rest_future_poll", "rest_future_drop", "rest_encode_body"],
@@ -49,8 +50,10 @@ export const FEATURE_SYMBOLS = {
     "links.hook": [],
 };
 
-// name -> the platforms whose patcher finds it, as patcher/cinder_symbols.py declares them.
+// name -> the platforms whose patcher finds it, as patcher/cinder_symbols.py declares them (the npm package has them in
+// core_facts.json).
 export function symbolPlatforms() {
+    if (PACKED) return new Map(PACKED.symbols);
     const text = readFileSync(new URL("../../../patcher/cinder_symbols.py", import.meta.url), "utf8");
     return new Map([...text.matchAll(/^\s+\("(\w+)", "([wlm]+)", "[wlm]*"\)/gm)].map(m => [m[1], m[2]]));
 }
