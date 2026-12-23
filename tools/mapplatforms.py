@@ -790,7 +790,7 @@ class Osx(MachOSymbols):
 
 
 class Ios(MachOSymbols):
-    """iOS arm64: Phoenix is the PhoenixFatClient framework inside the (decrypted) IPA, unpacked
+    """iOS arm64: Phoenix is the PhoenixFatClient framework inside the app's IPA, unpacked
     with its Payload/ folder. There is no iOS runtime yet, so every symbol is optional."""
     name = "ios"
     EXE = "Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient"
@@ -800,7 +800,7 @@ class Ios(MachOSymbols):
         return rel in (self.EXE, self.PLIST)
 
     def unpack(self, ipa, dest, keep=None):
-        """A decrypted IPA (a zip) into dest: the framework binary and the app's Info.plist."""
+        """The app's IPA (a zip, readable program file needed) into dest: the framework binary and the app's Info.plist."""
         return unpack_zip(ipa, dest, self.wants, keep)
 
     def app_build(self, stock):
