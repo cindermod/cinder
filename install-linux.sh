@@ -71,5 +71,13 @@ JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)} sh runtime/build.sh
 say "Building the scanner that checks your version of Discord"
 cargo build --release --locked --manifest-path scanner/Cargo.toml
 
+# The installed copy goes without the debug information (over ten times smaller); runtime/out keeps it, and --dev
+# loads that one. A sanitizer build needs it for its reports.
+keep=${CINDER_SANITIZE:-}
+for arg in "$@"; do if [ "$arg" = --dev ]; then keep=1; fi; done
+if [ -z "$keep" ] && sh runtime/tools/strip_lib.sh runtime/out/libcinder.so runtime/out/stripped/libcinder.so; then
+    set -- --runtime runtime/out/stripped/libcinder.so "$@"
+fi
+
 say "Installing Cinder for your Linux user account"
 python3 patcher/linux.py --install "$@"

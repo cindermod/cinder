@@ -128,7 +128,8 @@ to choose a different launcher directory. Run `cinder` to start the client.
 
 The script builds the runtime and Rust scanner and runs `python3 patcher/linux.py --install`.
 It copies `libcinder.so`, `cinder-scan` and the Python launcher files into
-`~/.local/share/cinder/app`. The installed copy can run without the checkout.
+`~/.local/share/cinder/app`. The installed copy can run without the checkout,
+and its `libcinder.so` goes without debug information.
 Use `--dev` for development to load `runtime/out/libcinder.so` directly from the checkout.
 
 The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then common
