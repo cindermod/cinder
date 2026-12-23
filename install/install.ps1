@@ -3032,6 +3032,11 @@ function Do-CheckUpdate {
     $target = if ($offered) { $offered } else { $current }
     if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
     if ($target -eq $script:Record['skipped']) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
+    # Before anything is saved, when this would download Discord or replace Cinder
+    $ok = Supported $target
+    if ((($script:PhxOwned -and $offered -ne $current) -and ($ok -or $target -ne $script:LCfg['paused'])) -or ($ok -and -not $Gui -and $script:InstalledVersion -ne $script:ReleaseBuild)) {
+        if (Discord-InTheWay) { return }
+    }
     if (-not $Gui) {
         Section 'Discord update check'
         Fact 'Installed' $current -Show; if ($offered -and $offered -ne $current) { Fact 'New build' $offered -Show }
@@ -3112,14 +3117,19 @@ function Do-CheckUpdate {
     }
 }
 
+# Whether a copy of Discord's app is in the way of a download or an update. Then it says so, with -Gui in a window.
+function Discord-InTheWay {
+    $in = Discord-InApp
+    if (-not $in) { return $false }
+    $why = "Discord and Cinder are not updated: a copy of Discord's app is, or may be, in $in or a folder in there, and Cinder replaces and deletes files there. Move that folder somewhere else, then run install.ps1 again."
+    Log $why
+    if ($Gui) { Gui-Note $why } else { Say $why }
+    return $true
+}
+
 function Update-OwnedPhoenix {
     Check-Dir
-    $in = Discord-InApp
-    if ($in) {
-        $why = "Discord's new app is not downloaded: a copy of it is, or may be, in $in or a folder in there, and Cinder replaces and deletes files there. Move that folder somewhere else, then run install.ps1 again."
-        Say $why; Log $why
-        return
-    }
+    if (Discord-InTheWay) { return }
     $script:Steps.Clear()
     $a = Step "Download Discord's new app $($script:PickPhx.Version) from Discord"
     # nothing else unpacks Discord's package here: the release's Cinder.exe does (the installed one

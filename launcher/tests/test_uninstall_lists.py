@@ -201,6 +201,12 @@ def test_a_discord_in_builds_is_named_before_anything_is_changed():
     assert cpp.index("final_path(builds_dir())") < cpp.index("make_dirs(") and "with -Phoenix and its new place" in cpp
 
 
+def test_check_update_looks_for_discord_before_it_saves():
+    does = body(PS, "function Do-CheckUpdate {")
+    assert does.index("if (Discord-InTheWay) { return }") < does.index("Save-Json")
+    assert "if ($Gui) { Gui-Note $why } else { Say $why }" in body(PS, "function Discord-InTheWay {")
+
+
 def test_each_run_of_the_script_starts_afresh():
     """With irm | iex the class stays in the session."""
     assert "public static void Start() { halted = null; seen.Clear(); }" in PS
