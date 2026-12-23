@@ -185,6 +185,14 @@ def test_what_was_checked_is_what_is_emptied():
     assert sorted(re.findall(r"Remove-Item -LiteralPath (\S+) -Recurse", PS)) == ["$script:UninstallKey", "$script:Work", "$stage"]
 
 
+def test_the_installer_looks_for_discord_again_before_it_replaces_anything():
+    """A folder that is there but can't be opened counts as one with Discord's app in it."""
+    cpp = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert "if (!dir.gone() && (!dir.open() || has_phoenix(dir)))" in cpp and cpp.count("wrong = discord_in_app();") == 2
+    first, again = (m.start() for m in re.finditer(re.escape("wrong = discord_in_app();"), cpp))
+    assert first < cpp.index('clear(L"app.setup");') < cpp.index("remember_phoenix(&big))") < again < cpp.index('L"app.old"', again) < cpp.index("MoveFileExW(exe_in_app")
+
+
 def test_each_run_of_the_script_starts_afresh():
     """With irm | iex the class stays in the session."""
     assert "public static void Start() { halted = null; seen.Clear(); }" in PS

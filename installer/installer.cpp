@@ -1213,6 +1213,7 @@ namespace newest { std::wstring too_old(const std::wstring& own, const std::wstr
 // Result text: prefix "!" marks an error, "+" a success.
 bool is_phoenix(const OpenFolder& dir);   // (both below)
 bool has_phoenix(const OpenFolder& dir);
+bool remove_ours(const OpenFolder& in, const Entry& e, std::wstring* discords);
 
 std::wstring install_app(bool desktop) {
     std::wstring elsewhere, wrong = check_home(true, OpenFolder(home_known() ? cinder_home() : L""), &elsewhere);
@@ -1238,11 +1239,16 @@ std::wstring install_app(bool desktop) {
     if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
     auto clear = [&](const wchar_t* name) { return remove_tree(home, home.find(name)); };
     // Somebody can have put a copy of Discord's app in there with install.ps1 -Dir. It would go with the old app, so nothing does.
-    for (const wchar_t* d : {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new", L"app.setup"}) {
-        OpenFolder dir(home, home.find(d), false);
-        if (dir.open() && has_phoenix(dir))
-            return L"!Nothing was changed: a copy of Discord's app is, or may be, in " + dir.path + L" or a folder in there. Move it somewhere else, then try again.";
-    }
+    auto discord_in_app = [&]() -> std::wstring {
+        for (const wchar_t* d : {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new", L"app.setup"}) {
+            OpenFolder dir(home, home.find(d), false);
+            if (!dir.gone() && (!dir.open() || has_phoenix(dir)))   // (can't be opened: nobody knows)
+                return L"!Nothing was changed: a copy of Discord's app is, or may be, in " + home.path + L"\\" + d + L" or a folder in there. Move it somewhere else, then try again.";
+        }
+        return L"";
+    };
+    wrong = discord_in_app();
+    if (!wrong.empty()) return wrong;
     clear(L"app.setup");
     Entry there = home.find(L"app.setup");
     if (!halted.empty() || there.link() || !make_dirs(fresh)) return L"!Setup could not create the folder " + fresh;
@@ -1273,6 +1279,13 @@ std::wstring install_app(bool desktop) {
         clear(L"app.setup");
         watch_again();
         return unsaved();
+    }
+    wrong = discord_in_app();   // (put there while this unpacked)
+    if (!wrong.empty()) {
+        std::wstring stays;
+        remove_ours(home, home.find(L"app.setup"), &stays);   // (it can be in there)
+        watch_again();
+        return wrong;
     }
     clear(L"app.old");
     // This program can be the one in app: out of there first, as a running program can be moved but not deleted.
