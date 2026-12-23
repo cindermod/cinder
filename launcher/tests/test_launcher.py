@@ -1664,7 +1664,7 @@ def test_the_check_windows_timer_sends_no_link(tmp_path):
     e, did = Env(tmp_path), []
     e.configure(check_update=script)
 
-    def window(title, text, fn, stock, opened, quiet):
+    def window(title, text, fn, stock, opened, quiet, then):
         did.append(opened())
         did.append(opened())
         did.append("closed")

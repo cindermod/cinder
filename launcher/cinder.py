@@ -565,10 +565,11 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False, maps_o
     return True, ""
 
 
-def with_progress(title, text, fn, stock=None, opened=None, quiet=None):
+def with_progress(title, text, fn, stock=None, opened=None, quiet=None, then=None):
     """Run fn() in a worker thread while a small window says what is happening. stock: what the
     window's "Open Discord without Cinder now" does; the window then closes and fn() goes on. It also
-    closes when opened() says that Discord was opened some other way. quiet: fn() has no steps to show
+    closes when opened() says that Discord was opened some other way; then() is called once it has,
+    while fn() still goes on. quiet: fn() has no steps to show
     and can ask something in a window of its own, in the middle of the screen: this one comes only when
     fn() takes longer than that many seconds, and above the middle."""
     result = {}
@@ -591,7 +592,7 @@ def with_progress(title, text, fn, stock=None, opened=None, quiet=None):
             t.start()
         t.join()
         return result.get("v")
-    asked, looks = [], []
+    asked, looks, there = [], [], []
     root.title(title)
     root.resizable(False, False)
     root.attributes("-topmost", True)
@@ -620,7 +621,9 @@ def with_progress(title, text, fn, stock=None, opened=None, quiet=None):
                 bar["value"] = int(pct)
                 step["text"] = msg
         looks.append(1)
-        if t.is_alive() and not (opened and len(looks) % 5 == 0 and opened()):
+        if opened and t.is_alive() and len(looks) % 5 == 0 and opened():
+            there.append(1)
+        if t.is_alive() and not there:
             root.after(200, poll)
         else:
             root.destroy()
@@ -631,6 +634,8 @@ def with_progress(title, text, fn, stock=None, opened=None, quiet=None):
     root.mainloop()
     if asked:
         stock()     # (never raises: the start goes on either way)
+    elif there and then:
+        then()
     t.join()
     return result.get("v")
 
@@ -1439,8 +1444,14 @@ def check_before_start(a):
         if opened_meanwhile(a):
             over.append(1)
         return bool(over)
+
+    def link():         # (the check goes on, whatever happens to the link)
+        try:
+            send_own_link(a)
+        except OSError as e:
+            log.warning("the link could not be sent: %s", e)
     said = with_progress("Cinder", CHECK_TEXT, lambda: run_check_update(script, busy=busy, opens=True),
-                         stock=stock, opened=opened, quiet=CHECK_QUIET)
+                         stock=stock, opened=opened, quiet=CHECK_QUIET, then=link)
     gc.collect()   # (that window's remains, as in wait_here)
     if said is busy:
         with contextlib.ExitStack() as held:
@@ -1452,7 +1463,7 @@ def check_before_start(a):
                     return False
             return not wait_for_turn(a, take)
     if opened():        # also when that Discord was closed again since: this click has had its Discord
-        send_own_link(a)
+        link()          # (when there was no window; it is sent only once)
         pass_on_links(a)
         return True
     return False
