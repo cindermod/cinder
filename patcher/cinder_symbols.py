@@ -253,6 +253,8 @@ GROUPS = [
         ("menu_chain_icon", "w", ""),
         ("menu_chain_set_click", "w", ""),
         ("menu_chain_push", "w", ""),
+        ("menu_emoji_open", "w", ""),                  # the emoji menu of server menu records (2.0.101989)
+        ("menu_emoji_click", "w", ""),
         ("menu_role_item", "w", ""),
         ("menu_role_open", "w", ""),
         ("menu_profile_actions_build", "wm", ""),
