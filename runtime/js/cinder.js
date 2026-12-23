@@ -867,9 +867,14 @@
         }
     }
     function definePlugin(p) {
-        if (!p || typeof p.name !== "string") throw mistake("definePlugin: name required");
+        const name = p?.name;
+        if (typeof name !== "string") throw mistake("definePlugin: name required");
+        // (the core would know it under another name, and its switch would do nothing)
+        if (/[\ud800-\udfff]/u.test(name)) throw mistake("definePlugin: the name has half an emoji in it");
+        // From here on the name is this text: a getter could say something else later, or throw wherever Cinder asks for it.
+        try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
-        const old = byName.get(p.name);
+        const old = byName.get(name);
         if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
@@ -1006,6 +1011,7 @@
     // Each start of a plugin gets a number of its own (startOf): work a plugin began before it was
     // switched off counts for nothing once it is off, also when it was switched on again meanwhile.
     let startSeq = 0;
+    const unread = new Set();   // the names of plugins describe() couldn't describe: they don't start (syncOne)
     // The number of name's current start: 0 while it is off; -1 for what no plugin owns (the core).
     const startOf = name => { if (!name) return -1; const p = byName.get(name); return !p ? -1 : p.started ? p.cinderRun : 0; };
     // The ids of Cinder's notices: whole numbers from 1 (what noticeShow and noticeClear take, core/notice_id.h), from one
@@ -2269,7 +2275,7 @@
         // (a protecting plugin's httpGuards can't be asked there: a message without files is refused
         // too in that moment, the rare cut before the first line of JavaScript)
         const mark = key => { out[key] = key.startsWith("block:") ? "block" : !key.startsWith("req:") ? "none" : refusable(key) ? "refuse" : key === SLOT_KEY ? "names" : "none"; };
-        for (const p of plugins) if (protects(p.name) && (p.started || isEnabled(p))) {
+        for (const [name, p] of byName) if (protects(name) && (p.started || isEnabled(p))) {
             for (const r of Object.keys(p.httpRequest ?? {})) mark("req:" + r);
             for (const r of Object.keys(p.httpBlock ?? {})) mark("block:" + r);
             for (const [r, field] of Object.entries(LISTENS)) if (typeof p[field] === "function") mark("req:" + r);
@@ -2412,9 +2418,14 @@
         // a plugin uses, also notes (its settings page shows them, one line each) and, when it can't
         // run here at all, unusable: true (its switch is off and can't be used). Neither is there
         // when nothing is missing.
-        // The types are the ones core/js.cpp reads, whatever the plugin has there; a plugin that can't
-        // be described is left out (and not started), the others are not.
+        // The types are the ones core/js.cpp reads, whatever the plugin has there. One plugin can't spoil
+        // the list for the others: each becomes text by itself. One that can't be described at all is still
+        // listed, so it can be switched off, but not started: its hooks aren't known.
         describe() {
+            // A BigInt (Vencord's OptionType.BIGINT), or a value that contains itself, isn't JSON.
+            const plain = v => { if (typeof v === "bigint") return String(v); try { JSON.stringify(v); return v ?? null; } catch { return null; } };
+            // Half an emoji ("text".slice(0, 100)) stands alone as \ud83d in JSON: the core's parser refuses the whole list for it.
+            const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
             const describeOne = p => ({
                 ...(() => {
                     const notes = hostNotes(p);
@@ -2424,7 +2435,7 @@
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
                 description: String(p.description ?? ""),
-                authors: (p.authors ?? []).map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+                authors: [p.authors ?? []].flat().map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
@@ -2436,10 +2447,10 @@
                     ...Object.keys(p.httpBlock ?? {}).map(k => "block:" + k), ...Object.keys(p.httpUrl ?? {}).map(k => "url:" + k)]
                     .filter(k => k !== "send:undefined"),
                 options: Object.entries(p.settings?.def ?? {})
-                    .filter(([, d]) => !d.hidden || typeof d.hidden === "function")
+                    .filter(([, d]) => d && typeof d === "object" && (!d.hidden || typeof d.hidden === "function"))
                     .map(([key, d]) => ({
-                        key, type: Number.isInteger(d.type) ? d.type : -1, description: String(d.description ?? ""), default: defaultOf(d) ?? null,
-                        options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: o.value })) : undefined,
+                        key, type: Number.isInteger(d.type) ? d.type : -1, description: String(d.description ?? ""), default: plain(defaultOf(d)),
+                        options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: plain(o.value) })) : undefined,
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).
                         markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)
@@ -2449,12 +2460,19 @@
                             ...(d.type === OptionType.BOOLEAN ? { default: false } : {}) } : {}),
                     })),
             });
-            return JSON.stringify(plugins.flatMap(p => {
-                try {
-                    refreshHidden(p.settings);
-                    return [describeOne(p)];
-                } catch (e) { report(`${p.name}: can't be described, left out`, e); return []; }
-            }));
+            // (the names as they were registered)
+            return `[${[...byName].map(([name, p]) => {
+                try { refreshHidden(p.settings); } catch (e) { report(`${name}: which settings it hides`, e); }
+                try { const t = text(describeOne(p)); unread.delete(name); return t; } catch (e) {
+                    unread.add(name);
+                    report(`${name}: can't be described, not started`, e);
+                    const flag = k => { try { return !!p[k]; } catch { return false; } };
+                    return text({
+                        name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
+                        enabledByDefault: flag("enabledByDefault") || flag("required"), required: flag("required"), hidden: false, protects: !!protects(name), menus: [], flux: [], gateway: [], options: [],
+                    });
+                }
+            }).join(",")}]`;
         },
 
         // A plugin module evaluated again (core/js.cpp, CINDER_JS_DIR): between these two calls a
@@ -2473,6 +2491,9 @@
             const p = byName.get(name);
             if (!p) return;
             if (p.cinderStarting) return;
+            // Its hooks aren't known and its fields may throw: nothing of it runs, not even stop(). (One that runs already can be
+            // switched off.) What it protects is held back until it is off (down()).
+            if (unread.has(name) && !p.started) { if (!isEnabled(p)) downCleared(p); return noteGuarded(); }
             if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; downCleared(p); if (!p.started) noteGuarded(); return stopPlugin(p); }
             if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;
