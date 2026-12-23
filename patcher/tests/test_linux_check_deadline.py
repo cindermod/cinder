@@ -245,14 +245,14 @@ def test_an_answer_clears_the_note_and_discords_own_list_has_the_same_deadline()
             os.makedirs(w.path("phoenix/bin"))
             w.write("phoenix/bin/discord-phoenix", "\x7fELF")
             w.write("data/runtime/check-failed", "old\n")
-            w.net('case $url in *.sig) cat "$T/manifest.sig" ;; *) sleep 2.5; cat "$T/manifest" ;; esac', STALL)
+            w.net('case $url in *.sig) cat "$T/manifest.sig" ;; *) sleep 1.5; cat "$T/manifest" ;; esac', STALL)
             secs = w.start()
             assert secs >= SECS - 1
             assert "discord.com" in w.read("net") and not w.note
             assert "Discord 2.0.1 is supported by Cinder 1.0.0" in w.read("data/launcher.log")
             assert w.log()[1:] == ["scan", f"discord cinder {LINK}"] and w.log()[0].startswith("notify Getting")
             return secs
-    in_time(SECS + 2, start)     # one deadline for both, not one each
+    in_time(SECS + 1, start)     # one deadline for both, not one each
 
 
 def test_a_check_by_hand_has_no_deadline():
