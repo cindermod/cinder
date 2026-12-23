@@ -43,6 +43,7 @@
 #include "core/context_menu.h"
 #include "core/plugins.h"
 #include "core/js.h"
+#include "core/broken.h"
 #include "core/symbols.h"
 #include "core/gateway_events.h"
 #include "core/hook_batch.h"
@@ -479,6 +480,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     std::string json;
     if (!read_map(module_dir(self) + L"/vp-symbols.json", &json)) return;
     cinder_symbols_load(std::move(json), exe);
+    cinder_broken_apply(g_dir);
     g_map_loaded = true;
     if (MH_Initialize() != MH_OK) return;
     g_mh_ready = true;
@@ -571,9 +573,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // The gateway hooks go in first, then the connecting screen's tip, while JS and the plugins
         // below still start: the tip shows the quotes saved last time (core/loading_quotes.cpp).
         early_hooks((HMODULE)self, exe);
-#elif !defined(__APPLE__)
+#else
+        cinder_broken_apply(dir);   // (the constructor loaded the map)
+#ifndef __APPLE__
         // What Discord sends: a login that isn't seen isn't filtered. (The conditions are those for every hook, below.)
         if (g_map_early && g_crash_off && MH_Initialize() == MH_OK) { g_mh_ready = true; gateway_out_install(); }
+#endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
@@ -594,6 +599,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         std::string json;
         if (!read_map(map, &json)) { vp_log("no symbol map beside vpcore.dll"); return 0; }
         cinder_symbols_load(std::move(json), exe);
+        cinder_broken_apply(g_dir);
     }
 #endif
     if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
