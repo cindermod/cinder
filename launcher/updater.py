@@ -396,7 +396,7 @@ def read_manifest(base, opener=open_url):
 
 
 def assets(m, os_arch=OS_ARCH):
-    """{role: file entry} of what Windows needs: app (Cinder.exe's folder), runtime (vpcore.dll)
+    """{role: file entry} of what Windows needs: app (Cinder.exe's folder), runtime (cindercore.dll)
     and the install.ps1 the Apps & Features entry runs. Raises ValueError when one is missing."""
     out = {}
     for f in m.get("files") or []:
@@ -1003,7 +1003,7 @@ def _stage_windows(m, files, fbase, opener, dest):
     shutil.rmtree(os.path.join(dl, "app"), ignore_errors=True)
     if not os.path.isfile(os.path.join(app, "Cinder.exe")):
         raise ValueError(f"{files['app']['name']} has no Cinder.exe")
-    shutil.copyfile(os.path.join(dl, files["runtime"]["name"]), os.path.join(app, "vpcore.dll"))
+    shutil.copyfile(os.path.join(dl, files["runtime"]["name"]), os.path.join(app, buildinfo.RUNTIME_DLL))
     with open(os.path.join(app, "version.txt"), "w", encoding="utf-8") as f:
         f.write(m.get("build") or version)
     shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.ps1"))
@@ -1514,7 +1514,7 @@ def _settle(paths):
 # What Cinder itself puts into app\\ besides the files in the list that comes with every release (install/make_manifest.py).
 # install.ps1 ($CinderAppFiles) and installer.cpp (kAppFiles) have the same names. The list is the last to go.
 APP_LIST = "cinder-files.txt"
-APP_FILES = ("Cinder.exe", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", APP_LIST)
+APP_FILES = ("Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", APP_LIST)
 KEPT = "kept-files"   # nothing of Cinder's ever deletes it, no uninstall either
 _PART = r'[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]'
 PLAIN_PATH = re.compile(f"{_PART}(?:/{_PART})*")

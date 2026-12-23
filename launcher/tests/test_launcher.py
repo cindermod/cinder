@@ -60,7 +60,7 @@ def make_build(build_dir, src_dir, runtime_dll, *, status="ok", app_access=False
     for k in [k for k, v in info.items() if v is ...]:
         del info[k]
     write(os.path.join(build_dir, "build.json"), json.dumps(info))
-    for f in ("Discord.exe", "vpcore.dll", "vp-symbols.json"):
+    for f in ("Discord.exe", "cindercore.dll", "vp-symbols.json"):
         write(os.path.join(build_dir, f), "patched")
     return info
 
@@ -130,7 +130,7 @@ def _setup(tmp_path):
     src = str(tmp_path / "Discord")
     make_install(src, "2.0.7")
     src_dir = os.path.join(src, "phoenix-2.0.7")
-    runtime = write(str(tmp_path / "runtime" / "vpcore.dll"), "runtime v1")
+    runtime = write(str(tmp_path / "runtime" / "cindercore.dll"), "runtime v1")
     build = str(tmp_path / "builds" / "phoenix-2.0.7")
     return src_dir, runtime, build
 
@@ -174,7 +174,7 @@ def test_check_runtime_changed(tmp_path):
     src_dir, runtime, build = _setup(tmp_path)
     make_build(build, src_dir, runtime)
     write(runtime, "runtime v2")
-    assert check(build, src_dir, runtime) == "vpcore.dll changed"
+    assert check(build, src_dir, runtime) == "cindercore.dll changed"
 
 
 def test_check_runtime_source_missing_keeps_build(tmp_path):
@@ -213,8 +213,8 @@ def test_check_app_access_requested(tmp_path):
 def test_check_build_files_missing(tmp_path):
     src_dir, runtime, build = _setup(tmp_path)
     make_build(build, src_dir, runtime)
-    os.remove(os.path.join(build, "vpcore.dll"))
-    assert check(build, src_dir, runtime) == "vpcore.dll missing from build"
+    os.remove(os.path.join(build, "cindercore.dll"))
+    assert check(build, src_dir, runtime) == "cindercore.dll missing from build"
 
 
 def test_check_without_runtime(tmp_path):
@@ -353,7 +353,7 @@ class Env:
         self.state = str(tmp_path / "launcher-state.json")
         self.source = str(tmp_path / "Discord")
         self.out = str(tmp_path / "builds")
-        self.runtime = write(str(tmp_path / "vpcore.dll"), "runtime v1")
+        self.runtime = write(str(tmp_path / "cindercore.dll"), "runtime v1")
         make_install(self.source, "2.0.7")
         self.src_dir = os.path.join(self.source, "phoenix-2.0.7")
         self.build = os.path.join(self.out, "phoenix-2.0.7")
@@ -2814,13 +2814,13 @@ def test_check_build_of_a_ptb_install(tmp_path):
     src_dir = str(tmp_path / "DiscordPTB" / "phoenix-2.0.101966")
     write(os.path.join(src_dir, "DiscordPTB.exe"), "ptb exe")
     write(os.path.join(src_dir, "DiscordHookHelper.exe"), "helper")
-    runtime = write(str(tmp_path / "runtime" / "vpcore.dll"), "runtime v1")
+    runtime = write(str(tmp_path / "runtime" / "cindercore.dll"), "runtime v1")
     build = str(tmp_path / "builds" / "phoenix-2.0.101966")
     info = {"version": "phoenix-2.0.101966", "status": "ok", "runtime": True, "app_access": False,
             "sources": {"DiscordPTB.exe": sha(b"ptb exe")}, "runtime_sha256": sha(b"runtime v1"),
             "patcher_sha256": PHASH}
     write(os.path.join(build, "build.json"), json.dumps(info))
-    for f in ("DiscordPTB.exe", "vpcore.dll", "vp-symbols.json"):
+    for f in ("DiscordPTB.exe", "cindercore.dll", "vp-symbols.json"):
         write(os.path.join(build, f), "patched")
     assert buildinfo.pick_version(os.path.dirname(src_dir)) == "phoenix-2.0.101966"
     assert check(build, src_dir, runtime) is None

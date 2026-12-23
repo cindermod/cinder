@@ -17,7 +17,7 @@ import make_manifest  # noqa: E402  (release.py put install/ on the path)
 import make_fixtures  # noqa: E402
 
 TOKEN = "ghp_TESTTOKEN_must_never_be_printed"
-NAMES = ["cinder-windows-x86_64.zip", "vpcore-windows-x86_64.dll", "CinderInstaller-windows-x86_64.exe",
+NAMES = ["cinder-windows-x86_64.zip", "cindercore-windows-x86_64.dll", "CinderInstaller-windows-x86_64.exe",
          "cinder-linux-x86_64.tar.gz", "CinderInstaller-macos-arm64.zip"]
 VERSION, BUILD, RELEASED = "0.9.0", "0.9.0+fake", "2026-12-18T00:00:00Z"
 HEAD = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -97,7 +97,7 @@ def qjs_mark(commit):
 def installer_fixture(commit):
     # A launcher containing another mark must not be mistaken for the runtime.
     raw = bytearray(b"CNDRPAK1")
-    for name, data in [(b"Cinder.exe", qjs_mark(QJS)), (b"vpcore.dll", b"MZ" + qjs_mark(commit))]:
+    for name, data in [(b"Cinder.exe", qjs_mark(QJS)), (b"cindercore.dll", b"MZ" + qjs_mark(commit))]:
         raw += struct.pack("<I", len(name)) + name + struct.pack("<Q", len(data)) + data
     raw += bytes(4)
     if os.name == "nt":
@@ -116,13 +116,13 @@ def test_runtime_stamp_reads_the_real_packer_output(tmp_path):
     app.mkdir()
     (app / "Cinder.exe").write_bytes(qjs_mark(QJS))
     dll = qjs_mark("deadbeef" * 5)
-    (app / "vpcore.dll").write_bytes(dll)
+    (app / "cindercore.dll").write_bytes(dll)
     archive = tmp_path / "payload.bin"
     assert pack(app, archive) == 2
     raw = archive.read_bytes()
     assert installer_runtime.packed_dll(raw) == dll
     assert installer_runtime.runtime_stamp(raw, b"compressed")[32:] == dll.strip(b"\0")
-    for broken in (raw[:-1], raw + b"x", raw.replace(b"vpcore.dll", b"vpcore.tmp"), raw[:-4] + raw[8:]):
+    for broken in (raw[:-1], raw + b"x", raw.replace(b"cindercore.dll", b"cindercore.tmp"), raw[:-4] + raw[8:]):
         try:
             installer_runtime.packed_dll(broken)
         except (ValueError, struct.error):
@@ -182,7 +182,7 @@ def fake_dist(root, names=NAMES, built=None, qjs=QJS):
             _, payload, stamp = installer_fixture(qjs)
             buf.write(fake_pe(built.encode(), payload, stamp))
         else:
-            buf.write(b"MZ fake " + name.encode() + (qjs_mark(qjs) if name.startswith("vpcore-") else b""))
+            buf.write(b"MZ fake " + name.encode() + (qjs_mark(qjs) if name.startswith("cindercore-") else b""))
         with open(os.path.join(dist, name), "wb") as f:
             f.write(buf.getvalue())
     compat = os.path.join(root, "compat.json")
@@ -561,7 +561,7 @@ def test_embedded_versions(tmp_path):
     good, _ = fake_dist(os.path.join(root, "good"))
     found = {n: os.path.join(good, n) for n in NAMES}
     for n in NAMES:
-        want = None if n.startswith("vpcore") else BUILT
+        want = None if n.startswith("cindercore") else BUILT
         assert release.embedded_version(found[n], n) == want, n
     assert release.version_warnings(found, VERSION, HEAD) == []
 
@@ -592,7 +592,7 @@ def test_probes_are_refused(tmp_path):
     assert len(names) == 4
     d, _ = fake_dist(str(tmp_path / "b"))
     release.refuse_probes({n: os.path.join(d, n) for n in NAMES})
-    dll = os.path.join(d, "vpcore-windows-x86_64.dll")
+    dll = os.path.join(d, "cindercore-windows-x86_64.dll")
     good = Path(dll).read_bytes()
     for mark in (b"probes.txt", "/probes.txt".encode("utf-16-le")):
         Path(dll).write_bytes(good + mark)
@@ -600,7 +600,7 @@ def test_probes_are_refused(tmp_path):
             release.refuse_probes({n: os.path.join(d, n) for n in NAMES})
             raise AssertionError("not refused")
         except ValueError as e:
-            assert str(e).startswith("vpcore-windows-x86_64.dll was built with the research probes"), e
+            assert str(e).startswith("cindercore-windows-x86_64.dll was built with the research probes"), e
     # what is built without the define has none of it, and only the build for research sets it
     runtime = Path(REPO, "runtime")
     for f in [p for d in ("core", "ui", "plugins", "platform") for p in (runtime / d).rglob("*") if p.suffix in (".cpp", ".h", ".mm") and p.name != "probe.h"]:
@@ -630,7 +630,7 @@ def test_quickjs_commits(tmp_path):
     # Windows standalone and bundled DLLs, Linux library and macOS library
     w = warns("deadbeef" * 5)
     assert len(w) == 4 and all("was built with QuickJS deadbeefdead, the submodule is " + QJS[:12] in x for x in w), w
-    assert any(x.startswith("vpcore-windows-x86_64.dll ") for x in w)
+    assert any(x.startswith("cindercore-windows-x86_64.dll ") for x in w)
     assert any("libcinder.so" in x for x in w) and any("libcinder.dylib" in x for x in w)
     w = warns(QJS + "-dirty")
     assert len(w) == 4 and all("local changes in QuickJS" in x for x in w), w
@@ -785,9 +785,9 @@ def test_draft_against_fake_github(tmp_path):
         assert any(p.startswith("/storage/") for p, _ in st["auth"])
         assert TOKEN not in out.getvalue()
 
-    with fake_github(head=plan["head"], corrupt="vpcore-windows-x86_64.dll") as (st, api):
+    with fake_github(head=plan["head"], corrupt="cindercore-windows-x86_64.dll") as (st, api):
         rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
-        assert len(bad) == 1 and bad[0].startswith("vpcore-windows-x86_64.dll: downloaded back"), bad
+        assert len(bad) == 1 and bad[0].startswith("cindercore-windows-x86_64.dll: downloaded back"), bad
 
     # an upload that fails does not stop the others; the draft exists, so every file is accounted for
     with fake_github(head=plan["head"], fail_upload="cinder-linux-x86_64.tar.gz") as (st, api):
@@ -1016,7 +1016,7 @@ def test_collect_stamps_the_windows_zip(tmp_path):
     root = str(tmp_path)
     app = os.path.join(root, "installer", "out", "pyi", "dist", "Cinder")
     os.makedirs(os.path.join(app, "_internal"))
-    for n, data in (("Cinder.exe", b"MZ"), ("vpcore.dll", b"MZ dll"), ("_internal/x.pyd", b"x")):
+    for n, data in (("Cinder.exe", b"MZ"), ("cindercore.dll", b"MZ dll"), ("vpcore.dll", b"MZ left over"), ("_internal/x.pyd", b"x")):
         open(os.path.join(app, n), "wb").write(data)
     open(os.path.join(root, "installer", "out", "version.txt"), "w").write(BUILT)
     saved = make_manifest.REPO
@@ -1028,7 +1028,7 @@ def test_collect_stamps_the_windows_zip(tmp_path):
         make_manifest.REPO = saved
     z = os.path.join(root, "dist", NAMES[0])
     assert sorted(zipfile.ZipFile(z).namelist()) == ["Cinder.exe", "VERSION", "_internal/x.pyd", "cinder-files.txt"]
-    assert zipfile.ZipFile(z).read("cinder-files.txt") == b"Cinder.exe\n_internal/x.pyd\nvpcore.dll\n"
+    assert zipfile.ZipFile(z).read("cinder-files.txt") == b"Cinder.exe\n_internal/x.pyd\ncindercore.dll\n"
     assert release.embedded_version(z, NAMES[0]) == BUILT
 
 

@@ -3,7 +3,7 @@
 1. Find the current official Phoenix install (%LOCALAPPDATA%\\Discord\\phoenix-<ver>,
    read only, never modified).
 2. If %LOCALAPPDATA%\\Cinder\\builds\\phoenix-<ver> is missing, failed or stale
-   (official Discord.exe, vpcore.dll, patcher or app-access setting changed),
+   (official Discord.exe, cindercore.dll, patcher or app-access setting changed),
    rebuild it with patcher/update.py. Only the newest builds are kept.
 3. Start the patched Discord.exe detached, watch it for CONFIRM_SECS (below), then exit.
 
@@ -325,7 +325,7 @@ log = logging.getLogger("cinder")
 
 def check_build(build_dir, src_dir, *, runtime, app_access, patcher_hash, with_runtime=True):
     """None if build_dir is a usable, current build of src_dir; else why it must be rebuilt.
-    with_runtime=False checks a --gate-only build (patches only, no vpcore.dll)."""
+    with_runtime=False checks a --gate-only build (patches only, no cindercore.dll)."""
     manifest = os.path.join(build_dir, "build.json")
     if not os.path.isfile(manifest):
         return "not built yet"
@@ -347,7 +347,7 @@ def check_build(build_dir, src_dir, *, runtime, app_access, patcher_hash, with_r
     if (info.get("app_access") == "auto") != (app_access == "auto"):
         return "app-access setting changed"
     exe = buildinfo.app_exe(src_dir)   # Discord.exe; DiscordPTB.exe, DiscordCanary.exe
-    for f in (exe, "vpcore.dll", "vp-symbols.json") if with_runtime else (exe,):
+    for f in (exe, buildinfo.RUNTIME_DLL, "vp-symbols.json") if with_runtime else (exe,):
         if not os.path.isfile(os.path.join(build_dir, f)):
             return f"{f} missing from build"
     if "runtime_sha256" not in info or "patcher_sha256" not in info:
@@ -355,7 +355,7 @@ def check_build(build_dir, src_dir, *, runtime, app_access, patcher_hash, with_r
     if info["patcher_sha256"] != patcher_hash:
         return "patcher changed"
     if with_runtime and os.path.isfile(runtime) and info["runtime_sha256"] != buildinfo.sha256_file(runtime):
-        return "vpcore.dll changed"
+        return f"{buildinfo.RUNTIME_DLL} changed"
     recorded = (info.get("sources") or {}).get(exe)
     if not recorded or recorded != buildinfo.sha256_file(os.path.join(src_dir, exe)):
         return f"official {exe} changed"
@@ -1980,7 +1980,7 @@ def parse_args(argv):
                          "under %%LOCALAPPDATA%%\\Cinder\\<channel>")
     ap.add_argument("--source", default=source, help="official Discord folder (read only)")
     ap.add_argument("--out", default=DEFAULT_OUT, help=f"where patched builds live (default {DEFAULT_OUT})")
-    ap.add_argument("--runtime", default=buildinfo.DEFAULT_RUNTIME, help="vpcore.dll to bundle")
+    ap.add_argument("--runtime", default=buildinfo.DEFAULT_RUNTIME, help="cindercore.dll to bundle")
     ap.add_argument("--keep", type=int, default=KEEP, help="builds to keep (default 2)")
     ap.add_argument("--force", action="store_true", help="rebuild even if the build looks current")
     # an installer the user ran: this Discord may be patched, no check has to come first
@@ -2182,6 +2182,7 @@ def main(argv=None):
             return apply_update(a)
         if leave_prev(a, argv):
             return 0
+        a.runtime = buildinfo.rename_old_runtime(a.runtime, os.path.join(CINDER_HOME, "app"))
         if a.watch:
             return watch(a)
         a.was_open, a.began = discord_exe(a) is not None, time.time()

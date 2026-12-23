@@ -18,14 +18,14 @@ PATCHES = {
     "krisp-host-check": "Krisp's 'exe signed by Discord' check always passes (the patched exe is not signed)",
     "app-access": "opens Discord's access gate",
     "app-access-off": "gives Discord's access gate back where it was opened before",
-    "entry-loader": "loads Cinder (vpcore.dll) from the app folder at startup; without the DLL Discord starts unmodded",
+    "entry-loader": "loads Cinder (cindercore.dll) from the app folder at startup; without the DLL Discord starts unmodded",
 }
 
 # Non-byte edits (the "kind" value).
 KINDS = {
     "strip_cert": "drops the Authenticode certificate blob at the end of the file (the patch breaks it anyway; "
                   "the new section goes where it was)",
-    "append_section": "appends the new section: a stub that calls LoadLibraryExW(vpcore.dll, app folder) "
+    "append_section": "appends the new section: a stub that calls LoadLibraryExW(cindercore.dll, app folder) "
                       "through Discord's own import, then jumps on to Discord's startup",
 }
 

@@ -1,4 +1,4 @@
-// vpcore.dll - Vencord Phoenix runtime.
+// cindercore.dll - Vencord Phoenix runtime.
 // Windows: loaded by a stub the patcher adds to Discord.exe's startup code (LoadLibraryExW from the
 // app folder). Linux: libcinder.so, preloaded into Phoenix by the launcher (LD_PRELOAD).
 // Reads vp-symbols.json, verifies each symbol's first bytes against this build, then installs
@@ -629,7 +629,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (!g_map_loaded) {
         std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
         std::string json;
-        if (!read_map(map, &json)) { vp_log("no symbol map beside vpcore.dll"); return 0; }
+        if (!read_map(map, &json)) { vp_log("no symbol map beside cindercore.dll"); return 0; }
         cinder_symbols_load(std::move(json), exe);
         cinder_broken_apply(g_dir);
     }

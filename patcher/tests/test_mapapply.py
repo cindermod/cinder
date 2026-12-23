@@ -227,7 +227,7 @@ def test_installer_build_step_uses_the_map(tmp_path, monkeypatch, capsys):
     (out / "maps").mkdir(parents=True)
     m, patched = make_map()
     (out / "maps" / mapapply.map_name(EXPECT)).write_text(json.dumps(m))
-    runtime = tmp_path / "vpcore.dll"
+    runtime = tmp_path / "cindercore.dll"
     runtime.write_bytes(b"runtime")
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
     monkeypatch.delenv("CINDER_MAP_URL", raising=False)
@@ -236,7 +236,7 @@ def test_installer_build_step_uses_the_map(tmp_path, monkeypatch, capsys):
     assert rc == 0, capsys.readouterr().out
     dst = out / f"phoenix-{BUILD}"
     assert read(dst / "Discord.exe") == patched
-    assert read(dst / "vpcore.dll") == b"runtime"
+    assert read(dst / "cindercore.dll") == b"runtime"
     info = json.loads((dst / "build.json").read_text())
     assert info["status"] == "ok" and info["patch_map"]["status"] == "supported"
     assert info["patch_map"]["files"]["Discord.exe"] == "patched"
@@ -297,7 +297,7 @@ def access_build(tmp_path, monkeypatch):
     m, patched = make_map()
     the_map = out / "maps" / mapapply.map_name(EXPECT)
     the_map.write_text(json.dumps(m))
-    runtime = tmp_path / "vpcore.dll"
+    runtime = tmp_path / "cindercore.dll"
     runtime.write_bytes(b"runtime")
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
     monkeypatch.delenv("CINDER_MAP_URL", raising=False)
@@ -364,7 +364,7 @@ def test_allowed_by_a_map_means_never_a_scan(access_build, monkeypatch, setting)
     import update
     go, dst, patched = access_build
     monkeypatch.setattr(cinder, "DETAIL_PATH", None)
-    source, runtime = str(dst.parent.parent / "Discord"), str(dst.parent.parent / "vpcore.dll")
+    source, runtime = str(dst.parent.parent / "Discord"), str(dst.parent.parent / "cindercore.dll")
     build = lambda **k: cinder.run_patcher(source, str(dst.parent), dst.name, runtime, setting, **k)   # noqa: E731
     go(setting)                                                        # (and the made-up access patch is in place)
     assert build(maps_only=True) == (True, "")
@@ -496,7 +496,7 @@ def test_a_map_build_that_cannot_swap_in_stops_without_a_scan(tmp_path, monkeypa
     (out / "maps").mkdir(parents=True)
     m, _ = make_map()
     (out / "maps" / mapapply.map_name(EXPECT)).write_text(json.dumps(m))
-    runtime = tmp_path / "vpcore.dll"
+    runtime = tmp_path / "cindercore.dll"
     runtime.write_bytes(b"runtime")
     dst = out / f"phoenix-{BUILD}"
     dst.mkdir()
@@ -536,7 +536,7 @@ def test_a_swap_whose_second_rename_fails_puts_the_old_build_back(tmp_path, monk
     (out / "maps").mkdir(parents=True)
     m, _ = make_map()
     (out / "maps" / mapapply.map_name(EXPECT)).write_text(json.dumps(m))
-    runtime = tmp_path / "vpcore.dll"
+    runtime = tmp_path / "cindercore.dll"
     runtime.write_bytes(b"runtime")
     dst = out / f"phoenix-{BUILD}"
     dst.mkdir()
@@ -572,7 +572,7 @@ def _map_build(tmp_path, monkeypatch):
     (out / "maps").mkdir(parents=True)
     m, _ = make_map()
     (out / "maps" / mapapply.map_name(EXPECT)).write_text(json.dumps(m))
-    runtime = tmp_path / "vpcore.dll"
+    runtime = tmp_path / "cindercore.dll"
     runtime.write_bytes(b"runtime")
     dst = out / f"phoenix-{BUILD}"
     dst.mkdir()
@@ -640,7 +640,7 @@ def test_a_build_a_program_runs_from_stays_where_it_is(tmp_path, monkeypatch, ca
         assert read(dst / "Discord.exe") == b"the previous build"
         assert sorted(p.name for p in out.iterdir() if p.name != "maps") == [f"phoenix-{BUILD}"]
     assert build() == 0
-    assert read(dst / "vpcore.dll") == b"runtime" and not (dst / "Helper.exe").exists()
+    assert read(dst / "cindercore.dll") == b"runtime" and not (dst / "Helper.exe").exists()
 
 
 def test_a_running_build_is_refused_before_any_work(tmp_path, monkeypatch, capsys):
@@ -712,7 +712,7 @@ def test_a_program_started_right_before_the_move_keeps_its_files(tmp_path, monke
     with program(dst):
         assert update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime)) == 0
     old = [p for p in out.iterdir() if ".old-" in p.name]
-    assert read(dst / "vpcore.dll") == b"runtime" and "is deleted another time" in capsys.readouterr().out
+    assert read(dst / "cindercore.dll") == b"runtime" and "is deleted another time" in capsys.readouterr().out
     assert len(old) == 1 and read(old[0] / "Discord.exe") == b"the previous build"
 
 
@@ -760,7 +760,7 @@ def test_a_backup_name_taken_in_the_same_second_is_not_in_use(tmp_path, monkeypa
     rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
     said = capsys.readouterr().out
     assert rc == 0 and "in use" not in said, said
-    assert read(dst / "vpcore.dll") == b"runtime"
+    assert read(dst / "cindercore.dll") == b"runtime"
 
 
 def test_a_leftover_partial_that_cannot_go_stops_with_why(tmp_path, monkeypatch, capsys):
@@ -815,7 +815,7 @@ def test_a_rename_refused_for_a_moment_is_tried_again(tmp_path, monkeypatch, cap
     rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
     said = capsys.readouterr().out
     assert rc == 0 and len(refused) == 3 and "[swap] FAILED" not in said, said
-    assert read(dst / "vpcore.dll") == b"runtime"
+    assert read(dst / "cindercore.dll") == b"runtime"
     assert not [p.name for p in out.iterdir() if ".old-" in p.name or p.name.endswith(".partial")]
 
 

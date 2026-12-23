@@ -6,7 +6,7 @@
 import contextlib, hashlib, json, logging, logging.handlers, os, re, stat, sys
 
 # Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
-# under <bundle>/patcher (for patcher_hash) and vpcore.dll sits next to Cinder.exe.
+# under <bundle>/patcher (for patcher_hash) and the runtime sits next to Cinder.exe.
 FROZEN = bool(getattr(sys, "frozen", False))
 HERE = os.path.join(sys._MEIPASS, "patcher") if FROZEN else os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -15,8 +15,44 @@ DEFAULT_SOURCE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Discord")
 # phoenix-<ver> folder (discord-packaging.json's runtime_executable names it too).
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 CHANNEL_EXES = {"stable": "Discord.exe", "ptb": "DiscordPTB.exe", "canary": "DiscordCanary.exe"}
-DEFAULT_RUNTIME = (os.path.join(os.path.dirname(sys.executable), "vpcore.dll") if FROZEN
-                   else os.path.join(REPO, "runtime", "out", "vpcore.dll"))
+# The runtime's file name: in Cinder's folder, in every patched build, and in the loader that the patched Discord.exe
+# gets (phxpatch.add_entry_loader, winarm64_patch.py). A patch map records that loader, so another name needs new maps,
+# and a cinder_min in them that keeps older Cinders away.
+RUNTIME_DLL = "cindercore.dll"
+OLD_RUNTIME_DLL = "vpcore.dll"   # its name before Cinder 0.96.0
+
+
+def runtime_in(folder):
+    """The runtime's path in Cinder's folder. An updater or install.ps1 from before 0.96.0 puts the new release's
+    runtime there under its old name; the next build copies it under the new one."""
+    new, old = os.path.join(folder, RUNTIME_DLL), os.path.join(folder, OLD_RUNTIME_DLL)
+    return old if os.path.isfile(old) and not os.path.isfile(new) else new
+
+
+def rename_old_runtime(runtime, app):
+    """The path to use for `runtime`. In Cinder's installed folder `app` a runtime with the old name gets the new one.
+    Never in a downloaded update (its receipt lists every file) or in app.prev (the older Cinder looks for the old name).
+    Deletes and replaces nothing: when something has the new name already, or a link is in the way, all stays as it is."""
+    norm = lambda p: os.path.normcase(os.path.abspath(p))                                        # noqa: E731
+    if norm(runtime) != norm(os.path.join(app, OLD_RUNTIME_DLL)):
+        return runtime
+    new, home = os.path.join(app, RUNTIME_DLL), os.path.dirname(app)
+    above = [os.path.dirname(home)] if os.path.basename(home) in ("ptb", "canary") else []      # Cinder\ptb\app: Cinder too
+    try:
+        if not os.path.lexists(new) and not any(map(_is_link, (*above, home, app, runtime))):
+            os.rename(runtime, new)      # one step: the file always has one of the two names. Windows refuses a name that is taken
+    except OSError:      # another Cinder.exe did it just now, or the file is in use: the next run tries again
+        pass
+    return runtime_in(app)
+
+
+def _is_link(path):
+    st = os.lstat(path)
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT: junctions too
+
+
+DEFAULT_RUNTIME = (runtime_in(os.path.dirname(sys.executable)) if FROZEN
+                   else os.path.join(REPO, "runtime", "out", RUNTIME_DLL))
 # Every patcher source a Windows build depends on: a change to any of them makes builds stale.
 # installer/build.py bundles exactly these (as data, for this hash) into Cinder.exe.
 PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py",

@@ -23,7 +23,7 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
   "format": 1,
   "status": "supported",
   "discord": { "build": "2.0.101989", "platform": "win", "arch": "x64", "channel": "stable" },
-  "cinder_min": "0.36.0",
+  "cinder_min": "0.96.0",
   "files": {
     "Discord.exe": { "stock_sha256": "…", "patched_sha256": "…" }
   },
@@ -81,7 +81,7 @@ Pure stdlib.
 ## `tools/patchmap.py`
 
 ```
-python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable --cinder-min 0.36.0 [--status experimental|verified-static|supported] [--checks '{"scans": "65/65"}'] [--removed NAME] [-o map.json]
+python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable --cinder-min 0.96.0 [--status experimental|verified-static|supported] [--checks '{"scans": "65/65"}'] [--removed NAME] [-o map.json]
 python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe]
 python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json] [--unchecked]
 python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
@@ -128,9 +128,9 @@ To make the maps of every build at once, with one table at the end, use [`tools/
 Maps are made on a build machine, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt`, the linux scan needs `cinder-scan` or those same packages (below), and `fetch` needs `brotli` 1.2 or newer.
 
 ```
-python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out maps/
-python tools/mappipeline.py build <stock phoenix-<build> folder> --platform linux --channel stable --cinder-min 0.36.0 --out maps/
-python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.36.0 [--channels stable,ptb,canary] [--platforms win,linux]
+python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.96.0 --out maps/
+python tools/mappipeline.py build <stock phoenix-<build> folder> --platform linux --channel stable --cinder-min 0.96.0 --out maps/
+python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.96.0 [--channels stable,ptb,canary] [--platforms win,linux]
 python tools/mappipeline.py sign maps/stable-win-x64-2.0.101989.json
 python tools/mappipeline.py index maps/
 python tools/mappipeline.py status --out maps/ [--channels stable,ptb,canary] [--json]
@@ -168,7 +168,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
   - Every way to sign first checks the map with `tools/mapshape.py` and refuses it, with the reason, when it doesn't look like one Cinder's tools make. A refused map doesn't stop the others in the folder. The rules:
     - Each part has its form, and every symbol and field is one this Cinder knows. For fields that means a name `runtime/` uses.
     - A map for Linux, Mac or a phone changes no file.
-    - A map for Windows x64 changes exactly what `patcher/phxpatch.py` does: two places for the crash reports in both programs, one place for the Krisp check, and the loader for `vpcore.dll` with everything in the file header that belongs to it. All of it is worked out again from the addresses, and each address must belong to its place in the file.
+    - A map for Windows x64 changes exactly what `patcher/phxpatch.py` does: two places for the crash reports in both programs, one place for the Krisp check, and the loader for `cindercore.dll` with everything in the file header that belongs to it. All of it is worked out again from the addresses, and each address must belong to its place in the file.
     - When `phxpatch.py` changes what it edits, `mapshape.py` has to change with it.
   - There are no rules for Windows arm64 yet. To sign such a map, or another one the check refuses, look at every edit in it and then run `sign MAP --unchecked`. That works for one map by hand, not for `--all` or a stored key.
   - The check can't see whether an address is the right one. Whoever picks the addresses decides which of Discord's functions Cinder calls. That can crash Discord, and somebody who chooses them on purpose may do worse. So sign only maps you or somebody you trust made.
@@ -183,7 +183,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
   - `scan(stock, work)`, which returns a folder with `build.json` and `vp-symbols.json`. A symbols-only platform may leave the edits empty; its files then keep their stock hash as the patched one;
   - `apply_file(stock, edits)` and `old_bytes_ok(data, edit)` for the gate.
 - **Which targets are wired in:**
-  - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 is too: symbols, fields and two edits (crash-reports-off and the entry loader), with the mac arm64 finders (below). Its maps are checked statically only. There is no Windows ARM64 runtime yet (no ARM64 `vpcore.dll`, hooks not ported) and no map has been checked on a device, so a win arm64 map doesn't make Cinder run on Windows ARM64. A platform can have one adapter per arch: `ARCH_PLATFORMS` maps (platform, arch) to its adapter, and `adapter()` and the static gate pick it from the map's arch.
+  - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 is too: symbols, fields and two edits (crash-reports-off and the entry loader), with the mac arm64 finders (below). Its maps are checked statically only. There is no Windows ARM64 runtime yet (no ARM64 `cindercore.dll`, hooks not ported) and no map has been checked on a device, so a win arm64 map doesn't make Cinder run on Windows ARM64. A platform can have one adapter per arch: `ARCH_PLATFORMS` maps (platform, arch) to its adapter, and `adapter()` and the static gate pick it from the map's arch.
   - `linux` x64 is (below). `linux` arm64 isn't: there are no arm64 finders or runtime, and Discord ships no linux arm64 build.
   - `osx`, `ios` and `android` arm64 are wired in, with the mac arm64 finders (below). osx x64 isn't, because `patcher/macho.py` and the runtime are arm64-only.
 - If `build.json` has a `scanner`, the map's `checks.scanner` records it (the linux adapter sets it), so the signed map says what found its symbols.
@@ -226,7 +226,7 @@ Discord ships Windows on ARM64 as its own build in the same feed (`arch=arm64`):
 - **Paths:** Rust source paths are Windows paths with mixed separators (`…/discord-desktop/src\platform\rpc_modals.rs`); `strings()` matches a `/`-separated `.rs` path against either.
 - **The map:** symbols, fields and two edits, made by `patcher/winarm64_patch.py`, the ARM64 counterparts of x64's:
   - **crash-reports-off:** the crash gate's DSN-is-None checks (`cmn xN, #1; b.eq`, the mac finder's `crash_reports_gate_branch*`) become `b` to the same "no DSN" block. The edited branches leave the symbols, as on x64.
-  - **entry-loader:** a `.vpload` section and the entry's two calls (`__security_init_cookie`, `__scrt_common_main_seh`) replaced by one call into it through x16 (a BL can't reach past 128 MB, and the section is at the page-aligned end of the image). The stub sets the cookie, calls `LoadLibraryExW(L"vpcore.dll", 0, LOAD_LIBRARY_SEARCH_APPLICATION_DIR)` through kernel32's IAT slot and tail-branches to `__scrt_common_main_seh`. The entry point doesn't move (CFG), the certificate is cut off, and a missing vpcore.dll leaves Discord unmodded. The patched exe is written by streaming (`write_patched`), not read whole.
+  - **entry-loader:** a `.vpload` section and the entry's two calls (`__security_init_cookie`, `__scrt_common_main_seh`) replaced by one call into it through x16 (a BL can't reach past 128 MB, and the section is at the page-aligned end of the image). The stub sets the cookie, calls `LoadLibraryExW(L"cindercore.dll", 0, LOAD_LIBRARY_SEARCH_APPLICATION_DIR)` through kernel32's IAT slot and tail-branches to `__scrt_common_main_seh`. The entry point doesn't move (CFG), the certificate is cut off, and a missing cindercore.dll leaves Discord unmodded. The patched exe is written by streaming (`write_patched`), not read whole.
 
   Every symbol is optional: there is no ARM64 runtime yet, and no map has been checked on a device. `verified-static` on a win arm64 map means only what the static gate checks: the stock hashes, each edit's old bytes, the symbol heads, and that the edits give the patched hash. It doesn't mean the patched Discord starts or that Cinder loads in it. The unpack keeps only the channel's exe (`Discord.exe`, `DiscordPTB.exe` or `DiscordCanary.exe`); the stock folder is `phoenix-<build>` as on x64. `read_sections` refuses a non-ARM64 PE.
 - **win arm64 locators** (`patcher/winarm64_symbols.py`) run after the mac finders, for the names they missed:
@@ -269,13 +269,13 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
 ```
 python tools/mappipeline.py attest <map.json> --installed <the build folder that ran> \
     --check launch=pass --check runtime=pass --check symbols=pass --check gateway=pass \
-    --by "sandbox live check, <host>" --cinder 0.39.0 -o <name>.live.json
+    --by "sandbox live check, <host>" --cinder 0.96.0 -o <name>.live.json
 python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [--out DIR]
 ```
 
 - **The checks**, each `pass` or `fail: <why>` (more names may be added and are kept):
   - `launch`: Discord started from the build made with this map, and its window came up;
-  - `runtime`: Cinder's runtime loaded (vpcore.dll, libcinder.so) and said so in its log;
+  - `runtime`: Cinder's runtime loaded (cindercore.dll, libcinder.so) and said so in its log;
   - `symbols`: the runtime took every symbol of the map, with no head mismatch or missing-symbol line in its log;
   - `gateway`: a live gateway event (such as MESSAGE_CREATE) reached the runtime's hooks.
 - **The attestation** (`{"format": 1, "kind": "cinder-live-launch", "map": {"name", "content_sha256", "discord"}, "files", "checks", "result", "problems", "by", "cinder", "when"}`) is tied to one map and one build:
@@ -306,7 +306,7 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
 
   Each file is written whole to a temp file and renamed, and nothing is written until every file has passed. An unverified or mismatching map is never applied.
 - **Windows** (`update.build`, run by `Cinder.exe --build-only`):
-  - It copies Discord as before, patches the copy from the map, and adds `vpcore.dll`.
+  - It copies Discord as before, patches the copy from the map, and adds `cindercore.dll`.
   - It writes `vp-symbols.json` from the map's `symbols` and `fields`. That is the only file the runtime reads (`runtime/core/symbols.cpp`), so the runtime is unchanged.
   - It writes `build.json` with `"patch_map": {...}`, which the launcher takes as a current build.
   - Maps are made without the app-access patch, and a map that has it is refused: `check_map` accepts the patch names in `mapapply.MAP_PATCHES` alone, spelled exactly so, and refuses that patch's 3 bytes under those names too, also when several edits make the change together. It knows those bytes, not every other way to get the same effect: that is what the signature is for. Only the user's own setting turns it on. With the setting on, `update.access_edits` looks for that patch alone in Discord's program (mapped, a few seconds) and `build` makes those edits after the map's own files passed their hashes. They are in `build.json`'s `edits` too, with `gate_open: true`. Where the patch isn't possible, or looking for it fails in any other way, the build is the map's alone (`gate_open: false`); with `--app-access` it fails instead.

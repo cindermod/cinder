@@ -1,7 +1,7 @@
 """Prebuilt patch maps: build one from a patcher output folder, and verify one against an install.
 
     python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable
-                                   --cinder-min 0.36.0 [--status supported|experimental] [-o map.json]
+                                   --cinder-min 0.96.0 [--status supported|experimental] [-o map.json]
     python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe|DiscordPTB.exe|DiscordCanary.exe]
     python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json] [--unchecked]
     python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]

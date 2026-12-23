@@ -1,7 +1,7 @@
 """Make unsigned patch maps on a build machine (issue #173; docs/patch-maps.md).
 
-    python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out DIR
-    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] --cinder-min 0.36.0
+    python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.96.0 --out DIR
+    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] --cinder-min 0.96.0
     python tools/mappipeline.py sign DIR/<name>.json | sign --all DIR [--key-store [PATH]]
     python tools/mappipeline.py key-setup [--key-store PATH]
     python tools/mappipeline.py index DIR

@@ -40,10 +40,10 @@ class Web:
 
     def __init__(self, version="0.15.0", discord=None, unlisted="pause", zipdata=None, **extra):
         self.files = {"cinder-windows-x86_64.zip": zipdata or app_zip(),
-                      "vpcore-windows-x86_64.dll": b"MZ vpcore " + version.encode(),
+                      "cindercore-windows-x86_64.dll": b"MZ vpcore " + version.encode(),
                       "install.ps1": b"# install.ps1 " + version.encode()}
         roles = {"cinder-windows-x86_64.zip": ("windows", "x86_64", "app"),
-                 "vpcore-windows-x86_64.dll": ("windows", "x86_64", "runtime"),
+                 "cindercore-windows-x86_64.dll": ("windows", "x86_64", "runtime"),
                  "install.ps1": ("any", "any", "script")}
         self.manifest = {
             "schema": 1, "name": "cinder", "version": version, "build": version if "+" in version else version + "+def",
@@ -302,7 +302,7 @@ def test_auto_stages_and_starts_the_applier_once_discord_is_closed():
     st = h.state()
     assert st["state"] == "staged" and st["notes"] == "Fixes the crash at start."
     stage = h.paths.stage("0.15.0")
-    assert h.read("updates", "0.15.0", "app", "vpcore.dll") == w.files["vpcore-windows-x86_64.dll"]
+    assert h.read("updates", "0.15.0", "app", "cindercore.dll") == w.files["cindercore-windows-x86_64.dll"]
     assert h.read("updates", "0.15.0", "app", "version.txt") == b"0.15.0+def"
     assert updater.staged(h.paths, "0.15.0")["build"] == "0.15.0+def"
     assert all(u.startswith(TAG) for u in w.asked[1:])   # files from the tag the manifest came from
@@ -354,13 +354,13 @@ def test_off_mode_does_nothing_unless_asked():
 def test_a_bad_download_is_not_staged():
     h = Home()
     w = Web()
-    good = w.files["vpcore-windows-x86_64.dll"]
-    w.files["vpcore-windows-x86_64.dll"] = b"X" * len(good)          # same size, other bytes
+    good = w.files["cindercore-windows-x86_64.dll"]
+    w.files["cindercore-windows-x86_64.dll"] = b"X" * len(good)          # same size, other bytes
     assert h.tick(w) is None
     st = h.state()
     assert st["state"] == "failed" and "SHA-256" in st["error"]
     assert updater.staged(h.paths, "0.15.0") is None
-    left = [f for _, _, fs in os.walk(h.paths.updates) for f in fs if f.endswith(".part") or f.startswith("vpcore")]
+    left = [f for _, _, fs in os.walk(h.paths.updates) for f in fs if f.endswith(".part") or f.startswith("cindercore")]
     assert left == []
 
 
@@ -1417,7 +1417,7 @@ def _wanted_but_not_downloaded():
     """notify: 0.15.0+def asked for on the page, its download broken (failed, tried again later)."""
     h = Home(mode="notify")
     w = Web()
-    w.files["vpcore-windows-x86_64.dll"] = b"X" * len(w.files["vpcore-windows-x86_64.dll"])
+    w.files["cindercore-windows-x86_64.dll"] = b"X" * len(w.files["cindercore-windows-x86_64.dll"])
     h.request("install", **SHOWN)
     assert h.tick(w) is None and h.state()["state"] == "failed" and h.state()["wanted"]
     return h

@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 import make_manifest  # noqa: E402
 
 COMPAT = os.path.join(os.path.dirname(HERE), "compat.json")
-ASSETS = ("cinder-windows-x86_64.zip", "vpcore-windows-x86_64.dll", "cinder-linux-x86_64.tar.gz")
+ASSETS = ("cinder-windows-x86_64.zip", "cindercore-windows-x86_64.dll", "cinder-linux-x86_64.tar.gz")
 
 
 def _release(**kw):

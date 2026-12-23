@@ -14,7 +14,7 @@ import only_vm  # noqa: E402
 import make_manifest  # noqa: E402
 
 pytestmark = only_vm.mark
-OURS = ["Cinder.exe", "vpcore.dll", "version.txt", "CinderInstaller.exe", "_internal/base_library.zip", "_internal/a/b/c.pyd", "_internal/a/d.dll"]
+OURS = ["Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "CinderInstaller.exe", "_internal/base_library.zip", "_internal/a/b/c.pyd", "_internal/a/d.dll"]
 PS = """
 Set-StrictMode -Version 2; $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_PS1, [ref]$null, [ref]$null)
@@ -101,10 +101,10 @@ def test_foreign_files_a_junction_and_read_only_files(top, remove):
     """The first one to run: everything at once, and the folder outside is the same afterwards."""
     app = home(top, ["notes.txt", "my/x.txt", "_internal/mine.dll", "my/locked.txt"])
     outside = tempfile.mkdtemp(dir=top)
-    for n in ("Cinder.exe", "vpcore.dll", "_internal/base_library.zip", "photos/a.jpg", "locked.txt"):
+    for n in ("Cinder.exe", "cindercore.dll", "_internal/base_library.zip", "photos/a.jpg", "locked.txt"):
         put(outside, n, "outside " + n)
     locked = [os.path.join(outside, "locked.txt"), os.path.join(app, "my", "locked.txt")]
-    for p in [*locked, os.path.join(app, "vpcore.dll")]:
+    for p in [*locked, os.path.join(app, "cindercore.dll")]:
         os.chmod(p, 0o444)
 
     def state():
@@ -127,7 +127,7 @@ def test_foreign_files_a_junction_and_read_only_files(top, remove):
 
 def test_nothing_else_in_it(top, remove):
     app = home(top)
-    os.chmod(os.path.join(app, "vpcore.dll"), 0o444)
+    os.chmod(os.path.join(app, "cindercore.dll"), 0o444)
     assert remove(app) == "LEFT" and not os.path.exists(app)
 
 

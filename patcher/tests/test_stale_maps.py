@@ -120,11 +120,11 @@ def built(tmp_path, monkeypatch, capsys):
     """A build made from a stale map while the server had nothing better: (build folder, build again)."""
     source, out = tmp_path / "Discord", tmp_path / "builds"
     install(str(source / f"phoenix-{BUILD}"))
-    (tmp_path / "vpcore.dll").write_bytes(b"runtime")
+    (tmp_path / "cindercore.dll").write_bytes(b"runtime")
     put(out / "maps", old_map())
     monkeypatch.setenv("CINDER_MAP_URL", "off")
     build = lambda: update.build(source=str(source), out=str(out), version=BUILD, force=True,   # noqa: E731
-                                 runtime=str(tmp_path / "vpcore.dll"))
+                                 runtime=str(tmp_path / "cindercore.dll"))
     assert build() == 0
     return out / f"phoenix-{BUILD}", capsys.readouterr().out
 

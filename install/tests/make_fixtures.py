@@ -169,7 +169,7 @@ def main(out=None):
         zf.writestr("_internal/base_library.zip", b"fake")
         zf.writestr(make_manifest.APP_LIST, make_manifest.app_list(["Cinder.exe", "_internal/base_library.zip"]))
     write(os.path.join(dist, "cinder-windows-x86_64.zip"), z.getvalue())
-    write(os.path.join(dist, "vpcore-windows-x86_64.dll"), b"MZ fake vpcore")
+    write(os.path.join(dist, "cindercore-windows-x86_64.dll"), b"MZ fake vpcore")
     t = io.BytesIO()
     with tarfile.open(fileobj=t, mode="w:gz") as tf:
         for name, data in (("libcinder.so", ELF_X64), ("cinder-scan", ELF_X64),

@@ -194,7 +194,7 @@ REVOKED_MAPS = frozenset()
 # purpose: only the user's own setting changes who Discord lets in.
 MAP_PATCHES = ("crash-reports-off", "krisp-host-check", "entry-loader")
 ACCESS_BYTES = bytes.fromhex("0f94c0"), bytes.fromhex("b00190")   # phxpatch.ACCESS_STOCK, ACCESS_OPEN
-VERSION_FLOOR = (0, 53, 1)  # source checkout or package without version.txt
+VERSION_FLOOR = (0, 96, 0)  # source checkout or package without version.txt
 
 
 def _version(v):

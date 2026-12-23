@@ -168,7 +168,7 @@ def pe_rcdata(path, res_id):
 
 def embedded_version(path, name):
     """The version an asset says it was built as (X.Y.Z+hash), "" when it should say but does not,
-    None for assets that carry no version (vpcore, SHA256SUMS)."""
+    None for assets that carry no version (the runtime, SHA256SUMS)."""
     try:
         if name.startswith("cinder-windows-"):
             with zipfile.ZipFile(path) as z:
@@ -224,11 +224,11 @@ QJS_SUBMODULE = "runtime/third_party/quickjs"
 
 def runtime_binaries(path, name):
     """The Cinder runtime binaries in an asset, as (where, bytes): the standalone and
-    installer copies of vpcore.dll (stamp only off Windows), the
+    installer copies of cindercore.dll (stamp only off Windows), the
     libcinder.so in the Linux bundle, the libcinder.dylib in the macOS installer. [] for the rest."""
     if name.startswith("CinderInstaller-windows-"):
-        return [(f"{name} vpcore.dll", runtime_evidence(pe_rcdata(path, 1), pe_rcdata(path, 3)))]
-    if name.startswith("vpcore-"):
+        return [(f"{name} cindercore.dll", runtime_evidence(pe_rcdata(path, 1), pe_rcdata(path, 3)))]
+    if name.startswith("cindercore-"):
         with open(path, "rb") as f:
             return [(name, f.read())]
     if name.startswith("cinder-linux-"):

@@ -6,7 +6,7 @@ DiscordCanary.exe for PTB and canary) with phxpatch, and
 writes build.json with what was applied. If any patch fails to locate its
 target, the build is marked failed and the copy is not left half-patched.
 
-build.json records sha256 of the source binaries, of vpcore.dll and of the
+build.json records sha256 of the source binaries, of cindercore.dll and of the
 patcher itself, so the launcher can tell when a build is stale.
 
 Usage:
@@ -193,7 +193,7 @@ def swap_in(tmp, dst):
 
 def build_from_map(m, where, src, dst, name, runtime, step, app_access=False, access=()):
     """Build <dst> from a checked patch map instead of the scan: copy Discord, patch its files with
-    the map (mapapply.apply_map checks every hash), add vpcore.dll, vp-symbols.json and build.json.
+    the map (mapapply.apply_map checks every hash), add cindercore.dll, vp-symbols.json and build.json.
     app_access: the setting this build is for; access: that patch's edits (access_edits), made on top of
     the map's once the files have the hashes the map promises.
     Returns 0, 1 (nothing swapped in) when the map can't be applied here, or buildinfo.IN_USE / SWAP_IN_USE /
@@ -215,7 +215,7 @@ def build_from_map(m, where, src, dst, name, runtime, step, app_access=False, ac
         shutil.rmtree(tmp, ignore_errors=True)
         print(f"patch map {where} not applied: {e}")
         return 1
-    shutil.copy2(runtime, os.path.join(tmp, "vpcore.dll"))
+    shutil.copy2(runtime, os.path.join(tmp, buildinfo.RUNTIME_DLL))
     record = mapapply.build_record(m, where)
     record["patch_map"]["files"] = done
     info = {
@@ -287,6 +287,9 @@ def try_map(source, out, name, src):
     import mapapply
 
     def accept(m):
+        old = buildinfo.OLD_RUNTIME_DLL
+        if any(old.encode("utf-16-le").hex() in str(e.get("body", "")).lower() for e in m.get("edits", []) if e.get("kind") == "append_section"):
+            raise mapapply.MapError(f"made for a Cinder whose runtime was called {old}")
         lacks = [n for n in mapapply.not_looked_for(m) if n in cinder_symbols.required("w")]
         if lacks:
             raise mapapply.MapError(f"made before Cinder needed {', '.join(lacks)}")
@@ -542,13 +545,13 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         if rel == exe and not no_runtime:
             step(95, progress_text.patching("entry-loader", base))
             loader = []
-            data = phxpatch.add_entry_loader(data, "vpcore.dll", record=loader)
+            data = phxpatch.add_entry_loader(data, buildinfo.RUNTIME_DLL, record=loader)
             info["edits"] += [{"file": rel, "patch": "entry-loader", **e} for e in loader]
         step(95, f"Saving the patched {base}")
         open(os.path.join(tmp, rel), "wb").write(data)
     if not no_runtime:
-        step(96, "Adding Cinder (vpcore.dll)")
-        shutil.copy2(runtime, os.path.join(tmp, "vpcore.dll"))
+        step(96, f"Adding Cinder ({buildinfo.RUNTIME_DLL})")
+        shutil.copy2(runtime, os.path.join(tmp, buildinfo.RUNTIME_DLL))
         step(96, "Saving the list of functions Cinder found")
         json.dump({"version": name, "symbols": syms, "fields": flds}, open(os.path.join(tmp, "vp-symbols.json"), "w"), indent=2)
     step(97, "Saving the build details")
@@ -570,9 +573,9 @@ def main():
     ap.add_argument("--source", default=DEFAULT_SOURCE, help="official Discord folder (read only)")
     ap.add_argument("--out", default=DEFAULT_OUT, help="where builds go (default: repo build/)")
     ap.add_argument("--version", help="phoenix version to build (default: current install)")
-    ap.add_argument("--runtime", default=DEFAULT_RUNTIME, help="vpcore.dll to bundle")
+    ap.add_argument("--runtime", default=DEFAULT_RUNTIME, help="cindercore.dll to bundle")
     ap.add_argument("--force", action="store_true")
-    ap.add_argument("--no-runtime", action="store_true", help="patches only, no vpcore.dll")
+    ap.add_argument("--no-runtime", action="store_true", help="patches only, no cindercore.dll")
     ap.add_argument("--app-access", action="store_true", help="also apply the app-access patch (Discord's access gate)")
     a = ap.parse_args()
     return build(source=a.source, out=a.out, version=a.version, force=a.force,

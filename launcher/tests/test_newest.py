@@ -31,8 +31,8 @@ class Web:
 
     def __init__(self, version="0.33.0", seed=SEED, tag=TAG, **entry):
         self.manifest = {"schema": 1, "name": "cinder", "version": version, "build": version + "+abc", "discord": {}, "files": [
-            {"name": "vpcore-windows-x86_64.dll", "os": "windows", "arch": "x86_64", "role": "runtime", "size": 1, "sha256": "0" * 64,
-             "url": f"{version}/vpcore-windows-x86_64.dll"},
+            {"name": "cindercore-windows-x86_64.dll", "os": "windows", "arch": "x86_64", "role": "runtime", "size": 1, "sha256": "0" * 64,
+             "url": f"{version}/cindercore-windows-x86_64.dll"},
             {"name": newest.INSTALLER, "os": "windows", "arch": "x86_64", "role": "gui-installer", "size": len(EXE),
              "sha256": hashlib.sha256(EXE).hexdigest(), "url": f"{version}/{newest.INSTALLER}", **entry}]}
         self.tag, self.asked = tag, []

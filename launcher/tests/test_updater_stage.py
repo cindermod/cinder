@@ -31,7 +31,7 @@ def staged_015(h):
 
 @pytest.mark.parametrize("entry", ["tick", "_apply"])
 @pytest.mark.parametrize("change", [
-    "0.16.0+abc", "0.15.0+abc", "app/vpcore.dll", "app/Cinder.exe", "install.ps1",
+    "0.16.0+abc", "0.15.0+abc", "app/cindercore.dll", "app/Cinder.exe", "install.ps1",
     "app/version.txt", "app/_internal/extra.txt",
 ])
 def test_stale_or_damaged_stage_cannot_run(entry, change):
@@ -67,8 +67,8 @@ def test_stale_or_damaged_stage_cannot_run(entry, change):
 
 def test_a_wrong_checksum_leaves_no_folder():
     h, w = Home(), Web()
-    good = w.files["vpcore-windows-x86_64.dll"]
-    w.files["vpcore-windows-x86_64.dll"] = b"X" * len(good)   # same size, other bytes: the zip came first
+    good = w.files["cindercore-windows-x86_64.dll"]
+    w.files["cindercore-windows-x86_64.dll"] = b"X" * len(good)   # same size, other bytes: the zip came first
     assert h.tick(w) is None
     assert h.state()["state"] == "failed" and "SHA-256" in h.state()["error"]
     assert listing(h) == [], "nothing of the download is left, the zip that did check out included"
@@ -718,7 +718,7 @@ def test_failed_checks_leave_the_installed_app_and_a_fresh_download_can_recover(
     receipt = stage / "staged.json"
     version = Path(h.paths.app) / "version.txt"
     if damage == "empty":
-        (stage / "app/vpcore.dll").write_bytes(b"")
+        (stage / "app/cindercore.dll").write_bytes(b"")
     elif damage == "receipt":
         receipt.write_bytes(receipt.read_bytes() + b" ")
     elif damage == "legacy":
@@ -740,7 +740,7 @@ def test_failed_checks_leave_the_installed_app_and_a_fresh_download_can_recover(
     w.asked.clear()
     h.request("check")
     assert h.tick(w) == "exit" and len(w.asked) == 4
-    assert (stage / "app/vpcore.dll").read_bytes() == w.files["vpcore-windows-x86_64.dll"]
+    assert (stage / "app/cindercore.dll").read_bytes() == w.files["cindercore-windows-x86_64.dll"]
 
 
 @pytest.mark.parametrize("current", ["0.16.0+abc", "0.15.0+manual", "0.14.5+manual"])
@@ -798,7 +798,7 @@ def test_copy_checked_before_swap(monkeypatch):
     def corrupt(src, dst, *args, **kwargs):
         result = real(src, dst, *args, **kwargs)
         if dst == h.paths.app + ".new":
-            (Path(dst) / "vpcore.dll").write_bytes(b"")
+            (Path(dst) / "cindercore.dll").write_bytes(b"")
         return result
 
     monkeypatch.setattr(updater.shutil, "copytree", corrupt)

@@ -8,7 +8,7 @@ when a new Phoenix build comes out: start with [Checking a build](#checking-a-bu
 ## How addresses are found
 
 `patcher/update.py` copies the newest installed Phoenix build, patches it, and writes
-`vp-symbols.json` next to `vpcore.dll`: the build's version, every function and data address the
+`vp-symbols.json` next to `cindercore.dll`: the build's version, every function and data address the
 runtime asks for (`cinder_symbol` / `cinder_symbol_opt`, each with the first 16 bytes found there),
 and the struct offsets found for that build (`"fields"`). The runtime checks a function's bytes
 before it uses the address, so a wrong or stale entry is skipped, never called.

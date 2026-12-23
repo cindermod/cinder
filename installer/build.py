@@ -1,9 +1,9 @@
 """Builds installer/out/CinderInstaller.exe: one file that installs Cinder for the current user.
 
-  python installer/build.py            (runtime\\build.cmd must have built runtime\\out\\vpcore.dll)
+  python installer/build.py            (runtime\\build.cmd must have built runtime\\out\\cindercore.dll)
 
 Steps: draw the icon, freeze launcher/cinder.py with the patcher into Cinder.exe (PyInstaller,
-one folder, no console), add vpcore.dll and the licenses (licenses.py) next to it, pack that folder into payload.bin (format in
+one folder, no console), add cindercore.dll and the licenses (licenses.py) next to it, pack that folder into payload.bin (format in
 installer.cpp), then compile installer.cpp with the payload, version and icon as resources.
 Needs: pip install -r installer/requirements-build.txt (checked first); MSVC (vcvars64).
 brotli: Cinder.exe --expand-brotli unpacks Discord's package for install.ps1 on a Windows
@@ -13,6 +13,8 @@ import json, os, re, struct, subprocess, sys, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "patcher"))
+from buildinfo import OLD_RUNTIME_DLL, RUNTIME_DLL  # noqa: E402
 OUT = os.path.join(HERE, "out")
 VCVARS = r"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
 if os.name == "nt" and not os.path.isfile(VCVARS):   # another edition, or only the Build Tools ("-products *")
@@ -211,9 +213,9 @@ def lzms(raw):
 
 
 def main():
-    dll = os.path.join(REPO, "runtime", "out", "vpcore.dll")
+    dll = os.path.join(REPO, "runtime", "out", RUNTIME_DLL)
     if not os.path.isfile(dll):
-        sys.exit("runtime\\out\\vpcore.dll is missing: run runtime\\build.cmd first")
+        sys.exit(f"runtime\\out\\{RUNTIME_DLL} is missing: run runtime\\build.cmd first")
     check_probes(dll)
     os.makedirs(OUT, exist_ok=True)
     icon = os.path.join(OUT, "cinder.ico")
@@ -221,7 +223,9 @@ def main():
     app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon)
     check_brotli(app)
     check_truststore(app)
-    shutil.copy2(dll, os.path.join(app, "vpcore.dll"))
+    if os.path.isfile(os.path.join(app, OLD_RUNTIME_DLL)):   # --no-freeze: left there by a build from before the new name
+        os.remove(os.path.join(app, OLD_RUNTIME_DLL))
+    shutil.copy2(dll, os.path.join(app, RUNTIME_DLL))
     sys.path.insert(0, HERE)
     import licenses
     licenses.write(app)     # in the zip (make_manifest.py --collect) and in CinderInstaller.exe

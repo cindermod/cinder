@@ -3,7 +3,7 @@
 //
 // Install / Repair:
 //   1. closes a running Cinder-patched Discord (after asking),
-//   2. unpacks the payload (Cinder.exe launcher, vpcore.dll, ...) into Cinder\app
+//   2. unpacks the payload (Cinder.exe launcher, cindercore.dll, ...) into Cinder\app
 //      (via app.setup, swapped in at the end so a failed install leaves the old one working),
 //   3. copies itself to Cinder\app\CinderInstaller.exe and registers that in Apps & Features,
 //   4. creates the Start Menu (and optionally desktop) shortcut "Cinder",
@@ -1423,7 +1423,7 @@ constexpr const wchar_t* kOurDirs[] = {L"builds", L"updates", L"app.new", L"app.
 // app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
 // their list, which comes with every release (install/make_manifest.py), and these, the list itself last.
 constexpr const wchar_t* kOurApps[] = {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new-2"};
-constexpr const wchar_t* kAppFiles[] = {L"Cinder.exe", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"cinder-files.txt"};
+constexpr const wchar_t* kAppFiles[] = {L"Cinder.exe", L"cindercore.dll", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"cinder-files.txt"};
 constexpr const wchar_t* kOurFiles[] = {
     L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock", L"check.lock", L"open.lock", L"waiting.lock",
     L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
@@ -1878,7 +1878,7 @@ bool is_ours_in(const std::wstring& in, const std::wstring& name, bool folder) {
         return folder && std::regex_match(name, re);
     }
     static const std::vector<std::wstring> folders = {L"_internal", L"licenses"},
-        files = {L"Cinder.exe", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"LICENSE", L"THIRD_PARTY_NOTICES.md", L"cinder-files.txt"};
+        files = {L"Cinder.exe", L"cindercore.dll", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"LICENSE", L"THIRD_PARTY_NOTICES.md", L"cinder-files.txt"};
     const auto& names = folder ? folders : files;
     return std::any_of(names.begin(), names.end(), [&](const std::wstring& n) { return _wcsicmp(n.c_str(), name.c_str()) == 0; });
 }

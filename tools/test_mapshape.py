@@ -26,8 +26,8 @@ def windows_edits(exe="Discord.exe"):
     va, at, start, goes_on, first = 0x9000000, 0x8FF0600, 0x5000000, 0x4FFFE00, 0x90
     rel = lambda frm, to: struct.pack("<i", to - frm)                                                # noqa: E731
     body = (bytes.fromhex("4883ec28488d0d2500000031d241b800020000ff15") + rel(va + 25, 0x3000100) + bytes.fromhex("4883c428e9")
-            + rel(va + 34, goes_on) + b"\xcc" * 14 + "vpcore.dll\0".encode("utf-16-le"))
-    row = struct.pack("<8sIIIIIIHHI", b".vpload\0", 70, va, 512, at, 0, 0, 0, 0, 0x60000060)
+            + rel(va + 34, goes_on) + b"\xcc" * 14 + "cindercore.dll\0".encode("utf-16-le"))
+    row = struct.pack("<8sIIIIIIHHI", b".vpload\0", 78, va, 512, at, 0, 0, 0, 0, 0x60000060)
     return [edit(f, "crash-reports-off", a, *s.CRASH[i]) for f in (exe, CLIPS) for i, a in enumerate((0x2000100, 0x200011B))] + [
         edit(s.MEDIA, "krisp-host-check", 0x1300D71, *JUMP),
         {"file": exe, "patch": "entry-loader", "kind": "strip_cert", "offset": hex(at), "size": 10680, "file_size": at + 10680, "blob_sha256": "ab" * 32},

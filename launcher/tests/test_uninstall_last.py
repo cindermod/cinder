@@ -789,7 +789,7 @@ def test_an_install_deletes_nothing_behind_a_link(pc, where):
     with junction(at, theirs):
         said = pc.steps(PUT_APP)
         assert said == "done" and files(theirs) == before, said
-        assert files(pc.home) == ["app/Cinder.exe", "app/_internal/a.dll", "app/version.txt", "app/vpcore.dll", "install.ps1"]
+        assert files(pc.home) == ["app/Cinder.exe", "app/_internal/a.dll", "app/cindercore.dll", "app/version.txt", "install.ps1"]
         assert Path(pc.home, "app", "Cinder.exe").read_text() == "new"
 
 
@@ -821,7 +821,7 @@ def test_an_install_keeps_what_is_not_cinders_in_app(pc, listed):
     for d in os.listdir(kept):
         assert files(os.path.join(kept, d)) == ["_internal/mine.txt", *([] if listed else ["_internal/old.dll"]), "notes/a.txt"]
     assert {Path(kept, d, "notes", "a.txt").read_text() for d in os.listdir(kept)} == {"app/notes/a.txt", "app.prev/notes/a.txt"}
-    assert [n for n in files(pc.home) if not n.startswith("kept-files/")] == ["app/Cinder.exe", "app/_internal/a.dll", "app/version.txt", "app/vpcore.dll", "install.ps1"]
+    assert [n for n in files(pc.home) if not n.startswith("kept-files/")] == ["app/Cinder.exe", "app/_internal/a.dll", "app/cindercore.dll", "app/version.txt", "install.ps1"]
 
 
 @pytest.mark.parametrize("script", [False, True])

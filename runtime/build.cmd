@@ -1,13 +1,13 @@
 @echo off
-rem Builds out\vpcore.dll from core\, ui\ and every plugins\<name>\ folder (tests excluded).
+rem Builds out\cindercore.dll from core\, ui\ and every plugins\<name>\ folder (tests excluded).
 rem   build.cmd           x64, hooks through MinHook (third_party\minhook)
-rem   build.cmd arm64     Windows on ARM64: out\arm64\vpcore.dll, hooks through Microsoft Detours
+rem   build.cmd arm64     Windows on ARM64: out\arm64\cindercore.dll, hooks through Microsoft Detours
 rem                       behind MinHook's API (platform\win_arm64). Needs the Visual Studio
 rem                       component "MSVC Build Tools for ARM64/ARM64EC (Latest)"
 rem                       (Microsoft.VisualStudio.Component.VC.Tools.ARM64); see docs\building.md.
-rem   build.cmd x64-detours   x64 with the ARM64 build's hook layer: out\x64-detours\vpcore.dll, to
+rem   build.cmd x64-detours   x64 with the ARM64 build's hook layer: out\x64-detours\cindercore.dll, to
 rem                       check that layer builds and links on an x64 machine (not shipped).
-rem   build.cmd probes    x64 with the research probes (core\probe.cpp): out\probes\vpcore.dll. Never shipped:
+rem   build.cmd probes    x64 with the research probes (core\probe.cpp): out\probes\cindercore.dll. Never shipped:
 rem                       installer\build.py and tools\release.py refuse it.
 rem   ... dev             (after the target, or alone for x64) keeps the objects and compiles only
 rem                       files whose source or headers changed; without it every file is compiled
@@ -23,6 +23,8 @@ if /i "%~1"=="dev" (set DEVARG=1) else (set TARGET=%~1)
 shift
 goto args
 :args_done
+rem the name the launcher and the entry loader know: patcher\buildinfo.py RUNTIME_DLL
+set DLL=cindercore.dll
 set O=out& set HOOKS=minhook& set VCV=vcvars64.bat& set MACHINE=x64& set DEFS=
 if /i "%TARGET%"=="x64" goto target_ok
 if /i "%TARGET%"=="probes" (set O=out\probes& set DEFS= /DCINDER_PROBES& goto target_ok)
@@ -103,8 +105,8 @@ set OBJS=%O%\qjs\quickjs.obj %O%\qjs\libregexp.obj %O%\qjs\libunicode.obj %O%\qj
 rem x64 links as before (no /MACHINE); ARM64 says so, to fail early on a stray x64 object
 set LM=
 if not %MACHINE%==x64 set LM= /MACHINE:%MACHINE%
-link /nologo /DLL%LM% /MAP:%O%\vpcore.map /OUT:%O%\vpcore.dll @%O%\obj\objs.rsp %OBJS% shell32.lib ole32.lib user32.lib winhttp.lib windowscodecs.lib >%O%\link.log 2>&1 || (type %O%\link.log & exit /b 1)
-echo built %O%\vpcore.dll
+link /nologo /DLL%LM% /MAP:%O%\vpcore.map /OUT:%O%\%DLL% @%O%\obj\objs.rsp %OBJS% shell32.lib ole32.lib user32.lib winhttp.lib windowscodecs.lib >%O%\link.log 2>&1 || (type %O%\link.log & exit /b 1)
+echo built %O%\%DLL%
 exit /b 0
 
 :own_incomplete

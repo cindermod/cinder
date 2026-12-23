@@ -5,7 +5,7 @@
 #   & ([scriptblock]::Create((irm https://cinder.inimi.dev/dl/install.ps1))) -Uninstall
 #
 # Installs Cinder for the current user the way CinderInstaller.exe does: %LOCALAPPDATA%\Cinder\app
-# (Cinder.exe + vpcore.dll), the Start Menu shortcut, the Apps & Features entry, the sign-in watcher
+# (Cinder.exe + cindercore.dll), the Start Menu shortcut, the Apps & Features entry, the sign-in watcher
 # that patches each Discord update, and a first patch of Discord. No admin rights.
 #
 #   -Update        newest Cinder release (and the tested Phoenix if this script installed Phoenix)
@@ -65,6 +65,7 @@ foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Va
 
 $ReleaseKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
 $CinderDefaultBase = 'https://cinder.inimi.dev/dl'
+$CinderAppDll = 'cindercore.dll'   # its name in Cinder's folder; vpcore.dll before Cinder 0.96.0
 $CinderBaseUrl = if ($env:CINDER_BASE_URL) { $env:CINDER_BASE_URL } else { $CinderDefaultBase }
 if ($CinderBaseUrl -match '^file:///?(.+)$') { $CinderBaseUrl = $Matches[1] }
 # Local release files stand in for https: with -DryRun, or (testing) CINDER_ALLOW_LOCAL=1.
@@ -1730,7 +1731,7 @@ function Do-Install {
         throw [System.OperationCanceledException]::new('not available')
     }
     $app = Asset 'app'; $rt = Asset 'runtime'
-    if (-not $app -or -not $rt) { Fail "the manifest lists no Cinder.exe/vpcore.dll for $($script:OsArch)" }
+    if (-not $app -or -not $rt) { Fail "the manifest lists no Cinder.exe/$($CinderAppDll) for $($script:OsArch)" }
     $self = $script:Man.files | Where-Object { $_.role -eq 'script' -and $_.name -eq 'install.ps1' } | Select-Object -First 1
     if (-not $self) { Fail 'the manifest lists no install.ps1' }
 
@@ -2003,7 +2004,7 @@ function Assert-NotInBuilds {
 function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     $new = $script:AppDir + '.new'; $old = $script:AppDir + '.old'
     $stage = Stage-App $Zip
-    Copy-Item -LiteralPath $Dll (Join-Path $stage 'vpcore.dll')
+    Copy-Item -LiteralPath $Dll (Join-Path $stage $CinderAppDll)
     [IO.File]::WriteAllText((Join-Path $stage 'version.txt'), $script:ReleaseBuild)
     Act "copy the new files to $new, move $($script:AppDir) aside, move $new into place" {
         New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null
@@ -2978,7 +2979,7 @@ $CinderDirs = 'builds', 'updates', 'app.new', 'app.setup'
 # app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
 # their list, which comes with every release (install/make_manifest.py), and these.
 $CinderApps = 'app', 'app.prev', 'app.old', 'app.failed', 'app.new-2'
-$CinderAppFiles = 'Cinder.exe', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'cinder-files.txt'
+$CinderAppFiles = 'Cinder.exe', 'cindercore.dll', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'cinder-files.txt'
 $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock', 'check.lock', 'open.lock', 'waiting.lock',
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
@@ -3141,7 +3142,7 @@ function Is-OursIn([string]$In, [string]$Name, [bool]$Folder) {
     if ($In -eq 'builds') { return $Folder -and $Name -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }
     if ($In -eq 'updates') { return $Folder -and $Name -cmatch '\A(\.new-|\.old-)?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\.new|\.old)?\z' }
     if ($Folder) { return $Name -in '_internal', 'licenses' }
-    return $Name -in 'Cinder.exe', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'cinder-files.txt'
+    return $Name -in 'Cinder.exe', 'cindercore.dll', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'cinder-files.txt'
 }
 # Deletes what is Cinder's in its folder $In, and the folder when nothing else is in it. The rest is named at the end.
 function Remove-Named([string]$In) {

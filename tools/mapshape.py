@@ -5,7 +5,7 @@ and expects that whoever made the map may have wanted harm:
 - every part has its form, and only parts, symbols and fields that this Cinder knows are there;
 - a map for Linux, Mac or a phone changes no file;
 - a map for Windows x64 changes exactly what patcher/phxpatch.py does: the crash reports and the Krisp
-  check off, the loader for vpcore.dll, and the file header that belongs to it. Everything is worked out
+  check off, the loader for cindercore.dll, and the file header that belongs to it. Everything is worked out
   again from the addresses, how often each edit is there included (check_windows).
 
 What it can't see is whether an address is the right one. Whoever picks the addresses decides which of
@@ -22,6 +22,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "patcher"))
+import buildinfo  # noqa: E402
 import cinder_symbols  # noqa: E402
 import mapapply  # noqa: E402
 
@@ -176,9 +177,10 @@ def check(name, m, statuses=("verified-static",), ai=False):
 
 # --- Windows x64: what the patcher does, and nothing else
 
-# phxpatch.add_entry_loader's stub: LoadLibraryExW(L"vpcore.dll", 0, 0x200), then on to where Discord starts
+# phxpatch.add_entry_loader's stub: LoadLibraryExW(L"cindercore.dll", 0, 0x200), then on to where Discord starts
 STUB = (bytes.fromhex("4883ec28 488d0d25000000 31d2 41b800020000 ff15"), None, bytes.fromhex("4883c428 e9"), None,
-        b"\xcc" * 14 + "vpcore.dll\0".encode("utf-16-le"))                        # None: 4 bytes, a distance
+        b"\xcc" * 14 + (buildinfo.RUNTIME_DLL + "\0").encode("utf-16-le"))        # None: 4 bytes, a distance
+STUB_SIZE = sum(4 if part is None else len(part) for part in STUB)
 # patch_crash_reports_off: two `mov rcx, <kind of crash report>`, 27 bytes apart, become jumps to the same place behind the sending
 CRASH = ((b"\x48\xb9" + bytes(7) + b"\x80", b"\xe9\x22\0\0\0" + b"\x90" * 5), (b"\x48\xb9\x01" + bytes(6) + b"\x80", b"\xe9\x07\0\0\0" + b"\x90" * 5))
 CRASH_APART = 27
@@ -223,7 +225,7 @@ def check_windows(m, exe):
     data(cert["blob_sha256"], 32, "strip_cert")
     at, cut = number(cert["offset"], "strip_cert"), size(cert["size"], "strip_cert", 8, 1 << 17)
     need(at + cut == size(cert["file_size"], "strip_cert"), "it cuts off more than the signature")
-    va, body = number(sec["rva"], "the section"), data(sec["body"], 70, "the loader's code")
+    va, body = number(sec["rva"], "the section"), data(sec["body"], STUB_SIZE, "the loader's code")
     need((sec["name"], sec["characteristics"]) == (".vpload", "0x60000060") and size(sec["raw_size"], "the section") == 512, "a strange section")
     need(number(sec["offset"], "the section") == at and at % 0x200 == va % 0x1000 == 0 and va > at, "the section isn't where the signature was")
 
@@ -263,7 +265,7 @@ def check_header(edits, va, at, cut):
     count_at, old, _ = edits[0]
     n, first = old[0], count_at + 18                                      # the sections there were; the optional header (PE32+)
     need(count_at == 0x7E and 3 <= n <= 40, "the file header isn't where Discord's is")    # in every build so far
-    row = struct.pack("<8sIIIIIIHHI", b".vpload\0", 70, va, 512, at, 0, 0, 0, 0, 0x60000060)
+    row = struct.pack("<8sIIIIIIHHI", b".vpload\0", STUB_SIZE, va, 512, at, 0, 0, 0, 0, 0x60000060)
     sections = first + 240 + 40 * n
     need(sections + 40 <= 0x400, "the file header has no room for the section")
     before, after = {}, {}

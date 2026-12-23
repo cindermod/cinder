@@ -10,7 +10,7 @@ without a Discord installation.
 | --- | --- |
 | [launcher](../launcher/) | The everyday launcher. It finds Phoenix, prepares Cinder when needed and starts the client. |
 | [patcher](../patcher/) | The tools that identify a Discord build and prepare Cinder’s copy. See [Discord updates](discord-updates.md) for what changes between builds. |
-| [runtime](../runtime/) | The native runtime and JavaScript plugin host. On Windows the runtime builds as `vpcore.dll` with C++ and MSVC. |
+| [runtime](../runtime/) | The native runtime and JavaScript plugin host. On Windows the runtime builds as `cindercore.dll` with C++ and MSVC. |
 | [runtime/core](../runtime/core/) | Startup in `vpcore.cpp`, settings, probes and the plugin registry in `plugins.cpp`. |
 | [runtime/ui](../runtime/ui/) | The Cinder settings interface. |
 | [runtime/plugins](../runtime/plugins/) | One folder per plugin. Start with `index.ts` or `index.tsx`. Some plugins also have `native.cpp` and tests. The build picks up new plugin folders. |

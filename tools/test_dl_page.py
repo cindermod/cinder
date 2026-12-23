@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.join(REPO, "install"))
 import dl_page  # noqa: E402
 import make_manifest  # noqa: E402
 
-WINDOWS = ("cinder-windows-x86_64.zip", "vpcore-windows-x86_64.dll")
+WINDOWS = ("cinder-windows-x86_64.zip", "cindercore-windows-x86_64.dll")
 GUI = "CinderInstaller-windows-x86_64.exe"
 LINUX = "cinder-linux-x86_64.tar.gz"
 

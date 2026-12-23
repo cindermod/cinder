@@ -37,7 +37,7 @@ These are the steps behind those commands and how to try the result in Discord.
 4. **Build it.** `node runtime/tools/build_plugins.mjs` only bundles the plugins (quick, shows
    syntax errors and imports that don't resolve; esbuild strips types without checking them, so a
    type error only shows when the code runs); to run them, build Cinder: `runtime\build.cmd` on Windows, then start
-   Cinder as usual (the launcher rebuilds when `vpcore.dll` changed); `runtime/build.sh` on Linux,
+   Cinder as usual (the launcher rebuilds when `cindercore.dll` changed); `runtime/build.sh` on Linux,
    with Cinder installed once with `./install-linux.sh --dev` so it loads the checkout's build, then
    restart `cinder`.
 5. **Turn it on.** Plugins start off: the "Cinder" row in
@@ -213,7 +213,7 @@ the JavaScript and host contract. Native UI, permissions and device behavior nee
 
 | | Vencord | Cinder |
 |---|---|---|
-| Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `vpcore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
+| Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `cindercore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
 | User | `src/userplugins/<name>/` | `%LOCALAPPDATA%\Cinder\userplugins\<name>.js` or `<name>\index.js` (plain JS, ES module) |
 
 People share the log, so it never has the name of a user plugin's file, nor the text of an error that a plugin throws. An

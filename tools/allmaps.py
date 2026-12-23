@@ -65,7 +65,7 @@ import mapapply  # noqa: E402
 from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, a_person_is_here, new_run, put, runs, size_of, write_own  # noqa: E402
 from ownfolder import age, clean, hide, read_json as _read_json  # noqa: E402
 
-CINDER_MIN = "0.39.0"            # the oldest Cinder these maps work with; raise it when one needs a newer
+CINDER_MIN = "0.96.0"            # the oldest Cinder these maps work with; raise it when one needs a newer
 SCAN_TIMEOUT = 2 * 3600          # a scan that hangs is stopped (the slowest one takes about 20 minutes)
 ON_REQUEST = ("development",)    # Discord's feed has it, Cinder doesn't support it: a row, never a download
 

@@ -18,7 +18,7 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
 Asset names say what they are and for which os-arch (os-arch as the installers name it):
 
   cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder) + VERSION
-  vpcore-windows-<arch>.dll              the Windows runtime
+  cindercore-windows-<arch>.dll          the Windows runtime
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
   cinder-linux-<arch>.tar.gz             libcinder.so + cinder-scan (static) + the patcher (patcher/*.py) + VERSION
                                          + LICENSE + THIRD_PARTY_NOTICES.md
@@ -42,16 +42,16 @@ import argparse, datetime, glob, io, json, os, re, shutil, subprocess, sys, tarf
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "patcher"))
-from buildinfo import sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
+from buildinfo import OLD_RUNTIME_DLL, RUNTIME_DLL, sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
 sys.path.insert(0, HERE)
 import dl_page  # noqa: E402
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
-ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
+ASSET_RE = re.compile(r"(?P<kind>cinder|cindercore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
                       r"\.(?P<ext>zip|dll|exe|tar\.gz)")
 # (kind, os, ext) -> role the installers look for
 ROLES = {
     ("cinder", "windows", "zip"): "app",
-    ("vpcore", "windows", "dll"): "runtime",
+    ("cindercore", "windows", "dll"): "runtime",
     ("CinderInstaller", "windows", "exe"): "gui-installer",
     ("cinder", "linux", "tar.gz"): "bundle",
     ("CinderInstaller", "macos", "zip"): "installer",
@@ -160,7 +160,7 @@ APP_LIST = "cinder-files.txt"   # in Windows' app folder: what an uninstall may 
 
 def app_list(names):
     """APP_LIST's text for these files of the app folder (paths relative to it)."""
-    names = {n.replace("\\", "/") for n in names} | {"vpcore.dll"}
+    names = {n.replace("\\", "/") for n in names} | {"cindercore.dll"}
     return "".join(n + "\n" for n in sorted(names - {APP_LIST}))
 
 
@@ -183,7 +183,7 @@ def collect(dist):
             packed = []
             for root, _, files in os.walk(pyi):
                 for f in sorted(files):
-                    if f.lower() in ("vpcore.dll", APP_LIST):
+                    if f.lower() in (RUNTIME_DLL, OLD_RUNTIME_DLL, APP_LIST):
                         continue   # shipped on its own; written below
                     full_path = os.path.join(root, f)
                     packed.append(os.path.relpath(full_path, pyi).replace("\\", "/"))
@@ -193,7 +193,7 @@ def collect(dist):
             # tools/release.py like the Linux bundle's VERSION
             z.writestr("VERSION", full + "\n")
         note("cinder-windows-x86_64.zip")
-    for src, name in ((os.path.join(REPO, "runtime", "out", "vpcore.dll"), "vpcore-windows-x86_64.dll"),
+    for src, name in ((os.path.join(REPO, "runtime", "out", RUNTIME_DLL), "cindercore-windows-x86_64.dll"),
                       (os.path.join(REPO, "installer", "out", "CinderInstaller.exe"), "CinderInstaller-windows-x86_64.exe"),
                       (os.path.join(REPO, "installer", "out", "mac", "CinderInstaller.zip"), "CinderInstaller-macos-arm64.zip")):
         if os.path.isfile(src):

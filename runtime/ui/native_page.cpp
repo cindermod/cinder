@@ -680,12 +680,14 @@ std::vector<std::string> logv_snapshot() {
 
 // ---- Relaunch Discord (Vencord's quick action): start Phoenix again the way Cinder started it, so
 // it comes back with Cinder, then end this process. Windows: the running Discord.exe is Cinder's
-// patched build, which loads vpcore.dll by itself; the new process waits (in vpcore's DllMain,
+// patched build, which loads cindercore.dll by itself; the new process waits (in vpcore's DllMain,
 // CINDER_RELAUNCH_WAIT) for this one to be gone before Phoenix's single-instance check runs.
 // Linux: Cinder's launcher (CINDER_LAUNCHER, as relaunch.cpp uses) once this process has exited.
 // macOS: `open -n` on the patched copy, whose Info.plist sets DYLD_INSERT_LIBRARIES, once this
 // process has exited.
 #ifdef _WIN32
+constexpr wchar_t kRuntimeDll[] = L"cindercore.dll";   // patcher/buildinfo.py RUNTIME_DLL
+
 std::wstring quote_arg(const std::wstring& a) {
     if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
     std::wstring q = L"\"";
@@ -710,7 +712,7 @@ std::string relaunch_app() {   // the .app this process runs from, when it is Ci
 
 bool relaunch_possible() {
 #ifdef _WIN32
-    // Cinder's patched build: its Discord.exe loads the vpcore.dll beside it at startup.
+    // Cinder's patched build: its Discord.exe loads the cindercore.dll beside it at startup.
     static const bool ok = [] {
         wchar_t exe[4096];
         DWORD n = GetModuleFileNameW(nullptr, exe, 4096);
@@ -718,7 +720,7 @@ bool relaunch_possible() {
         std::wstring dll = exe;
         size_t slash = dll.find_last_of(L"\\/");
         if (slash == std::wstring::npos) return false;
-        dll = dll.substr(0, slash + 1) + L"vpcore.dll";
+        dll = dll.substr(0, slash + 1) + kRuntimeDll;
         return GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES;
     }();
     return ok;

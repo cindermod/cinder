@@ -40,15 +40,15 @@ second, and touching a header recompiles only the files that include it.
 On Windows, `runtime\build.cmd` compiles every file again, several at a time (`CINDER_JOBS=n`, by default
 as many as the cores and free memory allow). `runtime\build.cmd dev` keeps the objects and compiles only
 what changed. Both reuse QuickJS while its sources, the compiler and the flags are the same.
-`runtime\build.cmd probes` builds `runtime\out\probes\vpcore.dll` with the research probes (`core/probe.cpp`), which write
+`runtime\build.cmd probes` builds `runtime\out\probes\cindercore.dll` with the research probes (`core/probe.cpp`), which write
 pieces of memory into the log. Only for your own research: the installer and the release tool refuse it.
 
 ## Windows on ARM64: `runtime\build.cmd arm64`
 
 ```
-runtime\build.cmd              x64: runtime\out\vpcore.dll (MinHook)
-runtime\build.cmd arm64        ARM64: runtime\out\arm64\vpcore.dll (Detours)
-runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-detours\vpcore.dll
+runtime\build.cmd              x64: runtime\out\cindercore.dll (MinHook)
+runtime\build.cmd arm64        ARM64: runtime\out\arm64\cindercore.dll (Detours)
+runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-detours\cindercore.dll
 ```
 
 - **Tools.** The ARM64 build needs the Visual Studio component "MSVC Build Tools for ARM64/ARM64EC
@@ -76,7 +76,7 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
   helpers) stays off entirely ("native plugin code off"). The ports start from the macOS arm64
   ones in `runtime/platform/mac/`.
 - **The patch map.** A win arm64 map's entry loader (`.vpload`, `patcher/winarm64_patch.py`)
-  loads `vpcore.dll` from Discord's folder; see `docs/patch-maps.md`.
+  loads `cindercore.dll` from Discord's folder; see `docs/patch-maps.md`.
 - **Checking without the tools.** `x64-detours` builds the same sources with the ARM64 build's
   hook layer, on x64. An ARM64 front-end check of a file is clang-tidy's parse (Visual Studio's
   LLVM): `clang-tidy -checks=-*,cert-dcl58-cpp core\crashlog.cpp -- --target=aarch64-pc-windows-msvc -std=c++20 -fms-compatibility -fms-extensions -I. -Iplatform\win_arm64\include -Ithird_party\json -Ithird_party\quickjs`

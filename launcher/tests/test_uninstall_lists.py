@@ -347,7 +347,7 @@ def test_only_cinders_names_go_in_its_own_folders():
         assert [n for n in ("0.15.0", "0.15.0+abc.1", "1.2.3-rc.1", ".new-0.15.0", ".old-0.15.0", "0.15.0.new", "0.15.0.old") if not ours(n)] == [], rule
         assert [n for n in ("only in the record", "my notes", "0.15", "0.15.0 copy", "0.15.0.bak", "v0.15.0", ".new-mine", "") if ours(n)] == [], rule
     names = [set(re.findall(r"'([^']+)'", ps[ps.index("if ($Folder)"):])), set(re.findall(r'L"([^"]+)"', cpp[cpp.index("folders = "):]))]
-    assert names[0] == names[1] == {"_internal", "licenses", "Cinder.exe", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", "LICENSE",
+    assert names[0] == names[1] == {"_internal", "licenses", "Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", "LICENSE",
                                     "THIRD_PARTY_NOTICES.md", "cinder-files.txt"}
 
 

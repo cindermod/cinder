@@ -49,7 +49,7 @@ def release(tmp_path, monkeypatch):
     monkeypatch.setattr(make_manifest, "HERE", str(root / "install"))
     dist = tmp_path / "dist"
     dist.mkdir()
-    (dist / "vpcore-windows-x86_64.dll").write_bytes(b"MZ made up")
+    (dist / "cindercore-windows-x86_64.dll").write_bytes(b"MZ made up")
     with tarfile.open(dist / "cinder-linux-x86_64.tar.gz", "w:gz") as t:
         t.add(root / "launcher" / "updater.py", "patcher/updater.py")
     folder = tmp_path / "dl"
@@ -120,7 +120,7 @@ def test_the_signature_is_what_openssh_makes(tmp_path):
 def test_another_folder_than_the_tested_one_is_refused_before_the_key_is_asked_for(release, change):
     r = release
     code, other = S.look(r.root, r.folder), public_line(os.urandom(32)).encode()
-    dll = r.folder / "1.0.0" / "vpcore-windows-x86_64.dll"
+    dll = r.folder / "1.0.0" / "cindercore-windows-x86_64.dll"
     if change == "changed":
         dll.write_bytes(b"MZ made uq")
     elif change == "extra":
@@ -196,7 +196,7 @@ def test_a_folder_that_changes_while_the_key_is_asked_for_is_not_signed(release,
     code = S.look(r.root, r.folder)
 
     def ask():
-        path = next(r.folder.rglob("vpcore*")) if change == "vpcore" else r.folder / "manifest.json"
+        path = next(r.folder.rglob("cindercore*")) if change == "vpcore" else r.folder / "manifest.json"
         path.write_bytes(path.read_bytes() + b" ")
         if change == "another release":
             sums_again(r.folder)
