@@ -937,7 +937,8 @@ def send_links(a, links, exe=None):
         new = exe and just_opened()
     if new:
         time.sleep(READY_SECS)
-        if discord_exe(a) is None:      # it crashed meanwhile: its exe would be a Discord nobody watches
+        exe = discord_exe(a)
+        if exe is None:     # it crashed meanwhile: its exe would be a Discord nobody watches
             log.warning("Discord closed before it could take a link: kept for the next one")
             keep_links(links)
             return
