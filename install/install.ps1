@@ -2565,8 +2565,8 @@ function Remove-OwnedPhoenix([string]$Folder) {
 
 # -Dir can be any folder, also one deep in Cinder's own. So before a folder of Cinder's goes as a whole: is a copy of
 # Discord's app in it, at any depth? Known by what every copy has in it, and by the record. The record can write the path
-# another way (a short name, through a link), so both are compared as Windows writes them, as CinderInstaller.exe does. Only
-# where it can't say, by their times: those are the same however the path is written. At worst a folder too many stays then.
+# another way (a short name, through a link), so both are compared as Windows writes them, as CinderInstaller.exe does. Where
+# it can't say, a folder too many stays (Is-Recorded).
 # (The paths go to Windows with \\?\ in front, which takes every name as it is written: without it a space or a dot at the end
 # of the last one is dropped, and "x" answers for "x ".)
 function Raw-Path([string]$Path) {
@@ -2587,18 +2587,31 @@ function Is-Phoenix([string]$Folder) {
     } catch { }
     return (Is-Recorded $Folder)
 }
+# Whether $Folder is one that the record names. Asked before something is deleted: when a recorded folder is there and nobody can
+# tell whether it is this one, it is. By where both really are. When Windows doesn't say that of both in the same way, by their
+# times (not by those alone: folders that are made in the same moment have the same ones).
 function Is-Recorded([string]$Folder) {
-    # (not by the times alone: folders that are made in the same moment have the same ones)
-    $which = { param($d) $at = Real-Path $d; if ($at) { $at } else { "$([IO.Directory]::GetCreationTimeUtc($d).Ticks) $([IO.Directory]::GetLastWriteTimeUtc($d).Ticks)" } }
-    $mine = ''
+    $mine = $null; $drive = '^\\\\\?\\[A-Za-z]:'
     foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
+        if (-not $p -or -not [IO.Directory]::Exists($p)) { continue }
         try {
-            if (-not $p -or -not [IO.Directory]::Exists($p)) { continue }
-            if (-not $mine) { $mine = & $which (Raw-Path $Folder) }
-            if ([string]::Equals((& $which ([IO.Path]::GetFullPath($p))), $mine, [StringComparison]::OrdinalIgnoreCase)) { return $true }
-        } catch { }
+            $there = [IO.Path]::GetFullPath($p); $at = Real-Path $there
+            if ($null -eq $mine) { $mine = Real-Path (Raw-Path $Folder) }
+            if ($at -and $mine -and ($at -match $drive) -eq ($mine -match $drive)) { $same = [string]::Equals($at, $mine, [StringComparison]::OrdinalIgnoreCase) }
+            else { $a = Folder-Times $there; $b = Folder-Times (Raw-Path $Folder); $same = -not $a -or -not $b -or $a -eq $b }
+        } catch { $same = $true }
+        if ($same) { return $true }
     }
     return $false
+}
+# When a folder was made and changed. Empty: can't tell, also for a link, which has times of its own.
+function Folder-Times([string]$Path) {
+    try {
+        if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) { return '' }
+        $made = [IO.Directory]::GetCreationTimeUtc($Path); $changed = [IO.Directory]::GetLastWriteTimeUtc($Path)
+        if ($made.Year -le 1601 -or $changed.Year -le 1601) { return '' }   # (what .NET says when there is no answer)
+        return "$($made.Ticks) $($changed.Ticks)"
+    } catch { return '' }
 }
 # (a link: whether the way to a recorded copy leads through it; what it points at is never touched)
 function Has-Phoenix([string]$Folder) {

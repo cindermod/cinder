@@ -81,6 +81,27 @@ foreach ($Purge in $false, $true) {
         Check "a Discord that only the record knows gets one mark and stays$with, try $try" ($there -eq 'updates\mine\.cinder-keep updates\mine\files\Discord.exe')
     }
 }
+# Windows says of only one of the two folders where it really is (each time another one), and then of nothing when it was made: in
+# doubt the Discord stays
+${function:Real-Path2} = ${function:Real-Path}; ${function:Folder-Times2} = ${function:Folder-Times}
+foreach ($case in 'only the folder', 'only the record', 'neither', 'nothing at all') {
+    $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome; $Purge = $true
+    $script:AppDir = Join-Path $h 'app'; $script:BuildsDir = Join-Path $h 'builds'; $script:StayedBehind = ''; $script:Case1 = $case
+    $script:Record = @{ phoenix_owned = "$h\themes\mine" }
+    Put "$h\themes\mine\files\Discord.exe" 'x'; Put "$h\themes\own\a.css" 'x'
+    [IO.Directory]::SetCreationTimeUtc("$h\themes\own", [DateTime]::UtcNow.AddDays(-1))
+    # (Is-Recorded asks for its folder with \\?\ in front, and for the record without)
+    function Real-Path([string]$Path) {
+        if ($script:Case1 -in 'neither', 'nothing at all' -or $Path.StartsWith('\\?\') -ne ($script:Case1 -eq 'only the folder')) { return '' }
+        return (Real-Path2 $Path)
+    }
+    function Folder-Times([string]$Path) { if ($script:Case1 -eq 'nothing at all') { return '' }; return (Folder-Times2 $Path) }
+    Start-Remover
+    Remove-Cinder
+    Check "Windows says where they are: $case. The recorded Discord stays" (Test-Path -LiteralPath "$h\themes\mine\files\Discord.exe")
+    if ($case -ne 'nothing at all') { Check 'and what is not one goes' (-not (Test-Path -LiteralPath "$h\themes\own")) }
+}
+${function:Real-Path} = ${function:Real-Path2}; ${function:Folder-Times} = ${function:Folder-Times2}; $script:Record = @{}
 # the same in app and app.prev: both stay and are named, and what is left of app is no installed Cinder
 foreach ($Purge in $false, $true) {
     $script:CinderHome = Join-Path $top ([Guid]::NewGuid().ToString('N')); $h = $script:CinderHome; $with = if ($Purge) { ', with -Purge' } else { '' }

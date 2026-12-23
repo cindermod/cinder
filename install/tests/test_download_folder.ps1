@@ -13,7 +13,7 @@ Set-StrictMode -Version 2
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($want in 'Full-Folder', 'In-Folder', 'Real-Folder', 'Dir-Problem', 'Check-Dir', 'Raw-Path', 'Is-Link', 'Is-Marked', 'Is-Phoenix', 'Is-Recorded', 'Real-Path', 'Load-Remover', 'Has-Phoenix', 'Discord-InApp',
+foreach ($want in 'Full-Folder', 'In-Folder', 'Real-Folder', 'Dir-Problem', 'Check-Dir', 'Raw-Path', 'Is-Link', 'Is-Marked', 'Is-Phoenix', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Load-Remover', 'Has-Phoenix', 'Discord-InApp',
     'Assert-NoDiscord', 'Assert-NotInBuilds', 'Do-Install', 'Discord-InTheWay', 'Update-OwnedPhoenix', 'Do-CheckUpdate') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $want }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $want"; exit 1 }
