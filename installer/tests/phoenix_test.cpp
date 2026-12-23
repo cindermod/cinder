@@ -2,10 +2,30 @@
 // find_phoenix, remember_phoenix, restore_url_handler). Temp folders, and HKCU redirected to a key of
 // its own: nothing is installed and the real Cinder and Discord are not looked at.
 //   installer\tests\phoenix_test.cmd
+// [hook] each time launcher.json is opened to be read: g_hook gets how many times that was, and false makes it fail (as
+// while a virus scanner or a backup has the file)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <cstdio>
+#include <functional>
+#include <string>
+std::function<bool(int)> g_hook;
+int g_reads = 0;
+HANDLE WINAPI open_file(LPCWSTR p, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD how, DWORD flags, HANDLE t) {
+    size_t n = wcslen(p);
+    if (g_hook && access == GENERIC_READ && n > 14 && !_wcsicmp(p + n - 14, L"\\launcher.json") && !g_hook(++g_reads)) {
+        SetLastError(ERROR_SHARING_VIOLATION);
+        return INVALID_HANDLE_VALUE;
+    }
+    return CreateFileW(p, access, share, sa, how, flags, t);
+}
+#define CreateFileW open_file
 #define wWinMain installer_main
 #include "../installer.cpp"
 #undef wWinMain
-#include <cstdio>
+#undef CreateFileW
+// [/hook]
 
 int fails = 0;
 void check(const char* name, const std::wstring& got, const std::wstring& want) {
@@ -151,18 +171,17 @@ int wmain() {
     // cut off after any byte, or with something else wrong in it
     size_t bad = 0, kept = 0;
     std::vector<std::string> wrong = {"", "[]", "null", "{\"a\": 1,}", "{\"a\" 1}", "{\"a\": 01}", "{'a': 1}", "{\"a\": \"\\x\"}", "{\"a\": \"\n\"}",
-                                      "{\"a\": 1} x", "{\"a\": \"\xff\"}", "\xEF\xBB\xBF" + named};
+                                      "{\"a\": 1} x", "{\"a\": \"\xff\"}"};
     for (size_t n = 1; n < named.size(); n++) wrong.push_back(named.substr(0, n));
     pc("2.0.9", "2.0.8", nullptr);
     for (const std::string& w : wrong) {
         put(L"Cinder\\launcher.json", w);
         DeleteFileW((launcher_json(0) + L".broken").c_str());
         refresh();
-        bool ok = remember_phoenix(), bom = w[0] == '\xEF';
+        bool ok = remember_phoenix();
         std::string now = read_text(launcher_json(0));
-        if (!ok || !json_whole(now) || json_whole(w) || source() != (bom ? own : L"")) bad++;
+        if (!ok || !json_whole(now) || json_whole(w) || source() != L"") bad++;
         if (read_text(launcher_json(0) + L".broken") == w) kept++;
-        if (bom && now != named) bad++;   // only the mark goes, which the launcher cannot read past
     }
     check("cut off anywhere: a whole file every time", std::to_wstring(bad) + L" bad", L"0 bad");
     check("and the broken one kept every time", std::to_wstring(kept), std::to_wstring(wrong.size()));
@@ -172,11 +191,11 @@ int wmain() {
     put(L"Cinder\\launcher.json", "{\"first");
     refresh();
     bool first = remember_phoenix();
-    put(L"Cinder\\launcher.json", "\xEF\xBB\xBF{\"updates\": \"auto\"}");
+    put(L"Cinder\\launcher.json", "{\"updates\": \"auto\"} x");
     bool second = remember_phoenix();
     check("two recoveries: both originals", widen(read_text(launcher_json(0) + L".broken") + "|") + (first && second ? L"saved|" : L"not saved|") +
-          std::to_wstring(read_text(launcher_json(0) + L".broken-1").size()), L"{\"first|saved|22");
-    check("and the settings of the second", config(), L"{\"updates\": \"auto\"}");
+          std::to_wstring(read_text(launcher_json(0) + L".broken-1").size()), L"{\"first|saved|21");
+    check("and a whole file", config(), L"{}");
 
     // the same size and the same first MiB, only the end differs: two files, both saved whole (keep_once: a launcher.json
     // of that size is never replaced, below)
@@ -200,12 +219,11 @@ int wmain() {
     for (int i = 0; i < 4; i++) {
         const wchar_t* what[] = {L"exactly the limit", L"one space more", L"one broken byte more", L"a broken end far behind"};
         std::string text = "{}" + std::string(kReadMax - 2, ' ') + std::vector<std::string>{"", " ", "x", std::string(9000, ' ') + "{"}[i];
-        pc("2.0.9", nullptr, nullptr);
+        pc(nullptr, "2.0.8", nullptr);   // (so that "source" has to change)
         put(L"Cinder\\launcher.json", text);
         put(L"same", text);
         bool as_is = false;
         settings(0, &as_is);
-        S.phoenix_dir = g_top + L"\\somewhere else";   // so that "source" has to change
         bool big = false, ok = remember_phoenix(&big);
         bool kept = same_content(launcher_json(0) + L".broken", g_top + L"\\same");
         bool untouched = same_content(launcher_json(0), g_top + L"\\same") && !exists(launcher_json(0) + L".new");
@@ -246,6 +264,68 @@ int wmain() {
                   i == 1 ? L"saved, kept" : L"not saved, untouched");
         }
     }
+
+    // [reads] launcher.json is read once, and what is written comes from that read
+    {
+        const std::string good = "{\"updates\": \"off\", \"app_access\": true, \"pin\": \"phoenix-2.0.8\"}", later = "{\"updates\": \"auto\", \"mine\": 1}";
+        const std::wstring src = L"{\"source\": " + widen(quoted(own)) + L", ";
+        auto state = [&](bool ok) { return (ok ? L"saved " : L"not saved ") + config() + (exists(launcher_json(0) + L".broken") ? L" +broken" : L"") + (exists(launcher_json(0) + L".new") ? L" +new" : L""); };
+        auto run = [&](std::function<bool(int)> hook) { g_reads = 0; g_hook = hook; bool ok = remember_phoenix(); g_hook = nullptr; return state(ok); };
+        pc("2.0.8", nullptr, &good);
+        check("one read fails, nothing to change", run([](int n) { return n != 1; }), L"saved " + widen(good));
+        check("no read works", run([](int) { return false; }), L"not saved " + widen(good));
+        for (int fails : {1, 2}) {
+            pc(nullptr, "2.0.8", &good);
+            check(("read " + std::to_string(fails) + " fails, \"source\" is needed: the other settings stay").c_str(), run([=](int n) { return n != fails; }), L"saved " + src + widen(good).substr(1));
+        }
+        pc(nullptr, "2.0.8", &good);
+        check("no read works, \"source\" is needed", run([](int) { return false; }), L"not saved " + widen(good));
+        // somebody writes it right before it is replaced: the second read
+        check("written meanwhile: made again from the new one", run([&](int n) { if (n == 2) put(L"Cinder\\launcher.json", later); return true; }), L"saved " + src + widen(later).substr(1));
+        pc(nullptr, "2.0.8", &good);
+        int count = 0;
+        std::wstring got = run([&](int) { put(L"Cinder\\launcher.json", "{\"n\": " + std::to_string(++count) + "}"); return true; });
+        check("written every time: theirs stays", got, L"not saved {\"n\": " + std::to_wstring(count) + L"}");
+        pc(nullptr, "2.0.8", nullptr);
+        check("not there, and written meanwhile", run([&](int n) { if (n == 2) put(L"Cinder\\launcher.json", later); return true; }), L"saved " + src + widen(later).substr(1));
+        std::string cut = "{\"cut";
+        pc(nullptr, "2.0.8", &cut);
+        put(L"Cinder\\install.json", "{\"gate\": \"Open\"}");
+        HANDLE h = CreateFileW((g_top + L"\\Cinder\\install.json").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        std::wstring held = run(nullptr);
+        CloseHandle(h);
+        check("broken, and install.json can't be read now", held, L"not saved {\"cut");
+        check("and a moment later", run(nullptr), L"saved " + src + L"\"app_access\": true} +broken");
+
+        // the byte order mark an editor adds: the launcher reads past it
+        std::string marked = "\xEF\xBB\xBF" + good;
+        pc("2.0.8", nullptr, &marked);
+        bool ok = remember_phoenix();
+        check("a byte order mark: a whole file, and it stays", std::wstring(ok && read_text(launcher_json(0)) == marked ? L"same" : L"changed") + (exists(launcher_json(0) + L".broken") ? L" +broken" : L""), L"same");
+        pc(nullptr, "2.0.8", &marked);
+        check("a byte order mark, \"source\" is needed", run(nullptr), L"saved {\"source\": " + widen(quoted(own)) + L", " + widen(good).substr(1));
+
+        // the window is older than what is on the disk
+        std::string away = "{\"source\": " + quoted(other) + "}";
+        pc("2.0.9", nullptr, &away);
+        put(L"Elsewhere\\phoenix-2.0.8\\Discord.exe");
+        check("the named folder is back: still named", run(nullptr), L"saved " + widen(away));
+        pc("2.0.9", nullptr, &away);
+        MoveFileW((g_top + L"\\Discord").c_str(), (g_top + L"\\moved").c_str());
+        std::wstring said = do_install(false);   // (stops before it unpacks or stops anything)
+        check("no Discord any more: said, nothing changed", (said.find(L"!Nothing was changed: Discord's new desktop app is not there") == 0 ? L"said, " : said) + state(true), L"said, saved " + widen(away));
+
+        // "paused": gone, wherever it is, and only that
+        for (const auto& [from, to] : {std::pair{"{\"paused\": \"2.0.9\"}", "{}"}, {"{\"paused\": \"2.0.9\", \"a\": 1}", "{\"a\": 1}"}, {"{\"a\": [1, 2],\r\n  \"paused\": \"2.0.9\"\r\n}", "{\"a\": [1, 2]\r\n}"},
+                 {"{\"a\": 1, \"paused\" : null , \"b\": {\"paused\": 1}}", "{\"a\": 1, \"b\": {\"paused\": 1}}"}, {"{\"paused\": 1, \"a\": \"paused\", \"p\\u0061used\": 2}", "{\"a\": \"paused\"}"},
+                 {"{\"pin\": \"phoenix-2.0.8\"}", "{\"pin\": \"phoenix-2.0.8\"}"}}) {
+            std::string cfg = from;
+            pc("2.0.9", nullptr, &cfg);
+            bool ended = end_pause();
+            check((std::string("not paused any more: ") + from).c_str(), state(ended), L"saved " + widen(to));
+        }
+    }
+    // [/reads]
 
     // an escaped name is the same name
     std::string escaped = "{\"sour\\u0063e\": \"C:\\\\missing\"}";
