@@ -579,6 +579,21 @@ def test_links_of_other_starts_wait_for_a_discord_that_is_open(tmp_path):
     assert sent == [(exe, x) for x in links] and "links" not in e.state_now()    # each once
 
 
+def test_a_link_for_a_discord_that_crashed_meanwhile_is_kept(tmp_path):
+    """send_links waits for a Discord that was only just opened. Gone by then: no second one, and the link stays."""
+    e = Env(tmp_path)
+    link = ["discord://-/channels/1/2"]
+    for left in (None, "Discord.exe"):
+        write(e.state, json.dumps({"opened_at": time.time()}))
+        seen, started = ["Discord.exe", left], []
+        with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "discord_exe", lambda a: seen.pop(0)), \
+                mock.patch.object(cinder.time, "sleep"), \
+                mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(list(args))):
+            cinder.send_links(e.args(), [link, []])
+        assert started == ([link] if left else []) and not seen
+        assert [x for _, x in e.state_now().get("links", [])] == ([] if left else [link])
+
+
 def test_links_of_other_starts_reach_a_discord_that_opens_late(tmp_path):
     """After the Yes in the error box, and after a crash at the start that ended with another Discord."""
     for why in ("error", "crash"):

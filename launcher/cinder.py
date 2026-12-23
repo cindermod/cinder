@@ -937,6 +937,10 @@ def send_links(a, links, exe=None):
         new = exe and just_opened()
     if new:
         time.sleep(READY_SECS)
+        if discord_exe(a) is None:      # it crashed meanwhile: its exe would be a Discord nobody watches
+            log.warning("Discord closed before it could take a link: kept for the next one")
+            keep_links(links)
+            return
     for args in links:
         if exe:
             start_detached(exe, args)
@@ -946,8 +950,13 @@ def send_links(a, links, exe=None):
 
 def leave_link(a):
     """This start ends; the one with the waiting window passes its link on (launcher-state.json)."""
-    if a.discord_args:
-        update_state(lambda st: st.__setitem__("links", [*left_links(st), [time.time(), list(a.discord_args)]][-10:]))
+    keep_links([a.discord_args])
+
+
+def keep_links(links):
+    new = [[time.time(), list(args)] for args in links if args]
+    if new:
+        update_state(lambda st: st.__setitem__("links", [*left_links(st), *new][-10:]))
 
 
 def left_links(st):
