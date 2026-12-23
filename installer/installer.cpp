@@ -590,8 +590,9 @@ std::wstring do_uninstall(bool purge) {
     DeleteFileW(desktop_lnk().c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
     remove_tree(builds_dir());
-    // The launcher's self-update (launcher/updater.py): stages, the previous app, its state files.
-    for (const wchar_t* d : {L"updates", L"app.prev", L"app.new", L"app.setup", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
+    // The launcher's self-update (launcher/updater.py): stages, the previous app, its state files. app.setup and
+    // app.old: a setup that was cut off.
+    for (const wchar_t* d : {L"updates", L"app.prev", L"app.new", L"app.setup", L"app.old", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
     for (const wchar_t* f : {L"update.json", L"update.json.lock", L"update-request.json", L"update.lock"})
         DeleteFileW((cinder_home() + L"\\" + f).c_str());
     std::wstring app = app_dir();

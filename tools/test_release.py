@@ -520,7 +520,7 @@ def test_dry_run_and_dl_out(tmp_path):
     assert b"\r\n" in open(os.path.join(dl_out, "install.ps1"), "rb").read()
     assert "CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl" in open(os.path.join(dl_out, "install.sh"), encoding="utf-8").read()
     notes = open(os.path.join(out, "notes.md"), encoding="utf-8").read()
-    assert notes.startswith(f"Cinder {VERSION}.") and "SHA256SUMS" in notes
+    assert notes.startswith(f"Cinder {VERSION}.") and "`manifest.json` and `manifest.txt` are signed." in notes and "not signed" not in notes
 
     # --older: a page that lists the versions which are online
     old = os.path.join(root, "online")
