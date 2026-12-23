@@ -3616,6 +3616,55 @@ def sym_voice_name_leaf(img):
     return hits[0]
 
 
+def sym_channel_list_label(img):
+    """The channel list's name label (out, &ElementId, ArcInner<str>*, len): the one function that gets both a
+    channel's and a category's name. Each caller fills the id {u8 5, u64 at +8, the key as a static SmolStr at
+    +0x10} and takes a reference on the name for the call:
+        mov byte [K + 0x10], 0x18; lea r, "ch-name"; mov [K + 0x18], r; mov [K + 0x20], 7; mov [K + 8], id;
+        mov byte [K], 5; mov r8, name; lock inc [r8]; jle abort; mov r9, len; ...; call label"""
+    def called(key):
+        out = set()
+        for at in img.strings(key):
+            for site in img.refs(at):
+                try:
+                    _, end = img.func_of(site)
+                except PatchError:
+                    continue
+                f = _label_call(img, site, min(end, site + 0x90), len(key))
+                if f is not None:
+                    out.add(f)
+        return out
+    hits = called("ch-name") & called("cat-name")
+    if len(hits) != 1:
+        raise Refused(f"channel_list_label: {len(hits)} functions get both a channel's and a category's name")
+    f = hits.pop()
+    if _stack_args(img, f) != 4:
+        raise Refused(f"channel_list_label: {f:#x} does not take 4 arguments")
+    return f
+
+
+def _label_call(img, site, end, key_len):
+    """The function called with the element id whose key string is taken at `site` (sym_channel_list_label), or None."""
+    ins = img.disasm(site, end)
+    call = next((k for k, x in enumerate(ins) if x.mnemonic == "call"), None)
+    if call is None or not ins[call].op_str.startswith("0x") or ins[0].mnemonic != "lea":
+        return None
+    reg = ins[0].op_str.split(",")[0]
+    wrote = {}      # {(register, displacement): value} of the moves to memory
+    for x in ins[1:call]:
+        m = re.fullmatch(r"(byte|qword) ptr \[(\w+)(?: ([+-]) (0x[0-9a-f]+|\d+))?\], (\w+)", x.op_str) if x.mnemonic == "mov" else None
+        if m:
+            wrote[m[2], int(m[4] or "0", 0) * (-1 if m[3] == "-" else 1)] = (m[1], m[5])
+    texts = [f"{x.mnemonic} {x.op_str}" for x in ins[1:call]]
+    ids = [(b, d) for (b, d), v in wrote.items() if v == ("byte", "5") and wrote.get((b, d + 0x18)) == ("qword", reg)
+           and wrote.get((b, d + 0x20)) == ("qword", str(key_len)) and wrote.get((b, d + 8), ("",))[0] == "qword"]
+    if len(ids) != 1 or "lock inc qword ptr [r8]" not in texts or not any(t.startswith("mov r9, qword ptr") for t in texts):
+        return None
+    if [t for t in texts if t.startswith(("mov r8", "lea r8"))][-1:] != [t for t in texts if t.startswith("mov r8, qword ptr")][-1:]:
+        return None
+    return int(ins[call].op_str, 16)
+
+
 def sym_channel_list_item(img):
     """The channel list's text row builder (&item, ...): of the two functions with the sidebar
     channel row strings, the one taking 7 arguments (the other, the voice row, takes 4)."""
@@ -4319,12 +4368,21 @@ def _emoji_menu_builders(img):
     return [f for f in both if _call_sites(img, f) or _jmp_sites(img, f)]
 
 
+def _emoji_record_builders(img, builders):
+    """Those of the emoji menu builders that make the server menu's records (they call
+    menu_guild_item_new). Empty if that function isn't found: then nothing tells the kinds apart."""
+    try:
+        new = hex(sym_menu_guild_item_new(img))
+    except PatchError:
+        return []
+    return [b for b in builders if any(x.mnemonic == "call" and x.op_str == new for x in _menu_ins(img, b))]
+
+
 def _emoji_build(img):
-    """menu_emoji_build: the one emoji menu builder of this build (its pattern where that fits, else
-    _emoji_menu_builders). 2.0.101989 has two: the old chain builder (still called) and a new one
-    making the server menu's kind of record, which Cinder can't fill yet. Which one a picker uses
-    can't be told from the code, so with two (or none) it is refused: the chain symbols, found from
-    it, go with it."""
+    """menu_emoji_build: the one builder of the emoji menu's chain kind (its pattern where that fits,
+    else _emoji_menu_builders). 2.0.101989 has two builders: this one (still called) and one making
+    the server menu's records, whose menu has symbols of its own (_emoji_record_menu). With two of
+    the chain kind (or none) it is refused: the chain symbols, found from it, go with it."""
     cache = img.__dict__.setdefault("_chain_cache", {})
     if "build" not in cache:
         try:
@@ -4338,12 +4396,14 @@ def _emoji_build(img):
 
 def _emoji_build_uncached(img):
     builders = _emoji_menu_builders(img)
+    records = _emoji_record_builders(img, builders)
+    builders = [b for b in builders if b not in records]
     try:
         at = pattern_copies(img, "menu_emoji_build")[0]
     except PatchError:
         at = None
     if len(builders) != 1 or (at is not None and at != builders[0]):
-        raise Refused(f"menu_emoji_build: the emoji menu is built by {len(builders)} functions "
+        raise Refused(f"menu_emoji_build: the emoji menu's chain is built by {len(builders)} functions "
                       f"({', '.join(hex(b) for b in builders) or 'none'})"
                       + (f", its pattern fits {at:#x}" if at is not None else "")
                       + ": which one the picker uses is not known")
@@ -4366,6 +4426,134 @@ def sym_menu_emoji_build(img):
 def _check_emoji_menu_build(img, f):
     if sym_menu_emoji_build(img) != f:
         raise Refused(f"menu_emoji_build: its pattern fits {f:#x}, not the emoji menu builder")
+
+
+# The emoji menu made of the server menu's records (2.0.101989). Its caller does
+#     builder(&vec, &emoji, url.is_some()); open(&out, window, &args)
+# with the list at the start of args and the emoji's image URL at +0x78 (nav_menus.cpp's kOpenUrl). The sticker
+# picker does the same with the same builder, another opener and other args. The opener ("Expression Picker
+# Actions") boxes the menu's click closure, which compares the clicked id with the ids below and updates its
+# picker, whose type name says which one it is.
+_EMOJI_OPEN_URL = 0x78
+_EMOJI_CLICK_IDS = (b"favorite", b"unfavori", b"copy", b"copy-ima", b"devmode-")   # as the immediates it compares
+_EMOJI_PICKER = re.compile(rb"discord_desktop_expression_picker_view::\w*emoji\w*::EmojiPickerView")
+
+
+def _frame_slot(op):
+    """D of a `[rbp + D]` or `[rbp - D]` operand (with or without its size), else None."""
+    m = re.fullmatch(r"(?:\w+ ptr )?\[rbp ([+-]) (0x[0-9a-f]+|\d+)\]", op)
+    return int(m[2], 0) * (1 if m[1] == "+" else -1) if m else None
+
+
+def _emoji_args(img, f, site):
+    """(opener, {offset in args: frame slot it is copied from}, list's slot, url's slot) of the builder's call at
+    `site` in f, None where it isn't such a call. args is what r8 points to at the next call that gets the list."""
+    ins = _menu_ins(img, f)
+    i = next((k for k, x in enumerate(ins) if x.address == site), None)
+    if i is None:
+        return None
+    vec = url = None
+    for k in range(i - 1, max(i - 9, 0), -1):
+        x = ins[k]
+        if x.mnemonic in ("call", "jmp", "ret"):
+            break
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic == "lea" and dst == "rcx" and vec is None:
+            vec = _frame_slot(src)
+        if x.mnemonic == "setne" and dst == "r8b" and ins[k - 1].mnemonic == "cmp" and ins[k - 1].op_str.endswith("], -1"):
+            url = _frame_slot(ins[k - 1].op_str.rpartition(", ")[0])
+    if vec is None or url is None:
+        return None
+    held, args = {}, None      # {register: frame slot loaded}, {offset: frame slot} once r8 is the args
+    for x in ins[i + 1:i + 200]:
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic == "call":
+            if args and args.get(0) == vec and x.op_str.startswith("0x"):
+                return int(x.op_str, 16), args, vec, url
+            held, args = {}, None
+        elif x.mnemonic.startswith("j") or x.mnemonic == "ret":
+            if args:
+                return None    # not one straight run of copies
+            held = {}
+        elif x.mnemonic == "lea" and dst == "r8":
+            args = {}
+        elif x.mnemonic in ("mov", "movups", "movaps", "movdqu", "movdqa"):
+            m = re.fullmatch(r"(?:\w+ ptr )?\[r8(?: \+ (0x[0-9a-f]+|\d+))?\]", dst)
+            if m and args is not None:
+                args[int(m[1] or "0", 0)] = held.get(src)
+            elif dst.isalnum():
+                held["r" + dst[1:] if dst[0] == "e" else dst] = _frame_slot(src) if dst[0] in "rx" else None
+                if dst in ("r8", "r8d"):
+                    args = None
+        elif dst.isalnum() and x.mnemonic not in ("cmp", "test"):
+            held.clear()       # not a plain copy: whatever register it changes
+    return None
+
+
+def _emoji_click_closures(img, opener):
+    """Click closures of the emoji picker's menu among the boxed closures (vtable {drop, size, align, call_once,
+    call_mut, call} in .rdata) whose vtable the opener takes the address of."""
+    out = set()
+    base, r = img.base, img.secs[".rdata"]
+    for x in _menu_ins(img, opener):
+        at = rip_target(x) if x.mnemonic == "lea" else None
+        if at is None or not r.VirtualAddress <= at <= r.VirtualAddress + r.SizeOfRawData - 48:
+            continue
+        off = img.rva_to_off(at)
+        drop, size, align, _, call_mut, call = struct.unpack("<6Q", bytes(img.data[off:off + 48]))
+        if align != 8 or not 0 < size < 0x1000 or call_mut != call:
+            continue
+        try:
+            b, _ = img.func_of(call - base)
+        except PatchError:
+            continue
+        if b != call - base:
+            continue
+        names = [rip_target(y) for y in _menu_ins(img, b) if y.mnemonic == "lea"]
+        if not any(n is not None and r.VirtualAddress <= n < r.VirtualAddress + r.SizeOfRawData and
+                   _EMOJI_PICKER.match(bytes(img.data[img.rva_to_off(n):img.rva_to_off(n) + 96])) for n in names):
+            continue           # the sticker picker's
+        said = {y.op_str.rpartition(", ")[2] for y in _menu_ins(img, b) if y.mnemonic in ("movabs", "cmp")}
+        if all(hex(int.from_bytes(t, "little")) in said for t in _EMOJI_CLICK_IDS):
+            out.add(b)
+    return out
+
+
+def _emoji_record_menu(img):
+    """{"open", "click"} of the emoji picker's menu made of the server menu's records."""
+    cache = img.__dict__.setdefault("_chain_cache", {})
+    if "records" not in cache:
+        try:
+            cache["records"] = _emoji_record_menu_uncached(img)
+        except PatchError as e:
+            cache["records"] = e
+    if isinstance(cache["records"], PatchError):
+        raise cache["records"]
+    return cache["records"]
+
+
+def _emoji_record_menu_uncached(img):
+    builders = _emoji_record_builders(img, _emoji_menu_builders(img))
+    if not builders:
+        raise PatchError("menu_emoji_open: no emoji menu is made of the server menu's records")
+    if len(builders) != 1:
+        raise Refused(f"menu_emoji_open: {len(builders)} functions make the emoji menu's records "
+                      f"({', '.join(map(hex, builders))})")
+    found = {}
+    for site in _call_sites(img, builders[0]):
+        got = _emoji_args(img, img.func_of(site)[0], site)
+        if got is None:
+            continue
+        opener, args, vec, url = got
+        for click in _emoji_click_closures(img, opener):
+            if args.get(0x10) != vec + 0x10 or args.get(_EMOJI_OPEN_URL) != url or args.get(_EMOJI_OPEN_URL + 0x10) != url + 0x10:
+                raise Refused(f"menu_emoji_open: {opener:#x} does not get the list and the image URL where Cinder looks for them")
+            found[opener] = found.get(opener, set()) | {click}
+    if len(found) != 1 or len(next(iter(found.values()))) != 1:
+        raise Refused("menu_emoji_open: expected 1 emoji menu with 1 click closure, found "
+                      f"{[(hex(o), sorted(map(hex, c))) for o, c in found.items()]}")
+    opener, clicks = found.popitem()
+    return {"open": opener, "click": clicks.pop()}
 
 
 def _chain_fns(img):
@@ -7727,6 +7915,7 @@ NATIVE_FALLBACKS = {
     "message_notice_new": sym_message_notice_new,
     "shown_notice_dismiss_click": sym_shown_notice_dismiss_click,
     "channel_list_item": sym_channel_list_item,
+    "channel_list_label": sym_channel_list_label,
     "voice_name_leaf": sym_voice_name_leaf,
     "menu_emoji_build": sym_menu_emoji_build,
     "member_row_a": lambda img: _member_rows(img)["a"],
@@ -8001,6 +8190,9 @@ SYMBOLS.append(("rust_alloc", sym_rust_alloc, "discord.exe"))
 SYMBOLS.append(("menu_items_grow", sym_menu_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_guild_items_grow", sym_menu_guild_items_grow, "discord.exe"))
 SYMBOLS.append(("menu_item_new_inner", sym_menu_item_new_inner, "discord.exe"))
+# The emoji picker's menu made of the server menu's records (2.0.101989).
+SYMBOLS.append(("menu_emoji_open", lambda img: _emoji_record_menu(img)["open"], "discord.exe"))
+SYMBOLS.append(("menu_emoji_click", lambda img: _emoji_record_menu(img)["click"], "discord.exe"))
 SYMBOLS.append(("menu_user_kind_build", lambda img: _user_menu_kinds(img)["kind"], "discord.exe"))
 SYMBOLS.append(("menu_user_build_guild", _user_menu_kinds_part("guild"), "discord.exe"))
 SYMBOLS.append(("menu_user_build_members", _user_menu_kinds_part("members"), "discord.exe"))
