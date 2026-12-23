@@ -2582,7 +2582,7 @@ function Is-Phoenix([string]$Folder) {
     if (Is-Marked $Folder) { return $true }
     # (without its marker and state, by a build in it: Cinder's own are only in builds)
     try {
-        if ($Folder.TrimEnd('\') -ne (Join-Path $script:CinderHome 'builds') -and
+        if ($Folder.TrimEnd('\') -notin (Join-Path $script:CinderHome 'builds'), (Join-Path $script:CinderHome 'builds\gate') -and
             @([IO.Directory]::GetDirectories((Raw-Path $Folder)) | Where-Object { [IO.Path]::GetFileName($_) -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }).Count) { return $true }
     } catch { }
     return (Is-Recorded $Folder)
@@ -2988,7 +2988,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     # written beside a file and renamed over it: left behind when that was cut short
     'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
     'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
-    'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new',
+    'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new', 'update-request.json.new',
     '.log-<guid>',
     # one that could not be read, kept beside the new one
     'launcher.json.broken', 'launcher.json.broken-<n>', 'install.json.broken', 'install.json.broken-<n>'
@@ -3141,7 +3141,13 @@ function Mark-Recorded([string]$In) {
 # Cinder's own names in one of its folders ($CinderDirs, app): the builds, the releases (launcher/updater.py _stage_entry) and
 # what a release has in app (installer/build.py). Whatever else is in there is somebody else's. As CinderInstaller.exe's is_ours_in.
 function Is-OursIn([string]$In, [string]$Name, [bool]$Folder) {
-    if ($In -eq 'builds') { return $Folder -and $Name -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }
+    # And what the patcher keeps beside the builds: what a scan found (update.py), and the patch maps from the server.
+    # In gate are the builds of Cinder.exe --gate-only, with the same beside them.
+    if ($In -in 'builds', 'builds\gate') {
+        if (-not $Folder) { return $Name -cmatch '\Asymbols-cache\.json(\.[1-9][0-9]{0,9}\.tmp)?\z' }
+        return $Name -ceq 'maps' -or ($Name -ceq 'gate' -and $In -eq 'builds') -or $Name -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z'
+    }
+    if ($In -in 'builds\maps', 'builds\gate\maps') { return -not $Folder -and $Name -cmatch '\A(stable|ptb|canary)-win-x64-[0-9]+\.[0-9]+\.[0-9]+\.json\z|\Atmp[a-z0-9_]{8}\z' }   # (mapapply.py map_name, _write_atomic)
     if ($In -eq 'updates') { return $Folder -and $Name -cmatch '\A(\.new-|\.old-)?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\.new|\.old)?\z' }
     if ($Folder) { return $Name -in '_internal', 'licenses' }
     return $Name -in 'Cinder.exe', 'cindercore.dll', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'cinder-files.txt'
@@ -3157,6 +3163,7 @@ function Remove-Named([string]$In) {
         if (-not (Is-OursIn $In $e.Name $e.PSIsContainer)) {
             if ($e.PSIsContainer -and -not (Is-Link $path) -and (Has-Phoenix $path)) { $script:KeptPhoenix += $path } else { $script:NotOurs += $path }
         }
+        elseif ($e.PSIsContainer -and $e.Name -in 'maps', 'gate') { Remove-Named "$In\$($e.Name)" }
         elseif ($e.PSIsContainer) { Remove-Tree $path }
         else { Act "remove $path" { Remove-Ours $path } }
     }

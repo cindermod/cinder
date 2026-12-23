@@ -1495,7 +1495,7 @@ constexpr const wchar_t* kOurFiles[] = {
     // written beside a file and renamed over it: left behind when that was cut short
     L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
     L"update-request.json.tmp", L"update-request.json.<mkstemp>.tmp", L"update-request.json.<seconds>.<guid>.taking",
-    L"install.json.<mkstemp>.tmp", L"install.ps1.<mkstemp>.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new",
+    L"install.json.<mkstemp>.tmp", L"install.ps1.<mkstemp>.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new", L"update-request.json.new",
     L".log-<guid>",
     // one that could not be read, kept beside the new one
     L"launcher.json.broken", L"launcher.json.broken-<n>", L"install.json.broken", L"install.json.broken-<n>"};
@@ -1898,7 +1898,7 @@ bool is_marked(const std::wstring& dir) {
 bool is_phoenix(const OpenFolder& dir) {
     if (is_marked(dir.path)) return true;
     std::vector<Entry> in;
-    if (same_name(dir.path, builds_dir()) || !dir.list(&in)) return false;
+    if (same_name(dir.path, builds_dir()) || same_name(dir.path, builds_dir() + L"\\gate") || !dir.list(&in)) return false;
     return std::any_of(in.begin(), in.end(), [](const Entry& e) { return e.folder() && is_build_name(e.name); });
 }
 bool has_phoenix(const OpenFolder& dir) {
@@ -1936,7 +1936,16 @@ bool is_build_name(const std::wstring& name) {
 // Cinder's own names in one of its folders (kOurDirs, app): the builds, the releases (launcher/updater.py _stage_entry) and
 // what a release has in app (installer/build.py). Whatever else is in there is somebody else's. As install.ps1's Is-OursIn.
 bool is_ours_in(const std::wstring& in, const std::wstring& name, bool folder) {
-    if (in == L"builds") return folder && is_build_name(name);
+    // And what the patcher keeps beside the builds: what a scan found (update.py), and the patch maps from the server.
+    // In gate are the builds of Cinder.exe --gate-only, with the same beside them.
+    if (in == L"builds" || in == L"gate") {
+        static const std::wregex cache(LR"(symbols-cache\.json(\.[1-9][0-9]{0,9}\.tmp)?)");
+        return folder ? is_build_name(name) || name == L"maps" || (name == L"gate" && in == L"builds") : std::regex_match(name, cache);
+    }
+    if (in == L"maps") {   // (mapapply.py map_name, _write_atomic)
+        static const std::wregex map(LR"((stable|ptb|canary)-win-x64-[0-9]+\.[0-9]+\.[0-9]+\.json|tmp[a-z0-9_]{8})");
+        return !folder && std::regex_match(name, map);
+    }
     if (in == L"updates") {
         static const std::wregex re(LR"((\.new-|\.old-)?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\.new|\.old)?)");
         return folder && std::regex_match(name, re);
@@ -1961,7 +1970,7 @@ bool remove_named(const OpenFolder& home, const std::wstring& name, std::wstring
         if (!is_ours_in(name, one.name, one.folder())) {
             OpenFolder sub(dir, one, false);
             (sub.open() && has_phoenix(sub) ? *kept : *theirs) += L"\n" + dir.path + L"\\" + one.name;
-        } else done = remove_ours(dir, one, kept) && done;
+        } else done = (one.name == L"maps" || one.name == L"gate" ? remove_named(dir, one.name, kept, theirs) : remove_ours(dir, one, kept)) && done;
     }
     dir.remove();   // only when empty
     return done;

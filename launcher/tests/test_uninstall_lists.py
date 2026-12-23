@@ -91,7 +91,7 @@ def test_a_discord_without_its_marker_is_known_by_its_build():
     named = re.findall(r"-(?:not)?match '(\\Aphoenix-[^']+)'", PS)
     assert len(named) == 3 and len(set(named)) == 1
     ps, cpp = PS[PS.index("function Is-Phoenix("):], CPP[CPP.rindex("bool is_phoenix("):]
-    assert "-ne (Join-Path $script:CinderHome 'builds')" in ps[:ps.index("\n}\n")]
+    assert "-notin (Join-Path $script:CinderHome 'builds'), " in ps[:ps.index("\n}\n")]
     assert "builds_dir()" in cpp[:cpp.index("\n}\n")] and "is_build_name(" in cpp[:cpp.index("\n}\n")]
 
 
@@ -368,7 +368,7 @@ def test_only_cinders_names_go_in_its_own_folders():
     ps = ps[:ps.index("\n}\n")]
     cpp = CPP[CPP.index("bool is_ours_in("):]
     cpp = cpp[:cpp.index("\n}\n")]
-    release = [re.search(r"-cmatch '([^']+)'", ps)[1].replace(r"\z", r"\Z"), re.search(r'LR"\((.+)\)"\)', cpp)[1]]
+    release = [re.search(r"-cmatch '([^']+)'", ps[ps.index("$In -eq 'updates'"):])[1].replace(r"\z", r"\Z"), re.search(r'LR"\((.+)\)"\)', cpp[cpp.index('in == L"updates"'):])[1]]
     for rule in release:
         ours = re.compile(rule, re.A).fullmatch
         assert [n for n in ("0.15.0", "0.15.0+abc.1", "1.2.3-rc.1", ".new-0.15.0", ".old-0.15.0", "0.15.0.new", "0.15.0.old") if not ours(n)] == [], rule
@@ -376,6 +376,42 @@ def test_only_cinders_names_go_in_its_own_folders():
     names = [set(re.findall(r"'([^']+)'", ps[ps.index("if ($Folder)"):])), set(re.findall(r'L"([^"]+)"', cpp[cpp.index("folders = "):]))]
     assert names[0] == names[1] == {"_internal", "licenses", "Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", "LICENSE",
                                     "THIRD_PARTY_NOTICES.md", "cinder-files.txt"}
+
+
+def test_what_the_patcher_keeps_beside_the_builds_goes():
+    """The cache of a scan and the patch maps from the server, each only at its place, as a file with exactly that name."""
+    sys.path.insert(0, str(ROOT / "patcher"))
+    import mapapply
+    sources = {f: (ROOT / f).read_text(encoding="utf-8") for f in ("patcher/update.py", "launcher/cinder.py")}
+    names = {n for s in sources.values() for n in re.findall(r'join\((?:a\.)?(?:out|DEFAULT_OUT), "([^"]+)"', s)}
+    assert names == {"symbols-cache.json", "maps", "gate"}   # a new one belongs into both uninstallers
+    assert 'tmp = f"{path}.{os.getpid()}.tmp"' in sources["patcher/update.py"] and "os.path.join(cache_dir, map_name(" in Path(mapapply.__file__).read_text(encoding="utf-8")
+    assert "tempfile.mkstemp(dir=os.path.dirname(path) or \".\")" in Path(mapapply.__file__).read_text(encoding="utf-8")
+    ps, cpp = body(PS, "function Is-OursIn("), body(CPP, "bool is_ours_in(")
+    for pattern, ours, theirs in (
+            ("symbols-cache", ["symbols-cache.json", "symbols-cache.json.7.tmp", "symbols-cache.json.4294967295.tmp"],
+             ["symbols-cache.json.bak", "symbols-cache.json.tmp", "symbols-cache.json.0.tmp", "symbols-cache.json.mine.tmp", "my symbols-cache.json", "symbols-cache", "symbols-cacheXjson"]),
+            ("(stable|ptb|canary)", [mapapply.map_name({"channel": c, "platform": "win", "arch": "x64", "build": "2.0.9"}) for c in ("stable", "ptb", "canary")] + ["tmpab_12xyz"],
+             ["index.json", "notes.json", "stable-win-x64-2.0.9.json.bak", "stable-win-x64-mine.json", "my-win-x64-2.0.9.json", "stable-win-x64-2.0.9", "stable-linux-x64-2.0.9.json", "tmp", "tmp-notes.txt", "tmpab_12xyz.txt"])):
+        rules = [re.search(r"-cmatch '\\A(" + re.escape(pattern) + r".+?)\\z'", ps)[1].replace(r"\z|\A", "|"), re.search(r'LR"\((' + re.escape(pattern) + r'.+?)\)"\)', cpp)[1]]
+        assert rules[0] == rules[1]
+        assert [n for n in ours if not re.fullmatch(rules[0], n, re.A)] == [] and [n for n in theirs if re.fullmatch(rules[0], n, re.A)] == []
+    # only files, and maps and gate are never deleted as a whole; the builds in gate make no Discord of it
+    assert "if (-not $Folder) { return $Name -cmatch '\\Asymbols" in ps and "if ($In -in 'builds\\maps', 'builds\\gate\\maps') { return -not $Folder -and " in ps
+    assert ": std::regex_match(name, cache);" in cpp and "return !folder && std::regex_match(name, map);" in cpp
+    assert 'one.name == L"maps" || one.name == L"gate" ? remove_named(dir, one.name, kept, theirs) : remove_ours(dir, one, kept)' in body(CPP, "bool remove_named(")
+    named = body(PS, "function Remove-Named(")
+    assert named.index("$e.Name -in 'maps', 'gate') { Remove-Named") < named.index("{ Remove-Tree $path }")
+    assert "-notin (Join-Path $script:CinderHome 'builds'), (Join-Path $script:CinderHome 'builds\\gate') -and" in body(PS, "function Is-Phoenix(")
+    assert 'same_name(dir.path, builds_dir() + L"\\\\gate")' in body(CPP, "bool is_phoenix(const OpenFolder& dir) {")
+
+
+def test_a_file_the_script_was_still_writing_is_removed():
+    assert "[IO.File]::WriteAllText($Path + '.new'" in body(PS, "function Save-Json(")
+    paths = set(re.findall(r"(?<!function )Save-Json (\(Join-Path \$script:CinderHome '[^']+'\)|\S+)", PS))
+    names = {"$script:LauncherCfg": "launcher.json", "$script:RecordPath": "install.json"}
+    names = {names.get(p) or re.search(r"'([^']+)'", p)[1] for p in paths}
+    assert names == {"launcher.json", "install.json", "update-request.json"} and all(gone(n + ".new") for n in names)
 
 
 def test_a_recorded_download_is_marked_before_anything_goes():
