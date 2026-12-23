@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaults } from '../admin/settings.mjs';
-import { authorList, creditsFor } from '../components/authors.mjs';
+import { authorList, creditsFor, sourceCredits } from '../components/authors.mjs';
 
 const names = { a1: 'Alice', b2: 'Bob', c3: 'Carol' };
 const plugins = [
@@ -43,4 +43,26 @@ test('authors with the same name and link become one, and unknown ids are left o
   const same = { name: 'Team', link: '', show: 'shown' };
   assert.deepEqual(shown(site({ a1: same, b2: same })), [['Team'], ['Team', 'Carol']]);
   assert.deepEqual(creditsFor('New', ['zz', 'a1'], names, site()), [{ name: 'Alice', link: '' }]);
+});
+
+test('a plugin that is hidden from the library is not in the author list', () => {
+  const s = { ...site(), hiddenPlugins: ['Two'] };
+  assert.deepEqual(authorList(plugins, names, s).map((p) => [p.name, p.plugins]), [
+    ['Alice', ['One']],
+    ['Bob', ['One']],
+  ]);
+  assert.deepEqual(authorList(plugins, names, { ...site(), hiddenPlugins: ['One', 'Two'] }), []);
+});
+test('the text about a source names its authors only while they are shown', () => {
+  const link = 'https://example.org/';
+  const named = (...s) => sourceCredits('One', ['a1', 'b2'], names, site(...s)).map((c) => c.name);
+  assert.deepEqual(named(), ['Alice', 'Bob']);
+  assert.deepEqual(
+    named({ a1: { name: 'Al', link, show: 'shown' }, b2: { name: '', link: '', show: 'anonymous' } }),
+    ['Al'],
+  );
+  assert.deepEqual(named({ a1: { name: '', link: '', show: 'hidden' } }), ['Bob']);
+  // An own list may take somebody out. Somebody new in it didn't make the source.
+  assert.deepEqual(named({}, { One: [{ name: 'Bob', link: '' }, { name: 'Dana', link: '' }] }), ['Bob']);
+  assert.deepEqual(named({}, { One: [] }), []);
 });
