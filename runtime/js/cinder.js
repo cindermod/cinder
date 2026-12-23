@@ -1009,10 +1009,11 @@
     // A plugin brought over from Vencord that only works through what Cinder doesn't use: its page says so. Not sure enough
     // to take its switch away: other files of it could do something.
     const vencordOnly = p => vencordFields(p).some(f => VENCORD_ENTRY.includes(f)) && !startsItself(p) && !entryFeatures(p).size && !Object.keys(p.contextMenus ?? {}).length;
-    // Once for each plugin. Cinder's own keep what they came with from Vencord (test/plugin_fields_test.mjs reads those).
+    // Once for each plugin of the user's, and for one that is being worked on. Cinder's own were looked at before
+    // (test/plugin_fields_test.mjs), and all of them at every start would cost some 50 ms.
     function tellFields(p) {
-        for (const { code, message } of fieldProblems(p))
-            if (code !== "vencord-field" || fromUser.has(p.name)) console.warn(`plugin ${p.name}: ${message}`);
+        if (!fromUser.has(p.name) && !reloading) return;
+        for (const { message } of fieldProblems(p)) console.warn(`plugin ${p.name}: ${message}`);
     }
 
     function definePlugin(p) {
