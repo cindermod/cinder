@@ -6,6 +6,8 @@
 // os_run still start the program (with the descriptors), that this is logged once and later spawns
 // skip the closing, that a missing program is still a failure, and that without the filter fd 77
 // stays out of the child.
+// Also text for a program's stdin: more than a pipe holds arrives whole, and a program that doesn't
+// read, or is gone, holds up neither os_spawn nor this process.
 // Run: runtime/test/linux_spawn_test.sh (Linux only).
 #include <fcntl.h>
 #include <linux/filter.h>
@@ -141,6 +143,22 @@ int main(int argc, char** argv) {
     std::string out = wait_file(m0);
     check("plain: fd 77 was closed in the child", out.find("77=closed") != std::string::npos);
     check("plain: nothing logged", slurp(g_dir + "/vp.log").empty());
+
+    // 1 MB of text on stdin (a pipe holds 64 KB).
+    std::string big(1 << 20, 'x'), m3 = g_dir + "/m3";
+    std::string to_file = "wc -c > '" + m3 + ".tmp'; mv '" + m3 + ".tmp' '" + m3 + "'";
+    const char* reader[] = {"sh", "-c", to_file.c_str(), nullptr};
+    check("input: os_spawn starts the reader", os_spawn(reader, &big));
+    check("input: all of it arrives", atoi(wait_file(m3).c_str()) == 1 << 20);
+    const char* sleeper[] = {"sleep", "1", nullptr};
+    timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    bool started = os_spawn(sleeper, &big);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    check("input: a program that doesn't read holds nothing up", started && (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000 < 500);
+    for (int i = 0; i < 300 && !count(slurp(g_dir + "/vp.log"), "sleep didn't take"); i++) usleep(10000);
+    check("input: said once it is gone (and no SIGPIPE)", count(slurp(g_dir + "/vp.log"), "sleep didn't take all of its input") == 1);
+    unlink((g_dir + "/vp.log").c_str());
 
     // The filtered part runs in a child process, so the filter stays out of this one; its results
     // come back on stdout (shared) and its exit status carries its failure count.

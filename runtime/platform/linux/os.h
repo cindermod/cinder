@@ -3,7 +3,8 @@
 // Each degrades to "not available" when the helper program or library is missing.
 #include <string>
 
-// Clipboard text through wl-copy (Wayland) or xclip / xsel (X11).
+// Clipboard text through wl-copy (Wayland) or xclip / xsel (X11). True: handed to that program, which
+// may still be reading it.
 bool os_clipboard_set(const std::string& utf8);
 // A file chosen in zenity's or kdialog's open dialog; "" when cancelled or no dialog program
 // (error says which).
@@ -17,7 +18,8 @@ bool os_app_focused();
 // RGBA, at most 4096 x 4096 (platform/linux/image.cpp). False for anything else.
 bool os_decode_image(const std::string& bytes, int& w, int& h, std::string& rgba);
 // Runs argv[0] with argv (PATH lookup), detached, without Cinder's preload; stdin gets `input`
-// when given. Returns false if it could not start.
+// when given, from another thread, so a program that doesn't read never holds up the caller. Returns
+// false if it could not start.
 bool os_spawn(const char* const* argv, const std::string* input = nullptr);
 // Runs argv and returns its stdout (exit status in *status, -1 if it could not start).
 std::string os_run(const char* const* argv, int* status);

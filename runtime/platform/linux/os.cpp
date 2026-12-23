@@ -7,6 +7,8 @@
 #include "core/notify.h"
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/inotify.h>
 #include <sys/wait.h>
@@ -17,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -84,24 +87,49 @@ static bool spawn(const char* const* argv, int in_fd, int out_fd, pid_t* pid) {
     return rc == 0;
 }
 
+// Writes text to a program's stdin and closes it. For a thread of its own: a program that doesn't read
+// (a hung wl-copy) holds only that thread, until kInputWaitMs passed without a byte taken.
+constexpr int kInputWaitMs = 5000;
+static bool feed(int fd, const std::string& text) {
+    // A program that is gone answers EPIPE, not a SIGPIPE that ends Phoenix (Rust ignores that signal
+    // for the process, so this is for the day it doesn't).
+    sigset_t pipe_only;
+    sigemptyset(&pipe_only);
+    sigaddset(&pipe_only, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &pipe_only, nullptr);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    size_t done = 0;
+    while (done < text.size()) {
+        ssize_t n = write(fd, text.data() + done, text.size() - done);
+        if (n > 0) { done += (size_t)n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n == 0 || errno != EAGAIN) break;
+        pollfd p{fd, POLLOUT, 0};
+        if (poll(&p, 1, kInputWaitMs) == 0) break;
+    }
+    close(fd);
+    return done == text.size();
+}
+
 bool os_spawn(const char* const* argv, const std::string* input) {
     int p[2] = {-1, -1};
     if (input && pipe2(p, O_CLOEXEC) != 0) return false;
     pid_t pid;
     bool ok = spawn(argv, input ? p[0] : -1, -1, &pid);
-    if (input) {
-        close(p[0]);
-        if (ok) {
-            size_t done = 0;
-            while (done < input->size()) {
-                ssize_t n = write(p[1], input->data() + done, input->size() - done);
-                if (n <= 0) break;
-                done += (size_t)n;
-            }
+    if (input) close(p[0]);
+    if (ok) {
+        try {
+            std::thread([pid, fd = p[1], name = std::string(argv[0]), text = input ? *input : std::string()] {
+                if (fd >= 0 && !feed(fd, text)) vp_log("spawn: %s didn't take all of its input", name.c_str());
+                int st;
+                waitpid(pid, &st, 0);   // reap it
+            }).detach();
+            return true;
+        } catch (const std::system_error&) {
+            ok = !input;   // no thread to write from: the program started, but gets nothing
         }
-        close(p[1]);
     }
-    if (ok) std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
+    if (input) close(p[1]);
     return ok;
 }
 
