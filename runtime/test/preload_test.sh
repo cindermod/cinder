@@ -60,7 +60,7 @@ for display in "" wayland-test; do
   rc=0; [ "$n" = "$runs" ] || rc=1
   check $rc "$what: what Discord sends is hooked before the plugins load ($n)"
 done
-n=$(grep -l "keys: held keys come from Phoenix's Wayland keyboard" "$dir"/startwayland-test.*/data/vpcore.log | wc -l)
+n=$(grep -l "keys: keys and the focus come from Phoenix's Wayland keyboard" "$dir"/startwayland-test.*/data/vpcore.log | wc -l)
 rc=0; [ "$n" = "$runs" ] || rc=1
 check $rc "Wayland: its keyboard is listened to ($n)"
 

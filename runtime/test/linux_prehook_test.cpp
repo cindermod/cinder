@@ -51,6 +51,7 @@ bool cinder_hook(const char* name, void* detour, void** orig) {
 bool cinder_plugin_enabled(const char*, bool) { return g_enabled; }
 bool cinder_setting_bool(const char*, const char*, bool def) { return def; }
 unsigned cinder_settings_generation() { return g_gen; }
+void cinder_feature(const char*, bool) {}   // core/health.cpp
 static void enable(bool on) { g_enabled = on; g_gen++; }
 
 // ---- the stub by itself

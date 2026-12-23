@@ -33,11 +33,12 @@ static BOOL RemoveDirectoryW(const wchar_t* p) {   // an empty one only
     return std::filesystem::is_directory(s, ec) && std::filesystem::remove(s, ec);
 }
 #endif
+#include "ui/data_folder.h"
 static std::wstring g_data;
 static bool g_no_data = false;     // as when the system doesn't name a data folder
 static int g_outside = 0;          // calls for a place outside of g_data
 static bool inside(const wchar_t* p) {
-    bool in = !g_data.empty() && std::wstring(p).rfind(g_data + L"\\", 0) == 0;
+    bool in = !g_data.empty() && std::wstring(p).rfind(data_folder(g_data, L""), 0) == 0;
     g_outside += !in;
     return in;
 }
@@ -157,7 +158,7 @@ static void make_data() {
 }
 // Both are empty, or they stay: nothing is deleted with its contents.
 static bool remove_data() {
-    return !g_data.empty() && RemoveDirectoryW((g_data + L"\\themes").c_str()) && RemoveDirectoryW(g_data.c_str());
+    return !g_data.empty() && RemoveDirectoryW(data_folder(g_data, L"themes").c_str()) && RemoveDirectoryW(g_data.c_str());
 }
 
 int main() {
