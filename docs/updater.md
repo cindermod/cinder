@@ -382,7 +382,9 @@ Discord the user starts keeps the handler.
 Linux never patches Phoenix (LD_PRELOAD plus a per-build scan), so a
 Discord update cannot break the install, only change what the scan finds. The launcher sees a new
 build by its stamp, runs `install.sh --check-update --gui`, rescans, and starts plain Discord on a
-failed scan or an unloadable runtime (#86). The `.deb` "cinder-setup" (#89) runs
+failed scan or an unloadable runtime (#86). All the network may take before Discord opens is 4 s
+(`NET_SECS`), shared by that check and the look for a signed map. A check that got no answer is made
+again at the first start 6 hours later. The `.deb` "cinder-setup" (#89) runs
 `install.sh --window` from its menu entry on first use.
 
 Crash detection and the failed-scan memo (work plan 2) are in the launcher script
@@ -422,8 +424,9 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   This detects local damage. Release authenticity still depends on the manifest.
 - If a crash left `app/` missing, the launcher uses the previous copy of the CLI to restore
   the app under the same lock before running any checks.
-- check and stage: `linux.py --update-check` in the background (Discord is not held up) when
-  `update.json` is older than 6 hours or a request is waiting. Mode "auto" (or an "install"
+- check and stage: `linux.py --update-check` in the background, at the lowest priority, 20 s after
+  Discord was started (not when it is gone by then) and when `update.json` is older than 6 hours. A
+  waiting request is handled as soon as Discord was started. Mode "auto" (or an "install"
   request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
   `updates/<version>/`, checks size and SHA-256, unpacks the bundle there (refusing links and
   paths outside), `staged.json` last. Mode "notify" (the default) says a new release once with

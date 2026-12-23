@@ -28,9 +28,6 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.request
-
-import net
 
 FORMAT = 1
 SIG_PREFIX = "ed25519:"
@@ -457,6 +454,8 @@ def _get(url, limit, deadline, opener=None):
     left = deadline - time.monotonic()
     if left <= 0:
         raise OSError(f"{url}: out of time")
+    import urllib.request   # here: they take most of this module's import time, and most starts ask nothing
+    import net
     req = urllib.request.Request(url, headers={"User-Agent": "cinder-patch-map"})
     with (opener or net.urlopen)(req, timeout=left) as r:
         out = bytearray()

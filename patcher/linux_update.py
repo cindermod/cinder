@@ -8,7 +8,7 @@ which the release bundle and the installed app carry next to this file (patcher/
 
 There is no watcher on Linux: the launcher script does both halves at a start.
 
-1. linux.py --update-check, in the background (Discord is not held up), when update.json is older
+1. linux.py --update-check, in the background once Discord is up, when update.json is older
    than CHECK_EVERY or update-request.json is there: read the manifest, compare with app/VERSION
    (never a lower or equal release, never one rolled back for this Discord build), and in mode
    "auto" or once asked for ("install"/"restart" request, or `cinder --update-now`) download the

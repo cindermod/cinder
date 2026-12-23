@@ -100,6 +100,10 @@ KILLED = 128 + 9                          # SIGKILL, as the shell reports it
 RELINK_SECS = 120   # how long after a stock start --relink keeps Cinder's discord:// handler in place
 EXIT_RELAUNCH = 6    # --apply-staged: a new Cinder release is in (linux_update.EXIT_RELAUNCH)
 CHECK_EVERY = 6 * 3600   # the launcher's background release check (linux_update.CHECK_EVERY)
+CHECK_DELAY = 20   # seconds that and other upkeep waits after Discord was started: Discord comes first
+# All the time the network may take before Discord opens: the launcher's release check (install.sh
+# --check-update) and the look for a signed map share it. A server that doesn't answer costs this once.
+NET_SECS = 4
 # What a self-update keeps besides app/ (linux_update.py): a fresh install or an uninstall removes it.
 SELF_UPDATE_FILES = ("update.json", "update.json.lock", "update-request.json", "update.lock", "update-check.lock",
                      "update-stage.lock", "linux.json.prev")
@@ -625,6 +629,19 @@ PATCH_SOURCE = []
 MAP_REFRESH = "map-refresh"
 
 
+def _net_left():
+    """What is left of NET_SECS while the launcher waits ($CINDERLAUNCH_NET_SECS), or None: nobody does."""
+    if not NET_LEFT:
+        try:
+            NET_LEFT.append(float(os.environ["CINDERLAUNCH_NET_SECS"]))
+        except (KeyError, ValueError):
+            return None
+    return NET_LEFT[0]
+
+
+NET_LEFT = []
+
+
 def _find_signed(phoenix, exe_sha, root, **kw):
     """mapapply.find_map for this exact binary."""
     sys.path.insert(0, HERE)
@@ -640,8 +657,16 @@ def _find_signed(phoenix, exe_sha, root, **kw):
             raise mapapply.MapError(f"not for this {name} (sha256 {exe_sha[:12]})")
         if m.get("edits"):
             raise mapapply.MapError("a Linux map has no edits")
-    return mapapply.find_map(expect, [os.path.join(os.path.dirname(HERE), "maps"), os.path.join(root, "maps")],
-                             accept=fits, files_hint={name: exe_sha}, **kw)
+    left = _net_left() if kw.get("hosted") and kw.get("deadline") is None else None
+    if left is not None:
+        kw.update(hosted=left > 0, deadline=min(left, mapapply.HOSTED_DEADLINE))
+    t0 = time.monotonic()
+    try:
+        return mapapply.find_map(expect, [os.path.join(os.path.dirname(HERE), "maps"), os.path.join(root, "maps")],
+                                 accept=fits, files_hint={name: exe_sha}, **kw)
+    finally:
+        if left is not None:   # (revoked_map may ask once more)
+            NET_LEFT[0] = left - (time.monotonic() - t0)
 
 
 def revoked_map(phoenix, exe_sha, root):
@@ -856,38 +881,41 @@ def stamp(phoenix, runtime):
     return f"{one(phoenix)}|{one(runtime)}"
 
 
-def runtime_load_problem(so):
-    """Why this system's dynamic loader would refuse the runtime (a library or symbol version it
-    lacks, e.g. a build for a newer glibc: `version `GLIBC_2.44' not found`), or None. Phoenix would
-    then not start at all, so the scan fails instead and the launcher starts Discord without Cinder.
-    ldd only maps the libraries; no code of the runtime runs. Without ldd nothing is checked."""
+def ldd_says(so):
+    """What ldd says about the runtime, "" without ldd or when it hangs. (Two checks read it: prepare runs it once.)"""
     ldd = shutil.which("ldd")
     if not ldd:
-        return None
+        return ""
     try:
         r = subprocess.run([ldd, so], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return ""
+    return r.stdout + "\n" + r.stderr
+
+
+def runtime_load_problem(so, says=None):
+    """Why this system's dynamic loader would refuse the runtime (a library or symbol version it
+    lacks, e.g. a build for a newer glibc: `version `GLIBC_2.44' not found`), or None. Phoenix would
+    then not start at all, so the scan fails instead and the launcher starts Discord without Cinder.
+    ldd only maps the libraries; no code of the runtime runs. Without ldd nothing is checked.
+    says: ldd_says(so), when the caller has it."""
     # "/path/libcinder.so: /usr/lib/.../libm.so.6: version `GLIBC_2.44' not found (required by ...)"
     # or "libfoo.so.1 => not found": keep the library's name and what it lacks.
     bad = []
-    for line in (r.stdout + r.stderr).splitlines():
+    for line in (ldd_says(so) if says is None else says).splitlines():
         if "not found" in line:
             line = re.sub(r"\s*\(required by .*\)$", "", line.strip())
             bad.append(os.path.basename(line.split(": ", 1)[1]) if line.startswith(so + ": ") else line)
     return "; ".join(list(dict.fromkeys(bad))[:3]) or None
 
 
-def write_preload(rt, so):
+def write_preload(rt, so, says=None):
     """<rt>/preload: what the launcher puts before libcinder.so in LD_PRELOAD. A runtime built with
     CINDER_SANITIZE=address needs libasan (it is in its NEEDED list); ASan stops the process unless
-    its runtime is the first library loaded. ldd gives its path; for a plain build the file goes."""
+    its runtime is the first library loaded. ldd gives its path; for a plain build the file goes.
+    says: as for runtime_load_problem (of the file so was copied from)."""
     path = os.path.join(rt, "preload")
-    try:
-        out = subprocess.run(["ldd", so], capture_output=True, text=True, timeout=20).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        out = ""
-    m = re.search(r"^\s*libasan\.so[\w.]*\s+=>\s+(/\S+)", out, re.M)
+    m = re.search(r"^\s*libasan\.so[\w.]*\s+=>\s+(/\S+)", ldd_says(so) if says is None else says, re.M)
     if m:
         with open(path + ".new", "w") as f:
             f.write(m.group(1) + ":\n")
@@ -909,7 +937,8 @@ def sync(path):
 
 def prepare(phoenix, runtime, root, rescan=False):
     """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy."""
-    why = runtime_load_problem(runtime)
+    says = ldd_says(runtime)
+    why = runtime_load_problem(runtime, says)
     if why:
         # No stamp is written, so the launcher checks again at the next start (a fixed runtime is
         # picked up without a reinstall).
@@ -930,7 +959,7 @@ def prepare(phoenix, runtime, root, rescan=False):
     shutil.copy2(runtime, so + ".new")
     sync(so + ".new")
     os.replace(so + ".new", so)
-    write_preload(rt, so)
+    write_preload(rt, so, says)
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
         json.dump(m, f, indent=2)
     sync(os.path.join(rt, "vp-symbols.json.new"))
@@ -1234,13 +1263,49 @@ stock() {{
       exit 1
    fi
    unlock without-cinder
+   later $$
    [ -n {desktop_id} ] && ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --relink </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
    exec "$bin" "$@"
 }}
-self="$(stat -Lc '%s %Y %i' "$0" 2>/dev/null)"
+# What can wait until Discord (process $1) is up, at the lowest priority: Cinder's own release check (linux_update.py;
+# every 6 hours, and at once when the Updater page asked), and a look for a newer signed map when this start's
+# symbols come from one older than this Cinder (refresh_map; for the next start). (9>&-: the lock below is not for them.)
+later() {{
+   ( {{
+      asked=
+      [ -f "$data/install.sh" ] && [ -f "$data/update-request.json" ] && asked=1
+      [ -n "$asked" ] || {{ sleep {check_delay}; kill -0 "$1" || exit 0; }}
+      low=
+      nice -n 19 true && low="nice -n 19"
+      ionice -c 3 true && low="ionice -c 3 $low"
+      if [ -f "$data/install.sh" ] && {{ [ -n "$asked" ] || [ -z "$(find "$data/update.json" -mmin -{check_mins})" ]; }}; then
+         quietly --update-check
+      fi
+      if [ -f "$rt/map-refresh" ] && [ -n "$(find "$rt/map-refresh" -mmin +360)" ]; then quietly --refresh-map; fi
+   }} </dev/null >/dev/null 2>&1 9>&- & )
+}}
+quietly() {{ said=$(note); CINDER_DATA_DIR="$data" $low "$py" "$cli" "$@" >"$said" 2>&1; say "$said"; }}
+nl='
+'
+# This script, Discord, the runtime and its loaded copy, in one stat: every start does this.
+look() {{
+   whole=
+   if all=$(stat -Lc '%s %Y %i' "$0" "$bin" "$so" "$rt/libcinder.so" 2>/dev/null); then
+      self=${{all%%"$nl"*}} all=${{all#*"$nl"}}
+      bin_is=${{all%%"$nl"*}} all=${{all#*"$nl"}}
+      so_is=${{all%%"$nl"*}} copy_is=${{all#*"$nl"}}
+   else
+      self=$(stat -Lc '%s %Y %i' "$0" 2>/dev/null) bin_is=$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)
+      so_is=$(stat -Lc '%s %Y %i' "$so" 2>/dev/null) copy_is=$(stat -Lc '%s %Y %i' "$rt/libcinder.so" 2>/dev/null)
+   fi
+   want="$bin_is|$so_is"
+   # The copy is there and as long as what it was made from. (One cut short by a power cut loads as nothing, or
+   # crashes Discord.)
+   [ -n "$copy_is" ] && [ "${{copy_is%% *}}" = "${{so_is%% *}}" ] && whole=1
+}}
+look
 # Cinder's own updates (linux_update.py): a release downloaded and asked for goes in now, before
-# Discord starts (then this script, rewritten, starts again); every 6 hours, or when the Updater page
-# asks, a check runs in the background. (9>&-: this script may be here again with the lock below, which is not for them.)
+# Discord starts (then this script, rewritten, starts again). The check for one is in later().
 if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-pending)"' "$data/update.json" 2>/dev/null; then
    # A crash just after app/ moved aside leaves the updater itself in app.prev/.
    # Only this recovery call may use it. Scans, checks and user commands keep the configured CLI.
@@ -1257,25 +1322,27 @@ if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-
    rc=$?
    say "$said"
    [ $rc = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"
-fi
-if [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || [ -z "$(find "$data/update.json" -mmin -{check_mins} 2>/dev/null)" ]; }}; then
-   ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 9>&- & )
+   kept=$self
+   look
+   self=$kept   # (as it was when this start began: stock)
 fi
 # Fast path: Phoenix and the runtime are unchanged since the last scan, so start straight away.
-want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
-# The loaded copy is there and as long as the runtime it was made from. (One cut short by a power cut loads as nothing,
-# or crashes Discord.)
-whole() {{ [ -f "$rt/libcinder.so" ] && [ "$(stat -Lc %s "$rt/libcinder.so" 2>/dev/null)" = "$(stat -Lc %s "$so" 2>/dev/null)" ]; }}
+have=
+[ -f "$rt/stamp" ] && read -r have <"$rt/stamp"
+# The release check below had no answer at an earlier start: once more, 6 hours later at the soonest.
+again=
+[ -f "$rt/check-failed" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ] &&
+   [ -n "$(find "$rt/check-failed" -mmin +360 2>/dev/null)" ] && touch "$rt/check-failed" 2>/dev/null && again=1
 # One start at a time gets Cinder ready (the check and the scan below). The lock is this script's fd 9;
 # it stays held over its own exec (CINDERLAUNCH_LOCK is then this process), until unlock or its end.
 unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
    [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
    exec 9>&-
-   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED
+   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_NET_SECS
 }}
 waited="${{CINDERLAUNCH_WAITED:-}}" ready=
 unset CINDERLAUNCH_WAITED
-if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || ! whole; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
+if {{ [ "$want" != "$have" ] || [ -z "$whole" ] || [ -n "$again" ]; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
    command -v flock >/dev/null 2>&1 && mkdir -p "$rt" 2>/dev/null && (: >>"$rt/start.lock") 2>/dev/null; then
    exec 9>>"$rt/start.lock"
    n=0
@@ -1303,14 +1370,21 @@ if [ -n "$waited" ]; then   # what the other start left
       stock "$@"
    fi
    # It went on with Cinder, but a part of its scan is tried again: by the next start, not by those that waited.
-   [ "$(cat "$rt/start.ready" 2>/dev/null)" = "$want" ] && whole && ready=1
+   [ "$(cat "$rt/start.ready" 2>/dev/null)" = "$want" ] && [ -n "$whole" ] && ready=1
    rm -f "$rt/start.stock"
 fi
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
-if [ -z "$ready" ] && [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
+if [ -z "$ready" ] && {{ [ "$want" != "$have" ] || [ -n "$again" ]; }} && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
    said=$(note)
-   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$said" 2>&1 9>&-
+   t0=$(date +%s)
+   CINDERLAUNCH_NET_SECS={net_secs} CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$said" 2>&1 9>&-
+   # The look for a map (linux.py) gets what this left of the time. An answer came, so what took long was something
+   # else (a question to the user): a little, then.
+   left=$(({net_secs} - ($(date +%s) - t0)))
+   [ -f "$rt/check-failed" ] || [ $left -ge 2 ] || left=2
+   [ $left -ge 0 ] || left=0
+   export CINDERLAUNCH_NET_SECS=$left
    say "$said"
    [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
    unlock
@@ -1318,7 +1392,7 @@ if [ -z "$ready" ] && [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$
 fi
 # Paused (install.sh --check-update): no Cinder release supports this Discord build yet, so it starts
 # without Cinder. The file names the build and the binary it was paused for.
-if [ -f "$data/paused" ] && [ "$(sed -n 2p "$data/paused")" = "$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)" ]; then
+if [ -f "$data/paused" ] && [ "$(sed -n 2p "$data/paused")" = "$bin_is" ]; then
    stock "$@"
 fi
 # Remembered (linux.py --exited, a failed scan): Discord crashed right after starting with Cinder, or
@@ -1330,9 +1404,9 @@ if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    fi
    stock "$@"
 fi
-if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || ! whole; }}; then
+if [ -z "$ready" ] && {{ [ "$want" != "$have" ] || [ -z "$whole" ]; }}; then
    said=$(note)
-   CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1
+   CINDERLAUNCH_NET_SECS="${{CINDERLAUNCH_NET_SECS:-{net_secs}}}" CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1
    rc=$?
    say "$said"
    case $rc in
@@ -1344,11 +1418,6 @@ if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || ! wh
    esac
 fi
 unlock
-# The symbols come from a signed map older than this Cinder: look for a refreshed one now and then, in the
-# background, for the next start (refresh_map).
-if [ -n "$(find "$rt/map-refresh" -mmin +360 2>/dev/null)" ]; then
-   ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --refresh-map </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
-fi
 # A runtime built with CINDER_SANITIZE=address: libasan goes first in LD_PRELOAD (write_preload; read after
 # the scan above, which rewrites it).
 pre=
@@ -1360,6 +1429,7 @@ t0=$(date +%s)
 CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} \\
    "$bin" "$@" &
 pid=$!
+later $pid
 trap 'kill -s TERM $pid 2>/dev/null' TERM
 trap 'kill -s HUP $pid 2>/dev/null' HUP
 trap 'kill -s TERM $pid 2>/dev/null' INT
@@ -1523,7 +1593,7 @@ def write_launcher(conf, root):
                            runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK,
                            crash_codes=" | ".join(str(rc) for rc in (RUST_PANIC, *(128 + s for s in CRASH_SIGNALS))),
-                           relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60)
+                           relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60, check_delay=CHECK_DELAY, net_secs=NET_SECS)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
     put_file(launcher, body, 0o755)

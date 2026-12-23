@@ -1083,7 +1083,7 @@ def test_shell_applies_then_starts_again_and_checks_in_the_background():
     with tempfile.TemporaryDirectory() as t:
         root = os.path.join(t, "data")
         os.mkdir(root, 0o700)
-        phoenix = write(os.path.join(t, "discord"), "#!/bin/sh\necho ran >>\"$T/runs\"\n")
+        phoenix = write(os.path.join(t, "discord"), "#!/bin/sh\necho ran >>\"$T/runs\"\necho discord >>\"$T/calls\"\nsleep ${LASTS:-0}\n")
         os.chmod(phoenix, 0o755)
         runtime = write(os.path.join(t, "libcinder.so"), b"\x7fELF")
         write(os.path.join(root, "runtime", "libcinder.so"), b"\x7fELF")
@@ -1093,9 +1093,13 @@ def test_shell_applies_then_starts_again_and_checks_in_the_background():
         cli = write(os.path.join(t, "stand_in.py"), STAND_IN)
         conf = {"launcher": os.path.join(t, "cinder"), "python": sys.executable, "cli": cli, "phoenix": phoenix,
                 "runtime": runtime, "desktop_id": "none"}
-        launcher = linux.write_launcher(conf, root)
+        delay, linux.CHECK_DELAY = linux.CHECK_DELAY, 1
+        try:
+            launcher = linux.write_launcher(conf, root)
+        finally:
+            linux.CHECK_DELAY = delay
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "CINDER_DATA_DIR")}
-        env.update(T=t, HOME=t)
+        env.update(T=t, HOME=t, LASTS="3")
         os.utime(os.path.join(root, "update.json"), (time.time() - 7 * 3600, time.time() - 7 * 3600))
         r = subprocess.run([launcher], env=env, capture_output=True, text=True, timeout=60)
         assert r.returncode == 0 and open(os.path.join(t, "runs")).read() == "ran\n", r
@@ -1103,8 +1107,23 @@ def test_shell_applies_then_starts_again_and_checks_in_the_background():
         while time.time() < deadline and "--update-check" not in open(os.path.join(t, "calls")).read():
             time.sleep(0.1)
         calls = open(os.path.join(t, "calls")).read().splitlines()
-        # applied (exit 6: the script starts again), applied again (nothing to do), the check in the background
-        assert calls.count("--apply-staged") == 2 and "--update-check" in calls, calls
+        # applied (exit 6: the script starts again), applied again (nothing to do), the check once Discord is up
+        assert calls == ["--apply-staged", "--apply-staged", "discord", "--update-check"], calls
+        # a Discord that is gone by then (it handed its link to the first one) has no check
+        env["LASTS"] = "0"
+        write(os.path.join(root, "update.json"), "{}")
+        os.utime(os.path.join(root, "update.json"), (time.time() - 7 * 3600, time.time() - 7 * 3600))
+        subprocess.run([launcher], env=env, capture_output=True, timeout=60)
+        time.sleep(2)
+        assert open(os.path.join(t, "calls")).read().splitlines() == [*calls, "discord"]
+        # what the Updater page asked for doesn't wait, also not for a Discord without Cinder
+        write(os.path.join(root, "update-request.json"), "{}")
+        linux.write_stock(root, linux.stamp(phoenix, runtime), "why")
+        subprocess.run([launcher], env=env, capture_output=True, timeout=60)
+        deadline = time.time() + 10
+        while time.time() < deadline and open(os.path.join(t, "calls")).read().count("--update-check") < 2:
+            time.sleep(0.1)
+        assert open(os.path.join(t, "calls")).read().count("--update-check") == 2
 
 
 def _updates(h):

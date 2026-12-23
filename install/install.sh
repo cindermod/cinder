@@ -2854,6 +2854,8 @@ do_check_update() {
    # questions don't). Without an answer the launcher goes on; `cinder --status` shows the note.
    cu_note=$state_dir/runtime/check-failed
    if [ -n "${CINDERLAUNCH_CHECKED:-}" ]; then
+      # (the Linux launcher says how long it waits for the network in all: linux.py NET_SECS)
+      case ${CINDERLAUNCH_NET_SECS:-} in [1-9]) CHECK_NET_SECS=$CINDERLAUNCH_NET_SECS ;; esac
       net_by=$(($(date +%s) + CHECK_NET_SECS))
       [ -d "$state_dir/runtime" ] && [ -z "$dry_run" ] &&
          printf '%s: could not ask whether a Cinder release supports this Discord (no connection, or no answer within %s s)\n' "$(date '+%Y-%m-%d %H:%M')" "$CHECK_NET_SECS" >"$cu_note"
