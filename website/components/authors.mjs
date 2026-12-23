@@ -20,10 +20,21 @@ export function creditsFor(plugin, ids, names, site) {
   });
 }
 
-// Everybody who is shown, with their plugins. `plugins` is a list of [name, ids].
+// The plugin's authors for a text about where it comes from. An own list can name other people as well, so it only
+// takes names away here.
+export function sourceCredits(plugin, ids, names, site) {
+  const shown = new Set(creditsFor(plugin, ids, names, site).map((c) => c.name));
+  return creditsFor(plugin, ids, names, { ...site, pluginCredits: {} }).filter(
+    ({ name }) => name !== anonymous && shown.has(name),
+  );
+}
+
+// Everybody who is shown, with their plugins. `plugins` is a list of [name, ids]. A plugin that isn't in the library
+// has no place to link to, so it doesn't count.
 export function authorList(plugins, names, site) {
   const people = new Map();
-  for (const [plugin, ids] of plugins)
+  const hidden = new Set(site.hiddenPlugins);
+  for (const [plugin, ids] of plugins.filter(([name]) => !hidden.has(name)))
     for (const { name, link } of creditsFor(plugin, ids, names, site)) {
       const key = name + '\n' + link;
       if (!people.has(key)) people.set(key, { key, name, link, plugins: [] });

@@ -1,4 +1,5 @@
 'use client';
+import { useMemo } from 'react';
 import { authorStates, linkProblem, nameProblem } from '../admin/settings.mjs';
 import { creditsFor } from './authors.mjs';
 import names from '../generated/authors.json';
@@ -55,10 +56,13 @@ export function Authors({ plugins, draft, update, query, search }) {
   const counts = {};
   for (const [, ids] of plugins) for (const id of ids) counts[id] = (counts[id] || 0) + 1;
   const saved = draft.pluginAuthors;
-  const term = query.trim().toLowerCase();
-  const matches = Object.entries(names)
-    .filter(([id, name]) => (name + '\n' + (saved[id]?.name || '')).toLowerCase().includes(term))
-    .sort(([, a], [, b]) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+  // Only a new search changes the list. Otherwise a row would vanish while its name is being edited.
+  const matches = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return Object.entries(names)
+      .filter(([id, name]) => (name + '\n' + (saved[id]?.name || '')).toLowerCase().includes(term))
+      .sort(([, a], [, b]) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+  }, [query]);
   function change(id, value) {
     const next = { ...saved };
     if (value.name || value.link || value.show !== 'shown') next[id] = value;
