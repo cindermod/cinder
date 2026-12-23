@@ -4,6 +4,7 @@
 // Run: node runtime/test/vencordmodules_test.mjs (needs tools/npm install).
 import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
+process.env.TZ = "Pacific/Auckland";   // (its summer time starts and ends more than 12 hours from UTC: see the days below)
 let now = 1000;
 const logs = [], drafts = [];
 const C = bootCinder({
@@ -90,6 +91,8 @@ check("IconUtils", [W.IconUtils.getUserAvatarURL(user), W.IconUtils.getUserAvata
 const day = new Date(2026, 1, 3, 15, 4, 5);
 check("DateUtils", [W.DateUtils.dateFormat(day, "LLLL"), W.DateUtils.dateFormat(day, "YYYY-MM-DD [at] HH:mm:ss"), W.DateUtils.calendarFormat(new Date(new Date().setHours(9, 5, 0, 0))), W.DateUtils.isSameDay(day, new Date(2026, 1, 3, 1)), W.DateUtils.diffAsUnits(0, 90061000)],
     ["Tuesday, February 3, 2026 3:04 PM", "2026-02-03 at 15:04:05", "Today at 9:05 AM", true, { days: 1, hours: 1, minutes: 1, seconds: 1 }]);
+const noon = (m, d) => new Date(2026, m, d, 12);
+check("... the day after the clocks change is another day", [[8, 26], [8, 27], [3, 4], [3, 5]].map(([m, d]) => W.DateUtils.isSameDay(noon(m, d), noon(m, d + 1))), [false, false, false, false]);
 check("Constants", [W.Constants.Endpoints.MESSAGE("1", "2"), W.Constants.Endpoints.REACTIONS("1", "2", "👍"), W.Constants.UserFlags.STAFF], ["/channels/1/messages/2", "/channels/1/messages/2/reactions/%F0%9F%91%8D", 1]);
 check("match", [W.match(2).with(1, () => "a").with(2, 3, () => "b").otherwise(() => "c"), W.match({ t: "x" }).with({ t: "x" }, v => v.t).otherwise(() => 0), W.match(9).with(W.P.when(n => n > 5), () => "big").exhaustive()], ["b", "x", "big"]);
 const useBear = W.zustandCreate(set => ({ n: 0, more: () => set(s => ({ n: s.n + 1 })) }));

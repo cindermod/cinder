@@ -75,7 +75,7 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const LONG = { LTS: "h:mm:ss A", LT: "h:mm A", LLLL: "dddd, MMMM D, YYYY h:mm A", LLL: "MMMM D, YYYY h:mm A", LL: "MMMM D, YYYY", L: "MM/DD/YYYY" };
 const two = n => String(n).padStart(2, "0");
 const dateOf = d => d instanceof Date ? d : new Date(d);   // (a moment too: its value is a number)
-const dayOf = d => Math.round(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 86400000);
+const dayOf = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;   // (a day here can have 23 hours)
 const TOKENS = {
     YYYY: d => d.getFullYear(), YY: d => two(d.getFullYear() % 100), MMMM: d => MONTHS[d.getMonth()], MMM: d => MONTHS[d.getMonth()].slice(0, 3), MM: d => two(d.getMonth() + 1), M: d => d.getMonth() + 1,
     DD: d => two(d.getDate()), D: d => d.getDate(), dddd: d => DAYS[d.getDay()], ddd: d => DAYS[d.getDay()].slice(0, 3),
