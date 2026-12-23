@@ -52,6 +52,9 @@ ENTRY = "settings_page_title settings_page_visible settings_category_header sett
 # core/rest.cpp and platform/mac/rest_mac.cpp build a request's options themselves, for these two layouts
 REQUESTS = ("rest_request rest_future_poll rest_future_drop bytes_static_clone tokio_try_current tokio_enter rust_dealloc "
             "#rest_opts_size")
+# Linux builds have no rest_request to call: platform/linux/rest_request.h fills in its future itself. rust_dealloc is Cinder's own there.
+LINUX_REQUESTS = ("rest_future_poll rest_future_drop bytes_static_clone tokio_enter #tokio_context #rest_future_size "
+                  "#rest_opts_size")
 MODALS = "modal_open modal_close modal_opts_vtable_lea workspace_lookup smol_str_new"
 EVENTS = "gateway_ws_next?#ws_message_tag"
 NOTICES = "shown_notice_get shown_notice_set shown_notice_clear shown_notice_render_ret"
@@ -89,7 +92,9 @@ NEEDS = {
         "version": f"ui_site_settings_footer {LINUX}",
         "text": "paint_line paint_svg #text_run_size",
         "menu": "message_menu_entry_item+message_menu_collect #menu_ctx_message",
+        "toasts": "toast_show theme_current smol_str_new",
         "modals": f"{MODALS} window_request_frame",
+        "requests": LINUX_REQUESTS,
     },
     ("osx", "arm64"): {
         "settings": f"{ENTRY} settings_set_page settings_category_table settings_page_dispatch_table #settings_page_off",
@@ -105,8 +110,7 @@ NEEDS = {
     },
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
-NOT_YET = {("linux", "x64"): {"toasts": "toast_show", "notices": "shown_notice_get",
-                               "requests": "rest_request", "events": "gateway_ws_next"},
+NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get", "events": "gateway_ws_next"},
            ("osx", "arm64"): {"modals": "modal_open"}}
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
 # limits of the sizes are the runtime's own buffers (win_dims in ui/native_page.cpp).
@@ -118,6 +122,7 @@ TAKES = {
         "ui_button_size": range(1, 0x361), "ui_button_slot": range(1, 0x361),
         "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
     },
+    ("linux", "x64"): REQUEST_SIZES,
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
