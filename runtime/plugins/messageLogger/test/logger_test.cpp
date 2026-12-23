@@ -248,8 +248,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 17 && s.deletes_logged == 10 && s.deletes_uncached == 1 && s.edits_logged == 10 && s.parse_errors == 1 &&
-          s.frames_rewritten == 10 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 18 && s.deletes_logged == 11 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
+          s.frames_rewritten == 11 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
