@@ -305,3 +305,80 @@ def test_an_old_app_that_can_not_be_moved_stops_the_swap():
         updater.swap_in(h.paths, "0.15.0")
     assert mine.exists() and h.read("app", "Cinder.exe") == b"MZ Cinder old" and not os.path.exists(h.paths.app + ".new")
     assert not updater.roll_back(h.paths)   # (what is left in app.prev is no release)
+
+
+def confirming(h):
+    st = h.state()
+    st.update(state="idle", last={"version": "0.15.0", "result": "ok"}, confirm=True)
+    updater.save_state(h.paths, st)
+
+
+def test_a_file_of_ones_own_that_is_open_during_an_update_is_told_and_moved_later():
+    """What the Updater page says comes from "last" (runtime/test/updater_test.mjs has its words)."""
+    h, _ = _staged_home()
+    Path(h.paths.app, "mine.txt").write_text("mine")
+    updater.swap_in(h.paths, "0.15.0")
+    confirming(h)
+    real = updater._rename
+
+    def held(src, dst, tries=20):   # (as Windows refuses it while a file in there is open)
+        if src == h.paths.prev:
+            raise PermissionError(13, "Access is denied")
+        real(src, dst, tries)
+    with mock.patch.object(updater, "_rename", held):
+        assert updater.confirmed(h.paths)
+    assert h.state()["last"]["left"] == h.paths.prev and "kept" not in h.state()["last"]
+    assert Path(h.paths.prev, "mine.txt").read_text() == "mine"
+    confirming(h)
+    assert updater.confirmed(h.paths)
+    last = h.state()["last"]
+    assert "left" not in last and Path(last["kept"], "mine.txt").read_text() == "mine" and not os.path.exists(h.paths.prev)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_the_same_with_a_file_that_is_really_open(monkeypatch):
+    monkeypatch.setattr(updater.time, "sleep", lambda s: None)
+    h, _ = _staged_home()
+    Path(h.paths.app, "mine.txt").write_text("mine")
+    updater.swap_in(h.paths, "0.15.0")
+    confirming(h)
+    with open(os.path.join(h.paths.prev, "mine.txt")):
+        assert updater.confirmed(h.paths)
+        assert h.state()["last"]["left"] == h.paths.prev
+    confirming(h)
+    assert updater.confirmed(h.paths) and Path(h.state()["last"]["kept"], "mine.txt").read_text() == "mine"
+
+
+@pytest.mark.parametrize("code", [1, 0])
+def test_what_an_update_moves_before_and_after_a_rollback_is_told(code):
+    """The old app.prev goes before the swap, app.failed after a rollback: both are in the result."""
+    h, _ = _staged_home()
+    for d in ("app.prev", "app.failed"):
+        Path(h.dir, d).mkdir()
+        Path(h.dir, d, d + ".txt").write_text(d)
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: code, start=h.start, procs={}, discord_build="2.0.7")
+    if not code:
+        assert updater.confirmed(h.paths)
+    st = h.state()
+    folders = st["last"]["kept"].split(", ")
+    assert st["last"]["result"] == ("retry" if code else "ok") and "left" not in st["last"] and "kept" not in st
+    assert sorted(n for f in folders for n in os.listdir(f)) == ["app.failed.txt", "app.prev.txt"]
+
+
+@pytest.mark.parametrize("sign", ["file", "link"])
+def test_kept_files_that_is_no_folder_is_left_alone(sign):
+    h, _ = _staged_home()
+    Path(h.paths.prev).mkdir()
+    Path(h.paths.prev, "mine.txt").write_text("mine")
+    at, theirs = Path(h.dir, "kept-files"), Path(h.dir, "theirs")
+    theirs.mkdir()
+    if sign == "file":
+        at.write_text("x")
+    elif os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(theirs)], check=True, capture_output=True)
+    else:
+        at.symlink_to(theirs)
+    for _ in range(2):
+        with pytest.raises(OSError, match="is a link or a file"):
+            updater.swap_in(h.paths, "0.15.0")
+    assert os.listdir(theirs) == [] and os.listdir(h.paths.prev) == ["mine.txt"] and h.read("app", "Cinder.exe") == b"MZ Cinder old"

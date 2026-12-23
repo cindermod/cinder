@@ -1216,6 +1216,10 @@ bool has_phoenix(const OpenFolder& dir);
 bool remove_ours(const OpenFolder& in, const Entry& e, std::wstring* discords);
 bool set_aside(const OpenFolder& home, const std::wstring& name);
 std::wstring kept_files;   // the folders that set_aside made in this install, one per line
+std::wstring kept_still;   // the old copies of app that still have files of somebody's in them
+std::wstring kept_why;     // why set_aside could not make room, when it is not a program that uses a file
+void old_copy_goes(const OpenFolder& home, const std::wstring& name);
+std::wstring kept_text();
 
 std::wstring install_app(bool desktop) {
     std::wstring elsewhere, wrong = check_home(true, OpenFolder(home_known() ? cinder_home() : L""), &elsewhere);
@@ -1297,7 +1301,8 @@ std::wstring install_app(bool desktop) {
     if (!set_aside(home, L"app.old")) {
         clear(L"app.setup");
         watch_again();
-        return L"!Cinder was not changed: " + old + L" is left from an earlier install and can't be moved out of the way. Close programs that use it, then try again.";
+        return L"!Cinder was not changed: " + old + L" is left from an earlier install and can't be moved out of the way. " +
+               (kept_why.empty() ? L"Close programs that use files in it, then try again." : kept_why);
     }
     // This program can be the one in app: out of there first, as a running program can be moved but not deleted.
     const std::wstring exe_in_app = app + L"\\CinderInstaller.exe", moved = cinder_home() + L"\\CinderInstaller.removing.exe";
@@ -1308,7 +1313,7 @@ std::wstring install_app(bool desktop) {
         back();
         clear(L"app.setup");
         watch_again();
-        return L"!Setup could not replace Cinder's files. Close any open copies of Cinder and try again.";
+        return L"!Setup could not replace Cinder's files. Close any open copies of Cinder, and programs that use a file in " + app + L", then try again.";
     }
     if (!MoveFileExW(fresh.c_str(), app.c_str(), 0)) {
         if (exists(old)) MoveFileExW(old.c_str(), app.c_str(), 0);
@@ -1317,11 +1322,11 @@ std::wstring install_app(bool desktop) {
         return L"!Setup could not move Cinder's files into place. Close Cinder and try again.";
     }
     uninstalled = false;
-    set_aside(home, L"app.old");
+    old_copy_goes(home, L"app.old");
     // A fresh app: the self-update's way back (app.prev) and its state (an "applying" left by an
     // applier stopped above) belong to the old one; the next watcher must not roll this one back.
     clear(L"app.new");
-    for (const wchar_t* d : {L"app.prev", L"app.failed"}) set_aside(home, d);   // (what can't go now stays until the next install)
+    for (const wchar_t* d : {L"app.prev", L"app.failed"}) old_copy_goes(home, d);   // (what can't go now stays until the next install)
     Entry state = home.find(L"update.json");
     if (!state.folder()) erase(home, state);
     restore_url_handler();
@@ -1387,8 +1392,9 @@ std::wstring install_app(bool desktop) {
 std::wstring do_install(bool desktop) {
     halted.clear();
     kept_files.clear();
+    kept_still.clear();
     std::wstring said = install_app(desktop);
-    if (!kept_files.empty()) said += L"\nThe files in Cinder's app folder that aren't Cinder's are here now:" + kept_files;
+    said += kept_text();
     return halted.empty() ? said : said + L"\n" + halted_text();
 }
 
@@ -1585,6 +1591,7 @@ bool set_aside(const OpenFolder& home, const std::wstring& name) {
     const std::wstring from = home.path + L"\\" + name, in = home.path + L"\\kept-files";
     std::vector<std::wstring> names;
     std::wstring stayed, discords;
+    kept_why.clear();
     const Entry e = home.find(name);
     if (e.folder() && !e.link()) {
         OpenFolder dir(home, e, false);
@@ -1593,6 +1600,11 @@ bool set_aside(const OpenFolder& home, const std::wstring& name) {
     if ((e.link() || app_names(from, &names)) && (!remove_app(home, name, L"", &stayed, &discords).empty() || !discords.empty())) return false;
     if (!halted.empty()) return false;
     if (home.find(name).name.empty()) return true;
+    const Entry there = home.find(L"kept-files");
+    if (!there.name.empty() && (there.link() || !there.folder())) {
+        kept_why = L"It has files that aren't Cinder's, and they can't be moved: " + in + L" is a link or a file. Rename or remove that, then try again.";
+        return false;
+    }
     if (!make_dirs(in)) return false;
     OpenFolder kept(home, home.find(L"kept-files"), false);   // (not open when it is a link or a file)
     if (!kept.open()) return false;
@@ -1605,6 +1617,31 @@ bool set_aside(const OpenFolder& home, const std::wstring& name) {
     if (!MoveFileExW(raw(from).c_str(), raw(to).c_str(), 0)) return false;   // (a rename: never a copy to another drive)
     kept_files += L"\n" + to;
     return true;
+}
+// Whether something in an old copy of app isn't Cinder's, or may not be.
+bool others_in(const OpenFolder& dir, const std::wstring& before, const std::set<std::wstring, AnyCase>& names) {
+    std::vector<Entry> in;
+    if (!dir.list(&in)) return !dir.gone();
+    return std::any_of(in.begin(), in.end(), [&](const Entry& e) {
+        if (e.link()) return true;
+        if (!e.folder()) return !names.count(before + e.name);
+        OpenFolder sub(dir, e, false);
+        return sub.open() ? others_in(sub, before + e.name + L"\\", names) : !sub.gone();
+    });
+}
+// set_aside where nothing waits for the name. What stays is said at the end.
+void old_copy_goes(const OpenFolder& home, const std::wstring& name) {
+    if (set_aside(home, name)) return;
+    const Entry e = home.find(name);
+    std::vector<std::wstring> names;
+    if (!e.folder() || e.link()) return;
+    OpenFolder dir(home, e, false);
+    if (dir.gone() || (dir.open() && app_names(dir.path, &names) && !others_in(dir, L"", {names.begin(), names.end()}))) return;
+    kept_still += L"\n" + home.path + L"\\" + name;
+}
+std::wstring kept_text() {
+    return (kept_files.empty() ? L"" : L"\nThe files in Cinder's app folder that aren't Cinder's are here now:" + kept_files) +
+           (kept_still.empty() ? L"" : L"\nSome files of yours are still in:" + kept_still + L"\nThe next install tries to move them again.");
 }
 
 // install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and

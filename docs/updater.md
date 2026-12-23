@@ -336,7 +336,7 @@ stay in `app.prev` as long as a rollback may need it. Then Cinder's own files in
 renamed to `kept-files\<date>`, beside `app`. Without such files nothing is kept and no `kept-files` is made, however often
 Cinder updates. (When somebody deleted or damaged the list, Cinder keeps what it can't tell apart.) The Updater page and `launcher.log` name the folder. The installers do the same with the `app` they replace, and
 name it at the end. Nothing of Cinder's deletes `kept-files`, an uninstall neither. When a program has a file in there open,
-the folder stays where it is and the next update or install tries again.
+the folder stays where it is, the page and the installers say so, and the next update or install tries again.
 
 ## When Cinder cannot run a Discord build
 

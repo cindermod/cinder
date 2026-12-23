@@ -1459,6 +1459,38 @@ def _app_names(folder):
     return ["Cinder.exe", *listed, *APP_FILES[1:]]
 
 
+_moved, _stays = [], []   # what set_aside made in kept-files, and what is still in an old copy, until _remember
+
+
+def _others_in(folder):
+    """Whether something in an old copy of app\\ isn't Cinder's, or may not be."""
+    if _is_link(folder) or not os.path.isdir(folder):
+        return False
+    try:
+        names = {os.path.normcase(n) for n in _app_names(folder)}
+    except (OSError, UnicodeError):
+        return True
+    return any(_is_link(os.path.join(root, n)) or n in files and os.path.normcase(os.path.relpath(os.path.join(root, n), folder)) not in names
+               for root, dirs, files in os.walk(folder) for n in dirs + files)
+
+
+def _remember(st):
+    """What set_aside did goes into update.json, for the result of this update. True when there was something."""
+    new = bool(_moved or _stays)
+    for key, folders in (("kept", _moved), ("left", _stays)):
+        if folders:
+            st[key] = [*(st[key] if isinstance(st.get(key), list) else []), *folders]
+            folders.clear()
+    return new
+
+
+def _told(st):
+    """The same for "last", which the Updater page shows: {"kept": folders, "left": folders}, without what there is not."""
+    kept, left = (v if isinstance(v, list) else [] for v in (st.pop("kept", None), st.pop("left", None)))
+    left = [f for f in left if _others_in(f)]   # (moved since)
+    return {k: ", ".join(dict.fromkeys(map(str, v))) for k, v in (("kept", kept), ("left", left)) if v}
+
+
 def set_aside(paths, folder):
     """Makes the name of an old copy of app\\ (app.prev, app.failed) free. Cinder's own files in it are deleted. When anything
     else is in there, the folder with the rest is renamed into kept-files, and the new place is returned: files only ever move by
@@ -1498,9 +1530,9 @@ def set_aside(paths, folder):
         os.rmdir(folder)
         return None
     inside = os.path.join(paths.home, KEPT)
+    if os.path.lexists(inside) and (_is_link(inside) or not os.path.isdir(inside)):
+        raise OSError(f"{folder} has files that aren't Cinder's, and they can't be moved: {inside} is a link or a file. Rename or remove it, then try again.")
     os.makedirs(inside, exist_ok=True)
-    if _is_link(inside):
-        raise OSError(f"{inside} is a link")
     first = to = os.path.join(inside, time.strftime("%Y-%m-%d"))
     n = 1
     while os.path.lexists(to):
@@ -1508,6 +1540,7 @@ def set_aside(paths, folder):
         to = f"{first}-{n}"
     _rename(folder, to)
     _log("files in %s that aren't Cinder's are in %s now", paths.app, to)
+    _moved.append(to)
     return to
 
 
@@ -1517,6 +1550,8 @@ def _set_aside_later(paths, folder):
         return set_aside(paths, folder)
     except OSError as e:
         _warn("%s stays for now: %s", folder, e)
+        if _others_in(folder):
+            _stays.append(folder)
         return None
 
 
@@ -1782,12 +1817,14 @@ def _apply(paths, version, run, procs, discord_build):
         recover(paths)
         swap_in(paths, version, expected=s["payload"])
     except OSError as e:
+        _remember(st)
         st.pop("applying", None)
         st.update(state="staged", error=f"Cinder could not replace the app folder. It will try again later.\n{e}")
         hold_off(st, version)
         st.pop("restart", None)
         save_state(paths, st)
         return 1, False
+    _remember(st)
     st["applying"]["swapped"] = True
     # --build-only does nothing for a build Cinder is paused for: unpause first when this release
     # lists it (put back on a rollback), so the patch really runs.
@@ -1809,7 +1846,7 @@ def _apply(paths, version, run, procs, discord_build):
             _save_installer(paths, version, s["payload"]["install.ps1"])
         except OSError as e:   # (the old one is still whole, and uninstalls this release too)
             _warn("could not save the new install.ps1: %s", e)
-        last.update(result="ok")
+        last.update(result="ok", **_told(st))
         st.update(state="idle", current=s.get("build") or version, error=None, last=last, confirm=True)
         for k in ("attempts", "retry_after", "retry_for"):
             st.pop(k, None)
@@ -1820,6 +1857,7 @@ def _apply(paths, version, run, procs, discord_build):
         except OSError as e:
             back = False
             _warn("rollback failed: %s", e)
+        _remember(st)
         if not back:
             # app\ still holds the new release: a later round finishes the rollback
             st.update(state="rollback-pending", error=f"Cinder {version} could not prepare Discord. Cinder has not yet restored the previous version.")
@@ -1828,7 +1866,10 @@ def _apply(paths, version, run, procs, discord_build):
             _warn("%s", st["error"])
             return 1, False
         if not paused:   # the record keeps the pause: a later round puts it back and settles the rest
+            if st.get("kept") or st.get("left"):
+                save_state(paths, st)
             return 1, False
+        last.update(_told(st))
         reported = rc == EXIT_REPORTED
         tries = attempts(st, version)
         if reported or tries >= APPLY_TRIES:
@@ -1884,11 +1925,15 @@ def _finish_rollback(paths, version):
                                        or os.path.isdir(paths.prev)):
         # (also when "swapped" was not saved yet: app.prev there and app\ not the old release)
         try:
-            if not roll_back(paths):
+            back = roll_back(paths)
+            if not back:
                 _warn("the previous release could not be put back yet")
-                return 1
         except OSError as e:
+            back = False
             _warn("rollback failed: %s", e)
+        if _remember(st):
+            save_state(paths, st)
+        if not back:
             return 1
     rolled_back(paths, st, version, a)
     return 1
@@ -1900,7 +1945,7 @@ def rolled_back(paths, st, version, a):
         return   # the record stays as it is: the next round tries again
     why = f"The update to Cinder {version} was interrupted. The previous version is back."
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
-              last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why})
+              last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why, **_told(st)})
     hold_off(st, version)
     for k in ("applying", "rollback_tries", "rollback_after"):
         st.pop(k, None)
@@ -1954,8 +1999,15 @@ def confirmed(paths):
         build = installed_build(paths)
         if read_json(paths.record).get("version") not in (None, build):   # cut short just before it was written
             set_installed(paths, build)
-        kept = _set_aside_later(paths, paths.prev)
-        if kept:   # (the Updater page says so with the result of this update, and no longer after the next one)
-            update_state(paths, lambda st: st["last"].update(kept=kept) if isinstance(st.get("last"), dict) else None)
+        for folder in (paths.prev, paths.app + ".failed"):
+            _set_aside_later(paths, folder)
+
+        def tell(st):   # (the Updater page says so with the result of this update, and no longer after the next one)
+            _remember(st)
+            if isinstance(st.get("last"), dict):
+                for k, v in _told(st).items():
+                    st["last"][k] = f"{st['last'][k]}, {v}" if st["last"].get(k) else v
+        if _moved or _stays:
+            update_state(paths, tell)
         return True
     return False

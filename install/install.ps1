@@ -1727,7 +1727,7 @@ function Do-Install {
     $sub = if ($script:Side -ne 'stable') { "\$($script:Side)" } else { '' }
     $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder' + $sub + '\install.ps1" -Update'
     Section 'Done'
-    foreach ($k in $script:KeptFiles) { Say "  The files in Cinder's app folder that aren't Cinder's are in $k now." }
+    foreach ($k in Kept-Lines) { Say "  $k" }
     # What this run took over (not what it planned): the box says how Cinder opens now.
     $tookLnk = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' }).Count -gt 0
     # ... and only the places it changed: with one shortcut on the desktop, the taskbar still opens Discord itself
@@ -1878,11 +1878,14 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
         Remove-Whole $new
         Copy-Item -LiteralPath $stage $new -Recurse
         Set-Aside $old
-        if (Test-Path -LiteralPath $script:AppDir) { Move-Item -LiteralPath $script:AppDir $old }
+        if (Test-Path -LiteralPath $script:AppDir) {
+            try { Move-Item -LiteralPath $script:AppDir $old }
+            catch { throw "$($script:AppDir) could not be moved aside. Close programs that use a file in it, then try again ($_)" }
+        }
         try { Move-Item -LiteralPath $new $script:AppDir }
         catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $script:AppDir }; throw }
         # a fresh app: no self-update state to roll back either (a folder called update.json is somebody else's)
-        foreach ($f in $old, "$($script:AppDir).prev") { try { Set-Aside $f } catch { if ([CinderRemover2]::Halted) { throw }; Log "left behind: $_" } }
+        foreach ($f in $old, "$($script:AppDir).prev") { try { Set-Aside $f } catch { if ([CinderRemover2]::Halted) { throw }; Log "left behind: $_"; if (Others-In $f) { $script:KeptStill += $f } } }
         $state = Join-Path $script:CinderHome 'update.json'
         if (Test-Path -LiteralPath $state -PathType Leaf) { Remove-Unused $state }
     }
@@ -2857,6 +2860,7 @@ $script:KeptPhoenix = @()   # Remove-Tree: copies of Discord's app in a folder o
 $script:StayedInPhoenix = ''
 $script:StayedInApp = ''
 $script:KeptFiles = @()   # Set-Aside: the folders it made in kept-files
+$script:KeptStill = @()   # Put-App: the old copies of app that still have files of somebody's in them
 
 function Is-Link([string]$Path) {
     try { return [bool]([IO.File]::GetAttributes((Raw-Path $Path)) -band [IO.FileAttributes]::ReparsePoint) } catch { return $false }
@@ -2938,13 +2942,29 @@ function Set-Aside([string]$Folder) {
     if (-not (Is-There $Folder)) { return }
     if ([CinderRemover2]::Halted) { throw "$Folder was changed by something else at the same time" }
     $in = Join-Path (Split-Path $Folder) 'kept-files'
+    if ((Is-There $in) -and ((Is-Link $in) -or -not [IO.Directory]::Exists((Raw-Path $in)))) {
+        throw "$Folder is still there: it has files that aren't Cinder's, and they can't be moved, as $in is a link or a file. Rename or remove that, then try again"
+    }
     [void][IO.Directory]::CreateDirectory((Raw-Path $in))
-    if (Is-Link $in) { throw "$Folder is still there: $in is a link, so nothing is moved into it" }
     $first = $to = Join-Path $in (Get-Date -Format 'yyyy-MM-dd'); $n = 1
     while (Is-There $to) { $n++; $to = "$first-$n" }
     [IO.Directory]::Move((Raw-Path $Folder), (Raw-Path $to))   # (a rename: never a copy to another drive, as Move-Item makes)
     $script:KeptFiles += $to
     Log "files in $($script:AppDir) that aren't Cinder's are in $to now"
+}
+
+# Whether something in an old copy of app isn't Cinder's, or may not be.
+function Others-In([string]$Folder) {
+    if (-not (Is-There $Folder) -or (Is-Link $Folder)) { return $false }
+    try {
+        $names = @(App-Names $Folder | ForEach-Object { $_.Replace('/', '\') })
+        return @(Files-In $Folder | Where-Object { $_ -notin $names }).Count -gt 0
+    } catch { return $true }
+}
+# What an install says at its end about files in app that aren't Cinder's.
+function Kept-Lines {
+    foreach ($k in $script:KeptFiles) { "The files in Cinder's app folder that aren't Cinder's are in $k now." }
+    foreach ($k in $script:KeptStill) { "Some files of yours are still in $k. The next install tries to move them again." }
 }
 
 # A copy of Discord's app that only the record knows (no marker, no state) gets a mark of its own before anything is deleted:

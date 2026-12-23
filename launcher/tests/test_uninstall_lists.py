@@ -216,6 +216,8 @@ def test_files_in_app_that_are_not_cinders_are_moved_and_never_deleted():
     assert set(re.findall(r'clear\(L"([^"]+)"\)', cpp)) == {"app.setup", "app.new"} and "clear(d)" not in cpp
     aside = body(CPP, "bool set_aside(const OpenFolder& home, const std::wstring& name) {")
     assert "remove_tree(" not in aside and "remove_ours(" not in aside and "raw(to).c_str(), 0)" in aside
+    assert "set_aside(home, d)" not in cpp and "said += kept_text();" in body(CPP, "std::wstring do_install(bool desktop) {")   # (what stays is said)
+    assert "foreach ($k in Kept-Lines)" in PS and "$script:KeptStill += $f" in body(PS, "function Put-App(")
     ps = body(PS, "function Put-App(")
     assert "Remove-Whole $old" not in ps and "Remove-Unused $f" not in ps
     assert not re.search("Remove-(Item|Ours|Whole|Tree|Unused)", body(PS, "function Set-Aside("))
