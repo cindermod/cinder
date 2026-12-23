@@ -1342,6 +1342,33 @@
     const guardsSend = (p, type) => !!protects(p.name) && !!sendHandler(p, type) && isEnabled(p);
     let heldTold = false;
     const BIG_FRAME = 1 << 19;   // characters
+    // A big event comes in parts (core/frame_parts.h): d has a 0 for each big member, names lists them. Reading
+    // one parses it then, from the text the core holds, and it is an ordinary member from there on.
+    // Returns the getters by name: d still has one where nobody looked.
+    function lazyParts(d, names) {
+        const held = N.frameHeld(), left = new Map();
+        const own = (o, k, value) => { Reflect.defineProperty(o, k, { value, writable: true, enumerable: true, configurable: true }); return value; };
+        names.forEach((k, i) => {
+            const get = function () { return own(this, k, JSON.parse(N.framePart(held, i))); };   // (this: no circle with d, so the text goes with it)
+            left.set(k, get);
+            Object.defineProperty(d, k, { get, set(v) { own(this, k, v); }, enumerable: true, configurable: true });
+        });
+        return left;
+    }
+    // The answer for such an event: the members that are gone, and those that changed. "" when it is as it came.
+    // Throws as sendable does.
+    function partsAnswer(d, left, smallText) {
+        const was = JSON.parse(smallText).d, set = [], kept = new Set();
+        for (const k of Object.keys(d)) {
+            if (left.has(k) && Object.getOwnPropertyDescriptor(d, k).get === left.get(k)) { kept.add(k); continue; }
+            const text = JSON.stringify(d[k]);
+            if (text === undefined) continue;
+            kept.add(k);
+            if (left.has(k) || !Object.hasOwn(was, k) || JSON.stringify(was[k]) !== text) set.push(`${JSON.stringify(k)}:${text}`);
+        }
+        const gone = Object.keys(was).filter(k => !kept.has(k));
+        return set.length || gone.length ? `PARTS${JSON.stringify(gone)}\n{${set.join(",")}}` : "";
+    }
     // A payload as text. Throws for one that has none: a circle, a BigInt, a function.
     function sendable(d) {
         const text = JSON.stringify(d);
@@ -2599,7 +2626,9 @@
         // those can be changed but not dropped. Plugins never see the account token: in an outgoing
         // payload that has one (IDENTIFY, RESUME) d.token is TOKEN_HIDDEN, and a changed frame goes
         // out with the real token in its place, whatever token the handlers returned.
-        intercept(type, frameText) {
+        // parts: for a big event, the names of the members that are a 0 in frameText (lazyParts). The answer is
+        // then partsAnswer's, unless a handler returned another object than d: a whole frame, as always.
+        intercept(type, frameText, parts) {
             const fns = [];
             const outgoing = type.startsWith("send:");
             for (const p of plugins) {
@@ -2614,6 +2643,8 @@
             if (!fns.length) return held ? "HOLD" : "";
             let frame;
             try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return held ? "HOLD" : ""; }
+            const big = parts && frame.d && typeof frame.d === "object" ? JSON.parse(parts) : null;
+            let left = big && lazyParts(frame.d, big), whose = left && frame.d;   // whose: the payload they are in
             // Taken out before any handler runs, and only here: what handlers get, also after a failure, is
             // always made from own, never again from frameText.
             let token, own = null;
@@ -2626,13 +2657,14 @@
             // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
             // changes of the ones before go too, and Discord's own frame is what is left.
             let changed = false, good = null, by;   // by: whose answer it is now
-            const keeps = frameText.length <= BIG_FRAME, guarded = PRESENCE_SENDS.has(type) && fns.some(f => protects(f[3]));
+            const keeps = !left && frameText.length <= BIG_FRAME, guarded = PRESENCE_SENDS.has(type) && fns.some(f => protects(f[3]));
             const asCame = () => own ?? (own = JSON.stringify(JSON.parse(frameText).d));
             const undo = (who, o, e) => {
                 report(`${who} gateway ${type}`, e);
                 if (guarded && protects(o)) held = true;   // (another one's failure goes back to good, which has what was hidden)
                 changed = good !== null;
                 frame.d = changed ? JSON.parse(good) : own !== null ? JSON.parse(own) : JSON.parse(frameText).d;
+                if (left) { whose = frame.d; left = lazyParts(whose, big); }
             };
             for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
@@ -2662,6 +2694,7 @@
             if (!changed) return held ? "HOLD" : "";   // native sends the frame it had, byte for byte
             // The last one's answer, or what one after it changed in place, may be nothing that can be sent.
             const whole = () => {
+                if (left && frame.d === whose && typeof whose.toJSON !== "function") return partsAnswer(whose, left, frameText);
                 const d = sendable(token !== undefined && frame.d && typeof frame.d === "object" ? { ...frame.d, token } : frame.d);
                 return `{${Object.keys(frame).map(k => `${JSON.stringify(k)}:${k === "d" ? d : JSON.stringify(frame[k])}`).join(",")}}`;
             };

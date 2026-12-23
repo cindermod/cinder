@@ -59,6 +59,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/error_log.h"
 #include "core/user_modules.h"
 #include "core/flux_slices.h"
+#include "core/frame_parts.h"
 #include "core/user_plugins.h"
 #include "core/health.h"
 #include <cstdlib>
@@ -379,6 +380,31 @@ std::string arg_str(JSContext* ctx, JSValueConst v) {
 // An argument made by JSON.stringify: its text, with half a surrogate pair repaired, and parsed.
 std::string arg_json_text(JSContext* ctx, JSValueConst v) { return json_from_js(arg_str(ctx, v)); }
 json arg_json(JSContext* ctx, JSValueConst v) { return json::parse(arg_json_text(ctx, v), nullptr, false); }
+
+// A big gateway event that `gateway` handlers have before them, in parts (core/frame_parts.h): __native.frameHeld()
+// gives js/cinder.js an object for it, and framePart(held, i) a big member's text. The text is Phoenix's own until the
+// call is over; if a handler has kept the payload with members it hasn't read, it is copied then.
+struct HeldFrame {
+    std::string_view text;
+    std::vector<std::pair<size_t, size_t>> parts;   // start, end
+    std::string own;
+};
+std::shared_ptr<HeldFrame> g_held;   // during such a call; under g_mu
+JSClassID g_held_class = 0;
+void held_free(JSRuntime*, JSValueConst v) { delete (std::shared_ptr<HeldFrame>*)JS_GetOpaque(v, g_held_class); }
+JSValue n_frame_held(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    if (!g_held) return JS_UNDEFINED;
+    JSValue o = JS_NewObjectClass(ctx, g_held_class);
+    if (!JS_IsException(o)) JS_SetOpaque(o, new std::shared_ptr<HeldFrame>(g_held));
+    return o;
+}
+JSValue n_frame_part(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* held = argc > 1 ? (std::shared_ptr<HeldFrame>*)JS_GetOpaque(argv[0], g_held_class) : nullptr;
+    uint32_t i = 0;
+    if (!held || JS_ToUint32(ctx, &i, argv[1]) || i >= (*held)->parts.size()) return JS_UNDEFINED;
+    const auto [at, end] = (*held)->parts[i];
+    return JS_NewStringLen(ctx, (*held)->text.data() + at, end - at);
+}
 
 JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string level = argc > 0 ? arg_str(ctx, argv[0]) : "log";
@@ -1130,12 +1156,17 @@ JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);  
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 
 void install_native() {
+    JS_NewClassID(g_rt, &g_held_class);
+    JSClassDef held{};
+    held.class_name = "CinderFrame";
+    held.finalizer = held_free;
+    JS_NewClass(g_rt, g_held_class, &held);
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"frameHeld", n_frame_held, 0}, {"framePart", n_frame_part, 2}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
@@ -2542,19 +2573,39 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         JsScope js(kGatewayRewriteBudgetMs);
         feed();
     });
-    std::string text((const char*)frame, len), secret, res;
-    if (ready && !token_guard::hide_ready(&text, &secret)) {
-        vp_log("js: READY not handed to plugins, it isn't as expected");
-        return {};
-    }
-    {
+    const std::string_view came((const char*)frame, len);
+    std::string text, secret, res;
+    frame_parts::Cut cut;
+    if (const bool parts = frame_parts::cut(came, ready, &cut); parts) {
+        g_held = std::make_shared<HeldFrame>(HeldFrame{came, {}, {}});
+        for (const auto& m : cut.members) if (m.big) g_held->parts.push_back({m.at, m.end});
+        text = frame_parts::small(cut);
+        {
+            JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs);
+            res = call_cinder("intercept", {type, text, frame_parts::big_names(cut)});
+        }
+        std::shared_ptr<HeldFrame> held = std::move(g_held);
+        if (held.use_count() > 1) { held->own = came; held->text = held->own; }
+        if (res.empty()) return {};
+        if (res.compare(0, frame_parts::kAnswer.size(), frame_parts::kAnswer) == 0) {
+            // (nothing in *shown: cinder_js_gateway_event takes the token out of every READY)
+            if (std::string out; frame_parts::splice(cut, std::move(res), &out)) return out;
+            vp_log("js: %s goes to Phoenix as it came, the plugins' answer couldn't be put into it", type.c_str());
+            return {};
+        }
+    } else {
+        text = came;
+        if (ready && !token_guard::hide_ready(&text, &secret)) {
+            vp_log("js: READY not handed to plugins, it isn't as expected");
+            return {};
+        }
         // runs on Phoenix's gateway task: keep it short
         JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs);
         res = call_cinder("intercept", {type, text});
     }
     if (res.empty()) return {};
     if (res != "DROP") {
-        if (token_guard::restore_event(std::string_view((const char*)frame, len), &res, shown)) return res;
+        if (token_guard::restore_event(came, &res, shown)) return res;
         shown->clear();
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 3) vp_log("js: %s goes to Phoenix as it came, the plugins' answer is another event or none", type.c_str());

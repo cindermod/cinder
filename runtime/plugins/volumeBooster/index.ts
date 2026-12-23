@@ -86,7 +86,7 @@ function save() { if (records) DataStore.set(STORE_KEY, records); }
 // READY is big: only read while some account has a volume kept.
 function watchReady() {
     const any = records && Object.values(records).some(r => Object.keys(r).length);
-    if (any && !stopReady) stopReady = addGatewayInterceptor("READY", (d: any) => restore(d?.user_settings_proto, d?.user?.id, "all", "READY", v => ({ ...d, user_settings_proto: v })));
+    if (any && !stopReady) stopReady = addGatewayInterceptor("READY", (d: any) => restore(d?.user_settings_proto, d?.user?.id, "all", "READY", v => { d.user_settings_proto = v; return d; }));
     else if (!any && stopReady) { stopReady(); stopReady = null; }
 }
 
