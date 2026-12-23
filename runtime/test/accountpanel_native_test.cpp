@@ -69,6 +69,9 @@ void* cinder_near_slot(void*) { return nullptr; }
 bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
 void modal_capture(void*, void*) {}
 bool modal_redraw_pane() { return false; }
+bool modal_can_run_ui() { return false; }   // (keybind commands: test/click_keys_native_test.cpp)
+bool modal_run_ui(std::function<void(const void*, void*, void*)>) { return false; }
+void Sleep(DWORD) {}
 void modal_redraw_front() {}
 void modal_redraw_front_from_event() {}
 void native_page_request_page_redraw() {}
