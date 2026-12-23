@@ -2293,7 +2293,7 @@ function Do-Uninstall {
     $script:Steps.Clear()
     $sClose = Step 'Close Discord if it is running with Cinder'
     $sEntry = Step "Restore Discord shortcuts and links"
-    $sRm = Step "Remove Cinder$(if ($Purge) { ' and its settings' })"
+    $sRm = Step "Remove $($script:LnkName)$(if ($Purge) { if ($script:Side -eq 'stable') { ' and its data' } else { ' and its own folder' } })"
     if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
     $sLast = Step 'Remove the uninstall entry'
     Draw-Plan 'Uninstalling'
@@ -2319,7 +2319,7 @@ function Do-Uninstall {
     Section 'Done'
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $lines = @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
-        $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
+        $(Data-Note))
     Box $lines
     if ($away) { Say "  Cinder's folder was a link. Only the link was removed: the files are still in $away" }
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
@@ -2328,6 +2328,16 @@ function Do-Uninstall {
     # (the downloaded one that was to go has a line of its own when something is left of it)
     foreach ($p in $script:KeptPhoenix | Select-Object -Unique) { if ((Test-Path -LiteralPath $p) -and (-not $removeOwned -or (In-Folder $p $owned) -ne $true)) { Say "  Discord's app stays: $(Short $p)" } }
     if ($script:StayedInPhoenix) { Say "  Left where Cinder had put Discord's app, as it is not Cinder's: $($script:StayedInPhoenix)" }
+}
+
+# What happened to the user's data. Cinder PTB and Canary share stable's, one folder up.
+function Data-Note {
+    $did = if ($DryRun) { 'would be' } else { 'were' }
+    if ($script:Side -ne 'stable') {
+        return "$(if ($Purge) { "The files of $($script:LnkName) $did deleted. " })Shared settings, plugins and themes stay in $(Short (Split-Path $script:CinderHome))"
+    }
+    if ($Purge) { return "Settings, plugins, themes and logs $did deleted." }
+    return "Settings, plugins and themes stay in $(Short $script:CinderHome)"
 }
 
 # A folder's full path with no backslash at the end and its short names (LONGNA~1) written out. $null: can't tell.
@@ -2810,16 +2820,18 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
 # PC signs patch maps with (map-signing, tools/mapkey.py).
 # The folders that an uninstall can leave besides userplugins and themes: the other channels', and what a stopped install leaves.
 $CinderLeft = 'phoenix', 'takeover', 'ptb', 'canary', 'app.new', 'app.setup'
-$CinderData = 'settings.json', 'settings.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
+$CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-0', 'settings.json.damaged-<ms>-<nn>',
+    'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
     'msglog.jsonl', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
     'import-vencord.json', 'import-vencord.imported.json', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
     'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
 # Whether this is one of these names. What changes in a name is exactly as Cinder writes it, so that no name somebody
 # gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
-# <n> a number up to 999. The same rules as CinderInstaller.exe's matches().
+# <ms> one in milliseconds, <n> a number up to 999, <nn> one up to 99 (neither is ever 0). The same rules as CinderInstaller.exe's matches().
 function Is-CinderName([string]$Name, [string[]]$Names) {
     foreach ($n in $Names) {
-        $r = [regex]::Escape($n).Replace('<mkstemp>', '(?-i:[0-9a-z_]{8})').Replace('<guid>', '(?-i:[0-9a-f]{32})').Replace('<seconds>', '[0-9]{10}').Replace('<n>', '[1-9][0-9]{0,2}')
+        $r = [regex]::Escape($n).Replace('<mkstemp>', '(?-i:[0-9a-z_]{8})').Replace('<guid>', '(?-i:[0-9a-f]{32})').Replace('<seconds>', '[0-9]{10}')
+        $r = $r.Replace('<ms>', '[0-9]{13}').Replace('<n>', '[1-9][0-9]{0,2}').Replace('<nn>', '[1-9][0-9]?')
         if ($Name -match "\A$r\z") { return $true }
     }
     return $false
