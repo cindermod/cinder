@@ -205,7 +205,7 @@ bool channel_list_install() {
     int rows = 0;   // bit 1 voice rows, bit 2 text rows (channelListRows in JS)
     if (target) {
         st = MH_CreateHook(target, (void*)&label_hook, (void**)&g_orig);
-        if (st == MH_OK) st = cinder_enable_hook(target);
+        if (st == MH_OK) st = cinder_enable_hook(target, "channel_list_label");
         vp_log("channel list: name label hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
         if (st == MH_OK) rows |= 1;
     } else vp_log("channel list: name label not found on this build, plugin names on voice rows off");

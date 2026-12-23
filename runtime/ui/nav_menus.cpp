@@ -921,16 +921,26 @@ bool nav_menus_install() {
     if (b && hook(GUILD_CLICK, (void*)&guild_click_hook) && hook(GUILD_FINISH, (void*)&guild_finish_hook) &&
         hook(GUILD_BUILD, (void*)&build_hook<GUILD_BUILD>))
         menus++;
-    bool emoji = false;   // either kind of emoji menu
+    bool chain = false, list = false;   // the emoji menu's older kind, and the one of 2.0.101989
     if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
         g_fn[RC_ALLOC] && learn_chain() && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
-        emoji = true;
+        chain = true;
     // The click first: an item that can't be run should not show.
     if (records && g_fn[EMOJI_OPEN] && g_fn[EMOJI_CLICK] && hook(EMOJI_CLICK, (void*)&emoji_click_hook) &&
         hook(EMOJI_OPEN, (void*)&emoji_open_hook))
-        emoji = true;
-    if (emoji) menus++;
-    else vp_log("menus: no plugin items in the emoji menu on this build");
+        list = true;
+    // 2.0.101989 (records of 0x4b0) still has the older kind's builder, but its picker shows the list: there the
+    // older hook alone is no emoji menu.
+    if (list || (chain && records && g_item_b != 0x4b0)) {
+        menus++;
+        vp_log("menus: emoji menu: ready");
+    } else {
+        std::string lacks;
+        for (Fn f : {GUILD_ITEM_NEW, EMOJI_OPEN, EMOJI_CLICK})
+            if (!g_fn[f]) lacks += (lacks.empty() ? "" : ", ") + std::string(kDef[f]);
+        vp_log("menus: no plugin items in the emoji menu on this build (%s)",
+               !lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known");
+    }
     // The role, profile "..." and search result menus use the user menu's items (made and pushed as
     // there, each read back off the baseline).
     if (a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
