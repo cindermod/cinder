@@ -28,6 +28,7 @@
 #include "core/symbols.h"
 #include "core/context_menu.h"
 #include "core/menu_items.h"
+#include "core/utf8_text.h"
 #include "ui/tooltip.h"
 #include "json.hpp"
 #include <windows.h>
@@ -321,7 +322,7 @@ void append_a(void* vec, const Ctx& c) {
         memset(buf, 0, sizeof buf);
         if (!new_item_a(buf, intern(it.label), c.a, "user/channel menus")) return;
         MenuItem m;
-        m.id = it.id.substr(0, 23);
+        m.id = utf8_cut(it.id, 23);
         m.label = it.label;
         m.icon = it.icon;
         m.danger = it.danger;
