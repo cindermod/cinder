@@ -37,6 +37,7 @@
 #include "plugins/messageLogger/logger.h"
 #include "plugins/messageLogger/render.h"
 #include "core/settings.h"
+#include "core/starts_win.h"
 #include "ui/settings_ui.h"
 #include "core/probe.h"
 #include "core/gateway.h"
@@ -464,6 +465,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
             if (i != core) use = cinder_log_look(use, kCores[i]);
         open_log(g_dir, use);
     }
+    // Before anything of Cinder's can go wrong: does Discord keep ending right after starting?
+    if (!starts_begin(g_dir, core_name.c_str() + wcslen(L"Local\\CinderCore"), self)) return 0;
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
     g_dir = linux_data_dir().wstring();
@@ -710,6 +713,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         }
         HANDLE t = CreateThread(nullptr, 0, vp_main, h, 0, nullptr);  // never work under the loader lock
         if (t) CloseHandle(t);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        starts_process_ends();
     }
     return TRUE;
 }
