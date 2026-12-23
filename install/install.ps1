@@ -1642,6 +1642,7 @@ function Install-Phoenix([string]$Package) {
     $dest = Join-Path $target "phoenix-$($o.Version)"
     Act "create $target and move the unpacked Phoenix to $dest" {
         New-Item -ItemType Directory -Force -Path $target | Out-Null
+        if (Discord-Runs $dest) { throw "Discord is open from $dest. Close it, then try again" }
         Remove-Whole $dest $target
         Move-Item -LiteralPath $un $dest
         [IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix'), "$($o.Version)`n$($o.Channel)`n")
@@ -1650,9 +1651,26 @@ function Install-Phoenix([string]$Package) {
         New-Item -ItemType Directory -Force -Path (Join-Path $target 'install-state') | Out-Null
         Set-Content -LiteralPath (Join-Path $target 'install-state\phoenix.toml') -Value "next = `"$($o.Version)`"" -Encoding ASCII
         # older builds this script installed (Cinder's launcher keeps its own copies)
-        foreach ($b in Phoenix-Builds $target) { if ($b.Version -ne $o.Version) { Remove-Unused "$($target.TrimEnd('\'))\$($b.Name)" $target } }
+        foreach ($old in Old-Builds $target $o.Version) { Remove-Unused $old $target }
     }
     $script:Phx = $target; $script:PhxOwned = $target; $script:PhxVersion = $o.Version; $script:PhxChannel = $o.Channel
+}
+# The builds in there that can go now that $New is in. Not one that runs. A check (-CheckUpdate) also keeps the one
+# before this: the user can open that at any moment ("Open Discord without Cinder now"). It goes with the next version.
+function Old-Builds([string]$Target, [string]$New) {
+    foreach ($b in Phoenix-Builds $Target) {
+        $old = "$($Target.TrimEnd('\'))\$($b.Name)"
+        if ($b.Version -eq $New -or ($CheckUpdate -and $b.Version -eq $script:PhxVersion) -or (Discord-Runs $old)) { continue }
+        $old
+    }
+}
+# Whether a Discord runs from this folder.
+function Discord-Runs([string]$Folder) {
+    foreach ($p in Get-Process -Name Discord, DiscordPTB, DiscordCanary -ErrorAction SilentlyContinue) {
+        $path = $null; try { $path = $p.Path } catch { }
+        if ($path -and $path.StartsWith($Folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
 }
 
 # ===================================================================== install
@@ -3328,7 +3346,8 @@ function Do-CheckUpdate {
             if (-not $here) { Update-OwnedPhoenix }
             Set-Variable -Name KeepPhoenix -Value ([switch]$true) -Scope Script
             $script:Interactive = $false
-            Do-Uninstall
+            $from = $script:Phx
+            try { Do-Uninstall } finally { Open-AfterUninstall $from }
         }
         4 {
             if ($here) { $cfg.Remove('paused'); $cfg.Remove('pin'); Allow $target 'try'; Save-Json $script:LauncherCfg $cfg }
@@ -3363,6 +3382,19 @@ public static long Free(string folder) {
 '@
     }
     return [CinderInstall.Disk]::Free($Folder.TrimEnd('\') + '\')
+}
+
+# The user clicked on Discord, and that start of Cinder's waits for this check (launcher/cinder.py check_update). An
+# uninstall ends it, so Discord is opened here. Not when Cinder still runs (it does it then), or Discord is open already.
+function Open-AfterUninstall([string]$Folder) {
+    if (-not $env:CINDER_OPENS_DISCORD -or $DryRun -or $TestHome) { return }
+    $env:CINDER_OPENS_DISCORD = $null
+    if (-not $Folder -or @(Cinder-Processes).Count -or (Discord-Runs $Folder)) { return }
+    $all = @(Phoenix-Builds $Folder)   # (the newest is the last one)
+    $b = $all + @($all | Where-Object { $_.Version -eq $script:PhxVersion }) | Select-Object -Last 1
+    if (-not $b) { return }
+    $dir = Join-Path $Folder $b.Name
+    try { Start-Process (Join-Path $dir (App-Exe $dir)) -WorkingDirectory $dir } catch { Log "Discord could not be opened: $($_.Exception.Message)" }
 }
 
 # Stops before a download of Discord that can't fit. The package, the tar in it and the files in that are in the temp
