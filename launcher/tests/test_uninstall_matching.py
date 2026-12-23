@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "runtime/tools"), str(ROOT / "launcher/tests")]
+sys.path[:0] = [str(ROOT / "runtime/tools"), str(ROOT / "launcher/tests"), str(ROOT / "installer")]
 import test_uninstall_lists as lists  # noqa: E402
 
 HEX = "0123456789abcdef" * 2
