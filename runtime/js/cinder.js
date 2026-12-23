@@ -1148,6 +1148,7 @@
                 const left = timersOf(name);
                 try { runAs(name, p.stop ?? noop, p); } catch (e) { report(`${name} stop`, e); }
                 clearLeft(left);
+                globalThis.__cinder.dropNotices?.(name);
             }
             p.cinderStarting = false;
             busy.delete(name);
@@ -1174,6 +1175,7 @@
             try { runAs(p.name, p.stop ?? noop, p); } catch { }
             busy.delete(p.name);
             clearLeft(left);
+            globalThis.__cinder.dropNotices?.(p.name);   // (@api/Notices)
             console.warn(`plugin ${p.name} failed to start`);
             downNotice(p, "failed to start");
             return;

@@ -629,6 +629,7 @@ const handlers = {
             sessionUsers.set(mySessionId, login.id);
         }
         if (switched) accountSwitched();
+        if (login) C.noticeAccount?.(login.id);   // (@api/Notices)
         yield* forgetJoinTimes();
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
@@ -743,6 +744,7 @@ const handlers = {
     RESUMED() {
         if (login || resuming) login = resuming ?? { id: undefined };
         resuming = null;
+        if (login?.id) C.noticeAccount?.(login.id);   // (@api/Notices)
     },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     // Discord sends one per server you share with the user: the same news several times.

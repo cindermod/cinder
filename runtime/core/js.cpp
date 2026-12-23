@@ -572,7 +572,8 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // iconMarker(path, svg, rgba, size, tip): marker text that draws an icon inside text ("" if
 // unavailable); tip: the text of the Tooltip around it (shown when the icon is hovered: ui/tooltip.cpp).
 // appFocused(): whether one of this process's windows is the foreground window.
-// noticeShow(id, text, button, colour) / noticeClear(id): Phoenix's notice bar (core/notice.cpp).
+// noticeShow(id, text, button, colour, account) / noticeClear(id): Phoenix's notice bar (core/notice.cpp). account: the user id
+// (a text, "0" when it isn't known) of the only account that may see it; without it, whichever account is up.
 // Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone").
 // A notice's id: a whole number from 1 to 2^53-1 (core/notice_id.h). False for anything else, which names no notice.
 static bool notice_id_arg(JSContext* ctx, JSValueConst v, uint64_t* id) {
@@ -592,7 +593,9 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     }
     int32_t colour = 0;
     JS_ToInt32(ctx, &colour, argv[3]);
-    notice_show(id, arg_str(ctx, argv[1]), arg_str(ctx, argv[2]), colour);
+    const bool own = argc > 4 && JS_IsString(argv[4]);
+    notice_show(id, arg_str(ctx, argv[1]), arg_str(ctx, argv[2]), colour, own ? NoticeStay::this_account : NoticeStay::any_account,
+                own ? strtoull(arg_str(ctx, argv[4]).c_str(), nullptr, 10) : 0);
     return JS_TRUE;
 }
 // optionState(plugin, '{"hidden":[key...],"disabled":[key...]}'): the plugin's options that a
@@ -1573,7 +1576,7 @@ void say_js_stopped() {
     std::string text = "Cinder's plugins stopped after an error. Restart Discord to turn them on again.";
     text += g_messages_guarded ? " Until then your messages aren't sent, because a plugin that checks them can't run."
                                : " Until then Cinder's commands don't work.";
-    if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, true);
+    if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, NoticeStay::each_account);
     static std::atomic<bool> said{false};
     if (!said.exchange(true)) cinder_notify("Cinder", text, [] {});
 }
@@ -2329,6 +2332,7 @@ void cinder_js_gateway_closed(const void* ws) {
     g_connections.closed(ws, plat::now_ms());
     accounts_changed();
 }
+bool cinder_js_account_connected(uint64_t id) { return id && g_connections.known(id, plat::now_ms()).connected; }
 void cinder_js_notice_scope(uint64_t a, uint64_t b) {
     static const bool on = [] { const char* v = getenv("CINDER_DIAG"); return v && *v == '1'; }();
     if (!on) return;

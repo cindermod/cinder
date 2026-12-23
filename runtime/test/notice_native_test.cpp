@@ -1,7 +1,7 @@
 // Phoenix's notice bar (core/notice.cpp) without Phoenix, with two accounts: each has a slot of its own,
 // and the bar shows the slot of the account that is up. A notice left in one account must not hide the
-// warning that stays (keep) in another, and closing one must leave the other's alone. Symbols, MinHook
-// and Phoenix's functions are stubbed below.
+// warning that stays in another, and closing one must leave the other's alone. Discord empties a slot when it likes, and
+// its own notice goes first. Symbols, MinHook, Phoenix's functions and the clock are stubbed below.
 //   sh test/notice_native_test.sh   (from runtime/; Linux)
 #include <windows.h>
 #include <MinHook.h>
@@ -13,7 +13,10 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "core/notice.h"
+static uint64_t g_now = 1000000;
+static uint64_t test_clock() { return g_now; }
+#define GetTickCount64 test_clock
+#include "core/notice.cpp"
 
 #ifdef _MSC_VER
 #define NOINLINE __declspec(noinline)
@@ -24,8 +27,6 @@
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-struct RString { uint64_t cap; const uint8_t* ptr; uint64_t len; };
-struct ShownNotice { RString text, key; };
 constexpr uint64_t kNone = 0x8000000000000000ull;
 
 // Phoenix's slots, per account scope.
@@ -34,7 +35,7 @@ static std::map<std::pair<uint64_t, uint64_t>, Shown> g_slot;
 static int g_own_dismissals = 0;
 
 static uint8_t f_get[16], f_new[16], f_dismiss[16];
-static uint8_t* g_render_ret = nullptr;
+static uint8_t* g_bar_call = nullptr;
 
 static uint64_t phoenix_get(void* out, uint64_t a, uint64_t b, void*) {
     auto it = g_slot.find({a, b});
@@ -47,7 +48,9 @@ static uint64_t phoenix_get(void* out, uint64_t a, uint64_t b, void*) {
     memcpy(out, &n, sizeof n);
     return 0;
 }
+static int g_sets = 0;
 static void phoenix_set(uint64_t a, uint64_t b, ShownNotice* v, void*) {
+    g_sets++;
     g_slot[{a, b}] = {std::string((const char*)v->text.ptr, v->text.len), std::string((const char*)v->key.ptr, v->key.len)};
 }
 static void phoenix_clear(const uint64_t* sel, uint8_t, void*) { g_slot.erase({sel[1], sel[2]}); }
@@ -79,7 +82,7 @@ uint8_t* cinder_symbol_opt(const char* name) {
     return n == "shown_notice_get" ? f_get : n == "shown_notice_set" ? (uint8_t*)&phoenix_set
          : n == "shown_notice_clear" ? (uint8_t*)&phoenix_clear : n == "string_clone" ? (uint8_t*)&phoenix_clone
          : n == "message_notice_new" ? f_new : n == "shown_notice_dismiss_click" ? f_dismiss
-         : n == "shown_notice_render_ret" ? g_render_ret : nullptr;
+         : n == "shown_notice_render_ret" ? g_bar_call : nullptr;
 }
 static std::map<void*, void*> g_hooks;
 MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
@@ -91,6 +94,8 @@ MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 void cinder_js_notice_scope(uint64_t, uint64_t) {}
+static std::vector<uint64_t> g_connected;
+bool cinder_js_account_connected(uint64_t id) { return std::find(g_connected.begin(), g_connected.end(), id) != g_connected.end(); }
 
 using get_t = uint64_t (*)(void*, uint64_t, uint64_t, void*);
 using new_t = void* (*)(void*, const char*, size_t, uint8_t, void*, void*, uint64_t, uint64_t);
@@ -103,7 +108,7 @@ static NOINLINE void renderer_get(get_t get, void* out, uint64_t a, uint64_t b) 
     uint64_t r = get(out, a, b, &app);
     g_after = g_after + r + 1;   // (keeps it a call, not a jump)
 }
-static NOINLINE uint64_t probe(void*, uint64_t, uint64_t, void*) { g_render_ret = (uint8_t*)_ReturnAddress(); return 0; }
+static NOINLINE uint64_t probe(void*, uint64_t, uint64_t, void*) { g_bar_call = (uint8_t*)_ReturnAddress(); return 0; }
 
 struct Account { uint64_t a, b; };
 static const Account A{1, 10}, B{1, 20};
@@ -145,7 +150,7 @@ static std::string events() {
 }
 
 constexpr uint64_t kWarning = UINT64_MAX;
-static void warn() { notice_show(kWarning, "stopped", "", 3, true); }
+static void warn() { notice_show(kWarning, "stopped", "", 3, NoticeStay::each_account); }
 // Nothing shown, nothing kept.
 static void reset() {
     notice_clear(kWarning);
@@ -241,11 +246,120 @@ int main() {
     CHECK(look(A).text == "stopped");
     g_slot[{A.a, A.b}] = {"Failed to launch game", ""};
     CHECK(look(A).text == "Failed to launch game");
-    CHECK(events() == std::to_string(kWarning) + " gone");
+    CHECK(events().empty());
     g_slot.erase({A.a, A.b});
     CHECK(look(A).text == "stopped");
     notice_clear(kWarning);
     CHECK(look(A).text.empty() && look(B).text.empty());
+
+    // Another server is opened: Discord empties the slot. The notice comes back, as often as that happens
+    reset();
+    notice_show(1, "one", "Open", 5);
+    CHECK(look(A).text == "one");
+    for (int i = 0; i < 40; i++) {
+        g_now += 6000;
+        g_slot.erase({A.a, A.b});
+        bar = look(A);
+        CHECK(bar.text == "one" && bar.colour == 5 && bar.button == "Open");
+    }
+    CHECK(events().empty());
+    CHECK(look(B).text.empty());   // not in the other account, whatever Discord does to its bar
+    dismiss(A);
+    CHECK(events() == "1 close");
+    g_slot.erase({A.a, A.b});
+    g_now += 60000;
+    CHECK(look(A).text.empty() && look(B).text.empty());
+
+    // A click through channels every 3 s, and one every 1.1 s, for 10 minutes: always up
+    for (uint64_t every : {3000, 1100}) {
+        reset();
+        notice_show(1, "one", "", 5);
+        CHECK(look(A).text == "one");
+        int missing = 0;
+        for (uint64_t t = 0; t < 600000; t += every) {
+            g_now += every;
+            g_slot.erase({A.a, A.b});
+            missing += look(A).text != "one";
+        }
+        CHECK(missing == 0 && events().empty());
+    }
+
+    // It is put there once, not in every frame
+    reset();
+    notice_show(1, "one", "", 5);
+    g_sets = 0;
+    look(A); look(A); look(A);
+    CHECK(g_sets == 1);
+
+    // Discord empties the slot in every frame: Cinder waits longer each time and gives up in the end
+    reset();
+    notice_show(1, "one", "", 5);
+    g_sets = 0;
+    for (int i = 0; i < 100000; i++) {   // 100 frames a second, 1000 s
+        look(A);
+        g_slot.erase({A.a, A.b});
+        g_now += 10;
+    }
+    CHECK(g_sets >= 5 && g_sets <= 12);
+    CHECK(events() == "1 gone");
+    // The next one is tried again
+    notice_show(2, "two", "", 5);
+    CHECK(look(A).text == "two");
+
+    // Discord's own notice is up: Cinder's never goes over it, and comes when it is closed
+    reset();
+    g_slot[{A.a, A.b}] = {"Failed to launch game", ""};
+    notice_show(1, "one", "", 5);
+    CHECK(look(A).text == "Failed to launch game");
+    g_slot.erase({A.a, A.b});
+    CHECK(look(A).text == "one");
+    g_slot[{A.a, A.b}] = {"Failed to launch game", ""};
+    CHECK(look(A).text == "Failed to launch game");
+    notice_clear(1);
+    g_slot.erase({A.a, A.b});
+    CHECK(look(A).text.empty() && events().empty());
+
+    // For any account: it goes along to the other one, and closed there it is closed
+    reset();
+    notice_show(1, "update", "Update now", 5, NoticeStay::any_account);
+    CHECK(look(A).text == "update");
+    CHECK(look(B).text == "update");
+    dismiss(B);
+    CHECK(events() == "1 close");
+    CHECK(look(A).text.empty() && look(B).text.empty());
+
+    // A newer one goes over it; the older one is back once that is closed
+    reset();
+    notice_show(1, "one", "", 5);
+    CHECK(look(A).text == "one");
+    notice_show(2, "two", "", 5);
+    CHECK(look(A).text == "two");
+    dismiss(A);
+    CHECK(look(A).text == "one");
+    CHECK(events() == "2 close");
+    // Two before the bar is drawn: the newer one first, and it stays there
+    reset();
+    notice_show(1, "one", "", 5);
+    notice_show(2, "two", "", 5);
+    CHECK(look(A).text == "two");
+    CHECK(look(A).text == "two");
+    dismiss(A);
+    CHECK(look(A).text == "one");
+
+    // Account 10's, while 20's bar is up: never there, as Discord goes by the id of an account that is connected
+    reset();
+    const Account C{1, 30};
+    g_connected = {10, 20};
+    notice_show(1, "private", "", 5, NoticeStay::this_account, 10);
+    CHECK(look(B).text.empty() && look(C).text.empty());
+    CHECK(look(A).text == "private");
+    g_slot.erase({A.a, A.b});
+    CHECK(look(B).text.empty() && look(C).text.empty());
+    notice_show(2, "for B", "", 5, NoticeStay::this_account, 20);
+    CHECK(look(A).text == "private");
+    CHECK(look(B).text == "for B");
+    CHECK(look(A).text == "private");
+    look(C);
 
     for (std::string* s : g_strings) delete s;
     printf("notice_native: %d checks, %d failed\n", g_checks, g_fail);
