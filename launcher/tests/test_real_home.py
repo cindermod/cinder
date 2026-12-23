@@ -16,9 +16,11 @@ def test_cinders_paths_are_in_the_temp_home():
 
 
 @pytest.mark.parametrize("name", ["Cinder", "Discord", "discordCANARY"])
-def test_the_real_folders_are_refused(name):
+def test_the_real_folders_are_refused(name, tmp_path):
+    mine = tmp_path / "mine.txt"
+    mine.write_text("fine")
     real = os.path.join(real_home.REAL, name, "cinder-test-never-written.txt")
-    for use in (lambda: open(real, "w"), lambda: open(real), lambda: os.replace(__file__, real), lambda: os.remove(real),
+    for use in (lambda: open(real, "w"), lambda: open(real), lambda: os.replace(mine, real), lambda: os.remove(real),
                 lambda: os.listdir(os.path.dirname(real)), lambda: os.open(real, os.O_CREAT | os.O_WRONLY),
                 lambda: os.mkdir(real), lambda: sqlite3.connect(real)):
         with pytest.raises(real_home.RealHome):
