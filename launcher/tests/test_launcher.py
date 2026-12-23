@@ -1719,8 +1719,8 @@ def test_the_paused_update_question_writes_an_install_request_only_on_yes(tmp_pa
             os.remove(request)
 
 
-def test_the_installer_window_offers_the_access_checkbox_where_compat_says_so(tmp_path):
-    """installer/build.py access_versions: the versions with gate: true, read by installer.cpp line by line."""
+def test_the_installer_window_knows_what_compat_says_about_access(tmp_path):
+    """installer/build.py access_versions: every version with a gate flag, read by installer.cpp line by line."""
     import importlib.util
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     spec = importlib.util.spec_from_file_location("installer_build", os.path.join(repo, "installer", "build.py"))
@@ -1730,7 +1730,7 @@ def test_the_installer_window_offers_the_access_checkbox_where_compat_says_so(tm
     compat.write_text(json.dumps({
         "windows-x86_64": {"builds": {"2.0.1": {"gate": True}, "2.0.2": {"gate": False}, "2.0.3": {}, "2.0.4": {"gate": True}}},
         "linux-x86_64": {"builds": {"2.0.5": {"gate": True}}}}))
-    assert build.access_versions(str(compat)) == "2.0.1\n2.0.4\n"
+    assert build.access_versions(str(compat)) == "2.0.1 yes\n2.0.2 no\n2.0.4 yes\n"
     build.access_versions()   # the repo's own list can be read
 
 

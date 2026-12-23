@@ -120,7 +120,7 @@ if ($script:Uni) {
 $script:Steps = New-Object System.Collections.ArrayList
 # Set-StrictMode: every script-wide value exists from the start.
 $script:Man = $null; $script:Release = $null; $script:ReleaseBuild = $null; $script:PickPhx = $null
-$script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null
+$script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
 $script:PlanTop = -1
@@ -1021,12 +1021,13 @@ function Version-Ge([string]$A, [string]$B) { return ([version]$A) -ge ([version
 
 # Compat BUILD: @{ status = ok|partial|unlisted; cinder; gate; unlisted = pause|try }
 function Compat([string]$Build) {
-    $r = @{ status = 'unlisted'; cinder = $null; gate = $false; unlisted = 'pause' }
+    $r = @{ status = 'unlisted'; cinder = $null; gate = $null; unlisted = 'pause' }   # gate $null: not known
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if (-not $d) { return $r }
     if ($d.Value.PSObject.Properties['unlisted']) { $r.unlisted = $d.Value.unlisted }
     $b = $d.Value.builds.PSObject.Properties[$Build]
-    if ($b) { $r.status = $b.Value.status; $r.cinder = $b.Value.cinder; $r.gate = [bool]$b.Value.gate }
+    if ($b) { $r.status = $b.Value.status; $r.cinder = $b.Value.cinder
+        if ($b.Value.PSObject.Properties['gate']) { $r.gate = [bool]$b.Value.gate } }
     return $r
 }
 
@@ -1314,7 +1315,8 @@ function Do-Install {
             elseif ($script:LCfg['app_access'] -is [bool] -and -not $script:LCfg['app_access']) { 'Leave' }
             else { 'Open' }
     }
-    # Whether Cinder can get past Discord's "No Access" screen on the Phoenix it will run (compat's gate)
+    # Whether Cinder can get past Discord's "No Access" screen on the Phoenix it will run (compat's gate):
+    # $true, $false, or $null when only the patcher can tell (Patch-Source says it afterwards)
     $v = if ($script:WantPhoenix) { $script:PickPhx.Version } else { $script:PhxVersion }
     $gateWorks = (Compat $v).gate
     $desk = [bool]$Desktop -or [bool]$script:Record['desktop']
@@ -1329,15 +1331,17 @@ function Do-Install {
         (Test-Path -LiteralPath (Join-Path $script:DiscordDir $script:AppExe))
     if ($fresh) {
         Gate-Note $mode $takes $regular $gateWorks
-        # asked only where the answer changes something on this version of Discord
-        if ($gateWorks -and -not $named -and -not $Yes) {
+        # not asked where the answer changes nothing on this version of Discord
+        if ($gateWorks -ne $false -and -not $named -and -not $Yes) {
+            if ($null -eq $gateWorks) { Say-Para "Cinder can't tell yet if it can change that on this version of Discord. It says so when it's done." }
             $c = Menu 'If Discord shows "No Access", should Cinder let you in?' $(if ($gate -eq 'Leave') { 2 } else { 1 }) @(
                 'Yes', 'No, leave that page as it is')
             $gate = @('Open', 'Leave')[$c - 1]
-        } elseif ($gateWorks -and $gate -eq 'Leave') { Say-Para 'Cinder leaves the "No Access" page as it is, as you chose.' }
+        } elseif ($gateWorks -ne $false -and $gate -eq 'Leave') { Say-Para 'Cinder leaves the "No Access" page as it is, as you chose.' }
     }
     $script:GateNow = $gate
-    Log "mode: $mode; gate: $gate; gate patch for $v`: $gateWorks"
+    $script:GateMaybe = $gateWorks -ne $false
+    Log "mode: $mode; gate: $gate; gate patch for $v`: $(if ($null -eq $gateWorks) { 'unknown' } else { $gateWorks })"
 
     # ---- the plan
     $script:Steps.Clear()
@@ -1386,7 +1390,7 @@ function Do-Install {
     Run-Step $sBuild { First-Build }
     End-Plan
     $how = Patch-Source
-    if ($how) { Say $how }
+    foreach ($line in $how) { Say $line }
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     $sub = if ($script:Side -ne 'stable') { "\$($script:Side)" } else { '' }
     $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder' + $sub + '\install.ps1" -Update'
@@ -1421,13 +1425,13 @@ function Do-Install {
 # Discord's access gate, said before anything is installed: Discord opens its new desktop app
 # (Phoenix) to some accounts only. Shown for every new install, also with a Phoenix the user
 # already has: an official build that was never logged in to is just as gated.
-function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, [bool]$GateWorks) {
+function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks) {
     Section 'Good to know'
     # "can't change that" only where it is true: on a build where the launcher's app-access patch
     # works (compat gate: true) the note says nothing about it: Do-Install asks.
     $t = "Cinder needs Discord's new desktop app. Only some accounts have access. " +
         "If yours isn't one of them yet, Discord shows `"No Access`" after you log in." +
-        $(if (-not $GateWorks) { " On this version of Discord, Cinder can't change that." } else { '' })
+        $(if ($GateWorks -eq $false) { " On this version of Discord, Cinder can't change that." } else { '' })
     # The regular Discord, only when there is one. Replace points its shortcuts (when there are
     # any) and discord:// links at Cinder until Cinder is uninstalled.
     if ($Regular) {
@@ -1747,7 +1751,8 @@ function First-Build {
 
 # How the first build patched Discord (docs/patch-maps.md): with a signed patch map (CINDER_MAP_URL,
 # the release's maps folder, or the hosted maps at cinder.inimi.dev) when one matches this exact
-# build, else the local scan (experimental).
+# build, else the local scan (experimental). And, where it wasn't said before, that this Discord's
+# "No Access" page can't be changed: the patcher's own answer (build.json's gate_open).
 function Patch-Source {
     if ($DryRun) {
         $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder or cinder.inimi.dev/maps" }
@@ -1760,6 +1765,9 @@ function Patch-Source {
         $info = Get-Content -LiteralPath (Join-Path $b.FullName 'build.json') -Raw | ConvertFrom-Json
     } catch { return $null }
     if (-not $info.PSObject.Properties['status'] -or $info.status -ne 'ok') { return $null }
+    if ($script:GateNow -eq 'Open' -and $script:GateMaybe -and $info.PSObject.Properties['gate_open'] -and -not $info.gate_open) {
+        '  If you see "No Access": Cinder can''t change that on this version of Discord.'
+    }
     $pm = $info.PSObject.Properties['patch_map']
     if ($pm -and $pm.Value) { return "  Cinder used the signed patch map for this Discord build ($($pm.Value.status))." }
     return '  Cinder scanned this Discord build itself (experimental: no signed patch map for it).'

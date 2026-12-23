@@ -21,8 +21,8 @@
 // The payload is an RCDATA resource (id 1) written by installer/build.py, LZMS-compressed
 // (see inflate). Unpacked it is:
 //   "CNDRPAK1", then per file: u32 path length, UTF-8 path, u64 size, bytes; a 0 length ends it.
-// RCDATA id 2 holds the version text, id 4 the Discord versions whose "No Access" page Cinder can change
-// (one per line, from install/compat.json).
+// RCDATA id 2 holds the version text, id 4 whether Cinder can change Discord's "No Access" page:
+// "<Discord version> yes|no" per line, from install/compat.json.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -75,7 +75,7 @@ constexpr const wchar_t* kDiscordDir[kChannels] = {L"Discord", L"DiscordPTB", L"
 constexpr const wchar_t* kDiscordExe[kChannels] = {L"Discord.exe", L"DiscordPTB.exe", L"DiscordCanary.exe"};
 
 // Said before anything is installed: Discord opens its new desktop app to some accounts only, and
-// on most versions of Discord Cinder cannot change that (where it can, there is a checkbox for it).
+// on most versions of Discord Cinder cannot change that (where it can, or might, there is a checkbox for it).
 // It leaves Discord's own shortcuts and links alone.
 constexpr wchar_t kGateNote[] =
     L"Cinder needs Discord's new desktop app. Only some accounts have access. "
@@ -94,8 +94,9 @@ struct State {
     std::wstring status, phoenix, installed, version;
     bool status_error = false, status_ok = false;
     bool access = true;       // let the user in where Discord shows "No Access" (launcher.json app_access)
-    bool can_access = false;  // Cinder can do that on this Discord: only then is there a checkbox for it.
-                              // Without one the last choice (on when there is none) still counts.
+    // Whether Cinder can do that on this Discord. There is no checkbox for it on a "no"; the last choice
+    // (on when there is none) still counts then. kUnknown: only the patcher can tell, while it builds.
+    enum Can { kNo, kYes, kUnknown } can_access = kNo;
     int tick = 0;   // progress animation frame while busy
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
     int channel = 0;                  // kChannelId index
@@ -182,12 +183,16 @@ std::wstring payload_version() {
     return widen(std::string((const char*)d, n));
 }
 
-// Whether Cinder can change the "No Access" page of this Discord version (the list from the build).
-bool can_change_access(const std::wstring& discord) {
+// Whether Cinder can change the "No Access" page of this Discord version, as far as this installer knows.
+State::Can can_change_access(const std::wstring& discord) {
     const uint8_t* d;
     size_t n;
-    if (discord.empty() || !resource(4, &d, &n)) return false;
-    return (L"\n" + widen(std::string((const char*)d, n))).find(L"\n" + discord + L"\n") != std::wstring::npos;
+    if (discord.empty()) return State::kNo;
+    if (!resource(4, &d, &n)) return State::kUnknown;
+    std::wstring list = L"\n" + widen(std::string((const char*)d, n)), key = L"\n" + discord + L" ";
+    size_t at = list.find(key);
+    if (at == std::wstring::npos) return State::kUnknown;
+    return list[at + key.size()] == L'y' ? State::kYes : State::kNo;
 }
 
 bool make_dirs(const std::wstring& dir) {
@@ -742,7 +747,7 @@ void draw_mark(Gdiplus::Graphics& g, int cx, int cy, int s) {
 
 bool enabled(int b) {
     if (S.busy) return false;
-    if (b == kAccess) return S.can_access;
+    if (b == kAccess) return S.can_access != State::kNo;
     if (b >= kChStable && b <= kChCanary) return S.offered[b - kChStable];
     if (b == kUninstall || b == kLaunch || b == kPurge) return !S.installed.empty();
     return true;
@@ -830,10 +835,12 @@ void paint(HWND w) {
         S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
         draw_check(g, dc, kPurge, S.purge, L"Delete local data on uninstall");
         S.btn[kAccess] = {};
-        if (S.can_access) {
+        if (S.can_access != State::kNo) {
             y += px(30);
             S.btn[kAccess] = {m, y, rc.right - m, y + px(26)};
-            draw_check(g, dc, kAccess, S.access, L"Let me in where Discord shows \"No Access\"");
+            draw_check(g, dc, kAccess, S.access, S.can_access == State::kYes
+                ? L"Let me in where Discord shows \"No Access\""
+                : L"Let me in where Discord shows \"No Access\" (if this version allows it)");
         }
         y += px(42);
 

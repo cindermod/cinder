@@ -25,11 +25,11 @@ def version():
 
 
 def access_versions(compat=os.path.join(REPO, "install", "compat.json")):
-    """The Discord versions whose "No Access" page Cinder can change, one per line: the installer shows its
-    checkbox for that only there (install.ps1 reads the same list from the release's manifest)."""
+    """"<Discord version> yes|no" per line: whether Cinder can change its "No Access" page, for the checkbox
+    in the installer's window (install.ps1 reads the same from the release's manifest)."""
     with open(compat, encoding="utf-8") as f:
         builds = json.load(f)["windows-x86_64"]["builds"]
-    return "".join(f"{v}\n" for v, b in builds.items() if b.get("gate") is True)
+    return "".join(f"{v} {'yes' if b['gate'] else 'no'}\n" for v, b in builds.items() if "gate" in b)
 
 
 def draw_icon(path):

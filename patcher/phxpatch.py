@@ -9,7 +9,7 @@ Usage:
   python phxpatch.py check  <Discord.exe>              # locate only, print plan
   python phxpatch.py patch  <Discord.exe> <out.exe>    # write patched copy
 """
-import sys, bisect, hashlib, mmap, re, struct
+import sys, bisect, functools, hashlib, mmap, re, struct
 import numpy as np
 import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
@@ -320,8 +320,15 @@ class MappedImage(Image):
             raise
         self.base = self.pe.OPTIONAL_HEADER.ImageBase
         self.secs = {s.Name.rstrip(b"\0").decode(): s for s in self.pe.sections}
+        self.size_of_image = self.pe.OPTIONAL_HEADER.SizeOfImage
+        self.text_rva, self.text_off = self.secs[".text"].VirtualAddress, self.secs[".text"].PointerToRawData
+        self.cs = Cs(CS_ARCH_X86, CS_MODE_64)
         self._funcs = None
         self._found_refs = {}
+
+    @functools.cached_property
+    def text(self):   # all of the code at once: hundreds of MB, so only for who really needs it
+        return np.frombuffer(self.data[self.text_off:self.text_off + self.secs[".text"].SizeOfRawData], dtype=np.uint8)
 
     def strings(self, text):
         s = self.secs[".rdata"]

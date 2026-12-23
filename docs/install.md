@@ -427,16 +427,18 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   not be able to change that".
   The choice is Open unless the user says otherwise:
   - install.ps1 asks "If Discord shows "No Access", should Cinder let you in?" (Yes is the default) on a
-    new install, where the manifest's `gate` flag is true. Elsewhere the answer would change nothing on
+    new install, except where the manifest's `gate` flag is false: there the answer would change nothing on
     this Discord, so it only says "can't change that". `-Gate Open|Leave` answers it; `-Yes`, `-Update` and
     `-Repair` don't ask and keep the last choice.
   - CinderInstaller.exe has the checkbox "Let me in where Discord shows "No Access"", ticked unless the
-    last choice was no. It shows it only for a Discord version with `gate: true` in `install/compat.json`
-    (`installer/build.py` puts that list into the program); without it the last choice, or yes, still
-    counts. So when the patch works on a build again, `gate: true` there is all the installers need.
+    last choice was no. It isn't there for a Discord version with `gate: false` in `install/compat.json`
+    (`installer/build.py` puts that list into the program); the last choice, or yes, still counts then.
     It hands the choice to `Cinder.exe --build-only --set-app-access on|off`, which saves it in
     `launcher.json` and, after an install.ps1 install, in `install.json`. If the build's `gate_open` is
     false, the window says that Cinder can't change that on this version of Discord.
+  - The flag is only a hint for these questions, which come before Cinder or Discord is on the PC. The
+    patcher never reads it: it asks `patch_app_access` itself. A build that isn't listed (every PTB and
+    Canary today) may work or not, so both installers ask and then say if it didn't work.
   - A signed patch map is made without this patch and is used all the same: the patcher looks for this one
     patch in Discord's program itself, which takes seconds (see [patch-maps.md](patch-maps.md)).
 - Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
