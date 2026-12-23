@@ -123,7 +123,7 @@ python tools/allmaps.py doctor --install    # offers to get it, one question eac
 ```
 
 - Python 3.11 or newer, `brotli` 1.2 or newer, and the packages in `patcher/requirements-scan.txt`.
-- For Linux maps `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`. Without it the Python scan runs, which takes minutes and more than 2 GB.
+- For Linux maps `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`, from the same source as this checkout (another one is passed over). Without it the Python scan runs, which takes minutes and more than 2 GB.
 - `doctor --install` installs Python packages for your user only, and builds `cinder-scan` when Rust is there. It never asks for admin rights.
 
 **Memory decides how many scans run at once.** A scan begins when what it needs fits beside the others, with 700 MB to spare. What it needs is what the same kind of scan took on this machine before, with the same scanner (`cinder-scan` or Python). One scan always runs, also with little memory, and the script says when that will be slow. `--jobs N` sets an upper limit.

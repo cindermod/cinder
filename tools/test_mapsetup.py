@@ -23,6 +23,7 @@ def machine(monkeypatch):
     here = {"packages": set(ms.PACKAGES), "native": "/x/cinder-scan", "cargo": "/x/cargo", "memory": (16000, 9000), "disk": 90000}
     monkeypatch.setattr(ms, "packages", lambda names=None: {n: n in here["packages"] for n in ms.PACKAGES})
     monkeypatch.setattr(ms, "native", lambda: here["native"])
+    monkeypatch.setattr(ms, "other_scanner", lambda: here.get("other", ""))
     monkeypatch.setattr(ms.mapfix, "cargo", lambda: here["cargo"])
     monkeypatch.setattr(ms.hostinfo, "memory", lambda: here["memory"])
     monkeypatch.setattr(ms.hostinfo, "disk_free", lambda path: here["disk"])
@@ -311,6 +312,12 @@ def test_ctrl_c_is_noticed_while_something_runs(what):
     assert r.returncode == 0, r.stderr
     begun, seconds = json.loads(r.stdout.splitlines()[-1])
     assert begun == (["download"] if what == "scans" else []) and seconds < 12
+
+
+def test_the_doctor_says_when_cinder_scan_is_from_other_source(machine):
+    machine |= {"native": None, "other": f"/x/cinder-scan {ms.mapplatforms.OTHER_SOURCE}"}
+    [line] = [detail for _, what, detail in ms.look("x") if what == "cinder-scan"]
+    assert line.startswith("/x/cinder-scan was built from other source than this checkout's: Linux maps") and "can be built here" in line
 
 
 def test_what_was_measured_is_kept_with_the_scanner(tmp_path, monkeypatch):
