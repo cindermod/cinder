@@ -119,6 +119,20 @@ inline bool read_frame(std::string_view s, Frame* f) {
     }
     return true;
 }
+// d.<key>, wherever and however often it is in the frame, in order: to read or change one part of a frame and leave the
+// rest, the token too, as it is. False when the frame isn't clear.
+inline bool in_d(std::string_view frame, std::string_view key, std::vector<Member>* out) {
+    Frame f;
+    out->clear();
+    if (!read_frame(frame, &f)) return false;
+    for (size_t at : f.d) {
+        std::vector<Member> v;
+        if (at >= frame.size() || frame[at] != '{') continue;   // (null, a number)
+        if (!members(frame, at, {key}, &v)) return false;
+        out->insert(out->end(), v.begin(), v.end());
+    }
+    return true;
+}
 // Which event a frame is (its own "t", not one further in), in *type: "(no t)" for a command without
 // one. False when it isn't clear; JavaScript doesn't get such a frame.
 inline bool event_type(std::string_view frame, std::string* type) {
@@ -208,6 +222,16 @@ inline bool hide_ready(std::string* text, std::string* secret) {
     secret->clear();
     return detail::hide(text, "auth_token", secret) >= 0;
 }
+// A frame's text without a new token in it: the pieces before and after each. False when the frame isn't clear.
+inline bool without_token(std::string_view frame, std::vector<std::string_view>* pieces) {
+    std::vector<Member> v;
+    pieces->clear();
+    if (!in_d(frame, "auth_token", &v)) return false;
+    size_t from = 0;
+    for (const Member& m : v) { pieces->push_back(frame.substr(from, m.at - from)); from = m.end; }
+    pieces->push_back(frame.substr(from));
+    return true;
+}
 // An event as handlers changed it, on its way to Phoenix. A handler changes what is in an event, not
 // which one it is. `came`: as Discord sent it. False: Phoenix gets that one.
 // *shown: the same event for JavaScript, where that has to be another text than Phoenix's, else "".
@@ -276,6 +300,19 @@ inline std::string plain_path(std::string_view path) {
 
 // Changes to the account itself (name, password, picture): the answer has a new token.
 inline bool route_is_account(std::string_view method, std::string_view path) { return method != "GET" && plain_path(path) == "/users/@me"; }
+// What a plugin may send there: nothing that changes how you sign in. False as well for a text that isn't a whole object.
+inline bool account_change_ok(std::string body) {
+    mend_halves(&body);
+    if (body.find('\0') != std::string::npos) return false;   // (the parser would stop there)
+    const auto j = nlohmann::json::parse(body, nullptr, false);
+    if (!j.is_object()) return false;
+    for (const auto& member : j.items()) {
+        std::string name = member.key();
+        for (char& c : name) if (c >= 'A' && c <= 'Z') c += 32;
+        for (const char* no : {"email", "email_token", "password", "new_password"}) if (name == no) return false;
+    }
+    return true;
+}
 // Routes that sign in, approve a login elsewhere, prove who is there or change how to sign in, close
 // the account, or say where the gateway is. BetterSessions reads the list of sessions, which has none of that.
 inline bool route_is_private(std::string_view method, std::string_view path) {

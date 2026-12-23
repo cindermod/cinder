@@ -58,6 +58,13 @@ int main() {
        R"({"op":2,"d":{"token":")" + T + R"(","a":"x\ufffd","b":"\ud83d\ude00","c":"\\ud83d","e":"\ufffd"}})");
     for (const char* bad : {R"({"op":2,"d":{"token":"t","a":nope}})", R"({"op":2,"d":{"token":"t"}} more)", R"({"op":2,"d":{"token":"t","a":[1,]}})"}) is("no whole answer", answered(2, bad), "refused");
 
+    // ---- a frame's text without a new token
+    std::vector<std::string_view> pieces;
+    ok("without its token", without_token(kReady, &pieces) && pieces.size() == 2 && std::string(pieces[0]) + "\"" + T + "\"" + std::string(pieces[1]) == kReady);
+    ok("... none in it: all of it", without_token(presence, &pieces) && pieces.size() == 1 && pieces[0] == presence);
+    ok("... twice", without_token(R"({"op":0,"d":{"auth_token":"a","x":1,"auth_token":"b"}})", &pieces) && pieces.size() == 3 && pieces[1] == R"(,"x":1,"auth_token":)" && pieces[2] == "}}");
+    ok("... not clear", !without_token(R"({"op":0,"d":{"auth_token":"a)", &pieces));
+
     // ---- READY
     text = kReady;
     ok("READY: a new token is found", hide_ready(&text, &secret) && secret == "\"" + T + "\"", secret);
@@ -109,6 +116,12 @@ int main() {
     ok("... its answer isn't", !key_is_logout("res:POST /auth/logout", "/auth/logout") && key_is_private("res:POST /auth/logout", "/auth/logout"));
     ok("... nor another route under its key", !key_is_logout("req:POST /auth/logout", "/auth/login"));
     ok("... a message", !key_is_private("req:POST /channels/:id/messages", "/channels/1/messages"));
+    for (const char* body : {R"({"global_name":"Alice"})", R"({"avatar":null,"bio":"my password"})", R"({"bio":"{\"password\":1}"})", R"({"bio":"half \ud83d"})", "{}"})
+        ok("a changed account: name, picture, bio", account_change_ok(body), body);
+    for (const char* body : {R"({"email":"a@example.com"})", R"({"bio":"x","password":"p"})", R"({"new_password":"p"})", R"({"email_token":"x"})", R"({"Email":"x"})", R"({"PASSWORD":"p"})", R"({"p\u0061ssword":"p"})", R"({ "a" : [1,{"b":2}] , "\u0065mail" : null })",
+                             R"({"bio":"x","bio":"y","email":"a"})", R"(["password"])", R"({"bio":"x")", R"({"bio":"x"} {"password":"p"})", R"({"bio":x,"password":"p"})", "\xef\xbb\xbf{\"password\":1}", "--b\r\n", ""})
+        ok("... not the address or the password, however it is written, nor what can't be read", !account_change_ok(body), body);
+    ok("... nor one with a NUL byte in it", !account_change_ok(std::string("{\"bio\":1}\0{\"email\":1}", 21)) && !account_change_ok(std::string("{\"bio\":1}\0", 10)));
     std::string answer = R"({"id":"1","token":"mfa.made-up_TOKEN.123","bio":"token"})";
     hide_answer(&answer);
     is("the answer to a changed account, without its token", answer, R"({"id":"1","token":"[token hidden by Cinder]","bio":"token"})");

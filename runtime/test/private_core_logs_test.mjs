@@ -65,7 +65,8 @@ const KNOWN = {
     "platform/mac/message_top_mac.cpp": ["why"],
     "platform/mac/native_page_mac.cpp": ["f.name"],
     "platform/mac/notify_mac.mm": ["what", 'err.localizedDescription.UTF8String ?: "?"', 'err ? (err.localizedDescription.UTF8String ?: "?") : ""'],
-    "platform/mac/rest_mac.cpp": ["what", "error.c_str()"],
+    // at: an offset in Discord's program, or one fixed text
+    "platform/mac/rest_mac.cpp": ["what", "at", "error.c_str()"],
     "platform/mac/settings_entry_mac.cpp": ["s"],
     "platform/mac/ui_inject_mac.cpp": ["name"],
     "plugins/alwaysTrust/native.cpp": ["fmt"],

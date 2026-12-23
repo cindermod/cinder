@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { bootCinder, bundle, check, done, ok, R } from "./harness.mjs";
 
-const REASON = "two accounts are connected";
+const REASON = "not sure yet which account this is";
 let accounts = 2, bar = true, canToast = true;
 const notices = [], cleared = [], toasts = [], logs = [], asked = [];
 const C = bootCinder({
@@ -32,7 +32,7 @@ check("two accounts", twoAccounts(), true);
 check("reading goes on, and nothing is said", [await as("A", "get"), notices.length], ["sent", 0]);
 const e = await as("A", "post");
 check("a change: refused, and the plugin can tell why", [e.twoAccounts, e.ok, e.status], [true, false, 0]);
-check("... said with the plugin's name", [notices.length, texts()[0].startsWith("A couldn't make a change: two accounts are connected or just were")], [1, true]);
+check("... said with the plugin's name", [notices.length, texts()[0].startsWith("A couldn't make a change: Cinder isn't sure yet which account this is")], [1, true]);
 await as("A", "patch"); await as("A", "del"); await as("A", "put");
 check("... once, not per try", [notices.length, toasts.length], [1, 0]);
 await as("B", "post");

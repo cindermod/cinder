@@ -9,7 +9,8 @@ const C = globalThis.__cinder;
 const N = globalThis.__native;
 const told = new Set(), listeners = new Set();
 
-// Whether changes are refused now: two accounts are connected, one of them just left, or one may be about to come.
+// Whether changes are refused now: two accounts are connected, one of them just left, or one may be
+// about to come.
 export const twoAccounts = () => N.changesHeld?.() === true;
 
 // Whether account `id` is connected, as far as Cinder knows (yes when it doesn't know).
@@ -25,11 +26,11 @@ export function onAccountsChange(fn) {
 // Says that plugin `who` (null: not known) couldn't do something. text: in its own words, else a general one.
 // In the notice bar, or as a toast where there is none, or while another notice is in it.
 export function tellRefused(who, text) {
-    text ??= `${who ?? "A plugin"} couldn't make a change: two accounts are connected or just were, and Cinder can't tell yet for which one it would be. It works again soon after only one is left.`;
+    text ??= `${who ?? "A plugin"} couldn't make a change: Cinder isn't sure yet which account this is. That happens while you sign in or while two accounts are connected, and ends soon after.`;
     const key = `${who}\n${text}`;
     if (told.has(key)) return;
     told.add(key);
-    console.warn(`two accounts are connected: a change by ${who ?? "a plugin"} was not made`);
+    console.warn(`not sure yet which account this is: a change by ${who ?? "a plugin"} was not made`);
     C.runAs(null, () => {
         let shown = false;
         showNotice({ message: text, color: NoticeColors.DANGER, toast: true, twoAccounts: true, onShown() { shown = true; } });

@@ -138,6 +138,24 @@ long long frame_seq(const uint8_t* p, size_t len) {
     return any ? v : -1;
 }
 
+// Tells one frame's text from another's, but for a new login token in it, which isn't read. Only kept for the frame
+// before, never logged. False when the frame isn't clear.
+bool frame_hash(const uint8_t* ptr, size_t len, uint64_t* hash) {
+    std::vector<std::string_view> pieces;
+    if (!token_guard::without_token({(const char*)ptr, len}, &pieces)) return false;
+    uint64_t h = 0, w;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 32; };
+    for (std::string_view s : pieces) {
+        mix(s.size());
+        for (; s.size() >= sizeof w; s.remove_prefix(sizeof w)) { memcpy(&w, s.data(), sizeof w); mix(w); }
+        w = 0;
+        if (!s.empty()) memcpy(&w, s.data(), s.size());
+        mix(w);
+    }
+    *hash = h;
+    return true;
+}
+
 const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
     bool clear = false;
     std::string name = event_name(ptr, len, &clear);
@@ -174,18 +192,22 @@ const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
 }
 
 // Phoenix checks some frames twice (on Linux, frames over 1 MiB pass two from_utf8 sites): the
-// same dispatch again (same sequence number and size, right after) is not handed to plugins a
-// second time but gets the same answer, so a rewrite applies to whichever parse Phoenix keeps.
+// same dispatch again (the same text but for a new login token, right after) is not handed to plugins a second time but gets
+// the same answer, so a rewrite applies to whichever parse Phoenix keeps. The parsers don't say which
+// connection a frame came over: two accounts' READYs can have the same number and size, not the same text.
 const std::string* on_frame(const uint8_t* ptr, size_t len) {
     if (g_injecting) return nullptr;   // our own frame: already in its final form
     static std::mutex mu;
     static long long last_seq = -1;
     static size_t last_len = 0;
+    static uint64_t last_hash = 0;
     static const std::string* last_repl = nullptr;
     long long seq = frame_seq(ptr, len);
+    uint64_t hash = 0;
+    if (seq > 0 && !frame_hash(ptr, len, &hash)) seq = -1;
     if (seq > 0) {
         std::lock_guard<std::mutex> lk(mu);
-        if (seq == last_seq && len == last_len) return last_repl;
+        if (seq == last_seq && len == last_len && hash == last_hash) return last_repl;
     }
     const std::string* r;
     if (g_diag) {
@@ -201,7 +223,7 @@ const std::string* on_frame(const uint8_t* ptr, size_t len) {
     }
     if (seq > 0) {
         std::lock_guard<std::mutex> lk(mu);
-        last_seq = seq; last_len = len; last_repl = r;
+        last_seq = seq; last_len = len; last_hash = hash; last_repl = r;
     }
     return r;
 }
@@ -218,7 +240,7 @@ void cinder_gateway_identify_watched() {
     g_ask.compare_exchange_strong(unknown, (int)SessionAsk::none);
 }
 void cinder_gateway_identify_sent(const uint8_t* text, size_t len) {
-    const SessionAsk a = identify_asks(std::string((const char*)text, len));
+    const SessionAsk a = identify_asks({(const char*)text, len});
     g_ask = (int)a;
     const uint64_t in = g_hooks_in_ms.load(), now = plat::now_ms();
     vp_log("gateway out: IDENTIFY %s, %llu ms after the gateway hooks went in", a == SessionAsk::all ? "asks for everything" : "keeps the cached versions",

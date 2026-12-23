@@ -12,6 +12,7 @@
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -25,6 +26,7 @@
 #include "core/request_opts.h"
 #include "core/rest.h"
 #include "core/http_url.h"
+#include "core/platform.h"
 #include "core/symbols.h"
 #include "core/log.h"
 #include "core/log_clean.h"
@@ -63,7 +65,7 @@ struct Job {
     std::string path, body;
     RestDone done;
     std::string content_type;   // "" for JSON; read by Phoenix while the request runs
-    uint64_t may_change = 0;
+    uint64_t may_change = 0, asked_ms = 0;
 };
 // Never freed: a detached thread still waits on the condition variable when the process exits,
 // and on Linux exit() runs static destructors; destroying a condition variable that has a waiter
@@ -213,39 +215,45 @@ bool take_body(int64_t* out, std::string* body) {
 void finish(Job& j, int status, std::string body, std::string error) {
     if (j.done) j.done(status, std::move(body), std::move(error));
 }
+bool finished(Job& j, int status, std::string body, std::string error) {
+    finish(j, status, std::move(body), std::move(error));
+    return true;
+}
 
-void run(Job& j) {
-    if (g_broken) return finish(j, 0, {}, "REST is off after an earlier failure");
-    if (!g_client.load()) return finish(j, 0, {}, "Phoenix has not sent a request yet");
-    if (g_get_only && j.method != 1) return finish(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
+// False: nothing was done, as an account began to sign in just now.
+bool run(Job& j) {
+    if (g_broken) return finished(j, 0, {}, "REST is off after an earlier failure");
+    if (!g_client.load()) return finished(j, 0, {}, "Phoenix has not sent a request yet");
+    if (g_get_only && j.method != 1) return finished(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
     uint8_t method[24] = {};
     method[0] = (uint8_t)j.method;
     uint8_t* opts = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, g_opts_size);
-    if (!opts) return finish(j, 0, {}, "out of memory");
+    if (!opts) return finished(j, 0, {}, "out of memory");
     default_opts(opts);
     if (!j.body.empty() && !set_body(opts, j.body, j.content_type)) {
         HeapFree(GetProcessHeap(), 0, opts);
-        return finish(j, 0, {}, "no body support");
+        return finished(j, 0, {}, "no body support");
     }
     // What the request reads the client through (rest_request's &Client): it keeps this address, and reads it at every poll
     // and try. So each request has its own, which rest_capture doesn't change, and it lives as long as the request: that is
     // polled and freed here, and one that faulted is never touched again.
     void* client;
-    bool held;
+    ChangeTurn turn;
     {
         std::lock_guard<std::mutex> lk(g_capture_mu);
         client = g_client.load();
-        held = j.may_change && j.may_change != cinder_js_may_change();   // it waited, and the accounts changed meanwhile
+        turn = rest_turn(j, plat::now_ms());   // (it waited, and the accounts may have changed meanwhile)
     }
-    if (held) {
+    if (turn != ChangeTurn::go) {
         HeapFree(GetProcessHeap(), 0, opts);
-        return finish(j, 0, {}, kRestHeld);
+        if (turn == ChangeTurn::wait) return false;
+        return finished(j, 0, {}, kRestHeld);
     }
     uint8_t* fut = safe_request(&client, method, j.path, opts);
     if (!fut) {
         g_broken = true;
         vp_log("rest: rest_request faulted, REST off");
-        return finish(j, 0, {}, "request failed");
+        return finished(j, 0, {}, "request failed");
     }
     int64_t out[0x12] = {};
     ULONGLONG deadline = GetTickCount64() + 30000;
@@ -284,7 +292,7 @@ void run(Job& j) {
     HeapFree(GetProcessHeap(), 0, opts);   // after the future: it borrowed opts
     vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
            error.empty() ? "" : ", ", error.c_str());
-    finish(j, status, std::move(body), std::move(error));
+    return finished(j, status, std::move(body), std::move(error));
 }
 
 DWORD WINAPI worker(LPVOID) {
@@ -301,11 +309,16 @@ DWORD WINAPI worker(LPVOID) {
         Job j;
         {
             std::unique_lock<std::mutex> lk(jobq().mu);
-            jobq().cv.wait(lk, [] { return !jobq().jobs.empty(); });
-            j = std::move(jobq().jobs.front());
-            jobq().jobs.pop_front();
+            std::deque<Job>& jobs = jobq().jobs;
+            size_t i;
+            while (jobq().cv.wait(lk, [&] { return !jobs.empty(); }), (i = rest_next(jobs, plat::now_ms())) == jobs.size())
+                jobq().cv.wait_for(lk, std::chrono::milliseconds(50));   // all of them wait for a login
+            j = std::move(jobs[i]);
+            jobs.erase(jobs.begin() + (std::ptrdiff_t)i);
         }
-        run(j);
+        if (run(j)) continue;
+        std::lock_guard<std::mutex> lk(jobq().mu);
+        jobq().jobs.push_front(std::move(j));
     }
 }
 
@@ -389,6 +402,6 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
         if (done) done(0, {}, "too many requests queued");
         return;
     }
-    jobq().jobs.push_back({method, path, body, std::move(done), content_type, may_change});
+    jobq().jobs.push_back({method, path, body, std::move(done), content_type, may_change, plat::now_ms()});
     jobq().cv.notify_one();
 }

@@ -12,6 +12,7 @@
 //                      fallback (off by default, other people's messages only) still writes it;
 //                      msglog_guard_outgoing takes such text out of outgoing message bodies.
 // Everything happens on frames Discord already sent us; nothing is sent back.
+#include "core/token_guard.h"
 #include "core/session_marker.h"
 #include "core/deferred.h"
 #include <memory>
@@ -628,7 +629,10 @@ static void queue_frame(const std::string& t, const uint8_t* p, size_t n) {
     cinder_defer([t, q] {
         // Out of the queue once handled, however that ends (jobs run in order, so it is the first).
         struct Done { ~Done() { std::lock_guard<std::mutex> lk(g_queued_mu); g_queued.pop_front(); } } done;
-        if (t == "READY" || t == "GUILD_CREATE") read_servers(t, q->frame);
+        if (t == "READY") {   // without the token that may be in it, which this has no use for
+            std::string frame = q->frame, secret;
+            read_servers(t, token_guard::hide_ready(&frame, &secret) ? frame : std::string());
+        } else if (t == "GUILD_CREATE") read_servers(t, q->frame);
         else handle(t, json::parse(q->frame, nullptr, false));
     });
 }

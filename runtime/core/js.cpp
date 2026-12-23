@@ -867,9 +867,9 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 Connections& g_connections = *new Connections;
 
 // changesHeld(): whether rest() refuses changes, as two accounts are connected, one just left, or one may be
-// about to come (core/connections.h).
+// about to come (core/connections.h). Not while an account signs in: a change waits for that (core/rest.h).
 // __cinder.accountsChanged() when that or the accounts change.
-JSValue n_changes_held(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, !g_connections.may_change(plat::now_ms())); }
+JSValue n_changes_held(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, !g_connections.may_ask(plat::now_ms())); }
 
 // accountConnected(id): whether that account is; true as well when a connection's account isn't known.
 JSValue n_account_connected(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -892,14 +892,18 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         post([id] { call_cinder("restDone", {id, "0", "", "plugins can't use Discord's sign-in routes"}); });
         return JS_TRUE;
     }
+    const bool account = token_guard::route_is_account(method, path);
+    if (account && !token_guard::account_change_ok(arg_bytes(ctx, argv[3]))) {
+        post([id] { call_cinder("restDone", {id, "0", "", "plugins can't change your email address or password"}); });
+        return JS_TRUE;
+    }
     // A change would go out as whichever account Phoenix's REST client is for, and Cinder can't tell which one is shown.
     // Reading goes on. js/cinder/rest.js says it.
-    const uint64_t may_change = method == "GET" ? 0 : g_connections.may_change(plat::now_ms());
+    const uint64_t may_change = method == "GET" ? 0 : g_connections.may_ask(plat::now_ms());
     if (method != "GET" && !may_change) {
         post([id] { call_cinder("restDone", {id, "0", "", kRestHeld}); });
         return JS_TRUE;
     }
-    const bool account = token_guard::route_is_account(method, path);
     cinder_rest(tag, path, arg_bytes(ctx, argv[3]), [id, account](int status, std::string body, std::string error) {
         if (account) token_guard::hide_answer(&body);
         post([id, status, body = std::move(body), error = std::move(error)] {
@@ -2093,7 +2097,8 @@ static void accounts_changed() {
     const Held held = g_connections.held(plat::now_ms());
     const int n = g_connections.accounts();
     if (n == last_n && held == last) return;
-    if (held != Held::no || last != Held::no)
+    if (held == Held::signs_in) vp_log("gateway: an account signs in, plugins' changes wait until Discord says which");
+    else if (held != Held::no || last != Held::no)
         vp_log("gateway: %d accounts connected, plugins %s", n, held == Held::no ? "can change things" : held == Held::two ? "can read but not change anything"
                : held == Held::left ? "can read but not change anything until Discord's next own request"
                : "can read but not change anything for now: Discord's requests go out with another REST client than before");
@@ -2101,7 +2106,10 @@ static void accounts_changed() {
     last = held;
     post([] { call_cinder("accountsChanged", {}); });
 }
-uint64_t cinder_js_may_change() { return g_connections.may_change(plat::now_ms()); }
+ChangeTurn cinder_js_change_turn(uint64_t number) {
+    const Connections::Turn turn = g_connections.turn(number, plat::now_ms());
+    return turn == Connections::Turn::go ? ChangeTurn::go : turn == Connections::Turn::wait ? ChangeTurn::wait : ChangeTurn::refused;
+}
 uint64_t cinder_js_accounts_epoch() { return g_connections.epoch(); }
 void cinder_js_rest_client_seen(uint64_t since, const void* client) {
     g_connections.client_seen(since, client, plat::now_ms());
@@ -2269,7 +2277,10 @@ static bool wanted_now(const std::string& type) {
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
     shown->clear();
     bool ready = js_carries_session(type), held = ready && g_startup.running();
-    if (type == "READY" && !g_connections.ready()) cinder_js_presence_unchecked(2, "its login wasn't seen");
+    if (type == "READY") {   // (before anything that waits: changes wait for it)
+        if (!g_connections.ready({(const char*)frame, len})) cinder_js_presence_unchecked(2, "its login wasn't seen");
+        accounts_changed();
+    }
     if (!g_ctx && !held) return {};   // (held: JS is still being set up, READY waits for it below)
     bool rewrites = false;
     if (!held) {

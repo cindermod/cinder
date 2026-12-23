@@ -11,7 +11,11 @@ static void check(const char* name, bool ok) { total++; if (!ok) bad++; printf("
 static Connections g_who;
 static uint64_t g_now = 1000;
 void vp_log(const char*, ...) {}
-uint64_t cinder_js_may_change() { return g_who.may_change(g_now); }
+ChangeTurn cinder_js_change_turn(uint64_t number) {
+    const Connections::Turn turn = g_who.turn(number, g_now);
+    return turn == Connections::Turn::go ? ChangeTurn::go : turn == Connections::Turn::wait ? ChangeTurn::wait : ChangeTurn::refused;
+}
+namespace plat { uint64_t now_ms() { return g_now; } }
 uint64_t cinder_js_accounts_epoch() { return g_who.epoch(); }
 void cinder_js_rest_client_seen(uint64_t since, const void* client) { g_who.client_seen(since, client, g_now); }
 const void* cinder_bytes_static_vtable() { static int v; return &v; }
@@ -66,21 +70,24 @@ uint8_t* cinder_symbol(const char* n) {
 
 static int g_status;
 static std::string g_error;
-static void change(uint64_t number) {
-    Job j{4, "/channels/1", "", [](int status, std::string, std::string error) { g_status = status; g_error = error; }, "", number};
+static bool change(uint64_t number, uint64_t asked = 1000) {   // false: it has to wait
+    Job j{4, "/channels/1", "", [](int status, std::string, std::string error) { g_status = status; g_error = error; }, "", number, asked};
     g_started = 0; g_read[0] = g_read[1] = g_read[2] = g_dropped = 0;
-    run(j);
+    g_status = -1; g_error.clear();
+    return run(j);
 }
 static bool all_as(int name) { return g_read[0] == name && g_read[1] == name && g_read[2] == name && g_dropped == name; }
 
 int main() {
-    static const char one[] = "{\"op\":2,\"d\":{\"token\":\"MTAwMDAwMDAwMDAwMDAwMDAx.x.y\"}}", two[] = "{\"op\":2,\"d\":{\"token\":\"MTAwMDAwMDAwMDAwMDAwMDAy.x.y\"}}";
+    static const char login[] = "{\"op\":2,\"d\":{\"token\":\"x\"}}";
+    auto ready = [](const char* id) { g_who.ready(std::string("{\"t\":\"READY\",\"s\":1,\"op\":0,\"d\":{\"user\":{\"id\":\"") + id + "\"},\"session_id\":\"s" + id + "\"}}"); };
     static int ws[2];
     rest_install();
-    g_who.sent(ws, 2, one, sizeof one - 1, g_now);
+    g_who.sent(ws, 2, login, sizeof login - 1, g_now);
+    ready("100000000000000001");
     phoenix_asks(&g_a);
     check("ready, with the first client", g_ready && g_client.load() == &g_a && g_a.count == 2);
-    uint64_t number = cinder_js_may_change();
+    uint64_t number = g_who.may_ask(g_now);
     change(number);
     check("a change goes out", g_status == 204 && g_started == 1 && all_as(1));
 
@@ -94,15 +101,28 @@ int main() {
     // Nobody signed in for that client (a second account before its login).
     change(number);
     check("a change that waited meanwhile isn't sent", g_started == 0 && g_error == kRestHeld);
-    check("... nor is a new one", cinder_js_may_change() == 0);
+    check("... nor is a new one", g_who.may_ask(g_now) == 0);
     phoenix_asks(&g_a);
     change(number);
     check("the first client is back: sent, with that one", g_status == 204 && all_as(1));
-    phoenix_asks(&g_b);
-    g_who.sent(ws + 1, 2, two, sizeof two - 1, g_now);
+
+    // An account signs in, and nobody knows yet whose login it is.
+    g_who.sent(ws + 1, 2, login, sizeof login - 1, g_now);
+    check("a login without its READY: a change waits, and nothing was sent or refused", !change(number, g_now) && g_started == 0 && g_status == -1);
+    std::deque<Job> jobs;
+    jobs.push_back({4, "/a", "", {}, "", number, g_now});
+    jobs.push_back({1, "/b", "", {}, "", 0, g_now});
+    check("... reading goes before it", rest_next(jobs, g_now) == 1);
+    jobs.pop_back();
+    check("... alone: nothing to do now", rest_next(jobs, g_now) == 1);
+    check("... at most ten seconds, then it is refused", rest_next(jobs, g_now + kSignInWaitMs) == 0 && change(number, g_now - kSignInWaitMs) && g_started == 0 && g_error == kRestHeld);
+    ready("100000000000000001");
+    check("it was the same account: sent", change(number, g_now) && g_started == 1 && g_status == 204);
+    g_who.sent(ws, 2, login, sizeof login - 1, g_now);
+    check("another login: it waits", !change(number, g_now));
+    ready("100000000000000002");
     phoenix_asks(&g_a);
-    change(number);
-    check("the second account signed in: not sent, whichever client", g_started == 0 && g_error == kRestHeld);
+    check("it was a second account: refused, whichever client", change(number, g_now) && g_started == 0 && g_error == kRestHeld);
     change(0);
     check("reading goes on", g_started == 1 && g_status == 204);
     printf("%d/%d passed\n", total - bad, total);
