@@ -1710,6 +1710,8 @@ function Install-Phoenix([string]$Package) {
         if ((Is-There $dest) -and (Discord-Runs $dest) -ne $false) { throw "Discord is open, and it runs from $dest or may do so. Close it, then try again" }
         Remove-Whole $dest $target
         Remove-Whole $part $target
+        # (first: without it, what a power cut leaves here would count as somebody's, and the next run would stop at it)
+        if (-not (Is-There (Join-Path $target '.cinder-phoenix'))) { [IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix'), "$($o.Version)`n$($o.Channel)`n") }
         # (it can come from another drive, file by file: only a whole one gets the name that counts)
         try { Move-Item -LiteralPath $un $part; Move-Whole $part $dest } catch { $why = $_; Remove-Unused $part $target; throw $why }
         [IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix'), "$($o.Version)`n$($o.Channel)`n")

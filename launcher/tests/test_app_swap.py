@@ -164,3 +164,27 @@ def test_what_is_not_two_halves_stays(run, tmp_path, what):
     assert tree(home) == before
     if what == "a link":
         os.rmdir(home / "app" / "linked")
+
+
+PHOENIX = r"""
+function Expand-Brotli { }; function Remove-OldBuilds { }; function App-Exe { 'Discord.exe' }; function Discord-Runs { $false }
+function Start-Process { }; function Get-Place { New-Object IO.MemoryStream }
+function Wait-Process-Ticking { [IO.File]::WriteAllText("$env:T_TOP\work\phoenix-unpacked\Discord.exe", 'new') }
+$DryRun = $false; $script:Work = "$env:T_TOP\work"; $script:OwnDir = "$env:T_TOP\Discord"; $script:PickPhx = @{ Version = '2.0.9'; Channel = 'stable' }
+. ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Install-Phoenix' }, $true).Extent.Text))
+function Remove-Whole([string]$Path) { if (Is-There $Path) { [IO.Directory]::Move($Path, "$env:T_TOP\gone") } }
+"""
+
+
+def test_a_first_download_that_was_cut_off_is_no_reason_to_stop(run, tmp_path):
+    """Without the marker, what it left counts as somebody's, and every next run stops at it."""
+    said = run(PHOENIX + "function Move-Whole { [Environment]::Exit(0) }; Install-Phoenix x")   # (as when the power goes)
+    assert "done" not in said and sorted(os.listdir(tmp_path / "Discord")) == [".cinder-phoenix", "phoenix-2.0.9.partial"], said
+    said = run(PHOENIX + "Install-Phoenix x")
+    assert "done" in said, said
+    assert tree(tmp_path / "Discord") == {".cinder-phoenix": "2.0.9\nstable\n", "install-state/phoenix.toml": 'next = "2.0.9"\n', "phoenix-2.0.9/Discord.exe": "new"}
+
+
+def test_a_folder_with_other_files_gets_no_download(run, tmp_path):
+    put(tmp_path / "Discord", "mine.txt")
+    assert "contains other files" in run(PHOENIX + "Install-Phoenix x") and tree(tmp_path / "Discord") == {"mine.txt": "Discord: mine.txt"}
