@@ -59,6 +59,7 @@ LINES = {
         "text": (("inline icons: paint_line hook ",), ("icons in text are left blank",)),
         "modals": (("modal: ready",), ("modals off",)),
         "menu": (hooks("message_menu_entry_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
+        "toasts": (("toast: hook ",), ("toasts are logged only",)),
     },
     "osx": {
         "settings": (ENTRY + ("settings entry: pages ",), ("no Cinder category",)),

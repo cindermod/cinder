@@ -89,6 +89,7 @@ NEEDS = {
         "version": f"ui_site_settings_footer {LINUX}",
         "text": "paint_line paint_svg #text_run_size",
         "menu": "message_menu_entry_item+message_menu_collect #menu_ctx_message",
+        "toasts": "toast_show theme_current smol_str_new",
         "modals": f"{MODALS} window_request_frame",
     },
     ("osx", "arm64"): {
@@ -105,7 +106,7 @@ NEEDS = {
     },
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
-NOT_YET = {("linux", "x64"): {"toasts": "toast_show", "notices": "shown_notice_get",
+NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get",
                                "requests": "rest_request", "events": "gateway_ws_next"},
            ("osx", "arm64"): {"modals": "modal_open"}}
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
