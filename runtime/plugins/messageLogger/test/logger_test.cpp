@@ -9,13 +9,26 @@
 #include <windows.h>
 #include <algorithm>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <future>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include "core/log.h"
-void vp_log(const char*, ...) {}
+static std::mutex g_said_mu;
+static std::vector<std::string> g_said;   // the lines about settings
+void vp_log(const char* fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    std::lock_guard<std::mutex> lk(g_said_mu);
+    if (strstr(buf, "can't be read")) g_said.push_back(buf);
+}
 using json = nlohmann::json;
 static int fails = 0;
 static std::string feed(const char* t, const std::string& frame) {
@@ -473,6 +486,18 @@ int main() {
         check(logged(R"("ignoreUsers":"","ignoreSelf":false)", "41") && !logged(R"("ignoreSelf":true)", "41"), "readable ones count as saved");
     }
 
+    // The log names each of them once, not at every message, and never what was saved.
+    {
+        std::lock_guard<std::mutex> lk(g_said_mu);
+        for (const char* key : {"ignoreUsers", "ignoreChannels", "ignoreGuilds", "ignoreSelf"}) {
+            int n = 0;
+            for (const std::string& l : g_said) n += l.find(key) != std::string::npos;
+            check(n == 1, (std::string("the log says once that it can't be read: ") + key).c_str());
+        }
+        bool value = false;
+        for (const std::string& l : g_said) value |= l.find("99") != std::string::npos || l.find("800") != std::string::npos;
+        check(g_said.size() == 4 && !value, "... and nothing of what is in it");
+    }
     settings(R"("logToFile":true)");
     create("995", "44", "before");
     edit("995", "44", "after");

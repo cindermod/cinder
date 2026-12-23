@@ -5,10 +5,13 @@ import fs from "node:fs";
 import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const stored = new Map(), sets = [], lines = [];
-const saved = (plugin, values) => { stored.clear(); for (const [k, v] of Object.entries(values)) stored.set(`${plugin}.${k}`, JSON.stringify(v)); };
+// The core keeps an object's keys sorted, so a value comes back in another order than it was saved in.
+const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
+const core = v => JSON.stringify(sorted(v));
+const saved = (plugin, values) => { stored.clear(); for (const [k, v] of Object.entries(values)) stored.set(`${plugin}.${k}`, core(v)); };
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, log: (level, text) => lines.push(`${level} ${text}`),
-    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => { sets.push(`${p}.${k}`); stored.set(`${p}.${k}`, v); return true; },
+    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => { sets.push(`${p}.${k}`); stored.set(`${p}.${k}`, core(JSON.parse(v))); return true; },
     pluginSettings: p => {
         const all = [...stored].filter(([k]) => k.startsWith(`${p}.`)).map(([k, v]) => [k.slice(p.length + 1), JSON.parse(v)]);
         return all.length ? JSON.stringify(Object.fromEntries(all)) : undefined;
@@ -30,12 +33,12 @@ cases.forEach((c, i) => {
     C.definePlugin({ name, description: "", authors: [], settings });
     for (const v of c.fits) {
         saved(name, { o: v, safe: v });
-        check(`type ${c.type}: ${show(v)} is read`, [settings.store.o, settings.store.safe, S.Settings.plugins[name].o], [v, v, v]);
+        check(`type ${c.type}: ${show(v)} is read`, [settings.store.o, settings.store.safe, S.Settings.plugins[name].o], [v, v, v], core);
     }
     for (const v of c.odd) {
         saved(name, { o: v, safe: v });
         check(`type ${c.type}: ${show(v)} is not`, [settings.store.o, settings.store.safe, S.Settings.plugins[name].o], ["the default", null, "the default"]);
-        check("... and stays in the file", stored.get(`${name}.o`), JSON.stringify(v));
+        check("... and stays in the file", stored.get(`${name}.o`), core(v));
     }
     saved(name, { o: null, safe: null });
     check(`type ${c.type}: null is as if never set`, [settings.store.o, settings.store.safe], ["the default", "the default"]);
@@ -44,6 +47,22 @@ saved("Kind0", {});
 check("never set: undefined in Settings.plugins, as before", show(S.Settings.plugins.Kind0.o), "undefined");
 saved("Elsewhere", { o: "x" });
 check("a plugin or a key nobody defined is read as it is", S.Settings.plugins.Elsewhere.o, "x");
+
+// Written by the plugin, as one of its choices is there: read again, it is that choice.
+{
+    const big = { w: 3, h: 4 }, loop = {};
+    loop.loop = loop;
+    const settings = S.definePluginSettings({
+        size: { type: 4, description: "", options: [{ label: "none", value: null, default: true }, { label: "itself", value: loop }, { label: "big", value: big }] },
+    });
+    C.definePlugin({ name: "Sizes", description: "", authors: [], settings });
+    saved("Sizes", {});
+    settings.store.size = big;
+    check("the core sorts its keys", stored.get("Sizes.size"), '{"h":4,"w":3}');
+    check("an object choice stays chosen", tried(() => settings.store.size), big, core);
+    saved("Sizes", { size: { w: 3, h: 5 } });
+    check("another object isn't it", show(tried(() => settings.store.size)), "null");
+}
 
 // ---- a plugin of the user's own, with choices that JSON has no form for (describe_test.mjs)
 {
@@ -144,6 +163,6 @@ saved("GameActivityToggle", { showCurrentGame: "a private text" });
 for (let i = 0; i < 3; i++) void Toggle.settings.store.showCurrentGame;
 ok("the log names the setting", lines.filter(l => l.includes("GameActivityToggle") && l.includes("showCurrentGame")).length === 1, lines.filter(l => l.includes("showCurrentGame")).join(" | "));
 ok("... and not what was saved", !lines.some(l => l.includes("private text")));
-check("reading writes nothing", sets.filter(k => !/^Kind0\.|^Before\./.test(k)), []);
+check("reading writes nothing", sets.filter(k => !/^Kind0\.|^Before\.|^Sizes\./.test(k)), []);
 
 done();

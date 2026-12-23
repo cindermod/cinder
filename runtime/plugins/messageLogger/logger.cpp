@@ -86,12 +86,20 @@ bool opt(const char* key, bool def) { return cinder_setting_bool("MessageLogger"
 bool log_deletes() { return opt("logDeletes", opt("showDeleted", true)); }
 bool log_edits() { return opt("logEdits", true); }
 bool edits_in_content() { return opt("editsInContent", false); }
+// Says once per start that an ignore setting can't be read: else nobody sees why nothing is logged. Never its value.
+void say_unreadable(const char* key) {
+    static std::mutex mu;
+    static std::unordered_set<std::string> said;
+    std::lock_guard<std::mutex> lk(mu);
+    if (said.insert(key).second) vp_log("msglog: what is saved for MessageLogger.%s can't be read, so all it could mean is ignored", key);
+}
 // Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids. A saved list that can't be
 // read lists everyone: who should have been ignored isn't known, and logging them can't be taken back.
 bool listed(const char* key, const std::string& id) {
     if (id.empty()) return false;
     json v = cinder_setting_raw("MessageLogger", key);
-    if (!v.is_string()) return !v.is_null();
+    if (v.is_null()) return false;
+    if (!v.is_string()) { say_unreadable(key); return true; }
     const std::string s = v.get<std::string>();
     size_t pos = 0;
     while (pos <= s.size()) {
@@ -235,7 +243,9 @@ std::string parent_of(const std::string& channel) {
 
 bool ignores_self() {   // (one that can't be read counts as on)
     json v = cinder_setting_raw("MessageLogger", "ignoreSelf");
-    return v.is_boolean() ? v.get<bool>() : !v.is_null();
+    if (v.is_boolean() || v.is_null()) return v == true;
+    say_unreadable("ignoreSelf");
+    return true;
 }
 
 // Vencord's ignore settings. ignoreSelf (default false): the user's own messages get their edit

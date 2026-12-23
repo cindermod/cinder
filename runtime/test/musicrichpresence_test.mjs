@@ -137,6 +137,9 @@ s.hideWithActivity = true;
 await updatePresence();
 check("hidden with any other activity", names(send([{ name: "Game", type: 0 }])), ["Game"]);
 check("a custom status isn't one", send([custom]).length, 2);
+s.hideWithActivity = "false";   // saved as something that is neither on nor off: hidden, rather than shown to others
+await updatePresence();
+check("... and when that can't be read", names(send([{ name: "Game", type: 0 }])), ["Game"]);
 s.hideWithActivity = false;
 
 // ---- Settings of the activity ----

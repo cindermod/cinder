@@ -707,7 +707,7 @@ static void odd(const std::filesystem::path& path) {
         save("Kind", "o", nullptr);
         CHECK(cinder_setting("Kind", "o").is_null());   // as if never set
     }
-    CHECK(kinds == 7);
+    CHECK(kinds == 8);
 
     // a switch read with a default of the reader's: the option's counts
     PluginDef sw{};

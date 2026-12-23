@@ -788,9 +788,15 @@
     // Whether a saved value can be this option's (core/plugins.h option_fits says the same of a native reader's;
     // test/odd_settings.json has the cases). Text for a switch, a choice that is gone: settings.json can be edited, or
     // from another version. A kind without a type (CUSTOM, BIGINT, COMPONENT) is the plugin's own to check.
-    const choiceIs = (choice, value) => choice === value
-        || (typeof choice === "bigint" ? String(choice) === value   // (describe() names it so on the settings page)
-            : typeof value === "object" && JSON.stringify(choice) === JSON.stringify(value));
+    // The core sorts an object's keys, so their order says nothing.
+    const sameJson = (a, b) => a === b || (!!a && !!b && typeof a === "object" && typeof b === "object" && Array.isArray(a) === Array.isArray(b)
+        && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && sameJson(a[k], b[k])));
+    function choiceIs(choice, value) {
+        if (choice === value) return true;
+        if (typeof choice === "bigint") return String(choice) === value;   // (describe() names it so on the settings page)
+        if (!choice || typeof choice !== "object" || typeof value !== "object") return false;
+        try { return sameJson(JSON.parse(JSON.stringify(choice)), value); } catch { return false; }   // (one that contains itself is never saved)
+    }
     function optionFits(def, value) {
         switch (def?.type) {
             case OptionType.STRING: return typeof value === "string";
