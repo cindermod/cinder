@@ -47,7 +47,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "activities canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url welcome",
+        "cinder": "activities canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url userplugins welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -854,6 +854,12 @@
     // Plugins defined while a reload runs (CINDER_JS_DIR, core/js.cpp): a definition under a name
     // already taken replaces that plugin, stopped first, in its place in the load order.
     let reloading = null;
+    // Plugins from the user plugins folder. They are on only when the user switched them on, whatever
+    // they say about themselves (enabledByDefault, required), and always on the Plugins page (hidden).
+    // core/js.cpp loads the built-in plugins first, then calls beginUser(): from there on every new
+    // definition is a user's. defining: the names since beginUser().
+    const fromUser = new Set();
+    let defining = null, usersOnly = false;
     // name -> the ids of Discord's rows that it may hide in a menu, as hidesMenuItems named them when it was
     // defined. Its settings show this list, and a host that has them hides nothing else for it.
     const hidden = new Map();
@@ -883,7 +889,10 @@
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
-        } else plugins.push(p);
+        } else {
+            plugins.push(p);
+            if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
+        }
         byName.set(p.name, p);
         checkProtects(p);
         if (protects(p.name) && !sendHandler(p, "send:2") !== !sendHandler(p, "send:3"))
@@ -1001,7 +1010,8 @@
     // for onBeforeMessageSend etc.): { start(p), stop(p) }.
     const pluginHooks = new Set();
     // Off where the host can't run it (host.usable), whatever its saved setting says.
-    const isEnabled = p => p.required || (N.pluginEnabled(p.name, !!p.enabledByDefault) && hostUsable(p));
+    const wantsOn = p => !!(p.enabledByDefault || p.required);
+    const isEnabled = p => (p.required && !fromUser.has(p.name)) || (N.pluginEnabled(p.name, !!p.enabledByDefault && !fromUser.has(p.name)) && hostUsable(p));
 
     // A promise a plugin hook returned: its rejection is reported under the plugin's name.
     const reportAsync = (r, where) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e)); };
@@ -2436,9 +2446,9 @@
                 name: p.name,
                 description: String(p.description ?? ""),
                 authors: [p.authors ?? []].flat().map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
-                enabledByDefault: !!(p.enabledByDefault || p.required),
-                required: !!p.required,
-                hidden: !!p.hidden,
+                enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
+                required: !!p.required && !fromUser.has(p.name),
+                hidden: !!p.hidden && !fromUser.has(p.name),
                 protects: !!protects(p.name),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
@@ -2470,7 +2480,7 @@
                     const guarding = n => { try { return !!protects(n); } catch { return true; } };   // (can't tell: held back until it is off)
                     return text({
                         name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
-                        enabledByDefault: flag("enabledByDefault") || flag("required"), required: flag("required"), hidden: false, protects: guarding(name), menus: [], flux: [], gateway: [], options: [],
+                        enabledByDefault: (flag("enabledByDefault") || flag("required")) && !fromUser.has(name), required: flag("required") && !fromUser.has(name), hidden: false, protects: guarding(name), menus: [], flux: [], gateway: [], options: [],
                     });
                 }
             }).join(",")}]`;
@@ -2480,6 +2490,21 @@
         // definePlugin() replaces the plugin of its name. endReload returns the names defined.
         beginReload() { reloading = []; },
         endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
+
+        // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
+        // what describe() says about the plugins it defined, and whether each would have switched
+        // itself on (wantsOn).
+        beginUser() { usersOnly = true; defining = []; },
+        endUser() {
+            const names = new Set(defining ?? []);
+            defining = null;
+            const about = JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name));
+            // describe() left one out: no answer, so core/js.cpp doesn't note this file as run and allowed.
+            if (about.length < names.size) throw new Error("a user plugin can't be described");
+            return JSON.stringify(about.map(p => ({ ...p, wantsOn: wantsOn(byName.get(p.name)) })));
+        },
+        // The user plugins that wait for the user's answer changed: js/cinder/userplugins.js asks.
+        userPluginsChanged() { globalThis.__cinder.askUserPlugins?.(); },
 
         // Starts/stops plugins to match their enabled settings.
         sync() {
