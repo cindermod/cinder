@@ -292,11 +292,12 @@ def restart_old_logs(home):
 
 def log_to(log, home, name):
     """Sends this logger's lines into the log of that name in home, and starts old logs there again first. When something
-    else is in its place there is no log file, and that is said once."""
-    refused = restart_old_logs(home)
+    else is in its place there is no log file, and that is said once. Gives whether there is one."""
+    refused, written = restart_old_logs(home), True
     try:
         log.addHandler(LogFile(home, name))
     except OSError as e:
+        written = False
         log.addHandler(logging.NullHandler())
         if sys.stderr is not None:
             print(f"cinder: {name} isn't written: {e.args[-1] if len(e.args) == 1 else e.strerror}. "
@@ -304,6 +305,7 @@ def log_to(log, home, name):
     for what in refused:
         if what != name:
             log.warning("%s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", what)
+    return written
 
 
 def read_log(home, name):
