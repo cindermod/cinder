@@ -583,9 +583,11 @@ the draft and the `/dl` upload are published by hand.
      Gives `cinder-linux-x86_64.tar.gz` and `libcinder-linux-x86_64.debug.gz`. The first script strips the library and
      puts what it took out into `runtime/out/libcinder.so.debug`; `--collect` refuses a library that still has it.
      To read a crash report, unpack that file (`gunzip -N`) next to the same release's `libcinder.so`: gdb and
-     `addr2line -e libcinder.so.debug` find the lines by the build id. CI's `linux-runtime` job does the same when it is started by hand
-     (Actions, ci, Run workflow) and keeps the bundle as the `cinder-linux-x86_64` artifact for 14 days:
-     `gh run download <run id> -n cinder-linux-x86_64` (the run of the commit the other builds use).
+     `addr2line -e libcinder.so.debug` find the lines by the build id. The `release-linux` workflow does the same when it is
+     started by hand (Actions, release-linux, Run workflow), makes the release plan of step 3 and installs the packages in
+     containers. It keeps everything as the `cinder-linux-release` artifact for 14 days:
+     `gh run download <run id> -n cinder-linux-release`, with these two files in `dist/` (the run of the commit the
+     other builds use).
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
    a draft needs a clean tree). A file can also be added as it is with

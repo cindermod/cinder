@@ -2,14 +2,19 @@
 # a minute, on every PR and push to main), and the Linux runtime build with its C++ tests (on pushes
 # to main and by hand), also with ASan + UBSan (CINDER_SANITIZE; by hand only). Kept small to save
 # Actions minutes. Phoenix itself is never downloaded here. linux-runtime also keeps the Linux
-# release bundle (cinder-linux-x86_64.tar.gz, built for Phoenix's glibc floor) as an artifact for
-# 14 days, with the static cinder-scan in it: `gh run download <run> -n cinder-linux-x86_64`
-# (docs/install.md, Releasing).
+# release bundle (cinder-linux-x86_64.tar.gz, built for Phoenix's glibc floor, with the static
+# cinder-scan in it) and its library's debug info as an artifact for 14 days:
+# `gh run download <run> -n cinder-linux-x86_64`. release-linux.yml makes the rest of a release.
 name: ci
 
-# Manual-only until 2027-01-01 (Actions minutes); restore push/pull_request triggers after.
+# Manual-only until 2027-01-01 (Actions minutes). From then on, take the comment marks off:
 on:
   workflow_dispatch:
+  # push:
+  #   branches: [main]
+  #   paths-ignore: ['website/**']
+  # pull_request:
+  #   paths-ignore: ['website/**']
 
 permissions:
   contents: read
@@ -48,12 +53,21 @@ jobs:
         # test_sanitize_preload starts programs under ASan: see linux-runtime-sanitize for the sysctl
         run: |
           sudo sysctl -w vm.mmap_rnd_bits=28
-          python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py tools/test_patchmap.py tools/test_discord_manifests.py install/tests/test_licenses.py runtime/tools/test_qjs_stamp.py runtime/tools/test_cl_build.py
-          python3 -m pytest -q -rs tools/test_allmaps.py tools/test_unpack_limits.py tools/test_ownfolder.py tools/test_mappipeline.py tools/test_maplinux.py tools/test_mapjob.py tools/test_mapsign.py tools/test_mapai.py tools/test_mapsetup.py tools/test_mapbehind.py
+          python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py tools/test_patchmap.py tools/test_discord_manifests.py runtime/tools/test_qjs_stamp.py runtime/tools/test_cl_build.py
+          python3 -m pytest -q -rs tools/test_allmaps.py tools/test_unpack_limits.py tools/test_ownfolder.py tools/test_mappipeline.py tools/test_maplinux.py tools/test_mapjob.py tools/test_mapsign.py tools/test_mapai.py tools/test_mapsetup.py tools/test_mapbehind.py tools/test_map_rollover.py tools/test_mapkey.py tools/test_mapneeds.py tools/test_mappublish.py tools/test_mapshape.py tools/test_mapverify.py
+          python3 -m pytest -q -rs install/tests tools/test_dl_page.py tools/test_package_address.py tools/test_release.py
       - name: Installer dry runs
         run: |
           python3 install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
           sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
+
+  scanner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scanner tests
+        run: cargo test --locked --manifest-path scanner/Cargo.toml
 
   linux-runtime:
     if: github.event_name != 'pull_request'
@@ -97,7 +111,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: cinder-linux-x86_64
-          path: ${{ runner.temp }}/dist/cinder-linux-x86_64.tar.gz
+          path: |
+            ${{ runner.temp }}/dist/cinder-linux-x86_64.tar.gz
+            ${{ runner.temp }}/dist/libcinder-linux-x86_64.debug.gz
           if-no-files-found: error
           retention-days: 14
 
