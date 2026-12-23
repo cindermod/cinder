@@ -36,6 +36,8 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
 // cinder_js_gateway_out is what the gateway hooks call: cinder_js_gateway_send (the plugins) and
 // then, for an IDENTIFY, identify_full (core/identify_state.h).
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len);
+// A presence (op 2, 3) went out as it came although it should have been changed: logs it and tells the user.
+void cinder_js_presence_unchecked(int op, const char* why);
 std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
 // Returns the replacement frame, or "" to leave it unchanged.

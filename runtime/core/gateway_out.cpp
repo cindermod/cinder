@@ -13,6 +13,7 @@
 #include <cstring>
 #include <string>
 #include "core/gateway_events.h"
+#include "core/gateway_main.h"
 #include "core/js.h"
 #include "core/hook_batch.h"
 #include "core/symbols.h"
@@ -26,7 +27,7 @@ using BufferFrame = void* (__fastcall*)(void* out, void* self, void* stream, uin
 using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 BufferFrame g_orig_a = nullptr, g_orig_b = nullptr;
 const void* g_static_vtable = nullptr;
-std::atomic<void*> g_main_ctx{nullptr};   // the websocket that sent IDENTIFY (op 2): the main gateway
+MainGateway g_main;
 
 // "{"op":N," -> N, or -1.
 int op_of(const uint8_t* p, size_t n) {
@@ -51,14 +52,19 @@ void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* fram
     size_t len = 0;
     int op = -1;
     if (!read_payload(frame, &ptr, &len, &op)) return orig(out, self, stream, frame);
-    if (op == 2) g_main_ctx = self;
-    if (self != g_main_ctx.load()) return orig(out, self, stream, frame);
-    // An IDENTIFY as it leaves: what it asks for (core/gateway_events.cpp tells a partial READY by it).
-    auto as_is = [&] {
+    bool began = false;
+    const bool main = g_main.sends(self, op, ptr, len, &began);
+    if (began) vp_log("gateway out: main gateway is %p (op %d)", self, op);
+    else if (op == 6) vp_log("gateway out: resumed over the same websocket address, %p", self);
+    if (!main) return orig(out, self, stream, frame);
+    // Goes as it came. An IDENTIFY as it leaves: what it asks for (core/gateway_events.cpp tells a partial READY by it).
+    // unchecked: although it should have been looked at or changed, why.
+    auto as_is = [&](const char* unchecked = nullptr) {
+        if (unchecked && (op == 2 || op == 3)) cinder_js_presence_unchecked(op, unchecked);
         if (op == 2) cinder_gateway_identify_sent(ptr, len);
         return orig(out, self, stream, frame);
     };
-    if (!g_static_vtable) return as_is();
+    if (!g_static_vtable) return as_is("a payload can't be replaced on this build");
 
     std::string res = cinder_js_gateway_out(op, ptr, len);
     if (res.empty()) return as_is();
@@ -68,11 +74,11 @@ void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* fram
     if (!drop) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 3) vp_log("gateway out: op %d not rewritten, its payload's Bytes vtable is not in Phoenix's image", op);
-        return as_is();
+        return as_is("its payload can't be replaced on this build");
     }
 
     uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, res.size());
-    if (!buf) return as_is();
+    if (!buf) return as_is("out of memory");
     memcpy(buf, res.data(), res.size());
     if (op == 2) cinder_gateway_identify_sent(buf, res.size());
     drop((void*)frame[3], ptr, len);   // drop the old payload
@@ -89,6 +95,8 @@ void* __fastcall hook_a(void* out, void* self, void* stream, uint64_t* frame) { 
 void* __fastcall hook_b(void* out, void* self, void* stream, uint64_t* frame) { return call(g_orig_b, out, self, stream, frame); }
 }  // namespace
 
+// Called as early as the hook can go in, before the plugins are loaded: a login it doesn't see isn't filtered. Later calls
+// do nothing.
 void gateway_out_install() {
     static bool done = false;
     if (done) return;
