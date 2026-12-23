@@ -38,6 +38,7 @@ bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
+void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its content is in a frame for the first time
 #include "core/fetch.h"
 #include "core/http_url.h"
 #include "core/identify_state.h"
@@ -642,12 +643,14 @@ JSValue n_draft_text(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return JS_NewStringLen(ctx, t.data(), t.size());
 }
 // modalOpen(key): opens Cinder modal `key` (its tree is the slot "modal:<key>"); false when
-// modals are off. Cinder.modalClosed(key) runs once it is closed, by modalClose or by Phoenix.
+// modals are off. Cinder.modalDrawn(key) runs once it is on the screen, which can be seconds later, and
+// Cinder.modalClosed(key) once it is closed, by modalClose or by Phoenix.
 JSValue n_modal_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     static bool listening = false;
     if (!listening) {
         listening = true;
         modal_set_closed_listener([](const std::string& key) { post([key] { call_cinder("modalClosed", {key}); }); });
+        modal_set_drawn_listener([](const std::string& key) { post([key] { call_cinder("modalDrawn", {key}); }); });
     }
     if (argc < 1) return JS_FALSE;
     return modal_request_open(arg_str(ctx, argv[0])) ? JS_TRUE : JS_FALSE;

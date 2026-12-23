@@ -68,11 +68,12 @@ const void* g_opts_vt = nullptr;
 std::atomic<void*> g_window{nullptr}, g_app{nullptr};
 HWND g_msg_hwnd = nullptr;
 void (*g_closed_listener)(const std::string& key) = nullptr;
+void (*g_drawn_listener)(const std::string& key) = nullptr;
 
 std::mutex g_mu;
 struct Request { bool open; std::string key; std::function<void(const void* ws, void* app, void* window)> fn; ULONGLONG until = 0; };
 std::deque<Request> g_requests;
-struct Open { std::string key; uint8_t entity[0x20]; };
+struct Open { std::string key; uint8_t entity[0x20]; bool drawn = false; };
 std::unordered_map<uint64_t, Open> g_open_modals;   // backing entity id -> modal
 std::unordered_set<std::string> g_broken;           // keys whose modal could not be drawn: closed, not opened again (UI thread)
 bool request(bool open, const std::string& key);
@@ -246,6 +247,18 @@ void* render_modal(void* out, const ModalHandle* h, void* window, void* app) {
     g_built_this_frame = true;
     return r;
 }
+// The first time its content is in a frame.
+void say_drawn(uint64_t id) {
+    std::string key;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_open_modals.find(id);
+        if (it == g_open_modals.end() || it->second.drawn) return;
+        it->second.drawn = true;
+        key = it->second.key;
+    }
+    if (g_drawn_listener) g_drawn_listener(key);
+}
 void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app) {
     uint64_t id = 0;
     memcpy(&id, h->entity, 8);
@@ -263,7 +276,7 @@ void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* ap
     native_tree_set_context(app, window);   // text inputs in the modal
     int built = tree ? build_tree_guarded(tree.get(), out) : 0;
     native_tree_set_context(nullptr, nullptr);
-    if (built == 1) return out;
+    if (built == 1) { say_drawn(id); return out; }
     // An empty box over Discord helps nobody: this modal is closed, and the plugin hears of it as of
     // any other close. The others go on, unless the fault turned the native pages off.
     if (!key.empty() && (built < 0 || !native_page_ready()) && g_broken.insert(key).second) {
@@ -750,6 +763,7 @@ bool modal_ready() { return handoff_ok() && g_open && (g_ws_ok || g_ws_type_ok);
 bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }
 bool modal_request_close(const std::string& key) { return request(false, key); }
 void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_listener = fn; }
+void modal_set_drawn_listener(void (*fn)(const std::string& key)) { g_drawn_listener = fn; }
 // The SmolStr constructor (symbol smol_str_new), resolved at install; null when absent.
 void* modal_key_new() { return (void*)g_key_new; }
 

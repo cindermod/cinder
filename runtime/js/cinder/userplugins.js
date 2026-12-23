@@ -7,6 +7,7 @@ import { hasModalOpen, isModalWaiting, ModalRoot, ModalHeader, ModalContent, Mod
 import { NoticeColors, noticesQueue, showNotice } from "@api/Notices";
 import { showNotification } from "@api/Notifications";
 import { setTimeout } from "cinder/timers";
+import { renderAll } from "cinder/ui";
 
 const C = globalThis.__cinder;
 const { h } = C;
@@ -48,16 +49,14 @@ function answer(q, yes) {
 // Questions come up by themselves, maybe right under a click that was meant for something else: a yes counts
 // only after this many ms.
 const WAIT = 1500;
-function shownLongEnough() {
+function shownLongEnough(then) {
     let yes = false;
-    setTimeout(() => { yes = true; }, WAIT);
+    setTimeout(() => { yes = true; then?.(); }, WAIT);
     return () => yes;
 }
 
-function Question({ q, reply }) {
+function Question({ q, ready, reply }) {
     const t = texts(q);
-    const [ready, setReady] = C.useState(false);
-    C.useEffect(() => { setTimeout(() => setReady(true), WAIT); }, []);
     return h(ModalRoot, {},
         h(ModalHeader, {}, h("span", { style: { fontSize: 22, fontWeight: 700 } }, t.title)),
         h(ModalContent, { style: { gap: 12 } },
@@ -87,14 +86,14 @@ function next() {
     const done = () => { showing = false; setTimeout(next, 300); };
     let replied = false;   // a double click is one answer
     let mayAllow = () => false;
-    openModalWhenReady(props => h(Question, { q, reply(yes) {
+    openModalWhenReady(props => h(Question, { q, ready: mayAllow(), reply(yes) {
         if (replied || (yes && !mayAllow())) return;
         replied = true;
         answer(q, yes);
         props.onClose();
     } }), {
         modalKey: "cinder-user-plugin",
-        onOpen() { mayAllow = shownLongEnough(); },
+        onDrawn() { mayAllow = shownLongEnough(renderAll); },
         onCloseCallback: done,
         onUnavailable() { askWithoutWindow(q); done(); },
     });

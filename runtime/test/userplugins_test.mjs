@@ -8,14 +8,14 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.
 
 const settings = new Map([["Cinder.welcomeSeen", "true"]]);
 let clock = 1000;
-async function session(questions, { modal = true, bar = true, saves = true, missed = () => false, errors } = {}) {
+async function session(questions, { modal = true, draws = true, bar = true, saves = true, missed = () => false, errors } = {}) {
     const slots = new Map(), dialogs = [], notices = [], notifications = [], answers = [], toasts = [];
     const C = bootCinder({
         now: () => clock,
         settingGet: (p, k) => settings.get(p + "." + k),
         settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
         pluginEnabled: (name, def) => settings.get(name + ".enabled") ?? def,
-        modalOpen: key => { const ok = typeof modal === "function" ? modal() : modal; if (ok) dialogs.push(key); return ok; },
+        modalOpen: key => { const ok = typeof modal === "function" ? modal() : modal; if (ok) { dialogs.push(key); if (draws) queueMicrotask(() => C.modalDrawn?.(key)); } return ok; },
         modalClose: key => { slots.delete("modal:" + key); C.modalClosed(key); },
         uiSet: (slot, json) => slots.set(slot, json),
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
@@ -100,6 +100,25 @@ s.ready();
 await s.long();
 click(s, "Allow");
 ok("an answer that can't be saved: says that it stays off", s.toasts.at(-1)?.includes("stays off"), JSON.stringify(s.toasts));
+
+// Discord takes the window, but it is on the screen only later (its workspace isn't there yet)
+s = await session([fresh], { draws: false });
+s.ready();
+await s.pass(1600);
+click(s, "Allow (in a moment)");
+check("not on the screen yet: no yes, however long ago Discord took it", s.answers, []);
+s.C.modalDrawn?.("cinder-user-plugin");
+await s.pass(1000);
+click(s, "Allow (in a moment)");
+check("on the screen for 1 s: no yes", s.answers, []);
+s.C.modalDrawn?.("cinder-user-plugin");   // (said once more: the time doesn't start again)
+await s.pass(1000);
+click(s, "Allow");
+check("for 2 s: yes", s.answers, [["foo.js", "11", true]]);
+{
+    const modal = fs.readFileSync(path.join(R, "ui/modal.cpp"), "utf8").replace(/\r\n/g, "\n");
+    check("ui/modal.cpp says so only for a tree that is in the frame, once", [/if \(built == 1\) \{ say_drawn\(id\); return out; \}/.test(modal), modal.split("say_drawn(").length - 1, modal.includes("|| it->second.drawn) return;")], [true, 2, true]);
+}
 
 // ---- why nothing runs
 s = await session([{ ...fresh, sha256: "", problem: "big" }, changed]);

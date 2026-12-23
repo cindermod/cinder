@@ -35,7 +35,7 @@ export const ModalTransitionState = { ENTERING: 0, ENTERED: 1, EXITING: 2, EXITE
 // Discord's newer Modal takes sm/md/lg/xl.
 const WIDTH = { small: 440, medium: 600, large: 800, sm: 440, md: 600, lg: 800, xl: 960 };
 
-const open = new Map();   // key -> { renderer, onCloseCallback, owner }
+const open = new Map();   // key -> { renderer, onCloseCallback, onDrawn, drawn, owner }
 let nextKey = 1;
 
 function cleanup(key) {
@@ -48,6 +48,13 @@ function cleanup(key) {
 
 // From the native side: Phoenix closed the modal (closeModal, or a click on the backdrop).
 C.modalClosed = key => cleanup(String(key));
+// ... and it is on the screen now. That can be seconds after Phoenix took it (ui/modal.cpp waits for the workspace).
+C.modalDrawn = key => {
+    const m = open.get(String(key));
+    if (!m || m.drawn) return;
+    m.drawn = true;
+    try { if (typeof m.onDrawn === "function") C.runAs(m.owner, m.onDrawn); } catch (e) { C.report?.("modal", e); }
+};
 
 const noWindows = () => console.warn("[Cinder] openModal: modals are not available on this Phoenix build yet");
 
@@ -56,7 +63,7 @@ function tryOpen(key, render, options, owner) {
     const props = { transitionState: ModalTransitionState.ENTERED, onClose: () => closeModal(key) };
     const renderer = () => render(props);
     // The modal renders (and its onCloseCallback runs) under the owner that opened it.
-    open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, owner });
+    open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, onDrawn: options?.onDrawn, owner });
     addSlotRenderer("modal:" + key, renderer);
     renderAll();   // the tree is ready before Phoenix first draws the modal
     if (N.modalOpen?.(key)) return true;
@@ -87,7 +94,7 @@ let gaveUp = false;          // waited in vain once: the next ones get one try
 
 /**
  * Cinder's: openModal for one that opens by itself at the start. options, besides openModal's: onOpen() when Phoenix took
- * it; onUnavailable() when it didn't in time (say it another way); stillWanted(), asked before each try: false ends the wait.
+ * it; onDrawn() when it is on the screen; onUnavailable() when it didn't in time (say it another way); stillWanted(), asked before each try: false ends the wait.
  * onCloseCallback(seen): seen is false when it may never have been on the screen (see UNSURE_MS).
  * One that waits or is open under the same modalKey isn't opened twice. A plugin's wait ends when the plugin is switched off.
  */
