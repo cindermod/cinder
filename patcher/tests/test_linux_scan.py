@@ -15,7 +15,16 @@ import linux  # noqa: E402
 # For tests that run the stand-in scanner: a #! script, which Windows cannot start.
 runs_scanner = unittest.skipIf(os.name == "nt", "Linux only: the stand-in cinder-scan is a #! script, which Windows cannot run")
 
-linux.notify = lambda *a, **k: None   # no notify-send from the tests
+_notify = linux.notify
+
+
+def setup_module():
+    linux.notify = lambda *a, **k: None   # no notify-send from these tests
+
+
+def teardown_module():
+    linux.notify = _notify
+
 
 # Argv as linux.run_scanner passes it; finds a and b, misses c (an error) and d (absent).
 FAKE = r'''#!PYTHON
@@ -284,6 +293,7 @@ def test_without_a_scanner_it_says_how_to_get_one():
 
 
 if __name__ == "__main__":
+    setup_module()
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
             try:
