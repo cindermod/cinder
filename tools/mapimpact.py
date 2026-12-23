@@ -62,7 +62,7 @@ HOOKS = [
     ("names in a voice channel", r"\bkind === \"voice\"", ("voice_name_leaf", "voice_user_row")),
     # (icons next to names are painted as part of the text)
     ("the painting of text", r"\brender_install\(|\bshiki_code_color\(|\bkind === \"(?:mention|typing|roleHeader)\"|\b(?:icon|image)Marker\b"
-     rf"|\A(?s:(?=.*(?:{_IN_LISTS}|{_BY_MESSAGES}))(?=.*<(?:svg|PhoenixIcon)\b))",
+     rf"|\A(?s:(?=.*(?:{_IN_LISTS}|{_BY_MESSAGES}|\bchannelListName\b))(?=.*<(?:svg|PhoenixIcon)\b))",
      ("text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs")),
     ("the making of short texts", r"\bcinder_smolstr_filter\(", ("smolstr_new",)),
     ("the check for Discord's experiments", r"\bexperiment_overrides_install\(", ("experiment_eval_bool",)),
@@ -80,11 +80,11 @@ HOOKS = [
     ("the account panel", r"\baccountpanel-above\b", ("ui_site_account_panel", "user_panels_child_call")),
     ("Discord's colours", r"\bthemePluginColors\b", ("theme_resolve",)),
     ("the message menu", USES["Message context menu"][1], ("message_menu_item", "message_menu_entry_item", "message_menu_next", "message_menu_collect")),
-    ("the menus of users, channels and servers", USES["Navigation menus"][1],
+    ("the menus of users, channels and servers", USES["Navigation menus"][1] + r"|\"dev-context\"",
      ("menu_user_build", "menu_user_collect", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members", "menu_channel_build",
       "menu_gdm_build", "menu_finish", "menu_guild_build", "menu_guild_finish", "menu_guild_click", "menu_emoji_build", "menu_role_open",
       "menu_profile_actions_build", "menu_search_result_build")),
-    ("pop-up windows", USES["Modals and redraws"][1], ("workspace_lookup",)),
+    ("pop-up windows", USES["Modals and redraws"][1] + r"|\bopenImageModal\b", ("workspace_lookup",)),
 ]
 
 

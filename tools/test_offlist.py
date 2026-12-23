@@ -177,6 +177,19 @@ def test_names_in_private_chats_and_icons_next_to_names(tmp_path, plugin):
     assert "names in the list of private chats" not in still_in(tmp_path, "ForceOwnerCrown")      # servers only
 
 
+def test_the_menu_of_a_role(tmp_path):
+    assert "menu_role_open" in still_in(tmp_path, "BetterRoleContext")["the menus of users, channels and servers"]
+
+
+@pytest.mark.parametrize("plugin", ["ViewIcons", "BiggerStreamPreview", "SpotifyControls"])
+def test_a_picture_opens_in_a_pop_up_window(tmp_path, plugin):
+    assert still_in(tmp_path, plugin)["pop-up windows"] == 'add to "symbols": workspace_lookup'
+
+
+def test_icons_in_the_channel_list(tmp_path):
+    assert still_in(tmp_path, "ShowHiddenChannels")["the painting of text"] == f'add to "symbols": {PAINT}'
+
+
 def test_a_plugin_with_hooks_of_its_own_can_leave_shared_ones_in(tmp_path):
     said = still_in(tmp_path, "PinDMs", "dm_sort_key")
     assert said["pop-up windows"] == 'add to "symbols": workspace_lookup' and "dm_row_render" in said["the space above private chats"]
