@@ -576,12 +576,8 @@ the draft and the `/dl` upload are published by hand.
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
    The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
    `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand. After the
-   first release, make it again now with a copy of the tree that is online, so that it lists the older versions.
-   Later is too late: `SHA256SUMS` changes with it, and a signed tree is refused.
-
-   ```
-   python install/dl_page.py ../rel/dl --older ../rel/online
-   ```
+   first release, add `--older ../rel/online`, a copy of the tree that is online now, so that it lists the older
+   versions. Give the draft the same `--older`: `SHA256SUMS` covers the page.
 
    Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
    download yet.

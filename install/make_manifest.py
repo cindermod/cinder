@@ -226,9 +226,10 @@ NOTES_MAX = 4000   # characters: the notice and the Updater page show a short ch
 
 
 def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None, flat=False, notes=None,
-         notes_url=None):
+         notes_url=None, older=None):
     """Writes the release into out. Returns the manifest dict. flat: every file at the top of out
-    (GitHub release assets) instead of under <version>/."""
+    (GitHub release assets) instead of under <version>/. older: a copy of the tree that is online now, whose
+    versions the page lists."""
     if min_updater and not re.fullmatch(r"\d+\.\d+\.\d+", str(min_updater)):
         # launchers read it with parse_version: anything else would be ignored, silently
         raise ValueError(f"--min-updater must be X.Y.Z, not {min_updater!r}")
@@ -288,7 +289,7 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
     if flat:
         dl_page.write_sums(out)
     else:
-        dl_page.write(out)      # index.html, <version>/manifest.json, SHA256SUMS
+        dl_page.write(out, older)   # index.html, <version>/manifest.json, SHA256SUMS
     return manifest
 
 

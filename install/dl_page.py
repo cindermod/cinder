@@ -4,8 +4,8 @@ SHA-256, the one-line command for each system, and older versions.
   python install/dl_page.py TREE [--older DIR]     write (or renew) TREE/index.html
   python install/dl_page.py --none OUT             the page for the time before the first release
 
-make_manifest.py writes the page with every release. Run this again only to add older versions, and
-before the release is tested and signed: SHA256SUMS lists the page, and the signing checks SHA256SUMS.
+make_manifest.py writes the page with every release (tools/release.py --older DIR adds the older versions). It
+has to be finished before the release is tested and signed: SHA256SUMS lists it, and the signing checks that.
 
 Everything on the page comes from TREE/manifest.json and the files next to it. DIR is a copy of the
 tree that is online now: each version keeps its manifest as <version>/manifest.json, and the older

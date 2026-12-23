@@ -522,6 +522,15 @@ def test_dry_run_and_dl_out(tmp_path):
     notes = open(os.path.join(out, "notes.md"), encoding="utf-8").read()
     assert notes.startswith(f"Cinder {VERSION}.") and "SHA256SUMS" in notes
 
+    # --older: a page that lists the versions which are online
+    old = os.path.join(root, "online")
+    make_manifest.make(dist, old, compat, version="0.0.1", build="0.0.1+abc", now=RELEASED)
+    r = run_release("--dist", dist, "--compat", compat, "--out", os.path.join(root, "next"), "--older", old,
+                    "--version", VERSION, "--build", BUILD, "--released", RELEASED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    page = open(os.path.join(root, "next", "dl", "index.html"), encoding="utf-8").read()
+    assert "<summary>Cinder 0.0.1" in page and "0.0.1/" in page
+
 
 def test_missing_and_wrong_names(tmp_path):
     root = str(tmp_path)

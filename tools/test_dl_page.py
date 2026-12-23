@@ -13,14 +13,14 @@ GUI = "CinderInstaller-windows-x86_64.exe"
 LINUX = "cinder-linux-x86_64.tar.gz"
 
 
-def release(root, version="1.2.10", names=WINDOWS + (GUI,), day="2027-01-05"):
+def release(root, version="1.2.10", names=WINDOWS + (GUI,), day="2027-01-05", older=None):
     dist, out = os.path.join(root, f"dist-{version}"), os.path.join(root, f"dl-{version}")
     os.makedirs(dist)
     for n in names:
         with open(os.path.join(dist, n), "wb") as f:
             f.write(f"{n} {version}".encode())
     make_manifest.make(dist, out, os.path.join(REPO, "install", "compat.json"), version=version,
-                       build=version + "+abc", now=day + "T10:00:00Z")
+                       build=version + "+abc", now=day + "T10:00:00Z", older=older)
     return out
 
 
@@ -111,6 +111,8 @@ def test_older_versions(tmp_path):
     assert re.findall(r"<summary>Cinder ([\d.]+), ([^<]+)<", old) == [("1.2.9", "30 December 2026"), ("1.2.2", "24 December 2026")]
     assert 'href="1.2.9/cinder-windows-x86_64.zip"' in old and "install.ps1" not in old
     assert read(new, "manifest.json") == before
+    again = release(str(tmp_path / "again"), older=online)               # the same in one go, byte by byte
+    assert read(again, "SHA256SUMS") == read(new, "SHA256SUMS") and read(again) == text
 
 
 def test_sums_cover_the_page(tmp_path):
