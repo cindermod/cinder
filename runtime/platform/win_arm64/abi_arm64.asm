@@ -86,6 +86,38 @@ cinder_sret_thunks
         SRET_THUNK 29
         SRET_THUNK 30
         SRET_THUNK 31
+        SRET_THUNK 32
+        SRET_THUNK 33
+        SRET_THUNK 34
+        SRET_THUNK 35
+        SRET_THUNK 36
+        SRET_THUNK 37
+        SRET_THUNK 38
+        SRET_THUNK 39
+        SRET_THUNK 40
+        SRET_THUNK 41
+        SRET_THUNK 42
+        SRET_THUNK 43
+        SRET_THUNK 44
+        SRET_THUNK 45
+        SRET_THUNK 46
+        SRET_THUNK 47
+        SRET_THUNK 48
+        SRET_THUNK 49
+        SRET_THUNK 50
+        SRET_THUNK 51
+        SRET_THUNK 52
+        SRET_THUNK 53
+        SRET_THUNK 54
+        SRET_THUNK 55
+        SRET_THUNK 56
+        SRET_THUNK 57
+        SRET_THUNK 58
+        SRET_THUNK 59
+        SRET_THUNK 60
+        SRET_THUNK 61
+        SRET_THUNK 62
+        SRET_THUNK 63
 
         ALIGN 16
 cinder_entry_thunks

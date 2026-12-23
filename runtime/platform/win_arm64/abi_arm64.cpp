@@ -11,8 +11,10 @@
 
 #include "core/log.h"
 
+// Call thunks in abi_arm64.asm (SRET_THUNK 0..63): the ports' calls and the native pages' widgets.
+constexpr int kSretThunks = 64;
 extern "C" {
-void* cinder_sret_targets[32];
+void* cinder_sret_targets[kSretThunks];
 void* cinder_entry_targets[16];
 void cinder_sret_thunks();
 void cinder_entry_thunks();
@@ -55,7 +57,7 @@ const void* decode_static_vtable() {
 
 void* arm64_sret_thunk(void* target) {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!target || g_sret_used >= 32) return nullptr;
+    if (!target || g_sret_used >= kSretThunks) return nullptr;
     cinder_sret_targets[g_sret_used] = target;
     return (uint8_t*)(void*)&cinder_sret_thunks + kThunkBytes * g_sret_used++;
 }
