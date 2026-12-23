@@ -141,6 +141,18 @@ def test_symbols_are_ones_cinder_knows():
     assert "missing" in why(m)
 
 
+def test_what_a_map_takes_away():
+    need = s.cinder_symbols.required("w")
+    m = a_map(WIN)
+    gone = next(n for n in m["missing"] if n not in need)
+    for good in ([gone], [gone, "row_message_id"]):
+        assert why({**m, "removed": good}) is None, good
+    for bad in ([], [gone, gone], gone, [[]], None, ["not_a_symbol"], ["../x"], ["menu_ctx_message"],
+                [next(n for n in m["symbols"] if n not in need)] if set(m["symbols"]) - set(need) else ["x"], [need[0]]):
+        assert why({**m, "removed": bad}), bad
+    assert "can't do without" in why({**m, "removed": [need[0]]})
+
+
 def test_a_linux_mac_or_phone_map_changes_no_file():
     for system, build in {LINUX: "2.0.1", MAC: "2.0.1", **OTHERS}.items():
         m = a_map(system, build=build)

@@ -420,12 +420,43 @@ def good_builds(d):
     return sorted(v for v, b in (d.get("builds") or {}).items() if (b or {}).get("status") != "bad")
 
 
+def bad_builds(d):
+    """The ones it says don't work (install/compat.json "bad")."""
+    return sorted(v for v, b in (d.get("builds") or {}).items() if (b or {}).get("status") == "bad")
+
+
+def known_bad(paths, cfg, record, opener=open_url):
+    """The Discord builds the release on the server says don't work. The list of a release older than the
+    installed one doesn't count. Raises OSError or ValueError when it can't be read."""
+    base = base_of(cfg, record)
+    if base is NO_BASE:
+        return []
+    m, _ = read_manifest(base, opener)
+    have = parse_version(installed_build(paths))
+    if have and parse_version(m["version"]) < have:
+        return []
+    return bad_builds((m.get("discord") or {}).get("-".join(OS_ARCH)) or {})
+
+
+def staged_supports(paths, s, discord_build):
+    """supports() and runs_from_map() for a downloaded release, by its staged.json."""
+    if not discord_build or discord_build in s["discord_builds"]:
+        return True
+    if discord_build in (s.get("discord_bad") or ()):
+        return False
+    return s.get("unlisted") == "try" or built_from_map(paths, discord_build)
+
+
 def runs_from_map(paths, m, discord_build):
     """Whether Cinder already runs on this Discord build because a signed patch map fits it, and the
     release doesn't say that the build is bad: then it needs no entry in the release's list."""
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
     if not discord_build or discord_build in (d.get("builds") or {}):
         return False
+    return built_from_map(paths, discord_build)
+
+
+def built_from_map(paths, discord_build):
     info = read_json(os.path.join(paths.builds, buildinfo.folder_name(discord_build), "build.json"))
     return isinstance(info, dict) and info.get("status") == "ok" and bool(info.get("patch_map"))
 
@@ -697,7 +728,7 @@ def _verified_stage(paths, st, discord_build=None):
         s = staged_latest(paths, st)
         if not s or parse_version(s.get("build")) != parse_version(version):
             return None
-        if discord_build and discord_build not in s["discord_builds"] and s.get("unlisted") != "try":
+        if not staged_supports(paths, s, discord_build):
             return None
         if s.get("payload") == _payload(os.path.join(folder, "app"), os.path.join(folder, "install.ps1")):
             return s
@@ -734,7 +765,7 @@ def _ready_to_install(paths, st, version, current, discord_build):
                      "This download has no file checks. Check for updates again or run the latest Cinder installer.")
             st.update(state="failed", error=error)
             st.pop("stage_sha256", None)
-        elif discord_build and discord_build not in s["discord_builds"] and s.get("unlisted") != "try":
+        elif not staged_supports(paths, s, discord_build):
             st.update(state="available", error=f"Cinder {version} does not list Discord {discord_build} yet")
         else:
             return s
@@ -948,9 +979,10 @@ def _stage_windows(m, files, fbase, opener, dest):
         f.write(m.get("build") or version)
     shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.ps1"))
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
-    d = {**d, "builds": good_builds(d)}
+    d = {**d, "builds": good_builds(d), "bad": bad_builds(d)}
     write_json(os.path.join(dest, "staged.json"), {"trust": RELEASE_KEY, "version": version, "build": m.get("build") or version,
                                                     "staged": now_iso(), "discord_builds": sorted(d.get("builds") or {}),
+                                                    "discord_bad": d["bad"],
                                                     "unlisted": d.get("unlisted"),
                                                     "payload": _payload(app, os.path.join(dest, "install.ps1"))})
 
@@ -1566,12 +1598,15 @@ def unpause(paths, s, st):
     cfg = read_json(paths.config)
     raw = cfg.get("paused")
     p = str(raw or "").removeprefix("phoenix-")
-    if p and (p in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
+    listed = p in (s.get("discord_builds") or [])
+    if p and p not in (s.get("discord_bad") or ()) and (listed or s.get("unlisted") == "try"):
         # A crash after the config write must still leave a usable rollback record.
         st["applying"]["paused"] = raw
         if not record_saved(paths, st):
             raise OSError("could not save the previous pause for rollback")
         del cfg["paused"]
+        if listed:   # the release's own word: no check has to come before the patch (cinder.py may_build)
+            cfg["allowed"] = {**(cfg["allowed"] if isinstance(cfg.get("allowed"), dict) else {}), p: "list"}
         write_json(paths.config, cfg)
         _log("Cinder supports Discord %s now: no longer paused", p)
         return raw
@@ -1584,7 +1619,7 @@ def repause(paths, raw):
     if not raw:
         return True
     try:
-        # unpause() removed one key from an existing object. A missing file or
+        # unpause() changed an existing object. A missing file or
         # a partial write during rollback is not an empty configuration.
         with open(paths.config, encoding="utf-8-sig") as f:
             cfg = json.load(f)
@@ -1593,6 +1628,11 @@ def repause(paths, raw):
         if "paused" in cfg:  # someone changed it after unpause()
             return True
         cfg["paused"] = raw
+        p, allowed = str(raw).removeprefix("phoenix-"), cfg.get("allowed")
+        if isinstance(allowed, dict) and allowed.get(p) == "list":   # that was the word of the release that goes
+            del allowed[p]
+            if not allowed:
+                del cfg["allowed"]
         write_json(paths.config, cfg)
     except (FileNotFoundError, ValueError) as e:   # nothing whole to put it back into, now or later
         _warn("could not restore the pause in launcher.json: %s", e)

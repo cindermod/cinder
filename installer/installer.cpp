@@ -1324,7 +1324,7 @@ std::wstring install_app(bool desktop) {
     DeleteFileW((cinder_home() + L"\\progress-detail.txt").c_str());
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    std::wstring cmd = L"\"" + exe + L"\" --build-only --set-app-access " + (S.access ? L"on" : L"off");
+    std::wstring cmd = L"\"" + exe + L"\" --build-only --allow-build --set-app-access " + (S.access ? L"on" : L"off");
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
         return !awake ? paused : L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.

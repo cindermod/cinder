@@ -47,6 +47,7 @@ MAX_INDEX_BYTES = 1 << 20
 MAX_MAP_BYTES = 16 << 20
 MAX_HOSTED_TRIES = 3                    # maps downloaded per lookup when the name isn't known (Linux)
 REFRESH_EVERY = 6 * 3600                # seconds between looks for a newer map (Linux: stale maps only)
+OLDER_THAN_SCAN = 7 * 86400              # how much older than Cinder's own scan a build's first map may be
 REFRESH_DEADLINE = 60.0                 # that look runs in the background: it can wait for a slow server
 OFF = ("off", "none", "0")
 _TOKEN = re.compile(r"[a-z0-9][a-z0-9._]{0,63}\Z")    # a channel, platform, arch or build in a map name
@@ -257,6 +258,9 @@ def check_map(m, expect, pubkey=None):
         raise MapError("this map was revoked")
     if not isinstance(m.get("files"), dict) or not isinstance(m.get("discord"), dict):
         raise MapError("invalid map metadata")
+    removed = m.get("removed", [])
+    if not isinstance(removed, list) or not all(isinstance(n, str) for n in removed):
+        raise MapError("invalid map removals")
     seen = set()
     for rel, hashes in m["files"].items():
         _parts(rel)
@@ -423,11 +427,22 @@ def _same_edits(m, info):
                                                       if e.get("patch") != "app-access"]
 
 
+def _scanned(info):
+    """When a build was made, by its build.json (seconds since 1970); now when that can't be read."""
+    try:
+        return time.mktime(time.strptime(info["built"], "%Y-%m-%dT%H:%M:%S"))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return time.time()
+
+
 def refresh_build(build_dir, cache_dir, lock=contextlib.nullcontext, expect=None, **kw):
     """Look for a newer map for a Windows build, also one that Cinder's own scan made, and put its
     symbols and fields into the build: vp-symbols.json, which the runtime reads at Discord's next
     start, and build.json. Discord's files in the build stay as they are, so Discord may be running.
-    The map must have every symbol and field the build has, and supersede the map the build is from.
+    The map must have every symbol and field the build has, but for those it takes away by name
+    ("removed"), and supersede the map the build is from. One for a build from a scan may be at most
+    OLDER_THAN_SCAN older than the scan: a map comes out a while after it was made, but whoever controls
+    the server can also offer one that is long out of date.
     Returns (symbols gained, why nothing changed); (None, "") when this build takes no other map: it
     failed, has no runtime, or is from a map of the user's own ("own_map").
     lock: a context manager held while the build is written, not while the server is asked. expect:
@@ -444,15 +459,20 @@ def refresh_build(build_dir, cache_dir, lock=contextlib.nullcontext, expect=None
         return None, ""
 
     def accept(m):
-        lost = sorted(n for k in ("symbols", "fields") for n in have.get(k) or {} if n not in (m.get(k) or {}))
+        import cinder_symbols                # plain data
+        gone = set(m.get("removed") or ()) - set(cinder_symbols.required("w"))
+        lost = sorted(n for k in ("symbols", "fields") for n in have.get(k) or {} if n not in (m.get(k) or {}) and n not in gone)
         if lost:
             raise MapError(f"it lacks {', '.join(lost)}, which this build has")
+        if not used and made(m) < _scanned(info) - OLDER_THAN_SCAN:
+            raise MapError("much older than Cinder's own scan of this Discord")
         if used and not supersedes(m, made(used), used.get("not_looked_for") or ()):
             raise MapError("no newer than the map in use, or made by older finders")
     expect = used.get("discord") or expect
-    kept = os.path.join(cache_dir, map_name(expect))
+    # what isn't worth another download: the map in the cache, else the file the build is from (a release's maps folder)
+    kept = next((p for p in (os.path.join(cache_dir, map_name(expect)), used.get("from")) if isinstance(p, str) and os.path.isfile(p)), None)
     m, where, why = find_map(expect, [cache_dir], accept=accept, hosted=True, cache_dir=cache_dir,
-                             have=_sha256(kept) if os.path.isfile(kept) else None,
+                             have=_sha256(kept) if kept else None,
                              **{"deadline": REFRESH_DEADLINE, **kw})
     if m is None:
         return [], "; ".join(why) or "no newer map yet"

@@ -78,6 +78,7 @@ def map_dirs(out):
 
 
 SWAP_IN_USE = 2   # build_from_map: the build is made, but the old one is in use (Discord is open)
+NO_MAP = 4        # build(maps_only=True): no signed map fits, and nothing was scanned
 SWAP_FAILED = 3   # ... or the new one could not take its place (the old one is put back)
 
 
@@ -298,7 +299,7 @@ def map_fits(source, out, name):
 
 def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
           no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None, detail=None,
-          use_maps=True):
+          use_maps=True, maps_only=False):
     """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure.
 
     app_access: False, True (the app-access patch must apply) or "auto" (apply it where it is
@@ -313,7 +314,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
 
     use_maps: first look for a signed patch map for this exact build (try_map; docs/patch-maps.md)
     and build from it without scanning. Maps are made without the app-access patch: with app_access it is
-    looked for on its own (access_edits). A build without the runtime always scans."""
+    looked for on its own (access_edits). A build without the runtime always scans.
+
+    maps_only: Cinder may run on this Discord only because a signed map fits it. Without one nothing is
+    scanned or changed, and the answer is NO_MAP."""
     step = progress or (lambda pct, text: None)
     if buildinfo.overlap(source, out):   # (old builds are deleted in out: never where Discord's own are)
         print(f"nothing is built: {out} and Discord's own folder {source} are the same, or one is in the other")
@@ -368,7 +372,14 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
             if rc == SWAP_FAILED:
                 print(f"{name} not built: the new build could not be put in place (see [swap] above)")
                 return 1
-        print(f"no signed patch map applies to {name}: scanning Discord locally (experimental)")
+        if not maps_only:
+            print(f"no signed patch map applies to {name}: scanning Discord locally (experimental)")
+    if maps_only:
+        if not os.path.isfile(runtime):
+            print(f"[runtime] FAILED: missing {runtime}")
+            return 1
+        print(f"no signed patch map fits {name} now, and Cinder may patch it only with one")
+        return NO_MAP
 
     # Binaries we patch: main exe (Discord.exe, DiscordPTB.exe or DiscordCanary.exe), media engine
     # (Krisp check), clips (crash reporter).

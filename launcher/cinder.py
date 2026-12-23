@@ -51,6 +51,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
   paused        "<ver>": Cinder waits for a release that supports this Discord build; until then
                 the launcher starts stock Discord for it
   check_update  install.ps1 to run (-CheckUpdate -Gui) when the watcher sees a new Discord build
+  allowed       {Discord version: why Cinder may patch it}; one that isn't here waits for that check
   url_handler   Replace mode: the discord:// command install.ps1 set (Cinder.exe); url_icon its icon.
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; the watcher puts Cinder's handler back.
@@ -161,6 +162,53 @@ def is_paused(cfg, name):
     """True when launcher.json says Cinder waits for a release supporting this Discord build."""
     paused = cfg.get("paused")
     return bool(paused) and name is not None and buildinfo.folder_name(str(paused)) == name
+
+
+def allowed_by(cfg, name):
+    """Why Cinder may patch this Discord build (launcher.json "allowed", {version: why}), or None: "list"
+    (the release's list has it), "map" (a signed patch map fits it; then only with one), "try" (the user
+    said so), "install" (an installer that the user ran), "release" (the server offers an older Cinder)."""
+    v = cfg.get("allowed")
+    return v.get(name.removeprefix("phoenix-")) if isinstance(v, dict) else None
+
+
+def may_build(cfg, name, dst):
+    """Whether Cinder may patch this Discord build now. Where install.ps1 checks new ones (check_update),
+    only after a check that said so, or when Cinder ran on this Discord before."""
+    if not cfg.get("check_update") or allowed_by(cfg, name):
+        return True
+    try:
+        with open(os.path.join(dst, "build.json"), encoding="utf-8") as f:
+            return json.load(f).get("status") == "ok"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def change_config(fn):
+    """fn(settings) changes launcher.json. Raises OSError or ValueError when it can't be read or saved:
+    a file that is there but broken is never written over."""
+    try:
+        with open(CONFIG_PATH, encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+    except FileNotFoundError:
+        cfg = {}
+    if not isinstance(cfg, dict):
+        raise ValueError("launcher.json holds no settings")
+    fn(cfg)
+    updater.write_json(CONFIG_PATH, cfg)
+
+
+def pause(name):
+    """Turn Cinder off for this Discord build, as install.ps1 -CheckUpdate does."""
+    ver = name.removeprefix("phoenix-")
+
+    def change(cfg):
+        cfg["paused"] = ver
+        if cfg.get("pin") == name:
+            del cfg["pin"]
+        if isinstance(cfg.get("allowed"), dict):
+            cfg["allowed"].pop(ver, None)
+    change_config(change)
 
 
 def report_progress(pct, text):
@@ -483,7 +531,10 @@ def start_detached(exe, args=()):
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def run_patcher(source, out, name, runtime, app_access, no_runtime=False):
+NO_MAP = "no signed patch map fits this Discord now"   # run_patcher's reason for a build that needs one
+
+
+def run_patcher(source, out, name, runtime, app_access, no_runtime=False, maps_only=False):
     """Run update.build in-process. Returns (ok, short reason). Never raises."""
     buf = io.StringIO()
     try:
@@ -495,13 +546,15 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False):
                 return False, f"patcher dependencies missing ({e}); run: pip install -r patcher/requirements-scan.txt"
             rc = update.build(source=source, out=out, version=name, force=True, no_runtime=no_runtime,
                               app_access=app_access, runtime=runtime, progress=report_progress,
-                              detail=DETAIL_PATH)
+                              detail=DETAIL_PATH, **({"maps_only": True} if maps_only else {}))
     except Exception as e:
         log.error("patcher crashed:\n%s", traceback.format_exc())
         return False, f"{type(e).__name__}: {e}"
     finally:
         for line in buf.getvalue().splitlines():
             log.info("patcher: %s", line)
+    if maps_only and rc == update.NO_MAP:
+        return False, NO_MAP
     if rc != 0:
         failed = [l for l in buf.getvalue().splitlines() if "FAILED" in l or l.startswith("no ")]
         return False, "\n".join(failed[:6]) or f"patcher exited with {rc}"
@@ -706,13 +759,21 @@ def launch(a):
         return 1
     src, dst = os.path.join(a.source, name), os.path.join(a.out, name)
     ver = name.removeprefix("phoenix-")
+    paused_why = f"Cinder is paused for Discord {ver}. It will turn back on when you install a compatible Cinder update"
     if a.stock or (is_paused(cfg, name) and not a.gate_only):
         if not a.build_only:
             if a.stock:
                 start_stock(src, a, "--stock")
             else:
-                start_stock(src, a, f"Cinder is paused for Discord {ver}. It will turn back on when you install a compatible Cinder update", tell=True)
+                start_stock(src, a, paused_why, tell=True)
         return 0
+    if a.allow_build:
+        try:
+            change_config(lambda c: c.update(allowed={**(c["allowed"] if isinstance(c.get("allowed"), dict) else {}),
+                                                      ver: allowed_by(c, name) or "install"}))
+            cfg = load_config()
+        except (OSError, ValueError) as e:   # it is built now; a later build waits for the watcher's check
+            log.warning("launcher.json: %s", e)
     with_runtime = not a.gate_only
     if a.gate_only:   # Discord with only its access gate opened, in a folder of its own
         dst = os.path.join(a.out, "gate", name)
@@ -725,6 +786,13 @@ def launch(a):
     if a.app_access:
         log.warning("app-access patch requested")
 
+    if reason and with_runtime and not (a.force or a.allow_build or may_build(cfg, name, dst)):
+        log.info("%s is not patched before install.ps1 has checked that Cinder may run on it", name)
+        if not a.build_only:
+            start_stock(src, a, f"Cinder has not checked yet whether it works with Discord {ver}. It does that by itself when it "
+                                "can reach its server. Then close Discord completely and open it again", tell=True)
+        return 0
+
     if reason:
         known = None if (a.force or getattr(a, "retry", False)) else reported()
         if known:
@@ -735,6 +803,8 @@ def launch(a):
             log.info("%s failed before with this Discord, runtime and patcher; not patching again", name)
         else:
             gate = {} if with_runtime else {"no_runtime": True}
+            if with_runtime and not a.force and allowed_by(cfg, name) == "map":
+                gate["maps_only"] = True
             job = lambda: run_patcher(a.source, os.path.dirname(dst), name, a.runtime, a.app_access, **gate)
             if gui:
                 res = with_progress("Cinder", f"Patching Discord {ver} for Cinder...\n({reason})", job)
@@ -748,6 +818,12 @@ def launch(a):
                 why = why and f"new build is not usable: {why}"
             if not ok:
                 known = reported()   # None: files in use, an exception... retried next start
+        if not ok and why == NO_MAP:   # never a scan instead: install.ps1 asks, or a new map ends the pause
+            log.warning("%s: %s: Cinder is paused for it", name, why)
+            pause(name)
+            if not a.build_only:
+                start_stock(src, a, paused_why, tell=True)
+            return 0
         if ok:
             update_state(lambda st: st["failed"].pop(dst, None))
         else:
@@ -911,6 +987,47 @@ def map_for_paused(a, name, now=None):
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
 
 
+def stop_when_bad(a, cfg, name, now=None):
+    """Every few hours, look whether the release's list says by now that this Discord build doesn't work
+    with Cinder, also when Cinder runs on it already. Then Cinder is paused for it, and says so. Returns
+    whether it is."""
+    import mapapply
+    now = time.time() if now is None else now
+    last = load_state().get("list_checked")
+    if isinstance(last, dict) and last.get("name") == name and isinstance(last.get("next"), (int, float)) \
+            and 0 <= last["next"] - now <= mapapply.REFRESH_EVERY:
+        return False
+    ver, wait = name.removeprefix("phoenix-"), mapapply.REFRESH_EVERY
+    try:
+        bad = ver in updater.known_bad(updater.Paths(CINDER_HOME), cfg, load_config(RECORD_PATH))
+    except Exception as e:   # (offline, a server that is down)
+        log.info("watch: the list of Discord versions can't be read: %s: %s", type(e).__name__, e)
+        bad, wait = False, LIST_RETRY
+    if bad:
+        pause(name)
+    update_state(lambda st: st.pop("list_checked", None) if bad
+                 else st.__setitem__("list_checked", {"name": name, "next": int(now + wait)}))
+    if bad:
+        log.warning("watch: Discord %s doesn't work with Cinder yet: paused", ver)
+        text = (f"Discord {ver} does not work with Cinder yet, so Cinder is paused for it.\n\nFrom its next start, Discord "
+                "opens without Cinder. Cinder turns back on once it works with your version of Discord.")
+        threading.Thread(target=message_box, args=(text, MB_OK | MB_ICONINFORMATION), name="bad-version", daemon=True).start()
+    return bad
+
+
+def check_before_start(a):
+    """The watcher checks a new Discord build (install.ps1 -CheckUpdate). When none runs, do it here, or
+    Discord would start without Cinder for good."""
+    cfg = load_config()
+    name = pick_build(a.source, cfg)
+    if a.stock or a.gate_only or a.build_only or a.force or not name or is_paused(cfg, name):
+        return
+    if may_build(cfg, name, os.path.join(a.out, name)) or updater.lock_held(os.path.join(CINDER_HOME, "watch.lock")):
+        return
+    run_check_update(cfg["check_update"])
+
+
+LIST_RETRY = 900       # seconds until the list of Discord versions is asked for again after a failure
 WATCH_INTERVAL = 120   # seconds between looks at the Discord folder
 
 
@@ -936,7 +1053,7 @@ def watch(a):
         return 0
     log.info("watch: started, every %d s", a.interval)
     failed = {}   # build name -> (patcher hash, runtime mtime) it failed with
-    asked = set()  # builds install.ps1 -CheckUpdate already ran for
+    asked = set()  # builds install.ps1 -CheckUpdate already ran for, without an error
     if buildinfo.FROZEN:
         with contextlib.suppress(OSError):
             paths = updater.Paths(CINDER_HOME)
@@ -964,13 +1081,21 @@ def watch(a):
                                 app_access=config_app_access(cfg), patcher_hash=buildinfo.patcher_hash()):
                 # A Discord build Cinder has not built yet: let the installer check that a Cinder
                 # release supports it, and ask what to do when none does (it may pause Cinder).
-                asked.add(name)
-                run_check_update(cfg["check_update"])
+                checked = name
+                if run_check_update(cfg["check_update"]) == 0:
+                    asked.add(name)
                 cfg = load_config()
                 name = pick_build(a.source, cfg)
+                if name != checked:   # it brought another Discord, or went back to one: that one's turn is next round
+                    log.info("watch: the current Discord is %s now; looking at it next round", name)
+                    woke = idle(a.interval)
+                    continue
             elif name and is_paused(cfg, name) and cfg.get("check_update") and map_for_paused(a, name):
                 # A patch map for it is out: install.ps1 lifts the pause, unless its list says no.
                 run_check_update(cfg["check_update"])
+                failed.pop(name, None)
+                cfg = load_config()
+            if name and cfg.get("check_update") and not is_paused(cfg, name) and stop_when_bad(a, cfg, name):
                 cfg = load_config()
             current = name   # the update check wants it even while Cinder is paused for it
             if name and is_paused(cfg, name):
@@ -980,14 +1105,17 @@ def watch(a):
                 phash = buildinfo.patcher_hash()
                 key = (phash, os.path.getmtime(a.runtime) if os.path.isfile(a.runtime) else 0)
                 reason = check_build(dst, src, runtime=a.runtime, app_access=config_app_access(cfg), patcher_hash=phash)
-                if reason and failed.get(name) != key:
+                if reason and not may_build(cfg, name, dst):
+                    log.info("watch: %s is not patched yet: no check has said that Cinder may run on it", name)
+                elif reason and failed.get(name) != key:
                     log.info("watch: %s needs a build (%s)", name, reason)
                     args = ["--build-only", "--source", a.source, "--out", a.out, "--runtime", a.runtime]
                     BELOW_NORMAL = 0x00004000
                     rc = subprocess.call(self_command(*args), creationflags=BELOW_NORMAL | 0x08000000,
                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     if rc == 0:
-                        log.info("watch: built %s", name)
+                        paused = is_paused(load_config(), name)
+                        log.info("watch: %s %s", "paused for" if paused else "built", name)
                         failed.pop(name, None)
                     else:
                         log.error("watch: build of %s failed (exit %d)", name, rc)
@@ -1294,7 +1422,8 @@ def save_app_access(on):
 
 
 def run_check_update(script):
-    """install.ps1 -CheckUpdate -Gui: asks with a window when no Cinder release supports the new build."""
+    """install.ps1 -CheckUpdate -Gui: asks with a window when no Cinder release supports the new build.
+    Returns its exit code: 0 when the check worked, whatever it said; None when it didn't run to its end."""
     if not os.path.isfile(script):
         log.info("watch: %s is gone; not checking Discord updates", script)
         return
@@ -1305,6 +1434,7 @@ def run_check_update(script):
         rc = subprocess.call(cmd, creationflags=0x08000000, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3600)
         log.info("watch: update check exited %d", rc)
+        return rc
     except (OSError, subprocess.SubprocessError) as e:
         log.error("watch: update check failed: %s", e)
 
@@ -1338,6 +1468,8 @@ def parse_args(argv):
     ap.add_argument("--runtime", default=buildinfo.DEFAULT_RUNTIME, help="vpcore.dll to bundle")
     ap.add_argument("--keep", type=int, default=KEEP, help="builds to keep (default 2)")
     ap.add_argument("--force", action="store_true", help="rebuild even if the build looks current")
+    # an installer the user ran: this Discord may be patched, no check has to come first
+    ap.add_argument("--allow-build", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--map-check", metavar="VERSION", help=argparse.SUPPRESS)   # install.ps1 -CheckUpdate
     ap.add_argument("--build-only", action="store_true", help="build if needed, do not start Discord, no dialogs")
     ap.add_argument("--install-shortcut", action="store_true", help='create Start Menu shortcut "Cinder" and exit')
@@ -1502,6 +1634,7 @@ def main(argv=None):
             return watch(a)
         if not a.build_only and installing_now(a):
             return 0
+        check_before_start(a)
         with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):
             if a.set_app_access:
                 save_app_access(a.set_app_access == "on")
