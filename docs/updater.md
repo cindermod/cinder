@@ -109,6 +109,7 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
    to end, and deletes what it downloaded. The copy in `Cinder\app` doesn't wait, because the new installer replaces
    that folder. Then the download stays in the temp folder.
 
+It never installs a Cinder that is older than the installed one, and says so. To go back, uninstall Cinder first.
 If anything goes wrong, one line says why and the button is back to the version in the file. Uninstalling never
 goes online.
 

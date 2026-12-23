@@ -78,6 +78,15 @@ std::wstring note() {
     return L"Cinder " + shown() + L" is out. \"Get Cinder " + shown() + L"\" downloads and opens its installer.";
 }
 
+// Why this installer must not install what it brought along, or empty: it never puts an older Cinder over
+// a newer one. A version that can't be read doesn't count, so a broken install can still be repaired.
+std::wstring too_old(const std::wstring& own, const std::wstring& installed) {
+    Version here = version_of(installed, true), mine = version_of(own, true);
+    if (!above(here, mine)) return {};
+    return L"Cinder " + text_of(here) + L" is already installed. This installer has the older Cinder " + text_of(mine) +
+           L", so it changed nothing. To go back to it, uninstall Cinder first. Your settings stay.";
+}
+
 // ---- one installer at a time ----------------------------------------------------------------
 bool only_one() {
     O.mutex = CreateMutexW(nullptr, TRUE, L"Local\\CinderInstaller");

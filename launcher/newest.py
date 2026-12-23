@@ -51,7 +51,7 @@ def fetch(folder, shown, have, opener=None):
     want = numbers(shown)
     if not have or any(want <= numbers(re.split("[+-]", v)[0]) for v in have):
         raise ValueError("this release is not newer than the Cinder that is here")
-    if not updater.RELEASE_KEY:     # read_manifest takes an unsigned list then
+    if not updater.RELEASE_KEY:     # (read_manifest refuses everything then, but only after asking)
         raise ValueError("this installer has no key to check a release with")
     base = f"{RELEASES}/v{shown}"
     m, _ = updater.read_manifest(base, opener)      # (raises unless the signature is good)

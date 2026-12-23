@@ -113,7 +113,7 @@ def test_only_a_good_signature(tmp_path):
 
 
 def test_never_an_unsigned_list(tmp_path, monkeypatch):
-    """The updater takes one while no key is pinned, and local ones for tests. Nothing of that here."""
+    """The updater takes a local one for tests. Nothing of that here, and nothing at all without a key."""
     monkeypatch.setenv("CINDER_ALLOW_LOCAL", "1")
     web = Web()
     del web.files["manifest.json.sig"]

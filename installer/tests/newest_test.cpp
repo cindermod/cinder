@@ -47,6 +47,9 @@ int wmain(int argc, wchar_t** argv) {
     check("nor one below the installed Cinder", !newer_than(v, L"0.32.2+abc", L"0.34.0+abc"));
     check("nor one below this installer", !newer_than(v, L"0.34.0+abc", L"0.32.2+abc"));
     check("nor anything when a version can't be read", !newer_than(v, L"dev", L"") && !newer_than(v, L"0.32.2", L"who knows") && !newer_than({}, L"0.1.0", L""));
+    check("never an older Cinder over a newer one", too_old(L"0.9.9+abc", L"0.10.0+def").find(L"Cinder 0.10.0 is already installed") == 0);
+    check("the same one again, a newer one or a first one", too_old(L"0.32.2+abc", L"0.32.2+def").empty() && too_old(L"0.33.0", L"0.32.2").empty() && too_old(L"0.33.0", L"").empty());
+    check("a version that can't be read can be repaired", too_old(L"0.33.0", L"who knows").empty());
     O.latest = v;
     S.version = L"0.32.2+abc";
     check("offered", offered() && shown() == L"0.33.0");

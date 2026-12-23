@@ -633,6 +633,17 @@ void refresh() {
 
 void start(bool install) {
     if (S.busy) return;
+    if (install) {
+        S.installed = installed_version(S.channel);   // Cinder may have updated itself since this window opened
+        std::wstring why = newest::too_old(S.version, S.installed);
+        if (!why.empty()) {
+            S.status = why;
+            S.status_error = true;
+            S.status_ok = false;
+            InvalidateRect(S.wnd, nullptr, FALSE);
+            return;
+        }
+    }
     if (install && S.phoenix.empty()) {
         S.status = S.channel == 0
                        ? L"Discord's new desktop app was not found. Install it for this Windows account, open it once, then restart this installer."
