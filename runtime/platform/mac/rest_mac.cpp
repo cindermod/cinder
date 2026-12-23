@@ -57,7 +57,6 @@ std::atomic<bool> g_ready{false};
 std::atomic<bool> g_broken{false};
 Handle g_handle = {2, nullptr};
 std::atomic<void*> g_client{nullptr};
-void* g_client_slot = nullptr;
 std::mutex g_capture_mu;
 
 struct Job {
@@ -197,12 +196,22 @@ void run(Job& j) {
         free(opts);
         return finish(j, 0, {}, "no body support");
     }
-    if (j.may_change && j.may_change != cinder_js_may_change()) {   // it waited, and the accounts changed meanwhile
+    // What the request reads the client through (rest_request's &Client): it keeps this address, and reads it at every poll
+    // and try. So each request has its own, which rest_capture doesn't change, and it lives as long as the request: that is
+    // polled and freed here, and one that faulted is never touched again.
+    void* client;
+    bool held;
+    {
+        std::lock_guard<std::mutex> lk(g_capture_mu);
+        client = g_client.load();
+        held = j.may_change && j.may_change != cinder_js_may_change();   // it waited, and the accounts changed meanwhile
+    }
+    if (held) {
         free(opts);
         return finish(j, 0, {}, kRestHeld);
     }
     uint8_t* fut = nullptr;
-    if (!mac_guarded([&] { fut = g_request(&g_client_slot, method, j.path.data(), j.path.size(), nullptr, opts); }) || !fut) {
+    if (!mac_guarded([&] { fut = g_request(&client, method, j.path.data(), j.path.size(), nullptr, opts); }) || !fut) {
         g_broken = true;
         log_fault("rest_request");
         return finish(j, 0, {}, "request failed");   // opts leaked on purpose: the future may hold it
@@ -306,9 +315,8 @@ void rest_capture(const uint8_t* future) {
     const uint64_t accounts = cinder_js_accounts_epoch();
     void* inner = read_client(future);
     if (!inner) return;
-    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts);
-    std::lock_guard<std::mutex> lk(g_capture_mu);
-    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts);
+    std::lock_guard<std::mutex> lk(g_capture_mu);   // the client and what is known about it change together (run)
+    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts, inner);
     if (g_handle.tag == 2) {
         Handle h = {2, nullptr};
         cinder_call_sret(g_try_current, &h, nullptr, 0);
@@ -316,10 +324,9 @@ void rest_capture(const uint8_t* future) {
         g_handle = h;   // a clone: that reference is ours to keep
     }
     __atomic_fetch_add((int64_t*)inner, 1, __ATOMIC_RELAXED);   // ArcInner strong count; never released
-    g_client_slot = inner;
     void* was = g_client.exchange(inner);
     vp_log("rest: %s Phoenix's REST client", was ? "switched to another" : "captured");
-    cinder_js_rest_client_seen(accounts);
+    cinder_js_rest_client_seen(accounts, inner);
 }
 
 void rest_mac_install() {

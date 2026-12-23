@@ -1,15 +1,15 @@
 // Two accounts connected at once (Discord can keep one connected while another is shown). Phoenix's REST client is for one
 // of them, and Cinder can't tell yet which one is shown: a change a plugin asks for could happen as the other account. So
 // the core refuses every request but a GET then (core/js.cpp n_rest). When one has left, it goes on refusing until Phoenix
-// sent a request of its own, which shows Cinder the REST client of the one that is left (core/connections.h). And what isn't done is said here: once per plugin and
-// text, until changes go out again. The log has no word about the accounts.
+// sent a request of its own, which very likely shows Cinder the REST client of the one that is left (core/connections.h).
+// And what isn't done is said here: once per plugin and text, until changes go out again. The log has no word about the accounts.
 import { currentNotice, NoticeColors, noticesQueue, popNotice, showNotice } from "@api/Notices";
 
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 const told = new Set(), listeners = new Set();
 
-// Whether changes are refused now: two accounts are connected, or one of them just left.
+// Whether changes are refused now: two accounts are connected, one of them just left, or one may be about to come.
 export const twoAccounts = () => N.changesHeld?.() === true;
 
 // Whether account `id` is connected, as far as Cinder knows (yes when it doesn't know).

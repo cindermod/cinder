@@ -44,7 +44,7 @@ void cinder_js_gateway_closed(const void* ws);
 // before it was read). core/connections.h.
 uint64_t cinder_js_may_change();
 uint64_t cinder_js_accounts_epoch();
-void cinder_js_rest_client_seen(uint64_t since);
+void cinder_js_rest_client_seen(uint64_t since, const void* client);
 // The notice bar is drawn for (a, b), UI thread: core/account_check.h (CINDER_DIAG=1 only).
 void cinder_js_notice_scope(uint64_t a, uint64_t b);
 // A presence (op 2, 3) went out as it came although it should have been changed: logs it and tells the user.
