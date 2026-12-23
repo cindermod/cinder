@@ -9,7 +9,7 @@ sys.path[:0] = [str(ROOT / "launcher"), str(ROOT / "launcher/tests")]
 import updater  # noqa: E402
 
 PS = (ROOT / "install/install.ps1").read_text(encoding="utf-8-sig")
-CPP = (ROOT / "installer/installer.cpp").read_text(encoding="utf-8")
+CPP = re.sub(r"(?m)^bool \w+\([^{}\n]*\);\n", "", (ROOT / "installer/installer.cpp").read_text(encoding="utf-8"))   # (the functions, not what only announces them)
 
 
 def code(text, comment):
@@ -346,7 +346,7 @@ def test_the_exe_writes_the_settings_when_nothing_else_does():
     cpp = CPP[CPP.index("std::wstring install_app(bool desktop) {"):]
     cpp = cpp[:cpp.index("\n}\n")]
     steps = ["remember_phoenix(&big, true)", "find_phoenix(S.channel, cfg)", "unpack(fresh", "stop_cinder_watcher()", "remember_phoenix(&big))",
-             'clear(L"app.old")', "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
+             'set_aside(home, L"app.old")', "MoveFileExW(app", "MoveFileExW(fresh", "end_pause()", "--build-only"]
     at = [cpp.index(s) for s in steps]
     assert at == sorted(at), dict(zip(steps, at))
 
