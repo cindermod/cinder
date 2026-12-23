@@ -2,6 +2,9 @@
   "name": "cinder-runtime-tools",
   "private": true,
   "description": "Build-time tools for vpcore.dll: bundles JS/TS plugins with esbuild",
+  "bin": {
+    "cinder-plugin": "cinder-plugin.mjs"
+  },
   "devDependencies": {
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"

@@ -195,13 +195,13 @@ export async function readPlugin({ entry, root }, { confine = false } = {}) {
     return { problems: inOrder, files: [...files], code: code?.text, map: map?.text, plain: plain?.text };
 }
 
-/** Where a line and column of a bundle are in the plugin's source: "index.tsx:12", or undefined for Cinder's own code. */
-export function sourcePlace(map, root) {
+/** Where a line and column of a bundle are in the plugin's source: "index.tsx:12", or undefined for Cinder's own code. from: the bundle's folder. */
+export function sourcePlace(map, root, from = root) {
     const read = new SourceMap(typeof map === "string" ? JSON.parse(map) : map);
     return (line, column) => {
         const at = read.findOrigin(line, column);
         if (!at?.fileName || /^\w[\w-]+:/.test(at.fileName)) return undefined;
-        const file = relative(root, resolve(root, at.fileName)).replaceAll("\\", "/");
+        const file = relative(root, resolve(from, at.fileName)).replaceAll("\\", "/");
         return file.startsWith("..") || file.includes("node_modules/") ? undefined : `${file}:${at.lineNumber}`;
     };
 }

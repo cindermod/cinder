@@ -1,6 +1,7 @@
 // Creates a new built-in plugin with Vencord's layout, and a test for it:
 //   node runtime/tools/new-plugin.mjs <Name> [--author <Name>]
 // Name is the plugin's name as users see it, in Vencord's style (PascalCase: "ShowMeTheTime").
+// For a plugin of your own, outside this checkout: cinder-plugin.mjs new.
 // Creates runtime/plugins/<name>/index.ts (folder in camelCase, like Vencord's) and
 // runtime/test/<name>_test.mjs. The plugin works as made: an example setting and a message
 // listener, with a test that passes. Change both from there.
@@ -101,6 +102,8 @@ fs.writeFileSync(testFile, test);
 process.stdout.write(`created runtime/plugins/${folder}/index.ts and runtime/test/${folder}_test.mjs
 next:
   node runtime/test/${folder}_test.mjs      run its test
+  node runtime/tools/check-plugin.mjs runtime/plugins/${folder}      find missing imports, start it on simulated hosts
   node runtime/tools/build_plugins.mjs      bundle the plugins (runtime/build.sh or build.cmd builds Cinder with them)
 see docs/writing-plugins.md
 `);
+if (Number(process.versions.node.split(".")[0]) < 24) process.stdout.write(`The tests and check-plugin need Node 24 or newer (26 is best). This is ${process.version}.\n`);
