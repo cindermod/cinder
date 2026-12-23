@@ -504,6 +504,8 @@ Once, before the first signed release: `python install/sign_release.py pin relea
 into the launcher and both installers. Everything in the release is built from that commit. While the key is
 empty, the clients warn and only check the checksums. From then on they refuse every release that isn't signed.
 
+`python install/sign_release.py key-check` asks for the private key and only says whether it is the right one.
+
 For every release:
 
 1. Make the folder (`tools/release.py`) and test it, as a local folder (`CINDER_ALLOW_LOCAL=1`).

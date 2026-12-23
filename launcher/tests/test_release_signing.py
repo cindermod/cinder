@@ -200,6 +200,19 @@ def test_the_command_says_what_happened_and_never_the_key(release, monkeypatch, 
     assert capsys.readouterr().out.startswith("ALL GOOD: ")
 
 
+def test_key_check_only_says_whether_it_is_the_right_key(release, monkeypatch, capsys):
+    r = release
+    monkeypatch.setattr(S, "ROOT", r.root)
+    before = {p: p.read_bytes() for p in r.root.parent.rglob("*") if p.is_file()}
+    for text, code in ((key_text(r.seed), 0), (key_text(os.urandom(32)), 1), ("a password", 1)):
+        monkeypatch.setattr(S.key_check, "__defaults__", (lambda text=text: text,))
+        assert S.main(["key-check"]) == code
+        out = capsys.readouterr().out
+        assert out.startswith("STOP: " if code else "ALL GOOD: ") and "a password" not in out
+        assert not any(line in out for line in text.splitlines())
+    assert {p: p.read_bytes() for p in r.root.parent.rglob("*") if p.is_file()} == before
+
+
 @pytest.mark.skipif(os.name != "nt", reason="the Windows console")
 @pytest.mark.parametrize("pasted", [True, False])
 def test_nothing_that_was_pasted_is_left_for_the_shell(monkeypatch, capsys, pasted):

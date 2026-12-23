@@ -1,5 +1,6 @@
 """Signs a release folder (OUT/dl of tools/release.py) with Cinder's release key, by hand.
 
+    python install/sign_release.py key-check                   is it the right private key? Signs and stores nothing
     python install/sign_release.py look FOLDER                  is it whole? Prints its code, for after the tests
     python install/sign_release.py sign FOLDER --tested CODE    signs it, if it is still the folder with that code
     python install/sign_release.py check FOLDER --tested CODE   is it that folder, and signed with Cinder's key?
@@ -268,10 +269,14 @@ def verify(key, data, sig, namespace):
         raise ValueError("OpenSSH doesn't accept the signature")
 
 
-def write_signatures(folder, seed, key):
-    """manifest.json.sig and manifest.txt.sig, once both are checked."""
+def compare(seed, key):
     if updater._ssh_string(b"ssh-ed25519") + updater._ssh_string(ed25519.public_key(seed)) != base64.b64decode(key.split()[1]):
         raise ValueError("this is not Cinder's release key")
+
+
+def write_signatures(folder, seed, key):
+    """manifest.json.sig and manifest.txt.sig, once both are checked."""
+    compare(seed, key)
     done = {}
     for name, namespace in SIGNED.items():
         data = (folder / name).read_bytes()
@@ -291,6 +296,13 @@ def check(root, folder, tested):
         verify(pins(root), (folder / name).read_bytes(), (folder / (name + ".sig")).read_bytes(), namespace)
 
 
+def key_check(root, ask=ask):
+    key = pins(root)
+    if not key:
+        raise ValueError("no release key: pin a public key first")
+    compare(seed_of(ask()), key)
+
+
 def sign(root, folder, tested, ask=ask):
     same(root, folder, tested)
     print("The folder is exactly the one that was tested.")
@@ -306,6 +318,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     cmd = parser.add_subparsers(dest="action", required=True)
     cmd.add_parser("pin", help="write a public key into the launcher and both installers").add_argument("public", type=Path)
+    cmd.add_parser("key-check", help="ask for the private key and say whether it is Cinder's. Signs and stores nothing")
     for action, what in (("look", "check a folder and print its code"), ("sign", "sign a tested folder"),
                          ("check", "check a signed folder")):
         p = cmd.add_parser(action, help=what)
@@ -316,6 +329,9 @@ def main(argv=None):
     try:
         if a.action == "pin":
             pin(ROOT, a.public)
+        elif a.action == "key-check":
+            key_check(ROOT)
+            print("ALL GOOD: that is Cinder's release key. Nothing was signed or stored.")
         elif a.action == "look":
             print(f"The folder is whole. Its code: {look(ROOT, a.folder)}")
         elif a.action == "sign":
