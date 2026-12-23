@@ -50,6 +50,7 @@ GITHUB_REPO = "cindermod/cinder"
 RELEASED_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")   # as make_manifest.py writes it
 API = "https://api.github.com"
 # The signed list, as /dl has it: one list for both places, so they can't say different things.
+SIGNED_ERRORS = (ValueError, KeyError, OSError, subprocess.SubprocessError, tarfile.TarError)   # what checking the signed folder can raise
 SIGNED_ASSETS = [name + end for name in sign_release.SIGNED for end in ("", ".sig")]
 
 
@@ -991,7 +992,7 @@ def main(argv=None):
             return 2
         try:
             use_signed_options(args)
-        except (ValueError, KeyError, OSError, subprocess.SubprocessError, tarfile.TarError) as e:
+        except SIGNED_ERRORS as e:
             print(f"error: {args.signed}: {e}", file=sys.stderr)
             return 1
         gh = GitHub(args.repo, token)
@@ -1013,7 +1014,7 @@ def main(argv=None):
 
     try:
         add_signed(plan, args.signed, args.tested)
-    except (ValueError, OSError) as e:
+    except SIGNED_ERRORS as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     try:
