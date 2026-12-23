@@ -423,19 +423,22 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
   build it will run is false), and says what happens to the regular Discord only when there is one (its
-  shortcuts or `%LOCALAPPDATA%\Discord\Update.exe` / `Discord.exe`). CinderInstaller.exe does not look
-  the build up and says Cinder "may not be able to change that".
+  shortcuts or `%LOCALAPPDATA%\Discord\Update.exe` / `Discord.exe`). CinderInstaller.exe says Cinder "may
+  not be able to change that".
   The choice is Open unless the user says otherwise:
   - install.ps1 asks "If Discord shows "No Access", should Cinder let you in?" (Yes is the default) on a
     new install, where the manifest's `gate` flag is true. Elsewhere the answer would change nothing on
     this Discord, so it only says "can't change that". `-Gate Open|Leave` answers it; `-Yes`, `-Update` and
     `-Repair` don't ask and keep the last choice.
   - CinderInstaller.exe has the checkbox "Let me in where Discord shows "No Access"", ticked unless the
-    last choice was no. It hands it to `Cinder.exe --build-only --set-app-access on|off`, which saves it in
+    last choice was no. It shows it only for a Discord version with `gate: true` in `install/compat.json`
+    (`installer/build.py` puts that list into the program); without it the last choice, or yes, still
+    counts. So when the patch works on a build again, `gate: true` there is all the installers need.
+    It hands the choice to `Cinder.exe --build-only --set-app-access on|off`, which saves it in
     `launcher.json` and, after an install.ps1 install, in `install.json`. If the build's `gate_open` is
     false, the window says that Cinder can't change that on this version of Discord.
-  - A signed patch map is made without this patch. Where the patch isn't ported, the map is used all the
-    same; where it is, Cinder scans Discord (see [patch-maps.md](patch-maps.md)).
+  - A signed patch map is made without this patch and is used all the same: the patcher looks for this one
+    patch in Discord's program itself, which takes seconds (see [patch-maps.md](patch-maps.md)).
 - Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
   downloaded ("Good to know": the new app is open to some accounts only, "No Access" otherwise, and the
   regular Discord keeps working). It shows for every install, also with a Phoenix the user already

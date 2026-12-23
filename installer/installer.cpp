@@ -21,7 +21,8 @@
 // The payload is an RCDATA resource (id 1) written by installer/build.py, LZMS-compressed
 // (see inflate). Unpacked it is:
 //   "CNDRPAK1", then per file: u32 path length, UTF-8 path, u64 size, bytes; a 0 length ends it.
-// RCDATA id 2 holds the version text.
+// RCDATA id 2 holds the version text, id 4 the Discord versions whose "No Access" page Cinder can change
+// (one per line, from install/compat.json).
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -74,8 +75,8 @@ constexpr const wchar_t* kDiscordDir[kChannels] = {L"Discord", L"DiscordPTB", L"
 constexpr const wchar_t* kDiscordExe[kChannels] = {L"Discord.exe", L"DiscordPTB.exe", L"DiscordCanary.exe"};
 
 // Said before anything is installed: Discord opens its new desktop app to some accounts only, and
-// on most versions of Discord Cinder cannot change that (this installer does not look the version
-// up, so it does not promise either way). It leaves Discord's own shortcuts and links alone.
+// on most versions of Discord Cinder cannot change that (where it can, there is a checkbox for it).
+// It leaves Discord's own shortcuts and links alone.
 constexpr wchar_t kGateNote[] =
     L"Cinder needs Discord's new desktop app. Only some accounts have access. "
     L"If you see \"No Access\" after signing in, Cinder may not be able to "
@@ -92,7 +93,9 @@ struct State {
     bool busy = false, desktop = false, purge = false, uninstall_mode = false;
     std::wstring status, phoenix, installed, version;
     bool status_error = false, status_ok = false;
-    bool access = true;   // let the user in where Discord shows "No Access" (launcher.json app_access)
+    bool access = true;       // let the user in where Discord shows "No Access" (launcher.json app_access)
+    bool can_access = false;  // Cinder can do that on this Discord: only then is there a checkbox for it.
+                              // Without one the last choice (on when there is none) still counts.
     int tick = 0;   // progress animation frame while busy
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
     int channel = 0;                  // kChannelId index
@@ -177,6 +180,14 @@ std::wstring payload_version() {
     size_t n;
     if (!resource(2, &d, &n)) return L"dev";
     return widen(std::string((const char*)d, n));
+}
+
+// Whether Cinder can change the "No Access" page of this Discord version (the list from the build).
+bool can_change_access(const std::wstring& discord) {
+    const uint8_t* d;
+    size_t n;
+    if (discord.empty() || !resource(4, &d, &n)) return false;
+    return (L"\n" + widen(std::string((const char*)d, n))).find(L"\n" + discord + L"\n") != std::wstring::npos;
 }
 
 bool make_dirs(const std::wstring& dir) {
@@ -643,6 +654,7 @@ void refresh() {
         S.offered[S.channel] = true;
     }
     S.phoenix = find_phoenix(S.channel);
+    S.can_access = can_change_access(S.phoenix);
     S.installed = installed_version(S.channel);
     S.version = payload_version();
 }
@@ -730,6 +742,7 @@ void draw_mark(Gdiplus::Graphics& g, int cx, int cy, int s) {
 
 bool enabled(int b) {
     if (S.busy) return false;
+    if (b == kAccess) return S.can_access;
     if (b >= kChStable && b <= kChCanary) return S.offered[b - kChStable];
     if (b == kUninstall || b == kLaunch || b == kPurge) return !S.installed.empty();
     return true;
@@ -816,9 +829,12 @@ void paint(HWND w) {
         draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
         S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
         draw_check(g, dc, kPurge, S.purge, L"Delete local data on uninstall");
-        y += px(30);
-        S.btn[kAccess] = {m, y, rc.right - m, y + px(26)};
-        draw_check(g, dc, kAccess, S.access, L"Let me in where Discord shows \"No Access\" (works on some versions only)");
+        S.btn[kAccess] = {};
+        if (S.can_access) {
+            y += px(30);
+            S.btn[kAccess] = {m, y, rc.right - m, y + px(26)};
+            draw_check(g, dc, kAccess, S.access, L"Let me in where Discord shows \"No Access\"");
+        }
         y += px(42);
 
         COLORREF sc = S.status_error ? kDangerHot : S.status_ok ? kOk : kText;
