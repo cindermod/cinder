@@ -380,13 +380,13 @@ function putSessions(list) {
             clientInfo: { client: x.client_info?.client ?? "unknown", os: x.client_info?.os ?? "unknown", version: x.client_info?.version ?? 0 },
         });
     }
-    if (spotifyActivity && !spotifyActivity.metadata?.album_id) lookupSpotifyTrack(spotifyActivity.sync_id);
 }
 
 // Cinder: the Spotify activity can come without its metadata (album and artist ids), e.g. when your
 // Spotify connection publishes it rather than a desktop client. Discord's client fills its
-// SpotifyStore from Spotify's Web API; Cinder does the same for those tracks: GET /v1/tracks/<id>
-// once per track, with the connection's access token, cached by id.
+// SpotifyStore from Spotify's Web API; Cinder does the same for those tracks, but only when a plugin
+// asks for one (SpotifyStore.loadTrack), never by itself: README "Privacy" says what Cinder contacts
+// without a plugin. GET /v1/tracks/<id> once per track, with the connection's access token, cached by id.
 const spotifyTracks = new Map();   // track id -> Web API track, or the time a lookup started/failed
 let spotifyToken = null;
 // For the account of generation `gen`: null if another is in when an answer lands.
@@ -1093,8 +1093,8 @@ export const SessionsStore = {
 
 // Vencord's SpotifyStore, from the Spotify activity Discord shows on you (Phoenix has no Spotify
 // player connection of its own): getTrack() gives { id, name, duration, isLocal, album, artists }
-// while you listen; album/artist ids come from the activity's metadata, or from Spotify's Web API
-// when the activity has none (lookupSpotifyTrack).
+// while you listen; album/artist ids come from the activity's metadata. When it has none, only
+// loadTrack() gets them, from Spotify's Web API: call it for something the user just asked for.
 export const SpotifyStore = {
     ...listeners(),
     getTrack() {
@@ -1121,6 +1121,12 @@ export const SpotifyStore = {
                 href: `https://api.spotify.com/v1/artists/${id}`, external_urls: { spotify: `https://open.spotify.com/artist/${id}` },
             })),
         };
+    },
+    // Cinder: getTrack() with the ids, asked for at Spotify if they are missing. null after an account switch.
+    async loadTrack() {
+        const a = spotifyActivity, gen = accountGen;
+        if (a && !a.metadata?.album_id) await lookupSpotifyTrack(a.sync_id);
+        return gen === accountGen ? this.getTrack() : null;
     },
     isPlaying: () => !!spotifyActivity,
     getActivity: () => spotifyActivity,

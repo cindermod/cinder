@@ -146,24 +146,31 @@ const spotifySession = track => [{ session_id: "all", status: "online", activiti
 readyA();
 flux("SESSIONS_REPLACE", spotifySession("trackA"));
 await settle();
+check("a Spotify activity alone asks nobody, not even with every plugin on", [asked("/users/@me/connections"), spotifyFetches.length], [0, 0]);
+const trackOfA = S.SpotifyStore.loadTrack();
+await settle();
 check("A's Spotify activity without metadata: A's connections asked for", asked("/users/@me/connections"), 1);
 flux("READY", { user: { id: "7", username: "bea" }, session_id: "sB", users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
 answer("/users/@me/connections", 200, [{ type: "spotify", id: "connA" }]);
 await settle();
 check("A's connections landing under B: A's access token is never asked for", asked("/users/@me/connections/spotify/connA"), 0);
+check("the track A asked for is not given to B", await trackOfA, null);
 flux("SESSIONS_REPLACE", spotifySession("trackB"));
+const trackOfB = S.SpotifyStore.loadTrack();
 await settle();
 answer("/users/@me/connections", 200, [{ type: "spotify", id: "connB" }]);
 await settle();
 answer("/users/@me/connections/spotify/connB/access-token", 200, { access_token: "tokB" });
 await settle(); await settle();
 check("B's track is looked up with B's token only", spotifyFetches.map(f => f[1]), ["Bearer tokB"]);
+check("and B gets its album", (await trackOfB)?.album?.id, "al");
 // B's next track: its Spotify answer is held, A signs in, then the answer is a 401 (token expired).
 // The lookup was B's: no new token (A's connections not asked), no retry with A's.
 let release401;
 globalThis.fetch = (url, opts) => { spotifyFetches.push([String(url), opts?.headers?.Authorization]);
     return new Promise(res => { release401 = () => res({ status: 401, ok: false, json: async () => ({}) }); }); };
 flux("SESSIONS_REPLACE", spotifySession("trackB2"));
+S.SpotifyStore.loadTrack();
 await settle();
 check("B's second track asked with B's token", spotifyFetches.at(-1), ["https://api.spotify.com/v1/tracks/trackB2", "Bearer tokB"]);
 const connectionsBefore = asked("/users/@me/connections");
