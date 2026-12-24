@@ -203,7 +203,8 @@ def test_without_the_settings_the_installed_discord_is_found(pc, elsewhere, refu
     assert pc.started == [pc.cinder] and pc.boxes == [] and pc.patcher_calls == []
 
 
-@pytest.mark.parametrize("record", [None, {}, {"phoenix": 5}, {"phoenix": "C:\\nothing here"}])
+@pytest.mark.parametrize("record", [None, {}, {"phoenix": 5}, {"phoenix": "C:\\nothing here"}, {"phoenix": "phoenix"},
+                                    {"phoenix": "C:\\no\0path"}])
 def test_without_the_settings_the_folder_is_never_one_without_discord(pc, elsewhere, refuse, tmp_path, record):
     downloaded = str(tmp_path / "pc" / "phoenix")
     if record is not None:

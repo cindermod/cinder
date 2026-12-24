@@ -164,8 +164,11 @@ def source_of(cfg):
         return source
     if isinstance(cfg, Unread):
         for folder in (load_config(RECORD_PATH).get("phoenix"), os.path.join(CINDER_HOME, "phoenix")):
-            if isinstance(folder, str) and folder and buildinfo.pick_version(folder):
-                return folder
+            try:
+                if isinstance(folder, str) and os.path.isabs(folder) and buildinfo.pick_version(folder):
+                    return folder
+            except ValueError:
+                pass    # no path at all (a NUL in it)
     return DISCORD_SOURCE
 
 
