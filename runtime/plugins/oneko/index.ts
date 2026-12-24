@@ -22,6 +22,8 @@ export default definePlugin({
     description: Native?.show ? "cat follow mouse (real)" : "cat follow mouse (real). Windows only for now: no cat on this system yet.",
     tags: ["Fun", "Appearance"],
     authors: [Devs.Ven, Devs.adryd],
+    privacy: [],
+    security: [],
     requires: ["hook.oneko"],
 
     start() {

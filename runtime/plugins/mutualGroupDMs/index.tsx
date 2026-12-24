@@ -54,6 +54,8 @@ export default definePlugin({
     description: "Shows mutual group dms in profiles",
     tags: ["Friends", "Appearance"],
     authors: [Devs.amia],
+    privacy: [],
+    security: [],
 
     getMutualGroupDms: safeMutualGroupDms,
 
