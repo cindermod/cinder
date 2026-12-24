@@ -154,7 +154,7 @@ def test_kind_of_reads_the_magic():
         assert check.kind_of(put("elf", b"\x7fELF\x02"))[0] == "elf"
         assert check.kind_of(put("Discord.exe", b"MZ\x90\x00"))[0] == "pe"
         app = os.path.join(d, "Discord.app")
-        binary = put("Discord.app/Contents/MacOS/Discord", b"\xcf\xfa\xed\xfe")
+        binary = put(os.path.join("Discord.app", "Contents", "MacOS", "Discord"), b"\xcf\xfa\xed\xfe")
         assert check.kind_of(app) == ("macho", binary, app)
         assert check.kind_of(binary) == ("macho", binary, app)
         for bad in (put("loose-macho", b"\xcf\xfa\xed\xfe"), put("text", b"hello"), d, os.path.join(d, "missing")):
