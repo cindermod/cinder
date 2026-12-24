@@ -1528,10 +1528,15 @@ function Choose-Phoenix {
             Say "  Cinder $($script:Release) does not support Discord $($script:PhxVersion) yet. It stays, because the other build is older. To go back to it, run this installer without -Yes and choose it."
         }
     }
-    if ($gone -and -not ($script:Detailed -and $script:Interactive)) {
+    # (-Update never asks which channel; -Repair and an install do with -Detailed)
+    if ($gone -and ($Update -or -not ($script:Detailed -and $script:Interactive))) {
         if (-not $ok) {
             $n = @{ ptb = 'PTB'; canary = 'Canary' }[$own]
             Say ''
+            if (-not ($offers | Where-Object { $_.Latest -eq $own })) {
+                Say-Para "Discord gave no $n build. Try again later. To use the stable app instead, run this installer with -Channel stable."
+                Fail "The Discord $n app that Cinder downloaded is gone, and Discord gave no new one. Nothing was changed."
+            }
             Say-Para ("Cinder $($script:Release) does not support a current $n build yet. To install $n again anyway, run this installer with -Channel $own " +
                 "(Cinder $n is then its own app). To use the stable app instead, run it with -Channel stable.")
             Fail "The Discord $n app that Cinder downloaded is gone. Nothing was changed."

@@ -64,10 +64,11 @@ $runs = [ordered]@{
     'win-update-canary' = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-canary'))
     'win-update-ptb'   = @('-Update', '-Channel', 'ptb', '-TestHome', (Join-Path $Out 'home-windows-ptb'))
     'win-check-canary' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Out 'home-windows-canary-new'))
-    'win-check-ptb'    = @('-CheckUpdate', '-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Out 'home-windows-ptb'))
+    'win-check-ptb'    = @('-CheckUpdate', '-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Out 'home-windows-ptb-new'))
     # the canary app is gone: that channel again when a release supports its build, else a message; never stable
     'win-update-gone'  = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))
     'win-repair-gone'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    'win-gone-silent'  = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))   # Discord names no canary build
     'win-gone-again'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))
     'win-gone-stable'  = @('-Update', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-gone'))
     # the same with Discord's own app there: not that one unasked, unless the user changed to it
@@ -94,7 +95,7 @@ $runs = [ordered]@{
     # (for real, inside a copy: CINDER_TEST_LNK) before the installed version is read
     'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
-$wantExit = @{ 'win-update-gone' = 1; 'win-repair-gone' = 1; 'win-update-gone-own' = 1; 'win-repair-gone-own' = 1; 'win-wrong-ptb' = 1; 'win-wrong-gone' = 1 }   # the others: 0
+$wantExit = @{ 'win-update-gone' = 1; 'win-repair-gone' = 1; 'win-update-gone-own' = 1; 'win-repair-gone-own' = 1; 'win-wrong-ptb' = 1; 'win-wrong-gone' = 1; 'win-gone-silent' = 1 }   # the others: 0
 if (-not $PSBoundParameters.ContainsKey('Shell')) {
     # a pwsh from the Store can be on the PATH and still be refused (access denied) or hang; install.ps1 has to work in 5.1 anyway
     $starts = $false
@@ -119,6 +120,7 @@ $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_
     'win-gone-again' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
     'win-wrong-ptb' = @{ CINDER_FIXTURES = (Join-Path $Out 'fixtures-wrong') }
     'win-wrong-gone' = @{ CINDER_FIXTURES = (Join-Path $Out 'fixtures-wrong') }
+    'win-gone-silent' = @{ CINDER_FIXTURES = (Join-Path $Out 'fixtures-silent') }
     'win-check-ptb' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
     'win-bad-pwsh' = @{ PATH = "$badPwsh;$env:PATH" }
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
@@ -172,20 +174,23 @@ foreach ($j in 'install.json', 'launcher.json') {
     foreach ($from in $froms) { $t = $t.Replace($from, $to) }
     [IO.File]::WriteAllText($f, $t.Replace('2.0.101652', '2.0.101321'))
 }
-# The homes with a canary app or a PTB Cinder: home-windows-old again, its app from that channel. In -new, -gone
-# and -ptb this release is installed already, so only Discord can be new.
-foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('gone', 'canary', ''), @('ptb', 'ptb', '\ptb'))) {
+# The homes with a canary app or a PTB Cinder: home-windows-old again, its app from that channel. In all but
+# the first this release is installed already, so only Discord can be new. In the two -new ones the app is newer than
+# stable's pinned build, so only their own channel has a newer one.
+foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('gone', 'canary', ''), @('ptb', 'ptb', '\ptb'), @('ptb-new', 'ptb', '\ptb'))) {
+    $v = if ($h[0] -like '*-new') { '2.0.101680' } else { '2.0.101321' }
     $to = Join-Path $Out "home-windows-$($h[0])"
     New-Item -ItemType Directory -Force -Path (Join-Path $to 'AppData\Local\Cinder'), (Join-Path $to 'AppData\Roaming') | Out-Null
     $cinder = Join-Path $to "AppData\Local\Cinder$($h[2])"
     New-Item -ItemType Directory -Force -Path $cinder | Out-Null
     Copy-Item -Path (Join-Path $oldHome 'AppData\Local\Cinder\*') $cinder -Recurse
-    Set-Content -LiteralPath (Join-Path $cinder 'phoenix\.cinder-phoenix') -Value '2.0.101321', $h[1]
+    if ($v -ne '2.0.101321') { Rename-Item -LiteralPath (Join-Path $cinder 'phoenix\phoenix-2.0.101321') "phoenix-$v" }
+    Set-Content -LiteralPath (Join-Path $cinder 'phoenix\.cinder-phoenix') -Value $v, $h[1]
     if ($h[0] -ne 'canary') { Set-Content -LiteralPath (Join-Path $cinder 'app\version.txt') -Value '0.9.0+fake' }
     foreach ($j in 'install.json', 'launcher.json') {
         $f = Join-Path $cinder $j
         $t = [IO.File]::ReadAllText($f).Replace((Join-Path $oldHome 'AppData\Local\Cinder').Replace('\', '\\'), $cinder.Replace('\', '\\'))
-        [IO.File]::WriteAllText($f, $t.Replace('"channel": "stable"', "`"channel`": `"$($h[1])`""))
+        [IO.File]::WriteAllText($f, $t.Replace('"channel": "stable"', "`"channel`": `"$($h[1])`"").Replace('2.0.101321', $v))
     }
 }
 Move-Item -LiteralPath (Join-Path $Out 'home-windows-gone\AppData\Local\Cinder\phoenix') (Join-Path $Out 'gone-phoenix')
@@ -217,6 +222,12 @@ $wrong = Join-Path $Out 'fixtures-wrong'
 Copy-Item -LiteralPath (Join-Path $Fixtures 'fixtures') $wrong -Recurse
 foreach ($f in Get-ChildItem -LiteralPath (Join-Path $wrong 'api') -Filter '*.json') {
     [IO.File]::WriteAllText($f.FullName, ([IO.File]::ReadAllText($f.FullName) -replace '(https://)(ptb|canary)(\.dl2\.discordapp\.net/distro/phoenix/)(ptb|canary)/', '${1}stable${3}stable/'))
+}
+# Discord's answers, without a package for canary
+$silent = Join-Path $Out 'fixtures-silent'
+Copy-Item -LiteralPath (Join-Path $Fixtures 'fixtures') $silent -Recurse
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $silent 'api') -Filter '*.json') {
+    if ([IO.File]::ReadAllText($f.FullName) -match '/distro/phoenix/canary/') { [IO.File]::WriteAllText($f.FullName, '{}') }
 }
 # the same release, but it supports the build Discord offers (2.0.101700)
 $latest = Join-Path $Out 'release-latest'
@@ -372,6 +383,12 @@ Has 'win-wrong-gone' @("Discord's answer for its canary channel names a package 
 foreach ($name in 'win-wrong-ptb', 'win-wrong-gone') { Lacks $name @("Download Discord's new app from Discord") }
 foreach ($name in 'win-repair-newer', 'win-newer') {
     Has $name @('does not support Discord 2.0.101900 yet. It stays'); Lacks $name @("Download Discord's new app from Discord")
+}
+Has 'win-gone-silent' @('Discord gave no Canary build. Try again later.', '-Channel stable', 'Nothing was changed.')
+Lacks 'win-gone-silent' @('does not support a current Canary build', "Download Discord's new app from Discord")
+# (these runs can't answer, so they never see the menu -Detailed brings: the line itself is read)
+if (-not [IO.File]::ReadAllText($script).Contains('if ($gone -and ($Update -or -not ($script:Detailed -and $script:Interactive)))')) {
+    '-Update -Detailed with a PTB or canary app that is gone could take a stable build'; $fail++
 }
 foreach ($name in 'win-gone-again', 'win-gone-stable') { Has $name @("Download Discord's new app from Discord") }
 foreach ($name in 'win-check-canary', 'win-check-ptb') { Has $name @("Download Discord's new app from Discord"); Lacks $name @('Up to date') }
