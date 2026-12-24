@@ -1064,14 +1064,11 @@ def test_a_record_that_fails_leaves_one_download_that_is_ready():
                     raise PermissionError("in use")
                 return open(path, *a, **k)
             w = Web(build=REPLACEMENT)
-            U.write_json, U.open = write_, opened
-            try:
-                LU.stage(h.paths, w.manifest, BASE, w.open)
-            except OSError as e:
-                assert "could not record the download" in str(e) or "could not read update.json" in str(e), where
-            finally:
-                U.write_json = write_json
-                del U.open
+            with mock.patch.object(U, "write_json", write_), mock.patch.object(U, "open", opened, create=True):
+                try:
+                    LU.stage(h.paths, w.manifest, BASE, w.open)
+                except OSError as e:
+                    assert "could not record the download" in str(e) or "could not read update.json" in str(e), where
             assert hit, where
             next_start(h.paths)
             assert _updates(h) == ["0.15.0"], (where, _updates(h))
