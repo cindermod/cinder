@@ -113,11 +113,16 @@ keeps or shows, and which protection it weakens. An empty list says that there i
 ## Progress
 
 [PROGRESS.md](PROGRESS.md) lists every Vencord plugin (and the other parts of Cinder) with a status
-emoji. A PR that changes a plugin's status updates its row there and in `docs/plugin-status.md`,
-moves "Last updated", and runs `node tools/progress-counts.mjs --write`, which recounts both files'
-summary lines from their tables, and the counts in README.md. Run it again after merging main into a branch: git merges those
-lines without recounting them. `runtime/test/progress_counts_test.mjs` fails while they are stale.
-Keep each note to one short line.
+emoji. A PR that changes a plugin's status:
+
+1. updates its row there, with one short line as the note, and its row in [docs/plugin-status.md](docs/plugin-status.md)
+   if it has one. That file is only for notes of more than 300 characters;
+2. moves "Last updated" in PROGRESS.md;
+3. runs `node tools/progress-counts.mjs --write`. It recounts the summary lines of both files from their tables, and the
+   counts in README.md.
+
+Run step 3 again after merging another branch into yours: git merges those lines without recounting them.
+`runtime/test/progress_counts_test.mjs` fails while they are stale.
 
 ## Versions
 
