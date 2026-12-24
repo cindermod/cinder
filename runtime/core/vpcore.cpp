@@ -865,6 +865,8 @@ __attribute__((constructor)) static void cinder_linux_init() {
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
     if (second) return;
+    // (absent in an older map: a stopped panic of Phoenix's then leaves its memory behind)
+    if (uint8_t* fn = cinder_symbol_opt("rust_panic_cleanup")) cinder_panic_cleanup(fn, cinder_exe_base(), cinder_exe_end());
     { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);

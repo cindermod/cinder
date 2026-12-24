@@ -331,6 +331,9 @@ GROUPS = [
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
     ]),
+    ("Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)", [
+        ("rust_panic_cleanup", "l", ""),               # without it the panic's memory stays behind
+    ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
     ]),
@@ -374,6 +377,7 @@ LINUX_RUST_ONLY = (
     "click_msg_reply_handler",
     "chat_pane_type_id",
     "tokio_enter",
+    "rust_panic_cleanup",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

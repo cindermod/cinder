@@ -16,6 +16,7 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("Plugin element clicks and message rows", "Plugin element clicks and message rows (ui/click_actions.cpp)"),
     ("Inline decorations", "Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)"),
     ("Navigation menus", "Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)"),
+    ("Stopped panics", "Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)"),
 ];
 
 /// Each Linux symbol (cinder_symbols.declared("l")) in declaration order: (name, its group in
@@ -143,4 +144,5 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("menu_role_open", 12, false),
     ("menu_profile_actions_build", 12, false),
     ("menu_search_result_build", 12, false),
+    ("rust_panic_cleanup", 13, false),
 ];
