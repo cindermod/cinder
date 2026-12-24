@@ -31,7 +31,8 @@ The build is incremental, and a rebuild gives the same `libcinder.so` as a clean
   differ, everything is rebuilt. Switching `CINDER_SANITIZE` on or off is such a change.
 - **Linking.** Only the objects of the current source list are linked, in the order the build
   always used (static initialisers run in link order), so the object of a deleted source is never
-  linked. The link is skipped when no object is newer than `libcinder.so` and the link command is
+  linked. `platform/linux/init_last.cpp` always comes last: it starts Cinder's own thread, once every global is there
+  (`test/init_last_test.sh`). The link is skipped when no object is newer than `libcinder.so` and the link command is
   the same.
 
 On a 4-core machine a clean build takes about a minute, a rebuild with nothing changed a quarter of a
@@ -179,9 +180,9 @@ line then says not to share it.
 | What | Command |
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
-| C++ tests (Linux; `qjs_smoke` and `linux_start_test` after a build) | `sh runtime/test/<name>.sh`, each |
+| C++ tests (Linux; `qjs_smoke`, `linux_start_test` and `init_last_test` after a build) | `sh runtime/test/<name>.sh`, each |
 | Native tests on Windows (after `runtime\build.cmd`) | `python runtime\test\run_all.py` |
-| Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
+| Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_own_cinder.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 
 Every Windows release also needs `python runtime\test\run_all.py --vm`, run in a virtual machine for tests
@@ -205,6 +206,14 @@ it tests caught the error. For Python that is `tools/testguard.py`, started by `
 Node's permission model. A test file that also runs by itself imports `keep_in_folder` first
 (`testguard` in `tools/` and `install/tests/`), as does a JS test without `harness.mjs`. Programs a test
 starts get the same folders in their environment, but nothing stops them from writing elsewhere.
+
+You can run the tests on a PC with Cinder installed. On Linux and macOS `tools/testguard.py` also takes the folders in your
+home (`~/.local/bin` and so on) off `PATH`, and any other folder with a Cinder in it. It starts no program with your home, your
+XDG folders or such a `PATH`. For the shell tests `install/tests/own_home.sh` does the same: a new one that runs the
+installer, the launcher or an uninstall calls `own_home` before anything else. Tools you have only in your home (Node,
+say) stay in reach when they are in the list `TOOLS`, which both files have. `tools/test_own_cinder.py` starts tests beside
+a made-up installed Cinder and fails when one of them can reach it.
+
 The patcher tests that can check a real Discord build look for it in `_ref/` or where
 `PHX_EXE_<build>` says, never at the installed one.
 
