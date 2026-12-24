@@ -1,7 +1,8 @@
 // Linux test: cinder_notify (platform/linux/notify.cpp over dbus.cpp) with a real dbus-daemon and a stand-in
 // notification service (test/fake_dbus.h). Checks: what the service is given, plain text where it takes
 // markup, a click runs on_click once and a closed notification's doesn't, more than a handful can wait at
-// a time, a service or bus that isn't there gives a toast and one line in the log, and both are found again.
+// a time, a service that is started again, a service or bus that isn't there gives a toast and one line in the
+// log, and both are found again.
 // Also the reader of D-Bus messages with damaged ones.
 // Run: runtime/test/linux_notify_test.sh (Linux only).
 #include <atomic>
@@ -157,6 +158,7 @@ int main(int argc, char** argv) {
 
     // ---- a service that takes markup and clicks
     std::atomic<int> clicks{0};
+    uint32_t shown_before = 0;
     auto click = [&] { clicks++; };
     {
         Desktop d(dir);
@@ -202,6 +204,25 @@ int main(int argc, char** argv) {
         d.invoked(first + 16);
         d.invoked(first);
         check("the newest 64 are waited on", wait_for([&] { return each[79] == 1 && each[16] == 1; }) && each[0] == 0);
+        shown_before = d.next_id;
+        cinder_notify("Before", "", click);
+        d.notified();
+    }
+
+    // ---- the service is started again (its ids begin anew) while the bus stays
+    {
+        Desktop d(dir);
+        const int before = clicks;
+        d.invoked(shown_before);
+        a_moment();
+        check("another start of the service gives an old id to another program's: no click", clicks == before);
+        cinder_notify("After", "", click);
+        Shown s = d.notified();
+        d.invoked(1);
+        check("... and shows and answers the next one", s.title == "After" && wait_for([&] { return clicks == before + 1; }));
+        d.invoked(shown_before);
+        a_moment();
+        check("... after which the old ones are forgotten", clicks == before + 1);
     }
 
     // ---- the bus goes away and comes back; a plainer service

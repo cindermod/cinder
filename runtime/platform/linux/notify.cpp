@@ -74,7 +74,8 @@ public:
         dbus::Message m;
         int got;
         while ((got = bus.next(m, 0)) == 1) {
-            if (m.path != kPath || m.interface != kService) continue;
+            // (Another program's service that took over the name starts its ids anew.)
+            if (m.path != kPath || m.interface != kService || m.sender != owner) continue;
             dbus::Reader r(m.body);
             uint32_t id = r.u32();
             auto it = clicks.find(id);
@@ -91,6 +92,7 @@ public:
 private:
     dbus::Bus bus;
     bool markup = false, actions = false;
+    std::string owner;   // the service's own name on the bus (":1.42")
     std::map<uint32_t, std::function<void()>> clicks;   // by the service's id
     std::deque<uint32_t> order;
 
@@ -138,6 +140,11 @@ private:
         w.i32(-1);           // the desktop decides how long it stays
         dbus::Message m;
         if (!bus.call(kService, kPath, kService, "Notify", "susssasa{sv}i", w, m, kAnswerMs)) return false;
+        if (m.sender != owner) {   // the service was started again: it doesn't know the ids of before
+            clicks.clear();
+            order.clear();
+            owner = m.sender;
+        }
         dbus::Reader r(m.body);
         id = r.u32();
         return true;
