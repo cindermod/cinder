@@ -88,3 +88,6 @@ std::string msglog_guard_outgoing(const std::string& method, const std::string& 
 // Sends a frame to Phoenix as if the gateway had sent it (native.cpp on Windows; none on macOS,
 // where clearing a deleted message's history forgets it but cannot take the row away).
 void msglog_set_injector(bool (*inject)(const std::string& frame), bool (*can_inject)());
+// Draws the open chat again. Phoenix does that by itself only where the message it is given differs from the one it has: a
+// deleted message of nothing but a picture doesn't, only Cinder draws it in another way.
+void msglog_set_redraw(void (*redraw)());

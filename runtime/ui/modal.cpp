@@ -919,6 +919,12 @@ bool modal_redraw_pane() {
     g_redraw.want_pane();
     return true;
 }
+// What a message's row shows changed, but nothing in the message Phoenix has: it draws a row as it was until that is asked
+// for with every view (App::refresh_windows). One frame, so for what happens now and then only.
+bool modal_redraw_views() {
+    if (!g_frame_hooked || !g_refresh || !g_app.load(std::memory_order_relaxed)) return false;
+    return modal_run_ui([](const void*, void* app, void*) { g_refresh(app); });
+}
 // From the chat bar's build (UI thread): cx is the chat pane's Context.
 void modal_redraw_note_pane(void* cx) {
     if (!cx) return;

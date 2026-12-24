@@ -832,6 +832,7 @@ bool msglog_wants(const std::string& t) {
 
 static bool (*g_injector)(const std::string& frame) = nullptr;
 static bool (*g_can_inject)() = nullptr;
+static void (*g_redraw)() = nullptr;
 static bool can_inject() { return g_injector && g_can_inject && g_can_inject(); }
 
 static std::string handle_locked(const std::string& t, json& frame, std::vector<std::string>& inject, bool injects) {
@@ -850,10 +851,29 @@ static std::string handle_locked(const std::string& t, json& frame, std::vector<
     try { return process(t, frame, inject, injects); }
     catch (const json::exception&) { g_stats.parse_errors++; return {}; }
 }
+// Whether the row of one of these messages shows more than its text, which Phoenix redraws by itself (msglog_set_redraw).
+static bool more_than_text(const std::vector<std::string>& ids) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const std::string& id : ids) {
+        const Cached* c = find(id);
+        if (!c) continue;
+        const json full = c->full();
+        if (str(full, "content").empty()) return true;
+        if (auto a = full.find("attachments"); a != full.end() && a->is_array() && !a->empty()) return true;
+    }
+    return false;
+}
 static std::string handle(const std::string& t, json frame) {
-    std::vector<std::string> inject;
+    std::vector<std::string> inject, ids;
+    if (g_redraw && frame.is_object() && frame.contains("d") && frame["d"].is_object()) {
+        const json& d = frame["d"];
+        if (auto all = d.find("ids"); all != d.end() && all->is_array()) {
+            for (const json& id : *all) if (id.is_string()) ids.push_back(id.get<std::string>());
+        } else ids.push_back(str(d, "id"));
+    }
     std::string out = handle_locked(t, frame, inject, can_inject());
     for (const std::string& f : inject) g_injector(f);
+    if (!out.empty() && g_redraw && more_than_text(ids)) g_redraw();
     return out;
 }
 
@@ -1264,3 +1284,4 @@ void msglog_set_injector(bool (*inject)(const std::string& frame), bool (*can)()
     g_injector = inject;
     g_can_inject = can;
 }
+void msglog_set_redraw(void (*redraw)()) { g_redraw = redraw; }

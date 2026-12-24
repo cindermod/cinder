@@ -359,6 +359,16 @@ int main() {
         b = bulk({"9990", "165"});
         check(b["d"]["ids"] == json({"9990"}) && sent.empty() && entry("900", "165")["label"] == true, "bulk delete without injection: kept with the label");
         msglog_set_injector(nullptr, nullptr);
+        static int redraws = 0;
+        msglog_set_redraw([] { redraws++; });
+        create("167", "45", "");
+        check(redraws == 0 && !del("167").empty() && redraws == 1, "a deleted message without text asks for the chat to be drawn again");
+        create("168", "45", "words");
+        check(!del("168").empty() && redraws == 1, "one with nothing but text doesn't: Phoenix sees it change");
+        check(del("9990").empty() && redraws == 1, "an unknown one doesn't");
+        msglog_set_redraw(nullptr);
+        msglog_clear_history("167");
+        msglog_clear_history("168");
         for (const char* id : {"160", "161", "163", "164", "165"}) msglog_clear_history(id);
         settings(R"("logDeletes":false)");
         create("166", "45", "d");
@@ -457,8 +467,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 43 && s.deletes_logged == 28 && s.deletes_uncached == 6 && s.edits_logged == 12 && s.parse_errors == 1 &&
-          s.frames_rewritten == 32 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 45 && s.deletes_logged == 30 && s.deletes_uncached == 7 && s.edits_logged == 12 && s.parse_errors == 1 &&
+          s.frames_rewritten == 34 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
