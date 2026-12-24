@@ -26,7 +26,7 @@ menu alone). Entries they replace are kept and restored by --uninstall.
 The `cinder` launcher:
   cinder [ARGS...]     start Discord with Cinder (ARGS, e.g. a discord:// link, go to Discord)
   cinder --status      what is installed, for which Discord build, what was found
-  cinder --doctor      check the helper programs Cinder uses and say how to install missing ones
+  cinder --doctor      check what Discord and Cinder use on this system and say how to install what is missing
   cinder --doctor --share (or --status --share)  print a support summary without paths or raw logs
   cinder --rescan      scan Discord again (normally automatic after a Discord update)
   cinder --update      rebuild and reinstall from the checkout it was installed from
@@ -417,12 +417,12 @@ def package_manager():
 
 
 def install_hint(features):
-    """'sudo apt install a b' for these features on this system, or None."""
+    """'sudo apt install a b' for these features (PKGS, or linux_needs.PKGS) on this system, or None."""
+    import linux_needs
     pm = package_manager()
     if not pm:
         return None
-    pkgs = [PKGS[pm].get(f) for f in features]
-    pkgs = [p for p in pkgs if p]
+    pkgs = [p for f in features for p in ([PKGS[pm][f]] if f in PKGS[pm] else linux_needs.packages(pm, f)) if p]
     return f"{INSTALL_CMD[pm]} {' '.join(dict.fromkeys(pkgs))}" if pkgs else None
 
 
@@ -1812,7 +1812,7 @@ MODULE_LIST = "cinder-modules.txt"   # <app>: the modules copy_app put into patc
 APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "libcinder.so", MODULE_LIST)   # (the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
-    linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
+    linux_desktop linux_needs linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "start.lock", "start.stock", "start.ready", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
@@ -2108,7 +2108,7 @@ def status(root):
             return 1
     conf = load_conf(root)
     if not conf:
-        print("Cinder is not installed (run install-linux.sh from a checkout).")
+        print("Cinder is not installed. Run the Cinder installer again (or install-linux.sh in a checkout).")
         print(share_hint(conf))
         return 1
     print(f"Cinder {conf.get('version', '?')}{'  [dev: loads the checkout build]' if conf.get('dev') else ''}")
@@ -2266,10 +2266,19 @@ def share_report(root):
 
 
 def doctor(root):
-    """Each optional helper, what it is for, and how to get it."""
+    """What Discord's app needs, each optional helper, what it is for, and how to get it."""
     import ctypes.util
-    missing = []
+    import linux_needs
     print("Cinder doctor")
+    conf = load_conf(root)
+    ph = conf.get("phoenix", "")
+    here = os.path.isfile(ph)
+    rows, missing = linux_needs.needs(ph if here else None)
+    where = [("Cinder's folder", root)] + ([("Discord's folder", os.path.dirname(ph))] if here else [])
+    print(" Discord's app needs:")
+    for state, text in [*linux_needs.system(), *linux_needs.folders(where), *rows]:
+        print(f"  {state:<4}  {text}")
+    print(" Cinder uses:")
     for _, feature, what, progs in doctor_helpers():
         have = next((p for p in progs if shutil.which(p)), None)
         print(f"  {'ok  ' if have else 'MISS'}  {what}: {have or ' or '.join(progs)}")
@@ -2283,10 +2292,8 @@ def doctor(root):
     runs = bool(scanner) and os.access(scanner, os.X_OK)
     print(f"  {'ok  ' if runs else 'MISS'}  the scanner: {scanner or SCANNER}"
           + ("" if runs else " (cannot be run: on a noexec mount?)" if scanner else " (reinstall Cinder)"))
-    conf = load_conf(root)
-    ph = conf.get("phoenix", "")
-    if not os.path.isfile(ph):
-        print(f"  MISS  Discord (Phoenix): {ph or 'none'} not found: pass --phoenix PATH to install-linux.sh")
+    if not here:
+        print(f"  MISS  Discord (Phoenix): {ph or 'none'} not found: run the installer again (--phoenix PATH names yours)")
     elif phoenix_expired(ph):
         print(f"  MISS  Discord (Phoenix): Discord says this build has expired; update your Phoenix install")
     else:
@@ -2304,10 +2311,10 @@ def doctor(root):
         print(f"  --    discord:// links: left alone (--desktop-id none): {handler or 'no handler'}")
     if missing:
         hint = install_hint(missing)
-        print(f"\nInstall the missing helpers with:\n  {hint}" if hint else
-              "\nInstall the missing programs with your distribution's package manager.")
+        print(f"\nInstall what is missing with:\n  {hint}" if hint else
+              "\nInstall what is missing with your distribution's package manager.")
     else:
-        print("\nEverything Cinder can use is there.")
+        print("\nNothing that a package could add is missing.")
     print(share_hint(conf))
     return 0
 
@@ -2344,7 +2351,7 @@ def main():
     ap.add_argument("--purge", action="store_true", help="with --uninstall: also remove settings and plugins")
     ap.add_argument("--force", action="store_true", help="with --uninstall: even while Discord runs")
     ap.add_argument("--status", action="store_true", help="show what is installed and found")
-    ap.add_argument("--doctor", action="store_true", help="check optional helper programs")
+    ap.add_argument("--doctor", action="store_true", help="check what Discord and Cinder use on this system")
     ap.add_argument("--update", action="store_true", help="pull, rebuild and reinstall from the source checkout")
     ap.add_argument("--scan-only", action="store_true", help="write the symbol map, don't start Discord")
     ap.add_argument("--rescan", action="store_true", help="ignore the symbol cache")

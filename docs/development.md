@@ -147,7 +147,7 @@ if Phoenix changes it.
 | --- | --- |
 | `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
 | `cinder --status` | Show paths, versions and the last scan result. |
-| `cinder --doctor` | Check desktop helpers and get package suggestions. |
+| `cinder --doctor` | Check what Discord's app and Cinder need on this system and get package suggestions. |
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |

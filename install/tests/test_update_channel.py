@@ -18,7 +18,7 @@ mode= phoenix_arg= channel= dir_arg= yes=1 verbose= dry_run= purge= keep_phoenix
 prev_mode=replace prev_phoenix= prev_owned= prev_channel= other_install= paused_build= skipped_build= seen_build=
 c_bold= c_dim= c_reset= c_warn= c_ok= c_bad= g_ok= g_bad= release=0.9.0 release_build=0.9.0+new installed_version=0.8.0+old
 arch=x86_64 bindir=$(pwd)/none phx=/x/discord phx_owned=/x phx_foreign= phx_how=found
-for f in banner load_manifest phoenix_leftovers arch_from_phoenix show_facts dsection vlog; do eval "$f() { :; }"; done
+for f in banner load_manifest discord_can_run phoenix_leftovers arch_from_phoenix show_facts dsection vlog; do eval "$f() { :; }"; done
 find_phoenix() { :; }
 section() { echo "$1"; }
 say() { :; }

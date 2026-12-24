@@ -1855,6 +1855,7 @@ do_install() {
       win=''
       die "--window needs zenity and a desktop session (Linux)"
    fi
+   if [ "$action" = install ]; then discord_can_run; fi   # (before anything is downloaded or asked)
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
    if older_release; then
@@ -1912,8 +1913,12 @@ do_install() {
    fi
    gate_note
 
+   need_note=
+   if [ -n "$want_phoenix" ] && [ "$action" != install ]; then discord_can_run; fi
+   discord_folders
    if [ "$os" = linux ]; then linux_preflight; fi
    [ -n "$want_phoenix" ] && phoenix_room
+   if [ -n "$want_phoenix" ] || [ "$action" = install ]; then discord_needs; fi
 
    # A Phoenix this script downloaded earlier that this install stops using (--phoenix or --dir
    # elsewhere): offer to remove it, as --uninstall does, rather than leave it with no record.
@@ -1962,7 +1967,9 @@ do_install() {
    if [ -n "$win" ] && [ "$action" = install ]; then
       win_dialog --question "Install Cinder $release to use plugins in Discord?
 
-Cinder will:$win_plan
+Cinder will:$win_plan${need_note:+
+
+$need_note}
 
 Good to know: $win_gate${CINDER_SETUP_VERSION:+
 
@@ -2219,8 +2226,30 @@ pkg_names() {
          *:tar) pn_p=tar ;;
          *:dialog) pn_p=zenity ;;
          *:brotli) pn_p=brotli ;;
+         # what Discord's app uses (discord_libs)
+         *:vulkan-driver) pn_p=$(vulkan_pkgs "$pn_pm") ;;
+         apt:xkb) pn_p=libxkbcommon0 ;; pacman:xkb | dnf:xkb) pn_p=libxkbcommon ;; zypper:xkb) pn_p=libxkbcommon0 ;;
+         apt:xkb-x11 | zypper:xkb-x11) pn_p=libxkbcommon-x11-0 ;; *:xkb-x11) pn_p=libxkbcommon-x11 ;;
+         pacman:stdcxx | pacman:gcc_s) pn_p=gcc-libs ;;
+         dnf:stdcxx) pn_p=libstdc++ ;; *:stdcxx) pn_p=libstdc++6 ;;
+         apt:gcc_s) pn_p=libgcc-s1 ;; dnf:gcc_s) pn_p=libgcc ;; zypper:gcc_s) pn_p=libgcc_s1 ;;
+         pacman:vulkan) pn_p=vulkan-icd-loader ;; dnf:vulkan) pn_p=vulkan-loader ;; *:vulkan) pn_p=libvulkan1 ;;
+         pacman:wayland) pn_p=wayland ;; dnf:wayland) pn_p=libwayland-client ;; *:wayland) pn_p=libwayland-client0 ;;
+         pacman:fontconfig | dnf:fontconfig) pn_p=fontconfig ;; *:fontconfig) pn_p=libfontconfig1 ;;
+         pacman:pulse) pn_p=libpulse ;; dnf:pulse) pn_p=pulseaudio-libs ;; *:pulse) pn_p=libpulse0 ;;
+         apt:nss) pn_p=libnss3 ;; zypper:nss) pn_p=mozilla-nss ;; *:nss) pn_p=nss ;;
+         apt:nspr) pn_p=libnspr4 ;; zypper:nspr) pn_p=mozilla-nspr ;; *:nspr) pn_p=nspr ;;
+         apt:atk-bridge) pn_p=libatk-bridge2.0-0 ;; pacman:atk-bridge) pn_p=at-spi2-core ;;
+         dnf:atk-bridge) pn_p=at-spi2-atk ;; zypper:atk-bridge) pn_p=libatk-bridge-2_0-0 ;;
+         pacman:cups) pn_p=libcups ;; dnf:cups) pn_p=cups-libs ;; *:cups) pn_p=libcups2 ;;
+         pacman:gbm) pn_p=mesa ;; dnf:gbm) pn_p=mesa-libgbm ;; *:gbm) pn_p=libgbm1 ;;
+         pacman:va* | dnf:va*) pn_p=libva ;; *:va) pn_p=libva2 ;; *:va-drm) pn_p=libva-drm2 ;;
+         apt:pipewire) pn_p=libpipewire-0.3-0 ;; pacman:pipewire) pn_p=libpipewire ;;
+         dnf:pipewire) pn_p=pipewire-libs ;; zypper:pipewire) pn_p=libpipewire-0_3-0 ;;
+         apt:egl) pn_p=libegl1 ;; dnf:egl) pn_p=libglvnd-egl ;; *:egl) pn_p=libglvnd ;;
          *) pn_p= ;;
       esac
+      case " $pn_out " in *" $pn_p "*) continue ;; esac
       [ -n "$pn_p" ] && pn_out="$pn_out${pn_out:+ }$pn_p"
    done
    printf '%s' "$pn_out"
@@ -2245,6 +2274,11 @@ pkg_hint() {
    else printf "install %s with your distribution's package manager" "$(pkg_names apt "$@")"; fi
 }
 
+# can_sudo: may the installer offer to run a command as root? run_sudo CMD: does it (apt with a fresh list when it
+# fails with the old one).
+can_sudo() { [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; }
+run_sudo() { sudo sh -c "$1 || { command -v apt-get >/dev/null && apt-get update && $1; }" </dev/tty >>"$log" 2>&1; }
+
 # Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and python3-venv only when a
 # Discord download has no other brotli decoder (needs_brotli_venv). With a terminal the installer
 # offers to install what is missing through the distribution's package manager (sudo asks for the
@@ -2260,12 +2294,12 @@ linux_preflight() {
    # With a terminal: show the command and ask (--yes accepts); sudo asks for the password there.
    # Never from the launchers (--gui, output in launcher.log): a password prompt there would wait
    # where nobody sees it.
-   if [ -n "$pf_cmd" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; then
+   if [ -n "$pf_cmd" ] && can_sudo; then
       section "Required Linux packages"
       say "  Cinder needs$miss. The installer can run this command for you."
       say "    sudo $pf_cmd"
       if confirm "Install the required packages now? (sudo may ask for your Linux password)"; then
-         if sudo sh -c "$pf_cmd || { command -v apt-get >/dev/null && apt-get update && $pf_cmd; }" </dev/tty >>"$log" 2>&1; then
+         if run_sudo "$pf_cmd"; then
             pf_missing
             [ -z "$miss" ] && { say "  $c_ok$g_ok$c_reset installed"; return 0; }
          fi
@@ -2302,6 +2336,260 @@ pf_missing() {
       miss="$miss python3-venv"
    fi
    need tar || miss="$miss tar"
+}
+
+# ---- what Discord's own app needs, looked at before its 336 MB are downloaded. The same list, for
+# `cinder --doctor`, is patcher/linux_needs.py (patcher/tests/test_linux_needs.py compares them).
+# What Discord cannot run without stops a real install; a missing library or driver is a warning with
+# the packages that have it. What cannot be found out here is said ("not checked") and stops nothing.
+PHOENIX_GLIBC=2.35
+PHOENIX_LOADER=/lib64/ld-linux-x86-64.so.2
+# library|package (pkg_names)|what Discord uses it for (rows with the same words stand together)
+discord_libs() {
+   cat <<'EOF_LIBS'
+libxkbcommon.so.0|xkb|to start
+libxkbcommon-x11.so.0|xkb-x11|to start
+libstdc++.so.6|stdcxx|to start
+libgcc_s.so.1|gcc_s|to start
+libvulkan.so.1|vulkan|to draw its window
+a Vulkan driver|vulkan-driver|to draw its window
+libwayland-client.so.0|wayland|to open its window on Wayland
+libfontconfig.so.1|fontconfig|to find your fonts
+libpulse.so.0|pulse|for voice and sound
+libnss3.so|nss|for Activities, apps and adding a card
+libnspr4.so|nspr|for Activities, apps and adding a card
+libatk-bridge-2.0.so.0|atk-bridge|for Activities, apps and adding a card
+libcups.so.2|cups|for Activities, apps and adding a card
+libgbm.so.1|gbm|for Activities, apps and adding a card
+libva.so.2|va|for hardware video
+libva-drm.so.2|va-drm|for hardware video
+libpipewire-0.3.so.0|pipewire|for screen sharing on Wayland
+libEGL.so.1|egl|for screen sharing on Wayland
+EOF_LIBS
+}
+
+# is_linux_here: 0 when these checks look at a Linux (a dry run for Linux can run elsewhere). Tests:
+# CINDER_TEST_SYSTEM=DIR in a dry run is where /etc, /lib64, /usr, /sys and /proc are looked for.
+is_linux_here() {
+   dsys=
+   [ -n "$dry_run" ] && dsys=${CINDER_TEST_SYSTEM:-}
+   [ "$os" = linux ] && { [ -n "$dsys" ] || [ "$(uname -s)" = Linux ]; }
+}
+
+# libc_kind: libc_is becomes "glibc 2.39" or "musl", or empty when it can't be told.
+libc_kind() {
+   libc_is=$(getconf GNU_LIBC_VERSION 2>/dev/null) || libc_is=
+   case $libc_is in "glibc "[0-9]*) return 0 ;; esac
+   libc_is=
+   lk=$(ldd --version 2>&1 | head -n 1)
+   case $lk in
+      musl*) libc_is=musl ;;
+      *GNU* | *GLIBC*) lk=${lk##* }; case $lk in [0-9]*.[0-9]*) libc_is="glibc $lk" ;; esac ;;
+      *) if [ ! -e "$dsys$PHOENIX_LOADER" ]; then
+            for lk in "$dsys"/lib/ld-musl-*.so.1; do [ -e "$lk" ] && libc_is=musl; done
+         fi ;;
+   esac
+   return 0
+}
+
+is_nixos() {
+   [ -e "$dsys/etc/NIXOS" ] || grep -Eq '^ID="?nixos"?$' "$dsys/etc/os-release" 2>/dev/null
+}
+
+# cant_run TEXT: Discord's app can never run here. A real run ends, a dry run says so and goes on (cannot: without
+# the checks after it, which a real run doesn't get to).
+cant_run() {
+   cannot=1
+   if [ -n "$dry_run" ]; then warn "$1 (a real run would stop here)"; return 0; fi
+   die "$1 Nothing was changed."
+}
+
+# discord_can_run: the processor, the C library and the program loader that Discord's app is built for.
+discord_can_run() {
+   cannot=
+   is_linux_here || return 0
+   # (arm64: the release's manifest says whether there is a Cinder for it)
+   case $uname_arch in
+      x86_64) ;;
+      arm64) return 0 ;;
+      *) cant_run "Discord's new desktop app for Linux only runs on 64-bit Intel and AMD computers (x86-64). This one is $uname_arch."; return 0 ;;
+   esac
+   if [ "$(getconf LONG_BIT 2>/dev/null)" = 32 ]; then
+      cant_run "Discord's new desktop app needs a 64-bit Linux (x86-64). This one is a 32-bit system on a 64-bit processor."; return 0
+   fi
+   cr_loader=
+   if [ -e "$dsys$PHOENIX_LOADER" ]; then cr_loader=$(readlink -f "$dsys$PHOENIX_LOADER" 2>/dev/null || echo "$PHOENIX_LOADER"); fi
+   # NixOS has no loader for programs that weren't built for it, or one that only prints a message (stub-ld).
+   if is_nixos; then
+      case ${cr_loader:-none} in
+         none | *stub-ld*)
+            cant_run "NixOS can't start Discord's new desktop app as it is: that is an ordinary Linux program, and NixOS only starts programs built for it. Set programs.nix-ld.enable = true in your NixOS configuration and add the libraries Discord uses to programs.nix-ld.libraries, or run this installer and Discord in an FHS environment. Cinder isn't tested on NixOS."
+            return 0 ;;
+      esac
+   fi
+   libc_kind
+   case $libc_is in
+      musl)
+         cant_run "Discord's new desktop app needs glibc, the usual C library of Linux. This system uses musl instead (as Alpine Linux does), so Discord's app and Cinder can't run on it."
+         return 0 ;;
+      "glibc "*)
+         if ! version_ge "${libc_is#glibc }" "$PHOENIX_GLIBC"; then
+            cant_run "Discord's new desktop app needs glibc $PHOENIX_GLIBC or newer. This system has $libc_is, so it is too old: Ubuntu 22.04, Debian 12, Fedora 36 and later ones are new enough."
+            return 0
+         fi ;;
+      *) say "  Not checked: this system's C library (Discord's app needs glibc $PHOENIX_GLIBC or newer)." ;;
+   esac
+   fact "C library" "${libc_is:-unknown}"
+   [ -n "$cr_loader" ] ||
+      cant_run "This system has no $PHOENIX_LOADER, which starts ordinary 64-bit Linux programs, so Discord's new desktop app can't run on it."
+   return 0
+}
+
+# noexec_at DIR: 0 when DIR (or the nearest folder above it that is there) is on a filesystem that runs no
+# programs, 1 when programs run there, 2 when that can't be told.
+noexec_at() {
+   ne_d=$1
+   while [ ! -d "$ne_d" ]; do
+      ne_up=$(dirname "$ne_d")
+      [ "$ne_up" != "$ne_d" ] || return 2
+      ne_d=$ne_up
+   done
+   ne_d=$(cd "$ne_d" 2>/dev/null && pwd -P) || return 2
+   [ -r "$dsys/proc/self/mounts" ] || return 2
+   # The longest mount point above it; of several at one place the last one is on top.
+   NE_D=$ne_d awk '
+      BEGIN { d = ENVIRON["NE_D"] "/"; best = 0 }
+      { p = $2; gsub(/\\040/, " ", p); gsub(/\\011/, "\t", p); gsub(/\\012/, "\n", p); gsub(/\\134/, "\\", p)
+        if (p != "/") p = p "/"
+        if (index(d, p) == 1 && length(p) >= best) { best = length(p); no = ("," $4 ",") ~ /,noexec,/ } }
+      END { exit(best == 0 ? 2 : no ? 0 : 1) }' "$dsys/proc/self/mounts" 2>/dev/null
+}
+
+# discord_folders: programs have to run where Discord's app and Cinder's own files go.
+discord_folders() {
+   is_linux_here || return 0
+   if [ -n "$want_phoenix" ]; then
+      noexec_at "$(dirname "$(phoenix_home)")"
+      case $? in
+         0) cant_run "Discord's new desktop app can't start from $(tilde "$(phoenix_home)"): that is on a filesystem mounted noexec, which runs no programs. Pick another folder with --dir." ;;
+         2) say "  Not checked: whether programs can run in $(tilde "$(phoenix_home)")." ;;
+      esac
+   fi
+   noexec_at "$state_dir"
+   case $? in
+      0) cant_run "Cinder can't run from $(tilde "$state_dir"): that is on a filesystem mounted noexec, which runs no programs. Set CINDER_DATA_DIR to a folder on another one." ;;
+      2) say "  Not checked: whether programs can run in $(tilde "$state_dir")." ;;
+   esac
+   return 0
+}
+
+# lib_there NAME: 0 when the 64-bit library NAME is on this system, 1 when not, 2 when that can't be told
+# (no list from ldconfig, and not in a usual folder). Uses lib_cache (discord_needs).
+lib_there() {
+   printf '%s\n' "$lib_cache" | awk -v n="$1" '$1 == n && /x86-64/ { f = 1 } END { exit !f }' && return 0
+   lt_ifs=$IFS; IFS=:
+   for lt_d in ${LD_LIBRARY_PATH:-} "$dsys/lib64" "$dsys/usr/lib64" "$dsys/lib/x86_64-linux-gnu" "$dsys/usr/lib/x86_64-linux-gnu" \
+               "$dsys/usr/lib" "$dsys/lib" "$dsys/usr/local/lib64" "$dsys/usr/local/lib"; do
+      if [ -n "$lt_d" ] && [ -f "$lt_d/$1" ] && [ "$(binary_arch "$lt_d/$1")" = x86_64 ]; then IFS=$lt_ifs; return 0; fi
+   done
+   IFS=$lt_ifs
+   case $lib_cache in *x86-64*) return 1 ;; esac
+   return 2
+}
+
+# vulkan_driver: 0 when a Vulkan driver is installed: its description where the Vulkan loader looks for one.
+# (a 32-bit one, for games, does not count)
+vulkan_driver() {
+   vd_ifs=$IFS; IFS=:
+   for vd_f in ${VK_DRIVER_FILES:-} ${VK_ICD_FILENAMES:-} ${VK_ADD_DRIVER_FILES:-}; do
+      if [ -f "$vd_f" ]; then IFS=$vd_ifs; return 0; fi
+   done
+   for vd_d in "$data_home" "${XDG_CONFIG_HOME:-$home/.config}" ${XDG_DATA_DIRS:-} "$dsys/etc" "$dsys/etc/xdg" "$dsys/usr/local/share" \
+               "$dsys/usr/share" "$dsys/run/opengl-driver/share"; do
+      for vd_f in "$vd_d"/vulkan/icd.d/*.json; do
+         case $vd_f in *.i[3-6]86.json) continue ;; esac
+         if [ -f "$vd_f" ]; then IFS=$vd_ifs; return 0; fi
+      done
+   done
+   IFS=$vd_ifs
+   return 1
+}
+
+# vulkan_pkgs PM: the Vulkan drivers for the graphics cards in this computer.
+vulkan_pkgs() {
+   case $1 in apt | dnf) echo mesa-vulkan-drivers; return 0 ;; esac
+   vp_out=
+   for vp_v in $(cat "${dsys:-}"/sys/class/drm/card*/device/vendor 2>/dev/null | sort -u); do
+      case $1:$vp_v in
+         pacman:0x8086) vp_out="$vp_out vulkan-intel" ;;
+         pacman:0x1002) vp_out="$vp_out vulkan-radeon" ;;
+         pacman:0x10de) if [ -e "${dsys:-}/proc/driver/nvidia/version" ]; then vp_out="$vp_out nvidia-utils"; else vp_out="$vp_out vulkan-nouveau"; fi ;;
+         zypper:0x8086) vp_out="$vp_out libvulkan_intel" ;;
+         zypper:0x1002) vp_out="$vp_out libvulkan_radeon" ;;
+         zypper:0x10de) vp_out="$vp_out libvulkan_nouveau" ;;
+      esac
+   done
+   # (another card, or none that can be seen: the driver that draws with the processor)
+   [ -n "$vp_out" ] || case $1 in pacman) vp_out=vulkan-swrast ;; zypper) vp_out=libvulkan_lvp ;; esac
+   echo $vp_out
+}
+
+# find_needs: dn_feats (the packages' names for pkg_names), dn_text (a line for each thing Discord can't do)
+# and dn_unknown (what could not be looked for).
+find_needs() {
+   dn_feats='' dn_text='' dn_unknown='' dn_last=''
+   lib_cache=$(PATH="$PATH:/usr/sbin:/sbin"; ldconfig -p 2>/dev/null)
+   while IFS='|' read -r dn_lib dn_feat dn_why; do
+      case $dn_feat in
+         vulkan-driver) vulkan_driver ;;
+         wayland) [ -z "${WAYLAND_DISPLAY:-}" ] || lib_there "$dn_lib" ;;
+         *) lib_there "$dn_lib" ;;
+      esac
+      case $? in
+         1)
+            dn_feats="$dn_feats $dn_feat"
+            if [ "$dn_why" = "$dn_last" ]; then dn_text="$dn_text, $dn_lib"
+            else
+               dn_text="$dn_text
+    $dn_why: $dn_lib"
+               dn_last=$dn_why
+            fi ;;
+         2) dn_unknown="$dn_unknown${dn_unknown:+, }$dn_lib" ;;
+      esac
+   done <<EOF_NEEDS
+$(discord_libs)
+EOF_NEEDS
+}
+
+# discord_needs: the libraries and the Vulkan driver Discord's app uses. Missing ones are said once, with the
+# command for them; in a terminal the installer offers to run it. need_note is the same for --window.
+discord_needs() {
+   need_note=
+   is_linux_here && [ "$arch" = x86_64 ] && [ -z "${cannot:-}" ] || return 0
+   find_needs
+   [ -z "$dn_unknown" ] || say "  Not checked, as this system can't list its libraries: $dn_unknown (Discord's app uses them)."
+   [ -n "$dn_feats" ] || return 0
+   dn_pm=$(pkg_mgr)
+   # shellcheck disable=SC2086  # feature names, one word each
+   dn_how=$(pkg_hint $dn_feats)
+   dn_msg="Discord's new desktop app needs something this system doesn't have:$dn_text"
+   if [ -z "$dry_run" ] && [ -n "$dn_pm" ] && can_sudo; then
+      warn "$dn_msg"
+      say "  The installer can run this command for you:"
+      say "    $dn_how"
+      if confirm "Install that now? (sudo may ask for your Linux password)"; then
+         # shellcheck disable=SC2086
+         if run_sudo "$(pkg_auto "$dn_pm") $(pkg_names "$dn_pm" $dn_feats)"; then
+            find_needs
+            [ -n "$dn_feats" ] || { say "  $c_ok$g_ok$c_reset installed"; return 0; }
+         fi
+         warn "that did not install everything. Cinder is installed all the same. Until you run the command yourself, Discord may not start or lack those things: $dn_how"
+      else say "  Going on without. Discord may not start, or lack those things, until you run that command."; fi
+      return 0
+   fi
+   need_note="$dn_msg
+  Get it with: $dn_how"
+   warn "$need_note"
 }
 
 source_fallback() {

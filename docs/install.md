@@ -49,6 +49,20 @@ open at the end. See [Modes](#modes) to override that choice.
 | Fedora | `sudo dnf install curl python3 tar brotli openssh` |
 | Arch | `sudo pacman -S --needed curl python tar brotli openssh` |
 
+- What Discord's app itself uses: a Vulkan driver and a few libraries. Most desktops have them all. The installer looks before
+  it downloads Discord, says in one message what is missing and which packages have it on Ubuntu, Debian, Fedora, openSUSE and
+  Arch, and offers to install them. `cinder --doctor` shows the same list later.
+
+Discord's app can't run on some systems, whatever you install. The installer then stops before the download and says why:
+
+| System | What you can do |
+|---|---|
+| Alpine and others that use musl instead of glibc | Nothing: Discord makes no build for them. |
+| glibc older than 2.35 | Upgrade to a newer release of your system. |
+| NixOS | Turn on `programs.nix-ld` with the libraries Discord uses, or use an FHS environment. Not tested. |
+| ARM, 32-bit and other processors | Nothing: Discord's Linux app is for x86-64 only. |
+| The folder is on a disk mounted `noexec` | Pick another folder with `--dir` (Discord) or `CINDER_DATA_DIR` (Cinder). |
+
 `ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
@@ -157,8 +171,9 @@ pure Python, the same bytes for the same inputs).
 
 The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
-(`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`), so the installer never has to ask for
-sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
+(`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`) and what Discord's app can't start
+or draw without (glibc 2.35, the libraries it is linked with, Vulkan with a driver), so the installer never has to ask for
+sudo, and apt itself says when a system is too old. The libraries of single features are Recommends. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
   as the one-line installer:
@@ -544,6 +559,14 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
 State: `install.conf` and `paused` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
 check again with the same state does nothing new.
 
+On Linux install.sh checks what Discord's app needs before it downloads it: first the processor, the C library and the
+program loader (`discord_can_run`, before anything else), then whether programs can run in the two folders (`discord_folders`) and the
+libraries and the Vulkan driver (`discord_needs`). The first two stop a real install and are a warning in a dry run. A missing
+library is a warning only, as Discord still starts without most of them. What can't be found out is called "not checked" and stops
+nothing. `cinder --doctor` prints the same table (`patcher/linux_needs.py`) and also asks `ldd` about Discord's own files.
+The list comes from what Discord's binary is linked with and the libraries it names itself; look at it again when a
+new Discord build needs another one.
+
 On Linux the launcher's scan also checks that the system can load the runtime (`ldd` on
 `libcinder.so`). A runtime built for a newer glibc or libstdc++ than the system has (release builds
 target Phoenix's floor, GLIBC 2.35: `runtime/tools/build_linux_release.sh`) would stop Phoenix from
@@ -763,7 +786,8 @@ it says with the size before it starts, and logs every change it would make. `CI
 `CINDER_TEST_TTY`, `CINDER_TEST_NO_TTY`, `CINDER_TEST_SLOW`, `CINDER_TEST_SCREEN`, `CINDER_TEST_SCREEN_MID` and
 `CINDER_TEST_SCAN` (a scan's records to replay in the scan step: `OUT/scan-detail.txt`) and
 `CINDER_TEST_WAIT` (seconds of a macOS permission wait in the macOS install step),
-`CINDER_TEST_LOG` (where the dry run's log goes), and for install.ps1 `CINDER_TEST_WEB=1` (fixtures
+`CINDER_TEST_LOG` (where the dry run's log goes), `CINDER_TEST_SYSTEM` (install.sh: a folder that stands in for `/` when it
+checks what Discord's app needs), and for install.ps1 `CINDER_TEST_WEB=1` (fixtures
 served as file:// URIs through the same web requests a real download makes, not read directly) and
 `CINDER_TEST_LNK=1` (shortcuts inside `-TestHome` written for real, so a test reads back their target,
 arguments and icon) and `CINDER_TEST_NO_DECODER=1` (no brotli decoder but the last resort:
@@ -785,7 +809,8 @@ What several files need is kept in one place where they can share code:
   builds hash `buildinfo.PATCHER_FILES` for `build.json`: the modules their scan runs, which the frozen
   `Cinder.exe` ships. One list would make every install rescan or rebuild once for nothing.
   `test_pkg_hints.py` pins both digests.
-- Package hints: `linux.py` `PKGS`/`INSTALL_CMD` is the table. `install.sh` (`pkg_names`, `pkg_cmd`)
+- Package hints: `linux.py` `PKGS`/`INSTALL_CMD` is the table, and `linux_needs.py` `LIBS`/`PKGS` the one for what Discord's app
+  needs (`patcher/tests/test_linux_needs.py` compares it with install.sh's). `install.sh` (`pkg_names`, `pkg_cmd`)
   and `install-linux.sh` (`pkgs_for`) are standalone shell, so they keep their own
   copies, and `patcher/tests/test_pkg_hints.py` runs them with each package manager stubbed and
   compares the results.

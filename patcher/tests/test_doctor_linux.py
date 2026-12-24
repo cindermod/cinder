@@ -21,7 +21,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLAND_DISPLAY", "private-display")
     monkeypatch.setattr(linux, "scanner_runnable", lambda: False)
     monkeypatch.setattr(linux.shutil, "which",
-                        lambda p: "/private/bin/" + p if p in ("wl-copy", "kdialog", "xdg-open") else None)
+                        lambda p, path=None: "/private/bin/" + p if p in ("wl-copy", "kdialog", "xdg-open") else None)
     return root
 
 
