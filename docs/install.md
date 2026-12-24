@@ -136,6 +136,7 @@ On Windows, a copy of Discord that runs from Cinder's folder doesn't update itse
 working after about two weeks. If the installer downloaded Discord, Cinder looks for a newer one every 6 hours
 and gets it as soon as it can use it. If the download fails, it tries again after 6 hours, and later once a day.
 Once your Discord is too old, it tries every hour.
+Cinder does this while Discord is open and until about two minutes after you close it. Nothing of it starts with Windows.
 Turning updates off is only about Cinder's own versions, not about this. Cinder then also still reads its release list
 every 6 hours, to see whether your version of Discord is known not to work with it. If there is no newer Discord when yours is
 about to stop working, it asks you what to do. If you have Discord's own app and only ever open it with Cinder,
@@ -205,7 +206,7 @@ exists yet.
 
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|
-| windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, licenses/), `cindercore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
+| windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, licenses/), `cindercore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, first patch |
 | linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, cinder-scan, patcher/*.py, VERSION, LICENSE, THIRD_PARTY_NOTICES.md) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ on the machine; cinder-scan (the scanner) is a static binary |
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
@@ -490,7 +491,7 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   write `"app_access": true` to `launcher.json` when the gate choice is Open; the launcher then
   builds with `app_access="auto"`: where the patch is refused the build still works and
   `build.json` says `"gate_open": false`. The access-gate-only mode (as Sunbird has one):
-  `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
+  `Cinder.exe --gate-only`, without a shortcut of its own, builds into `builds\gate\` with no
   runtime. Status per build is the manifest's `gate` flag: `true` once the change was tested in a VM,
   `false` where it can't work, left out while nobody knows (2.0.101652 and 2.0.102170 today). Before anything is
   installed, install.ps1 and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
@@ -524,7 +525,7 @@ Phoenix shows "No Access" to accounts Discord has not let in.
 
 ## Discord update gate (`--check-update`)
 
-Runs from the launchers when a new Discord build appears (Windows: the sign-in watcher runs
+Runs from the launchers when a new Discord build appears (Windows: the watcher runs
 `install.ps1 -CheckUpdate -Gui` once per new unbuilt build; Linux: the `cinder` launcher's slow path
 runs `install.sh --check-update --gui` once the installed Discord or Cinder has changed, so not
 for a build Discord only offers; macOS: `cinder_mac.py` before building a new build), or by

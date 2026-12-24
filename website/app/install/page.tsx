@@ -443,7 +443,8 @@ export default function Install() {
                   Choose <strong>Update now</strong> to download the release.
                 </li>
                 <li>
-                  Close Discord to finish, or choose <strong>Restart</strong> when it’s ready.
+                  When “Cinder [version] is ready” appears, choose <strong>Restart now</strong>. Or keep going: the
+                  update goes in when you close Discord.
                 </li>
               </ol>
               <details>
@@ -464,13 +465,13 @@ export default function Install() {
               <details>
                 <summary>To update by itself, or never</summary>
                 <p>
-                  Cinder checks about every six hours. In the default notification mode, it tells you about a release
-                  and waits for you.
+                  Cinder checks about every six hours while Discord is open. In the default notification mode, it
+                  tells you about a release and waits for you.
                 </p>
                 <ul>
                   <li>
                     <strong>By itself:</strong> turn on <strong>Automatically update</strong>. Cinder downloads
-                    releases in the background and installs them when Discord closes.
+                    releases while Discord is open and installs them when you close it.
                   </li>
                   <li>
                     <strong>Never:</strong> to stop automatic checks, set this in <code>launcher.json</code>:

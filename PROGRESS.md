@@ -251,7 +251,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Official Discord left untouched | ✅ | Cinder patches a copy (Windows, macOS) or uses `LD_PRELOAD` (Linux) |
 | Windows installer | ✅ | `CinderInstaller.exe`: per user, no admin, Install / Repair / Update / Uninstall, keeps settings unless asked |
 | Windows launcher | ✅ | Rebuilds the patched copy when stale; offers stock Phoenix if patching fails |
-| Windows update watcher | ✅ | Started at sign-in (`--watch`), patches each Discord update as it installs |
+| Windows update watcher | ✅ | Runs while Discord is open (`--watch`), patches each Discord update as it installs |
 | macOS installer | ✅ | `CinderInstaller.dmg` (not notarized); "Open Cinder when Discord opens" takes over Dock, links and login item ([docs/mac-install.md](docs/mac-install.md)) |
 | macOS: stock and Cinder at once | ➖ | Should work (separate data folders), not tested yet |
 | Linux install | ✅ | `install-linux.sh` plus the `cinder` launcher (`--status`, `--doctor`, `--rescan`, `--update`, `--uninstall`) |
