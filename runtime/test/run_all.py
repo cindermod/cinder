@@ -74,7 +74,7 @@ ELSEWHERE = {T + n for n in """
     overrideforumdefaults_native_test pane_list_test plugin_dev_test preload_test redraw_plan_test refresh_gate_test
     relaunch_test render_lines_test rest_request_test secretringtone_native_test seh_test server_menu_native_test
     smolstr_test spoilers_native_test symbols_test user_modules_test utf8_text_test vencord_settings_test
-    wayland_keys_test
+    typingtweaks_native_test wayland_keys_test
 """.split()}
 # Not tests of their own: parts of others (mention_color_test runs the two header tests; linux_keys_test and relaunch_test build
 # libraries), what a build costs (perf_bench.sh), and the website's example (website/check_examples.py runs it).
