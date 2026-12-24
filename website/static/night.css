@@ -827,6 +827,9 @@ nav .install-link:hover { background:#ffd094 }
 .command button { min-width:88px; border:0; border-left:1px solid #494d70; background:#24294b; color:var(--text); font:inherit; font-weight:650; cursor:pointer }
 .command button:hover { background:#343a63 }
 .command button:focus-visible { outline-offset:-4px }
+.needs { margin:-6px 0 20px; font-size:1.07rem }
+.first { margin-top:14px; max-width:46ch }
+.first strong { color:var(--text) }
 .fine { margin-top:12px; font-size:.94rem; max-width:52ch }
 .get-more { display:flex; flex-wrap:wrap; gap:0 28px; margin-top:22px }
 .steps { grid-column:1/-1; list-style:none; margin:8px 0 0; padding:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px 34px; counter-reset:step }
@@ -868,6 +871,8 @@ nav .install-link:hover { background:#ffd094 }
 .installer-buttons span { padding:.55em .2em; border-radius:.5em; background:#f26b2a; white-space:nowrap }
 .installer-buttons span:nth-child(2) { background:#3f4147; color:#949ba4 }
 .installer-buttons span:nth-child(3) { background:#4e5058 }
+.tick { display:flex; align-items:center; gap:.65em; line-height:1.35 }
+.tick svg { flex:none; width:1.25em; height:1.25em; border-radius:.25em; background:#f26b2a }
 .track { height:.42em; border-radius:1em; background:#1e1f22; overflow:hidden }
 .track i { display:block; height:100%; border-radius:inherit; background:#f26b2a; transform-origin:left }
 .installer-status { display:grid; min-height:3em }
@@ -896,8 +901,8 @@ nav .install-link:hover { background:#ffd094 }
 .message > i[data-who=Sam] { background:#99e2cf; color:#10302a }
 .message > p b { color:var(--head); font-weight:650 }
 .message > p time { margin-left:9px; font-size:.8rem; color:var(--dim) }
-.gone > div { color:#f4696e }
-.before { opacity:.72 }
+.gone > div { color:#fa8387 }
+.chat .before { color:var(--dim) }
 .deleted-demo { padding-bottom:4px }
 .chat > .replay { display:block; margin:0 -10px 0 auto; color:var(--dim) }
 
@@ -915,7 +920,7 @@ nav .install-link:hover { background:#ffd094 }
 .theme-demo:has([value=ember]:checked) { --bg:#3a2229; --side:#301a21; --edge:#241318; --ink2:#f5dfd5; --dim:#c9a49b; --head:#fff1e6; --hot:#ff9a5c }
 .theme-demo:has([value=lake]:checked) { --bg:#17304a; --side:#11263c; --edge:#0b1b2c; --ink2:#d9e9f7; --dim:#93b3cf; --head:#f1f9ff; --hot:#62bdf5 }
 .theme-demo:has([value=pine]:checked) { --bg:#1b362b; --side:#142a21; --edge:#0d1e17; --ink2:#dbefe3; --dim:#98bba8; --head:#f0fff6; --hot:#6fd3a0 }
-.theme-demo:has([value=day]:checked) { --bg:#fbf5ea; --side:#f1e8d8; --edge:#e0d3bd; --ink2:#3b3340; --dim:#6f6470; --head:#241c2b; --hot:#c0552a }
+.theme-demo:has([value=day]:checked) { --bg:#fbf5ea; --side:#f1e8d8; --edge:#e0d3bd; --ink2:#3b3340; --dim:#5f5562; --head:#241c2b; --hot:#c0552a }
 .tiny { display:grid; grid-template-columns:29% 1fr; border-radius:16px; overflow:hidden; background:var(--bg); color:var(--ink2); box-shadow:0 0 0 1px #ffffff14,0 26px 80px -24px #c58bff40 }
 .tiny > ul { padding:20px 10px; background:var(--side); color:var(--dim) }
 .tiny > ul li { padding:7px 10px; border-radius:7px; white-space:nowrap; overflow:hidden }
@@ -931,7 +936,7 @@ nav .install-link:hover { background:#ffd094 }
 .menu { position:absolute; right:22px; top:18px; width:182px; padding:7px; border-radius:9px; background:#111214; font-size:.95rem; box-shadow:0 8px 22px #0007 }
 .menu li { padding:6px 10px; border-radius:5px }
 .menu .from-cinder { color:#ffc595 }
-.menu li:nth-child(3) { background:#4752c4; color:white }
+.menu .picked { background:#4752c4; color:white }
 
 .switch-demo .switches { margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid var(--edge) }
 .switches label { display:flex; justify-content:space-between; align-items:center; gap:18px; min-height:58px; cursor:pointer; color:var(--dim); font-size:.95rem; line-height:1.4 }
@@ -1089,11 +1094,11 @@ nav .install-link:hover { background:#ffd094 }
   @keyframes hp-pointer {
     0% { left:88%; top:88%; opacity:0 }
     6% { opacity:1 }
-    14%,20% { left:31%; top:35%; opacity:1 }
-    28%,33% { left:19%; top:71%; opacity:1 }
+    14%,20% { left:31%; top:34%; opacity:1 }
+    28%,33% { left:19%; top:67%; opacity:1 }
     42%,72% { left:60%; top:90%; opacity:1 }
-    84%,92% { left:80%; top:71%; opacity:1 }
-    100% { left:80%; top:71%; opacity:0 }
+    84%,92% { left:80%; top:67%; opacity:1 }
+    100% { left:80%; top:67%; opacity:0 }
   }
   @keyframes hp-press-1 { 0%,15% { background:#4e5058 } 18%,100% { background:#f26b2a } }
   @keyframes hp-press-2 { 0%,28%,33%,100% { transform:none } 30% { transform:scale(.94) } }
@@ -1112,12 +1117,12 @@ nav .install-link:hover { background:#ffd094 }
   [data-play].deleted-demo .edited { animation-name:hp-second }
   [data-play].deleted-demo .before { animation-name:hp-before }
   @keyframes hp-first { 0%,10% { opacity:0; transform:translateY(8px) } 14%,100% { opacity:1; transform:none } }
-  @keyframes hp-gone { 0%,38% { color:#dbdee1 } 42%,100% { color:#f4696e } }
+  @keyframes hp-gone { 0%,38% { color:#dbdee1 } 42%,100% { color:#fa8387 } }
   @keyframes hp-second { 0%,58% { opacity:0; transform:translateY(8px) } 62%,100% { opacity:1; transform:none } }
-  @keyframes hp-before { 0%,80% { opacity:0 } 86%,100% { opacity:.72 } }
+  @keyframes hp-before { 0%,80% { opacity:0 } 86%,100% { opacity:1 } }
 
   [data-play].menu-demo .menu { animation-name:hp-menu; transform-origin:0 0 }
-  [data-play].menu-demo .menu li:nth-child(3) { animation-name:hp-pick }
+  [data-play].menu-demo .menu .picked { animation-name:hp-pick }
   [data-play].menu-demo .translated { animation-name:hp-translated }
   @keyframes hp-menu { 0%,16% { opacity:0; transform:scale(.94) } 21%,100% { opacity:1; transform:none } }
   @keyframes hp-pick { 0%,44% { background:transparent; color:#ffc595 } 48%,58% { background:#4752c4; color:white } 60% { background:#3a45a8 } 63%,100% { background:#4752c4; color:white } }

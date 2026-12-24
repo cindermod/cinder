@@ -1,28 +1,12 @@
 import Demo from './Demo';
+import { PluginLink, Shown } from './Hidden';
+import MenuPiece from './MenuPiece';
+import Message from './Message';
 import Switches from './Switches';
 
-function Message({
-  who,
-  time,
-  className = '',
-  children,
-}: {
-  who: 'Ada' | 'Sam';
-  time: string;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className={'message ' + className}>
-      <i data-who={who}>{who[0]}</i>
-      <p>
-        <b>{who}</b>
-        <time>{time}</time>
-      </p>
-      <div>{children}</div>
-    </div>
-  );
-}
+// Examples that need a check on Windows first. Set one to false, and its text, picture and link are gone.
+const oneColour: boolean = true; // ClientTheme: one colour for Discord
+const earlierVersions: boolean = true; // MessageLogger: what an edited message said before
 
 function Deleted() {
   return (
@@ -32,17 +16,21 @@ function Deleted() {
         What are you two planning?
       </Message>
       <Message who="Sam" time="18:03" className="gone">
-        The cake is for Ada. Don’t tell her!
+        <span className="sr">Deleted message: </span>The cake is for Ada. Don’t tell her!
       </Message>
       <Message who="Sam" time="18:04" className="edited">
-        <p className="before">
-          Nothing! Come at 7 <small>(edited)</small>
-        </p>
+        {earlierVersions && (
+          <p className="before">
+            <span className="sr">Before: </span>Nothing! Come at 7 <small>(edited)</small>
+          </p>
+        )}
         Nothing! Come at 8, not earlier <small>(edited)</small>
       </Message>
     </Demo>
   );
 }
+
+const switchPlugins = ['ShowMeYourName', 'CharacterCounter', 'SendTimestamps'];
 
 const looks = [
   ['dark', 'Discord’s own'],
@@ -84,31 +72,6 @@ function Themes() {
   );
 }
 
-function MenuExample() {
-  return (
-    <Demo seconds={6} className="chat menu-demo">
-      <Message who="Ada" time="09:41">
-        <span lang="de">Treffen wir uns am See?</span>
-        <p className="translated">
-          Shall we meet at the lake? <small>translated from German</small>
-        </p>
-      </Message>
-      <ul className="menu">
-        <li>Reply</li>
-        <li>Copy Text</li>
-        <li className="from-cinder">Translate</li>
-        <li className="from-cinder">Hide Media</li>
-        <li className="from-cinder">View Raw</li>
-      </ul>
-      <Message who="Sam" time="09:42">
-        Yes! I bring the tea.
-      </Message>
-    </Demo>
-  );
-}
-
-export { Message };
-
 export default function Features() {
   return (
     <section className="rail features" id="features">
@@ -117,66 +80,50 @@ export default function Features() {
         The things Discord leaves out. Take the ones you like.
         <small>The examples are recreated here, not screenshots.</small>
       </p>
-      <article>
-        <div>
-          <h3>Deleted messages stay</h3>
-          <p>
-            Somebody deletes a message? It stays in the chat, in red. Edited ones show what they said before.
-            Cinder forgets all of it when you close Discord, unless you choose to save it.
-          </p>
-          <a className="textlink" href="/library#MessageLogger">
-            MessageLogger
-          </a>
-        </div>
-        <Deleted />
-      </article>
+      <Shown plugins={['MessageLogger']}>
+        <article>
+          <div>
+            <h3>Deleted messages stay</h3>
+            <p>
+              Somebody deletes a message? It stays in the chat, in red.
+              {earlierVersions && ' Edited ones show what they said before.'} Cinder forgets all of it when you
+              close Discord, unless you choose to save it.
+            </p>
+            <PluginLink name="MessageLogger" />
+          </div>
+          <Deleted />
+        </article>
+      </Shown>
       <article>
         <div>
           <h3>Your colours</h3>
           <p>
-            Load a theme file and Discord’s colours follow, or pick one colour. Try it: click a colour.
+            Load a theme file and Discord’s colours follow
+            {oneColour && <Shown plugins={['ClientTheme']}>, or pick one colour</Shown>}. Try it: click a colour.
           </p>
           <a className="textlink" href="/guide#themes">
             Theme files
           </a>
-          <a className="textlink" href="/library#ClientTheme">
-            ClientTheme
-          </a>
+          {oneColour && <PluginLink name="ClientTheme" />}
         </div>
         <Themes />
       </article>
-      <article>
-        <div>
-          <h3>More in every menu</h3>
-          <p>
-            Right-click a message to translate it, hide its pictures or copy its raw text. To translate, the
-            plugin sends that one message to Google, DeepL or Kagi, whichever you choose.
-          </p>
-          <a className="textlink" href="/library#Translate">
-            Translate
-          </a>
-          <a className="textlink" href="/library#HideMedia">
-            HideMedia
-          </a>
-          <a className="textlink" href="/library#ViewRaw">
-            ViewRaw
-          </a>
-        </div>
-        <MenuExample />
-      </article>
-      <article>
-        <div>
-          <h3>Only what you switch on</h3>
-          <p>
-            Every plugin has its own switch and its own settings, right inside Discord’s settings. Go ahead,
-            these switches work.
-          </p>
-          <a className="textlink" href="/library">
-            All plugins
-          </a>
-        </div>
-        <Switches />
-      </article>
+      <MenuPiece />
+      <Shown plugins={switchPlugins}>
+        <article>
+          <div>
+            <h3>Only what you switch on</h3>
+            <p>
+              Every plugin you can pick has its own switch, right inside Discord’s settings. Go ahead, these switches
+              work. Three always run: Settings, Updater and NoTrack.
+            </p>
+            <a className="textlink" href="/library">
+              All plugins
+            </a>
+          </div>
+          <Switches />
+        </article>
+      </Shown>
     </section>
   );
 }

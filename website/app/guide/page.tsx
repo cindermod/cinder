@@ -12,7 +12,7 @@ export default function Guide() {
           <SiteText field="">Desktop guide</SiteText>
         </h1>
         <p className="lead">
-          Cinder runs inside Discord Phoenix, the native desktop client. {' '}
+          Cinder runs inside Discord Phoenix, the native desktop client.{' '}
           {release.released
             ? `Version ${release.version} is out for Windows. Mac and Linux come after it.`
             : 'It’s currently in testing. Public installers are still to come.'}

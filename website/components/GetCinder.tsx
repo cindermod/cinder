@@ -8,6 +8,14 @@ import release from './release.json';
 
 const out = (system: string) => release.released && release.systems.includes(system);
 
+function Risk() {
+  return (
+    <p className="fine">
+      Client mods are against Discord’s Terms of Service and can put your account at risk.
+    </p>
+  );
+}
+
 function Waiting({ children }: { children: React.ReactNode }) {
   return (
     <>
@@ -60,11 +68,17 @@ function InstallerWindow() {
           <span>Uninstall</span>
           <span>Start Cinder</span>
         </div>
+        <p className="tick">
+          <svg viewBox="0 0 16 16">
+            <path d="m4 8 3 3 5-6" fill="none" stroke="#fff" strokeWidth="2" />
+          </svg>
+          Let me in where Discord shows "No Access" (if this version allows it)
+        </p>
         <p className="track">
           <i></i>
         </p>
         <div className="installer-status">
-          <p>Client mods are against Discord’s Terms of Service and can put your account at risk.</p>
+          <p>Cinder needs Discord’s new desktop app. Only some accounts have access.</p>
           <p>Getting Cinder ready for your Discord…</p>
           <p>Cinder is ready. Open “Cinder” from the Start Menu.</p>
         </div>
@@ -101,6 +115,10 @@ export default function GetCinder() {
           <h2>Get Cinder</h2>
           <p id="get-hint" role="status"></p>
         </div>
+        <p className="needs">
+          Cinder needs Discord’s new app, and only some accounts have access to it.{' '}
+          <a href="#access">What that means for you</a>
+        </p>
         <Platforms prefix="get-" />
 
         <Demo seconds={10} className="get-panel" id="get-windows">
@@ -109,12 +127,17 @@ export default function GetCinder() {
             {out('windows') ? (
               <>
                 <p className="get-text">For Windows on a 64-bit PC (x64). No administrator rights needed.</p>
+                <p className="first">
+                  <strong>Before you start:</strong> install Discord’s new app and open it once. The installer looks
+                  for it.
+                </p>
                 <a className="big-button" href={release.installer}>
                   Download the installer
                 </a>
                 <p className="fine">
                   Or get it from <a href={release.github}>GitHub’s release page</a>.
                 </p>
+                <Risk />
                 <p className="or">Or paste this into PowerShell:</p>
                 <Copy text={release.powershell} label="Copy the PowerShell command" />
                 <p className="fine">
@@ -133,7 +156,7 @@ export default function GetCinder() {
           <ol className="steps">
             <li>
               <h4>Choose your Discord</h4>
-              <p>The installer finds what you have. Stable is the regular one.</p>
+              <p>The installer finds the new app once you have opened it. Stable is the regular one.</p>
             </li>
             <li>
               <h4>Wait a moment</h4>
@@ -172,6 +195,7 @@ export default function GetCinder() {
               <>
                 <p className="get-text">For 64-bit x86. Paste this into a terminal:</p>
                 <Copy text={release.shell} label="Copy the terminal command" />
+                <Risk />
               </>
             ) : (
               <>

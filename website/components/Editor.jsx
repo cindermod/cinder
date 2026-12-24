@@ -1,4 +1,5 @@
 'use client';
+import homeButton from './homeButton.mjs';
 import { useEffect, useState } from 'react';
 import Announcement from './Announcement';
 import { pages, notices, publishedSettings } from '../admin/settings.mjs';
@@ -152,13 +153,14 @@ export default function Editor({ plugins }) {
     setDraft((previous) => ({ ...previous, [field]: value }));
     setStatus('');
   };
-  const text = (field, label, limit = 100, area = false) => (
+  const text = (field, label, limit = 100, area = false, placeholder = '') => (
     <Field
       label={label}
       value={draft[field]}
       onChange={(v) => update(field, v)}
       limit={limit}
       area={area}
+      placeholder={placeholder}
     />
   );
   const note = (field, id, label, placeholder = '') => (
@@ -269,7 +271,7 @@ export default function Editor({ plugins }) {
           {panel === 'Overview' && (
             <>
               {text('homeTitle', 'Homepage tagline')}
-              {text('homeButton', 'Install button')}
+              {text('homeButton', 'Install button', 100, false, homeButton)}
               <label className="field">
                 Accent colour
                 <select value={draft.accent} onChange={(e) => update('accent', e.target.value)}>

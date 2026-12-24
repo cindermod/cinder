@@ -10,6 +10,23 @@ export default function Questions() {
           lose your account, don’t use Cinder with it.
         </p>
       </details>
+      <details id="access">
+        <summary>Do I need access to Discord’s new app?</summary>
+        <p>
+          Cinder needs that app, and Discord opens it to some accounts only. Other accounts see “No Access” after
+          signing in.
+        </p>
+        <p>
+          On Windows, both ways to install Cinder change that check in Cinder’s own copy of Discord, unless you say
+          no: untick “Let me in where Discord shows ‘No Access’” in the installer window, or answer no when the
+          PowerShell command asks. It doesn’t fit every version of Discord. Where it doesn’t, Cinder leaves the check
+          alone and can’t change what you see.
+        </p>
+        <p>On Mac and Linux, Cinder doesn’t change it at all. Your regular Discord app keeps working either way.</p>
+        <a className="textlink" href="/security">
+          What changes on your computer
+        </a>
+      </details>
       <details>
         <summary>Is it like Vencord?</summary>
         <p>

@@ -1,3 +1,5 @@
+import { Shown } from './Hidden';
+
 export default function Safe() {
   return (
     <section className="rail late" id="safe">
@@ -36,8 +38,16 @@ export default function Safe() {
           </ul>
           <p>They see your IP address, as with any download.</p>
           <p>
-            <strong>Plugins are your choice.</strong> Some need another service: Translate sends the text you
-            translate to a translation service. Only turn on plugins you trust.
+            <strong>Plugins are your choice.</strong> Some need another service.
+            <Shown plugins={['Translate']}>
+              {' '}
+              Translate, for example, sends the text you translate to a translation service.
+            </Shown>{' '}
+            Only turn on plugins you trust.
+          </p>
+          <p>
+            Only three run from the start: Settings, Updater and NoTrack. NoTrack removes most of Discord’s own
+            analytics.
           </p>
         </div>
       </div>

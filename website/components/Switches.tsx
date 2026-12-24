@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef } from 'react';
+import { useShown } from './Hidden';
 
 const plugins = [
   ['names', 'ShowMeYourName', 'Usernames next to nicknames'],
@@ -11,6 +12,7 @@ const plugins = [
 // itself, once, when the example comes into view and nobody has touched it.
 export default function Switches() {
   const ref = useRef<HTMLDivElement>(null);
+  const shown = useShown();
   useEffect(() => {
     const root = ref.current!;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !window.IntersectionObserver) return;
@@ -20,7 +22,8 @@ export default function Switches() {
         if (!entry.isIntersecting) return;
         watch.disconnect();
         timer = setTimeout(() => {
-          root.querySelector<HTMLInputElement>('#switch-count')!.checked = true;
+          const count = root.querySelector<HTMLInputElement>('#switch-count');
+          if (count) count.checked = true;
         }, 900);
       },
       { rootMargin: '0px 0px -30% 0px', threshold: 0.3 },
@@ -39,7 +42,7 @@ export default function Switches() {
   return (
     <div className="chat switch-demo" ref={ref}>
       <div className="switches">
-        {plugins.map(([id, name, text]) => (
+        {plugins.filter(([, name]) => shown(name)).map(([id, name, text]) => (
           <label key={id} htmlFor={'switch-' + id}>
             <span>
               <b>{name}</b>

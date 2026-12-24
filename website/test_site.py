@@ -76,6 +76,10 @@ class SiteTests(unittest.TestCase):
             for versions in ratings.values():
                 self.assertTrue(set(versions.values()) <= {'ok', 'partial'})
 
+    def test_plugins_that_always_run(self):
+        # The home page, the plugin list and the privacy page name these three.
+        self.assertEqual(build.always_on(), {'settings', 'updater', 'notrack'})
+
     def test_plugin_catalog(self):
         plugins = build.catalog()
         self.assertGreaterEqual(len(plugins), 100)

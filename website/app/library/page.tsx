@@ -1,5 +1,6 @@
 import { SiteText } from '../../components/Site';
 import content from '../../generated/content.json';
+import { PluginCount } from '../../components/Hidden';
 import Directory from '../../components/Directory';
 import plugins from '../../generated/plugins.json';
 export const metadata = { title: 'Plugin directory' };
@@ -12,7 +13,8 @@ export default function Library() {
           <SiteText field="">Plugin directory</SiteText>
         </h1>
         <p className="lead">
-          Cinder includes {content.count} plugins. Manage them under User Settings → Cinder → Plugins.
+          Cinder includes <PluginCount names={content.names} /> plugins to pick from. Manage them under User Settings
+          → Cinder → Plugins. Settings, Updater and NoTrack always run.
         </p>
         <details className="key">
           <summary>How to read the ratings</summary>

@@ -29,7 +29,7 @@ export const defaults = {
   announcementEnabled: true,
   accent: 'peach',
   homeTitle: 'Plugins for Discord Phoenix',
-  homeButton: 'Preview installation',
+  homeButton: '', // empty: the site's own label, which follows components/release.json
   hiddenMaps: [],
   hiddenDevices: [],
   hiddenChannels: [],
@@ -47,11 +47,11 @@ export const defaults = {
   showPlayground: true,
   showMapHistory: true,
 };
-// Older published revisions include the original default button label.
+// Older published revisions include the default button labels of their time.
 // Keep custom labels and stored revision history intact.
 export function publishedSettings(saved) {
   const view = { ...defaults, ...saved };
-  if (view.homeButton === 'Install Cinder') view.homeButton = defaults.homeButton;
+  if (['Install Cinder', 'Preview installation'].includes(view.homeButton)) view.homeButton = defaults.homeButton;
   return view;
 }
 

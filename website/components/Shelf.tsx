@@ -1,15 +1,15 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useSite } from './Site';
+import { useShown } from './Hidden';
 
 // Two slow rows of plugins. They move only in view and without reduced motion, and stop for the mouse, the keyboard,
 // a finger or the button. While they stand still they can be scrolled, which is also what they do without JavaScript.
 export default function Shelf({ plugins }: { plugins: string[][] }) {
   const ref = useRef<HTMLDivElement>(null);
   const [moving, setMoving] = useState<boolean>();
-  const hidden = new Set<string>(useSite().hiddenPlugins);
-  const shown = plugins.filter(([name]) => !hidden.has(name));
+  const isShown = useShown();
+  const shown = plugins.filter(([name]) => isShown(name));
   const half = Math.ceil(shown.length / 2);
   useEffect(() => {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches || !window.IntersectionObserver) return;

@@ -31,8 +31,8 @@ export default function Updates() {
       <div className="aside">
         <h3>And if it doesn’t fit yet?</h3>
         <p>
-          Then Discord still opens, without Cinder if necessary. Pause Cinder, use regular Discord, and come back
-          when the next Cinder version is out. Your settings wait for you.
+          Then Discord still opens, without Cinder if necessary. Pause Cinder, use regular Discord, and come back a
+          little later. Your settings wait for you.
         </p>
         <a className="textlink" href="/install#discord">
           What you can choose then

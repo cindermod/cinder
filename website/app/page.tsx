@@ -6,12 +6,14 @@ import Features from '../components/Features';
 import GetCinder from '../components/GetCinder';
 import DiscordIcon from '../components/DiscordIcon';
 import links from '../components/links.json';
+import homeButton from '../components/homeButton.mjs';
 import release from '../components/release.json';
 import plugins from '../generated/plugins.json';
 import Screenshots from '../components/Screenshots';
 import Shelf from '../components/Shelf';
 import Updates from '../components/Updates';
 import Safe from '../components/Safe';
+import { PluginCount, Shown } from '../components/Hidden';
 import Questions from '../components/Questions';
 export const metadata = { title: 'Cinder for Discord Phoenix' };
 
@@ -20,6 +22,8 @@ const shelf = (plugins as (string | string[])[][])
   .filter(([, text, ratings]) => ratings[0] === 'Ported' && text.length <= 66 && !/Vencord|!/.test(String(text)))
   .map(([name, text]) => [String(name), String(text).replace(/\.$/, '')])
   .slice(0, 36);
+
+const playground = ['TextReplace', 'ClearURLs', 'CharacterCounter'];
 
 export default function Home() {
   return (
@@ -50,14 +54,16 @@ export default function Home() {
           </p>
           <div className="actions">
             <a className="primary" href="#get">
-              <SiteText field="homeButton">{release.released ? 'Get Cinder' : 'Preview installation'}</SiteText>
+              <SiteText field="homeButton">{homeButton}</SiteText>
             </a>
-            <a href="#try">
-              Try plugins{' '}
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                <path d="M9 2v13m-6-6 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" />
-              </svg>
-            </a>
+            <Shown plugins={playground}>
+              <a href="#try">
+                Try plugins{' '}
+                <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                  <path d="M9 2v13m-6-6 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" />
+                </svg>
+              </a>
+            </Shown>
             <a href={links.discord}>
               <DiscordIcon />
               Join the Discord
@@ -70,27 +76,31 @@ export default function Home() {
       <Screenshots />
       <section className="rail late" id="plugins">
         <div className="split">
-          <h2>{content.count} plugins to pick from</h2>
+          <h2>
+            <PluginCount names={content.names} /> plugins to pick from
+          </h2>
           <a className="textlink" href="/library">
             Find one in the list
           </a>
         </div>
         <Shelf plugins={shelf} />
       </section>
-      <section className="rail playground" id="try">
-        <div className="split">
-          <div>
-            <h2>Try a plugin</h2>
-            <p>
-              Type something. This all happens on this page, nothing gets sent to Discord.
-            </p>
+      <Shown plugins={playground}>
+        <section className="rail playground" id="try">
+          <div className="split">
+            <div>
+              <h2>Try a plugin</h2>
+              <p>
+                Type something. This all happens on this page, nothing gets sent to Discord.
+              </p>
+            </div>
+            <a className="textlink" href="/library">
+              Browse all plugins
+            </a>
           </div>
-          <a className="textlink" href="/library">
-            Browse all {content.count} plugins
-          </a>
-        </div>
-        <Playground />
-      </section>
+          <Playground />
+        </section>
+      </Shown>
       <Updates />
       <Safe />
       <section className="rail late" id="systems">

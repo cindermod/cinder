@@ -86,7 +86,7 @@ export default function Install() {
                           Once the release is available, open <code>CinderInstaller.exe</code>.
                         </>
                       )}{' '}
-                      It finds the
+                      Have Discord’s new app installed and opened once before. The installer finds the
                       Discord apps on your PC. You won’t need administrator rights.
                     </p>
                   </li>
