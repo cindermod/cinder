@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins welcome",
+        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -108,6 +108,7 @@
     // list against core/js.cpp, and against contract.json where that file is.
     const FEATURES = Object.fromEntries([
         ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
+        ["settings.backup", "settingsBackup settingsFlush", "A copy of the settings in a file, before an import changes them, and whether they were saved after it"],
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
         ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
@@ -918,7 +919,9 @@
                 return Object.fromEntries([...keys].map(k => [k, s.store[k]]));
             },
             use() { return s.store; },   // React hook in Vencord; here just the store
-            withPrivateSettings() { return s; },
+            // Cinder: takes the names too, so that an import knows them (cinder/vencordImport).
+            withPrivateSettings(keys) { s.privateKeys = keys ?? []; return s; },
+            privateKeys: [],
         };
         return s;
     }
@@ -1111,18 +1114,28 @@
     const noticeId = () => ++noticeSeq;
     // A protecting plugin that is on but not running: a notice that stays until it is switched off
     // (and the line on its page, hostNotes). Others only log it, as before. Without the bar (noticeShow
-    // says false) there is only that line. cinderDownNotice: the id of its notice that is shown, 0 for none.
+    // says false) it comes as a notification. cinderDownNotice: the id of its notice that is shown, 0 for none, and
+    // cinderDownText what it says.
     function downNotice(p, why, then = "Switch it off and on to try again.") {
         if (!protects(p.name)) return;
         p.cinderDown = why;
         try {
-            if (realFn("noticeShow")) {
-                if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
-                const id = noticeId();
-                p.cinderDownNotice = N.noticeShow(id, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`, "", 4) ? id : 0;
-            }
+            if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
+            const id = noticeId();
+            p.cinderDownText = `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`;
+            p.cinderDownNotice = realFn("noticeShow") && N.noticeShow(id, p.cinderDownText, "", 4) ? id : 0;
+            if (!p.cinderDownNotice) downNotified(p);
         } catch { }
         noteGuarded();
+    }
+    const downNotified = p => { if (realFn("notify")) N.notify("Cinder", p.cinderDownText, ""); };
+    // Discord's bar turned out to be one Cinder can't use (core/notice.cpp give_up): a notice that was in it comes
+    // as a notification. This one is only downNotice's; the Notices API's own: C.noticeEvent (js/@api/Notices.js).
+    function noticeOff(id) {
+        const p = plugins.find(q => q.cinderDownNotice && String(q.cinderDownNotice) === String(id));
+        if (!p) return;
+        p.cinderDownNotice = 0;
+        downNotified(p);
     }
     function downCleared(p) {
         if (!p.cinderDown) return;
@@ -2560,12 +2573,12 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
+        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
-        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
+        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
@@ -2863,7 +2876,7 @@
         // plugin's onMessageClick(msg, channel, event), as Vencord's MessageEventsAPI does. Commands
         // that only Phoenix can run in that moment (start editing, start a reply) are queued by the
         // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
-        // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
+        // before the click goes on. Returns JSON { cmds, prevented, channel } or "" (nothing to do).
         // A name colour Phoenix would draw in its theme colour (voice user list, ...): the first
         // started plugin's userColor(kind, { guildId, userId, name }) answer, "#rrggbb" or a number.
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
@@ -2972,7 +2985,9 @@
                 interactionMetadata: raw.interactionMetadata ?? raw.interaction_metadata,
                 deleted: raw.deleted === true,
             });
-            const channel = { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
+            // The channel as the stores know it: its permission overwrites decide whether you can reply.
+            const channel = globalThis.__cinder.channelById?.(msg.channel_id)
+                ?? { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
             const k = JSON.parse(keys || "{}");
             let prevented = false;
             const event = {
@@ -2993,7 +3008,7 @@
             } finally {
                 uiQueue = null;
             }
-            return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
+            return cmds.length || prevented ? JSON.stringify({ cmds, prevented, channel: msg.channel_id }) : "";
         },
         // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
         noteNavigate() { if (uiQueue) uiNavigated = true; },
