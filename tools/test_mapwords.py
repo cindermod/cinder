@@ -27,7 +27,7 @@ def a_map(symbols=(), fields=(), missing=(), platform="win", **over):
 
 def split(m):
     m = map_notes.explain(m)
-    return m["missing"], m.get("not_in_this_build")
+    return m["missing"], m.get("not_in_this_build", {})
 
 
 def test_every_name_in_the_table_is_one_cinder_knows():
@@ -48,32 +48,32 @@ def test_every_name_in_the_table_is_one_cinder_knows():
 
 def test_a_replacement_counts_only_when_all_of_it_is_in_the_map():
     for name, choices in map_notes.INSTEAD["win", "x64"].items():
-        assert split(a_map(missing=[name])) == ([name], None), name
+        assert split(a_map(missing=[name])) == ([name], {}), name
         for names in choices:
             symbols, fields = [n for n in names if n[0] != "#"], [n[1:] for n in names if n[0] == "#"]
             missing, why = split(a_map(symbols, fields, [name]))
             assert missing == [] and list(why) == [name] and all(n.lstrip("#") in why[name] for n in names)
             assert re.fullmatch(r"[ -~]{1,%d}" % map_notes.MAX_REASON, why[name])
             for less in names:
-                assert split(a_map([n for n in symbols if n != less], [n for n in fields if "#" + n != less], [name])) == ([name], None)
+                assert split(a_map([n for n in symbols if n != less], [n for n in fields if "#" + n != less], [name])) == ([name], {})
             for zero in fields:                             # "not found", as a number
-                assert split(a_map(symbols, fields, [name]) | {"fields": dict.fromkeys(fields, 8) | {zero: -1}}) == ([name], None)
-            assert split(a_map(symbols, fields, [name], removed=[name])) == ([name], None)
+                assert split(a_map(symbols, fields, [name]) | {"fields": dict.fromkeys(fields, 8) | {zero: -1}}) == ([name], {})
+            assert split(a_map(symbols, fields, [name], removed=[name])) == ([name], {})
             for platform in ("linux", "osx", "ios"):        # another runtime
-                assert split(a_map(symbols, fields, [name], platform)) == ([name], None)
+                assert split(a_map(symbols, fields, [name], platform)) == ([name], {})
 
 
 def test_helpers_places_and_the_rest():
     gates = [f"crash_reports_gate_branch{n}" for n in ("", "_2", "_3", "_4")]
     assert split(a_map(missing=["ui_aux_1f", "toast_show"])) == (["toast_show"], {"ui_aux_1f": map_notes.HELPER})
     assert split(a_map(gates[:2], missing=gates[2:], platform="linux")) == ([], dict.fromkeys(gates[2:], map_notes.FEWER))
-    assert split(a_map(missing=gates, platform="linux")) == (gates, None)
+    assert split(a_map(missing=gates, platform="linux")) == (gates, {})
     assert split(a_map([gates[0], gates[2]], missing=[gates[1], gates[3]], platform="linux"))[0] == [gates[1]]
     m = a_map(["rust_alloc"], missing=["rc_alloc"])
     once = map_notes.explain(m)
     assert map_notes.explain(once) == once and {k: once[k] for k in m if k != "missing"} == {k: m[k] for k in m if k != "missing"}
     del once["symbols"]["rust_alloc"]
-    assert split(once) == (["rc_alloc"], None)              # not true any more: missing again
+    assert split(once) == (["rc_alloc"], {})              # not true any more: missing again
 
 
 def test_the_words_make_no_map_stale_and_no_difference():
