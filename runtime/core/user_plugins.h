@@ -432,8 +432,8 @@ public:
             const std::string name = text_of(p, "name");
             auto it = by_name.find(name);
             if (!ours.is_array() && it == by_name.end()) { add_own(std::move(p)); continue; }
-            // Another file's name is that file's: its switch is under it.
-            if ((it == by_name.end() || items[it->second].files.key != name) &&
+            // Another file's name is that file's, also before it runs: its switch is under it, and so is its card.
+            if ((it == by_name.end() || items[it->second].files.key != name || !items[it->second].ran) &&
                 std::any_of(items.begin(), items.end(), [&](const Item& u) { return u.files.key == name; })) continue;
             p.erase("fileName");
             if (p.contains("off") && !(host.may_be_off && host.may_be_off(name))) p.erase("off");   // (a card that is off has no switch)
