@@ -403,7 +403,7 @@ another program can be called cinder. These are proofs:
 - a downloaded release in `updates`, in a folder called like its version. Links do not count.
 - `linux.json` with the fields an install writes, and about this folder. The name alone counts for nothing.
 - a `cinder` command in `~/.local/bin` that is for this folder.
-- only in the default folder, for what an older Cinder left: its `install.sh`, its `vpcore.log`, the self-update's
+- only in the default folder, for what an older Cinder left: its `install.sh`, its `vpcore.log` or `cindercore.log`, the self-update's
   `update.json` with the fields a check writes, or a `settings.json` with Cinder's own settings (written when the welcome
   window is closed). A new `settings.json` is only `{"plugins": {}}`, which could be another program's.
 

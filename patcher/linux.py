@@ -281,8 +281,10 @@ def older_cinders(root):
     """What a Cinder from before the marker leaves in the default folder, by what is in the files."""
     if os.path.normpath(root) != os.path.normpath(default_data_dir()):
         return False
+    # (the log's names before and since 1.0.0; a log that was started again has only its first line)
+    logs = [content(os.path.join(root, n)) for n in ("vpcore.log", "cindercore.log")]
     if "\n# Cinder installer for Linux" in content(os.path.join(root, "install.sh"), 400) or \
-            "vpcore loaded: pid=" in content(os.path.join(root, "vpcore.log")):
+            any(x.startswith("Cinder's log (") or "vpcore loaded: pid=" in x for x in logs):
         return True
     # (The self-update's state, after a check. A Cinder from before the self-update doesn't know that file, so its
     # uninstall leaves it there when a newer one had been installed.)

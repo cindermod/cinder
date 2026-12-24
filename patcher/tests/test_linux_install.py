@@ -1034,7 +1034,7 @@ def test_an_older_cinder_in_the_default_folder_is_known_by_its_files():
     settings = json.dumps({"plugins": {"Cinder": {"welcomeSeen": True}}})
     checked = json.dumps({"schema": 1, "state": "idle", "mode": "notify", "current": "0.15.0", "checked": "2026-01-01T00:00:00Z", "checked_at": 1767225600.0})
     for name, text in (("linux.json", None), ("install.sh", INSTALLER), ("settings.json", settings), ("update.json", checked),
-                       ("vpcore.log", "12:00:00.000 js: ready\n12:00:00.001 vpcore loaded: pid=4711 exe_base=0x1\n")):
+                       *((n, "12:00:00.000 js: ready\n12:00:00.001 vpcore loaded: pid=4711 exe_base=0x1\n") for n in ("vpcore.log", "cindercore.log"))):
         for mode in (0o700, 0o755):
             with temp_home() as h:
                 write(os.path.join(h.root, name), text or record(h.root, dev=False, installed=1))
@@ -1044,6 +1044,7 @@ def test_an_older_cinder_in_the_default_folder_is_known_by_its_files():
                 os.environ["CINDER_INSTALLER"] = "1"                # (else the uninstall is install.sh's)
                 rc, said = installer(h, "--yes")                    # (it goes on until there is no release)
                 assert "holds other files" not in said and "not yours" not in said, (name, said)
+                assert linux.proof(h.root), (name, os.listdir(h.root), said)
                 with contextlib.redirect_stderr(io.StringIO()):
                     fake_install(h, checkout=False)
                     assert linux.uninstall(h.root, purge=True, force=True) == 0

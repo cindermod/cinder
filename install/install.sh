@@ -964,7 +964,9 @@ def record():
         return same(c.get("folder", root)) and c["cli"].endswith("/patcher/linux.py") and os.path.basename(c["runtime"]) == "libcinder.so"
     return c["cli"].endswith(ours) and same(c["cli"][:-len(ours)])
 def older():
-    if "\n# Cinder installer for Linux" in content("install.sh", 400) or "vpcore loaded: pid=" in content("vpcore.log"):
+    logs = [content(n) for n in ("vpcore.log", "cindercore.log")]
+    if "\n# Cinder installer for Linux" in content("install.sh", 400) or \
+            any(x.startswith("Cinder's log (") or "vpcore loaded: pid=" in x for x in logs):
         return True
     u = parsed("update.json")
     if type(u.get("schema")) is int and isinstance(u.get("state"), str) and {"mode", "current", "checked_at"} <= set(u):
