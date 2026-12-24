@@ -32,6 +32,9 @@ the full text is in [LICENSE](LICENSE). The Equicord files these plugins follow 
 header ("Vendicated and contributors"), and the same plugins are also in Vencord, so the Cinder
 files carry that header.
 
+BlockKeywords, InRole, KeywordNotify, ToneIndicators and UnitConverter come from Equicord only. Their files
+keep the header and the authors of the Equicord files, and name the commit they follow.
+
 CopyUserMention (by Cortex and castdrian) was adapted from Equicord too. It isn't in Vencord; its file carries
 the same header and names the Equicord file it follows.
 
