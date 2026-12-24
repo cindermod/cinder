@@ -824,6 +824,8 @@ PIN_DAYS = 5   # a release whose Discord ends sooner would need the next one at 
 def pin_problem(manifest, now=None):
     """Why the Linux Discord this release names isn't fit to go out (empty: it is): a build stops connecting 14 days
     after Discord made it."""
+    if "linux-x86_64" in manifest.get("missing", ()):   # (this release has no Linux part)
+        return []
     entry = manifest["discord"].get("linux-x86_64") or {}
     pin = entry.get("pin")
     if pin is None:

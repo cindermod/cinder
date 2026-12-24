@@ -565,7 +565,8 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   once the build has ended (`runtime/discord-end`). `discord.json` is the state, `discord.lock` its lock. After an update from a
   Cinder without this look, the first one also reads the release's list of tested builds, however new the last check is.
 - **A wrong clock**: Discord compares with this computer's clock too, so the warning is right even when the clock isn't. Once it is
-  set right, times and files from the future don't count: Cinder looks, asks and warns as usual.
+  set right, times and files from the future don't count: Cinder looks, asks and warns as usual. When the new build has ended by that
+  clock too, Cinder says so, and doesn't download it again until the clock says otherwise.
 - **Which build**: one a release was tested with (`compat.json` of the newest signed manifest, `cinder` not newer than the
   installed one, more than 3 days left) as soon as there is one. Else Discord's newest of the same channel, but only when
   the installed one has 3 days or less left, has ended or is `bad`. Never one that is `bad`, needs a newer Cinder or was refused
@@ -574,7 +575,9 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   doesn't ask; `off` asks Discord nothing and only warns. Without a window to ask in, a notification names `cinder --update`.
 - **Download**: `.<name>.cinder-next*` beside the app, on the same disk. A download that was cut short goes on where it stopped. The
   SHA-256 from Discord's answer has to fit. Then it is unpacked, scanned (everything Cinder requires has to be found) and marked
-  ready. Until then the installed app isn't touched, and after a failure the download goes.
+  ready. Until then the installed app isn't touched. After a failure the unpacked files go. The package stays for the next try, unless
+  the disk is full or the package itself is at fault (wrong SHA-256, can't be read): then it goes, and that build isn't downloaded
+  again for 6 hours, also not at a start. Discord's servers see the same `User-Agent` as from `install.sh`'s curl.
 - **The swap** is `linux.py --discord-start`, before the start's own checks, while no program runs from the app's folder: two renames, the old
   app stays as `<name>.old`. A start after a power cut between them finishes the swap or puts the old one back.
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back, unless

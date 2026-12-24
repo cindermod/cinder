@@ -1126,6 +1126,7 @@ def test_a_linux_pin_that_is_about_to_end_stops_a_release(tmp_path):
     assert "stops connecting in 4.0 days" in release.pin_problem(manifest(), made + 10 * day)[0]
     assert "stopped connecting 1.0 days ago" in release.pin_problem(manifest(), made + 15 * day)[0]
     assert release.pin_problem(manifest(pin=None), made + 15 * day) == [] and release.pin_problem({"discord": {}}, made) == []
+    assert release.pin_problem({**manifest(), "missing": ["linux-x86_64"]}, made + 15 * day) == []   # a release without a Linux part
     # what the plan warns of stops a draft
     plan, args = _plan(str(tmp_path))
     assert not any("pin" in x for x in plan["warnings"])

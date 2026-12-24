@@ -49,6 +49,8 @@ END = "discord-end"          # <data>/runtime/: when the installed build ends (e
 MARKER = ".cinder-phoenix"   # install.sh's: version, channel
 READY, SWAPPING, TRIAL = "ready", "swapping", "trial"
 NO_NEWER = "there is no newer Discord yet"
+CLOCK = ", or this computer's clock is wrong"
+USER_AGENT = "curl/8.5.0"    # what install.sh's downloads of the same files say (Discord refuses Python's own)
 
 _log = LU._log
 
@@ -129,7 +131,7 @@ def state_path(root):
 
 def load(root):
     st = U.read_json(state_path(root))
-    for k in ("ready", "trial", "asked", "refused"):
+    for k in ("ready", "trial", "asked", "refused", "skip"):
         if not isinstance(st.get(k), dict):
             st.pop(k, None)
     return st
@@ -296,13 +298,21 @@ def refused(st, version, patcher):
     return isinstance(r, dict) and r.get("patcher") == patcher
 
 
+def skipped(st, now):
+    """The builds not to download again for now: {version: why}. One that has ended by this computer's clock, until the
+    clock says otherwise, and one whose package was broken, for CHECK_EVERY. Forgets the others."""
+    st["skip"] = {v: e for v, e in (st.get("skip") or {}).items() if isinstance(e, dict)
+                  and (0 < e.get("end", 0) <= now or _lately(e.get("at"), now, CHECK_EVERY))}
+    return {v: str(e.get("why")) for v, e in st["skip"].items()}
+
+
 def pick(root, st, now, current, channel, due, patcher, opener):
     """The build to put in place of current, or None. due: the installed one ends soon, has ended or doesn't work."""
     info, have = release_info(root), U.parse_version(LU.installed_build(root)) or (0, 0, 0)
-    bad = status_of(info, (current,)).get("status") == "bad"
+    bad, skip = status_of(info, (current,)).get("status") == "bad", skipped(st, now)
 
     def fits(v):
-        return v != current and not refused(st, v, patcher) and (bad or _version(v) > _version(current))
+        return v != current and v not in skip and not refused(st, v, patcher) and (bad or _version(v) > _version(current))
 
     tested = []
     for v, e in _builds(info).items():
@@ -340,7 +350,7 @@ class _DiscordOnly(net.HttpsOnly):
 def open_url(url, start=0, timeout=60):
     if not (PACKAGE.fullmatch(url) or url.startswith(API + "?")):
         raise ValueError(f"refusing {url[:200]} (not Discord's)")
-    headers = {"User-Agent": U.USER_AGENT}
+    headers = {"User-Agent": USER_AGENT}
     if start:
         headers["Range"] = f"bytes={start}-"
     return net.build_opener(_DiscordOnly()).open(urllib.request.Request(url, headers=headers), timeout=timeout)
@@ -350,6 +360,22 @@ class NoRoom(OSError):
     pass
 
 
+class BadPackage(ValueError):
+    """The package itself is at fault: the same one again would do no better."""
+
+
+class Ended(Exception):
+    """The new build has ended too, by this computer's clock."""
+
+    def __init__(self, end):
+        super().__init__(NO_NEWER + CLOCK)
+        self.end = end
+
+
+class Gone(Exception):
+    """The app this is for was uninstalled or changed meanwhile."""
+
+
 def need_room(folder, size, have=0):
     d = os.path.dirname(folder)
     need, free = size * UNPACKED - have, shutil.disk_usage(d).free
@@ -357,10 +383,20 @@ def need_room(folder, size, have=0):
         raise NoRoom(f"not enough free space for a new Discord in {d}: it needs {need / 1e9:.1f} GB, {free / 1e9:.1f} GB is free")
 
 
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def fetch(folder, offer, opener):
     """Discord's package next to the app, whole and checked. One that was cut short goes on where it stopped."""
     path = package_path(folder, offer)
     have = os.path.getsize(path) if os.path.isfile(path) and not os.path.islink(path) else 0
+    if have and _sha256(path) == offer["sha256"]:   # (from a look that failed after the download)
+        return path
     if not have:
         with contextlib.suppress(OSError):
             os.remove(path)
@@ -388,19 +424,15 @@ def fetch(folder, offer, opener):
                     out.flush()
                     os.fsync(out.fileno())
             except OSError as e:
-                if e.errno in (errno.ENOSPC, errno.EDQUOT):   # (kept for the next try otherwise)
+                if _disk_full(e):   # (kept for the next try otherwise)
                     with contextlib.suppress(OSError):
                         os.remove(path)
                 raise
         if have < size:
             raise OSError(f"the download stopped at {have} of {size} bytes")
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 20):
-            h.update(chunk)
-    if h.hexdigest() != offer["sha256"]:
+    if _sha256(path) != offer["sha256"]:
         os.remove(path)
-        raise ValueError("the package Discord's server sent has the wrong SHA-256")
+        raise BadPackage("the package Discord's server sent has the wrong SHA-256")
     return path
 
 
@@ -436,16 +468,17 @@ def _place(dest, name):
     """Where a name of the package's files/ goes below dest. ValueError for one that would leave it."""
     parts = [p for p in name.split("/") if p not in ("", ".")]
     if name.startswith("/") or ".." in parts or not parts:
-        raise ValueError(f"Discord's package has an entry outside its folder: {name[:200]}")
+        raise BadPackage(f"Discord's package has an entry outside its folder: {name[:200]}")
     return os.path.join(dest, *parts)
 
 
-def unpack(package, folder, dest):
-    """The package's files/ into dest: a brotli-compressed tar. Plain files, folders and links inside it only."""
+def unpack(package, decode, dest):
+    """The package's files/ into dest: a brotli-compressed tar, which the command decode undoes. Plain files, folders and
+    links inside it only."""
     os.makedirs(dest)
     limit = os.path.getsize(package) * 3 * UNPACKED
     with open(package, "rb") as f:
-        p = subprocess.Popen(decoder(folder), stdin=f, stdout=subprocess.PIPE)
+        p = subprocess.Popen(decode, stdin=f, stdout=subprocess.PIPE)
     tar = p.stdout
     assert tar
     try:
@@ -461,7 +494,7 @@ def unpack(package, folder, dest):
                 elif m.isfile():
                     limit -= m.size
                     if limit < 0:
-                        raise ValueError("Discord's package unpacks to far more than it should")
+                        raise BadPackage("Discord's package unpacks to far more than it should")
                     src = t.extractfile(m)
                     assert src
                     with src, open(path, "xb") as out:
@@ -473,16 +506,24 @@ def unpack(package, folder, dest):
                     _place(dest, os.path.normpath(os.path.join(os.path.dirname(name[6:]), m.linkname)))
                     os.symlink(m.linkname, path)
                 else:
-                    raise ValueError(f"Discord's package has something that is no file: {name[:200]}")
+                    raise BadPackage(f"Discord's package has something that is no file: {name[:200]}")
         while tar.read(1 << 20):   # (what tar doesn't read, or the decoder would stop on a closed pipe)
             pass
     except tarfile.TarError as e:
-        raise ValueError(f"Discord's package can't be read ({e})")
+        with contextlib.suppress(subprocess.TimeoutExpired):   # (before the pipe is closed, which ends the decoder too)
+            _decoder_lived(p.wait(5))
+        raise BadPackage(f"Discord's package can't be read ({e})")
     finally:
         tar.close()
         rc = p.wait()
+    _decoder_lived(rc)
     if rc != 0:
-        raise ValueError(f"Discord's package can't be read (the decoder ended with {rc})")
+        raise BadPackage(f"Discord's package can't be read (the decoder ended with {rc})")
+
+
+def _decoder_lived(rc):
+    if rc < 0:   # (says nothing about the package)
+        raise OSError(f"the program that unpacks Discord's package was killed (signal {-rc})")
 
 
 def scan_problem(root, lx, binary, old=None):
@@ -505,32 +546,42 @@ def scan_problem(root, lx, binary, old=None):
     return None
 
 
-def fetch_and_scan(root, lx, folder, offer, opener, binary):
-    """The build of offer, ready next to the app. ("", end) or (why it is refused, None). Raises when a try later may help."""
+def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there):
+    """The build of offer, ready next to the app, whose marker says there. ("", end) or (why it is refused, None). Raises
+    when a try later may help: the package stays for it, unless it is at fault itself or the disk is full."""
     drop(folder, keep=offer)
-    package = fetch(folder, offer, opener)
     part = beside(folder, ".part")
     try:
-        unpack(package, folder, part)
+        decode = decoder(folder)   # (first: without one the download is for nothing)
+        package = fetch(folder, offer, opener)
+        unpack(package, decode, part)
         new = lx.phoenix_binary(part)
         if not new or not new.startswith(os.path.realpath(part) + os.sep) or not os.access(new, os.X_OK):
-            raise ValueError("Discord's package has no Discord in it")
+            raise BadPackage("Discord's package has no Discord in it")
+        built = build_time(new)
+        if built and built + LIFE <= now:
+            raise Ended(built + LIFE)
         why = scan_problem(root, lx, new, binary)
         if why:
             drop(folder)
             return why, None
-        built = build_time(new)
         # Last: a folder with a marker is complete.
         with open(os.path.join(part, MARKER), "w") as f:
             f.write(f"{offer['version']}\n{offer['channel'] if offer['channel'] != 'stable' or not offer.get('tested') else 'pinned'}\n")
             f.flush()
             os.fsync(f.fileno())
+        if marker(folder) != there:
+            raise Gone
         os.rename(part, beside(folder))
-    except Exception:
-        drop(folder)
+    except Exception as e:
+        drop(folder, keep=None if isinstance(e, (BadPackage, Ended, Gone)) or _disk_full(e) else offer)
         raise
     drop_all_but_ready(folder)
     return "", built + LIFE if built else 0
+
+
+def _disk_full(e):
+    return isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT)
 
 
 def drop_all_but_ready(folder):
@@ -649,11 +700,13 @@ def _refresh(root, lx, opener, now, say, question):
             return _failed(root, lx, st, end, now, say, due, f"could not look for a new Discord: {e}")
         if offer is None:
             drop(folder)
-            st.pop("wanted", None)
+            skip = skipped(st, now)
+            if not skip:   # (else a yes still counts)
+                st.pop("wanted", None)
             if due:
                 why = next(iter(r["why"] for r in (st.get("refused") or {}).values() if r.get("patcher") == patcher), None)
                 return _failed(root, lx, st, end, now, say, due, f"the new Discord doesn't work with this Cinder ({why})" if why else
-                               NO_NEWER + ("" if left > 0 else ", or this computer's clock is wrong"), every=CHECK_EVERY)
+                               next(iter(skip.values()), NO_NEWER + ("" if left > 0 else CLOCK)), every=CHECK_EVERY)
             save(root, st)
             return 0
         if mode == "notify" and st.get("wanted") != offer["version"]:
@@ -676,12 +729,24 @@ def _refresh(root, lx, opener, now, say, question):
         st["wanted"] = offer["version"]
         save(root, st)
         try:
-            why, new_end = fetch_and_scan(root, lx, folder, offer, opener, binary)
+            why, new_end = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel))
         except Exception as e:   # (the network, the answer, the disk)
+            if isinstance(e, Gone) or marker(folder) != (current, channel):   # uninstalled: nothing of ours may come back
+                drop(folder)
+                return 0
+            if isinstance(e, Ended):
+                st.setdefault("skip", {})[offer["version"]] = {"why": str(e), "end": e.end}
+                return _failed(root, lx, st, end, now, say, due, str(e), every=CHECK_EVERY)
+            error = f"could not get Discord {offer['version']}: {e}"
+            if isinstance(e, BadPackage):
+                st.setdefault("skip", {})[offer["version"]] = {"why": error, "at": now}
             # (soon again only when that doesn't mean the whole download again)
             soon = isinstance(e, (NoRoom, urllib.error.URLError)) or os.path.exists(package_path(folder, offer))
-            return _failed(root, lx, st, end, now, say, due, f"could not get Discord {offer['version']}: {e}",
+            return _failed(root, lx, st, end, now, say, due, error,
                            RETRY_EVERY if soon else CHECK_EVERY, room=isinstance(e, NoRoom))
+        if marker(folder) != (current, channel):
+            drop(folder)
+            return 0
         st.pop("wanted", None)
         if why:
             st.setdefault("refused", {})[offer["version"]] = {"why": why, "patcher": patcher}

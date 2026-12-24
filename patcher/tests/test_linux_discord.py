@@ -52,7 +52,7 @@ class Server(http.server.ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server_port}"
-        self.files, self.latest, self.asked = {}, {}, []
+        self.files, self.latest, self.asked, self.agents = {}, {}, [], []
         self.stop_after: typing.Optional[int] = None
         self.answer: typing.Optional[bytes] = None
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -74,6 +74,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         s, path = typing.cast(Server, self.server), self.path.partition("?")[0]
         start = int((re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "") or [0, 0])[1])
         s.asked.append((path, start))
+        s.agents.append(self.headers.get("User-Agent"))
         if path == "/latest":
             channel = self.path.partition("channel=")[2].partition("&")[0]
             data = s.answer if s.answer is not None else json.dumps({"full": s.latest.get(channel)}).encode()
@@ -421,6 +422,13 @@ def test_only_discords_servers():
             pass
 
 
+def test_discord_is_not_told_that_cinder_asks():
+    with home() as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        assert len(h.server.agents) == 2 and all(re.fullmatch(r"curl/[\d.]+", a) for a in h.server.agents)
+
+
 # ---------------------------------------------------------------- somebody else's Discord
 
 def test_a_discord_cinder_did_not_install_is_never_touched():
@@ -473,6 +481,103 @@ def test_a_package_that_is_not_what_discord_named():
         assert time.time() - os.path.getmtime(LD.state_path(h.root)) < 60      # not the whole download again in half an hour
 
 
+def downloads(h):
+    return sum(p != "/latest" for p, _ in h.server.asked)
+
+
+def test_a_package_at_fault_is_not_loaded_again_for_a_while():
+    for data, sha in ((fresh(NEW), "0" * 64), (b"nothing", None), (fresh(NEW, cut=6000), None)):
+        for mode in ("auto", "notify"):
+            with home(mode=mode, left=-1) as h:              # (it has ended: every start looks)
+                h.server.offer(NEW, data, sha=sha)
+                for _ in range(3):
+                    h.look()
+                    h.now += 600
+                    assert downloads(h) == 1 and "could not get Discord " + NEW in h.state["error"] and h.beside() == [], (mode, h.state, h.server.asked)
+                h.server.offer(NEW, fresh(NEW))
+                h.now += LD.CHECK_EVERY
+                h.look()
+                assert h.state["state"] == LD.READY and downloads(h) == 2 and len(h.questions) == (mode == "notify")
+
+
+def test_a_clock_too_far_ahead_downloads_once():
+    for mode in ("auto", "notify"):
+        with home(mode=mode) as h:
+            h.server.offer(NEW, fresh(NEW))
+            h.now += 40 * DAY
+            for _ in range(6):
+                h.look()
+                assert h.start() == 0
+                h.now += LD.CHECK_EVERY
+            assert downloads(h) == 1 and h.scans == [] and h.beside() == [] and "clock is wrong" in h.state["error"]
+            assert all("clock is wrong" in body and "--update" not in body for _, body, _ in h.said[-2:])
+            h.now = NOW                                      # set right: it is a good one after all
+            h.look()
+            assert h.state["state"] == LD.READY and h.start() == linux.EXIT_RELAUNCH and h.here() == NEW
+
+
+def test_a_failure_that_is_not_the_packages_keeps_it():
+    killed = ["sh", "-c", "head -c 3000; kill -9 $$"]
+    for what in ("decoder", "scanner", "marker"):
+        with home(mode="auto", left=-1) as h:
+            h.server.offer(NEW, fresh(NEW))
+            real = os.rename
+
+            def rename(a, b):
+                if b == LD.beside(h.folder):
+                    raise PermissionError(errno.EACCES, "no")
+                real(a, b)
+            if what == "scanner":
+                h.maps[NEW] = SystemExit("cinder: the scan failed (killed)")
+            with mock.patch.object(LD, "decoder", lambda folder: killed if what == "decoder" else ["cat"]), \
+                    mock.patch.object(os, "rename", rename if what == "marker" else real):
+                for _ in range(3):
+                    h.look()
+                    assert [n for n in h.beside() if n.endswith(".distro")] == h.beside() != [], what
+            assert downloads(h) == 1 and not h.state.get("skip") and not h.state.get("refused") and h.state["error"], what
+            h.maps.clear()
+            h.look()
+            assert h.state["state"] == LD.READY and downloads(h) == 1 and h.beside() == [".cinder-phoenix.cinder-next"], what
+
+
+def test_nothing_is_downloaded_that_can_not_be_unpacked():
+    def none(folder):
+        raise OSError("install the program brotli")
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        with mock.patch.object(LD, "decoder", none):
+            h.look()
+        assert downloads(h) == 0 and h.beside() == [] and "brotli" in h.said[0][1]
+
+
+def test_an_uninstall_during_the_download_leaves_nothing():
+    for when in ("download", "scan", "end"):
+        with home(mode="auto") as h:
+            h.server.offer(NEW, fresh(NEW))
+
+            def uninstall():
+                shutil.rmtree(h.folder)
+                shutil.rmtree(h.root)
+
+            def opener(url, *a):
+                if when == "download" and "/distro/" in url:
+                    uninstall()
+                return LD.open_url(url, *a)
+
+            def scan(*a):
+                if when == "scan":
+                    uninstall()
+                return h.scan(*a)
+
+            def spares(folder):
+                if when == "end":
+                    uninstall()
+            with mock.patch.object(linux, "run_scanner", scan), mock.patch.object(LD, "drop_all_but_ready", spares):
+                h.look(opener=opener)
+            assert not os.path.lexists(h.folder) and h.beside() == [], when
+            assert not os.path.exists(LD.state_path(h.root)), when
+
+
 def test_a_full_disk():
     small = shutil._ntuple_diskusage(10**6, 10**6 - 1000, 1000)
     with home(mode="auto", left=10) as h:
@@ -505,7 +610,7 @@ def test_a_broken_or_wicked_package():
     link.type, link.linkname = tarfile.SYMTYPE, "../../data"
     hard = tarfile.TarInfo("files/hard")
     hard.type, hard.linkname = tarfile.LNKTYPE, "/etc/hostname"
-    for data in (fresh(NEW, cut=12000), fresh(NEW, extra=[out]), fresh(NEW, extra=[link]), fresh(NEW, extra=[hard]), b"nothing", package(b"no program")):
+    for data in (fresh(NEW, cut=6000), fresh(NEW, extra=[out]), fresh(NEW, extra=[link]), fresh(NEW, extra=[hard]), b"nothing", package(b"no program")):
         with home(mode="auto") as h:
             h.server.offer(NEW, data)
             h.look()
@@ -542,7 +647,7 @@ def test_a_scan_that_could_not_run_says_nothing_about_the_build():
         h.server.offer(NEW, fresh(NEW))
         h.maps[NEW] = SystemExit("cinder: the scan failed (killed)")
         h.look()
-        assert h.beside() == [] and not h.state.get("refused") and h.here() == OLD
+        assert not h.state.get("state") and not h.state.get("refused") and h.here() == OLD
 
 
 def test_a_new_cinder_scans_the_waiting_discord_again():
