@@ -193,7 +193,7 @@ def test_linux_reused_scan_has_the_fresh_scans_totals(tmp_path):
         json.dump({"e" * 64: {"patcher": linux.patcher_hash(), "names": names, "optional": ["paint_line", "text_align_x"],
                               "map": {"symbols": {"ui_div": {"rva": 16}, "rest_request": {"rva": 32}}},
                               "errors": [["paint_line", "no match"]]}}, f)
-    with mock.patch.object(linux, "sha256_file", lambda p: "e" * 64):
+    with mock.patch.object(linux, "phoenix_sha256", lambda p, root: "e" * 64):
         linux.symbol_map("phoenix", cache)
     recs = [line.rstrip("\n").split("\t") for line in open(tmp_path / T.DETAIL_FILE, encoding="utf-8")]
     assert recs[0][:2] == ["scan", "4"] and recs[0][3] == "1"

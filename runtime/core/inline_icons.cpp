@@ -420,7 +420,11 @@ bool inline_icons_init(uint8_t* exe) {
 #endif
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
+#ifdef __linux__
+    uint8_t* pi = nullptr;   // the map may have paint_image (platform/linux/grey_images.cpp), but there is no decoder yet
+#else
     uint8_t* pi = cinder_symbol_opt("paint_image");
+#endif
     g_ri_shift = cinder_field_opt("render_image_shift", -1);
     if (g_ri_shift != -1 && g_ri_shift != 0 && g_ri_shift != 8) {
         vp_log("inline icons: RenderImage shift %lld is not one Cinder knows, images are left blank", (long long)g_ri_shift);
