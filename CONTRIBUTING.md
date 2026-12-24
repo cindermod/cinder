@@ -2,6 +2,7 @@
 
 Questions before you start? Ask in our [Discord server](https://discord.gg/qjFwxh7JRA) or write to
 [contact@inimi.dev](mailto:contact@inimi.dev). For a security problem, follow [SECURITY.md](SECURITY.md) instead.
+Everyone who takes part follows our [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Commit and PR titles
 
