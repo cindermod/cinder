@@ -3379,6 +3379,9 @@ function Do-CheckUpdate {
     if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
     # Whether $target is the Discord that runs: Cinder's own is downloaded only below, and looked at again once it is there
     $here = -not $script:PhxOwned -or -not $current -or $target -eq $current
+    # The watcher only wants to know about a newer Discord, the one here works: quiet, ask or late (launcher/cinder.py check_update)
+    $look = if ($Gui) { [string]$env:CINDER_NEWER_DISCORD } else { '' }
+    if ($look -and ($here -or [version]$target -lt [version]$current)) { Say "Discord ${current}: there is no newer one."; return }
     if (-not $here) {
         $by = Allowed-By $current
         if ($by -and -not ($by -eq 'list' -and (Needs-NewCinder $script:InstalledVersion (Compat $current).cinder))) {
@@ -3388,8 +3391,14 @@ function Do-CheckUpdate {
         }
     }
     # A skipped version stays skipped only while another one runs instead of it
-    if ($target -eq $script:Record['skipped'] -and (-not $here -or (Pin-Works $target))) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
+    if ($target -eq $script:Record['skipped'] -and $look -ne 'late' -and (-not $here -or (Pin-Works $target))) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
     $by = Allowed-By $target
+    # Cinder can't use it yet, or only after an update of its own, which is offered anyway: no window and no pause while
+    # the one here still works. A copy of Discord in the way is said only when it matters, too.
+    $later = $by -and $by -ne 'try' -and (Needs-NewCinder $script:InstalledVersion (Compat $target).cinder)
+    if (($look -eq 'quiet' -and (-not $by -or $later -or (Discord-InApp))) -or ($look -eq 'ask' -and $later)) {
+        Say "Discord $target is out. Discord $current stays for now."; return
+    }
     # Before anything is saved about $target, when this would download Discord or replace Cinder
     if ((-not $here -and ($by -or $target -ne $script:LCfg['paused'])) -or ($by -and $by -ne 'try' -and -not $Gui -and $script:InstalledVersion -ne $script:ReleaseBuild)) {
         if (Discord-InTheWay) { return }
@@ -3454,6 +3463,7 @@ function Do-CheckUpdate {
     $try = $c.status -eq 'unlisted'
     $q = if ($try) { "Discord $target is not yet supported by Cinder $($script:Release)." }
         else { "Discord $target does not work with Cinder yet." }
+    if ($look) { $q = "Discord $current $(if ($look -eq 'late') { 'may have stopped working' } else { 'will stop working soon' }). $q" }
     if ($Gui) { $choice = Gui-Choice $q $try; $script:Asked = $true } else {
         Say $q
         $choice = Menu 'How should Cinder handle this update?' 1 @(@(

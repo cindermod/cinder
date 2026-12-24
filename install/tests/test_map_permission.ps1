@@ -37,10 +37,11 @@ function Do-Uninstall { $script:Did += 'uninstall'; if ($script:Stuck) { throw '
 function Open-AfterUninstall($Folder) { $script:Did += "open from $Folder" }
 function Do-Install { $script:Did += 'install' }
 function Discord-InTheWay { if ($script:InWay) { $script:Did += 'in the way' }; return $script:InWay }   # (itself: test_download_folder.ps1)
-function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = '2.0.8' } }
+function Discord-InApp { return $(if ($script:InWay) { 'X\app' } else { '' }) }
+function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = $script:Newest } }
 function Update-OwnedPhoenix { $script:Did += 'download'; Meanwhile 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
 function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
-function Gui-Choice($Text, $Try) { $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
+function Gui-Choice($Text, $Try) { $script:Asked1 = $Text; $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
 
 $Gui = $true
 $script:OsArch = 'windows-x86_64'; $script:Release = '1.0.0'; $script:ReleaseBuild = '1.0.0+a'; $script:InstalledVersion = '1.0.0+a'
@@ -54,6 +55,7 @@ $script:Fails = 0
 # install (by): 'script'; 'exe' (CinderInstaller.exe: no record, launcher.json names the script); 'owned' (Cinder
 # downloaded Discord itself: 2.0.7 is there and in the list, or bad there (old), 2.0.8 is out; its download fails: fails).
 # in the way: a copy of Discord's app is in a folder of Cinder's program. stuck: the uninstall fails.
+# look: the watcher only asks about a newer Discord (quiet, ask or late). newest: what Discord's server offers.
 # twice: a second check after it, which reads launcher.json again.
 # Want: what it did, then launcher.json's paused, pin and allowed, and install.json's tried and skipped.
 function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
@@ -70,6 +72,8 @@ function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     $script:PhxOwned = $by -eq 'owned'; $script:PhxVersion = $(if ($script:PhxOwned) { '2.0.7' } else { '2.0.8' })
     $script:There = @(if ($With['there']) { $With['there'] } else { $script:PhxVersion })
     $script:Release = $(if ($With['offers']) { $With['offers'] } else { '1.0.0' })
+    $script:Newest = $(if ($With['newest']) { $With['newest'] } else { '2.0.8' }); $env:CINDER_NEWER_DISCORD = $With['look']; $script:Asked1 = ''
+    if ($With['needs']) { $script:Man.discord.'windows-x86_64'.builds.'2.0.8'.cinder = $With['needs'] }
     $script:Meanwhile = $With['meanwhile']; $script:Held = $false; Save-Json 'L' $script:LCfg
     try { Do-CheckUpdate | Out-Null } catch { $script:Said += "$_" }
     if ($With['twice']) {
@@ -148,4 +152,24 @@ Check 'older release, a map fits'                 ''    $true  1 'map-check; 2.0
 Check 'older release: a map entry stays'          ''    $false 1 '; 2.0.8 by map' ($older + @{ cfg = @{ allowed = @{ '2.0.8' = 'map' } } })
 Check 'older release: a pause stays'              ''    $true  1 '; paused 2.0.8' ($older + @{ cfg = $on })
 Check 'older release that calls it bad, no map'   'bad' $false 1 'map-check' $older
+
+# The watcher looks for a newer Discord while the one here works
+$quiet = @{ by = 'owned'; look = 'quiet' }; $ask = @{ by = 'owned'; look = 'ask' }; $late = @{ by = 'owned'; look = 'late' }
+$skip = @{ record = @{ skipped = '2.0.8' } }; $new = @{ offers = '1.1.0'; needs = '1.1.0' }
+Check 'look: a map fits, it comes'                ''    $true  1 'map-check, download; 2.0.7 by list' $quiet
+Check 'look: listed, it comes'                    'ok'  $false 1 'download; 2.0.7 by list' $quiet
+Check 'look: no map: nothing, no window'          ''    $false 1 'map-check; 2.0.7 by list' $quiet
+Check 'look: known bad: nothing, no window'       'bad' $true  1 '; 2.0.7 by list' $quiet
+Check 'look: no newer one'                        ''    $false 1 '' ($quiet + @{ newest = '2.0.7' })
+Check 'look: the server has an older one'         ''    $true  1 '' ($quiet + @{ newest = '2.0.6' })
+Check 'look: a copy in the way: no window'        ''    $true  1 'map-check; 2.0.7 by list' ($quiet + @{ 'in the way' = $true })
+Check 'look: only for a newer Cinder: it waits'   'ok'  $false 1 '; 2.0.7 by list' ($quiet + $new)
+Check 'getting old, for a newer Cinder: it waits' 'ok'  $false 1 '; 2.0.7 by list' ($ask + $new)
+Check 'getting old, no map: asked, pause'         ''    $false 1 'map-check, asked with try, download; paused 2.0.8; 2.0.7 by list' $ask
+if ($script:Asked1 -notlike 'Discord 2.0.7 will stop working soon. Discord 2.0.8 is not yet supported*') { "FAIL: the question says $script:Asked1"; $script:Fails++ }
+Check 'getting old, paused: asked, pause'         ''    $false 1 'map-check, asked with try, download; paused 2.0.8' ($ask + @{ old = 'bad'; cfg = @{ paused = '2.0.7' } })
+Check 'getting old, skipped: not asked again'     ''    $false 1 '; 2.0.7 by list; skipped 2.0.8' ($ask + $skip)
+Check 'too old, skipped: asked again'             ''    $false 1 'map-check, asked with try, download; paused 2.0.8; 2.0.7 by list; skipped 2.0.8' ($late + $skip)
+Check 'too old, skipped, a map fits: it comes'    ''    $true  1 'map-check, download; 2.0.7 by list; skipped 2.0.8' ($late + $skip)
+$env:CINDER_NEWER_DISCORD = $null
 exit $script:Fails

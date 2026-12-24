@@ -130,6 +130,12 @@ choose **Pause Cinder** to keep using regular Discord while you wait for support
 can keep a copy managed by the installer on its current build. Discord can still update its
 own installation. **Uninstall Cinder** removes Cinder.
 
+On Windows, a copy of Discord that runs from Cinder's folder doesn't update itself, and Discord builds stop
+working after about two weeks. If the installer downloaded Discord, Cinder looks for a newer one every 6 hours
+and gets it as soon as it can use it. If there is none for a week, it asks you what to do. If you have Discord's
+own app and only ever open it with Cinder, that app may stay behind. Cinder then shows a note once a day: open
+Discord once without Cinder, and it should update itself.
+
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
 downloaded only changes with `cinder --update`, or when you run
 `sh ~/.local/share/cinder/install.sh --check-update` and accept a newer build.
