@@ -34,7 +34,7 @@ void frame_mac_request();
 bool frame_mac_ready();
 void frame_mac_stats(long* ticks, long* forced, long* kicks);
 
-// Whether element trees (ui/native_page.cpp build_tree/tree_style) may write every style field:
+// Whether element trees (ui/native_page.cpp's GpuiWidgets::style) may write every style field:
 // true when the symbol map has this build's StyleRefinement layout (patcher/mac_ui_symbols.py
 // _style_layout) and it matches the offsets native_page.cpp uses; otherwise only text colour, font
 // size and padding are written.

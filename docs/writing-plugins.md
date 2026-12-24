@@ -427,7 +427,8 @@ use the global timers.
 ### Elements in Phoenix's UI
 
 Some APIs draw a plugin's elements inside Phoenix's own UI (server list, ...). Phoenix has no DOM,
-so the element tree (JSX) is turned into GPUI boxes and text by Cinder (`js/cinder/ui.js`,
+so the element tree (JSX) is turned into GPUI boxes and text by Cinder (`js/cinder/ui.js` describes
+it, `ui/element_tree.h` reads the description and `ui/native_page.cpp` draws it, placed by
 `ui/ui_inject.cpp`): text and icons (`<svg>`, `PhoenixIcon`) become text, elements become boxes, a
 row when their children flow inline and a column when they stack (`display: flex` with
 `flexDirection` picks it explicitly). Supported style: `justifyContent`, `alignItems`, `color`, `background(Color)`, `fontSize`,

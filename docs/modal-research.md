@@ -173,8 +173,8 @@ The layer owns the handle's `Entity` and drops it when the modal closes. Choices
   `0x84c9530`, `0x84c9670`). Hook slots `+0x660` / `+0x668` (0xf0-byte arg struct) are the likely openers.
   A popover anchored to the chat bar button would suit SendTimestamps' picker. Not traced. (low)
 - **Cinder-only overlay:** a slot node with `zIndex` is already `deferred(child).with_priority(n)`
-  (`add_layered`). A full-window backdrop also needs absolute position and insets in `tree_style`. Their
-  `StyleRefinement` offsets are not mapped; `kWidth` etc. are. Or it needs `gpui::elements::anchored::Anchored`
+  (`GpuiWidgets::add`). A full-window backdrop also needs absolute position and insets in
+  `GpuiWidgets::style`. Their `StyleRefinement` offsets are not mapped; `kWidth` etc. are. Or it needs `gpui::elements::anchored::Anchored`
   (type name `0x15281a69`, used by `0x113cf6f0`), whose `into_any` monomorph was not found. This avoids
   Phoenix's layer but only draws while the hosting slot renders (the chat pane), and focus and Escape
   are Cinder's own work. (medium for "possible", low for the effort estimate)
