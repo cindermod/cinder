@@ -288,8 +288,31 @@ func readProgress() -> (Int, String)? {
     return (max(0, min(100, pct)), String(s[s.index(after: tab)...]))
 }
 
+// Asked once, before the first install, and only in the window: install.sh asks by itself before it runs this program's
+// command line. The same words are in install.ps1, install.sh and installer.cpp (tools/test_notes_question.py).
+let notesQuestion = "Do you want to see privacy notes on plugins?"
+let notesText = "Each plugin then says if it contacts another service, sends something about you or keeps data on this computer. You can change this later in Cinder's settings."
+let settingsFile = cinderHome + "/settings.json"
+
+/// The first install, as far as privacy notes go: no Cinder, and no settings from an earlier one (or the copy that the runtime
+/// keeps of the last good ones). A link counts as there, also one that leads nowhere.
+func notesUnasked() -> Bool {
+    ![installedApp, settingsFile, settingsFile + ".last-good.json"].contains { (try? fm.attributesOfItem(atPath: $0)) != nil }
+}
+
+/// Only a "no" is written: without a setting Cinder shows them. Never over a file that is there by now, and when it can't be
+/// written they show.
+func saveNotesOff() {
+    let fd = open(settingsFile, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+    if fd < 0 { return }
+    let bytes = Array("{\"plugins\":{\"Cinder\":{\"privacyNotes\":false}}}\n".utf8)
+    let ok = write(fd, bytes, bytes.count) == bytes.count && fsync(fd) == 0
+    close(fd)
+    if !ok { unlink(settingsFile) }   // (made here just now)
+}
+
 /// Result text: prefix "!" marks an error, "+" a success.
-func doInstall(dock: Bool, takeover: Bool?, direct: Bool = false, _ r: Reporter) -> String {
+func doInstall(dock: Bool, takeover: Bool?, direct: Bool = false, notesOff: Bool = false, _ r: Reporter) -> String {
     guard let payload = payloadApp() else { return "!This installer has no Cinder app in it." }
     r.status("Copying Cinder...")
     let stage = cinderHome + "/install.tmp", old = cinderHome + "/install.old"
@@ -324,6 +347,7 @@ func doInstall(dock: Bool, takeover: Bool?, direct: Bool = false, _ r: Reporter)
     }
     try? fm.removeItem(atPath: old)
     try? fm.removeItem(atPath: stage)
+    if notesOff { saveNotesOff() }   // before anything can start Cinder
     runTool(lsregisterPath, ["-f", installedApp])
     if exists(linkApp) { runTool(lsregisterPath, ["-f", linkApp]) }
     // Before the first build, which may wait for the user's OK in System Settings: the choice holds
@@ -805,6 +829,16 @@ final class InstallerView: FlippedView {
         return a.runModal() == .alertFirstButtonReturn
     }
 
+    /// True for "No". The alert can't be closed without an answer; Return is Yes.
+    func askNotesOff() -> Bool {
+        let a = NSAlert()
+        a.messageText = notesQuestion
+        a.informativeText = notesText
+        a.addButton(withTitle: "Yes")
+        a.addButton(withTitle: "No")
+        return a.runModal() == .alertSecondButtonReturn
+    }
+
     func start(install: Bool) {
         if busy { return }
         if install && phoenix == nil {
@@ -815,6 +849,7 @@ final class InstallerView: FlippedView {
         }
         if !install && !confirm(purge ? "Uninstall Cinder and delete all its data?\n\nThis deletes the settings, plugins, themes, plugin data and logs in \(cinderHome). Other files of yours in it stay."
                                       : "Uninstall Cinder? Your settings, plugins, themes and plugin data stay in \(cinderHome).", ok: "Uninstall") { return }
+        let notesOff = install && notesUnasked() && askNotesOff()
         if !cinderDiscordPids().isEmpty {
             if !confirm("Discord is running with Cinder. It has to be closed to continue.\n\nClose it now?", ok: "Close Discord") { return }
             if !quitCinderDiscord() { setStatus("!Discord with Cinder could not be closed."); return }
@@ -833,7 +868,7 @@ final class InstallerView: FlippedView {
                            percent: { p in DispatchQueue.main.async { self.pct = p; self.needsDisplay = true } },
                            blocked: { b in DispatchQueue.main.async { self.setWaiting(b) } })
         Thread.detachNewThread {
-            let result = install ? doInstall(dock: dockOn, takeover: takeoverOn, rep) : doUninstall(purge: purgeOn, rep)
+            let result = install ? doInstall(dock: dockOn, takeover: takeoverOn, notesOff: notesOff, rep) : doUninstall(purge: purgeOn, rep)
             DispatchQueue.main.async {
                 self.busy = false
                 self.timer?.invalidate()
