@@ -104,7 +104,7 @@ GROUPS = [
         ("ui_child_switch", "m", ""),                  # no runtime lookup
         ("ui_div_into_any", "wlm", ""),
         ("ui_select_into_any", "wlm", ""),
-        ("ui_deferred_into_any", "wm", ""),
+        ("ui_deferred_into_any", "wlm", ""),
         ("ui_switch_new", "wlm", ""),
         ("ui_switch_label", "w", ""),
         ("ui_switch_description", "w", ""),
@@ -390,6 +390,7 @@ LINUX_RUST_ONLY = (
     "pending_home_total",
     "message_requests_count",
     "idle_timer_poll",
+    "ui_deferred_into_any",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

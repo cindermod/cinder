@@ -3,6 +3,7 @@
 //!
 //! One module per group of finders; each ports the Python named in its header.
 pub mod clicks;
+pub mod deferred;
 pub mod footer;
 pub mod gateway;
 pub mod menus;
@@ -71,6 +72,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("ui_text_input_placeholder", "native", native::symbol),
     ("ui_field_state_new", "native", native::symbol),
     ("ui_field_state_text", "native", native::symbol),
+    ("ui_deferred_into_any", "deferred", deferred::symbol),
     ("ui_entity_map_get", "native", native::symbol),
     ("ui_field_set_value_call", "native", native::symbol),
     ("ui_update_entity", "native", native::symbol),
@@ -550,11 +552,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_142() {
+    fn symbols_are_unique_and_143() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 142);
+        assert_eq!(n.len(), 143);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 142);
+        assert_eq!(n.len(), 143);
     }
 }
