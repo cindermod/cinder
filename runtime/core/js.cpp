@@ -1711,6 +1711,9 @@ JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueCons
     auto u = std::find_if(items.begin(), items.end(), [&](const auto& i) { return i.files.key == key; });
     if (g_plugin_dev && u != items.end() && !hash.empty() && u->question.open && u->files.hash != hash) return JS_NewString(ctx, "changed");
     const bool saved = g_user_plugins.answer(key, hash, yes);
+    if (saved && yes && !g_plugin_dev && u != items.end())   // the card of a file nobody knows says that it isn't allowed
+        if (auto it = g_user_plugins.by_name.find(key); it != g_user_plugins.by_name.end() && it->second == (size_t)(u - items.begin()))
+            cinder_plugin_describe(key, userplugins::kAllowed.c_str());
     if (!g_plugin_dev || !saved || !yes) return JS_NewBool(ctx, saved);
     u->allowed_now = false;
     u->what = userplugins::Load::Run;

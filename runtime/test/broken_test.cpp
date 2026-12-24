@@ -172,6 +172,9 @@ int main(int argc, char** argv) {
     CHECK(!lacking.off && !strcmp(lacking.note, "A part"));
     cinder_plugin_lacks("Lacking", "Does nothing", nullptr);
     CHECK(!strcmp(lacking.off, "Does nothing") && !lacking.note);
+    cinder_plugin_describe("Nobody", "x");
+    cinder_plugin_describe("Lacking", "Allowed");
+    CHECK(!strcmp(lacking.description, "Allowed"));
 
     static NativePatch one{"One", [] { g_fixed_installs++; return true; }}, two{"Two", [] { g_fixed_installs++; return true; }};
     CHECK(cinder_install_native_patches(true) == "Waiting, One, Two" && g_fixed_installs == 0);

@@ -360,8 +360,8 @@ People share the log, so it never has the name of a user plugin's file, nor the 
 error has its kind, a reason if it is a known one, and the line: `user plugin 3 of 5: TypeError, not a function`, then
 `at user plugin 3 of 5:12`. The number counts the `.js` files and the folders with an `index.js` by name; on Windows
 `dir /b` lists them that way (Explorer puts folders first and sorts numbers its own way). It belongs to that start of
-Discord: after you add or remove a file, an older log counts differently. A plugin that didn't load is
-also the one that is missing on the Plugins page. The question before a plugin runs says which number it has.
+Discord: after you add or remove a file, an older log counts differently. The card
+of a plugin whose code failed says so on the Plugins page. The question before a plugin runs says which number it has.
 
 **Cinder asks before a user plugin runs**, once for each new file and again whenever the file or one it
 imports has changed. A yes counts from the next start of Discord. The answers are in `user-plugins.json`
@@ -430,6 +430,7 @@ Native helpers for those: `cinder_symbol_opt(name)` (a function from the patcher
 `native_alloc` (Phoenix's allocator, for strings Phoenix will free), `cinder_plugin_enabled`,
 `cinder_setting*` (`core/settings.h`), and `cinder_smolstr_filter` (`core/smolstr.h`): change a
 text Phoenix makes with `SmolStr::new` while your hook is on the stack (see `plugins/characterCounter`).
+It hooks a function that runs all the time: on Linux add the filter only once your plugin is on (see `plugins/typingTweaks`).
 Phoenix's feature experiments (Windows): a plugin can't force one itself. Core keeps a fixed list
 (`core/experiment_override.h`: experiment, plugin, value), answered while that plugin is on once its
 `native.cpp` calls `experiment_overrides_install()` (`core/experiments.h`; see

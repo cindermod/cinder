@@ -125,7 +125,7 @@ int main() {
         std::set<std::string> cut, own;              // files that throw after what they define; Cinder's own plugins
         std::map<std::string, std::vector<std::string>> defines{{"a.js", {"A"}}, {"b.js", {"B"}}, {"two.js", {"T1", "T2"}}};
         std::string record;
-        bool has_record = false, listed = true, ask = true, dead = false, dev = false;
+        bool has_record = false, listed = true, ask = true, dead = false, dev = false, safe = false;
         bool record_full = false, settings_full = false, settings_linked = false;
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
@@ -135,6 +135,7 @@ int main() {
         void start() {
             l = Loader();
             l.own = own;
+            l.safe = safe;
             now = disk; log.clear(); loaded = failed = 0;
             l.host.run = [this](const Plugin& p, json& about) {
                 log.push_back("run " + p.key);
@@ -144,9 +145,9 @@ int main() {
                 return !cut.count(p.key);
             };
             l.host.loaded = [](const std::string&) {};
-            l.host.blocked = [this](const std::string& n) { return broken.count(n) > 0; };
+            l.host.blocked = [this](const std::string& n) { return safe || broken.count(n) > 0; };   // (core/settings.cpp blocks every plugin in safe mode)
             l.host.why = [this](const std::string& n) { return broken[n]; };
-            l.host.on = [this](const std::string& n) { return !broken.count(n) && now.count(n) && now[n]; };
+            l.host.on = [this](const std::string& n) { return !safe && !broken.count(n) && now.count(n) && now[n]; };
             l.host.has_switch = [this](const std::string& n) { return now.count(n) > 0; };
             l.host.set_switch = [this](const std::string& n, bool v) { if (settings_linked) return false; now[n] = v; return true; };   // (settings.cpp notices a full disk later)
             l.host.flush = [this] { if (settings_full) return false; if (!settings_linked) disk = now; log.push_back("settings"); return true; };
@@ -393,6 +394,8 @@ int main() {
             m.start(); list = page(none);
             check("no plugin named: a card with the file's name, and on", m.ran("a.js") && names(list, true) == List{"a.js"} && card(list, "a.js")["fileName"] == true && m.now["a.js"]);
             m.end(); m.start();
+            const std::string says = card(list, "a.js")["description"];
+            check("... which says when its code failed", (says.find("stopped with an error") != std::string::npos) == (how > 0) && (says.find("doesn't say what it is") != std::string::npos) == (how == 0));
             check("... runs again while it is on", m.ran("a.js") && names(page(none), true) == List{"a.js"});
             m.flip("a.js", false); m.end(); m.start();
             check("... switched off: not a line of it runs at the next start", !m.ran("a.js") && names(page(none), true) == List{"a.js"} && !m.asks("a.js"));
@@ -403,8 +406,16 @@ int main() {
         }
         fresh(); m.start(); m.end(); m.dead = true; m.start();
         check("one that ran before and now stops: the card it had", names(page(none), true) == List{"A"} && m.now["A"]);
+        check("... and says so, but not for good", card(page(none), "A")["description"].get<std::string>().find("stopped with an error") != std::string::npos &&
+              m.record.find("stopped with an error") == std::string::npos);
         m.flip("A", false); m.end(); m.start();
         check("... whose switch keeps it from running", !m.ran("a.js"));
+        // safe mode: nothing runs, and the log blames no version of Discord
+        fresh(); m.start(); m.end(); m.safe = true; g_log.clear(); m.start();
+        check("safe mode: not run, only off", !m.ran("a.js") && !g_log.empty() && std::none_of(g_log.begin(), g_log.end(),
+              [](const std::string& s) { return s.find("version of Discord") != std::string::npos; }) && !m.stub("A").contains("off"));
+        m.end(); m.safe = false; m.disk["A"] = true; m.start();
+        check("... and back at the next start", m.ran("a.js") && m.now["A"]);
         // two plugins in one file, and one of them isn't in the later list
         fresh(); m.defines["a.js"] = {"A", "A2"}; m.start();
         check("every name a file is remembered by has a card", names(page(json::array({entry("A")})), true) == List{"A", "A2"} && m.now["A"] && m.now["A2"]);

@@ -232,6 +232,9 @@ inline nlohmann::json file_card(const std::string& key) {
     return {{"name", key}, {"fileName", true}, {"authors", nlohmann::json::array()},
             {"description", "A file in your plugins folder that doesn't say what it is. Switched off, it stays off from the next start."}};
 }
+// Before the description of a plugin whose code failed, and instead of "you haven't allowed it" after a yes.
+inline const std::string kBroken = "Its code stopped with an error, so it doesn't work. Cinder's log says where.";
+inline const std::string kAllowed = "You allowed it. It runs from the next start of Discord.";
 inline bool only_file_card(const nlohmann::json& e) {
     return e.is_object() && e.contains("about") && e["about"].is_array() && e["about"].size() == 1 && flag_of(e["about"][0], "fileName");
 }
@@ -371,6 +374,7 @@ public:
         bool ran = false, allowed_now = false;   // allowed_now: in this session, so it runs from the next start
         std::set<std::string> defined;           // the plugins its code defined in this session
         bool failed = false;                     // in plugin development: its code failed, and nothing of it is there
+        bool broken = false;                     // its code failed, and its switch and what it had defined by then stay
     };
     Host host;
     Record record;
@@ -390,7 +394,8 @@ public:
         for (auto& [files, what] : s.plugins) items.push_back({std::move(files), what, {}});
         for (Item& u : items) {
             if (safe && u.what == Load::Run) u.what = Load::Off;
-            if ((u.what == Load::Run || u.what == Load::Off) && !held_by(u).empty()) u.what = Load::Held;
+            // (in safe mode every plugin is blocked, whatever this version of Discord broke)
+            if (!safe && (u.what == Load::Run || u.what == Load::Off) && !held_by(u).empty()) u.what = Load::Held;
             if (u.what == Load::Run) { (run(u) ? loaded : failed)++; continue; }
             const nlohmann::json e = entry_of(record, u.files.key);
             nlohmann::json about = names_of(e).empty() ? nlohmann::json::array({{
@@ -496,6 +501,12 @@ public:
             changed = true;
         }
         if (changed) { host.flush(); save(); }
+        for (json& p : out) {   // only here: the record keeps what it says of itself, for a start where it works
+            auto it = by_name.find(text_of(p, "name"));
+            if (!flag_of(p, "user") || it == by_name.end() || !items[it->second].broken) continue;
+            const std::string says = flag_of(p, "fileName") ? "A file in your plugins folder." : text_of(p, "description");
+            p["description"] = kBroken + (says.empty() ? "" : " " + says);
+        }
         return out;
     }
 
@@ -590,6 +601,7 @@ public:
     bool run(Item& u) {
         u.ran = true;
         u.failed = false;
+        u.broken = false;
         if (dev) u.defined.clear();
         nlohmann::json about;
         const bool ok = host.run(u.files, about) && about.is_array();
@@ -598,6 +610,7 @@ public:
             if (about.is_array() && host.dropped) for (const nlohmann::json& a : about) host.dropped(text_of(a, "name"));
             return false;
         }
+        u.broken = !ok;
         const nlohmann::json was = entry_of(record, u.files.key);
         const std::vector<std::string> before = names_of(was);
         const size_t me = &u - items.data();

@@ -129,6 +129,8 @@ void cinder_register_plugin(const PluginDef& def);
 // What the hooks that went in mean for a registered plugin (js/cinder.js hostReady): its off, or its note. The texts
 // must stay.
 void cinder_plugin_lacks(const std::string& name, const char* off, const char* note);
+// Another description for a registered plugin (a user plugin that has just been allowed). The text must stay.
+void cinder_plugin_describe(const std::string& name, const char* description);
 // Plugin development (core/js.cpp) adds plugins later than that: room for `more`, so the list stays where it is
 // while the settings window reads it.
 void cinder_plugins_reserve(size_t more);
