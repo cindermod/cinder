@@ -439,7 +439,7 @@ let damaged = "settings.json.damaged-" + String(repeating: "[0-9]", count: 13)
 let beforeImport = "cinder-settings-before-import-" + String(repeating: "[0-9]", count: 10)
 let dataNames = ["settings.json", "settings.json.tmp", damaged + "-[0-9]", damaged + "-[1-9][0-9]",
                  "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp",
-                 "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "notification-log.json",
+                 "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "msglog.jsonl.old", "notification-log.json",
                  "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "user-plugins.json",
                  "user-plugins.json.tmp", "import-vencord.json",
                  "import-vencord.imported.json", "import-vencord.read.json", beforeImport + ".json", beforeImport + "-[1-9].json",
