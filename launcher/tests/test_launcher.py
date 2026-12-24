@@ -5,12 +5,11 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import testguard
 import ast, contextlib, gc, hashlib, inspect, io, json, os, re, sys, threading, time, unittest
 from typing import Optional, Union
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import real_home  # noqa: E402,F401  (first: no test reaches the real Cinder and Discord folders)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cinder  # noqa: E402
 import buildinfo  # noqa: E402
@@ -69,6 +68,18 @@ def make_build(build_dir, src_dir, runtime_dll, *, status="ok", app_access=False
 
 
 # ---------------------------------------------------------------- pick_version
+
+def test_every_path_is_in_the_tests_folder():
+    """cinder.py works out its paths from %LOCALAPPDATA%: one that isn't would be the real Cinder's or Discord's."""
+    was = cinder.CHANNEL
+    try:
+        for ch in ("ptb", "canary", "stable"):
+            cinder.use_channel(ch)
+            for name in ("CINDER_HOME", "CONFIG_PATH", "STATE_PATH", "RECORD_PATH", "DEFAULT_OUT", "DISCORD_SOURCE", "LOG_PATH"):
+                assert os.path.realpath(getattr(cinder, name)).startswith(testguard.ROOT + os.sep), (ch, name)
+    finally:
+        cinder.use_channel(was)
+
 
 def test_pick_newest_numerically(tmp_path):
     src = str(tmp_path)
