@@ -36,7 +36,7 @@ NAMES = ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "disco
 INSIDE_PORT = 8443
 VOICE_PORT = 50004          # the same number is in voice.mjs
 # services behind a file, which a network namespace doesn't keep out: they look names up or open pages for a program
-SERVICES = ["/run/systemd/resolve", "/run/nscd", "/run/dbus", "/run/avahi-daemon", "/run/cups"]
+SERVICES = ["/run/systemd/resolve", "/run/nscd", "/run/dbus", "/run/avahi-daemon", "/run/cups", "/run/pulse"]
 
 
 def fail(text):
@@ -252,9 +252,13 @@ class Rig:
         except (OSError, ValueError):
             s = {}
         if a.settings:
-            with open(a.settings) as f:
-                for k, v in json.load(f).items():
-                    s[k] = {**s[k], **v} if isinstance(v, dict) and isinstance(s.get(k), dict) else v
+            try:
+                with open(a.settings) as f:
+                    over = dict(json.load(f))
+            except (OSError, ValueError, TypeError) as e:
+                fail(f"can't use --settings {a.settings}: {e}")
+            for k, v in over.items():
+                s[k] = {**s[k], **v} if isinstance(v, dict) and isinstance(s.get(k), dict) else v
         known = self.plugin_names() if a.plugins else set()
         for name in filter(None, (a.plugins or "").split(",")):
             on, name = not name.startswith("-"), name.lstrip("-")
@@ -377,7 +381,9 @@ class Rig:
                 break
         code = client.poll()
         if code is not None:
-            self.say(f"the client ended with {code}: see {self.folder}/client.log")
+            with open(os.path.join(self.folder, "client.log"), encoding="utf-8", errors="replace") as f:
+                last = "".join(f"\n    {line.rstrip()[:300]}" for line in f.readlines()[-4:])
+            self.say(f"the client ended with {code}: see {self.folder}/client.log{last}")
         missing = ask(self.rig, "/state")["missing"]
         if missing:
             self.say(f"asked for and not here ({len(missing)}): " + "; ".join(missing[:12]))
