@@ -267,7 +267,7 @@
     .pd-emoji button { height:44px }
   }
 }
-.pd[data-drawer=people] .pd-people.pd-people { display:block }
+:is(.pd,#pd-never)[data-drawer=people] .pd-people { display:block }
 @container practice (max-width:539px) {
   .pd[data-drawer=places] :is(.pd-servers,.pd-side,.pd-account,#pd-never) { position:absolute; z-index:4; background-color:var(--frame) }
   .pd[data-drawer=places] :is(.pd-servers,#pd-never) { display:flex; inset:0 auto 0 0; width:64px }
