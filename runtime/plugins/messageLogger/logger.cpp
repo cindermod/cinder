@@ -13,7 +13,7 @@
 //                      msglog_guard_outgoing takes such text out of outgoing message bodies.
 // Everything happens on frames Discord already sent us; nothing is sent back.
 #include "core/token_guard.h"
-#include "core/session_marker.h"
+#include "core/word_mark.h"
 #include "core/deferred.h"
 #include <memory>
 #include "plugins/messageLogger/logger.h"
@@ -270,7 +270,7 @@ std::string one_line(std::string s, size_t max) {
 // span by span (often word by word), so every word of a marked line carries its own marker, right
 // after the word. Both survive Phoenix's text pipeline with zero width (U+200B/U+2060/U+034F/U+FEFF
 // are dropped, U+200D gets a visible advance, a marker in front of a word is split off).
-// Process-local tags come from core/session_marker.h.
+// The marks are core/word_mark.h's: one invisible character, which Phoenix leaves in the text.
 enum Mark { kMarkOld, kMarkDeleted };
 bool g_styled = false;   // render hook live: Vencord look instead of text-only markers
 
@@ -306,7 +306,7 @@ bool markable(const std::string& w) {
 // Appends the marker for one word (no spaces) to out.
 void mark_word(std::string& out, const std::string& w, Mark mark) {
     if (w.empty() || !markable(w) || w[0] == '<') { out += w; return; }   // <@mention>, <:emoji:id>, <t:...>
-    out += w + session_marker::tag(mark == kMarkDeleted ? session_marker::Deleted : session_marker::Edited);
+    out += word_mark::marked(w, mark == kMarkDeleted ? word_mark::Deleted : word_mark::Edited);
 }
 
 bool is_fence(const std::string& line) {
@@ -450,7 +450,9 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     if (!history_in_content(c->full)) c->full.erase("_cinder_in_content");
     c->full["_cinder_deleted"] = true;
     g_with_history.insert(id);
-    c->full["_cinder_marked"] = g_styled;   // the red is in the content (else: index.tsx's label)
+    // Whether the red is in the content; else index.tsx draws its label. A message of only links, emoji
+    // and mentions has no word that takes a mark.
+    c->full["_cinder_marked"] = g_styled && mark_lines(c->original, kMarkDeleted) != c->original;
     json d = clean(c->full);
     d["content"] = content_for(id, c, true);
     json out = {{"t", own ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
@@ -898,7 +900,7 @@ std::string msglog_guard_outgoing(const std::string& method, const std::string& 
     std::string out = without_history(method, path, body);
     // A part of a marked message, copied into the box: its words still carry the invisible marks.
     std::string text = out.empty() ? body : out;
-    bool deleted = session_marker::strip(text, session_marker::Deleted), edited = session_marker::strip(text, session_marker::Edited);
+    bool deleted = word_mark::strip(text, word_mark::Deleted), edited = word_mark::strip(text, word_mark::Edited);
     if (!deleted && !edited) return out;
     vp_log("MessageLogger: took Cinder's invisible marks out of an outgoing message");
     return text;

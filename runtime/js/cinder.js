@@ -2884,6 +2884,22 @@
             return unknown ? "?" : "";
         },
 
+        // Which painted texts are worth a userColor call, asked by the native side once a second:
+        // "" (no plugin colours names), or JSON { headers }: the only names wanted as "roleHeader"
+        // (plugins' roleHeaderNames()), null when some plugin doesn't say, so every short grey text is
+        // asked about.
+        userColorTexts() {
+            const ps = plugins.filter(p => p.started && typeof p.userColor === "function");
+            if (!ps.length) return "";
+            const names = new Set();
+            for (const p of ps) {
+                if (typeof p.roleHeaderNames !== "function") return '{"headers":null}';
+                try { for (const n of runAs(p.name, p.roleHeaderNames, p) ?? []) names.add(String(n)); }
+                catch (e) { report(`${p.name} roleHeaderNames`, e); }
+            }
+            return JSON.stringify({ headers: [...names] });
+        },
+
         // "/name ..." sent from the message box: true when a Cinder command ran (see @api/Commands,
         // which replaces this when a plugin uses it).
         runCommand() { return false; },
