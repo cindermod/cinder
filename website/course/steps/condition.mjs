@@ -1,4 +1,5 @@
 import { addAfter } from '../edit.mjs';
+import { inCode } from '../hidden.mjs';
 
 const SLOT = /^(\s*if \(message\.content\.includes\()([^\n]*?)(\)\) return;.*)$/m;
 
@@ -8,7 +9,7 @@ export default {
     first: {
       title: 'Only when it should',
       what: 'Your plugin learns to decide: some messages stay as they are.',
-      why: ({ from }) => `Try it: send \`https://example.com/${from}/1\`. Your plugin changes the address too, and then the link is broken. A plugin has to know when to do nothing.`,
+      why: ({ from }) => `Try it: send \`https://example.com/${inCode(from)}/1\`. Your plugin changes the address too, and then the link is broken. A plugin has to know when to do nothing.`,
       about: '`if` means the same as in English. The question stands between the round brackets: is this text in the message? If the answer is yes, `return` ends the [[function]] right there, and the lines below it are skipped.',
       code: (last) => (SLOT.test(last) ? last : addAfter(last, 'onBeforeMessageSend(', '        if (message.content.includes("???")) return;')),
       isNew: (line) => line.startsWith('if (message'),

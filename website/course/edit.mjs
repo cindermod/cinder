@@ -68,7 +68,7 @@ function valueAt(code, name) {
   const from = code.search(/\bdefinePlugin\s*\(/);
   if (from < 0) return null;
   const inside = code.slice(from);
-  const by = inside.match(/^[^\n]*\{[^\S\n]*\r?\n(?:[^\S\n]*\r?\n)*([ \t]*)\S/)?.[1] ?? String.raw`[ \t]*`;
+  const by = inside.match(/^[^\n]*\{[^\S\n]*\n(?:[^\S\n]*\n)*([ \t]*)\S/)?.[1] ?? String.raw`[ \t]*`;
   const key = name === 'author' ? String.raw`authors:\s*\[\s*\{\s*name:\s*` : String.raw`${name}:\s*`;
   const found = inside.match(new RegExp(`^(${by}${key})${TEXT}`, 'm'));
   return found && { at: from + found.index + found[1].length, text: found[2] };

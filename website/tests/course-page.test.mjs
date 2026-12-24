@@ -307,6 +307,98 @@ test('the plugin of somebody else keeps its author, also in our solution', { ski
   assert.match(await browser.run(`${view('often-port')}.text`), /"Grace"/);
 });
 
+test('a step that comes into view while the page still opens starts too', { skip, timeout: 60000 }, async () => {
+  await use(1366);
+  // The browser can tell “out of view” and “in view” in one call.
+  await browser.call('Page.enable');
+  const { identifier } = await browser.call('Page.addScriptToEvaluateOnNewDocument', {
+    source: `const Real = IntersectionObserver;
+      IntersectionObserver = class extends Real {
+        constructor(tell) { super((news) => news.some((one) => one.isIntersecting) && (window.both = true, tell([{ isIntersecting: false }, ...news]))); }
+      };`,
+  });
+  try {
+    await open('first-send'); // waits until the practice Discord and the editor are there
+    assert.ok(await browser.run('window.both'));
+  } finally {
+    await browser.call('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    await browser.call('Page.disable');
+  }
+});
+
+test('our own code never takes the place of the reader’s, also after a reload', { skip, timeout: 150000 }, async () => {
+  await use(1366);
+  const id = 'first-send';
+  const text = () => browser.run(`${view(id)}.text`);
+  const is = (code) => browser.until(`${view(id)}.text === ${JSON.stringify(code)}`, 4000);
+  const press = (name) => pressOn(button(id, name));
+  const solution = async () => {
+    for (const name of ['Help me', 'Show me the building blocks', 'Write the beginning', 'Show me a solution']) await press(name);
+    await answer(id, true);
+  };
+  for (const reload of [false, true])
+    for (const way of ['solution', 'ours']) {
+      const again = async () => reload && open(id);
+      await fresh(id);
+      const opened = await text();
+      // Their own line, which works in another way than ours.
+      await write(id, '// your line goes here', 'message.content = message.content.split("o/").join("👋"); // mine');
+      const mine = await text();
+      await again();
+      if (way === 'solution') await solution();
+      else await press('Start this step from our version');
+      await browser.until(`${view(id)}.text !== ${JSON.stringify(mine)}`, 4000);
+      await again();
+      if (way === 'solution') await press('Undo my changes');
+      else await solution();
+      const last = way === 'solution' ? opened : await text();
+      await is(last);
+      await again();
+      await press('Bring my code back');
+      await is(mine);
+      // It works in both directions, as often as they like.
+      await again();
+      await press('Bring my code back');
+      await is(last);
+      await press('Bring my code back');
+      await is(mine);
+      await press('Undo my changes');
+      await press('Bring my code back');
+      await is(mine);
+      // Another wish changes our solution, and it stays ours. The help is only there again after a reload.
+      if (!reload || way === 'ours') continue;
+      await press('Undo my changes');
+      await open(id);
+      await solution();
+      await pressOn(`${inStep(id, '.ideas button')}[1]`);
+      await press('Undo my changes');
+      await press('Bring my code back');
+      await browser.until(`${view(id)}.text.includes('// mine')`, 4000);
+    }
+});
+
+test('when the storage is full, the page says so at once', { skip, timeout: 60000 }, async () => {
+  await use(1366);
+  await fresh('first-send');
+  const warning = `${inStep('first-send', '.bench-live [role=alert]')}[0]?.textContent`;
+  assert.equal(await browser.run(warning), undefined);
+  await browser.run("(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if (window.full && key === 'cinder-course') throw new DOMException('full', 'QuotaExceededError'); return set.call(this, key, value); }; window.full = true; })()");
+  await write('first-send', '// your line goes here', '// a');
+  await browser.until(`${warning}?.includes('can’t save your code')`, 4000);
+  assert.match(await browser.run(`${view('first-send')}.text`), /\/\/ a\n/);
+  // There is room again, and all of it is saved.
+  await browser.run('window.full = false');
+  await write('first-send', '// a', '// b');
+  await browser.until(`${warning} === undefined`, 4000);
+  assert.match((await saved()).first.project, /\/\/ b\n/);
+});
+
+test('a backtick in a wish stands in the text as it is', { skip, timeout: 60000 }, async () => {
+  await use(1366);
+  await fresh('first-if', { level: 'first', own: { from: 'a`b', to: 'c' } });
+  assert.ok(await browser.run(`${inStep('first-if', '.step-text code')}.some((code) => code.textContent === 'https://example.com/a\`b/1')`));
+});
+
 test('code without a place for the new lines: the reader decides, and theirs is kept', { skip, timeout: 90000 }, async () => {
   const theirs = 'export default { their: "own way" }';
   for (const width of [1366, 390]) {

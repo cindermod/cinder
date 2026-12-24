@@ -71,7 +71,7 @@ export function readMessage(text, deep = 0) {
 }
 
 // Only emoji, and not many: Discord shows them big.
-export const isBig = (text) => /^(?:\s*(?:\p{Extended_Pictographic}\uFE0F?|:[a-z_]+:)\s*){1,27}$/u.test(text) && readMessage(text).every((piece) => typeof piece === 'string' && !/[a-z]/.test(piece));
+export const isBig = (text) => /^\s*(?:(?:\p{Extended_Pictographic}\uFE0F?|:[a-z_]+:)\s*){1,27}$/u.test(text) && readMessage(text).every((piece) => typeof piece === 'string' && !/[a-z]/.test(piece));
 
 // Robin answers the first message and then every other one.
 export const answers = (sent) => sent % 2 === 1;

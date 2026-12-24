@@ -23,8 +23,9 @@ export function readProgress() {
   }
 }
 
-// If the browser keeps anything for us. In some private windows it doesn't.
+// If the browser keeps what we give it. In some private windows it doesn't, and later on its storage can be full.
 export function canSave() {
+  if (kept) return false;
   try {
     localStorage.setItem(`${KEY}-test`, '1');
     localStorage.removeItem(`${KEY}-test`);
@@ -53,8 +54,9 @@ export function fromOtherTab({ key, oldValue, newValue }, level, { id, aside }) 
 // One level: where the reader is, what is done, and their code. `project` is the plugin that grows through the steps,
 // `reached` names the steps whose lines are in it, and `code` has the plugins of the steps beside it. `before` is what a step
 // opened with, and `kept` is what the reader had before our version took its place, for each step.
+// `placed` is the code that we put there last. As long as nobody has changed it, it isn't the reader's.
 export function progressOf(saved, level) {
-  const { at, done, code, project, reached, before, kept } = saved[level] ?? {};
+  const { at, done, code, project, reached, before, kept, placed } = saved[level] ?? {};
   const list = (value) => (Array.isArray(value) ? value.filter((one) => typeof one === 'string') : undefined);
   return {
     at: typeof at === 'string' ? at : null,
@@ -63,6 +65,7 @@ export function progressOf(saved, level) {
     ...(typeof project === 'string' && { project, reached: list(reached) ?? [] }),
     before: texts(before),
     kept: texts(kept),
+    placed: texts(placed),
   };
 }
 
@@ -73,6 +76,7 @@ export function saveProgress(level, change, own) {
   const next = { ...saved, ...(own && { own: own(ownOf(saved)) }), level, [level]: { ...now, ...(typeof change === 'function' ? change(now) : change) } };
   try {
     localStorage.setItem(KEY, JSON.stringify(next));
+    kept = null;
   } catch {
     kept = next;
   }

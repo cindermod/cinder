@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { HIDDEN } from '../course/hidden.mjs';
 import { newLines, words } from '../course/course.mjs';
 import links from './links.json';
 
@@ -44,7 +45,7 @@ export function Text({ children }) {
           {match[4]}
         </a>,
       );
-    else out.push(<code key={last}>{match[1] ?? match[2]}</code>);
+    else out.push(<code key={last}>{(match[1] ?? match[2]).replaceAll(HIDDEN, '`')}</code>);
   }
   return [...out, children.slice(last)];
 }

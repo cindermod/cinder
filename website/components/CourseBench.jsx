@@ -27,8 +27,8 @@ function getRunner() {
 }
 
 // `opened` is the code that the step opens with, `before` the one without what was written in this step. If our version takes
-// the place of the reader's, theirs goes to `onKeep` and comes back as `kept`.
-export default function CourseBench({ level, i, step, opened, before, lost, kept, onKeep, keeps, own, onOwn, other, onOther, onCode, done, onDone }) {
+// the place of the reader's, `onSwap` gets both: theirs comes back as `kept`, and ours as `placed`.
+export default function CourseBench({ level, i, step, opened, before, lost, kept, placed, onSwap, keeps, own, onOwn, other, onOther, onCode, done, onDone }) {
   const [code, setCode] = useState(opened);
   const [opening] = useState(opened);
   const raw = { ...levels[level].words, ...own }; // what stands in the two fields, also if it isn't complete
@@ -51,6 +51,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
   const [result, setResult] = useState(null);
   const [stage, setStage] = useState(0); // how much help is open
   const roomy = useRef(opened); // the last code that still had the empty place, for our solution
+  const current = useRef(opened); // the same as `code`, for what is still waiting for an answer
   const [spot, setSpot] = useState(null); // the line that is being built from blocks, until something is typed
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -74,8 +75,9 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     );
   }
   useEffect(() => {
-    const seen = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
+    // One call can bring several news, the oldest first: out of view, and in view a moment later.
+    const seen = new IntersectionObserver((news) => {
+      if (!news.some((one) => one.isIntersecting)) return;
       seen.disconnect();
       begin();
     });
@@ -113,6 +115,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
 
   function change(text, at = null) {
     setCode(text);
+    current.current = text;
     if (text.includes(step.gap)) roomy.current = text;
     setSpot(at);
     setCopied(false);
@@ -120,10 +123,20 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     setNoPlace(null);
     onCode(text, opening);
   }
-  // Our code takes the place of the reader's. Theirs is one click away.
+  // Our code takes the place of the reader's. Theirs is one click away, and only theirs: our own never takes its place there.
   function replace(text) {
-    onKeep(code);
+    onSwap(current.current === placed ? undefined : current.current, text);
     change(text);
+  }
+  // Theirs comes back, and what stood there can be fetched in the same way.
+  function bringBack() {
+    onSwap(current.current);
+    change(kept);
+  }
+  // What we change in code that is ours leaves it ours.
+  function adapt(text, at) {
+    if (code === placed) onSwap(undefined, text);
+    change(text, at);
   }
 
   // Our words go into the line, so new ones change what we put there. A line that the reader wrote stays as it is.
@@ -131,13 +144,13 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     onOwn(next);
     setResult(null);
     const text = reword(code, usable, wordsFor(level, { ...own, ...next }));
-    if (text !== code) change(text);
+    if (text !== code) adapt(text);
   }
   // `first`: only if the place is still empty, so that the beginning doesn't come on top of what is there.
   function put(block, first = false) {
     if (first && !code.includes(kit.gap)) return;
     const next = putBlock(kit, code, spot, block);
-    if (next) change(next.code, next.at);
+    if (next) (first ? adapt : change)(next.code, next.at);
     else setNoPlace(block[0]);
   }
   function pick(choice) {
@@ -145,7 +158,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     onOwn(next);
     if (step.quiet) return check();
     const text = withOwn(code, next);
-    if (text !== code) change(text);
+    if (text !== code) adapt(text);
     setResult(null);
   }
   // An empty place for the idea. The one of another idea goes, if nothing was written there yet.
@@ -155,7 +168,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     const free = code.split('\n').filter((line) => line.trim() !== step.gap).join('\n');
     const text = n === null ? free : step.ideas[n].into(free);
     if (text === null) return setNoPlace(step.ideas[n].answer);
-    if (text !== code) change(text);
+    if (text !== code) adapt(text);
     else setNoPlace(null);
   }
 
@@ -249,10 +262,17 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     const text = ours(level, i);
     return leavesRoom(`${text}\n${step.show?.code ? shownCode(level, i, text) : ''}`);
   }, [level, i, step]);
+  // Only true if the browser saves it.
+  const honest = (say) => (keeps ? say : say.replace('Reload the page, your code is saved.', 'Copy your code first and then reload the page: it isn’t saved.'));
   const fileName = fileNameOf(code);
   const ready = state === 'ready' && !busy;
   const empty = (step.gaps ?? [step.gap]).some((gap) => gap && code.includes(gap));
   const main = wants[own.want]?.step[level];
+  const unsaved = !keeps && (
+    <p className="help" role="alert">
+      Your browser can’t save your code now, maybe because its storage is full. What you write lasts until you close this page, so copy it before you go.
+    </p>
+  );
   const choices = step.plan && (
     <>
       <Choices own={own} onPick={pick} />
@@ -266,6 +286,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
   if (step.quiet)
     return (
       <div className="bench-live" ref={box}>
+        {unsaved}
         {choices}
         <div className="turn" role="status">
           {result && (
@@ -279,11 +300,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     );
   return (
     <div className="bench-live" ref={box}>
-      {!keeps && (
-        <p className="help">
-          Your browser saves nothing for this page. Your code lasts until you close it, so copy it before you go.
-        </p>
-      )}
+      {unsaved}
       {choices}
       {step.words && <Wanted wanted={step.words} words={words} onWords={want} />}
       {step.ideas && <Ideas ask={step.ask} ideas={step.ideas} picked={idea} onPick={pickIdea} />}
@@ -328,7 +345,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
       <CourseEditor
         {...{ level, step, beside, code }}
         wrong={spot === null ? (trouble?.number ?? result?.number) : null}
-        trouble={spot === null ? trouble?.say : null}
+        trouble={spot === null && trouble ? honest(trouble.say) : null}
         onChange={(text) => change(text)}
       />
       <section className="turn">
@@ -359,7 +376,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
             </a>
           )}
           {kept !== undefined && kept !== code && (
-            <button type="button" className="quiet" onClick={() => replace(kept)}>
+            <button type="button" className="quiet" onClick={bringBack}>
               Bring my code back
             </button>
           )}
@@ -388,7 +405,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
           )}
           {result && (
             <p className={result.ok ? 'answer good' : 'answer'}>
-              <strong>{result.ok ? 'That’s it.' : 'Not there yet.'}</strong> {result.say}
+              <strong>{result.ok ? 'That’s it.' : 'Not there yet.'}</strong> {honest(result.say)}
               {!result.ok && result.number && ` The line to look at is line ${result.number}.`}
             </p>
           )}

@@ -4,8 +4,8 @@ const TEXT = /"(?:[^"\\\n]|\\[\s\S])*"?|'(?:[^'\\\n]|\\[\s\S])*'?|`(?:[^`\\]|\\[
 const REGEX = /\/(?![/*])(?:[^\\/[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/y;
 const WORD = /[\w$]+/y;
 const IMPORT =
-  /import\s*(type\b)?\s*(?:([\w$]+)\s*,?\s*)?(?:\{([^}]*)\}|\*\s*as\s+([\w$]+))?\s*(?:from\s*)?(["'])([^"'\n]*)\5[ \t]*;?/y;
-const EXPORT = /export\s+(default\b)?\s*/y;
+  /import\s*(?:(type\b)\s*)?(?:([\w$]+)\s*(?:,\s*)?)?(?:(?:\{([^}]*)\}|\*\s*as\s+([\w$]+))\s*)?(?:from\s*)?(["'])([^"'\n]*)\5[ \t]*;?/y;
+const EXPORT = /export\s+(?:(default\b)\s*)?/y;
 
 function at(pattern, code, i) {
   pattern.lastIndex = i;

@@ -242,7 +242,7 @@ test('code that the first version of the course has saved goes on', () => {
   const old = progressOf({ first: { at: 'setting', done: ['name'], code: { name: 'a', send: 'b', break: 'c' } } }, 'first');
   assert.deepEqual(projectOf('first', old), { project: 'b', reached: ['name', 'credit', 'send'] });
   assert.equal(old.code.break, 'c');
-  assert.deepEqual(progressOf({ first: { project: 5, reached: 'x', code: [1], done: [2, 'a'] } }, 'first'), { at: null, done: ['a'], code: {}, before: {}, kept: {} });
+  assert.deepEqual(progressOf({ first: { project: 5, reached: 'x', code: [1], done: [2, 'a'] } }, 'first'), { at: null, done: ['a'], code: {}, before: {}, kept: {}, placed: {} });
 });
 
 test('if a step finds no place, the code of the reader stays as it is', () => {
@@ -443,6 +443,11 @@ test('a made-up ID is called so where it stands', () => {
   const step = levels.first.steps.find(({ id }) => id === 'credit');
   assert.match(about('first', step, ['    authors: [{ name: "Ada", id: 100000000000000001n }],'], 0).text, /The ID is made up: put your own there/);
   assert.doesNotMatch(about('first', step, ['    authors: [{ name: "Ada", id: 123456789012345678n }],'], 0).text, /made up/);
+});
+
+test('a backtick in a word of the reader’s doesn’t end the code around it', () => {
+  const why = told(levels.first.steps[at('first', 'if')].why, { from: 'a`b``c', to: 'x' });
+  assert.ok(why.startsWith('Try it: send `https://example.com/a\uE000b\uE000\uE000c/1`. Your plugin'), why);
 });
 
 test('an address is a step or nothing', () => {

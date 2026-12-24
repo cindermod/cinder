@@ -18,6 +18,11 @@ export default function Course() {
   const [keeps, setKeeps] = useState(true); // if the browser saves anything
   const [other, setOther] = useState(null); // what another tab wrote into this step
 
+  // The storage can be full at any time, and then the reader has to know.
+  function store(...what) {
+    setSaved(saveProgress(...what));
+    setKeeps(canSave());
+  }
   useEffect(() => {
     setSaved(readProgress());
     setKeeps(canSave());
@@ -32,7 +37,7 @@ export default function Course() {
       setOther(null);
       if (!step) return;
       const { id } = levels[step.level].steps[step.i];
-      setSaved(saveProgress(step.level, { at: id }));
+      store(step.level, { at: id });
       if (event) document.querySelector(`#${address(step.level, id)} .step-title`)?.focus({ preventScroll: true });
     }
     go();
@@ -52,7 +57,7 @@ export default function Course() {
   function startOver(level) {
     if (!window.confirm('Start this course over? Your code and your ticks for it will be gone, and also what you have chosen and the name, the sentence and the author of your plugin.')) return;
     const { id } = levels[level].steps[0];
-    setSaved(saveProgress(level, { at: id, done: [], code: {}, project: undefined, reached: undefined, before: {}, kept: {} }, () => ({})));
+    store(level, { at: id, done: [], code: {}, project: undefined, reached: undefined, before: {}, kept: {}, placed: {} }, () => ({}));
     // On the first step the address stays the same, and nobody would tell us.
     setNow({ level, i: 0 });
     setRound(round + 1);
@@ -72,7 +77,7 @@ export default function Course() {
             progress={progressOf(saved ?? {}, level)}
             own={ownOf(saved ?? {})}
             {...{ round, other, setOther, keeps }}
-            save={(change, own) => setSaved(saveProgress(level, change, own))}
+            save={(change, own) => store(level, change, own)}
             startOver={() => startOver(level)}
           />
         )),
@@ -183,7 +188,13 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
               before={step.aside ? step.code() : before}
               lost={opened.lost}
               kept={progress.kept[step.id]}
-              onKeep={(text) => save(({ kept }) => ({ kept: { ...kept, [step.id]: text } }))}
+              placed={progress.placed[step.id]}
+              onSwap={(mine, ours) =>
+                save(({ kept, placed }) => ({
+                  ...(mine !== undefined && { kept: { ...kept, [step.id]: mine } }),
+                  ...(ours !== undefined && { placed: { ...placed, [step.id]: ours } }),
+                }))
+              }
               keeps={keeps}
               own={own}
               onOwn={(change) => save({}, (now) => ({ ...now, ...change }))}

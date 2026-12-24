@@ -115,8 +115,8 @@ export default function CourseEditor({ level, step, beside, code, wrong, trouble
   useEffect(() => {
     if (Editor || list) return;
     let gone = false;
-    const seen = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
+    const seen = new IntersectionObserver((news) => {
+      if (!news.some((one) => one.isIntersecting)) return;
       seen.disconnect();
       getEditor().then(
         (made) => {
