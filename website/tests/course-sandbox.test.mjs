@@ -235,6 +235,7 @@ test('answers of the wrong kind are not taken', () => {
   assert.deepEqual(plain({ plugin: { name: {}, authors: [null, { name: 3, id: 5 }] }, text: 4, logs: 'x', html: '<b>' }), {
     logs: [],
     toasts: [],
+    looks: [],
     copies: [],
     plugin: {
       name: '',
@@ -246,10 +247,10 @@ test('answers of the wrong kind are not taken', () => {
     },
   });
   const odd = plain({ items: [{ id: {}, label: 3, danger: 'yes' }], copies: ['x'.repeat(9999), {}], toasts: Array(99).fill('x') });
-  assert.deepEqual(odd.items, [{ id: '', label: '', danger: false, disabled: false }]);
+  assert.deepEqual(odd.items, [{ id: '', label: '', icon: '', after: '', danger: false, disabled: false }]);
   assert.deepEqual([odd.copies[0].length, odd.copies[1], odd.toasts.length], [4000, '', 20]);
   const [setting] = plain({ plugin: { settings: [{ key: 'a', type: '0', value: { b: 1 }, options: [null] }] } }).plugin.settings;
-  assert.deepEqual(setting, { key: 'a', type: -1, description: '', value: '', options: [{ label: '', value: '' }] });
+  assert.deepEqual(setting, { key: 'a', type: -1, description: '', value: '', options: [{ label: '', value: '' }], markers: [] });
   assert.equal(plain({ text: 'x'.repeat(9999), stopped: 'yes' }).text.length, 4000);
   assert.deepEqual(plain({ error: { kind: 'threw', line: 'x' } }).error, { kind: 'threw', text: '', line: null });
 });
