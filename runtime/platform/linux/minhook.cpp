@@ -134,6 +134,25 @@ static bool write_code(uint8_t* p, const uint8_t* src, size_t n) {
 void* cinder_near_slot(void* origin) { return AllocateBuffer(origin); }
 bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n) { return write_code(p, src, n); }
 
+// Makes one call go to `to` instead of `callee`: `call rel32`, or `call [rip + GOT slot]` (filled at
+// load). False, with nothing changed, when it is another instruction or calls something else.
+bool cinder_redirect_call(uint8_t* at, void* callee, void* to) {
+    void* target = nullptr;
+    size_t n = 0;
+    if (at[0] == 0xe8) { target = at + 5 + *(const int32_t*)(at + 1); n = 5; }
+    else if (at[0] == 0xff && at[1] == 0x15) { target = *(void* const*)(at + 6 + *(const int32_t*)(at + 2)); n = 6; }
+    if (!target || target != callee) return false;
+    uint8_t* slot = (uint8_t*)cinder_near_slot(at);
+    if (!slot) return false;
+    slot[0] = 0x48; slot[1] = 0xb8;   // movabs rax, to; jmp rax
+    memcpy(slot + 2, &to, 8);
+    slot[10] = 0xff; slot[11] = 0xe0;
+    int32_t rel = (int32_t)(slot - (at + 5));
+    uint8_t code[6] = {0xe8, 0, 0, 0, 0, 0x90};
+    memcpy(code + 1, &rel, 4);
+    return write_code(at, code, n);
+}
+
 // ---------------------------------------------------------------- hooks (hook.c)
 namespace {
 struct Hook {

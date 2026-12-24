@@ -25,7 +25,7 @@ export const FEATURE_SYMBOLS = {
     "menu.role": ["menu_role_item", "menu_role_open"],
     "menu.expression": ["menu_emoji_build"],
     "menu.element": ["context_menu_open"],
-    "commands": ["rest_future_poll", "rest_encode_body"],   // out of the outgoing request; at Enter: submit_classify
+    "commands": ["rest_future_poll", "rest_encode_body"],   // at Enter (submit_classify), else out of the outgoing request
     "composer.refuse": ["submit_classify"],
     "composer.stickerToDraft": ["composer_sticker_draft"],
     "composer.text": ["rich_text_set_text", "entity_read_rich_text"],

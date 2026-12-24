@@ -414,8 +414,8 @@ namespace {
 // 2.0.101321 and 2.0.101652 and Linux 2.0.101686. On Windows and macOS the pane is read only when
 // its composer handle carries the composer's RichTextState TypeId, as read_draft_raw checks, so a
 // build whose ChatPaneView layout moved is caught before a stray value is taken for the channel.
-// Linux has no entity_read_rich_text yet, so there, while the TypeId is unknown, the tag byte must
-// be 0 or 1: any other value means the layout moved, and the read stays off for the session.
+// On Linux the read goes on without the TypeId (a build whose entity_read_rich_text is not found):
+// there the tag byte must be 0 or 1: any other value means the layout moved, and the read stays off for the session.
 // Either way a value that is not a plausible snowflake is ignored.
 // The pane may be built before the listener is set (Phoenix draws before the JS runtime starts, and
 // does not rebuild an idle pane): the last value is kept and reported when the listener is set.
@@ -1015,7 +1015,11 @@ bool ui_inject_install(uint8_t* exe) {
     }
     if (chat) on++;
     {
+#ifdef __linux__   // push r14; push rbx; sub rsp, 0x18; lea rax, [rsi + 0x28]; mov esi, [rdi]; mov edx, [rdi + 4]
+        static const uint8_t head[16] = {0x41,0x56,0x53,0x48,0x83,0xec,0x18,0x48,0x8d,0x46,0x28,0x8b,0x37,0x8b,0x57,0x04};
+#else
         static const uint8_t head[16] = {0x56,0x57,0x48,0x83,0xec,0x48,0x48,0x8d,0x42,0x28,0x8b,0x11,0x44,0x8b,0x41,0x04};
+#endif
         uint8_t* p = cinder_symbol_opt("entity_read_rich_text");
         // Entity::read(&handle, &App) starts the same on 2.0.101321 and 2.0.101652 (id from the
         // handle in rcx, entity map at App+0x28). A copy that starts otherwise takes other
