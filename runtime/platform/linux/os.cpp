@@ -1,10 +1,8 @@
-// Linux counterparts of the Windows-only runtime files: core/fetch.cpp (WinHTTP), core/notify.cpp
-// (tray balloons), core/crashlog.cpp (vectored handler) and
+// Linux counterparts of the Windows-only runtime files: core/fetch.cpp (WinHTTP), core/crashlog.cpp (vectored handler) and
 // ui/settings_ui.cpp (the Win32 Cinder Settings window), plus the desktop helpers in os.h.
 #include <windows.h>
 #include "platform/linux/os.h"
 #include "core/fetch.h"
-#include "core/notify.h"
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -208,55 +206,6 @@ std::string os_pick_file(const std::string& title, std::string& error) {
 bool os_app_focused() { return false; }
 
 // os_decode_image: platform/linux/image.cpp.
-
-// ---------------------------------------------------------------- notify.h
-// notify-send (libnotify). A click on the notification runs on_click, as on Windows: with a
-// "default" action (what notification servers run for a click on the notification itself),
-// notify-send waits until the notification is closed and prints "default" if it was clicked. That
-// needs libnotify 0.7.10+ (--action) and keeps a thread and a notify-send process per waiting
-// notification, so at most kMaxWaiting wait at once; the rest are shown without a click. "--" keeps
-// a title or body that starts with "-" from being read as an option.
-namespace {
-constexpr int kMaxWaiting = 8;
-std::atomic<int> g_waiting{0};
-
-bool notify_send_has_actions() {
-    static bool yes = false;
-    static std::once_flag once;
-    std::call_once(once, [] {
-        const char* a[] = {"notify-send", "--help", nullptr};
-        int st = -1;
-        yes = os_run(a, &st).find("--action") != std::string::npos;
-    });
-    return yes;
-}
-}  // namespace
-
-void cinder_notify(const std::string& title, const std::string& body, std::function<void()> on_click) {
-    if (!os_have("notify-send")) {
-        static std::once_flag once;
-        std::call_once(once, [] { vp_log("notify: no notify-send (libnotify), notifications off"); });
-        return;
-    }
-    bool wait = on_click && notify_send_has_actions();
-    if (wait && g_waiting.fetch_add(1) >= kMaxWaiting) {
-        g_waiting--;
-        wait = false;
-    }
-    if (!wait) {
-        const char* a[] = {"notify-send", "--app-name=Cinder", "--", title.c_str(), body.c_str(), nullptr};
-        os_spawn(a);
-        return;
-    }
-    std::thread([title, body, on_click = std::move(on_click)] {
-        const char* a[] = {"notify-send", "--app-name=Cinder", "--action=default=Open", "--", title.c_str(), body.c_str(), nullptr};
-        int st = -1;
-        std::string out = os_run(a, &st);
-        g_waiting--;
-        while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
-        if (st == 0 && out == "default") on_click();
-    }).detach();
-}
 
 // ---------------------------------------------------------------- links (core/links.cpp on Windows; opening them: open.cpp)
 // Key history comes from Phoenix's window messages on Windows; not tracked on Linux.

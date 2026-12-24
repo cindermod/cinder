@@ -839,12 +839,15 @@ JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     bool ok = plat::write_file_atomic(g_user_dir.parent_path() / "datastore.json", s);
     return JS_NewBool(ctx, ok);
 }
-// notify(title, body, id): a Windows notification; clicking it calls __cinder.notificationClick(id).
+// notify(title, body, id): a system notification; clicking it calls __cinder.notificationClick(id). An
+// empty id: a click does nothing.
 JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_FALSE;
     std::string title = arg_str(ctx, argv[0]), body = arg_str(ctx, argv[1]);
     std::string id = arg_str(ctx, argv[2]);
-    cinder_notify(title, body, [id] { post([id] { call_cinder("notificationClick", {id}); }); });
+    std::function<void()> on_click;
+    if (!id.empty()) on_click = [id] { post([id] { call_cinder("notificationClick", {id}); }); };
+    cinder_notify(title, body, std::move(on_click));
     return JS_TRUE;
 }
 
@@ -1590,7 +1593,7 @@ void say_js_stopped() {
                                : " Until then Cinder's commands don't work.";
     if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, NoticeStay::each_account);
     static std::atomic<bool> said{false};
-    if (!said.exchange(true)) cinder_notify("Cinder", text, [] {});
+    if (!said.exchange(true)) cinder_notify("Cinder", text, nullptr);
 }
 
 // ---- the JS thread ---------------------------------------------------------------------------------

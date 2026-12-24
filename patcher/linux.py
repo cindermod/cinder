@@ -2231,7 +2231,7 @@ def print_health(root):
 
 def doctor_helpers():
     return [
-        ("Notifications", "notify", "notifications from plugins", ["notify-send"]),
+        ("Notifications", "notify", "notes from the launcher, such as why Discord started without Cinder", ["notify-send"]),
         ("Dialogs", "dialog", "file pickers (backup import/export, uploads)", ["zenity", "kdialog"]),
         ("Open links", "open", "opening links and folders", ["xdg-open"]),
     ]

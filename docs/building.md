@@ -104,7 +104,7 @@ is picked up at the next start; a normal install copies the runtime, so install 
 with `CINDER_SANITIZE=address ./install-linux.sh` (and plain again with `./install-linux.sh`).
 
 The runtime takes its own entries out of `LD_PRELOAD` for the programs Phoenix starts (helpers,
-`xdg-open`, `notify-send`); an ASan build also takes libasan out, so they run uninstrumented.
+`xdg-open`); an ASan build also takes libasan out, so they run uninstrumented.
 
 Reports go to stderr, which a start from the menu loses, and LeakSanitizer reports every leak of
 Phoenix itself when it exits. Start it from a terminal with, for example:
