@@ -13,13 +13,15 @@
 #include <string>
 #include <string_view>
 #include "json.hpp"
+#include "core/features.h"
 #include "core/health.h"
 
 #include "core/log.h"
 
 // The map, parsed once by cinder_symbols_load: {"version": "...", "symbols": {name: {"rva": N,
 // "head": "hex"}}, "fields": {name: N}} (patcher/update.py, patcher/linux.py, mac_symbols.build_map).
-// Symbols and fields are separate namespaces: a field never answers a symbol lookup.
+// Symbols and fields are separate namespaces: a field never answers a symbol lookup. Linux adds "not_found": the
+// functions its scan looked for and this Discord doesn't have, so that a function in neither is one that nobody looks for.
 struct Symbol { uintptr_t rva = 0; std::string head; };
 // Function-local, not globals: on macOS the map is loaded from main_mac.cpp's constructor, which
 // dyld runs before this file's dynamic initialisers (link order). Global std::maps would then be
@@ -28,6 +30,8 @@ struct Tables {
     std::map<std::string, Symbol, std::less<>> syms;
     std::map<std::string, int64_t, std::less<>> fields;
     std::string build;
+    std::set<std::string, std::less<>> not_found;
+    bool knows_not_found = false;
     std::set<std::string, std::less<>> blocked;   // cinder_symbol_block: kept when a map is loaded
 };
 static Tables& tables() { static Tables t; return t; }
@@ -36,6 +40,14 @@ static bool blocked(const char* name) {
     return tables().blocked.find(std::string_view(name)) != tables().blocked.end();
 }
 void cinder_symbol_block(const std::string& name) { tables().blocked.insert(name); }
+
+// For core/features.h: this function isn't there. Without the map's "not_found" every one counts as looked for.
+static uint8_t* gone(const char* name) {
+    const Tables& t = tables();
+    cinder_features::missed(name, !t.knows_not_found || blocked(name) || t.not_found.count(std::string_view(name)) ||
+                                      t.syms.count(std::string_view(name)));
+    return nullptr;
+}
 
 static bool find_symbol(const char* name, Symbol& out) {
     if (blocked(name)) return false;
@@ -47,6 +59,7 @@ static bool find_symbol(const char* name, Symbol& out) {
 
 static void parse_map(const std::string& text) {
     tables().syms.clear(); tables().fields.clear(); tables().build.clear();
+    tables().not_found.clear(); tables().knows_not_found = false;
     nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
     if (!j.is_object()) { vp_log("symbol map: not valid JSON, no symbols"); return; }
     if (auto v = j.find("version"); v != j.end() && v->is_string()) tables().build = v->get<std::string>();
@@ -61,6 +74,10 @@ static void parse_map(const std::string& text) {
     if (auto f = j.find("fields"); f != j.end() && f->is_object())
         for (auto& [name, v] : f->items())
             if (v.is_number_integer()) tables().fields.emplace(name, v.get<int64_t>());
+    if (auto n = j.find("not_found"); n != j.end() && n->is_array()) {
+        tables().knows_not_found = true;
+        for (const auto& name : *n) if (name.is_string()) tables().not_found.insert(name.get<std::string>());
+    }
 }
 
 static bool head_matches(const uint8_t* p, const std::string& hex) {
@@ -133,22 +150,22 @@ uint8_t* cinder_symbol(const char* name) {
     if (blocked(name)) {
         vp_log("symbol %s: turned off for this version of Discord", name);
         cinder_health("symbol", name, false, "turned off for this version of Discord until Cinder is updated");
-        return nullptr;
+        return gone(name);
     }
     if (!g_exe || !find_symbol(name, s)) {
         vp_log("symbol %s: not in symbol map", name);
         cinder_health("symbol", name, false, "not in the symbol map");
-        return nullptr;
+        return gone(name);
     }
     if (!in_image(s)) {
         vp_log("symbol %s: +%#llx is outside Phoenix's image (a symbol map from another build?)", name, (unsigned long long)s.rva);
         cinder_health("symbol", name, false, "its address is outside this build's image");
-        return nullptr;
+        return gone(name);
     }
     if (!head_matches(g_exe + s.rva, s.head)) {
         vp_log("symbol %s: bytes at +%#llx do not match this build", name, (unsigned long long)s.rva);
         cinder_health("symbol", name, false, "its first bytes do not match this build");
-        return nullptr;
+        return gone(name);
     }
     return g_exe + s.rva;
 }
@@ -157,13 +174,13 @@ uint8_t* cinder_symbol(const char* name) {
 uint8_t* cinder_symbol_opt(const char* name) {
     if (uint8_t* b = builtin_symbol(name)) return b;
     Symbol s;
-    if (!g_exe || !find_symbol(name, s)) return nullptr;
+    if (!g_exe || !find_symbol(name, s)) return gone(name);
     return cinder_symbol(name);
 }
 
 uint8_t* cinder_symbol_unchecked(const char* name) {
     Symbol s;
-    if (!g_exe || !find_symbol(name, s) || !in_image(s)) return nullptr;
+    if (!g_exe || !find_symbol(name, s) || !in_image(s)) return gone(name);
     return g_exe + s.rva;
 }
 
@@ -226,8 +243,11 @@ std::string hook_label(const hook_batch::Outcome& o) {
 void cinder_hooks_begin(const char* name) { batch().begin(name); }
 
 MH_STATUS cinder_enable_hook(void* target, const char* name) {
-    if (!batch().open()) return (MH_STATUS)batch().enable(target);   // (at once: the caller logs how it went)
-    return (MH_STATUS)batch().enable(target, (name && *name ? std::string(name) : name_in_map(target)).c_str());
+    // (outside a batch at once: the caller logs how it went)
+    const MH_STATUS st = !batch().open() ? (MH_STATUS)batch().enable(target)
+                                         : (MH_STATUS)batch().enable(target, (name && *name ? std::string(name) : name_in_map(target)).c_str());
+    if (st == MH_OK) cinder_features::hooked(target);
+    return st;
 }
 void cinder_hooks_unit_begin() { batch().begin_unit(); }
 void cinder_hooks_unit_end() { batch().end_unit(); }
@@ -236,6 +256,7 @@ void cinder_hooks_when_out(void* target, void (*fn)()) { batch().when_out(target
 
 int cinder_hooks_apply() {
     hook_batch::Result r = batch().apply();
+    cinder_features_not_in(r.not_in);
     std::string alone, failed, partners;
     for (const hook_batch::Outcome& o : r.not_at_once) {
         std::string& to = o.alone ? alone : o.partner ? partners : failed;
@@ -268,6 +289,7 @@ bool cinder_hook(const char* name, void* detour, void** orig) {
     vp_log("hook %s @ +%#llx: %s%s", name, (unsigned long long)(target - g_exe), MH_StatusToString(st),
            queued && st == MH_OK ? " (queued)" : "");
     if (st != MH_OK) batch().fail_unit();
+    else cinder_features::hooked(target);
     cinder_health("hook", name, st == MH_OK, st == MH_OK ? std::string() : MH_StatusToString(st));
     return st == MH_OK;
 }

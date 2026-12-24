@@ -9,5 +9,10 @@
 // kind: "hook", "symbol", "field", "offsets" or "startup" (READY, INITIAL_GUILD and the plugins' start: those it
 // went on without; IDENTIFY: whether it went by the plugins). ok=false entries say why in `why`.
 void cinder_health(const char* kind, const char* name, bool ok, const std::string& why = std::string());
-// The current report as JSON: {"build", "entries": [{"kind","name","ok","why"}], "off": n}.
+// The bundled plugins that lack something on this Discord, once the hooks are in: [{"name", "on" (the user has it
+// switched on), "off" (it can do nothing, and why) or "lacks" (what of it doesn't work)}]. Not the user's own plugins.
+void cinder_health_plugins(const std::string& json);
+// The current report as JSON: {"build", "entries": [{"kind","name","ok","why"}], "off": n, "features": {id: {"state":
+// "yes", "missing" (not in this version of Discord) or "no" (nothing for it on this platform yet), "why"}} (core/features.h),
+// "plugins": as above}. The last two only once they are known.
 std::string cinder_health_json();

@@ -3,7 +3,9 @@
 // Each map given (e.g. an installed vp-symbols.json) is also read with the parser symbols.cpp used
 // before (substring search, kept below as old_*), and every symbol and field must read the same.
 #include "core/symbols.h"
+#include "core/features.h"
 #include "core/health.h"
+#include "core/hook_batch.h"
 #include "core/platform.h"
 #include <MinHook.h>
 #include <cstdarg>
@@ -166,6 +168,32 @@ int main(int argc, char** argv) {
         CHECK(h["off"].get<int>() >= 4);
     }
     CHECK(!cinder_is_baseline());
+    // Which part lost what (core/features.h). A map without "not_found" (Windows, macOS): everything counts as looked for.
+    {
+        auto want = [](const char* id) {
+            const auto s = cinder_features::states()[id];
+            return s.state + ": " + s.why;
+        };
+        CHECK(cinder_feature_try("text.dmRow", [] { return cinder_hook("ui_div", nullptr, nullptr); }) && want("text.dmRow") == "yes: ");
+        CHECK(cinder_feature_try("hook.PinDMs", [] { cinder_enable_hook(cinder_symbol_opt("ui_div")); }) && want("hook.PinDMs") == "yes: ");
+        cinder_feature_try("toast", [] { return cinder_symbol_opt("absent") && cinder_symbol("moved"); });
+        CHECK(want("toast") == "missing: not found: absent");
+        cinder_feature_try("toast", [] { return cinder_symbol_opt("moved") != nullptr; });   // there, but another function
+        CHECK(want("toast") == "missing: not found: moved");
+        const std::string text = R"({"symbols": {"moved": {"rva": 16, "head": "90909090"}}, "not_found": ["sought", 5]})";
+        cinder_symbols_load(text, g_image);
+        cinder_feature_try("a", [] { return cinder_symbol_opt("sought") && cinder_symbol_opt("x"); });
+        cinder_feature_try("b", [] { return cinder_symbol_opt("unsought") != nullptr; });
+        cinder_feature_try("c", [] { return cinder_symbol_opt("moved") != nullptr; });
+        CHECK(want("a") == "missing: not found: sought" && want("b") == "no: not looked for on this platform: unsought" && want("c") == "missing: not found: moved");
+        nlohmann::json h = nlohmann::json::parse(cinder_health_json());
+        CHECK(h["features"]["b"] == (nlohmann::json{{"state", "no"}, {"why", "not looked for on this platform: unsought"}}));
+        CHECK(h["features"]["text.dmRow"] == (nlohmann::json{{"state", "yes"}}) && !h.contains("plugins"));
+        cinder_health_plugins("{");   // not a list: nothing
+        CHECK(!nlohmann::json::parse(cinder_health_json()).contains("plugins"));
+        cinder_health_plugins(R"([{"name": "PinDMs", "on": true, "off": "x"}])");
+        CHECK(nlohmann::json::parse(cinder_health_json())["plugins"][0]["name"] == "PinDMs");
+    }
     // A name that is only a field, written before the symbols: the old parser found the field's
     // name, then took the next symbol's "rva" and "head" as its own.
     const char* clash = R"({"fields": {"only_field": 5}, "symbols": {"y": {"rva": 16, "head": "55"}}})";

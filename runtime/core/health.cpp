@@ -1,5 +1,6 @@
 // See health.h.
 #include "core/health.h"
+#include "core/features.h"
 #include "core/platform.h"
 #include "core/symbols.h"
 #include "json.hpp"
@@ -15,6 +16,7 @@ struct State {
     std::mutex mu;
     std::condition_variable cv;
     std::map<std::pair<std::string, std::string>, Entry> entries;   // (kind, name) -> latest
+    nlohmann::json plugins;   // cinder_health_plugins; null: none yet
     bool dirty = false, writer = false;
 };
 // A function-local static, not globals: macOS records from main_mac.cpp's constructor, before this
@@ -30,7 +32,16 @@ std::string report_locked(State& s) {
         j["entries"].push_back(std::move(x));
     }
     j["off"] = off;
-    return j.dump(1);
+    const auto features = cinder_features::states();
+    if (!features.empty()) {
+        j["features"] = nlohmann::json::object();
+        for (const auto& [id, f] : features) {
+            j["features"][id] = {{"state", f.state}};
+            if (!f.why.empty()) j["features"][id]["why"] = f.why;
+        }
+    }
+    if (!s.plugins.is_null()) j["plugins"] = s.plugins;
+    return j.dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 // Writes the report a second after the last change, so the burst of records at start-up is one
@@ -51,16 +62,30 @@ void writer() {
 }
 }  // namespace
 
-void cinder_health(const char* kind, const char* name, bool ok, const std::string& why) {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    s.entries[{kind, name}] = Entry{ok, why};
+// s.mu is held.
+static void write_soon(State& s) {
     s.dirty = true;
     if (!s.writer) {
         s.writer = true;
         std::thread(writer).detach();
     }
     s.cv.notify_one();
+}
+
+void cinder_health(const char* kind, const char* name, bool ok, const std::string& why) {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.entries[{kind, name}] = Entry{ok, why};
+    write_soon(s);
+}
+
+void cinder_health_plugins(const std::string& json) {
+    nlohmann::json lacking = nlohmann::json::parse(json, nullptr, false);
+    if (!lacking.is_array()) return;
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.plugins = std::move(lacking);
+    write_soon(s);
 }
 
 std::string cinder_health_json() {

@@ -403,6 +403,7 @@ bool g_line_colours = false;   // every painted line, rich text spans too, passe
 
 #ifdef __linux__
 bool inline_line_colours() { return g_line_colours; }
+bool inline_pictures_on() { return g_paint_image != nullptr; }
 #endif
 
 bool inline_icons_init(uint8_t* exe) {

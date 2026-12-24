@@ -25,6 +25,8 @@ void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);
 #ifdef __linux__
 // Whether the paint_line hook recolours text (render_line_runs), message bodies included.
 bool inline_line_colours();
+// Whether pictures (avatars, previews) are drawn; without them their place stays blank.
+bool inline_pictures_on();
 #endif
 // Discord's styled display names (ui/display_name.cpp) are painted glyph by glyph, not through
 // text_paint: draws the markers of `t` (n bytes) from where those glyphs are. g: the painted glyphs in
