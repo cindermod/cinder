@@ -563,9 +563,14 @@ RedrawPlan g_redraw;
 
 // Asks for a frame, once until it came: with no input, no animation and no blinking cursor Phoenix runs none, and what
 // Cinder wants drawn or run between frames would wait for the next mouse move. X11 only: on Wayland it still does.
-std::atomic<bool> g_frame_asked{false};
+// One that didn't come (its window wasn't visible) is asked for again after a second.
+std::atomic<uint64_t> g_frame_asked{0};   // GetTickCount64() then; 0: none
 void wake_frame() {
-    if (g_frame_hooked && !g_frame_asked.exchange(true) && !os_wake_windows()) g_frame_asked = false;
+    if (!g_frame_hooked) return;
+    uint64_t was = g_frame_asked.load();
+    const uint64_t now = GetTickCount64();
+    if ((was && now - was < 1000) || !g_frame_asked.compare_exchange_strong(was, now)) return;
+    if (!os_wake_windows()) g_frame_asked = 0;
 }
 // The same in ms, for what has to wait: one thread, made at the first call, which keeps the earliest time asked for.
 void wake_frame_in(unsigned ms) {
@@ -688,7 +693,7 @@ void frame_diag(int k, double ms, double cpu) {
 
 bool g_redraw_asked = false;   // the previous frame notified a view, which this one draws (frame_diag's kind 2)
 void frame_hook(void* self, void* opts) {
-    g_frame_asked = false;
+    g_frame_asked = 0;
     int kind = g_redraw_asked ? 2 : 0;
     g_redraw_asked = false;
     if (g_frame_diag) g_ticks++;

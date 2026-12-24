@@ -459,8 +459,9 @@ bool cinder_key_pressed_within(int vk, unsigned ms) {
     return at && GetTickCount64() - at <= ms;
 }
 
-// An exposed pixel is what makes Phoenix run a frame on X11 without any input: the server is asked for one, from Cinder's
-// own connection. Nothing is painted (its windows have no background).
+// An exposure is what makes Phoenix run a frame on X11 without any input: the server is asked for one, from Cinder's own
+// connection. Of the whole window (0: to its edge), as a part that is covered or off screen gives none. Nothing is
+// painted (its windows have no background).
 bool os_wake_windows() {
     uint32_t ids[kWindows];
     int n = 0;
@@ -469,7 +470,7 @@ bool os_wake_windows() {
     std::lock_guard<std::mutex> lk(g_x11_mu);
     const X11& x = x11();
     if (!x.conn || !x.clear || !x.flush) return false;
-    for (int i = 0; i < n; i++) x.clear(x.conn, 1, ids[i], 0, 0, 1, 1);
+    for (int i = 0; i < n; i++) x.clear(x.conn, 1, ids[i], 0, 0, 0, 0);
     return x.flush(x.conn) > 0;
 }
 
