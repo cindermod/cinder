@@ -175,7 +175,7 @@ bool os_have(const char* prog) {
 
 // ---------------------------------------------------------------- desktop helpers (os.h)
 // os_pick_file, os_pick_file_ex: platform/linux/filedialog.cpp.
-bool os_app_focused() { return false; }
+// os_app_focused, os_pointer_inside: platform/linux/keys.cpp.
 
 // os_decode_image: platform/linux/image.cpp.
 

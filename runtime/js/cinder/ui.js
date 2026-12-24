@@ -124,7 +124,7 @@ function forgetHovers(prefix) {
 }
 // Leaving the window in one jump sends no move event to see it by: while something is hovered,
 // ask every 200 ms whether the pointer is still over one of Phoenix's windows. A host that can't tell
-// (Linux) isn't asked again: there the next mouse move in the window ends the hover.
+// isn't asked again: there the next mouse move in the window ends the hover.
 let leaveTimer = null;
 function watchLeave() {
     if (leaveTimer) return;

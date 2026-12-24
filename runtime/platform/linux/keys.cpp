@@ -1,24 +1,30 @@
 // GetKeyState / GetAsyncKeyState on Linux: whether a key is held, for a click that asks (Backspace +
-// click in MessageClickActions).
+// click in MessageClickActions). And whether Discord has the keyboard (a notification or a toast) and the
+// pointer (a hover that has to end): os_app_focused and os_pointer_inside.
 //
 //   - Wayland: a client only hears keys through its own wl_keyboard, so Phoenix's is listened to.
 //     Phoenix (the wayland-backend crate) loads libwayland-client with dlopen and gives every object
 //     one dispatcher with wl_proxy_add_dispatcher. That function is hooked before Phoenix's main()
-//     runs; a wl_keyboard gets Cinder's dispatcher, which notes the key and calls Phoenix's. No other
-//     object is touched. wl_proxy_destroy tells when a keyboard goes away with keys down. These are
-//     libwayland's public ABI, so no Phoenix build matters.
+//     runs; a wl_keyboard or wl_pointer gets Cinder's dispatcher, which notes the key, enter or leave
+//     and calls Phoenix's. No other object is touched. wl_proxy_destroy tells when a keyboard goes away
+//     with keys down. These are libwayland's public ABI, so no Phoenix build matters.
 //   - X11: the server is asked at the click (xcb_query_keymap, on a connection of Cinder's own).
-//     Keycodes are the evdev code + 8, as on every server that uses evdev or libinput.
+//     Keycodes are the evdev code + 8, as on every server that uses evdev or libinput. A window is
+//     Discord's when its _NET_WM_PID says so.
 //
 // Only the held state is kept, in memory: keys are not logged, stored or passed to plugins.
 #include <windows.h>
 #include "MinHook.h"
 #include "platform/linux/held_keys.h"
+#include "platform/linux/os.h"
+#include "platform/linux/seat_focus.h"
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <mutex>
+#include <type_traits>
+#include <unistd.h>
 
 #include "core/log.h"
 
@@ -31,78 +37,159 @@ using Destroy = void (*)(void* proxy);
 AddDispatcher g_add = nullptr;
 Destroy g_destroy = nullptr;
 GetClass g_class = nullptr;
-std::atomic<Dispatcher> g_phoenix{nullptr};   // the dispatcher Phoenix gives its keyboards
+std::atomic<Dispatcher> g_phoenix{nullptr};   // the dispatcher Phoenix gives its keyboards and pointers
 std::atomic<bool> g_wayland{false};           // a keyboard is listened to
 HeldKeys g_held;
+SeatFocus g_keyboards, g_pointers;
 
+// Both wl_keyboard and wl_pointer: 0 or 1 is enter(serial, surface, ...), the next one leave.
+void note_focus(SeatFocus& f, const void* proxy, uint32_t opcode, uint32_t enter, const WlArgument* args) {
+    if (opcode == enter) f.enter(proxy, args[1].o);
+    else if (opcode == enter + 1) f.leave(proxy);
+}
+int on_pointer(const void* impl, void* proxy, uint32_t opcode, const void* message, WlArgument* args) {
+    if (args) note_focus(g_pointers, proxy, opcode, 0, args);
+    return g_phoenix.load(std::memory_order_acquire)(impl, proxy, opcode, message, args);
+}
 int on_keyboard(const void* impl, void* proxy, uint32_t opcode, const void* message, WlArgument* args) {
-    if (args) g_held.event(opcode, args);
+    if (args) {
+        g_held.event(opcode, args);
+        note_focus(g_keyboards, proxy, opcode, 1, args);
+    }
     return g_phoenix.load(std::memory_order_acquire)(impl, proxy, opcode, message, args);
 }
 
 int add_dispatcher(void* proxy, Dispatcher dispatcher, const void* impl, void* data) {
     const char* cls = proxy && dispatcher ? g_class(proxy) : nullptr;
-    if (!cls || strcmp(cls, "wl_keyboard") != 0) return g_add(proxy, dispatcher, impl, data);
-    // One dispatcher serves every keyboard (a second seat's too). Another one would need a table:
-    // that keyboard is left alone.
+    const bool keyboard = cls && !strcmp(cls, "wl_keyboard"), pointer = cls && !strcmp(cls, "wl_pointer");
+    if (!keyboard && !pointer) return g_add(proxy, dispatcher, impl, data);
+    // One dispatcher serves them all (a second seat's too). Another one would need a table: that
+    // keyboard or pointer is left alone.
     Dispatcher known = nullptr;
     if (!g_phoenix.compare_exchange_strong(known, dispatcher) && known != dispatcher) {
-        vp_log("keys: a keyboard with another dispatcher, not listened to");
+        vp_log("keys: a %s with another dispatcher, not listened to", keyboard ? "keyboard" : "pointer");
         return g_add(proxy, dispatcher, impl, data);
     }
+    if (pointer) {
+        if (!g_pointers.listen(proxy)) return g_add(proxy, dispatcher, impl, data);
+        int rc = g_add(proxy, &on_pointer, impl, data);
+        if (rc != 0) g_pointers.gone(proxy);
+        return rc;
+    }
     if (!g_held.listen(proxy)) return g_add(proxy, dispatcher, impl, data);
+    g_keyboards.listen(proxy);
     int rc = g_add(proxy, &on_keyboard, impl, data);
-    if (rc != 0) g_held.gone(proxy);
+    if (rc != 0) { g_held.gone(proxy); g_keyboards.gone(proxy); }
     if (rc == 0 && !g_wayland.exchange(true)) vp_log("keys: held keys come from Phoenix's Wayland keyboard");
     return rc;
 }
 
-// Runs for every Wayland object, a few times a frame: only four pointers are compared.
+// Runs for every Wayland object, a few times a frame: only some pointers are compared.
 void destroy(void* proxy) {
     g_held.gone(proxy);   // before the address can belong to another object
+    g_keyboards.gone(proxy);
+    g_pointers.gone(proxy);
     g_destroy(proxy);
 }
 
 // ---- X11 (libxcb's public ABI)
 struct XCookie { unsigned sequence; };
 struct XKeymapReply { uint8_t response_type, pad; uint16_t sequence; uint32_t length; uint8_t keys[32]; };
-struct X11 {
+struct XPointerReply { uint8_t response_type, same_screen; uint16_t sequence; uint32_t length, root, child; int16_t root_x, root_y, win_x, win_y; uint16_t mask; };
+struct XAtomReply { uint8_t response_type, pad; uint16_t sequence; uint32_t length, atom; };
+struct XPropertyReply { uint8_t response_type, format; uint16_t sequence; uint32_t length, type, bytes_after, value_len; uint8_t pad[12]; uint32_t value[1]; };
+struct XScreens { const uint32_t* screen; int rem, index; };   // (a screen starts with its root window)
+
+class X11 {
+public:
+    static X11& get() { static X11 x; return x; }   // opened at the first question
+    bool held(EvdevKeys k) {
+        std::lock_guard<std::mutex> lk(mu);
+        XKeymapReply* r = conn ? keymap_reply(conn, keymap(conn), nullptr) : nullptr;
+        if (!r) return false;
+        auto down = [r](uint32_t key) { uint32_t c = key + 8; return key && c < 256 && (r->keys[c / 8] >> (c % 8) & 1); };
+        bool on = down(k.a) || down(k.b);
+        free(r);
+        return on;
+    }
+    // Whether the pointer is over a window of this process: 1, 0, or -1 when the server can't be asked.
+    int pointer_inside() {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!root || !pid_atom) return -1;
+        // From the root down: a window manager puts Discord's window into one of its own.
+        uint32_t w = root;
+        for (int depth = 0; depth < 16; depth++) {
+            XPointerReply* r = pointer_reply(conn, pointer(conn, w), nullptr);
+            if (!r) return depth ? 0 : -1;
+            w = r->same_screen ? r->child : 0;
+            free(r);
+            if (!w) return 0;
+            if (ours(w)) return 1;
+        }
+        return 0;
+    }
+    // Whether the active window is this process's. False too where the window manager doesn't say which it is.
+    bool focused() {
+        std::lock_guard<std::mutex> lk(mu);
+        uint32_t w = root && pid_atom ? number(root, active_atom, 33) : 0;   // XCB_ATOM_WINDOW
+        return w && ours(w);
+    }
+
+private:
+    std::mutex mu;
     void* conn = nullptr;
-    XCookie (*query)(void*) = nullptr;
-    XKeymapReply* (*reply)(void*, XCookie, void**) = nullptr;
+    uint32_t root = 0, pid_atom = 0, active_atom = 0;
+    XCookie (*keymap)(void*) = nullptr;
+    XKeymapReply* (*keymap_reply)(void*, XCookie, void**) = nullptr;
+    XCookie (*pointer)(void*, uint32_t window) = nullptr;
+    XPointerReply* (*pointer_reply)(void*, XCookie, void**) = nullptr;
+    XCookie (*property)(void*, uint8_t remove, uint32_t window, uint32_t name, uint32_t type, uint32_t offset, uint32_t length) = nullptr;
+    XPropertyReply* (*property_reply)(void*, XCookie, void**) = nullptr;
+
+    X11() {
+        const char* display = getenv("DISPLAY");
+        if (!display || !*display) return;
+        void* h = dlopen("libxcb.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (!h) return;
+        auto find = [h](auto& fn, const char* name) { return (fn = (std::remove_reference_t<decltype(fn)>)dlsym(h, name)) != nullptr; };
+        void* (*connect)(const char*, int*);
+        int (*has_error)(void*);
+        void (*disconnect)(void*);
+        const void* (*setup)(void*);
+        XScreens (*screens)(const void*);
+        void (*next_screen)(XScreens*);
+        XCookie (*atom)(void*, uint8_t only_if_exists, uint16_t length, const char* name);
+        XAtomReply* (*atom_reply)(void*, XCookie, void**);
+        if (!find(connect, "xcb_connect") || !find(has_error, "xcb_connection_has_error") || !find(disconnect, "xcb_disconnect") ||
+            !find(keymap, "xcb_query_keymap") || !find(keymap_reply, "xcb_query_keymap_reply")) return;
+        int number = 0;
+        void* c = connect(nullptr, &number);
+        if (has_error(c)) disconnect(c);   // never null, even when it failed
+        else conn = c;
+        vp_log("keys: %s", conn ? "held keys come from the X server" : "no connection to the X server, no held keys");
+        if (!conn || !find(setup, "xcb_get_setup") || !find(screens, "xcb_setup_roots_iterator") || !find(next_screen, "xcb_screen_next") ||
+            !find(atom, "xcb_intern_atom") || !find(atom_reply, "xcb_intern_atom_reply") || !find(pointer, "xcb_query_pointer") ||
+            !find(pointer_reply, "xcb_query_pointer_reply") || !find(property, "xcb_get_property") || !find(property_reply, "xcb_get_property_reply")) return;
+        XScreens s = screens(setup(conn));
+        while (number-- > 0 && s.rem > 1) next_screen(&s);
+        if (s.rem > 0) root = *s.screen;
+        auto named = [&](const char* name) {
+            XAtomReply* r = atom_reply(conn, atom(conn, 0, (uint16_t)strlen(name), name), nullptr);
+            uint32_t a = r ? r->atom : 0;
+            free(r);
+            return a;
+        };
+        active_atom = named("_NET_ACTIVE_WINDOW");
+        pid_atom = named("_NET_WM_PID");
+    }
+    uint32_t number(uint32_t window, uint32_t name, uint32_t type) {   // a property of one number, 0: there is none
+        XPropertyReply* r = property_reply(conn, property(conn, 0, window, name, type, 0, 1), nullptr);
+        uint32_t v = r && r->format == 32 && r->value_len ? r->value[0] : 0;
+        free(r);
+        return v;
+    }
+    bool ours(uint32_t window) { return number(window, pid_atom, 6) == (uint32_t)getpid(); }   // XCB_ATOM_CARDINAL
 };
-
-X11 x11_open() {
-    X11 x;
-    const char* display = getenv("DISPLAY");
-    if (!display || !*display) return x;
-    void* h = dlopen("libxcb.so.1", RTLD_NOW | RTLD_LOCAL);
-    if (!h) return x;
-    auto connect = (void* (*)(const char*, int*))dlsym(h, "xcb_connect");
-    auto has_error = (int (*)(void*))dlsym(h, "xcb_connection_has_error");
-    auto disconnect = (void (*)(void*))dlsym(h, "xcb_disconnect");
-    x.query = (XCookie (*)(void*))dlsym(h, "xcb_query_keymap");
-    x.reply = (XKeymapReply* (*)(void*, XCookie, void**))dlsym(h, "xcb_query_keymap_reply");
-    if (!connect || !has_error || !disconnect || !x.query || !x.reply) return x;
-    void* conn = connect(nullptr, nullptr);
-    if (has_error(conn)) disconnect(conn);   // never null, even when it failed
-    else x.conn = conn;
-    vp_log("keys: %s", x.conn ? "held keys come from the X server" : "no connection to the X server, no held keys");
-    return x;
-}
-
-bool x11_held(EvdevKeys k) {
-    static std::mutex mu;
-    std::lock_guard<std::mutex> lk(mu);
-    static X11 x = x11_open();   // at the first question
-    if (!x.conn) return false;
-    XKeymapReply* r = x.reply(x.conn, x.query(x.conn), nullptr);
-    if (!r) return false;
-    auto down = [r](uint32_t key) { uint32_t c = key + 8; return key && c < 256 && (r->keys[c / 8] >> (c % 8) & 1); };
-    bool on = down(k.a) || down(k.b);
-    free(r);
-    return on;
-}
 }  // namespace
 
 // From the constructor, before Phoenix's main(): its keyboard's dispatcher is set once, at start.
@@ -128,6 +215,13 @@ void linux_keys_install() {
 short cinder_key_state(int vk) {
     EvdevKeys k = evdev_of_vk(vk);
     if (!k.a) return 0;
-    bool on = g_wayland.load(std::memory_order_relaxed) ? g_held.held(k.a) || (k.b && g_held.held(k.b)) : x11_held(k);
+    bool on = g_wayland.load(std::memory_order_relaxed) ? g_held.held(k.a) || (k.b && g_held.held(k.b)) : X11::get().held(k);
     return on ? (short)0x8000 : 0;
+}
+
+bool os_app_focused() { return g_wayland.load(std::memory_order_relaxed) ? g_keyboards.on() == 1 : X11::get().focused(); }
+
+int os_pointer_inside() {
+    int on = g_pointers.on();
+    return on >= 0 ? on : g_wayland.load(std::memory_order_relaxed) ? -1 : X11::get().pointer_inside();
 }

@@ -9,8 +9,10 @@ std::string os_pick_file(const std::string& title, std::string& error);
 // Same, as an open or save dialog, with a suggested file name and a filter ("*.json"; "" for all).
 std::string os_pick_file_ex(bool save, const std::string& title, const std::string& name, const std::string& filter,
                             std::string& error);
-// Whether Phoenix's window has the keyboard focus. Unknown on Linux for now: false.
+// Whether one of Phoenix's windows has the keyboard (platform/linux/keys.cpp). False too when it can't be told.
 bool os_app_focused();
+// Whether the pointer is over one of them: 1, 0, or -1 when it can't be told.
+int os_pointer_inside();
 // Image bytes (PNG, JPEG, GIF's first frame, BMP; WebP with the system's libwebp) to straight-alpha
 // RGBA, at most 4096 x 4096 (platform/linux/image.cpp). False for anything else.
 bool os_decode_image(const std::string& bytes, int& w, int& h, std::string& rgba);

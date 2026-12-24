@@ -211,7 +211,7 @@ await after(250);
 pointerInside = false;
 await after(250);
 check("a host that knows where the pointer is: the hover ends", [enters, leaves], [1, 1]);
-pointerInside = undefined;   // Linux: nobody can tell
+pointerInside = undefined;   // nobody can tell
 pointerAsked = 0;
 C.uiClick(hoverId, 3);
 await after(900);
