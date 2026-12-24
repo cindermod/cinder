@@ -36,7 +36,9 @@ export interface KeywordEntry {
 
 const KEYWORD_ENTRIES_KEY = "KeywordNotify_keywordEntries";
 
-let entries: KeywordEntry[] = [];
+// What the settings show and what is saved, and what messages are checked against: the same, but for the
+// second after a key was typed.
+let entries: KeywordEntry[] = [], active = entries;
 export const getEntries = () => entries;
 
 // The patterns, compiled once: every message asks for them. null: not a valid one.
@@ -51,10 +53,31 @@ export function patternOf({ regex, ignoreCase }: KeywordEntry) {
     return r;
 }
 
-export function saveEntries(next: KeywordEntry[]) {
-    entries = next;
+// What is typed counts a second after the last key: "c" on the way to "cinder" is in every other message.
+const TYPING_MS = 1000;
+let typing: any = null;
+
+export function applyEntries() {
+    clearTimeout(typing);
+    typing = null;
+    active = entries;
     compiled.clear();
+}
+
+export function saveEntries(next: KeywordEntry[], typed = false) {
+    entries = next;
+    if (typed) {
+        clearTimeout(typing);
+        typing = setTimeout(applyEntries, TYPING_MS);
+    } else applyEntries();
     return DataStore.set(KEYWORD_ENTRIES_KEY, entries);
+}
+
+// For the plugin's start and for its settings, which also open while it is off.
+export async function loadEntries() {
+    const saved = await DataStore.get(KEYWORD_ENTRIES_KEY);
+    entries = Array.isArray(saved) ? saved.map(e => ({ ...newEntry(), ...e })) : [];
+    applyEntries();
 }
 
 export const newEntry = (): KeywordEntry => ({
@@ -95,7 +118,7 @@ function* textsOf(m: any) {
 }
 
 function matches(m: any) {
-    return entries.some(entry => {
+    return active.some(entry => {
         if (!entry.regex || !applies(entry, m)) return false;
         const pattern = patternOf(entry);
         if (!pattern) return false;
@@ -107,7 +130,7 @@ function matches(m: any) {
 // True when it changed the message.
 function applyKeywordEntries(m: any) {
     const me: any = UserStore.getCurrentUser();
-    if (!entries.length || !me || !m?.author || m.author.id === me.id) return false;
+    if (!active.length || !me || !m?.author || m.author.id === me.id) return false;
     if (m.mentions?.some((u: any) => u.id === me.id) || !matches(m)) return false;
     // A whole user, as Discord sends them: Phoenix reads the message's mentions as such.
     m.mentions = [...m.mentions ?? [], {
@@ -124,10 +147,9 @@ export default definePlugin({
     tags: ["Notifications", "Utility"],
     settings,
 
-    async start() {
-        const saved = await DataStore.get(KEYWORD_ENTRIES_KEY);
-        entries = Array.isArray(saved) ? saved.map(e => ({ ...newEntry(), ...e })) : [];
-    },
+    start: loadEntries,
+    // (a timer of the plugin's ends with it)
+    stop: applyEntries,
 
     gateway: {
         MESSAGE_CREATE(d) { if (applyKeywordEntries(d)) return d; },

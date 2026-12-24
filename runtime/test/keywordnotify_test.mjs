@@ -3,10 +3,10 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const slots = new Map();
-let now = 1000;
+let now = 1000, enabled = true;
 let data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [{ regex: "cinder|ph(oe)?nix", ignoreCase: true, whitelist: [], blacklist: ["muted"], listPriority: "BlackList" }] } });
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, dataLoad: () => data, dataSave: d => { data = d; return true; },
+    now: () => now, pluginEnabled: () => enabled, dataLoad: () => data, dataSave: d => { data = d; return true; },
     uiSet: (slot, json) => slots.set(slot, json),
 });
 const [{ default: P, saveEntries, newEntry }, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
@@ -53,18 +53,50 @@ const textOf = t => nodes(t).map(x => x.s ?? "").join("\n");
 const tree = () => JSON.parse(slots.get("setting:KeywordNotify:keywords") || "null");
 const click = label => { const b = nodes(tree()).filter(x => x.click && textOf(x).trim() === label).at(-1); ok("button: " + label, !!b); if (b) C.uiClick(b.click, 0); renderAll(); };
 await saveEntries([]);
-C.settingsExpanded("KeywordNotify", "1"); renderAll();
+const settle = () => new Promise(r => setImmediate(r));
+const openSettings = async () => { C.settingsExpanded("KeywordNotify", "1"); renderAll(); await settle(); renderAll(); };
+await openSettings();
 click("Add Keyword Entry");
 const field = ph => nodes(tree()).find(x => x.t === "input" && x.ph === ph);
 C.uiInput(field("example|regex").id, "("); renderAll();
 ok("says that it isn't a valid expression", textOf(tree()).includes("not a valid regular expression"));
 C.uiInput(field("example|regex").id, "tea"); renderAll();
 ok("... and no more once it is", !textOf(tree()).includes("not a valid regular expression"));
-check("typed in the settings: counts at once", post({ content: "tea" }), ["1"]);
+now += 900; C.tick();
+check("typed in the settings: not yet, more may come", post({ content: "tea" }), null);
+now += 100; C.tick();
+check("... a second after the last key it counts", post({ content: "tea" }), ["1"]);
+for (const typed of ["t", "te", "tea"]) { C.uiInput(field("example|regex").id, typed); now += 400; C.tick(); }
+check("half of a keyword never does", post({ content: "t te" }), null);
+C.uiInput(field("example|regex").id, "coffee");
+C.settingsExpanded("KeywordNotify", "");
+check("the settings close: counts at once", [post({ content: "coffee" }), post({ content: "tea" })], [["1"], null]);
+await openSettings();
+C.uiInput(field("example|regex").id, "tea"); renderAll();
 C.uiInput(field("ID, ID").id, " c,  g ,"); renderAll();
 now += 400; C.tick();
 check("saved, the ids read from what was typed", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries, [{ regex: "tea", ignoreCase: false, ignoreBots: true, whitelist: ["c", "g"], blacklist: [], listPriority: "BlackList" }]);
 click("Delete");
 check("deleted", post({ content: "tea" }), null);
+
+// ---- the settings while the plugin is off: the saved keywords are still there ----
+enabled = false; C.sync();
+const kept = { regex: "kept", ignoreCase: false, ignoreBots: true, whitelist: [], blacklist: [], listPriority: "BlackList" };
+data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } });
+{
+    const slots = new Map();
+    const C = bootCinder({ now: () => now, pluginEnabled: () => false, dataLoad: () => data, dataSave: d => { data = d; return true; }, uiSet: (slot, json) => slots.set(slot, json) });
+    const [, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
+    C.sync();
+    const all = () => nodes(JSON.parse(slots.get("setting:KeywordNotify:keywords") || "null"));
+    const add = () => all().filter(x => x.click && textOf(x).trim() === "Add Keyword Entry").at(-1);
+    C.settingsExpanded("KeywordNotify", "1"); renderAll();
+    ok("off: nothing can be changed before the saved keywords are there", !add());
+    await settle(); renderAll();
+    ok("... then they are shown", all().some(x => x.t === "input" && x.v === "kept"));
+    C.uiClick(add().click, 0); renderAll();
+    now += 400; C.tick();
+    check("... and one more is added to them", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["kept", ""]);
+}
 ok("off by default", !P.enabledByDefault);
 done();
