@@ -71,8 +71,9 @@ bool read_file(const fs::path& path, std::string& out) {
     char buf[4096];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+    const bool ok = !ferror(f);   // else out is only the first part
     fclose(f);
-    return true;
+    return ok;
 }
 
 bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime) {

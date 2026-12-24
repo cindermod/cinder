@@ -507,8 +507,8 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
             CHECK(cinder_settings_warning().find("settings.json is gone") != std::string::npos);
             CHECK(cinder_setting("Test", "name") == "image");
             CHECK(!fs::exists(file) && copies(file.parent_path()) == 0 && file_bytes(last) == backup);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1100));       // (the file is looked at once a second)
-            cinder_settings_generation();
+            cinder_settings_generation();       // (the file is looked at once a second, on the writer's thread)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1100));
         }
         CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true) && !cinder_settings_flush());
         CHECK(!fs::exists(file) && file_bytes(last) == backup);
@@ -543,8 +543,8 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
             CHECK(cinder_settings_warning().find("can't be read right now") != std::string::npos);
             CHECK(cinder_setting("Test", "name") == "image");
             CHECK(!fs::exists(path) && copies(path.parent_path()) == 0);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1100));       // (the file is looked at once a second)
-            cinder_settings_generation();
+            cinder_settings_generation();       // (the file is looked at once a second, on the writer's thread)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1100));
         }
         CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true) && !cinder_settings_flush());
         CHECK(!fs::exists(path));
@@ -820,7 +820,7 @@ int main(int argc, char** argv) {
     printf("100 sets: %.2f ms in all, slowest %.3f ms; flush after them %.1f ms\n", total, worst, flush);
     CHECK(worst < 5.0);
 
-    // an outside edit of the file is kept by the next set (which re-reads the file first)
+    // an outside edit of the file is kept by the next set (whose write reads the file first)
     std::this_thread::sleep_for(std::chrono::milliseconds(20));   // a later mtime
     {
         nlohmann::json j = file_json(path);
@@ -828,8 +828,8 @@ int main(int argc, char** argv) {
         std::ofstream(path) << j.dump(2);
     }
     CHECK(cinder_setting_set_bool("Test", "enabled", false));
-    CHECK(cinder_setting("Other", "x") == 1);
     CHECK(cinder_settings_flush());
+    CHECK(cinder_setting("Other", "x") == 1);
     CHECK(file_json(path)["plugins"]["Other"]["x"] == 1);
     CHECK(file_json(path)["plugins"]["Test"]["enabled"] == false);
 
@@ -892,7 +892,7 @@ int main(int argc, char** argv) {
         std::ofstream(path) << j.dump(2);
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));   // the cache re-checks the file once a second
-    CHECK(cinder_setting("Outside", "y") == 2);            // the outside edit is read in ...
+    CHECK(soon([] { return cinder_setting("Outside", "y") == 2; }));   // the outside edit is read in ...
     CHECK(cinder_setting("Test", "name") == "pending");    // ... under the change not written yet
     while (ms_since(failing) < 6500) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);   // nothing wrote over it meanwhile
