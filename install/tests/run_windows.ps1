@@ -142,12 +142,14 @@ foreach ($j in 'install.json', 'launcher.json') {
     foreach ($from in $froms) { $t = $t.Replace($from, $to) }
     [IO.File]::WriteAllText($f, $t.Replace('2.0.101652', '2.0.101321'))
 }
-# win-purge's and win-purge-in's homes: home-windows-installed with a settings folder and the downloaded Discord
+# win-purge's and win-purge-in's homes: home-windows-installed with some data, a folder "settings" (Cinder has only a file
+# settings.json, so the folder is somebody else's) and the downloaded Discord
 # recorded as Cinder\phoenix\ (with the backslash), or moved to Cinder\mine\phoenix
 foreach ($h in 'home-windows-purge', 'home-windows-purge-in') {
     $c = Join-Path $Out "$h\AppData\Local\Cinder"
     Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') (Join-Path $Out $h) -Recurse
-    New-Item -ItemType Directory -Path (Join-Path $c 'settings') | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $c 'settings'), (Join-Path $c 'userplugins'), (Join-Path $c 'themes') | Out-Null
+    Set-Content -LiteralPath (Join-Path $c 'settings.json') -Value '{}'
     $px = "$c\phoenix\"
     if ($h -eq 'home-windows-purge-in') {
         New-Item -ItemType Directory -Path (Join-Path $c 'mine') | Out-Null
@@ -245,10 +247,12 @@ Has 'win-uninstall' @('Keep it (default)')
 Lacks 'win-uninstall' @("Remove the copy of Discord's app")
 foreach ($t in @('win-purge', 'home-windows-purge', 'phoenix'), @('win-purge-in', 'home-windows-purge-in', 'mine')) {
     $c = Join-Path $Out "$($t[1])\AppData\Local\Cinder"
-    Has $t[0] @('Keep it (default)', 'Not deleted: ')
-    Has $t[0] @("would: remove $c\settings", "left alone: $c\$($t[2]) (") 'log'
-    Lacks $t[0] @("would: remove $c\$($t[2])") 'log'
+    $c = $c -replace '(?<=^[A-Z]:\\users\\)[^\\]+', '~'   # (as the log writes it)
+    Has $t[0] @('Keep it (default)', 'Settings, plugins, themes and logs would be deleted.')
+    Has $t[0] @("would: remove $c\settings.json ", "would: remove $c\userplugins ", "would: remove $c\themes ") 'log'
+    Lacks $t[0] @("would: remove $c\settings ", "would: remove $c\$($t[2])") 'log'
 }
+Has 'win-purge' @("Discord's app stays: %LOCALAPPDATA%\Cinder\phoenix")
 # A Phoenix that is there stays on -Repair; -Update moves Cinder's own to the pinned build
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
