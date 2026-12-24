@@ -2030,7 +2030,7 @@ bool is_ours_in(const std::wstring& in, const std::wstring& name, bool folder) {
         return folder && std::regex_match(name, re);
     }
     static const std::vector<std::wstring> folders = {L"_internal", L"licenses"},
-        files = {L"Cinder.exe", L"cindercore.dll", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"LICENSE", L"THIRD_PARTY_NOTICES.md", L"cinder-files.txt"};
+        files = {L"Cinder.exe", L"cindercore.dll", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"install-unfinished", L"LICENSE", L"THIRD_PARTY_NOTICES.md", L"cinder-files.txt"};
     const auto& names = folder ? folders : files;
     return std::any_of(names.begin(), names.end(), [&](const std::wstring& n) { return _wcsicmp(n.c_str(), name.c_str()) == 0; });
 }
