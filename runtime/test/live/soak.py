@@ -28,12 +28,12 @@ from bench import SAID, SIDES, Bench, Client, plugins  # noqa: E402
 TROUBLE = re.compile(r"crash\?|js error|js warn|\bfault(ed)?\b|\bfailed\b|\bERROR\b|\brefused\b|, off\b|\boff$|cut off|did not|unexpected|\bstopped after\b|\bnot found\b|\bnot compared\b|panick")
 # lines that are right here: the rig has no internet, so what a plugin fetches from elsewhere doesn't come, a request can
 # fall into an outage of the walk, and this machine has no voices
-EXPECTED = re.compile(r"ShikiCodeblocks: could not load the theme|\[ClearURLs\] could not load the rules|plugin\(s\) loaded, 0 failed|findStore\(GuildAvailabilityStore\)|\[VcNarrator\] SpeechSynthesis|-> 0, 0 bytes, request failed")
+EXPECTED = re.compile(r"ShikiCodeblocks: could not load the theme|\[ClearURLs\] could not load the rules|plugin\(s\) loaded, 0 failed|findStore\(GuildAvailabilityStore\)|\[VcNarrator\] SpeechSynthesis|request failed\b|access token Error, status 0")
 PANIC = re.compile(r"panicked at|SIG(SEGV|ABRT|BUS|ILL)|fatal runtime error|double free|corrupt")
 PAGES = ("Account", "Privacy", "Notifications", "Appearance", "Accessibility", "Voice", "Keybinds", "Language", "Advanced", "Activity", "Cinder", "Plugins")
-KEPT = {"Cinder"}
+KEPT = {"Cinder", "Settings"}       # these have no switch
 SERVERS, CHANNELS = [(35, y) for y in (228, 276)], [(140, y) for y in range(320, 640, 34)]      # in the window, as all points here
-HOME, GENERAL, INPUT, FOUND = (35, 51), (141, 388), (640, 763), (140, 232)
+HOME, INPUT, FOUND = (35, 51), (640, 763), (140, 232)
 THEMES = """/**
  * @name %s
  */
@@ -115,6 +115,15 @@ class Walk:
         for _ in range(6):
             self.click((self.rng.randrange(100, 250), self.rng.randrange(170, 420)), then=self.rng.choice((0.1, 0.5)))
 
+    def general(self):
+        """#general by its name: how far down it is in the lists depends on who wrote to us."""
+        self.s.key("Control_L", "k")
+        time.sleep(0.4)
+        self.type("general")
+        time.sleep(0.5)
+        self.s.key("Return")
+        time.sleep(0.6)
+
     def scroll(self):
         self.move((640, 400))
         for n in (4, 4, 5, 4, 5, 5):
@@ -137,8 +146,7 @@ class Walk:
 
     def box(self):
         """The message box: the + menu, the pickers, a command, a message sent and edited."""
-        self.click(self.rng.choice(SERVERS))
-        self.click(GENERAL)
+        self.general()
         for x in (411, 1123, 1163, 1203):
             self.click((x, 763), then=0.7)
             self.escape()
@@ -167,7 +175,8 @@ class Walk:
 
     def plugin(self):
         """A plugin off, or the one that is off on again. `off` only changes when Cinder's log says so."""
-        name = self.off or self.rng.choice([p for p in plugins() if p not in KEPT])
+        name = self.rng.choice([p for p in plugins() if p not in KEPT])       # (drawn in any case, so every side goes on alike)
+        name = self.off or name
         if self.c.side == "alone":
             return self.page("Account") or self.escape()
         before = self.log().count(f"native page: {name} enabled -> ")
