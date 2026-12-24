@@ -1568,7 +1568,7 @@ constexpr const wchar_t* kOurData[] = {
     L"settings.json", L"settings.json.tmp", L"settings.json.damaged-<ms>-0", L"settings.json.damaged-<ms>-<nn>",
     L"settings.json.last-good.json", L"settings.json.last-good.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
     L"msglog.jsonl", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
-    L"user-plugins.json", L"user-plugins.json.tmp", L"import-vencord.json", L"import-vencord.imported.json", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
+    L"user-plugins.json", L"user-plugins.json.tmp", L"import-vencord.json", L"import-vencord.imported.json", L"cindercore.log", L"cindercore.log.1", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
     L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
 
 // Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)
@@ -1603,7 +1603,7 @@ constexpr const wchar_t* kLeftDirs[] = {L"phoenix", L"takeover", L"kept-files", 
 bool holds_settings(const OpenFolder& dir) {
     std::vector<Entry> in;
     bool all = dir.list(&in);
-    if (std::any_of(in.begin(), in.end(), [](const Entry& e) { return !e.folder() && same_name(e.name, L"vpcore.log"); })) return true;
+    if (std::any_of(in.begin(), in.end(), [](const Entry& e) { return !e.folder() && (same_name(e.name, L"cindercore.log") || same_name(e.name, L"vpcore.log")); })) return true;   // vpcore.log: its name before 1.0.0
     return all && std::all_of(in.begin(), in.end(), [](const Entry& e) {
         if (is_data(e)) return true;
         if (!e.folder()) return same_name(e.name, L"install.json") || same_name(e.name, L"install.ps1");

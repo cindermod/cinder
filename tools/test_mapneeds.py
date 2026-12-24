@@ -608,3 +608,18 @@ def test_startcheck_knows_the_runtimes_lines():
             for piece in off:
                 if piece != "site settings_footer" and piece not in SOON:   # "ui: site %s not found on this build"; the Mac says it soon
                     assert piece in logged, f"{platform}: nothing logs {piece!r}"
+
+
+def test_startcheck_reads_the_old_log_only_without_a_new_one(tmp_path, capsys):
+    """An update leaves vpcore.log (the log's name before 1.0.0) where it is: it is read while there is no cindercore.log."""
+    new, old = a_log("win"), "12:00:00.001 x\n"
+    (tmp_path / "vpcore.log").write_text(new, encoding="utf-8")
+    for given in (tmp_path, tmp_path / "cindercore.log"):
+        assert startcheck.log_path(str(given)) == str(tmp_path / "vpcore.log")
+        assert startcheck.main([str(given), "--platform", "win"]) == 0
+    (tmp_path / "vpcore.log").write_text(old, encoding="utf-8")
+    (tmp_path / "cindercore.log").write_text(new, encoding="utf-8")
+    assert startcheck.log_path(str(tmp_path)) == str(tmp_path / "cindercore.log")
+    assert startcheck.main([str(tmp_path), "--platform", "win"]) == 0
+    assert startcheck.log_path(str(tmp_path / "vpcore.log")) == str(tmp_path / "vpcore.log")
+    capsys.readouterr()

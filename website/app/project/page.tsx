@@ -6,7 +6,8 @@ import links from '../../components/links.json';
 import content from '../../generated/content.json';
 import plugins from '../../generated/plugins.json';
 
-export const metadata = { title: 'About Cinder' };
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/project');
 
 function authorsOf(plugin: string) {
   const entry = plugins.find(([name]) => name === plugin);

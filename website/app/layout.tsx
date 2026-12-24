@@ -1,15 +1,13 @@
 import { Site, PageContent } from '../components/Site';
 import Navigation from '../components/Navigation';
 import links from '../components/links.json';
+import { facts, pageMetadata } from '../components/metadata';
 import '../static/night.css';
 
-export const metadata = {
-  title: 'Cinder for Discord Phoenix',
-  description:
-    'Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix.',
-  icons: { icon: '/static/spark.svg' },
-};
-export const viewport = { themeColor: '#0b102b' };
+// The home page takes all of this. Every other page has its own (check_export.py makes sure).
+export const metadata = { ...pageMetadata('/'), icons: { icon: '/static/spark.svg' } };
+// Discord draws the edge of a link preview in this color.
+export const viewport = { themeColor: '#ffb078' };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
@@ -41,6 +39,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </div>
           </footer>
         </Site>
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: facts }} />
       </body>
     </html>
   );

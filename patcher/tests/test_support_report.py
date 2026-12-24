@@ -36,7 +36,7 @@ def test_failed_update_and_crash_share_only_known_fields(tmp_path, monkeypatch, 
     put(root, "update.json", {"state": "failed", "error": NOTE, "base_url": NOTE,
                               "last": {"result": "rolled-back", "error": NOTE}})
     put(root, "launcher-state.json", {"crashes": {NOTE: {"count": 2, "message": NOTE}}})
-    for name in ("crash.txt", "vpcore.log", "launcher.log", "update.log", "install.log"):
+    for name in ("crash.txt", "cindercore.log", "vpcore.log", "launcher.log", "update.log", "install.log"):
         (root / name).write_text(NOTE, encoding="utf-8")
     opened = []
     real_open = builtins.open

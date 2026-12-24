@@ -1,7 +1,9 @@
 import { SiteText } from '../../components/Site';
 import Coverage from '../../components/Coverage';
 import release from '../../components/release.json';
-export const metadata = { title: 'Discord builds and support' };
+import { pageMetadata } from '../../components/metadata';
+
+export const metadata = pageMetadata('/builds');
 
 export default function Builds() {
   return (
