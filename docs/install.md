@@ -176,6 +176,7 @@ sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking 
   - a small "Checking for the newest Cinder..." window while the release list is fetched;
   - one question window: "Install Cinder <release>?", what Cinder will do (with the Discord version
     it downloads, if any), the access-gate note, and which Cinder Setup installs which release;
+  - on the first install, the question about [privacy notes](#the-question-about-privacy-notes);
   - a progress window with the whole step list (done ✓, current ▸, still to come ·). Under the current
     step it shows the download progress or the scan's live "Locating <function> (n of N)";
   - the result: the found count, how to open Discord, and an "Open Discord" (or "Open Cinder") button.
@@ -526,6 +527,24 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   downloaded ("Good to know": the new app is open to some accounts only, "No Access" otherwise, and the
   regular Discord keeps working). It shows for every install, also with a Phoenix the user already
   has or names with `--phoenix`: an official build that was never logged in to is just as gated.
+
+## The question about privacy notes
+
+All four installers ask this once, with the same words:
+
+> **Do you want to see privacy notes on plugins?**
+> Each plugin then says if it contacts another service, sends something about you or keeps data on this computer. You can
+> change this later in Cinder's settings.
+
+- **When:** only on the first install, with a person there. There is no question on an update or a repair, with `--yes`, `-Yes` or
+  `-Gui`, without a terminal, or when a `settings.json` or its `.last-good.json` copy from an earlier Cinder is there.
+- **Without an answer** the notes show.
+- **What is written:** nothing for a yes, because that is the default. For a no, a new `settings.json` with
+  `{"plugins":{"Cinder":{"privacyNotes":false}}}`. An installer never writes over a `settings.json`. A dry run only logs it.
+- **Later:** "Show privacy notes" on Cinder's settings page. Security notes always show.
+- The app inside the Mac installer doesn't ask on its command line (`--install`): install.sh has asked by then.
+
+`tools/test_notes_question.py` compares the words and tries what install.sh and install.ps1 do with each answer.
 
 ## Discord update gate (`--check-update`)
 
