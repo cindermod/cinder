@@ -150,6 +150,8 @@ DESCRIPTIONS = {
     "footer_version_child": "the footer version line, part 2",
     "footer_text_new": "the footer text maker",
     "footer_text_into_any": "the footer text converter",
+    "clipboard_write": "the clipboard writer",
+    "clipboard_item_new": "the clipboard text builder",
     "entity_read_rich_text": "the chat box text reader",
     "rich_text_set_text": "the chat box text setter",
     "entity_handle_clone": "the chat box handle copier",

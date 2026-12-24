@@ -77,7 +77,30 @@ export function showToast(message, type) {
 }
 
 export { Parser } from "cinder/markdown";
-export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
+// Clipboard.copy(text): whether the text is on the clipboard: a boolean, or a promise of one where that
+// takes a moment (Linux), so await it. A copy that fails says so itself: callers only report success.
+const copies = new Map();   // id -> resolve
+let nextCopy = 1;
+const copied = (ok, why) => {
+    if (!ok) {
+        const text = why ? `Couldn't copy: ${why}` : "Couldn't copy to the clipboard";
+        if (!N.toast?.(text, Toasts.Type.FAILURE)) N.notify?.("Cinder", text, "");
+    }
+    return ok;
+};
+globalThis.__cinder.copyDone = (id, ok, why) => {
+    const resolve = copies.get(id);
+    copies.delete(id);
+    resolve?.(copied(!!ok, why));
+};
+export const Clipboard = {
+    copy(text) {
+        const id = String(nextCopy++);
+        const r = N.copy(String(text), id);
+        return r === null ? new Promise(resolve => copies.set(id, resolve)) : copied(r !== false);
+    },
+    SUPPORTS_COPY: true,
+};
 export const ClipboardUtils = Clipboard;
 // Vencord's NavigationRouter: opens a channel or message through Phoenix's discord:// handler
 // (__native.navigate, core/js.cpp: only /channels/... paths with numeric ids). No history here,

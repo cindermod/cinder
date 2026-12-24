@@ -2,6 +2,7 @@
 //! this writes is byte for byte the one the Python scan writes.
 //!
 //! One module per group of finders; each ports the Python named in its header.
+pub mod clipboard;
 pub mod footer;
 pub mod gateway;
 pub mod misc;
@@ -114,6 +115,10 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rest_encode_body", "net", net::symbol),
     ("rest_future_poll", "net", net::symbol),
     ("rest_future_drop", "net", net::symbol),
+    // cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY): no Python finder, so they come
+    // after the symbols the Python scan also looks for.
+    ("clipboard_write", "clipboard", clipboard::symbol),
+    ("clipboard_item_new", "clipboard", clipboard::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -429,11 +434,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_89() {
+    fn symbols_are_unique_and_91() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 89);
+        assert_eq!(n.len(), 91);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 89);
+        assert_eq!(n.len(), 91);
     }
 }

@@ -7,8 +7,10 @@
 #include "core/notify.h"
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <atomic>
@@ -84,25 +86,46 @@ static bool spawn(const char* const* argv, int in_fd, int out_fd, pid_t* pid) {
     return rc == 0;
 }
 
-bool os_spawn(const char* const* argv, const std::string* input) {
-    int p[2] = {-1, -1};
-    if (input && pipe2(p, O_CLOEXEC) != 0) return false;
+bool os_spawn(const char* const* argv) {
     pid_t pid;
-    bool ok = spawn(argv, input ? p[0] : -1, -1, &pid);
-    if (input) {
-        close(p[0]);
-        if (ok) {
-            size_t done = 0;
-            while (done < input->size()) {
-                ssize_t n = write(p[1], input->data() + done, input->size() - done);
-                if (n <= 0) break;
-                done += (size_t)n;
-            }
+    if (!spawn(argv, -1, -1, &pid)) return false;
+    std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
+    return true;
+}
+
+// The exit status of a child, waited for at most ms (-1: a signal ended it, or it was still running and
+// is killed). The child has to be ours alone.
+static int wait_exit(pid_t pid, int ms) {
+    int st = 0;
+    for (int waited = 0;; waited += 10) {
+        pid_t r = waitpid(pid, &st, ms < 0 ? 0 : WNOHANG);
+        if (r == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        if (r < 0 && errno != EINTR) return -1;
+        if (ms >= 0 && waited >= ms) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &st, 0);
+            return -1;
         }
-        close(p[1]);
+        usleep(10 * 1000);
     }
-    if (ok) std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
-    return ok;
+}
+
+int os_feed(const char* const* argv, const std::string& input, int timeout_ms) {
+    // A file in memory, not a pipe: a program that doesn't read can't block the writer.
+    int in = memfd_create("cinder-input", MFD_CLOEXEC);
+    if (in < 0) return -1;
+    size_t done = 0;
+    while (done < input.size()) {
+        ssize_t n = write(in, input.data() + done, input.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(in); return -1; }
+        done += (size_t)n;
+    }
+    lseek(in, 0, SEEK_SET);
+    pid_t pid;
+    bool ok = spawn(argv, in, -1, &pid);
+    close(in);
+    return ok ? wait_exit(pid, timeout_ms) : -1;
 }
 
 std::string os_run(const char* const* argv, int* status) {
@@ -122,7 +145,7 @@ std::string os_run(const char* const* argv, int* status) {
     return out;
 }
 
-static bool have(const char* prog) {
+bool os_have(const char* prog) {
     const char* path = getenv("PATH");
     std::string p = path ? path : "/usr/bin:/bin";
     size_t a = 0;
@@ -137,20 +160,11 @@ static bool have(const char* prog) {
 }
 
 // ---------------------------------------------------------------- desktop helpers (os.h)
-bool os_clipboard_set(const std::string& text) {
-    bool wayland = getenv("WAYLAND_DISPLAY") != nullptr;
-    if (wayland && have("wl-copy")) { const char* a[] = {"wl-copy", nullptr}; return os_spawn(a, &text); }
-    if (have("xclip")) { const char* a[] = {"xclip", "-selection", "clipboard", nullptr}; return os_spawn(a, &text); }
-    if (have("xsel")) { const char* a[] = {"xsel", "--clipboard", "--input", nullptr}; return os_spawn(a, &text); }
-    vp_log("copy: no clipboard program (wl-copy, xclip or xsel)");
-    return false;
-}
-
 std::string os_pick_file_ex(bool save, const std::string& title, const std::string& name, const std::string& filter,
                             std::string& error) {
     int st = -1;
     std::string out;
-    if (have("zenity")) {
+    if (os_have("zenity")) {
         std::vector<std::string> args = {"zenity", "--file-selection", "--title=" + title};
         if (save) { args.push_back("--save"); args.push_back("--confirm-overwrite"); }
         if (!name.empty()) args.push_back("--filename=" + name);
@@ -159,7 +173,7 @@ std::string os_pick_file_ex(bool save, const std::string& title, const std::stri
         for (auto& x : args) a.push_back(x.c_str());
         a.push_back(nullptr);
         out = os_run(a.data(), &st);
-    } else if (have("kdialog")) {
+    } else if (os_have("kdialog")) {
         std::string start = name.empty() ? "." : name;
         const char* a[] = {"kdialog", "--title", title.c_str(), save ? "--getsavefilename" : "--getopenfilename",
                            start.c_str(), filter.empty() ? nullptr : filter.c_str(), nullptr};
@@ -205,7 +219,7 @@ bool notify_send_has_actions() {
 }  // namespace
 
 void cinder_notify(const std::string& title, const std::string& body, std::function<void()> on_click) {
-    if (!have("notify-send")) {
+    if (!os_have("notify-send")) {
         static std::once_flag once;
         std::call_once(once, [] { vp_log("notify: no notify-send (libnotify), notifications off"); });
         return;

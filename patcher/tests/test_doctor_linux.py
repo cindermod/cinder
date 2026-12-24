@@ -74,8 +74,9 @@ def test_reports_are_identical_and_read_only(home, monkeypatch, capsys):
     assert invoke(monkeypatch, capsys, "--share", "--doctor") == (0, text, "")
     assert "System: Linux" in text
     assert {"Cinder: 0.60.3+1291f79", "Discord: 2.0.101989", "Launcher: pass", "Discord found: pass",
-            "Runtime found: pass", "Scanner: fail", "Notifications: fail", "Clipboard: pass",
+            "Runtime found: pass", "Scanner: fail", "Notifications: fail",
             "Dialogs: pass", "Open links: pass"} <= set(text.splitlines())
+    assert "Clipboard" not in text   # copying needs no program: it is Phoenix's own
     assert {p: p.read_bytes() for p in home.iterdir()} == before
 
 
@@ -111,7 +112,7 @@ def test_checkout_ignores_stale_installer_record(home, monkeypatch, capsys):
     monkeypatch.delenv("WAYLAND_DISPLAY")
     code, text, err = invoke(monkeypatch, capsys, "--doctor", "--share")
     assert code == 0 and not err
-    assert {"Cinder: 0.60.3+1291f79", "Discord: unknown", "Clipboard: fail"} <= set(text.splitlines())
+    assert {"Cinder: 0.60.3+1291f79", "Discord: unknown", "Dialogs: fail"} <= set(text.splitlines())
 
 
 @pytest.mark.parametrize("args", [("--share",), ("--share=private",), ("--update", "--share"),

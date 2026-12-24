@@ -25,8 +25,14 @@ bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* m
 // Modification time, opaque but comparable for equality; false if the file does not exist.
 bool file_mtime(const fs::path& path, int64_t& mtime);
 
-// Text onto the system clipboard.
+// Text onto the system clipboard. done(ok, why) says whether it's there: before this returns on Windows
+// and macOS, later and from another thread on Linux. why: what the user can do about it, or "".
+#ifdef __linux__
+void clipboard_copy(const std::string& text, std::function<void(bool ok, std::string why)> done);
+#else
 bool clipboard_set(const std::string& text);
+inline void clipboard_copy(const std::string& text, std::function<void(bool ok, std::string why)> done) { done(clipboard_set(text), ""); }
+#endif
 // Whether one of this process's windows is the active one.
 bool app_focused();
 // Whether the pointer is over a window of this process: 1 yes, 0 no, -1 unknown.

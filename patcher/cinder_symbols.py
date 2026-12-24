@@ -330,7 +330,21 @@ GROUPS = [
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
     ]),
+    ("Clipboard: copying text the way Phoenix's own Copy items do (platform/linux/clipboard.cpp)", [
+        ("clipboard_write", "l", ""),
+        ("clipboard_item_new", "l", ""),
+    ]),
 ]
+
+# Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
+# (phxpatch.LINUX_SYMBOLS, linux_fields) is being retired and gets no new finders, so its maps lack
+# these: scanner/tests/oracle.py leaves them out of its comparison, and the registry tests
+# (patcher/tests/test_symbol_decls.py) check that these are exactly what the two scans differ by.
+LINUX_RUST_ONLY = (
+    "clipboard_write",
+    "clipboard_item_new",
+)
+LINUX_RUST_ONLY_FIELDS = ()
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
 DECLS = [d for _, ds in GROUPS for d in ds]

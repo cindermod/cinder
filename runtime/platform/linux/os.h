@@ -3,8 +3,6 @@
 // Each degrades to "not available" when the helper program or library is missing.
 #include <string>
 
-// Clipboard text through wl-copy (Wayland) or xclip / xsel (X11).
-bool os_clipboard_set(const std::string& utf8);
 // A file chosen in zenity's or kdialog's open dialog; "" when cancelled or no dialog program
 // (error says which).
 std::string os_pick_file(const std::string& title, std::string& error);
@@ -16,8 +14,12 @@ bool os_app_focused();
 // Image bytes (PNG, JPEG, GIF's first frame, BMP; WebP with the system's libwebp) to straight-alpha
 // RGBA, at most 4096 x 4096 (platform/linux/image.cpp). False for anything else.
 bool os_decode_image(const std::string& bytes, int& w, int& h, std::string& rgba);
-// Runs argv[0] with argv (PATH lookup), detached, without Cinder's preload; stdin gets `input`
-// when given. Returns false if it could not start.
-bool os_spawn(const char* const* argv, const std::string* input = nullptr);
+// Whether PATH has the program.
+bool os_have(const char* prog);
+// Runs argv[0] with argv (PATH lookup), detached, without Cinder's preload. False if it could not start.
+bool os_spawn(const char* const* argv);
+// Runs argv with `input` as its stdin and waits for it: its exit status, or -1 when it could not start,
+// was ended by a signal or took longer than timeout_ms (it is then killed).
+int os_feed(const char* const* argv, const std::string& input, int timeout_ms);
 // Runs argv and returns its stdout (exit status in *status, -1 if it could not start).
 std::string os_run(const char* const* argv, int* status);

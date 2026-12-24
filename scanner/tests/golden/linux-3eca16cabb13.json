@@ -348,6 +348,14 @@
     "rest_future_drop": {
       "rva": 407063961,
       "head": "0fb687f01e000085c0740e83f8037526"
+    },
+    "clipboard_write": {
+      "rva": 367917760,
+      "head": "488b8600030000488b8e08030000488b"
+    },
+    "clipboard_item_new": {
+      "rva": 367738752,
+      "head": "415653504889f34989feff1558ecdd04"
     }
   },
   "fields": {

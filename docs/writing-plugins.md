@@ -356,7 +356,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `insertTextIntoChatInputBox(text)` (adds the text at the end of the open message box; Vencord inserts at the cursor), `hasGuildFeature`, ... |
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
-| `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
+| `@utils/clipboard` | `copyToClipboard`, `copyWithToast` (its toast comes once the text is there; a copy that fails says so by itself). `copyToClipboard` and `Clipboard.copy` give `true` or `false`, on Linux a promise of it, so `await` them |
 | `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), ... |
 
 `RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through

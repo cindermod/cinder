@@ -790,10 +790,22 @@ JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     gateway_inject(std::move(frame));
     return JS_TRUE;
 }
+// copy(text, id): whether text is on the clipboard now, or null where that takes a moment (Linux):
+// then __cinder.copyDone(id, "1" or "", why) follows on the JS thread.
 JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
-    bool ok = plat::clipboard_set(arg_str(ctx, argv[0]));
-    return JS_NewBool(ctx, ok);
+    std::string id = argc > 1 ? arg_str(ctx, argv[1]) : "";
+    struct Copy { std::mutex mu; bool returned = false, answered = false, ok = false; };
+    auto c = std::make_shared<Copy>();
+    plat::clipboard_copy(arg_str(ctx, argv[0]), [c, id](bool ok, std::string why) {
+        std::lock_guard<std::mutex> lk(c->mu);
+        c->ok = ok;
+        c->answered = true;
+        if (c->returned) post([id, ok, why = std::move(why)] { call_cinder("copyDone", {id, ok ? "1" : "", why}); });
+    });
+    std::lock_guard<std::mutex> lk(c->mu);
+    c->returned = true;
+    return c->answered ? JS_NewBool(ctx, c->ok) : JS_NULL;
 }
 // DataStore: one JSON file, read once at startup and rewritten (atomically) on change.
 JSValue n_data_load(JSContext* ctx, JSValueConst, int, JSValueConst*) {

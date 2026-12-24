@@ -68,6 +68,7 @@ extern char** environ;
 #include "ui/themes.h"
 #include "core/context_menu.h"
 #include "core/inline_icons.h"
+#include "core/notify.h"
 #include "core/platform.h"
 #include "core/utf8_text.h"
 
@@ -578,6 +579,7 @@ constexpr size_t kLogLines = 500;
 std::mutex g_logv_mu;
 std::vector<std::string> g_logv;
 int g_logv_bottom = 0;   // builds left that scroll the viewer to its end (open, Refresh)
+std::atomic<const char*> g_log_copy{"Copy"};   // the Copy button's label: what came of the last click
 
 std::filesystem::path log_path() {
 #ifdef __APPLE__
@@ -644,6 +646,7 @@ std::string redact(const std::string& in) {
 }
 
 void logv_load() {
+    g_log_copy = "Copy";
     std::vector<std::string> lines;
     std::filesystem::path p = log_path();
 #ifndef __APPLE__
@@ -850,8 +853,14 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     case K_LOG_COPY: {
         std::string all;
         for (const auto& l : logv_snapshot()) { all += l; all += '\n'; }
-        bool ok = plat::clipboard_set(all);
-        vp_log("settings: copied %zu bytes of the log (%s)", all.size(), ok ? "ok" : "failed");
+        size_t size = all.size();
+        plat::clipboard_copy(all, [size](bool ok, std::string why) {   // (Linux: another thread, a moment later)
+            vp_log("settings: copied %zu bytes of the log (%s)", size, ok ? "ok" : "failed");
+            g_log_copy = ok ? "Copied" : "Couldn't Copy";
+            if (!ok) tell_user("Couldn't copy the log" + (why.empty() ? "" : ": " + why));
+            native_page_request_redraw();
+        });
+        redraw_after_change(app);
         return;
     }
     case K_PROFILE: {   // plugin: the credit
@@ -2236,7 +2245,7 @@ void logs_modal(DivBuf& root) {
         else for (auto it = lines.rbegin(); it != lines.rend(); ++it) add_label(l, pooled(*it), 12, 0, g_look.text);
         add_div(b, l);
     }, {{"cinder-logs-refresh", "Refresh", BV_SECONDARY, "Refresh", action(K_LOG_REFRESH)},
-        {"cinder-logs-copy", "Copy", BV_SECONDARY, "Copy", action(K_LOG_COPY)},
+        {"cinder-logs-copy", g_log_copy.load(), BV_SECONDARY, "Copy", action(K_LOG_COPY)},
         {"cinder-logs-open", "Open Log File", BV_SECONDARY, "File", action(K_OPEN, 0, 3)}});
     // Open at the end: once gpui has laid the list out (its max offset known), scroll to it.
     ScrollState& s = g_scrolls[kLogsModal];

@@ -14,6 +14,7 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("Plugin element sites", "Plugin element sites: plugin elements in Discord's UI (ui/ui_inject.cpp, mac ui_inject_mac.cpp)"),
     ("Plugin element clicks and message rows", "Plugin element clicks and message rows (ui/click_actions.cpp)"),
     ("Inline decorations", "Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)"),
+    ("Clipboard", "Clipboard: copying text the way Phoenix's own Copy items do (platform/linux/clipboard.cpp)"),
 ];
 
 /// Each Linux symbol (cinder_symbols.declared("l")) in declaration order: (name, its group in
@@ -108,4 +109,6 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("paint_svg", 10, false),
     ("paint_line", 10, false),
     ("text_align_x", 10, false),
+    ("clipboard_write", 11, false),
+    ("clipboard_item_new", 11, false),
 ];
