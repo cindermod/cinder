@@ -13,8 +13,7 @@
 
 import { Logger } from "@utils/Logger";
 import { RestAPI } from "@webpack/common";
-import { twoAccounts } from "cinder/accounts";
-import { accountGeneration } from "cinder/stores";
+import { accountCertain, accountGeneration } from "cinder/stores";
 
 import { settings } from ".";
 
@@ -96,6 +95,14 @@ class CinderSpotifyStore {
     prev() { return this._req("post", "/previous"); }
     next() { return this._req("post", "/next"); }
 
+    // Vencord: debounce((v: number) => SpotifyStore.setVolume(v)) from @shared/debounce (300 ms after the
+    // last change), so dragging sends one volume request, not one per step.
+    private volumeTimer: any = null;
+    setVolumeSoon(percent: number) {
+        clearTimeout(this.volumeTimer);
+        this.volumeTimer = setTimeout(() => this.setVolume(percent), 300);
+    }
+
     setVolume(percent: number) {
         const same = this.sameAccount();
         return this._req("put", "/volume", { volume_percent: Math.round(percent) }).then(() => {
@@ -165,6 +172,7 @@ class CinderSpotifyStore {
     private startOver() {
         if (this.gen === accountGeneration()) return false;
         this.gen = accountGeneration();
+        clearTimeout(this.volumeTimer);
         this.accountId = this.token = this.track = this.device = null;
         this.retryAt = this.idleUntil = this.commandAt = this.volume = this.mPosition = this._start = 0;
         this.isPlaying = this.shuffle = this.isSettingPosition = this.polling = false;
@@ -182,17 +190,17 @@ class CinderSpotifyStore {
         if (this.token && !force) return this.token;
         if (Date.now() < this.retryAt) return null;
         const same = this.sameAccount();
-        // While two accounts are connected, or one has just left, Phoenix may still ask as the other one
-        // (cinder/accounts.js): that would be the other one's Spotify. The next poll tries again.
-        if (twoAccounts()) return null;
+        // While an account signs in, two are connected or one has just left, Phoenix may ask as the other
+        // one: that would be the other one's Spotify. The next poll tries again.
+        if (!accountCertain()) return null;
         try {
             const { body: connections } = await RestAPI.get({ url: "/users/@me/connections" });
-            if (!same() || twoAccounts()) return null;
+            if (!same() || !accountCertain()) return null;
             const spotify = (connections ?? []).find((c: any) => c.type === "spotify" && !c.revoked);
             if (!spotify) { this.retryAt = Date.now() + NO_CONNECTION_RETRY_MS; return null; }
             this.accountId = spotify.id;
             const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${spotify.id}/access-token` });
-            if (!same() || twoAccounts()) return null;
+            if (!same() || !accountCertain()) return null;
             this.token = body?.access_token ?? null;
         } catch (e) {
             if (!same()) return null;
