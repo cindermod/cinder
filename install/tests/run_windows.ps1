@@ -3,8 +3,9 @@
 #   pwsh -File install/tests/run_windows.ps1 -Fixtures <OUT of make_fixtures.py> [-Shell powershell.exe] [-Out DIR] [-Quiet]
 # The screens, logs and homes go into a new folder run-<random> in the fixtures or in -Out (a new or
 # empty folder). Nothing is deleted: any folder may be named here by mistake.
+# -Only: just these runs, and no look at what they show.
 # -Quiet (GitHub, whose logs are public): one line per run, and of the checks only the wrong ones.
-param([Parameter(Mandatory)][string]$Fixtures, [string]$Shell = 'pwsh', [string]$Out, [switch]$Quiet)
+param([Parameter(Mandatory)][string]$Fixtures, [string]$Shell = 'pwsh', [string]$Out, [switch]$Quiet, [string[]]$Only)
 foreach ($f in 'scan-detail.txt', 'release', 'fixtures', 'home-windows') {
     if (-not (Test-Path -LiteralPath (Join-Path $Fixtures $f))) { "$Fixtures is not a folder make_fixtures.py filled (it has no $f)"; exit 2 }
 }
@@ -174,7 +175,20 @@ foreach ($from in $froms) { $t = $t.Replace($from, $to) }
 [IO.File]::WriteAllText($cutRecord, $t)
 Rename-Item -LiteralPath (Join-Path $cutHome 'AppData\Local\Cinder\app') 'app.old'
 $fail = 0
-foreach ($name in $runs.Keys) {
+$unknown = @($Only | Where-Object { $_ -and -not $runs.Contains($_) })
+if ($unknown.Count) { "there is no run named $($unknown -join ', ')"; exit 2 }
+$workFolders = Join-Path ([IO.Path]::GetTempPath()) 'cinder-install-*'
+# A run that doesn't end: what it started, and the last lines of its log, cleaned as install.ps1 does it (Clean-Log)
+$clean = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null).Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Clean-Log' }, $true)
+. ([scriptblock]::Create($clean.Extent.Text))
+function Write-Hanging($P, [string[]]$Before) {
+    Get-CimInstance Win32_Process -Filter "ParentProcessId=$($P.Id)" | ForEach-Object { "  | it started $($_.Name)" }
+    foreach ($d in Get-Item -Path $workFolders | Where-Object { $_.FullName -notin $Before }) {
+        Get-Content -LiteralPath (Join-Path $d.FullName 'install.log') -Tail 14 -ErrorAction SilentlyContinue | ForEach-Object { "  | $(Clean-Log $_)" }
+    }
+}
+foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
+    $there = @(Get-Item -Path $workFolders | ForEach-Object FullName)
     $screen = Join-Path $Out "$name.$shellName.screen.txt"
     $env:CINDER_TEST_SCREEN = $screen
     $env:CINDER_TEST_LOG = Join-Path $Out "$name.$shellName.log"
@@ -192,10 +206,11 @@ foreach ($name in $runs.Keys) {
     $null = $p.Handle
     # win-live replays the scan slowly on purpose (about 7 minutes on a busy Windows PowerShell 5.1)
     $limit = if ($name -eq 'win-live') { 600000 } else { 180000 }
-    if (-not $p.WaitForExit($limit)) { $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
+    if (-not $p.WaitForExit($limit)) { Write-Hanging $p $there; $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
     "{0,-18} exit {1}{2}" -f $name, $p.ExitCode, $(if (-not $Quiet) { "  $screen" })
     if ($p.ExitCode -ne 0) { $fail++ }
 }
+if ($Only) { exit $fail }
 # Has NAME TEXT... / Lacks NAME TEXT...: the screen a person saw (FILE: another file of the run).
 # Runs of spaces and line breaks count as one space: the checks hold however a paragraph wraps.
 function Screen-Text([string]$Name, [string]$File = 'screen') {
