@@ -77,7 +77,7 @@ def systems():
     details = [
         ('Windows (x64)', 'The reference build for plugin ratings. Theme files and settings backups work here.'),
         ('macOS (arm64)', 'Apple silicon. Settings and message menus work. Themes and editing a draft through a plugin are still missing.'),
-        ('Linux (x86-64)', 'Settings and themes work. Plugin context menus, slash commands and message decorations are still missing.')
+        ('Linux (x86-64)', 'Settings and themes work. So do slash commands and plugin items in context menus. Message decorations are still missing.')
     ]
     labels = {'✅': 'Primary', '⚠️': 'Partial', '➖': 'Planned'}
     return ''.join(f'<li><h3>{name}</h3><span>{labels[platforms[name]]}</span><p>{desc}</p></li>'

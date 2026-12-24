@@ -930,11 +930,11 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `colorString` are there as in Vencord.
 - `stickerToDraft(channelId)` (Cinder only): asked when you pick a sticker in the sticker picker and
   Discord would send it at once. Return `true` to put it in the message box instead, or nothing to
-  keep Discord's choice. Windows only for now (2.0.101989). JS has a 100 ms budget for the answer;
+  keep Discord's choice. Windows (2.0.101989) and Linux for now. JS has a 100 ms budget for the answer;
   without one the sticker is sent, so don't rely on it to keep something from being sent.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
-  `{ cancel: true }` keeps the message from being sent. On Windows at Enter it stays in the box
+  `{ cancel: true }` keeps the message from being sent. On Windows and Linux at Enter it stays in the box
   (the text, files and reply). A message that a listener cancels on the request (it reached the
   request without that Enter, or a listener cancels only there) is refused: the desktop core makes
   the request's body `{}`, which Discord turns down, so Phoenix shows the message as failed and none
@@ -958,7 +958,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.
-  As in Vencord, a send listener is called once per message. On Windows it runs at Enter, on what
+  As in Vencord, a send listener is called once per message. On Windows and Linux it runs at Enter, on what
   was typed, and its answer goes into the request. Enter can't see the reply target, stickers or
   files yet, so there `options.messageReference` and `options.stickerIds` read as none and
   `hasAttachments`/`hasStickers` as false. If the message turns out to have what a listener read

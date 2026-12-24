@@ -319,6 +319,31 @@ command (`/preview` and a bot's `/previewer`), Enter on the typed `/preview` run
 4. A bot command with an option that has choices: arrow keys and Enter choose the value.
 5. `/gif cat` + Enter, `@name` + Enter and `:smile` + Enter work as before.
 
+## 9. Linux
+
+`scanner/src/finders/composer.rs` finds the same functions in the Linux builds; the runtime code is the one Windows
+uses, with the System V registers. Addresses on 2.0.101989 (2.0.102170 has the same code, moved):
+
+| Symbol | Address | Known by |
+|---|---|---|
+| `submit_classify` | `0x173903e8` | the one caller of the function with panic Locations in `ops/submit.rs`, `outbox.rs` and `i18n.rs` |
+| `pane_send` (not a symbol) | `0xea26f44` | the caller of it that first looks at the picker's state, +0x980 |
+| `autocomplete_enter` | `0x140ae8f0` | what `pane_send` asks about the box, `lea rdi, [pane + 0x1a90]` (field `pane_composer`) |
+| `picker_enter`, `picker_move` | `0xea2cabc`, `0xea2c3aa` | entries 6 and 5 of the picker's table, whose entries are thunks here |
+| `entity_read_rich_text` | `0xb4c4a2d` | `Entity::read` with the RichTextState TypeId that `pane_send` compares |
+| `rich_text_set_text`, `entity_handle_clone`, `entity_weak_drop` | `0xe5d0cbc`, `0x1664fe10`, `0xc310120` | the calls of `reset_composer`'s closure |
+| `composer_sticker_draft` | `0x10ca996e` | it ends in `rule(source, text, len, uploads, stickers)`; the picker's caller passes 0, the autocomplete's 1 |
+| `gif_picker_chat_pick` | `0xea3c85c` | the caller of `submit_classify`'s other caller, with the insert closure on the flag's other way |
+
+The finder also reads `pane_send`'s jump table: outcome 3 has to go straight to the way out, and 4 to
+`f(pane, window, cx)` without a look at the rest of the outcome. Where one step has no answer or more than one, the
+symbol is missing and its hook stays off. `SmolStr::new` is not hooked on Linux (it makes every text): the character
+counter's number is changed at its one call (`char_counter_number_call`).
+
+Seen working in the real client with a made-up account on a local server: a command typed in full with the picker
+closed and with a row highlighted (it runs, the box is cleared, no request has its text), the arrow keys and Enter (the
+row is chosen), a cancelled message (kept in the box), inserted text, a picked sticker and a picked GIF.
+
 ## Reading and writing the message box (DraftStore, insertTextIntoChatInputBox)
 
 Done in `runtime/ui/ui_inject.cpp`, in the hook on the first chat bar builder (UI thread, during the
