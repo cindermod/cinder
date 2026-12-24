@@ -1847,7 +1847,7 @@ REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_un
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MILLIS}-[0-9]", f"settings.json.damaged-{MILLIS}-[1-9][0-9]",
               "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
-              "msglog.jsonl", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
+              "msglog.jsonl", "msglog.jsonl.old", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
               "errors.json", "user-plugins.json", "user-plugins.json.tmp", "import-vencord.json", "import-vencord.imported.json",
               "import-vencord.read.json", *(f"cinder-settings-before-import-{SECONDS}{n}.json{tmp}" for n in ("", "-[1-9]", "-[1-9][0-9]") for tmp in ("", ".tmp", f".tmp.{SIX}")),
               "vpcore.log", "vpcore.log.1", "launcher.log.1",

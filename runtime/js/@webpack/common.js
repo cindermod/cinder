@@ -128,6 +128,7 @@ export const useState = C.useState, useEffect = C.useEffect, useLayoutEffect = C
 export const useRef = C.useRef, useCallback = C.useCallback, useReducer = C.useReducer;
 
 // Discord's TextInput / TextArea: onChange gets the text (and the name). Drawn as Phoenix text fields.
+/** @param {{ value?: any, defaultValue?: any, onChange?: (text: string, name?: string) => void, placeholder?: string, name?: string, id?: string, type?: string, style?: Record<string, any> }} props */
 export function TextInput({ value, defaultValue, onChange, placeholder, name, id, type, style }) {
     return C.h("input", { type: type ?? "text", value, defaultValue, placeholder, name, id, style, onChange: e => onChange?.(e.currentTarget.value, name) });
 }

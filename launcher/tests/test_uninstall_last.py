@@ -524,11 +524,11 @@ def test_only_names_that_are_exactly_cinders_are_deleted(pc):
     hexes = "0123456789abcdef" * 2
     ours = ("launcher.json.tmp", "launcher.json.ab_d3fgh.tmp", "launcher-state.ab_d3fgh.tmp", f"update-request.json.1700000000.{hexes}.taking",
             f".log-{hexes}", "launcher.json.broken", "install.json.broken-1", "launcher.json.broken-999", "settings.json", "settings.json.tmp",
-            "datastore.json.bad-1700000000", "vpcore.log.1", "launcher.log.1")
+            "datastore.json.bad-1700000000", "msglog.jsonl", "msglog.jsonl.old", "vpcore.log.1", "launcher.log.1")
     theirs = ("launcher.json.mine.tmp", "launcher.json.my-notes.tmp", "launcher.json.AB_D4FGH.tmp", "launcher.json.bak", "launcher.json.broken-mine",
               "launcher.json.broken-0", "launcher.json.broken-1000", "update-request.json.mine.taking", ".log-notes.txt", f".log-{hexes}.txt",
               f".log-{hexes}0", "settings.json.bak", "settings.json.mine", "datastore.json.bad-mine", "datastore.json.bad-17000000001",
-              "msglog.jsonl.mine", "vpcore.log.mine", "vpcore.log.10")
+              "msglog.jsonl.mine", "msglog.jsonl.old.mine", "vpcore.log.mine", "vpcore.log.10")
     for name in ours + theirs:
         pc.put(name)
     assert pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1").startswith("+")
