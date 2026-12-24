@@ -2886,10 +2886,10 @@ def main():
     except ScanFailed as e:
         # (one line: the installer says the last one)
         if scan_failed(root, stamp(phoenix, runtime), e.why) >= FAIL_LIMIT:
-            log("the same as at the last start: remembered, Discord starts without Cinder until Discord or Cinder "
-                f"changes ({cinder_command(load_conf(root))} --retry scans again)")
+            print(f"{e.code}. The same as at the last start: remembered, Discord starts without Cinder until Discord or "
+                  f"Cinder changes ({cinder_command(load_conf(root))} --retry scans again)", file=sys.stderr)
         else:
-            log("the next start scans again")
+            print(f"{e.code}. The next start scans again", file=sys.stderr)
         return EXIT_SCAN_FAILED
     if a.scan_only or a.rescan:
         return EXIT_RELOCATED if relocated else 0
