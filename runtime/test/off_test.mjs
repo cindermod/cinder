@@ -139,6 +139,10 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
     const many = Array.from({ length: 7 }, (_, i) => ({ name: `P${i}`, protects: i === 6 ? "file names" : "" }));
     check("many: shortened, but what isn't protected is always named", offText(many),
         "This version of Discord broke P0, P1, P2, P3 and 3 more plugins, so they are off for now and come back by themselves. Not protected until then: file names (P6).");
+    check("a user plugin's name can't push the rest away", offText([{ name: `A\u202e${"\u200b".repeat(9)}${"\u0301".repeat(50)}${"x".repeat(500)}`, protects: "" }]),
+        `This version of Discord broke A${"\u0301".repeat(3)}${"x".repeat(56)}..., so it is off for now and comes back by itself.`);
+    const { shownName } = globalThis.__cinder;
+    check("... an ordinary one stays", ["ShowMe #1", "\u5f20\u4f1f", "\u{1f469}\u200d\u{1f4bb} 1\ufe0f\u20e3", "\u2800"].map(shownName), ["ShowMe #1", "\u5f20\u4f1f", "\u{1f469}\u200d\u{1f4bb} 1\ufe0f\u20e3", "?"]);
 }
 
 // core/broken.cpp refuses the symbols that Settings, Updater and NoTrack work with: every symbol of those groups in

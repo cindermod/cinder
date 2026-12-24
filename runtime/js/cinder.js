@@ -1195,7 +1195,7 @@
         try {
             if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
             const id = noticeId();
-            p.cinderDownText = `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`;
+            p.cinderDownText = `${shownName(p.name)} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`;
             p.cinderDownNotice = realFn("noticeShow") && N.noticeShow(id, p.cinderDownText, "", 4) ? id : 0;
             if (!p.cinderDownNotice) downNotified(p);
         } catch { }
@@ -1225,7 +1225,7 @@
         const name = p.name, again = !!p.cinderCut;
         if (again) {
             console.warn(`plugin ${name}: its start was cut off by the time budget again; what it protects isn't protected until it is switched off and on`);
-            try { if (realFn("toast")) N.toast(`${name} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
+            try { if (realFn("toast")) N.toast(`${shownName(name)} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
         } else console.warn(`plugin ${name}: its start was cut off by the time budget; started again`);
         p.cinderRedo = addTimer(() => {
             busy.add(name);
@@ -2160,8 +2160,16 @@
     // it is defined), but it meant to protect something, so it counts.
     const PROTECTS = { "file names": "file names", "message text": "message text", typing: "that you are typing",
         tracking: "your activity from Discord's analytics", activities: "what you play or listen to" };
+    // A user plugin's own words in one of Cinder's notes: no signs that can't be seen or that turn the text around, no towers
+    // of accents, and not so long that they push the note's own text away (as core/plugin_notes.h does on the pages).
+    const shownName = name => {
+        const clean = [...String(name).replace(/[\s\p{Cc}\u2800]+/gu, " ").replace(/(?!\u200c|\u200d|\ufe0f)[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+            .replace(/((?:\u200c|\u200d|\ufe0f){2})(?:\u200c|\u200d|\ufe0f)+/g, "$1").replace(/(\p{M}{3})\p{M}+/gu, "$1").trim()];
+        return clean.length > 60 ? clean.slice(0, 60).join("").trimEnd() + "..." : clean.join("") || "?";
+    };
+    const shownNames = ps => ps.slice(0, 5).map(p => shownName(p.name)).join(", ") + (ps.length > 5 ? ` and ${ps.length - 5} more` : "");
     const protectText = v => v === undefined || v === null || v === false ? ""
-        : (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : w).join(", ") || "something";
+        : (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : shownName(w)).join(", ") || "something";
     const protects = o => { try { return o ? protectText(byName.get(o)?.protects) : ""; } catch { return "something"; } };
     function checkProtects({ name, protects: v }) {   // (the log says what is wrong, not what the plugin wrote)
         const known = Object.keys(PROTECTS).map(w => `"${w}"`).join(", ");
@@ -2252,12 +2260,12 @@
             console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
             // A toast for what the user wrote only (a message stays in the box, to send again); a
             // typing or tracking request that is dropped says nothing on screen.
-            if (STOPPABLE.has(key)) stopToast(key, `${o} (protects ${what}) ${why}`, then);
+            if (STOPPABLE.has(key)) stopToast(key, `${shownName(o)} (protects ${what}) ${why}`, then);
             return true;
         }
         if (refusable(key)) {
             console.warn(`[${o}] http ${key}: ${why}; refused (an empty body, which Discord turns down), as ${o} protects ${what}`);
-            stopToast(key, `${o} (protects ${what}) ${why}`, then);
+            stopToast(key, `${shownName(o)} (protects ${what}) ${why}`, then);
             return true;
         }
         console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
@@ -2481,7 +2489,7 @@
             if (refusable(job.key)) {
                 const by = job.cancelledBy ?? job.fns[job.i]?.[3] ?? null;
                 console.warn(`[${by ?? who}] http ${job.key}: cancelled; refused (an empty body, which Discord turns down)`);
-                if (by) stopToast(job.key, `${by} cancelled it`);
+                if (by) stopToast(job.key, `${shownName(by)} cancelled it`);
                 idle(job);
                 return REFUSED;
             }
@@ -2656,7 +2664,7 @@
         host, openUrl, primaryIsCmd, CANCEL,
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
         // protects, and what to do when it failed or ran out of time (true: don't send).
-        protects, protectFailed, startOf,
+        protects, protectFailed, startOf, shownName,
         // A wait inside a request or at Enter that lets the timers of the plugins waited for run.
         waitHere,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
@@ -2725,7 +2733,7 @@
                     had = Math.min(list.length, 50);   // (somebody's Proxy can say any length)
                     for (let i = 0; i < had && out.length < NOTES; i++) {
                         const n = list[i], said = `${(typeof n === "string" ? n : n?.text) ?? ""}`.slice(0, 1000).replace(/\s+/g, " ").trim();
-                        if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(said)) continue;
+                        if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/u.test(said)) continue;
                         out[out.length] = said.length > NOTE_LENGTH ? said.slice(0, NOTE_LENGTH - 3).replace(/[\ud800-\udbff]$/, "") + "..." : said;
                     }
                 } catch { return null; }
@@ -2933,21 +2941,21 @@
         },
         // A presence went out as it came (core/js.cpp): the hook wasn't in yet, or couldn't change it.
         presenceUnchecked() {
-            const names = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")).map(p => p.name).join(", ");
+            const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")), names = who.map(p => p.name).join(", ");
             if (!names) return;
             console.warn(`presence: sent before ${names} could check it`);
-            try { if (realFn("toast")) N.toast(`${names} couldn't check your activity this time, so others may see it. It is checked again with your next change of status or activity.`, "failure"); } catch { }
+            try { if (realFn("toast")) N.toast(`${shownNames(who)} couldn't check your activity this time, so others may see it. It is checked again with your next change of status or activity.`, "failure"); } catch { }
         },
         // The core left the activities out of a presence (see "HOLD"). Said once. They come with the next presence that is
         // checked; Cinder can't send one by itself yet.
         presenceHeld() {
             const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2"));
             const late = who.filter(p => !p.started);
-            const names = (late.length ? late : who).map(p => p.name).join(", ");
+            const said = late.length ? late : who, names = said.map(p => p.name).join(", ");
             console.warn(`presence: ${names} ${late.length ? "hadn't started" : "failed or took too long"}; the activities were left out`);
             if (heldTold || !names) return;
             heldTold = true;
-            try { if (realFn("toast")) N.toast(`Others see no activity of yours yet: ${names} wasn't ready to check it. It shows with your next change of status or activity.`, "failure"); } catch { }
+            try { if (realFn("toast")) N.toast(`Others see no activity of yours yet: ${shownNames(said)} wasn't ready to check it. It shows with your next change of status or activity.`, "failure"); } catch { }
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
@@ -3061,7 +3069,7 @@
                 try { own = p.refuseSend; } catch (e) {
                     tellUnread(p, "refuseSend", e);
                     if (!protects(p.name)) continue;
-                    stopToast("req:POST /channels/:id/messages", `${p.name} (protects ${protects(p.name)}) can't be read`, SWITCH_OFF);
+                    stopToast("req:POST /channels/:id/messages", `${shownName(p.name)} (protects ${protects(p.name)}) can't be read`, SWITCH_OFF);
                     return true;
                 }
                 if (typeof own !== "function") continue;

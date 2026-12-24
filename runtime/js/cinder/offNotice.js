@@ -6,7 +6,7 @@ import { FluxDispatcher } from "@webpack/common";
 import { NoticeColors, showNotice } from "@api/Notices";
 
 const N = globalThis.__native;
-const host = globalThis.__cinder.host;
+const { host, shownName } = globalThis.__cinder;
 
 function told(key) {
     try {
@@ -16,9 +16,9 @@ function told(key) {
 }
 const list = names => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
-const names = off => list(off.length > 5 ? [...off.slice(0, 4).map(p => p.name), `${off.length - 4} more plugins`] : off.map(p => p.name));
+const names = off => list(off.length > 5 ? [...off.slice(0, 4).map(p => shownName(p.name)), `${off.length - 4} more plugins`] : off.map(p => shownName(p.name)));
 const open = off => {
-    const all = off.filter(p => p.protects).map(p => `${p.protects} (${p.name})`);
+    const all = off.filter(p => p.protects).map(p => `${p.protects} (${shownName(p.name)})`);
     return all.length ? ` Not protected until then: ${list(all)}.` : "";
 };
 
