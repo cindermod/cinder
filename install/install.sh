@@ -1329,9 +1329,10 @@ script_asset() {
    a_url=${CINDER_BASE_URL%/}/$(printf '%s' "$rec" | cut -f8)
 }
 
-# compat BUILD: sets cp_status (ok, partial, unlisted) and cp_cinder for this os-arch.
+# compat BUILD: sets cp_status (ok, partial, bad, unlisted) and cp_cinder for this os-arch. BUILD: the version, or for
+# a Discord this script didn't download the id its binary carries (linux_phoenix_build).
 compat() {
-   rec=$(awk -F'\t' -v k="$osarch" -v v="$1" '$1 == "compat" && $2 == k && $3 == v' "$man" | head -n 1)
+   rec=$(awk -F'\t' -v k="$osarch" -v v="$1" '$1 == "compat" && $2 == k && ($3 == v || (v != "" && v != "-" && $7 == v))' "$man" | head -n 1)
    if [ -n "$rec" ]; then
       cp_status=$(printf '%s' "$rec" | cut -f4) cp_cinder=$(printf '%s' "$rec" | cut -f5)
    else
@@ -1364,6 +1365,7 @@ supported() {
    compat "$1"
    case $cp_status in
       ok | partial) version_ge "$release" "$cp_cinder" ;;
+      bad) return 1 ;;
       *) [ "$cp_unlisted" = try ] ;;
    esac
 }
@@ -1416,21 +1418,66 @@ own_channel() {
 # A JSON string or number field from a flat object (Discord's manifest is small and regular).
 json_field() { sed -n "s/.*\"$1\": *\"\{0,1\}\([^\",}]*\).*/\1/p" | head -n 1; }
 
-# phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first. For
+# Linux: Discord stops every build of its new app 14 days after it was made (patcher/linux_discord.py reads the same).
+DISCORD_LIFE=1209600 DISCORD_SOON=259200
+
+now_secs() { if [ -n "$dry_run" ] && [ -n "${CINDER_TEST_NOW:-}" ]; then printf '%s' "$CINDER_TEST_NOW"; else date +%s; fi; }
+
+# discord_end BINARY: when it stops connecting (seconds since 1970); fails when the file doesn't say. The build leaves
+# its release name, when it was packaged (ms), its commit and its date (s) in one string; else the date as text.
+discord_end() {
+   de=$(LC_ALL=C grep -a -o -E -m 1 'discord-desktop-phoenix@[0-9A-Za-z.+-]{5,80}g[0-9a-f]{7}(\+integrated)?[0-9]{13}[0-9a-f]{40}([0-9]{10})?' "$1" 2>/dev/null | head -n 1)
+   [ -n "$de" ] || return 1
+   de_s=$(printf '%s' "$de" | sed -n 's/.*g\([0-9a-f]\{7\}\)\(+integrated\)\{0,1\}[0-9]\{13\}\1[0-9a-f]\{33\}\([0-9]\{10\}\)$/\3/p')
+   if [ -z "$de_s" ]; then
+      de_h=$(printf '%s' "$de" | sed -n 's/.*g\([0-9a-f]\{7\}\)\(+integrated\)\{0,1\}[0-9]\{13\}\1[0-9a-f]\{33\}$/\1/p')
+      [ -n "$de_h" ] || return 1
+      de_t=$(LC_ALL=C grep -a -o -E -m 1 -e "-dev\.[0-9]{14}\.g$de_h" "$1" 2>/dev/null | head -n 1 |
+         sed 's/^-dev\.\(....\)\(..\)\(..\)\(..\)\(..\)\(..\).*/\1-\2-\3 \4:\5:\6/')
+      [ -n "$de_t" ] && de_s=$(date -u -d "$de_t" +%s 2>/dev/null) || return 1
+   fi
+   printf '%s' "$((de_s + DISCORD_LIFE))"
+}
+
+# discord_ends_soon: Linux: the Discord there is ($phx) has ended or does within three days. Without a date in it, the
+# day this script downloaded it counts.
+discord_ends_soon() {
+   if ds=$(discord_end "$phx"); then [ $((ds - $(now_secs))) -le $DISCORD_SOON ]
+   else [ -n "$phx_owned" ] && [ -n "$(find "$phx_owned/.cinder-phoenix" -mtime +10 2>/dev/null)" ]; fi
+}
+
+# discord_until: a sentence on when the Discord there is stops connecting, or nothing.
+discord_until() {
+   [ "$os" = linux ] && [ -n "$phx" ] && du=$(discord_end "$phx") || return 0
+   du_day=$(LC_ALL=C date -d "@$du" '+%-d %B %Y' 2>/dev/null) || return 0
+   if [ "$du" -gt "$(now_secs)" ]; then printf ' This Discord works until %s.' "$du_day"
+   else printf ' This Discord ended on %s and no longer connects.' "$du_day"; fi
+   if [ -z "$phx_owned" ] && discord_ends_soon; then printf " Cinder didn't install it: get a newer one where you got this one."; fi
+}
+
+# phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first, unless it
+# ends within three days: then last, and not at all once it has ended. For
 # --update only the latest build of the user's own channel, else every channel's. $po_wrong: the channels Discord
 # answered for with a package of another one, which is never taken.
 phoenix_offers() {
-   offers=$work/offers po_wrong=
+   offers=$work/offers po_wrong= po_late=$work/offers-late
    : >"$offers"
+   : >"$po_late"
    po_channels=${channel:-stable ptb canary}
    [ "$action" = update ] && po_channels=$(own_channel)
    case $os in linux) plat=linux ;; macos) plat=osx ;; esac
    case $arch in x86_64) cdn_arch=x64 ;; *) cdn_arch=arm64 ;; esac
    awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k { print ($7 == 1 ? 0 : 1) "\t" $0 }' "$man" | sort -n | cut -f2- |
-      while IFS='	' read -r _ _ v size sha url _; do
+      while IFS='	' read -r _ _ v size sha url _ built _; do
          discord_url_ok "$url" || { passed_over "Phoenix $v" "$url"; continue; }
          supported "$v" && ok=1 || ok=0
-         printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" "$(url_channel "$url")" >>"$offers"
+         po_to=$offers
+         case ${built:-0} in 0 | *[!0-9]*) ;; *)
+            po_left=$((built + DISCORD_LIFE - $(now_secs)))
+            if [ "$po_left" -le 0 ]; then vlog "Phoenix $v has ended: not offered"; continue; fi
+            [ "$po_left" -gt $DISCORD_SOON ] || po_to=$po_late ;;
+         esac
+         printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" "$(url_channel "$url")" >>"$po_to"
       done
    for ch in $po_channels; do
       j=$work/latest-$ch.json
@@ -1446,7 +1493,13 @@ phoenix_offers() {
       if supported "$v"; then t="supported by Cinder $release" ok=1; else t="not tested with Cinder yet" ok=0; fi
       printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s|%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" "$ch" >>"$offers"
    done
+   while IFS= read -r line; do
+      cut -d'|' -f2 "$offers" | grep -qx "$(printf '%s' "$line" | cut -d'|' -f2)" || printf '%s\n' "$line" >>"$offers"
+   done <"$po_late"
 }
+
+# stable_offer: the first line in $offers of a stable build, else $keep: never another channel unasked.
+stable_offer() { awk -F'|' -v keep="$keep" '$7 == "stable" { print NR; f = 1; exit } END { if (!f) print keep }' "$offers"; }
 
 # Phoenix installs: sets phx (binary or app), phx_version, phx_owned (folder this script made), phx_how.
 find_phoenix() {
@@ -1886,7 +1939,9 @@ do_install() {
    # (with no Discord app there, there is something to do: choose_phoenix)
    if [ -n "$same_cinder" ] && [ -n "$phx" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! maybe_newer; }; then
       section "Up to date"
-      say "  Cinder $release_build is installed${phx_owned:+ and Phoenix $phx_version is the tested build}."
+      ut_what=
+      [ -z "$phx_owned" ] || { compat "$phx_version"; case $cp_status in ok | partial) ut_what=" and Phoenix $phx_version is a tested build" ;; *) ut_what=" with Phoenix $phx_version" ;; esac; }
+      say "  Cinder $release_build is installed$ut_what.$(discord_until)"
       return 0
    fi
 
@@ -1897,7 +1952,7 @@ do_install() {
    fi
    if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
       section "Up to date"
-      say "  Cinder $release_build is installed, and no newer Discord build for it was found."
+      say "  Cinder $release_build is installed, and no newer Discord build for it was found.$(discord_until)"
       return 0
    fi
    if [ -z "$mode" ]; then
@@ -2014,10 +2069,12 @@ pinned_newer() {
 }
 
 # maybe_newer: is a look for another Discord build worth it? The release names tested builds of stable only, so
-# --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports).
+# --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports), and
+# on Linux also about stable once the app there is about to end.
 maybe_newer() {
    pinned_newer && return 0
-   [ "$action" = update ] && [ "$(own_channel)" != stable ]
+   [ "$action" = update ] || return 1
+   [ "$(own_channel)" != stable ] || { [ "$os" = linux ] && discord_ends_soon; }
 }
 
 # newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
@@ -2064,7 +2121,7 @@ choose_phoenix() {
       [ -z "$cp_switch" ] || cp_cur=0
       pick=$(newest_offer "$cp_cur")
    elif [ -n "$channel" ] || [ -n "$verbose" ]; then
-      cp_line=1   # with --channel ptb or canary, that channel's build
+      cp_line=$(stable_offer)   # with --channel ptb or canary, that channel's build
       if [ -n "$channel" ] && [ "$cp_own" != stable ]; then
          cp_line=$(awk -F'|' -v own="$cp_own" -v keep="$keep" '$7 == own { print NR; f = 1; exit } END { if (!f) print keep }' "$offers")
       fi
@@ -2084,8 +2141,9 @@ choose_phoenix() {
       fi
       menu pick "$cp_line" "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
    else
-      pick=1   # the build this release was tested with (phoenix_offers lists it first)
-      vlog "Phoenix build: $(sed -n 1p "$offers" | cut -d'|' -f1)"
+      pick=$(stable_offer)   # the build this release was tested with, or Discord's newest once that one is about to end
+      [ "$pick" != "$keep" ] || [ -n "$phx" ] || die "Discord named no stable build of its new app for $osarch, and this release knows none that still works. Nothing was changed. Try again later"
+      vlog "Phoenix build: $(sed -n "${pick}p" "$offers" | cut -d'|' -f1)"
    fi
    if [ "$pick" = "$keep" ]; then
       if grep -q "|$cp_own\$" "$offers"; then cp_why="Cinder $release does not support a current $cp_name build yet"
@@ -2822,7 +2880,10 @@ remove_owned_phoenix() {
    if [ "$os" = linux ]; then
       cinders_phoenix "$1" || { echo "$1 has no Cinder marker, or is a link; left alone"; return 0; }
       # (the marker last: without it a second try would not touch the folder)
-      act rm -rf "$(phoenix_stage "$1")" "$(phoenix_package "$1")" &&
+      # (patcher/linux_discord.py keeps a new app and the last one beside it)
+      ro_near=$(dirname "$1")/.$(basename "$1").cinder-next
+      if cinders_phoenix "$1.old"; then act rm -rf "$1.old"; fi
+      act rm -rf "$(phoenix_stage "$1")" "$(phoenix_package "$1")" "$ro_near" "$ro_near".* &&
          act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1"
    else
       m=$(dirname "$1")/.cinder-phoenix
@@ -2886,8 +2947,9 @@ do_check_update() {
    arch_from_phoenix
    current=$(discord_build_now)
    offered=
-   if [ -n "$phx_owned" ]; then
-      # Cinder's own Phoenix only changes when this script installs a build: ask Discord what is new.
+   # (from the Linux launcher only what is installed counts: patcher/linux_discord.py looks for new builds)
+   if [ -n "$phx_owned" ] && ! { [ -n "${CINDERLAUNCH_CHECKED:-}" ] && [ "$os" = linux ] && [ -f "$state_dir/app/patcher/linux_discord.py" ]; }; then
+      # Cinder's own Phoenix changes when this script installs a build: ask Discord what is new.
       channel=
       channel=$(own_channel)
       phoenix_offers

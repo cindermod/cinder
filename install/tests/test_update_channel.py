@@ -68,6 +68,67 @@ def test_a_stable_user_gets_the_tested_build_not_a_newer_ptb_or_canary(tmp_path,
     assert build(tmp_path, os_=os_, latest=NEWER, phx_channel=had) == ("2.0.200 pinned", ["stable"])
 
 
+MADE = 1_800_000_000          # when Discord made the build that is there, and a day in seconds
+DAY = 86400
+
+
+def dated(tmp_path, days, made=MADE, late="", built="", **given):
+    """build() with a Discord made on MADE, on that day plus days."""
+    commit = "c0d81041bf775f11344619a0a49b349730ca8673"
+    text = f"\0discord-desktop-phoenix@2.0.20270115080000.105+g{commit[:7]}{made}000{commit}" + (f"{made}07e1" if not late else late)
+    (tmp_path / "discord").write_bytes(b"\x7fELF" + text.encode() + b"\0")
+    if built:
+        given["tail"] = 'sed -i "/^phoenix/s/\\$/\t' + str(built) + '/" man\n' + given.get("tail", "do_install")
+    return build(tmp_path, phx=str(tmp_path / "discord"), dry_run="1", CINDER_TEST_NOW=str(int(MADE + days * DAY)),
+                 **({"phx_version": "2.0.200", "installed_version": "0.9.0+new"} | given))
+
+
+def test_stable_is_looked_for_once_the_app_is_about_to_end(tmp_path):
+    new = {"latest": {"stable": "2.0.250"}}
+    assert dated(tmp_path, 10, **new) == ("Up to date", [])
+    for days in (11.5, 14.5):
+        assert dated(tmp_path, days, **new)[0] == "2.0.250 stable", days
+    late = " -dev.20270115080000.gc0d8104"                       # (the date only as text)
+    assert dated(tmp_path, 11.5, late=late, **new)[0] == "2.0.250 stable" and dated(tmp_path, 10, late=late, **new)[0] == "Up to date"
+    assert dated(tmp_path, 11.5, latest={"stable": "2.0.200"})[0] == "Up to date"
+    # on a Mac Discord isn't asked, and an app of the user's own is left alone
+    (tmp_path / "asked").unlink()
+    assert dated(tmp_path, 14.5, os_="macos", **new) == ("Up to date", [])
+    assert dated(tmp_path, 14.5, phx_owned="", phx_channel="", **new) == ("Up to date", [])
+
+
+def test_it_says_until_when_the_app_works(tmp_path):
+    out = dated(tmp_path, 1, tail='say() { echo "$1"; }\ndo_install')[0]
+    assert "is a tested build. This Discord works until 29 January 2027." in out or "until 28 January 2027." in out, out
+    out = dated(tmp_path, 15, phx_owned="", phx_channel="", tail='say() { echo "$1"; }\ndo_install')[0]
+    assert "no longer connects" in out and "where you got this one" in out
+
+
+def test_a_new_install_never_gets_a_build_that_is_about_to_end(tmp_path):
+    first = {"action": "install", "phx_owned": "", "phx_version": "", "phx_channel": "", "latest": {"stable": "2.0.250", "ptb": "2.0.300"},
+             "tail": "phx=; do_install"}
+    for days, want in ((1, "2.0.200 pinned"), (11.5, "2.0.250 stable"), (15, "2.0.250 stable")):
+        assert dated(tmp_path, days, built=MADE, **first)[0] == want, days
+    (tmp_path / "latest-of-stable").unlink()                      # Discord doesn't answer for stable: the pin while it works
+    first["latest"] = {"ptb": "2.0.300"}
+    assert dated(tmp_path, 11.5, built=MADE, **first)[0] == "2.0.200 pinned"
+    assert "named no stable build" in dated(tmp_path, 15, built=MADE, stopped=True, **first)[0]      # not PTB instead
+
+
+RID = "2.0.20270115080000.105"
+
+
+@pytest.mark.parametrize("name", ["2.0.200", RID])
+def test_a_bad_build_is_not_supported_by_whichever_name(tmp_path, name):
+    ask = ('printf "unlisted\tlinux-x86_64\ttry\ncompat\tlinux-x86_64\t2.0.200\t%s\t%s\t0\t' + RID + '\n" $status $min >man\n'
+           f'supported "{name}" && echo yes || echo no')
+    for status, min_, want in (("bad", "-", "no"), ("ok", "0.9.0", "yes"), ("ok", "0.9.1", "no")):
+        assert build(tmp_path, status=status, min=min_, tail=ask)[0] == want, (status, min_)
+    # other builds aren't it, and an older manifest has no such field
+    assert build(tmp_path, status="bad", min="-", tail=ask.replace(f'"{name}"', '"2.0.1"'))[0] == "yes"
+    assert build(tmp_path, status="bad", min="-", tail=ask.replace("\t0\t" + RID, "\t0").replace(f'"{name}"', f'"{RID}"'))[0] == "yes"
+
+
 def test_an_untested_build_of_the_own_channel_stays_allowed(tmp_path):
     assert build(tmp_path, latest=NEWER | {"stable": "2.0.250"})[0] == "2.0.250 stable"
 
