@@ -576,7 +576,9 @@ def a_launcher(root):
     """What `cinder` is after an install with this data folder."""
     conf = dict.fromkeys(("python", "cli", "phoenix", "runtime"), "/x")
     with tempfile.TemporaryDirectory() as t, contextlib.redirect_stderr(io.StringIO()):
-        return open(linux.write_launcher(dict(conf, launcher=os.path.join(t, "cinder")), root)).read()
+        launcher = os.path.join(t, "cinder")
+        linux.write_launcher({**conf, "launcher": launcher}, root)
+        return open(launcher).read()
 
 
 # What can be the `cinder` that an uninstall finds: its text, and whether it goes (linux.json names it, linux.json is lost).
