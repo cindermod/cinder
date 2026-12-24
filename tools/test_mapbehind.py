@@ -246,7 +246,7 @@ def run_main(monkeypatch, tmp_path, rows, *more, signed=lambda *a: None):
     """release.main with everything but the map check stood in for. Returns (exit code, whether a draft was made)."""
     drafts, plan = [], {"assets": [{"name": n} for n in WIN], "version": "0.60.0"}
     monkeypatch.setenv("GITHUB_TOKEN", "made_up")
-    for name, stand_in in (("default_branch", lambda *a: "main"), ("build", lambda a: plan), ("print_plan", lambda *a: None),
+    for name, stand_in in (("fetch_release_branch", lambda *a: "main"), ("build", lambda a: plan), ("print_plan", lambda *a: None),
                            ("override_problems", lambda a: []), ("use_signed_options", lambda a: None), ("add_signed", signed), ("local_problems", lambda *a: []), ("remote_problems", lambda *a: []),
                            ("make_draft", lambda *a: drafts.append(1) or ({"html_url": "made-up"}, []))):
         monkeypatch.setattr(release, name, stand_in)
