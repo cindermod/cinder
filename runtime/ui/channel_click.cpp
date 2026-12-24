@@ -7,6 +7,8 @@
 //   row:   the channel's id, u64 at +0x20
 //   event: u8 at +0x2e is 2 for a click that is not the mouse's (Enter, Space, a screen reader's
 //          click action), else the mouse's, with its click count, u64 at +0x08
+// Linux: the same function and layouts; the scanner finds it by the closure that calls it and checks
+// both layouts in the code (scanner/src/finders/lists.rs), so no build has to be listed.
 // It only borrows both, so when a plugin prevents the click it is simply not run: the channel is not
 // opened or joined and nothing is left over. Buttons in the row (chat, invite, settings), links,
 // notifications and search do not come through here.
@@ -57,6 +59,7 @@ void __fastcall click_hook(void* window, void* app, const uint8_t* row, const ui
     g_orig(window, app, row, event);
 }
 
+#ifndef __linux__
 // The builds the click was compared on (phxpatch._channel_list_click, test_build_scans.py).
 constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
 
@@ -65,12 +68,15 @@ bool checked_build(const char* build) {
         if (strcmp(build, b) == 0) return true;
     return false;
 }
+#endif
 
 }  // namespace
 
 bool channel_click_install() {
+#ifndef __linux__
     const char* build = cinder_build();
     if (!checked_build(build)) { vp_log("channel click: off, not compared on %s", *build ? build : "this build"); return false; }
+#endif
     uint8_t* fn = cinder_symbol_opt("channel_list_click");
     if (!fn) { vp_log("channel click: not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&click_hook, (void**)&g_orig);
