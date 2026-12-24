@@ -103,6 +103,8 @@ const SYNTAX = [
 export function troubleText({ kind, text = '', line }) {
   const where = line ? `Look at line ${line}. ` : '';
   if (kind === 'stopped') return 'It never stops, so we ended it after 2 seconds. Look at your loop.';
+  if (kind === 'memory') return 'The browser ran out of memory. Reload the page, your code is saved.';
+  if (kind === 'slow') return 'The made-up Discord didn’t start in time. Reload the page, your code is saved.';
   if (kind === 'empty') return 'There is no plugin in the code yet. It has to start with export default definePlugin({ and end with }).';
   if (kind === 'kept') return 'The plugin isn’t handed over. Write export default in front of definePlugin({.';
   if (kind === 'syntax') return `The code can’t be read yet. ${where}${SYNTAX.find(([pattern]) => pattern.test(text))[1]}`;

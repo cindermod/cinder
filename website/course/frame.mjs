@@ -26,7 +26,7 @@ function script(LIMIT, START) {
     clock = setTimeout(() => {
       const quiet = now?.type === 'ping';
       if (quiet) now = null;
-      stop('stopped');
+      stop(now?.type === 'load' && !now.sent ? 'slow' : 'stopped');
       if (quiet) port.postMessage({ stopped: true });
     }, ms);
   }
@@ -57,6 +57,7 @@ function script(LIMIT, START) {
       if (data.up && now && !now.sent) {
         now.sent = true;
         limit(LIMIT);
+        port.postMessage({ id: now.id, within: LIMIT + 2000, kind: 'stopped' });
         mine.postMessage(now);
         beat = setInterval(() => {
           if (now) return;
@@ -92,8 +93,11 @@ function script(LIMIT, START) {
     if (port || event.source !== parent) return;
     port = event.ports[0];
     engine = blob(event.data);
+    port.postMessage({ open: true });
     port.onmessage = ({ data }) => {
-      if (data.type === 'load') return start(data);
+      const loads = data.type === 'load';
+      port.postMessage({ id: data.id, within: (loads ? START : LIMIT) + 1000, kind: loads ? 'slow' : 'stopped' });
+      if (loads) return start(data);
       if (!worker) return port.postMessage({ id: data.id, error: { kind: 'stopped' } });
       if (now && now.type !== 'ping') reply({ error: { kind: 'replaced' } });
       now = data;

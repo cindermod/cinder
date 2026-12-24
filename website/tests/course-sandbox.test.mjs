@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test, { after, before } from 'node:test';
 import { buildEngine } from '../course/build.mjs';
+import { troubleText } from '../course/course.mjs';
 import { plain } from '../course/runner.mjs';
 import { browserPath, openBrowser, serve } from './browser.mjs';
 
@@ -143,14 +144,75 @@ test('an endless loop ends, and the page stays alive', { skip, timeout: 60000 },
   assert.equal((await load(plugin(''))).plugin.name, 'Out', 'and it runs again');
 });
 
+test('a plugin that stops a message keeps running', { skip, timeout: 30000 }, async () => {
+  await load(plugin('globalThis.seen = (globalThis.seen ?? 0) + 1; if (message.content === "no") return { cancel: true }; message.content = String(seen);'));
+  assert.equal((await send('no')).stopped, true);
+  assert.equal((await send('hi')).text, '2');
+});
+
 test('a worker that floods the page is ended, with the reason', { skip, timeout: 60000 }, async () => {
-  for (const body of ['for (;;) postMessage({ id: -1, toasts: ["x"] });', 'const a = []; for (;;) a.push(new Array(1000).fill(1));']) {
-    await load(plugin(body));
-    const start = Date.now();
-    assert.equal((await send('hi')).error.kind, 'stopped');
-    assert.ok(Date.now() - start < 8000);
-  }
+  await load(plugin('for (;;) postMessage({ id: -1, toasts: ["x"] });'));
+  const start = Date.now();
+  assert.equal((await send('hi')).error.kind, 'stopped');
+  assert.ok(Date.now() - start < 8000);
   assert.equal((await load(plugin(''))).plugin.name, 'Out');
+});
+
+test('a frame that does not open gets one more try, then an honest answer', { skip, timeout: 60000 }, async () => {
+  const good = JSON.stringify(plugin(''));
+  const { again, never, after } = await browser.run(`(async () => {
+    const { set, ...rest } = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'srcdoc');
+    let broken = 1;
+    const srcdoc = (set) => Object.defineProperty(HTMLIFrameElement.prototype, 'srcdoc', { ...rest, set });
+    srcdoc(function (text) { set.call(this, broken-- > 0 ? 'nothing' : text); });
+    const one = make(await (await fetch('/engine.js')).text());
+    const again = await one.load(${good});
+    one.close();
+    broken = 2;
+    const both = await Promise.all([one.load(${good}), one.send('hi')]);
+    broken = 0;
+    const after = await one.load(${good});
+    one.close();
+    srcdoc(set);
+    return { again, never: both.map(({ error }) => error?.kind), after };
+  })()`);
+  assert.equal(again.plugin?.name, 'Out');
+  assert.deepEqual(never, ['memory', 'memory']);
+  assert.equal(after.plugin?.name, 'Out');
+  assert.match(troubleText({ kind: 'memory' }), /out of memory.*code is saved/);
+});
+
+test('a frame that is gone is noticed', { skip, timeout: 60000 }, async () => {
+  // The page keeps the empty place of a frame that the browser has ended.
+  const gone = `document.querySelectorAll('iframe').forEach((frame) => (frame.srcdoc = 'gone')), new Promise((r) => setTimeout(r, 300))`;
+  await load(plugin(''));
+  await browser.run(gone);
+  assert.equal((await send('hi')).error.kind, 'memory', 'not blamed on the code');
+  assert.equal((await load(plugin(''))).plugin?.name, 'Out');
+  await browser.run(gone);
+  assert.equal((await load(plugin(''))).plugin?.name, 'Out', 'loading tries again by itself');
+});
+
+test('after code that ate the memory, the next loads get an answer', { skip, timeout: 170000 }, async () => {
+  // This browser gets little memory, so that the code runs into the limit and not the computer.
+  const small = await openBrowser('--js-flags=--max-old-space-size=256');
+  try {
+    await small.call('Page.navigate', { url: server.address });
+    await small.until("location.protocol === 'http:' && document.readyState === 'complete'");
+    await small.run(`(async () => {
+      const { createRunner } = await import('/runner.mjs');
+      globalThis.runner = createRunner(await (await fetch('/engine.js')).text());
+    })()`);
+    const ask = (way, text) => small.run(`runner.${way}(${JSON.stringify(text)})`);
+    for (let i = 0; i < 2; i++) {
+      await ask('load', plugin('const a = []; for (;;) a.push(new Array(1000).fill(1));'));
+      assert.equal((await ask('send', 'hi')).error.kind, 'stopped');
+      for (let n = 0; n < 3; n++) assert.equal((await ask('load', plugin(''))).plugin?.name, 'Out', `load ${n + 1}`);
+      assert.equal((await ask('send', 'hi')).text, 'hi');
+    }
+  } finally {
+    await small.close();
+  }
 });
 
 test('answers of the wrong kind are not taken', () => {

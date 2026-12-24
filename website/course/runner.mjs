@@ -56,10 +56,13 @@ export const asks = (ask) => ({
   wait: (ms) => ask('wait', { ms }),
 });
 
+const OPENING = 5000; // how long a new frame may take to open
+
 export function createRunner(engine, { onStopped = () => {}, onLater = () => {} } = {}) {
-  let frame, port, up;
+  let frame, port, opening, opened;
   let count = 0;
   const waiting = new Map();
+  // Makes a frame. Says whether it got as far as running our page: a browser without memory may never do that.
   function open() {
     frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');
@@ -68,45 +71,80 @@ export function createRunner(engine, { onStopped = () => {}, onLater = () => {} 
     frame.srcdoc = page();
     const channel = new MessageChannel();
     port = channel.port1;
-    port.onmessage = ({ data }) => {
-      if (data.id === undefined) return data.later ? onLater(plain(data)) : onStopped();
-      waiting.get(data.id)?.(plain(data));
-    };
-    up = new Promise((resolve) => {
-      // It has no origin that could be named here. What goes in is our own file and what the reader typed.
-      frame.onload = () => {
-        frame.contentWindow.postMessage(engine, '*', [channel.port2]);
-        resolve();
-      };
+    const up = new Promise((resolve) => {
+      opened = resolve;
+      setTimeout(resolve, OPENING, false);
     });
+    port.onmessage = ({ data }) => {
+      if (data.open) return opened(true);
+      if (data.later) return onLater(plain(data));
+      waiting.get(data.id)?.(data.within ? data : plain(data));
+      const alone = data.id === undefined; // ended while nobody asked; in an answer, "stopped" is about a message
+      // Code that was ended can leave a browser process behind that is full or stuck. The next code gets a new frame.
+      if (alone || ['stopped', 'slow'].includes(data.error?.kind)) close();
+      if (alone) onStopped();
+    };
+    // It has no origin that could be named here. What goes in is our own file and what the reader typed.
+    frame.onload = ({ target }) => target.contentWindow.postMessage(engine, '*', [channel.port2]);
     document.body.append(frame);
+    return up;
+  }
+  // The frame that is there, or a new one. If a new one doesn't open, there is one more try.
+  function ready() {
+    if (frame) return opening;
+    const tried = open();
+    const first = frame;
+    return (opening = tried.then((ok) => {
+      if (ok || frame !== first) return ok;
+      frame.remove();
+      port.close();
+      const second = open();
+      const mine = frame;
+      return second.then((ok) => {
+        if (!ok && frame === mine) close();
+        return ok;
+      });
+    }));
   }
   function close() {
     frame?.remove();
     port?.close();
+    opened?.(false);
     frame = null;
     for (const resolve of waiting.values()) resolve({ error: { kind: 'replaced' } });
   }
-  async function ask(type, more) {
-    if (!frame) open();
+  // Asks a frame that is open. It says that it got the question, and how long its answer can take. If it says nothing,
+  // it is gone: the browser ends one that used too much memory, and tells nobody.
+  function askNow(type, more) {
     const id = ++count;
-    await up;
+    const mine = frame;
     return new Promise((resolve) => {
-      // The frame ends a worker that takes too long. This is for one that keeps the frame too busy for that.
-      const timer = setTimeout(
-        () => {
-          resolve({ error: { kind: 'stopped' } });
-          close();
-        },
-        type === 'load' ? 20000 : LIMIT + 500,
-      );
+      let timer;
+      const limit = (ms, kind) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          resolve({ error: { kind } });
+          if (frame === mine) close();
+        }, ms);
+      };
       waiting.set(id, (data) => {
+        if (data.within) return limit(data.within, data.kind);
         clearTimeout(timer);
         waiting.delete(id);
         resolve(data);
       });
+      limit(LIMIT + 500, 'memory');
       port.postMessage({ id, type, ...more });
     });
+  }
+  async function ask(type, more) {
+    for (let last = type !== 'load'; ; last = true) {
+      if (!(await ready())) return { error: { kind: 'memory' } };
+      if (!frame) return { error: { kind: 'replaced' } };
+      const answer = await askNow(type, more);
+      // New code can go into a new frame. For anything else the code would have to be loaded first.
+      if (last || answer.error?.kind !== 'memory') return answer;
+    }
   }
   return { ...asks(ask), close };
 }
