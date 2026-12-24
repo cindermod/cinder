@@ -77,7 +77,7 @@ class System:
         lines = [f"\t{n} (libc6,x86-64) => /usr/lib/{n}" for n in names] + [f"\t{n} (libc6) => /usr/lib32/{n}" for n in more]
         self.tool("ldconfig", "cat <<'E'\n%d libs found in cache\n%s\nE" % (len(lines), "\n".join(lines)))
 
-    def sh(self, script, dry_run="1", **given):
+    def script(self, script, dry_run="1", **given):
         """install.sh's functions (its last line, the call of main, left out), then script."""
         with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
             lib = f.read().rstrip("\n").rsplit("\n", 1)[0]
@@ -85,8 +85,10 @@ class System:
                   "win": "", "home": self.home, "data_home": f"{self.home}/.local/share", "state_dir": f"{self.home}/.local/share/cinder",
                   "owned_default": f"{self.home}/.local/opt/cinder-phoenix", "dir_arg": "", "phx_owned": "", "prev_owned": "",
                   "log": f"{self.home}/log", "dry_run": dry_run} | given
-        text = lib + "\n" + "\n".join(f"{k}='{v}'" for k, v in values.items()) + f"\n: >\"$log\"\nui_setup\n{script}\necho \"[went on]\"\n"
-        r = subprocess.run(["/bin/sh", "-s"], input=text, capture_output=True, text=True, timeout=120,
+        return lib + "\n" + "\n".join(f"{k}='{v}'" for k, v in values.items()) + f"\n: >\"$log\"\nui_setup\n{script}\necho \"[went on]\"\n"
+
+    def sh(self, script, **given):
+        r = subprocess.run(["/bin/sh", "-s"], input=self.script(script, **given), capture_output=True, text=True, timeout=120,
                            env={**self.env, "CINDER_TEST_SYSTEM": self.root, "CINDER_TEST_NO_TTY": "1"})
         return r.returncode, r.stdout, r.stderr
 
@@ -389,6 +391,40 @@ def test_nothing_stops_for_a_missing_library(system):
     system.tool("pacman", "exit 0")
     rc, out, err = system.sh("is_linux_here() { dsys=$CINDER_TEST_SYSTEM; }; discord_needs", dry_run="")
     assert rc == 0 and "[went on]" in out and "sudo pacman -S" in err, (out, err)
+
+
+@pytest.mark.parametrize("yes,answer,runs", [("", "y", True), ("", "n", False), ("1", "", False)])
+def test_the_offer_in_a_terminal(system, yes, answer, runs):
+    """One question, then the command it showed. With --yes nobody waits at the terminal: no question of sudo's either."""
+    import pty
+    system.libs([n for n in LIBRARIES if n != "libpulse.so.0"])
+    system.tool("pacman", "exit 0")
+    system.tool("sudo", f'echo "$*" >>"{system.home}/sudo.log"')
+    run = os.path.join(system.home, "run.sh")
+    with open(run, "w") as f:
+        f.write(system.script("is_linux_here() { dsys=$CINDER_TEST_SYSTEM; }; discord_needs", dry_run="", yes=yes))
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.execve("/bin/sh", ["sh", run], {**system.env, "TERM": "dumb", "CINDER_TEST_SYSTEM": system.root})
+        finally:
+            os._exit(127)
+    os.write(fd, (answer + "\n").encode())
+    out = b""
+    try:
+        while part := os.read(fd, 4096):
+            out += part
+    except OSError:   # (Linux: the other end is closed)
+        pass
+    os.close(fd)
+    os.waitpid(pid, 0)
+    said, log = out.decode(), os.path.join(system.home, "sudo.log")
+    assert "for voice and sound: libpulse.so.0" in said and "pacman -S" in said and "[went on]" in said, said
+    assert ("Install that now?" in said) == (not yes), said
+    assert os.path.exists(log) == runs
+    if runs:
+        with open(log) as f:
+            assert "pacman -S --needed --noconfirm libpulse" in f.read()
 
 
 @pytest.mark.parametrize("where", [("LD_LIBRARY_PATH", None), (None, "usr/lib/x86_64-linux-gnu"), (None, "usr/lib64")])

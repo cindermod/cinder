@@ -2625,7 +2625,8 @@ discord_needs() {
    # shellcheck disable=SC2086  # feature names, one word each
    dn_how=$(pkg_hint $dn_feats)
    dn_msg="Discord's new desktop app needs something this system doesn't have:$dn_text"
-   if [ -z "$dry_run" ] && [ -n "$dn_pm" ] && can_sudo; then
+   # (not with --yes: these aren't Cinder's own needs, and sudo would ask for a password where nobody waits for it)
+   if [ -z "$dry_run" ] && [ -z "$yes" ] && [ -n "$dn_pm" ] && can_sudo; then
       warn "$dn_msg"
       say "  The installer can run this command for you:"
       say "    $dn_how"
