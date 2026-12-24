@@ -70,4 +70,4 @@ def test_an_update_that_was_not_wanted_names_it_too(tmp_path, folders, command):
 
 def test_a_mac_keeps_its_own_lines(tmp_path):
     out, _ = ready(tmp_path, [], os="macos")
-    assert "install.sh\" --update (or --uninstall)" in out and ".local/bin" not in out
+    assert "install.sh' --update (or --uninstall)" in out and ".local/bin" not in out

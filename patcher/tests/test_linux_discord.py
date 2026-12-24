@@ -500,6 +500,22 @@ def test_a_package_at_fault_is_not_loaded_again_for_a_while():
                 assert h.state["state"] == LD.READY and downloads(h) == 2 and len(h.questions) == (mode == "notify")
 
 
+def test_a_half_download_that_was_damaged_starts_again_once():
+    for sha, wanted in ((None, 2), ("0" * 64, 2)):            # (the half goes on, then the whole one: good, or wrong as well)
+        with home(mode="auto") as h:
+            h.server.offer(NEW, fresh(NEW), sha=sha)
+            h.server.stop_after = 4000
+            h.look()
+            half, = (os.path.join(os.path.dirname(h.folder), n) for n in h.beside())
+            with open(half, "r+b") as f:
+                f.write(b"\0" * 500)
+            h.server.stop_after = None
+            h.server.asked.clear()
+            h.look()
+            assert [start for p, start in h.server.asked if p != "/latest"] == [4000, 0] and downloads(h) == wanted
+            assert (h.state.get("state") == LD.READY) == (sha is None) and bool(h.state.get("skip")) == (sha is not None)
+
+
 def test_a_clock_too_far_ahead_downloads_once():
     for mode in ("auto", "notify"):
         with home(mode=mode) as h:
@@ -707,7 +723,7 @@ def test_a_swap_that_is_cut_short_anywhere():
                     with contextlib.suppress(Killed):
                         h.start()
                 h.start()
-                assert h.here() == NEW and h.state["state"] == LD.TRIAL and h.beside() == ["cinder-phoenix.old"], (at, when)
+                assert h.here() == NEW and h.state["state"] == LD.TRIAL and h.beside() == [".cinder-phoenix.cinder-old"], (at, when)
                 assert linux.install_conf(h.root)["discord_build"] == NEW
 
 
@@ -812,12 +828,73 @@ def test_an_exit_does_not_wait_for_a_download():
 def test_a_new_discord_that_runs_ends_the_trial():
     with home(mode="auto") as h:
         swapped(h)
-        assert h.beside() == ["cinder-phoenix.old"]
+        assert h.beside() == [".cinder-phoenix.cinder-old"]
         h.look()
-        assert h.beside() == ["cinder-phoenix.old"]            # nothing runs yet
+        assert h.beside() == [".cinder-phoenix.cinder-old"]            # nothing runs yet
         with mock.patch.object(LD, "running_for", return_value=linux.CRASH_SECS):
             h.look()
         assert h.beside() == [] and h.state["state"] == "" and h.here() == NEW
+
+
+def settled(h):
+    with mock.patch.object(LD, "running_for", return_value=linux.CRASH_SECS):
+        h.look()
+
+
+def test_a_new_discord_brings_the_list_of_its_files():
+    """What install.sh writes for a download, so that both know what is Cinder's to delete."""
+    script = os.path.join(PATCHER, "..", "install", "install.sh")
+    with open(script, encoding="utf-8") as f:
+        text = f.read()
+    theirs = text[text.index("phoenix_list() {"):]
+    theirs = theirs[:theirs.index("\n}\n") + 3]
+    with home(mode="auto") as h:
+        swapped(h)
+        with open(os.path.join(h.folder, LD.FILES), "rb") as f:
+            ours = f.read()
+        os.symlink("bin", os.path.join(h.folder, "a link"))
+        os.mkdir(os.path.join(h.folder, "ö dir"))
+        out = os.path.join(h.t, "list")
+        assert subprocess.run(["sh", "-c", theirs + 'phoenix_list "$1" "$2"', "sh", h.folder, out]).returncode == 0
+        with open(out, "rb") as f:
+            now = f.read()
+        assert b"".join(sorted(LD.contents(h.folder))) == now
+        assert set(now.splitlines()) - set(ours.splitlines()) == {b"link ./a link\tbin", "dir ./ö dir".encode()} and b" ./bin/discord-phoenix\n" in ours
+
+
+def test_a_persons_files_in_the_old_app_are_kept():
+    for known in (True, False):
+        with home(mode="auto") as h:
+            if known:
+                with open(os.path.join(h.folder, LD.FILES), "wb") as f:
+                    f.writelines(sorted(LD.contents(h.folder)))
+            time.sleep(0.05)   # (file times move in steps of some milliseconds: later than the install)
+            h.put("opt/cinder-phoenix/mine/notes", "mine")
+            h.put("opt/cinder-phoenix.kept/x", "from before")
+            h.put("opt/cinder-phoenix.old/x", "a copy of the person's own")
+            swapped(h)
+            settled(h)
+            kept = h.folder + ".kept-2"
+            assert h.beside() == ["cinder-phoenix.kept", "cinder-phoenix.kept-2", "cinder-phoenix.old"], known
+            found = sorted(os.path.relpath(os.path.join(d, n), kept) for d, _, files in os.walk(kept) for n in files)
+            assert found == (["mine/notes"] if known else ["bin/discord-phoenix", "discord-packaging.json", "mine/notes"])
+            assert kept in h.said[-1][1] and h.here() == NEW and h.state["state"] == ""
+
+
+def test_an_old_app_without_a_list_goes_when_nothing_was_changed():
+    with home(mode="auto") as h:
+        swapped(h)
+        assert not os.path.exists(os.path.join(LD.aside(h.folder), LD.FILES))
+        settled(h)
+        assert h.beside() == [] and "kept" not in str(h.said)
+
+
+def test_an_app_with_another_disk_in_it_stays():
+    with home(mode="auto") as h:
+        swapped(h)
+        with mock.patch.object(LD.buildinfo, "mounted_in", return_value=True):
+            settled(h)
+        assert h.beside() == [".cinder-phoenix.cinder-old"] and LD.marker(LD.aside(h.folder)) and h.here() == NEW
 
 
 def test_how_long_it_runs():

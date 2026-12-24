@@ -31,7 +31,7 @@ if [ "$(uname -s)" = Linux ]; then
    if [ "$(id -u)" != 0 ]; then
       case="read-only folder"; home_with ro; chmod a-w "$h/.local/bin"
       uninstall "$script"; kept; [ -f "$bak" ]; ok $? "$case: the backup stays"
-      says "could not remove $cmd: check that its folder is writable"; says 'Then run this again: sh ~/".local/share/cinder/install.sh" --uninstall'
+      says "could not remove $cmd: check that its folder is writable"; says "Then run this again: sh ~/'.local/share/cinder/install.sh' --uninstall"
       chmod u+w "$h/.local/bin"; finished "# the user's own"
    fi
    case="a file in the way"; home_with way; printf '#!/bin/sh\n# newer\n' >"$cmd"
@@ -149,8 +149,12 @@ SHIM
 
    case="the rest of an app, and a file of the user's in it"; home_with rest; rm "$d/app/patcher/linux.py"
    : >"$d/app/patcher/keep.py"; : >"$d/app/libcinder.so"; printf 'mine\n' >"$d/app/notes.txt"
-   uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log)" = ./app/notes.txt ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place"
+   uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log | sort | tr '\n' ' ')" = "./.cinder-folder ./app/notes.txt " ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place, and the folder is still known"
    says "Cinder did not put it there: app/notes.txt"
+   uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: uninstalled again, it isn't refused"; says "Nothing to do"
+
+   case="an empty folder of the user's"; home_with emptydir; rm -rf "$d/app"; mkdir "$d/mine"
+   uninstall "$script"; [ $? = 0 ] && [ -d "$d/mine" ] && [ -z "$(find "$d" ! -type d ! -name install.log)" ]; ok $? "$case: it stays, and no file"
 
    # linux.py is gone already: `cinder` is only started when it is the one Cinder wrote, for this folder. Each
    # made-up program writes down how it was called.
@@ -160,7 +164,7 @@ SHIM
          case="$whose \`cinder\`, $how"; home_with "prog-$whose$how"
          [ "$whose" != quoted ] || { mv "$h" "$tmp/it's $how"; h="$tmp/it's $how" d=$h/.local/share/cinder cmd=$h/.local/bin/discord bak=$d/backup/bin/discord; rm "$d/installer-undo"; }
          rm "$d/app/patcher/linux.py"; mkdir -p "$tmp/another"
-         mark='# Written by `linux.py --install`; `cinder --help`.' calls=''
+         mark='# Discord (Phoenix) with Cinder 1.0.0. Written by `linux.py --install`; `cinder --help`.' calls=''
          case $whose in
             user) program "# a render tool" ;;
             linked) program "$mark
@@ -216,7 +220,7 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    uninstall "$script"; kept; [ "$(cat "$bak/child")" = mine ] && [ ! -e "$cmd" ]; ok $? "$case: it is not moved"; says "is not a file, so it is not what Cinder saved"
    # Discord's app and the brotli module's venv: only what this script made, never through a link
    case="names that are only like Cinder's"; home_with alike; mkdir -p "$h/opt/real" "$d/.brotli-venv"
-   echo mine >"$d/.brotli-venv/notes"; : >"$h/opt/real/.cinder-phoenix"; echo mine >"$h/opt/real/x"; ln -s real "$h/opt/link"; ln -s real "$h/opt/target.old"
+   echo mine >"$d/.brotli-venv/notes"; echo app >"$h/opt/real/x"; : >"$h/opt/real/.cinder-phoenix"; ln -s real "$h/opt/link"; ln -s real "$h/opt/target.old"
    sh -c '. "$1"; os=linux dry_run= verbose= log=$3/log work=$3 state_dir=$2/.local/share/cinder dir_arg=$2/opt/target phx_owned= prev_owned= owned_default=$dir_arg
       remove_owned_phoenix "$2/opt/link"; phoenix_leftovers; remove_brotli_venv' sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
    [ -L "$h/opt/link" ] && [ -L "$h/opt/target.old" ] && [ ! -e "$h/opt/target" ] && [ -f "$h/opt/real/x" ] && [ -f "$d/.brotli-venv/notes" ]; ok $? "$case: they stay"
@@ -224,15 +228,62 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    sh -c '. "$1"; os=linux dry_run= verbose= log=$3/log work=$3 state_dir=$2/.local/share/cinder; remove_brotli_venv; remove_owned_phoenix "$2/opt/real"' sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
    [ ! -e "$d/.brotli-venv" ] && [ ! -e "$h/opt/real" ]; ok $? "$case: Cinder's own go"
 
-   case="Discord's app stays"; home_with spares; app=$h/opt/app; mkdir -p "$app" "$app.old" "$h/opt/.app.cinder-next" "$h/opt/.app2.cinder-next" "$h/opt/other.old"
-   : >"$app/.cinder-phoenix"; : >"$app.old/.cinder-phoenix"; : >"$h/opt/.app.cinder-next.0123.distro"; echo "phoenix_owned=$app" >>"$d/install.conf"
+   case="Discord's app stays"; home_with spares; app=$h/opt/app; mkdir -p "$app" "$app.old" "$h/opt/.app.cinder-old" "$h/opt/.app.cinder-next" "$h/opt/.app2.cinder-next" "$h/opt/other.old"
+   : >"$app/.cinder-phoenix"; : >"$h/opt/.app.cinder-old/.cinder-phoenix"; : >"$app.old/.cinder-phoenix"; : >"$h/opt/.app.cinder-next.0123.distro"; echo "phoenix_owned=$app" >>"$d/install.conf"
    uninstall "$script"
-   [ -f "$app/.cinder-phoenix" ] && [ -z "$(find "$h/opt" -name 'app.old' -o -name '.app.cinder-next*')" ]; ok $? "$case: the download that waited and the last one go"
-   [ -d "$h/opt/.app2.cinder-next" ] && [ -d "$h/opt/other.old" ]; ok $? "$case: another app's stay"
+   [ -f "$app/.cinder-phoenix" ] && [ -z "$(find "$h/opt" -name '.app.cinder-old' -o -name '.app.cinder-next*')" ]; ok $? "$case: the download that waited and the last one go"
+   [ -d "$h/opt/.app2.cinder-next" ] && [ -d "$h/opt/other.old" ] && [ -f "$app.old/.cinder-phoenix" ]; ok $? "$case: another app's stay, and a copy of the app"
 
    case="folders with the names of files"; home_with names; mkdir "$d/install.log" "$d/paused"; echo mine >"$d/install.log/child"; echo mine >"$d/paused/child"
    rm -rf "$d/app"; uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/install.log/child" "$d/paused/child")" = "mine
 mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall finishes"
+
+   case="a program of the user's called cinder, linux.py gone"; home_with own; rm -rf "$d/app"
+   printf '#!/bin/sh\necho "$@" >"%s"\n' "$h/ran" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; cp "$h/.local/bin/cinder" "$tmp/a-program"
+   uninstall "$script"; [ $? = 0 ] && [ ! -e "$h/ran" ] && cmp -s "$tmp/a-program" "$h/.local/bin/cinder" && [ ! -e "$d/install.sh" ]; ok $? "$case: it is not started, and the uninstall finishes"
+
+   launcher() { printf "#!/bin/sh\n# Discord (Phoenix) with Cinder 1.0.0. Written by \`linux.py --install\`\ncli=%s\nexit 3\n" "$d/app/patcher/linux.py" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; }
+   case="stopped just before its end"; home_with end; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"; echo '{}' >"$d/settings.json"
+   mv "$tmp/a-program" "$d/backup/bin/cinder"
+   uninstall "$script"; [ $? = 0 ] && grep -q ran "$h/.local/bin/cinder" && [ ! -e "$d/linux.json" ] && [ -f "$d/settings.json" ] && [ -f "$d/.cinder-folder" ]; ok $? "$case: finished, the user's own cinder is back"
+   # the user's own command is a folder, a link to one, or a link to nothing: mv would go into the folder
+   odd() {   # KIND PATH: makes it. odd_is KIND PATH: it is still that, and nothing was put into the folder
+      mkdir -p "$h/target" "$(dirname "$2")"; echo mine >"$h/target/notes"
+      case $1 in folder) mkdir "$2"; echo mine >"$2/notes" ;; link) ln -s "$h/target" "$2" ;; dangling) ln -s "$h/nowhere" "$2" ;; esac
+   }
+   odd_is() {
+      [ "$(ls -A "$h/target")" = notes ] || return 1
+      case $1 in folder) [ ! -L "$2" ] && [ "$(ls -A "$2")" = notes ] ;; link) [ "$(readlink "$2")" = "$h/target" ] ;; dangling) [ "$(readlink "$2")" = "$h/nowhere" ] ;; esac
+   }
+   for kind in folder link dangling; do
+      case="the user's cinder is a $kind, linux.py gone"; home_with "odd-$kind"; rm -rf "$d/app"; odd "$kind" "$h/.local/bin/cinder"
+      uninstall "$script"; [ $? = 0 ] && odd_is "$kind" "$h/.local/bin/cinder" && [ ! -e "$d/install.sh" ]; ok $? "$case: it stays, and the uninstall finishes"
+      case="stopped just before its end, the user's cinder was a $kind"; home_with "odd-end-$kind"; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"
+      odd "$kind" "$d/backup/bin/cinder"
+      uninstall "$script"; [ $? = 0 ] && odd_is "$kind" "$h/.local/bin/cinder" && [ ! -e "$d/linux.json" ]; ok $? "$case: it is back"
+      case="the user's discord is a $kind"; home_with "odd-cmd-$kind"; rm "$bak" "$cmd" "$d/installer-undo"; odd "$kind" "$cmd"
+      repair; rc=$?
+      if [ "$kind" = folder ]; then [ "$rc" != 0 ] && odd_is folder "$cmd"; ok $? "$case: Replace stops, and it stays"
+      else
+         [ "$rc" = 0 ] && [ ! -L "$cmd" ] && grep -q cinder-install "$cmd" && [ "$(ls -A "$h/target")" = notes ]; ok $? "$case: Cinder's takes its place, not a place in the folder"
+         uninstall "$script"; [ $? = 0 ] && odd_is "$kind" "$cmd"; ok $? "$case: it is back afterwards"
+      fi
+   done
+   # stopped between Cinder's `cinder` going and the user's own coming back: no launcher and no linux.py any more
+   case="stopped before the user's cinder was back"; home_with end2; rm -rf "$d/app"; printf 'mine\n' >"$d/backup/bin/cinder"
+   uninstall "$script"; [ $? = 0 ] && [ "$(cat "$h/.local/bin/cinder")" = mine ] && [ ! -e "$d" ]; ok $? "$case: it is back, and nothing is left"
+   for where in .local/bin my/bin; do
+      case="the same with linux.json still there, the command in $where"; home_with "end-json-$(basename "$(dirname "$where")")"; rm -rf "$d/app"
+      printf 'mine\n' >"$d/backup/bin/cinder"; printf '{"launcher": "%s", "desktop_id": "none"}' "$h/$where/cinder" >"$d/linux.json"; : >"$d/.cinder-folder"
+      uninstall "$script"; [ $? = 0 ] && [ "$(cat "$h/$where/cinder")" = mine ] && [ ! -e "$d" ]; ok $? "$case: it is back, and nothing is left"
+   done
+   case="the user's cinder was saved, and there is another one now"; home_with end3; rm -rf "$d/app"; printf 'mine\n' >"$d/backup/bin/cinder"; printf 'newer\n' >"$h/.local/bin/cinder"
+   uninstall "$script"; [ "$(cat "$h/.local/bin/cinder" "$d/backup/bin/cinder" | tr '\n' ' ')" = "newer mine " ]; ok $? "$case: both stay"; says "Your own cinder command is still in"
+   case="a file of the user's in app.kept"; home_with kept; rm -rf "$d/app"; mkdir "$d/app.kept"; echo mine >"$d/app.kept/notes"
+   uninstall "$script"; [ "$(cat "$d/app.kept/notes")" = mine ]; ok $? "$case: it stays"; says "app.kept/notes"
+   case="the app deleted by hand"; home_with hand; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"
+   mkdir -p "$h/.local/share/applications"; echo 'X-Cinder=true' >"$h/.local/share/applications/com.discord.libdiscord.desktop"
+   uninstall "$script"; [ $? != 0 ] && [ -f "$h/.local/bin/cinder" ] && [ -f "$d/linux.json" ] && [ -f "$d/install.sh" ]; ok $? "$case: it says what to do, and nothing goes"
 
    case="nothing wrong"; home_with fine; uninstall "$script"
    [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$d/installer-undo" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: back, and the script is gone"

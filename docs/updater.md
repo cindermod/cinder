@@ -580,7 +580,9 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   the disk is full or the package itself is at fault (wrong SHA-256, can't be read): then it goes, and that build isn't downloaded
   again for 6 hours, also not at a start. Discord's servers see the same `User-Agent` as from `install.sh`'s curl.
 - **The swap** is `linux.py --discord-start`, before the start's own checks, while no program runs from the app's folder: two renames, the old
-  app stays as `<name>.old`. A start after a power cut between them finishes the swap or puts the old one back.
+  app stays aside as `.<name>.cinder-old`. A start after a power cut between them finishes the swap or puts the old one back.
+- **The old one goes** as the installer deletes one: only what the download put there (`.cinder-phoenix-files`, which a renewal writes
+  too) and is still the same. What else is in the folder stays in `<name>.kept` beside the app, and a notification says so.
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back, unless
   that one has ended. This Cinder then doesn't take that build again.
 

@@ -350,11 +350,22 @@ def _safe_members(t, dest):
     return out
 
 
+def _drop(lx, folder):
+    """An old download goes. One that cannot is only named."""
+    try:
+        lx.delete_tree(folder, os.path.dirname(os.path.dirname(folder)))   # (<root>/updates/<version>)
+    except OSError as e:
+        _log(f"left {folder}: {e.strerror or e}")
+
+
 def stage(paths, m, fbase, opener=U.open_url):
     """Download and check the bundle and install.sh into updates/<version>/, unpack the bundle in
     bundle/ there. Returns the version staged; older stages go once it is in, and a failed
-    download leaves nothing (updater.new_stage)."""
+    download leaves nothing (updater.new_stage). Never through a link: a folder of that name
+    in there isn't known to be Cinder's."""
     version = m["version"]
+    if os.path.islink(paths.updates):
+        raise OSError(f"{paths.updates} is a link, and Cinder does not download through it: remove the link")
     files = assets(m)
     with U.new_stage(paths, version, receipt=True, intact=_intact) as dest:
         _stage_files(dest, m, files, fbase, opener)
@@ -572,17 +583,29 @@ def _backup(root):
     return os.path.join(root, "linux.json.prev")
 
 
+def _aside(root, lx):
+    """A free name for the app that failed. app.failed can be taken by something that isn't Cinder's, so
+    then another name that the next install and an uninstall clean up, and as the last one app.kept."""
+    for name in ("app.failed", "app.old", "app.new"):
+        lx.tidy_up(root, name)
+        if not os.path.lexists(os.path.join(root, name)):
+            return name
+    return os.path.basename(lx.free_kept(root))
+
+
 def _put_back(root, lx):
     """The old app (app.prev) and its linux.json back in place, its launcher and menu entries
     written again from this (the old) release's templates. app/ is never left missing."""
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
     if os.path.isdir(prev):
-        bad = os.path.join(root, "app.failed")
-        shutil.rmtree(bad, ignore_errors=True)
+        bad = _aside(root, lx)
         if os.path.isdir(app):
-            os.replace(app, bad)
+            os.replace(app, os.path.join(root, bad))
         os.replace(prev, app)
-        shutil.rmtree(bad, ignore_errors=True)
+        if bad in lx.APP_FOLDERS:
+            lx.tidy_up(root, bad)
+        else:
+            _log(f"the app that failed is in {os.path.join(root, bad)}: delete it yourself")
     if os.path.isfile(_backup(root)):
         os.replace(_backup(root), os.path.join(root, "linux.json"))
     # The failed install's scan may have left the new runtime in <data>/runtime: the next start
@@ -733,7 +756,14 @@ def _apply(paths, root, lx, s, run, now, tell):
         return 0
     _log(f"installing Cinder {build} (from {cur}), try {tries} of {APPLY_TRIES}")
     shutil.copy2(os.path.join(root, "linux.json"), _backup(root))
-    shutil.rmtree(prev, ignore_errors=True)
+    try:
+        lx.take_apart(root, "app.prev")   # (a file of the user's in it is kept)
+    except OSError as e:
+        _log(f"Cinder {build} was not installed: {e.filename} is in the way ({e.strerror})")
+        with contextlib.suppress(OSError):
+            os.remove(_backup(root))
+        rolled_back(paths, version, discord, tries, f"{e.filename} is in the way", now)
+        return 0
     os.replace(app, prev)
     U.update_state(paths, lambda st: st["applying"].__setitem__("swapped", True))
     cmd = [sys.executable, os.path.join(bundle, "patcher", "linux.py"), "--install",
@@ -770,7 +800,7 @@ def _apply(paths, root, lx, s, run, now, tell):
             return EXIT_RELAUNCH
         with contextlib.suppress(OSError):
             os.remove(_backup(root))
-        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _drop(lx, paths.stage(version))
         _log(f"Cinder {build} is installed (the previous one stays in {prev} until the next update)")
         tell(f"Cinder {version} is installed", s.get("notes") or "Discord starts with it now.")
         return EXIT_RELAUNCH
