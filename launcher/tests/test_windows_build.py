@@ -68,7 +68,7 @@ def test_a_download_with_another_hash_is_not_kept(tmp_path):
 
 
 def test_the_installed_packager_is_the_same_release():
-    pins = [line.split("#")[0].strip() for line in (ROOT / "installer/requirements-build.txt").read_text().splitlines()]
+    pins = [line.split("#")[0].strip() for line in (ROOT / "installer/requirements-build.txt").read_text(encoding="utf-8").splitlines()]
     assert f"pyinstaller=={starter.VERSION}" in pins
     with mock.patch("importlib.metadata.version", lambda name: "0.0.1"), pytest.raises(SystemExit, match="0.0.1 is installed"):
         starter.same_version()

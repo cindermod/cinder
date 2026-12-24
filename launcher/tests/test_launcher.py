@@ -5,7 +5,7 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import ast, contextlib, hashlib, inspect, json, os, re, sys, threading, time, unittest
+import ast, contextlib, gc, hashlib, inspect, json, os, re, sys, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1306,6 +1306,9 @@ def _watch(tmp_path, rcs, rounds, cfg=None, bad=OSError("no network in a test"),
             cinder.watch(a)
         except _Stop:
             pass
+    # A real watcher lets go of its lock when its process ends. Here a look at a folder that isn't there (running_from) leaves a
+    # circle of references that in Python 3.12 holds watch()'s frame, and the lock with it, until the next collection.
+    gc.collect()
     return calls
 
 
