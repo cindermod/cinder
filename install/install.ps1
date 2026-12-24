@@ -1475,18 +1475,20 @@ function Phoenix-Offers {
     }
     $chs = if ($Channel) { @($Channel) } else { @('stable', 'ptb', 'canary') }
     foreach ($ch in $chs) {
-        try { $j = (Get-Text "$($DiscordApi)?channel=$ch&platform=win&arch=$cdn") | ConvertFrom-Json } catch { Log "latest $ch`: $($_.Exception.Message)"; continue }
-        $url = $j.full.url
+        # (an answer without a package, or without its version or hash, throws in strict mode: only this channel is left out)
+        try {
+            $j = (Get-Text "$($DiscordApi)?channel=$ch&platform=win&arch=$cdn") | ConvertFrom-Json
+            $url = $j.full.url; $v = $j.full.host_version -join '.'; $sha = $j.full.package_sha256
+        } catch { Log "latest $ch`: $($_.Exception.Message)"; continue }
         if (-not $url) { Log "skipping $ch`: no package in Discord's answer"; continue }
         if (-not (Discord-UrlOk $url)) { Say-PassedOver "Discord's latest $ch version" $url; continue }
         if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
-        $v = ($j.full.host_version -join '.')
         $at = $url -replace '^https://[^/]+'   # the same package, whichever of the servers it is on
         $listed = $offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at } | Select-Object -First 1
         if ($listed) { $listed.Latest = $ch; continue }   # (the release's list has it, with the package it was tested with)
         $sup = Supported $v
         $t = if ($sup) { "supported by Cinder $($script:Release)" } elseif ((Compat $v).status -eq 'bad') { "doesn't work with Cinder yet" } else { 'not tested with Cinder yet' }
-        $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $j.full.package_sha256
+        $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $sha
             Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch; Latest = $ch }
     }
     return $offers
