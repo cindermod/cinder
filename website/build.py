@@ -179,7 +179,7 @@ RAW = 'https://raw.githubusercontent.com/cindermod/cinder/main/'
 
 
 def for_agents(output):
-    """/agents.md is the repository's AGENTS.md with full links, /llms.txt says where to start."""
+    """/agents.txt is the repository's AGENTS.md with full links, /llms.txt says where to start."""
     text = (REPO / 'AGENTS.md').read_text(encoding='utf-8')
     linked = []
 
@@ -191,10 +191,10 @@ def for_agents(output):
             linked.append(file)
         return f'[{match[1]}]({RAW}{file}{match[3] or ""})'
     text = re.sub(r'\[([^\]]+)\]\((?!https?:)([^)#]+)(#[^)]*)?\)', full, text)
-    (output / 'agents.md').write_text(text, encoding='utf-8', newline='\n')
+    (output / 'agents.txt').write_text(text, encoding='utf-8', newline='\n')
     lines = ['# Cinder', '', '> A client mod with plugins and themes for Phoenix, Discord\'s native desktop app. GPL-3.0-or-later.', '',
              'Read this first: what Cinder is, what is in scope, where things are and how to check your work.', '',
-             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.md)', '', '## Documentation', '']
+             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)', '', '## Documentation', '']
     for file in linked:
         title = re.search(r'^# (.+)$', (REPO / file).read_text(encoding='utf-8'), re.M)
         lines.append(f'- [{title[1] if title else file}]({RAW}{file})')

@@ -9,6 +9,7 @@ import unittest
 import build
 import build_coverage as coverage
 import handbook
+import publish
 from check_export import PreviewCheck, check_names
 
 
@@ -87,8 +88,9 @@ class SiteTests(unittest.TestCase):
     def test_for_agents(self):
         with tempfile.TemporaryDirectory() as folder:
             build.for_agents(Path(folder))
-            guide = (Path(folder) / 'agents.md').read_text(encoding='utf-8')
+            guide = (Path(folder) / 'agents.txt').read_text(encoding='utf-8')
             index = (Path(folder) / 'llms.txt').read_text(encoding='utf-8')
+            self.assertTrue(all(publish.allowed(p.name) for p in Path(folder).iterdir()))
         # Every link works away from the repository, and the index names each document once.
         self.assertFalse(re.findall(r'\]\((?!https://)', guide + index))
         links = re.findall(r'\((https://raw[^)]+)\)', index)

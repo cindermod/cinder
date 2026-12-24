@@ -34,13 +34,17 @@ Don't write these for Cinder, also not as an example or "only for testing":
 - Getting past virus protection, or telling people to turn it off.
 - Discord's own files, in the repository or in an example.
 
-Not sure? Ask in an issue or in the [Discord server](https://discord.gg/qjFwxh7JRA) before you build it.
-A security problem never goes there: [SECURITY.md](SECURITY.md) says how to report it.
+Not sure? Tell the person you work for, so they can ask in an issue or in the [Discord server](https://discord.gg/qjFwxh7JRA)
+before you build it. A security problem never goes there: [SECURITY.md](SECURITY.md) says how to report it.
 
 ## Only people do these
 
-Signing patch maps or releases, handling keys, publishing a release or the website, and deciding what is in scope. Prepare the
-work, say what is ready, and stop there.
+- Signing patch maps or releases, and handling keys.
+- Publishing a release or the website, and accepting or merging a pull request.
+- Deciding what is in scope.
+
+Prepare the work, say what is ready, and stop there. Don't open an issue or a pull request, post anything or write to anybody
+unless the person you work for told you to.
 
 ## Where things are
 
@@ -67,7 +71,7 @@ work, say what is ready, and stop there.
 | help somebody install it | [docs/install.md](docs/install.md) |
 | send a change | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
-Files in `docs/` whose name ends in `-research` or `-plan` are notes from the time they were written. Addresses and names in them
+Files in `docs/` with `research` or `plan` in their name are notes from the time they were written. Addresses and names in them
 may be old.
 
 ## Write a plugin
@@ -96,7 +100,7 @@ node tools/commit-title.mjs --range origin/develop..HEAD   # titles: plugin(Name
 node tools/private-check.mjs --range origin/develop..HEAD  # nothing private, no AI lines
 ```
 
-- Branch from `develop` and open the pull request against `develop`.
+- Branch from `develop`. A pull request goes against `develop` too, once your person wants one.
 - No line that credits an AI or links to a session, in commits, pull requests, issues or reviews.
 - Say what you ran and what you didn't. A test with a made-up Discord doesn't show that it works in the real one: if nobody has
   tried it there, write that.
@@ -106,6 +110,6 @@ node tools/private-check.mjs --range origin/develop..HEAD  # nothing private, no
 - Cinder comes only from [github.com/cindermod/cinder](https://github.com/cindermod/cinder) and
   [cinder.inimi.dev](https://cinder.inimi.dev). Don't name any other download, and don't make up a version: look at the releases page.
 - Client mods are against Discord's terms. Say so when somebody asks whether it is safe for their account.
-- The log is `vpcore.log`: `%LOCALAPPDATA%\Cinder\` on Windows, `~/.local/share/cinder/` on Linux. Tell people to read it before they
+- The log is `vpcore.log`: `%LOCALAPPDATA%\Cinder\` on Windows, `~/.local/share/cinder/` on Linux. On a Mac it is `cinder.log`. Tell people to read it before they
   share it, and never ask for a login, a token or a code.
 - What Cinder contacts and stores: [SECURITY.md](SECURITY.md#what-cinder-contacts).
