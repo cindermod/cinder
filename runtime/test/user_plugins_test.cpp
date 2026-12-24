@@ -122,6 +122,7 @@ int main() {
     // ---- whole sessions, one after the other, on a made-up disk
     struct Machine {
         std::map<std::string, std::string> files{{"/u/a.js", "definePlugin({ name: \"A\" })"}};
+        std::set<std::string> cut, own;              // files that throw after what they define; Cinder's own plugins
         std::map<std::string, std::vector<std::string>> defines{{"a.js", {"A"}}, {"b.js", {"B"}}, {"two.js", {"T1", "T2"}}};
         std::string record;
         bool has_record = false, listed = true, ask = true, dead = false;
@@ -133,13 +134,14 @@ int main() {
         Loader l;
         void start() {
             l = Loader();
+            l.own = own;
             now = disk; log.clear(); loaded = failed = 0;
             l.host.run = [this](const Plugin& p, json& about) {
                 log.push_back("run " + p.key);
                 if (dead) return false;
                 about = json::array();
                 for (const std::string& n : defines[p.key]) about.push_back({{"name", n}, {"enabledByDefault", true}, {"off", "x"}});
-                return true;
+                return !cut.count(p.key);
             };
             l.host.loaded = [](const std::string&) {};
             l.host.blocked = [this](const std::string& n) { return broken.count(n) > 0; };
@@ -311,6 +313,82 @@ int main() {
     check("an empty folder that was read: forgotten", parse(m.record).plugins.empty());
     m = Machine(); m.ask = false; m.start();
     check("working on Cinder: runs, and leaves no trace", m.ran("a.js") && !m.has_record);
+
+    // ---- the list for the page (Loader::page)
+    {
+        using List = std::vector<std::string>;
+        auto entry = [](const std::string& n) {
+            json e = json::parse(R"({"description": "d", "authors": [], "options": [], "menus": [], "flux": [], "gateway": []})");
+            e["name"] = n;
+            return e;
+        };
+        auto names = [](const json& list, bool user) { List out; for (const json& p : list) if (p["user"] == user) out.push_back(p["name"].get<std::string>()); return out; };
+        auto card = [](const json& list, const std::string& n) { for (const json& p : list) if (p["name"] == n) return p; return json::object(); };
+        const std::string nul("Quiet\0", 6);
+        const json none = json::array(), ours = json::array({entry("Quiet"), entry("Loud")});
+        auto fresh = [&] { m = Machine(); m.own = {"Quiet", "Loud"}; m.start(); m.say("a.js", true); m.end(); };
+        auto page = [&](const json& now) { return m.l.page(ours, now); };
+
+        check("names: a control character or nothing is none", good_name("Quiet") && good_name("\xc3\x96l") && !good_name("") && !good_name(nul) &&
+              !good_name("a\nb") && !good_name("a\x7f") && !good_name("a\xc2\x85"));
+        fresh(); m.start();
+        json now = json::array({entry("Loud"), entry("A"), entry(nul), entry("A"), entry("Quiet")});
+        now[0]["description"] = "changed";
+        for (const char* k : {"required", "hidden", "enabledByDefault", "fileName"}) now[1][k] = true;
+        now[1]["off"] = "x"; now[1]["user"] = false;
+        json list = page(now);
+        check("page: Cinder's own first, then new names, each once", names(list, false) == List{"Quiet", "Loud"} && names(list, true) == List{"A"});
+        check("... Cinder's own as they were before", card(list, "Loud")["description"] == "d");
+        json a = card(list, "A");
+        check("... a user plugin isn't required, hidden, on by itself or without a switch", a["required"] == false && a["hidden"] == false &&
+              a["enabledByDefault"] == false && !a.contains("off") && !a.contains("fileName") && a["loaded"] == true);
+        m.l.host.may_be_off = [](const std::string&) { return true; };
+        check("... but off when something is off in this version of Discord", card(page(now), "A")["off"] == "x");
+        now = json::array({entry("A")});
+        now[0]["privacy"] = json::parse(R"([5, "Kept."])"); now[0]["security"] = json::parse("[7]");
+        a = card(page(now), "A");
+        check("a note that is no text costs only the note", a["privacy"] == json::parse(R"(["Kept."])") && !a.contains("security"));
+        now[0]["options"] = json::parse(R"([{"type": "3"}])");
+        check("one that isn't as expected: its file still has a card", names(page(now), true) == List{"A"});
+        for (int how : {0, 1, 2}) {
+            fresh(); m.start();
+            list = page(how == 0 ? json() : how == 1 ? none : json(json::value_t::discarded));
+            check("the later list fails or leaves it out: Cinder's own stay, and it has the card that is remembered",
+                  names(list, false) == List{"Quiet", "Loud"} && names(list, true) == List{"A"});
+        }
+        fresh(); m.start();
+        list = m.l.page(json(), json::array({entry("Loud"), entry("A")}));
+        check("the first list failed: the files that ran tell which is which", names(list, false) == List{"Loud"} && names(list, true) == List{"A"});
+
+        // a file that names no plugin, or stops before it does
+        for (int how : {0, 1, 2}) {
+            fresh();
+            if (how == 2) m.dead = true;
+            else m.defines["a.js"] = {};
+            if (how == 1) m.cut = {"a.js"};
+            m.start(); list = page(none);
+            check("no plugin named: a card with the file's name, and on", m.ran("a.js") && names(list, true) == List{"a.js"} && card(list, "a.js")["fileName"] == true && m.now["a.js"]);
+            m.end(); m.start();
+            check("... runs again while it is on", m.ran("a.js") && names(page(none), true) == List{"a.js"});
+            m.flip("a.js", false); m.end(); m.start();
+            check("... switched off: not a line of it runs at the next start", !m.ran("a.js") && names(page(none), true) == List{"a.js"} && !m.asks("a.js"));
+            m.flip("a.js", true);
+            check("... and on again", m.ran("a.js"));
+            m.end(); m.dead = false; m.cut.clear(); m.defines["a.js"] = {"A"}; m.start();
+            check("... names one later: that is on, and the file's switch is gone", m.ran("a.js") && m.now["A"] && !m.now.count("a.js"));
+        }
+        fresh(); m.start(); m.end(); m.dead = true; m.start();
+        check("one that ran before and now stops: the card it had", names(page(none), true) == List{"A"} && m.now["A"]);
+        m.flip("A", false); m.end(); m.start();
+        check("... whose switch keeps it from running", !m.ran("a.js"));
+        // names that aren't the file's to take: Cinder's own, one with a NUL, and another file's
+        fresh(); m.files["/u/b.js"] = "x"; m.defines["a.js"] = {"Quiet", nul, "b.js"}; m.start();
+        list = page(json::array({entry("Quiet"), entry(nul), entry("b.js")}));
+        check("names of others: the file has its own card, and turns nothing else on", m.ran("a.js") && !m.ran("b.js") && names(list, true) == List{"b.js", "a.js"} &&
+              card(list, "b.js")["loaded"] == false && !m.now.count("Quiet") && !m.now.count("b.js"));
+        m.flip("a.js", false); m.end(); m.start();
+        check("... whose switch keeps it from running", !m.ran("a.js"));
+    }
 
     // the numbers in the log are the ones of core/user_modules.h, which js.cpp gives the engine
     g_log.clear();

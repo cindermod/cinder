@@ -233,9 +233,13 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
   code is gone after a restart;
 - can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
   (`import("./" + name)`) is refused, because nobody was asked about that file;
-- can't use the name of a built-in plugin;
+- can't use the name of a built-in plugin, nor one that is empty or has a control character in it;
+- is on the Plugins page under its file's name when it runs without defining a plugin. Its switch then counts from the next start;
 - shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a
   [`privacy` list](#privacy-and-security-notes) the page also says that the plugin doesn't tell what it does with data.
+
+While it runs, a user plugin can do what you can do in Discord, and what it says about itself is its own word: Cinder
+checks neither. That is what the line on the Plugins page means.
 
 With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
 you can change your plugin and just restart.

@@ -957,6 +957,8 @@
         if (typeof name !== "string") throw mistake("definePlugin: name required");
         // (the core would know it under another name, and its switch would do nothing)
         if (/[\ud800-\udfff]/u.test(name)) throw mistake("definePlugin: the name has half an emoji in it");
+        // (the core refuses such a name: userplugins::good_name)
+        if (!name || /\p{Cc}/u.test(name)) throw mistake("definePlugin: the name is empty or has a control character in it");
         // From here on the name is this text: a getter could say something else later, or throw wherever Cinder asks for it.
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
@@ -2707,8 +2709,6 @@
         errorText: (e, loading) => clean(isError(e) ? errorWords(e, loading) : fmt(e, true)),
         endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
 
-        // core/js.cpp asks before the first of the user's files runs: any other name later is a user's.
-        pluginNames: () => JSON.stringify(plugins.map(p => p.name)),
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined.
         beginUser() { usersOnly = true; defining = []; },

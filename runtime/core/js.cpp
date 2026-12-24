@@ -1409,6 +1409,7 @@ userplugins::Host user_plugin_host() {
     h.flush = [] { return cinder_settings_flush(); };
     h.drop = [](const std::string& name) { cinder_plugin_settings_drop(name.c_str()); };
     h.blocked = [](const std::string& name) { return cinder_plugin_blocked(name.c_str()); };
+    h.may_be_off = [](const std::string& name) { return cinder_plugin_blocked(name.c_str()) || !cinder_broken().features.empty(); };
     h.why = [](const std::string& name) {
         const auto& off = cinder_broken().plugins;
         auto it = off.find(name);
@@ -1464,10 +1465,14 @@ JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewBool(ctx, g_user_plugins.answer(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), JS_ToBool(ctx, argv[2]) > 0));
 }
 
-std::set<std::string> g_own_plugins;   // the names of Cinder's own, asked before any file of the user's runs
-void learn_own_plugins() {
-    json names = json::parse(json_from_js(call_cinder("pluginNames", {})), nullptr, false);
-    if (names.is_array()) for (const json& n : names) if (n.is_string()) g_own_plugins.insert(n.get<std::string>());
+// What describe() says about Cinder's own plugins, asked before any file of the user's runs: such a file can change the
+// function, or keep it from ending (userplugins::Loader::page).
+json g_own_plugins;
+void describe_own_plugins() {
+    JsScope one(10000);
+    g_own_plugins = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
+    if (g_own_plugins.is_array()) for (const json& p : g_own_plugins) g_user_plugins.own.insert(json_str(p, "name", ""));
+    else vp_log("js: the list of Cinder's own plugins failed, so only the files that ran tell which plugins are the user's");
 }
 
 void register_plugins() {
@@ -1483,20 +1488,16 @@ void register_plugins() {
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
         post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });
     });
-    json list = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
-    if (!list.is_array()) return;
-    std::set<std::string> taken;
-    for (const json& p : list) taken.insert(json_str(p, "name", "?"));
-    for (json p : g_user_plugins.stubs) {
-        if (std::string name = json_str(p, "name", "?"); !taken.insert(name).second) {   // as definePlugin: a name is taken once
-            // The switch on the Plugins page is the other one's.
-            if (auto it = g_user_plugins.by_name.find(name); it != g_user_plugins.by_name.end() && !g_user_plugins.items[it->second].ran) g_user_plugins.by_name.erase(it);
-            continue;
-        }
-        for (const char* k : {"authors", "options", "menus", "flux", "gateway"}) if (!p[k].is_array()) p[k] = json::array();
-        p["loaded"] = false;
-        list.push_back(std::move(p));
+    // Asked again only when a file of the user's ran: nothing else adds a plugin after the first time.
+    json now;
+    const auto& items = g_user_plugins.items;
+    if (!g_own_plugins.is_array() || std::any_of(items.begin(), items.end(), [](const auto& u) { return u.ran; })) {
+        JsScope one(3000);
+        now = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
+        if (!now.is_array()) vp_log("js: the list of the user plugins failed, their cards show what is remembered");
     }
+    const json list = g_user_plugins.page(g_own_plugins, now);
+    g_own_plugins = nullptr;
     // One plugin whose description has a type not expected here is left out, the others go on: this
     // runs on Cinder's start thread, where an exception nobody catches ends Discord at every start.
     // Filled apart and put in place under g_flux_mu: the gateway and REST hooks are in by now, and
@@ -1507,9 +1508,7 @@ void register_plugins() {
         d.name = keep(p.value("name", "?"));
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
         for (const json& a : p["authors"]) d.authors.push_back(keep(a.get<std::string>()));
-        // A user plugin is known by its file, or by not being there before the user's files ran: not by what describe() says.
-        bool user = g_user_plugins.by_name.count(d.name) || (!g_own_plugins.empty() && !g_own_plugins.count(d.name));
-        plugin_notes::Notes notes = plugin_notes::read(p, user);
+        plugin_notes::Notes notes = plugin_notes::read(p, p.value("user", true));
         if (notes.unchecked) d.unchecked = plugin_notes::kUnchecked;
         for (const std::string& t : notes.privacy) d.privacy.push_back(keep(t));
         for (const std::string& t : notes.security) d.security.push_back(keep(t));
@@ -1803,7 +1802,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
         (eval_entry(p, src) ? loaded : failed)++;
     }
     // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
-    learn_own_plugins();
+    describe_own_plugins();
     load_user_plugins(user_dir, loaded, failed);
     register_plugins();
     {

@@ -81,4 +81,9 @@ check("... until it is switched off", globalThis.ran.slice(4), ["LateAuthors sto
 let refused = "";
 try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Half \\ud83d", description: "x" });` }); } catch (e) { refused = e.message; }
 check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 14]);
+for (const [what, name] of [["a NUL", "Odd\\0"], ["a line break", "Odd\\n"], ["a C1 sign", "Odd\\x85"], ["nothing", ""]]) {
+    refused = "";
+    try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "${name}", description: "x" });` }); } catch (e) { refused = e.message; }
+    check(`a name with ${what} in it is refused`, [/control character/.test(refused), JSON.parse(C.describe()).length], [true, 14]);
+}
 done();

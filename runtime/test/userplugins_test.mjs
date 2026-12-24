@@ -311,8 +311,9 @@ const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/
 {
     const src = f => fs.readFileSync(path.join(R, f), "utf8").replace(/\r\n/g, "\n"), notes = src("core/plugin_notes.h"), registers = core.slice(core.indexOf("\nvoid register_plugins() {"));
     ok("the core has the same two lines", notes.includes(`kUnchecked = "${UNCHECKED}"`) && notes.includes(`kSilent = "${SILENT}"`));
-    ok("a user plugin is known by its file and by Cinder's own names, asked before the user's files run", /bool user = g_user_plugins\.by_name\.count\(d\.name\) \|\| \(!g_own_plugins\.empty\(\) && !g_own_plugins\.count\(d\.name\)\);/.test(registers)
-        && /learn_own_plugins\(\);\n\s*load_user_plugins\(user_dir/.test(core));
+    // (userplugins::Loader::page decides which plugins are the user's: user_plugins_test.cpp runs it)
+    ok("Cinder's own plugins are described before the user's files run", /describe_own_plugins\(\);\n\s*load_user_plugins\(user_dir/.test(core));
+    ok("the loader makes the page, and an entry it doesn't mark counts as a user's", /list = g_user_plugins\.page\(g_own_plugins, now\);/.test(registers) && registers.includes('plugin_notes::read(p, p.value("user", true))'));
     ok("no note is read as text before it is known to be one", !/\["(?:privacy|security)"\]/.test(registers));
     const page = src("ui/native_page.cpp"), part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)));
     for (const [what, text] of [["card", part("void plugin_card(", "\n}\n")], ["open plugin", part("void plugin_head(", "\n}\n")]])
