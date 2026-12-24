@@ -27,7 +27,11 @@ static int g_applied = 0;
 bool modal_run_ui(std::function<void(const void*, void*, void*)>) { g_applied++; return true; }
 static std::vector<std::thread> g_threads;
 void plat::start_thread(size_t, std::function<void()> fn) { g_threads.emplace_back(std::move(fn)); }
-nlohmann::json cinder_setting(const char*, const char*) { return g_enabled; }
+static int g_unlocked = 0;     // the list of themes that are on was read while g_mu was free
+nlohmann::json cinder_setting(const char*, const char*) {
+    std::thread([] { if (g_mu.try_lock()) { g_mu.unlock(); g_unlocked++; } }).join();
+    return g_enabled;
+}
 bool cinder_setting_set(const char*, const char*, const nlohmann::json& v) { g_enabled = v; return true; }
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
 int64_t cinder_field_opt(const char*, int64_t baseline) { return baseline; }
@@ -64,6 +68,7 @@ int main() {
     put("random.css", "\xff\xfe\x00:{}{}}};--;var(var(var(" + std::string("\0{", 2));
     put("deep.json", std::string(300000, '['));
     put("deeper.json", "{\"colors\": " + std::string(200000, '[') + std::string(200000, ']') + "}");
+    put("deep behind a comment.json", "{/* 6\" wide */ \"colors\": " + std::string(200000, '[') + std::string(200000, ']') + "}");
     put("round.css", ":root { --a: var(--b); --b: var(--a); --text-default: var(--a); }");
     std::string much = ":root { --a: " + std::string(200000, 'x') + ";";
     for (int i = 0; i < 5000; i++) much += "--text-default: var(--a) var(--a) var(--a) var(--a);";
@@ -84,11 +89,11 @@ int main() {
         return false;
     };
     for (const auto& [file, t] : by) printf("%s: %d colours%s%s\n", file.c_str(), t.colours, t.notes.empty() ? "" : ", ", t.notes.empty() ? "" : t.notes[0].c_str());
-    CHECK(by.size() == 18);     // every .json and .css but a folder and the one whose name is no text
+    CHECK(by.size() == 19);     // every .json and .css but a folder and the one whose name is no text
     CHECK(by["good.json"].enabled && by["good.json"].name == "Good" && by["good.json"].colours == 1 && by["good.json"].notes.empty());
     CHECK(by["good.css"].name == "Good CSS" && by["good.css"].colours == 1 && !by["good.css"].enabled);
     CHECK(by["id is a number.json"].name == "id is a number" && by["id is a number.json"].colours == 1);
-    for (const char* f : {"list.json", "empty.json", "cut.json", "zeros.json", "deep.json", "deeper.json"}) CHECK(note(f, "not valid JSON"));
+    for (const char* f : {"list.json", "empty.json", "cut.json", "zeros.json", "deep.json", "deeper.json", "deep behind a comment.json"}) CHECK(note(f, "not valid JSON"));
     for (const char* f : {"gone.css", "pipe.css"}) CHECK(note(f, "not a file"));
     CHECK(note("large.css", "larger than 4 MB, not read"));
     CHECK(g_log.find("a file was left out, as its name isn't valid text") != std::string::npos);
@@ -102,16 +107,19 @@ int main() {
     themes_set_enabled("good.json", false);
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
-    CHECK(by.size() == 18 && by["good.css"].enabled && !by["good.json"].enabled);
+    CHECK(by.size() == 19 && by["good.css"].enabled && !by["good.json"].enabled);
     CHECK(g_file_over[1].size() == 1 && g_file_over[1][0].second == 0x010203ff);
     // Reload Themes reads it again, on a thread of its own, and then has Discord's windows drawn anew
+    // (whose switch may be used meanwhile: the list of what is on is read and used in one go)
     g_ready = true;
+    g_unlocked = 0;
     themes_reload();
     CHECK(g_threads.size() == 1);
     for (auto& t : g_threads) t.join();
+    CHECK(g_unlocked == 0);
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
-    CHECK(by.size() == 17 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
+    CHECK(by.size() == 18 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
 
     fs::remove_all(root);
     printf("%d checks, %d failed\n", g_checks, g_failed);

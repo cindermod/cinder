@@ -11,11 +11,18 @@
 // by calling itself for each level, so one with a hundred thousand of them uses up the thread's stack and ends Discord.
 constexpr int kJsonFileDepth = 500;    // a file
 constexpr int kJsonValueDepth = 400;   // one value that is put into such a file: what was saved can be read again
+// (Comments, which a theme may have, are passed over: a quote in one begins no text. Without them "/" is no JSON anyway.)
 inline bool json_too_deep(std::string_view text, int most) {
     int depth = 0;
     for (size_t i = 0; i < text.size(); i++) {
         const char c = text[i];
         if (c == '"') { for (i++; i < text.size() && text[i] != '"'; i++) if (text[i] == '\\') i++; }
+        else if (c == '/' && i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*')) {
+            const bool line = text[i + 1] == '/';
+            const size_t end = line ? text.find_first_of(std::string_view("\n\r\0", 3), i) : text.find("*/", i + 2);
+            if (end == text.npos) return false;
+            i = line ? end : end + 1;
+        }
         else if (c == '[' || c == '{') { if (++depth > most) return true; }
         else if (c == ']' || c == '}') depth--;
     }

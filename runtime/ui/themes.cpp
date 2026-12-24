@@ -522,8 +522,8 @@ std::vector<ThemeFile> read_files() {
 
 // Enabled themes in the order they were turned on; later ones win.
 void choose() {
-    const std::vector<std::string> on = enabled_list();
     std::lock_guard<std::mutex> lk(g_mu);
+    const std::vector<std::string> on = enabled_list();   // (under g_mu: Reload Themes must not end with an older list than a switch)
     g_themes.clear();
     for (const ThemeFile& f : g_files) {
         g_themes.push_back(f.info);
