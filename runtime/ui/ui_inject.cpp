@@ -555,6 +555,8 @@ size_t g_text_colour_off = 0, g_text_bytes = 0, g_copy_field = 0;
 const void* g_text_loc = nullptr;
 constexpr size_t kTextMax = 0x400;
 
+std::atomic<bool> g_footer_seen{false};   // Discord built the footer once: its settings were open
+
 // The slot's text, one line per box: the text runs of a box joined, its child boxes after it.
 void footer_lines(const nlohmann::json& n, std::vector<std::string>& out, int depth) {
     auto c = n.find("c");
@@ -569,6 +571,7 @@ void footer_lines(const nlohmann::json& n, std::vector<std::string>& out, int de
     if (!line.empty()) out.push_back(line);
 }
 std::vector<std::string> footer_slot_lines() {
+    g_footer_seen = true;   // (before the slot is read: see redraw_slot)
     std::vector<std::string> lines;
     if (g_failed || !native_page_ready()) return lines;
     auto node = slot("settings-footer");
@@ -826,6 +829,8 @@ static void redraw_slot(const std::string& name, bool from_event) {
     if (name.starts_with("modal:") || name.starts_with("setting:")) { native_page_request_page_redraw(); return; }
 #ifdef __linux__
     if (name == "chatbar-buttons" && modal_redraw_pane()) return;
+    // Filled at every start, and only in the settings: nothing shows it before they were open.
+    if (name == "settings-footer" && !g_footer_seen) return;
 #endif
     native_page_request_redraw();
 }
