@@ -24,11 +24,11 @@ function remember() {
 }
 
 // Linux: the settings of Vencord or Vesktop on this computer are only looked for. They are read when the user asks
-// to see them, and what they would change is shown on Cinder's page, which imports it if the user says so there.
+// to see them, and what they would change is shown in a dialog (without one on Cinder's page), which imports it if the user says so there.
 const apps = () => (N.vencordApps?.() || "").split("\n").filter(Boolean);
 function look(app) {
     const text = N.readVencordSettings(app), plan = text === undefined ? null : planImport(text);
-    if (plan) C.previewVencordImport(text, "welcome");
+    if (plan && C.previewVencordImport(text, "welcome", app)) return;
     showNotice({
         message: plan ? `See what your ${app} settings would change in User Settings → Cinder, under Backup & Restore. Nothing is imported before you say so there.`
             : `Cinder could not read your ${app} settings. Nothing was changed.`,
