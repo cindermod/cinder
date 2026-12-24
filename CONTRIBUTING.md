@@ -81,6 +81,12 @@ it found. `--message FILE` checks a description before you post it. The `commit-
 merge only what you add yourself counts. If a line is fine on purpose, write `private-check: ok` and the reason into it. The
 check can't judge a picture or a sentence, so read your change once as a stranger would.
 
+## Plugins
+
+Every plugin that comes with Cinder has a `privacy` and a `security` list in its `definePlugin`: what it sends where, what it
+keeps or shows, and which protection it weakens. An empty list says that there is nothing to say.
+[Writing plugins](docs/writing-plugins.md#privacy-and-security-notes) says what counts. A reviewer compares them with the code.
+
 ## Progress
 
 [PROGRESS.md](PROGRESS.md) lists every Vencord plugin (and the other parts of Cinder) with a status

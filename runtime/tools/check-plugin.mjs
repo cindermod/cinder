@@ -5,7 +5,7 @@ import { extname } from "node:path";
 import { parseArgs } from "node:util";
 import { NATIVE_NAMES } from "./core_facts.mjs";
 import { compile } from "./check-plugin/compile.mjs";
-import { diagnose } from "./check-plugin/diagnostics.mjs";
+import { diagnose, missingNotes } from "./check-plugin/diagnostics.mjs";
 import { profiles } from "./check-plugin/profiles.mjs";
 
 const usage = "Usage: node runtime/tools/check-plugin.mjs [--json] PATH";
@@ -107,7 +107,7 @@ async function main() {
     let bundle, diagnostics;
     try {
         bundle = await compile(source, loader);
-        diagnostics = diagnose(source, loader);
+        diagnostics = [...diagnose(source, loader), ...missingNotes(source, loader)];
     } catch (e) {
         const error = e.errors?.[0];
         const text = clean(error?.text);

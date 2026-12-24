@@ -28,7 +28,7 @@ These are the steps behind those commands and how to try the result in Discord.
    creates `runtime/plugins/showMeTheTime/index.ts`, Vencord's layout with `definePlugin`,
    `definePluginSettings` and one example setting, and `runtime/test/showMeTheTime_test.mjs`.
    Both work as made: the example adds the setting's text to messages you send.
-2. **Write it.** Change `description`, the settings and the hooks in `index.ts`: see "definePlugin
+2. **Write it.** Change `description`, the [privacy and security notes](#privacy-and-security-notes), the settings and the hooks in `index.ts`: see "definePlugin
    fields" and "API" below for what Cinder offers, and "Not available" for what it can't.
    Porting a Vencord plugin: copy its folder in and change what needs changing; see [Port a Vencord plugin](#port-a-vencord-plugin).
 3. **Test it.** `npm ci --prefix runtime/tools` once (esbuild; the build scripts do it too), then
@@ -76,6 +76,8 @@ export default definePlugin({
     name: "CopyMessageThing",
     description: "Copy a message ID or link from its menu.",
     authors: [Devs.Example],
+    privacy: [],
+    security: [],
     settings,
     contextMenus: {
         message(children, { message, channel }) {
@@ -231,7 +233,9 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
   code is gone after a restart;
 - can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
   (`import("./" + name)`) is refused, because nobody was asked about that file;
-- can't use the name of a built-in plugin.
+- can't use the name of a built-in plugin;
+- shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page. Without a
+  [`privacy` list](#privacy-and-security-notes) the page also says that the plugin doesn't tell what it does with data.
 
 With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
 you can change your plugin and just restart.
@@ -510,6 +514,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 ### definePlugin fields
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with
   Cinder is on by default, so leave `enabledByDefault` out there (`runtime/test/defaults_test.mjs` checks it).
+- `privacy`, `security`: what somebody should know before turning the plugin on, see
+  [below](#privacy-and-security-notes). Every plugin that comes with Cinder has both.
 - `settings` (`definePluginSettings`): `BOOLEAN`, `STRING`, `NUMBER`, `SELECT` and `SLIDER`
   get native editors on the settings page. Values are in `settings.store.<key>`, stored in
   `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
@@ -822,6 +828,41 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally). As in Vencord, Cinder's own
   stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.
+
+### Privacy and security notes
+```ts
+privacy: [
+    { text: "Sends the text you translate to Google.", contacts: ["translate.googleapis.com"] },
+],
+security: [],
+```
+Cinder shows each `text` under the plugin's description. People can hide the privacy notes with "Show privacy notes" on
+Cinder's settings page. The security notes always show. An empty list is a statement: there is nothing to say. A plugin that comes
+with Cinder needs both lists.
+
+A **privacy** note is due when the plugin
+- contacts anything other than Discord, also when only a click does it, and also for pictures and lists;
+- sends something to others through Discord that they wouldn't get without it (an activity, a status);
+- keeps something about people or messages on the computer, beyond its own settings;
+- shows or uses something that others may not expect to be seen (deleted messages, hidden channels);
+- reads something outside Discord by itself: the clipboard, files, other programs.
+
+A **security** note is due when the plugin
+- removes or weakens a warning or a protection of Discord;
+- starts or opens something outside Discord by itself, or lets other programs in (a local server, a pipe);
+- runs code or follows rules that it downloads;
+- keeps a login or a key for another service;
+- can get the account into trouble with Discord's rules. Say so calmly, and only when it is really so.
+
+Native code alone is no reason for a note.
+
+`text` is one plain sentence of 10 to 140 characters with a full stop. Say what goes where, or what is kept. Write what the
+plugin does, not what it "may" do. `contacts` lists the hosts that a privacy note is about. The page doesn't show them.
+
+`node runtime/test/plugin_notes_test.mjs` checks the lists of Cinder's plugins. A host outside Discord that a plugin's code
+names has to be in its `contacts`, or in the test's `NOT_CONTACTED` with the reason (a link that only opens in the browser,
+an example). A host in `contacts` that the code doesn't name fails as well. The test can't prove a plugin harmless: it doesn't
+see an address that is put together while the plugin runs, or what is kept and shown. A reviewer compares the notes with the code.
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),
