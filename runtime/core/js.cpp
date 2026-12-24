@@ -1138,9 +1138,9 @@ JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // __native.messageClicksOn(): whether a keybind's reply/edit can run on this build.
 JSValue n_message_clicks_on(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, click_actions_on()); }
-// __native.messageCommands(json): {cmds: [{cmd: "reply" | "edit", id, mention}], settle}, for a message
-// of the open channel, from code that is neither a click nor a keybind (a menu item): run as a keybind's.
-// False where those can't run.
+// __native.messageCommands(json): {cmds: [{cmd: "reply" | "edit", id, mention}], settle, channel,
+// exact: true}, from code that is neither a click nor a keybind (a menu item): run as a keybind's, but only in a pane
+// that shows that channel (else a toast says that it didn't start). False where those can't run.
 JSValue n_message_commands(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !click_actions_on()) return JS_FALSE;
     click_actions_run_later(arg_str(ctx, argv[0]));

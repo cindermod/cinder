@@ -3,7 +3,7 @@
 // another channel first, and Reply on one it doesn't have does nothing. So this waits until its channel is
 // open and the message has come with its history, then gives the view a moment to get there.
 import { setTimeout, clearTimeout } from "cinder/timers";
-import { MessageStore, SelectedChannelStore } from "cinder/stores";
+import { accountGeneration, MessageStore, SelectedChannelStore } from "cinder/stores";
 import { MessageActions } from "@webpack/common";
 
 const C = globalThis.__cinder;
@@ -20,18 +20,20 @@ export function cancelJump() {
 }
 
 // cmd: "reply" (mention: whether it pings) or "edit". onFail: it didn't come to that. Only the last call counts, and
-// going on to another channel ends it without a word.
+// going on to another channel or account ends it without a word.
 export function jumpThen(channelId, messageId, { cmd, mention = true, onFail } = {}) {
     cancelJump();
-    const owner = C.currentOwner(), until = N.now() + LONGEST_MS;
+    const owner = C.currentOwner(), account = accountGeneration(), until = N.now() + LONGEST_MS;
     let arrived = false;
     const look = () => {
         timer = null;
+        if (account !== accountGeneration()) return;
         const here = String(SelectedChannelStore.getChannelId()) === String(channelId);
         if (arrived && !here) return;
         arrived ||= here;
-        if (here && MessageStore.getMessage(channelId, messageId)) {
-            if (!C.runAs(owner, () => C.messageCommands([{ cmd, id: messageId, mention }], SETTLE_MS))) C.runAs(owner, () => onFail?.());
+        const message = here && MessageStore.getMessage(channelId, messageId);
+        if (message) {   // (one that was deleted is still in the store)
+            if (message.deleted || !C.runAs(owner, () => C.messageCommands([{ cmd, id: messageId, mention }], SETTLE_MS, channelId))) C.runAs(owner, () => onFail?.());
         } else if (N.now() < until) timer = setTimeout(look, LOOK_MS);
         else C.runAs(owner, () => onFail?.());
     };

@@ -68,7 +68,7 @@ wait(1000);
 check("nor before the message is there", commands, []);
 history("10", found[0], found[1]);
 wait(200);
-check("then it does, once, with a moment for the view", commands, [{ cmds: [{ cmd: "reply", id: "101", mention: true }], settle: 500 }]);
+check("then it does, once, with a moment for the view", commands, [{ cmds: [{ cmd: "reply", id: "101", mention: true }], settle: 500, channel: "10", exact: true }]);
 wait(10000);
 check("and that was it", [commands.length, toasts], [1, []]);
 
@@ -101,6 +101,13 @@ wait(7000);
 check("I went on to another channel: nothing, and no word", [commands, toasts], [[], []]);
 
 reset();
+click("102", "10", "Reply");
+gateway("MESSAGE_DELETE", { id: "102", channel_id: "10", guild_id: "g1" });
+C.paneChannel("10");
+wait(200);
+check("deleted meanwhile: said, nothing started", [commands, toasts], [[], [["Couldn't open the message to reply", 2]]]);
+
+reset();
 click("101", "10", "Reply"); click("109", "20", "Reply");
 C.paneChannel("20"); history("20", found[8]);
 wait(300);
@@ -117,4 +124,17 @@ check("the ordinary message menu keeps Discord's own", C.messageMenu("FullSearch
 
 const native = fs.readFileSync(path.join(R, "ui/nav_menus.cpp"), "utf8");
 check("native: a result's menu asks for them, with the message and its channel", /append_a\(\(void\*\)a1, Ctx\{"search-result", message, channel\}\);/.test(native), true);
+const clicks = fs.readFileSync(path.join(R, "ui/click_actions.cpp"), "utf8");
+check("native: only a pane that shows the message's channel takes it, not the one that drew last", /have = own \|\| \(have && !json_bool\(r, "exact"\)\);/.test(clicks), true);
+check("native: no pane, a pane that is gone and one that waited too long are said", clicks.match(/^ .*tell_not_started\(/gm)?.length, 3);
+
+// Another account signs in while it waits.
+reset();
+enabled.add("FullSearchContext"); C.sync();
+click("109", "20", "Reply");
+gateway("READY", { user: { id: "5", username: "other" }, guilds: [] });
+C.paneChannel("20");
+history("20", found[8]);
+wait(7000);
+check("another account meanwhile: nothing, and no word", [commands, toasts], [[], []]);
 done();

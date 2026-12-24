@@ -1278,10 +1278,11 @@
         pendingKeyCmds = null;
         if (N.dropKeyCommands?.()) N.log("info", `keybind: queued reply/edit dropped (${why})`);
     };
-    // Reply or Edit on a message of the open channel, from code that is no click or keybind (cinder/jump):
-    // runs once the view had `settle` ms. Dropped like a keybind's. False where those can't run.
-    function messageCommands(cmds, settle) {
-        if (N.messageCommands?.(JSON.stringify({ cmds, settle })) !== true) return false;
+    // Reply or Edit on a message of `channelId`, from code that is no click or keybind (cinder/jump): runs once the
+    // view had `settle` ms, and only in a pane that shows that channel (exact). Dropped like a keybind's. False where
+    // those can't run.
+    function messageCommands(cmds, settle, channelId) {
+        if (N.messageCommands?.(JSON.stringify({ cmds, settle, channel: String(channelId), exact: true })) !== true) return false;
         pendingKeyCmds = { channelId: globalThis.__cinder.selectedChannel?.() ?? null, owners: new Set(owner ? [owner] : []) };
         return true;
     }
