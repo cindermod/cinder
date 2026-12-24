@@ -1,16 +1,18 @@
-"""What CinderInstaller.exe says when Windows doesn't start Cinder.exe, or when it is gone right after. The end of
+"""What CinderInstaller.exe and the updater say when Windows doesn't start Cinder.exe, or when it is gone right after. The end of
 install_app is taken out of installer.cpp and run on a folder of the test's own; Cinder.exe there is a text file, missing, or a
 small program made here. Nothing is installed or deleted: what is to be gone gets another name. So this is fine on any PC."""
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, re, shutil, subprocess, sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "launcher/tests"), str(ROOT / "installer"), str(ROOT / "patcher")]
+sys.path[:0] = [str(ROOT / "launcher/tests"), str(ROOT / "installer"), str(ROOT / "launcher"), str(ROOT / "patcher")]
 import buildinfo  # noqa: E402
 import test_uninstall_lists as lists  # noqa: E402
+import updater  # noqa: E402
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 BEFORE = r"""
@@ -136,3 +138,23 @@ def test_one_that_starts_as_before(pc, code, says):
 def test_the_words_ask_nobody_to_turn_protection_off():
     text = lists.body(lists.CPP, "std::wstring not_started(").lower()
     assert "may" in text and not re.search(r"turn off|switch off|disable|exclu|exception|allow", text)
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_an_update_whose_cinder_is_gone_goes_back(tmp_path, there):
+    """--build-only ended well, and then Cinder.exe isn't there: the release before comes back, and nothing says "installed"."""
+    home = tmp_path / "Cinder"
+    (home / "app").mkdir(parents=True)
+    paths, st, back, says = updater.Paths(str(home)), {"state": "staged"}, [], []
+
+    def run(cmd):
+        if there:
+            Path(cmd[0]).write_text("x")
+        return 0
+    stay = {n: mock.DEFAULT for n in ("recover", "swap_in", "_drop", "_save_installer", "save_state", "_warn", "_log", "repause", "unpause")}
+    with mock.patch.multiple(updater, load_state=lambda p: st, installed_build=lambda p: "0.15.0", _ready_to_install=lambda *a: {"payload": {"install.ps1": ""}},
+                             busy=lambda *a: False, record_saved=lambda *a: True, _replaced_during_rollback=lambda *a: False, _remember=lambda s: False,
+                             roll_back=lambda p: back.append(p) or True, set_installed=lambda p, v: says.append(v), **stay):
+        rc, _ = updater._apply(paths, "0.16.0", run, {}, "2.0.7")
+    assert (rc, len(back), says) == ((0, 0, ["0.16.0"]) if there else (1, 1, []))
+    assert st["last"]["result"] == ("ok" if there else "retry") and st["state"] == ("idle" if there else "staged")
