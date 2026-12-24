@@ -4,6 +4,7 @@ import { FluxDispatcher } from "@webpack/common";
 import { hasModalOpen, ModalRoot, ModalHeader, ModalContent, ModalFooter, openModal } from "@utils/modal";
 import { NoticeColors, showNotice } from "@api/Notices";
 import { openUrl } from "@utils/misc";
+import { Button } from "@components/Button";
 import { planImport } from "cinder/vencordImport";
 
 const C = globalThis.__cinder;
@@ -14,8 +15,8 @@ const path = "User Settings → Cinder Settings → Plugins";
 const guide = () => openUrl("https://cinder.inimi.dev/guide");
 
 const footer = onClose => h(ModalFooter, {},
-    h("button", { onClick: () => { onClose(); guide(); } }, "Read the guide"),
-    h("button", { onClick: onClose, style: { background: "#ffb76b", color: "#16182c" } }, "Got it"));
+    h(Button, { variant: "secondary", onClick: () => { onClose(); guide(); } }, "Read the guide"),
+    h(Button, { onClick: onClose, style: { background: "#ffb76b", color: "#16182c" } }, "Got it"));
 
 function remember() {
     if (!N.settingSet("Cinder", "welcomeSeen", "true"))
@@ -46,7 +47,7 @@ function linuxWelcome({ onClose }) {
                 h("span", { style: { fontWeight: 600 } }, path)),
             found.length ? h("span", {}, `You also use ${found.join(" and ")}. Bring your plugins along? You see what would change first.`) : null,
             found.length ? h("div", { style: { display: "flex", flexDirection: "row", gap: 8 } },
-                found.map(app => h("button", { onClick: () => { onClose(); look(app); } }, `Look at my ${app} plugins`))) : null,
+                found.map(app => h(Button, { onClick: () => { onClose(); look(app); } }, `Look at my ${app} plugins`))) : null,
             h("span", {}, "Something doesn't work? Run cinder --doctor in a terminal."),
             h("span", {}, "Client mods are against Discord's Terms of Service and can put your account at risk.")),
         footer(onClose));
