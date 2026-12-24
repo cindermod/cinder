@@ -83,7 +83,7 @@ export function pinProblem(text, limit) {
   if (problem) return problem;
   if (/[<>]/.test(text)) return 'Use plain text without < and >.';
   // Some invisible characters count as letters or symbols. Emoji need the joiners and U+FE0F.
-  if (/[\p{Default_Ignorable_Code_Point}\u2800]/u.test(text.replace(/[\u200c\u200d\ufe0f]/g, '')))
+  if (/[\p{Default_Ignorable_Code_Point}\u2800]/u.test(text.replace(/\u200c|\u200d|\ufe0f/g, '')))
     return 'Remove the invisible characters.';
 }
 export function linkProblem(link) {
