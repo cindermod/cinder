@@ -140,6 +140,11 @@ has linux-alongside "2.0.20261217224052.105 (build id; not installed by this scr
 other_phx=$fix/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix
 run linux-repair-other    linux x86_64  home-linux-installed  0 --repair --yes --phoenix "$other_phx"
 has linux-repair-other "Remove the copy of Discord's app Cinder no longer uses"
+# An app with Cinder's marker in a place Cinder doesn't know is the user's copy: used, and it says so.
+rm -rf "$out/home-linux-copy"; mkdir -p "$out/home-linux-copy"; cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$out/home-linux-copy/Discord-good"
+run linux-copy-uninstall  linux x86_64  home-linux-copy       0 --uninstall --yes --phoenix "$out/home-linux-copy/Discord-good"
+has linux-copy-uninstall "~/Discord-good is a copy, or was moved there: Cinder uses it, but doesn't update or remove it"
+lacks linux-uninstall "is a copy, or was moved there"
 run linux-repair-keep     linux x86_64  home-linux-installed  0 --repair --yes --keep-phoenix --phoenix "$other_phx"
 lacks linux-repair-keep "Remove the copy of Discord's app Cinder no longer uses"
 run linux-repair-same     linux x86_64  home-linux-installed  0 --repair --yes
@@ -674,7 +679,7 @@ if [ "$(uname -s)" = Linux ]; then
          src=$3
          unpack_phoenix() { mkdir -p "$2" && cp -R "$src/." "$2"; }
          if [ "$4" = mv-fails ]; then
-            mv() { case $2 in *.old) echo "mv: cannot move: Device or resource busy" >&2; return 1 ;; esac; command mv "$@"; }
+            mv() { case $2 in *.cinder-old) echo "mv: cannot move: Device or resource busy" >&2; return 1 ;; esac; command mv "$@"; }
          fi
          os=linux dry_run= verbose= work=$2/work log=$2/log dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
          owned_default=$dir_arg pick_version=new pick_channel= c_dim= c_reset=
@@ -697,8 +702,8 @@ if [ "$(uname -s)" = Linux ]; then
    else printf 'FAIL  %-26s printed: %s\n' appimage-quiet "$sw_err"; fail=$((fail + 1)); fi
    # Stopped between the two renames: the old Phoenix is moved aside, the new one still in the
    # unpack folder. The cleanup puts the old one back before it deletes the unpack folder.
-   mid="$sw/mid/opt"; mkdir -p "$mid/cinder-phoenix.old/bin" "$mid/.cinder-phoenix.cinder-new/bin"
-   cp "$elf" "$mid/cinder-phoenix.old/bin/discord-phoenix"; printf 'old\npinned\n' >"$mid/cinder-phoenix.old/.cinder-phoenix"
+   mid="$sw/mid/opt"; mkdir -p "$mid/.cinder-phoenix.cinder-old/bin" "$mid/.cinder-phoenix.cinder-new/bin"
+   cp "$elf" "$mid/.cinder-phoenix.cinder-old/bin/discord-phoenix"; printf 'old\npinned\n' >"$mid/.cinder-phoenix.cinder-old/.cinder-phoenix"
    sh -c '. "$1"; os=linux dry_run= dir_arg=$2/cinder-phoenix phx_owned= prev_owned= owned_default=$dir_arg; phoenix_leftovers' \
       sh "$out/install-lib.sh" "$mid"
    if [ "$(ls -A "$mid")" = cinder-phoenix ] && [ "$(sed -n 1p "$mid/cinder-phoenix/.cinder-phoenix")" = old ]; then
@@ -715,13 +720,13 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 
 # Killed (kill -9) between the swap's two renames: the downloaded Phoenix is only at
-# cinder-phoenix.old. The next real run puts it back before it looks for a Phoenix, so it finds the
-# folder, not the .old one about to be moved (install and uninstall; real runs from the fixture release).
+# .cinder-phoenix.cinder-old. The next real run puts it back before it looks for a Phoenix, so it finds the
+# folder, not the one moved aside (install and uninstall; real runs from the fixture release).
 if [ "$(uname -s)" = Linux ]; then
    # kn_home NAME: a home with Cinder installed for its downloaded Phoenix, stopped mid-swap
    kn_home() {
       kh="$out/home-$1"; mkdir -p "$kh/.local/opt" "$kh/.local/share/cinder/app/patcher" "$kh/.local/bin"
-      cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$kh/.local/opt/cinder-phoenix.old"
+      cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$kh/.local/opt/.cinder-phoenix.cinder-old"
       printf 'version=0.8.1+old\nmode=replace\nphoenix=%s\nphoenix_owned=%s\nchannel=stable\n' \
          "$kh/.local/opt/cinder-phoenix/bin/discord-phoenix" "$kh/.local/opt/cinder-phoenix" >"$kh/.local/share/cinder/install.conf"
       : >"$kh/.local/share/cinder/app/patcher/linux.py"
@@ -741,14 +746,24 @@ if [ "$(uname -s)" = Linux ]; then
    if [ "$(ls -A "$out/home-killed-uninstall/.local/opt")" = cinder-phoenix ]; then
       printf 'ok    %-26s put back before the uninstall\n' killed-uninstall
    else printf 'FAIL  %-26s left: %s\n' killed-uninstall "$(ls -A "$out/home-killed-uninstall/.local/opt" | tr '\n' ' ')"; fail=$((fail + 1)); fi
-   # A .old next to it that is not Cinder's (no .cinder-phoenix marker) is not moved in.
-   fo="$sw/foreign/opt"; mkdir -p "$fo/cinder-phoenix.old/bin"; cp "$elf" "$fo/cinder-phoenix.old/bin/discord-phoenix"
-   sh -c '. "$1"; os=linux dry_run= dir_arg=$2/cinder-phoenix phx_owned= prev_owned= owned_default=$dir_arg; phoenix_leftovers' \
-      sh "$out/install-lib.sh" "$fo"
-   if [ "$(ls -A "$fo")" = cinder-phoenix.old ]; then printf 'ok    %-26s a foreign .old stays\n' foreign-old
-   else printf 'FAIL  %-26s left: %s\n' foreign-old "$(ls -A "$fo" | tr '\n' ' ')"; fail=$((fail + 1)); fi
-   # A .old that cannot be deleted (rm leaves it): the step fails instead of moving the folder inside it.
-   mkdir -p "$sw/stuck/opt/cinder-phoenix.old/x"
+   # cinder-phoenix.old is the user's, also a copy of the app with Cinder's marker in it: it stays where it is, and it is
+   # not taken for the downloaded app. Only with the finished unpack folder of a killed older installer beside
+   # it is it moved back, not when an unpack was only stopped.
+   for fo_n in foreign copy killed stopped; do
+      fo="$sw/old-$fo_n/opt"; mkdir -p "$fo/cinder-phoenix.old/bin"; cp "$elf" "$fo/cinder-phoenix.old/bin/discord-phoenix"
+      echo mine >"$fo/cinder-phoenix.old/notes"
+      [ "$fo_n" = foreign ] || printf 'old\npinned\n' >"$fo/cinder-phoenix.old/.cinder-phoenix"
+      case $fo_n in killed | stopped) mkdir -p "$fo/.cinder-phoenix.cinder-new/bin" ;; esac
+      [ "$fo_n" != killed ] || printf 'new\npinned\n' >"$fo/.cinder-phoenix.cinder-new/.cinder-phoenix"
+      fo_own=$(sh -c '. "$1"; os=linux dry_run= dir_arg= phx_owned= prev_owned= prev_phoenix= owned_default=$2/cinder-phoenix home=$2/none
+         state_dir=$2/none phoenix_arg=$2/cinder-phoenix.old; [ "$3" != killed ] || phoenix_arg=; unset CINDER_PHOENIX
+         phoenix_leftovers; find_phoenix; printf %s "$phx_owned"' sh "$out/install-lib.sh" "$fo" "$fo_n")
+      case $fo_n in killed) fo_want=cinder-phoenix fo_wown=$fo/cinder-phoenix ;; *) fo_want=cinder-phoenix.old fo_wown= ;; esac
+      if [ "$(ls -A "$fo")" = "$fo_want" ] && [ "$fo_own" = "$fo_wown" ] && [ "$(cat "$fo/$fo_want/notes")" = mine ]; then printf 'ok    %-26s %s\n' "old-$fo_n" "$fo_want is there"
+      else printf 'FAIL  %-26s left: %s; owned: %s\n' "old-$fo_n" "$(ls -A "$fo" | tr '\n' ' ')" "$fo_own"; fail=$((fail + 1)); fi
+   done
+   # An app moved aside that cannot be deleted (rm leaves it): the step fails instead of moving the folder inside it.
+   mkdir -p "$sw/stuck/opt/.cinder-phoenix.cinder-old/x"
    sw_run_stuck() {
       mkdir -p "$sw/stuck/opt/cinder-phoenix/bin"
       cp "$elf" "$sw/stuck/opt/cinder-phoenix/bin/discord-phoenix"; printf 'old\npinned\n' >"$sw/stuck/opt/cinder-phoenix/.cinder-phoenix"
@@ -756,7 +771,7 @@ if [ "$(uname -s)" = Linux ]; then
          . "$1"
          src=$3
          unpack_phoenix() { mkdir -p "$2" && cp -R "$src/." "$2"; }
-         rm() { case "$*" in *.old) echo "rm: cannot remove: Permission denied" >&2; return 1 ;; esac; command rm "$@"; }
+         rm() { case "$*" in *.cinder-old) echo "rm: cannot remove: Permission denied" >&2; return 1 ;; esac; command rm "$@"; }
          os=linux dry_run= verbose= work=$2/work log=$2/log dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
          owned_default=$dir_arg pick_version=new pick_channel= c_dim= c_reset=
          install_phoenix "$2/pkg"' sh "$out/install-lib.sh" "$sw/stuck" "$sw/src-new" >"$out/swap-stuck.txt" 2>&1
@@ -764,9 +779,9 @@ if [ "$(uname -s)" = Linux ]; then
    }
    sw_run_stuck
    if [ "$sw_rc" != 0 ] && [ "$(sed -n 1p "$sw/stuck/opt/cinder-phoenix/.cinder-phoenix" 2>/dev/null)" = old ] &&
-      [ "$(ls -A "$sw/stuck/opt/cinder-phoenix.old")" = x ]; then
-      printf 'ok    %-26s an undeletable .old fails the step\n' swap-stuck-old
-   else printf 'FAIL  %-26s exit %s; .old holds: %s\n' swap-stuck-old "$sw_rc" "$(ls -A "$sw/stuck/opt/cinder-phoenix.old" | tr '\n' ' ')"; fail=$((fail + 1)); fi
+      [ "$(ls -A "$sw/stuck/opt/.cinder-phoenix.cinder-old")" = x ]; then
+      printf 'ok    %-26s an undeletable old app fails the step\n' swap-stuck-old
+   else printf 'FAIL  %-26s exit %s; .old holds: %s\n' swap-stuck-old "$sw_rc" "$(ls -A "$sw/stuck/opt/.cinder-phoenix.cinder-old" | tr '\n' ' ')"; fail=$((fail + 1)); fi
 fi
 
 # Ctrl-C while a step runs (a slowed-down download): the terminal sends SIGINT to the whole process
