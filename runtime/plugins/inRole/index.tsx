@@ -29,6 +29,8 @@ export default definePlugin({
     description: "Know who is in a role with the role context menu or /inrole command. Only members Discord has loaded are listed: in a big server without mod permissions that is about 100 online ones, and more after scrolling through the member list. The role menu needs Developer Mode.",
     tags: ["Commands", "Roles"],
     authors: [EquicordDevs.nin0dev],   // private-check: ok, the author's public credit
+    privacy: [],
+    security: [],
 
     commands: [
         {

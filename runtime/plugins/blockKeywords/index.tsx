@@ -149,6 +149,8 @@ export default definePlugin({
     description: "Blocks messages containing specific user-defined keywords, as if the user sending them was blocked.",
     tags: ["Appearance", "Customisation", "Privacy"],
     authors: [EquicordDevs.catcraft, EquicordDevs.secp192k1],
+    privacy: [],
+    security: [],
     settings,
 
     start: applyTyped,   // (reads the words, so that there are some to go by while new ones are typed)
