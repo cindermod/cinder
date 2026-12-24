@@ -133,6 +133,7 @@ own installation. **Uninstall Cinder** removes Cinder.
 On Windows, a copy of Discord that runs from Cinder's folder doesn't update itself, and Discord builds stop
 working after about two weeks. If the installer downloaded Discord, Cinder looks for a newer one every 6 hours
 and gets it as soon as it can use it. If the download fails, it tries again after 6 hours, and later once a day.
+Once your Discord is too old, it tries every hour.
 Turning updates off is only about Cinder's own versions, not about this. If there is none when your Discord is
 about to stop working, it asks you what to do. If you have Discord's own app and only ever open it with Cinder,
 that app may stay behind. Cinder then shows a note once a day: open Discord once without Cinder, and it should

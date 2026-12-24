@@ -1127,13 +1127,13 @@ function Head-Size([string]$Url) {
     } catch { return 0 }
 }
 
-# Download-Step INDEX URL DEST SIZE SHA256: progress bar in the status line, then size and SHA-256
-# checks; a file that fails them is deleted.
 # For the watcher (launcher/cinder.py patient_call), which stops a check without news: that it goes on, and whether the user was asked.
 function Send-News {
     if ($env:CINDER_CHECK_NEWS) { try { [IO.File]::WriteAllText($env:CINDER_CHECK_NEWS, $(if ($script:Asked) { 'asked' } else { 'download' })) } catch { } }
 }
 
+# Download-Step INDEX URL DEST SIZE SHA256: progress bar in the status line, then size and SHA-256
+# checks; a file that fails them is deleted.
 function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [string]$Sha) {
     Run-Step $I {
         $src = Resolve-Source $Url
@@ -3386,7 +3386,7 @@ function Do-CheckUpdate {
     if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
     # Whether $target is the Discord that runs: Cinder's own is downloaded only below, and looked at again once it is there
     $here = -not $script:PhxOwned -or -not $current -or $target -eq $current
-    # The watcher only wants to know about a newer Discord, the one here works: quiet, ask or late (launcher/cinder.py check_update)
+    # The watcher only wants to know about a newer Discord. quiet or ask: the one here works; late: perhaps not any more (launcher/cinder.py check_update)
     $look = if ($Gui) { [string]$env:CINDER_NEWER_DISCORD } else { '' }
     if ($look -and ($here -or [version]$target -lt [version]$current)) { Say "Discord ${current}: there is no newer one."; return }
     if (-not $here) {
@@ -3476,7 +3476,7 @@ function Do-CheckUpdate {
         'late' { 'Skip: keep this Discord with Cinder. It may not work any more.' }
         default { 'Skip: keep this Discord with Cinder. It will stop working soon.' }
     }
-    if ($Gui) { $script:Asked = $true; Send-News; $choice = Gui-Choice $q $try $skip } else {
+    if ($Gui) { $script:Asked = $true; Send-News; $choice = Gui-Choice $q $try $skip; Send-News } else {
         Say $q
         $choice = Menu 'How should Cinder handle this update?' 1 @(@(
             "Update Discord, pause Cinder until it supports $target (recommended)",

@@ -2217,6 +2217,19 @@ def test_a_failed_download_of_a_newer_discord_waits_for_hours(tmp_path):
     assert "fails" not in _newer(tmp_path, state={**st, "next": 0})[2]
 
 
+def test_a_discord_that_has_ended_waits_an_hour_at_most(tmp_path):
+    """Also when the user was asked today, which makes the look "quiet"."""
+    asked = {"told": int(time.time()) - 60}
+    for rc in (0, cinder.CHECK_ASKED, cinder.CHECK_FAILED, cinder.CHECK_STOPPED):
+        for state, look in (({}, "late"), (asked, "quiet")):
+            looks, _, st, _ = _newer(tmp_path, rc=rc, age=15, rounds=3, state={**state, "fails": 5})
+            assert looks == [look] and 3500 < st["next"] - time.time() <= 3600, (rc, st)
+    assert _newer(tmp_path, rc=1, age=15)[2]["next"] - time.time() <= cinder.LIST_RETRY
+    assert 3500 < _newer(tmp_path, out=(2, 0, 7), age=15)[2]["next"] - time.time() <= 3600     # nothing newer yet
+    st = {**asked, "next": int(time.time()) + 80000}       # after the third failure, and then it ended
+    assert _newer(tmp_path, age=13, state=st)[0] == [] and _newer(tmp_path, age=15, state=st)[0] == ["quiet"]
+
+
 def test_a_question_counts_as_asked_even_when_nobody_answers(tmp_path):
     for rc, asked in ((0, True), (cinder.CHECK_ASKED, True), (cinder.CHECK_STOPPED, True), (cinder.CHECK_FAILED, False), (1, False), (None, False)):
         looks, _, st, _ = _newer(tmp_path, rc=rc, age=15)
@@ -2277,13 +2290,16 @@ def test_a_slow_download_goes_on_while_something_arrives():
     assert _patient([None] * 999) == (cinder.CHECK_FAILED, True, 60)
     assert _patient(["asked"] + [None] * 999) == (cinder.CHECK_STOPPED, True, 60)       # nobody answers
     assert _patient(["asked"] * 300 + [0]) == (0, False, 150)               # answered, and then the download
+    assert _patient(["asked"] * 9 + [5]) == (cinder.CHECK_ASKED, False, 4.5)    # which failed: the user was asked all the same
+    assert _patient(["download"] * 9999) == (cinder.CHECK_FAILED, True, 12 * 60)        # not for ever
+    assert _patient(["asked"] * 9999) == (cinder.CHECK_STOPPED, True, 12 * 60)
 
 
 def test_the_script_and_the_launcher_agree_on_the_news():
     with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
         text = f.read()
     assert "WriteAllText($env:CINDER_CHECK_NEWS, $(if ($script:Asked) { 'asked' } else { 'download' }))" in text
-    assert "$script:Asked = $true; Send-News; $choice = Gui-Choice" in text
+    assert "$script:Asked = $true; Send-News; $choice = Gui-Choice $q $try $skip; Send-News }" in text
 
 
 def test_a_note_when_discords_own_app_stays_behind(tmp_path):

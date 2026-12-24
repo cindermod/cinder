@@ -1647,6 +1647,7 @@ DISCORD_SPARE = 86400       # Discord signs a build some hours after it made it,
 DISCORD_OLD = 7 * 86400     # the same without that date: so long after the download (it wasn't new any more then)
 DISCORD_OUT = 3 * 86400     # a newer one has been out for so long, as far as this PC knows, before anything is said
 DISCORD_EVERY = 6 * 3600    # seconds between looks for a newer Discord
+DISCORD_LATE = 3600         # the same once the one here may have stopped working, whatever happened before
 DISCORD_FAILED = 86400      # the same after the third download in a row that failed
 DISCORD_FIRST = 300         # seconds after the watcher's start until the first one: Discord may be starting then too
 DISCORD_LATEST = "https://discord.com/api/updates/distributions/phoenix/manifests/latest"
@@ -1722,9 +1723,10 @@ def look_for_discord(a, cfg, up):
         else:       # an estimate: Discord made it some days before the download, so it stops working earlier
             old, late = now >= downloaded + DISCORD_OLD, now >= downloaded + DISCORD_LASTS
     since = lambda k: now - st[k] if isinstance(st.get(k), (int, float)) and st[k] <= now else None
-    if up < DISCORD_FIRST and not late or isinstance(st.get("next"), (int, float)) and 0 <= st["next"] - now <= DISCORD_FAILED:
+    most = DISCORD_LATE if late else DISCORD_FAILED     # (a "next" from before the one here ended doesn't hold it up)
+    if up < DISCORD_FIRST and not late or isinstance(st.get("next"), (int, float)) and 0 <= st["next"] - now <= most:
         return None
-    st["next"] = int(now + LIST_RETRY)
+    st["next"], st["late"] = int(now + LIST_RETRY), late
     try:
         new = discord_out(channel, buildinfo.is_arm64(os.path.join(a.source, have)))
         if new <= here:
@@ -1732,7 +1734,7 @@ def look_for_discord(a, cfg, up):
         elif since("since") is None:
             st["since"] = int(now)
         if not ours or "since" not in st:
-            st["next"] = int(now + DISCORD_EVERY)       # (else discord_looked says when)
+            st["next"] = int(now + min(DISCORD_EVERY, most))       # (else discord_looked says when)
     except Exception as e:      # (offline, or an answer that makes no sense)
         log.info("watch: Discord's newest version can't be read: %s: %s", type(e).__name__, e)
         new = None
@@ -1751,8 +1753,9 @@ def look_for_discord(a, cfg, up):
 
 
 def discord_looked(look, rc):
-    """After the check that look_for_discord asked for: when the next one is. The one here works, so a download that failed
-    (some 230 MB) has time. And when the check didn't get to its question, the user wasn't asked."""
+    """After the check that look_for_discord asked for: when the next one is. A download that failed (some 230 MB) has
+    time while the one here works, but not once that has ended ("late"). And when the check didn't get to its question, the
+    user wasn't asked."""
     def change(st):
         s = st.get("newer_discord")
         if not isinstance(s, dict):
@@ -1765,6 +1768,8 @@ def discord_looked(look, rc):
             wait = DISCORD_EVERY if s["fails"] < 3 else DISCORD_FAILED
         else:       # (offline, or another check was running: nothing was downloaded)
             wait = LIST_RETRY
+        if s.get("late"):
+            wait = min(wait, DISCORD_LATE)
         s["next"] = int(time.time() + wait)
         if look != "quiet" and rc not in (0, CHECK_ASKED, CHECK_STOPPED):
             s.pop("told", None)
@@ -2235,7 +2240,8 @@ CHECK_TIMEOUT = 3600   # seconds an install.ps1 -CheckUpdate may take, with its 
 CHECK_ASKED = 4        # its exit code when the user answered, but what they chose failed (a download, a full disk)
 ASK_AGAIN = 3600       # seconds until the watcher checks again after that, and so asks again
 CHECK_FAILED = 5       # its exit code when a download or the unpacking failed without a question, also when it took too long
-CHECK_STOPPED = 12     # not from the script: nobody answered its question, so it was stopped (patient_call)
+CHECK_STOPPED = 12     # not from the script: it was stopped after its question, which perhaps nobody answered (patient_call)
+CHECK_LONGEST = 12 * 3600       # seconds after which it is stopped in any case
 CHECK_SILENT = 1200    # seconds without news from a download, after which it is stopped (CHECK_TIMEOUT is over by then)
 DOWNLOAD_AGAIN = 300, 900, 3600   # seconds until the watcher tries that again: the first time, the second, every later one
 
@@ -2261,9 +2267,15 @@ def run_check_update(script, busy=None, opens=False, look=None):
 def patient_call(cmd, env):
     """The check for look_for_discord. Its download may take longer than CHECK_TIMEOUT, as long as something still arrives:
     a slow line would start from zero for ever. install.ps1 (Send-News) says so in a file, and there whether it has asked
-    the user. Returns the exit code; CHECK_STOPPED or CHECK_FAILED when it was stopped."""
+    the user. Returns the exit code, CHECK_ASKED for any failure after the question, and CHECK_STOPPED or CHECK_FAILED when it
+    was stopped."""
     fd, news = tempfile.mkstemp(prefix="cinder-check-")
     os.close(fd)
+
+    def asked():
+        with contextlib.suppress(OSError), open(news, encoding="utf-8", errors="replace") as f:
+            return f.read(20).startswith("asked")
+        return False
     try:
         p = subprocess.Popen(cmd, creationflags=0x08000000, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, env={**env, "CINDER_CHECK_NEWS": news})
@@ -2271,22 +2283,21 @@ def patient_call(cmd, env):
         last = None
         while True:
             with contextlib.suppress(subprocess.TimeoutExpired):
-                return p.wait(30)
+                rc = p.wait(30)
+                return CHECK_ASKED if rc and asked() else rc
             now = time.monotonic()
             with contextlib.suppress(OSError):
                 at = os.stat(news).st_mtime_ns
                 if at != last:
                     last, moved = at, now
-            if now - began >= CHECK_TIMEOUT and now - moved >= CHECK_SILENT:
+            if now - began >= CHECK_LONGEST or now - began >= CHECK_TIMEOUT and now - moved >= CHECK_SILENT:
                 break
         p.kill()
         p.wait()
-        with contextlib.suppress(OSError), open(news, encoding="utf-8", errors="replace") as f:
-            if f.read(20).startswith("asked"):
-                log.info("watch: nobody answered the question about Discord; it was closed")
-                return CHECK_STOPPED
-        log.error("watch: update check stopped: nothing arrived for %d minutes", CHECK_SILENT // 60)
-        return CHECK_FAILED
+        after = asked()
+        log.error("watch: update check stopped%s after %d minutes, the last %d without news", ", its question was shown," if after else "",
+                  (now - began) // 60, (now - moved) // 60)
+        return CHECK_STOPPED if after else CHECK_FAILED
     finally:
         with contextlib.suppress(OSError):
             os.remove(news)
