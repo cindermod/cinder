@@ -2116,8 +2116,8 @@
     // A user plugin's own words in one of Cinder's notes: no signs that can't be seen or that turn the text around, no towers
     // of accents, and not so long that they push the note's own text away (as core/plugin_notes.h does on the pages).
     const shownName = name => {
-        const clean = [...String(name).replace(/[\s\p{Cc}\u2800]+/gu, " ").replace(/(?![\u200c\u200d\ufe0f])[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
-            .replace(/([\u200c\u200d\ufe0f]{2})[\u200c\u200d\ufe0f]+/g, "$1").replace(/(\p{M}{3})\p{M}+/gu, "$1").trim()];
+        const clean = [...String(name).replace(/[\s\p{Cc}\u2800]+/gu, " ").replace(/(?!\u200c|\u200d|\ufe0f)[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+            .replace(/((?:\u200c|\u200d|\ufe0f){2})(?:\u200c|\u200d|\ufe0f)+/g, "$1").replace(/(\p{M}{3})\p{M}+/gu, "$1").trim()];
         return clean.length > 60 ? clean.slice(0, 60).join("").trimEnd() + "..." : clean.join("") || "?";
     };
     const shownNames = ps => ps.slice(0, 5).map(p => shownName(p.name)).join(", ") + (ps.length > 5 ? ` and ${ps.length - 5} more` : "");
@@ -2872,21 +2872,21 @@
         },
         // A presence went out as it came (core/js.cpp): the hook wasn't in yet, or couldn't change it.
         presenceUnchecked() {
-            const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")), names = shownNames(who);
+            const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")), names = who.map(p => p.name).join(", ");
             if (!names) return;
-            console.warn(`presence: sent before ${who.map(p => p.name).join(", ")} could check it`);
-            try { if (realFn("toast")) N.toast(`${names} couldn't check your activity this time, so others may see it. It is checked again with your next change of status or activity.`, "failure"); } catch { }
+            console.warn(`presence: sent before ${names} could check it`);
+            try { if (realFn("toast")) N.toast(`${shownNames(who)} couldn't check your activity this time, so others may see it. It is checked again with your next change of status or activity.`, "failure"); } catch { }
         },
         // The core left the activities out of a presence (see "HOLD"). Said once. They come with the next presence that is
         // checked; Cinder can't send one by itself yet.
         presenceHeld() {
             const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2"));
             const late = who.filter(p => !p.started);
-            const said = late.length ? late : who, names = shownNames(said);
-            console.warn(`presence: ${said.map(p => p.name).join(", ")} ${late.length ? "hadn't started" : "failed or took too long"}; the activities were left out`);
+            const said = late.length ? late : who, names = said.map(p => p.name).join(", ");
+            console.warn(`presence: ${names} ${late.length ? "hadn't started" : "failed or took too long"}; the activities were left out`);
             if (heldTold || !names) return;
             heldTold = true;
-            try { if (realFn("toast")) N.toast(`Others see no activity of yours yet: ${names} wasn't ready to check it. It shows with your next change of status or activity.`, "failure"); } catch { }
+            try { if (realFn("toast")) N.toast(`Others see no activity of yours yet: ${shownNames(said)} wasn't ready to check it. It shows with your next change of status or activity.`, "failure"); } catch { }
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
