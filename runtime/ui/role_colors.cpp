@@ -18,6 +18,8 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include "json.hpp"
 #include "MinHook.h"
 #include "core/symbols.h"
 #include "ui/name_colors.h"
@@ -27,6 +29,7 @@
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
 uint64_t cinder_js_open_guild();   // core/js.cpp
+bool cinder_js_user_color_texts(std::string& out);                                     // core/js.cpp
 
 namespace {
 using u64 = uint64_t;
@@ -109,13 +112,56 @@ bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
 }
 }  // namespace
 
+// Which painted texts plugins may colour, from js/cinder.js's userColorTexts, read again every second.
+// Nearly every text on screen is a short grey one, as a role header is, so without this each would
+// cost a call into JS while Phoenix draws. Under g_mu.
+struct Wanted {
+    bool any = false;           // some started plugin colours names
+    bool all_headers = false;   // one of them doesn't say which role headers
+    std::unordered_set<std::string> headers;
+    ULONGLONG next = 0;
+} g_wanted;
+
+void refresh_wanted() {
+    ULONGLONG now = GetTickCount64();
+    { std::lock_guard<std::mutex> lk(g_mu); if (now < g_wanted.next) return; }
+    std::string s;
+    if (!cinder_js_user_color_texts(s)) return;   // JS is busy: ask at the next text
+    if (s == "?") {   // names keep their colour; asked again in a second, not at every text
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_wanted.next = now + 1000;
+        return;
+    }
+    Wanted w;
+    w.next = now + 1000;
+    if (!s.empty()) {
+        nlohmann::json j = nlohmann::json::parse(s, nullptr, false);
+        w.any = true;
+        w.all_headers = !j.is_object() || !j.contains("headers") || !j["headers"].is_array();
+        if (!w.all_headers) for (const auto& n : j["headers"]) if (n.is_string()) w.headers.insert(n.get<std::string>());
+    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_wanted = std::move(w);
+}
+
 // The colour for a name Phoenix paints as text (plugins' userColor(kind, { name })): "mention" for a
 // "@Name" mention, "roleHeader" for a member list group header. 0xRRGGBB or -1. Called from the text
 // paint hook (plugins/messageLogger/render.cpp), so answers are kept for a while (ui/name_colors.h).
 int32_t role_colors_name(const char* kind, const char* name, size_t n) {
     static NameColors colors;
     const std::string text(name, n);
+    if (!strcmp(kind, "roleHeader")) {   // only the names plugins would colour are worth a call
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_wanted.all_headers && !g_wanted.headers.count(text)) return -1;
+    }
     return colors.get(kind, text, GetTickCount64(), cinder_js_open_guild, [&](int32_t* rgb) { return cinder_js_name_color(kind, text, rgb); });
+}
+
+// Whether a started plugin colours names at all; painted texts ask this before role_colors_name.
+bool role_colors_names() {
+    refresh_wanted();
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_wanted.any;
 }
 
 bool role_colors_install() {
