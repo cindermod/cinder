@@ -12,7 +12,7 @@ import { findGroupChildrenByChildId } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Menu } from "@webpack/common";
+import { Menu, UserStore } from "@webpack/common";
 
 import { convert } from "./converter";
 
@@ -27,8 +27,9 @@ const settings = definePluginSettings({
     },
 });
 
-// message id -> its text with the units converted, while it is shown
-const conversions = new Map<string, string>();
+// message id -> its text, and that with the units converted, while it is shown
+const conversions = new Map<string, { from: string; to: string; }>();
+let readyUser: string | undefined;
 const redraw = () => (globalThis as any).__cinder.uiSchedule?.();
 
 function ConverterAccessory({ message }: { message: any; }) {
@@ -36,7 +37,7 @@ function ConverterAccessory({ message }: { message: any; }) {
     if (!conversion) return null;
     return (
         <span style={{ color: "var(--text-muted)" }}>
-            {conversion} - <span style={{ color: "var(--text-link)" }} onClick={() => { conversions.delete(message.id); redraw(); }}>Dismiss</span>
+            {conversion.to} - <span style={{ color: "var(--text-link)" }} onClick={() => { conversions.delete(message.id); redraw(); }}>Dismiss</span>
         </span>
     );
 }
@@ -56,12 +57,30 @@ export default definePlugin({
             const group = findGroupChildrenByChildId("copy-text", children) ?? children;
             group.push(
                 <Menu.MenuItem id="vc-convert-units" label="Convert Units" icon="Language"
-                    action={() => { conversions.set(message.id, conversion); redraw(); }} />
+                    action={() => { conversions.set(message.id, { from: message.content, to: conversion }); redraw(); }} />
             );
         },
     },
 
     renderMessageAccessory: props => <ConverterAccessory message={props.message} />,
 
+    flux: {
+        // (a link's embed comes as an update too: the text is the same then)
+        MESSAGE_UPDATE({ message }: any) {
+            const kept = conversions.get(message?.id);
+            if (!kept || message.content === undefined || message.content === kept.from) return;
+            conversions.delete(message.id);
+            redraw();
+        },
+        LOGOUT: () => conversions.clear(),
+        // A reconnect keeps them; another account does not.
+        READY(e: any) {
+            const id = e?.user?.id ?? UserStore.getCurrentUser()?.id;
+            if (readyUser !== undefined && id !== readyUser) conversions.clear();
+            readyUser = id;
+        },
+    },
+
+    start() { readyUser = UserStore.getCurrentUser()?.id; },
     stop: () => conversions.clear(),
 });
