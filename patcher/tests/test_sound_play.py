@@ -176,6 +176,15 @@ def test_the_rings_command():
     assert not ok(RING[:5] + [I("xor", "eax, eax")] + RING[5:])                 # rax is not the tag any more
 
 
+def test_the_rings_command_on_102180():
+    ok = phxpatch._ring_command
+    new = RING[:4] + [I("mov", "qword ptr [rcx], 2")]
+    assert ok(RING) == 0x8000000000000000 and ok(new) == 2
+    for tag in ("3", "0", "0x20"):
+        assert ok(RING[:4] + [I("mov", f"qword ptr [rcx], {tag}")]) is None
+    assert ok(swap(new, 4, I("mov", "dword ptr [rcx], 2"))) is None      # half of it may be anything
+
+
 def test_a_voice_sounds_volume():
     ok = phxpatch._stack_float_ok
     assert ok(SHOT, 0x40, 0x60) and ok(LOOP, 0x20, 0x30) and ok(SILENT, 0x20, 0x30)
