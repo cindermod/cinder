@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <fcntl.h>
 #include <pthread.h>
@@ -23,14 +24,21 @@ uint64_t now_ms() {
 }
 
 // $XDG_DATA_HOME/cinder (~/.local/share/cinder); CINDER_DATA_DIR overrides it (tests, a second
-// profile).
+// profile). Empty: refused, and data_dir_problem() says why (the log would be in there).
+static std::string g_problem;
+std::string data_dir_problem() { return g_problem; }
+static fs::path refuse(const fs::path& d, const std::string& why) {
+    g_problem = "Cinder can't use its data folder " + d.string() + ": " + why;
+    return {};
+}
 fs::path data_dir() {
+    g_problem.clear();
     fs::path standard;
     if (const char* x = getenv("XDG_DATA_HOME"); x && *x) standard = fs::path(x) / "cinder";
     else if (const char* h = getenv("HOME"); h && *h) standard = fs::path(h) / ".local/share/cinder";
     const char* o = getenv("CINDER_DATA_DIR");
     fs::path d = o && *o ? fs::path(o) : standard;
-    if (!safe_base(d)) return {};   // (empty, relative or a root: before anything is made)
+    if (!safe_base(d)) return refuse(d, "it has to be the full path of a folder below the root.");   // (empty, relative or a root: before anything is made)
     // Without a slash at the end: with one, the folder counts as its own parent below (made for everybody to look into),
     // and a link as what it leads to.
     std::string name = d.native();
@@ -38,20 +46,22 @@ fs::path data_dir() {
     d = name;
     std::error_code ec;
     if (!d.parent_path().empty()) fs::create_directories(d.parent_path(), ec);
-    if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return {};
-    if (!safe_resolved(d)) return {};   // (a link may lead to a root: before anything is changed there)
+    if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return refuse(d, "it can't be made (" + (ec ? ec.message() : std::string(strerror(errno))) + ").");
+    if (!safe_resolved(d)) return refuse(d, "it is a link to a place that is not there or to the root of the disk.");   // (a link may lead to a root: before anything is changed there)
     // The user's own link (the folder moved to another disk) is followed; what it leads to has to be
     // private already, since it may be any directory. patcher/linux.py's folder_problem agrees.
     struct stat st{};
     bool linked = lstat(d.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
-    if (linked && st.st_uid != geteuid()) return {};
+    if (linked && st.st_uid != geteuid()) return refuse(d, "it is a link that belongs to another user.");
     int fd = open(d.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | (linked ? 0 : O_NOFOLLOW));
-    if (fd < 0) return {};
+    if (fd < 0) return refuse(d, std::string("it can't be opened (") + strerror(errno) + ").");
     // Only migrate the default folder. An override may point at an unrelated directory.
-    bool ok = fstat(fd, &st) == 0 && st.st_uid == geteuid() &&
-              (!(st.st_mode & 0077) || (d == standard && !linked && fchmod(fd, 0700) == 0));
+    const bool own = fstat(fd, &st) == 0 && st.st_uid == geteuid();
+    const bool closed = own && (!(st.st_mode & 0077) || (d == standard && !linked && fchmod(fd, 0700) == 0));
     close(fd);
-    return ok ? d : fs::path();
+    if (!own) return refuse(d, "it belongs to another user.");
+    if (!closed) return refuse(d, "other users can open it. If only Cinder uses it, allow only yourself in it (mode 700).");
+    return d;
 }
 
 bool read_file(const fs::path& path, std::string& out) {

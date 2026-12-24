@@ -75,7 +75,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **The data folder is a link to a folder that isn't there,** for example on a disk that isn't connected | Yes, without Cinder | The same notice. Connect the disk, or remove the link and install Cinder again |
 
 Without a program for notifications (`notify-send`) you see nothing of all that. The log has the reason, and `cinder --status` what still applies.
-**The last two rows are only in `cinder --status`:** the folder is checked before anything is written to the log.
+**The last two rows are only in `cinder --status`:** the folder is checked before anything is written to the log. Discord's own output (start `cinder` in a terminal) and a notification say it too when the folder turns out wrong only after the start.
 
 ## Damaged settings
 

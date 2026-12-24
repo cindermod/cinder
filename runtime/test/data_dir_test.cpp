@@ -133,6 +133,25 @@ int main(int argc, char** argv) {
         std::error_code ec;
         if (!fs::remove(p, ec)) check("cleaned up", false);
     }
+#ifndef _WIN32
+    // Each refusal says which folder and why.
+    auto why = [&](const fs::path& p, const char* part) {
+        const std::string s = given(p).empty() ? plat::data_dir_problem() : "";
+        check(part, s.find(p.string() + ":") != s.npos && s.find(part) != s.npos);
+    };
+    fs::create_directory(t);
+    std::ofstream(file) << "a file";
+    fs::create_directory(one);
+    fs::permissions(one, fs::perms::owner_all | fs::perms::group_read);
+    why("/", "below the root");
+    why("data", "full path");
+    why(file / "Cinder", "can't be made");
+    why(file, "can't be opened");
+    why(one, "other users can open it");
+    fs::permissions(one, fs::perms::owner_all);
+    check("and one that is used says nothing", given(one) == one && plat::data_dir_problem().empty());
+    fs::remove_all(t);
+#endif
     if (failed) printf("%d failed\n", failed);
     else printf("data_dir_test: ok\n");
     return failed != 0;

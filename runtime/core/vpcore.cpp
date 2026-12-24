@@ -22,6 +22,7 @@
 #endif
 #include "core/platform.h"
 #include "core/data_dir.h"
+#include "core/notify.h"
 #include "core/health.h"
 #include <cstdio>
 #include <cstring>
@@ -586,6 +587,11 @@ static DWORD WINAPI vp_main(LPVOID self) {
             MessageBoxW(nullptr, (std::wstring(L"Cinder cannot use the folder that CINDER_DATA_DIR names:\n\n") + set +
                                   L"\n\nIt has to be the full path of a folder that Cinder can write to, and not a whole drive. Discord runs without Cinder.").c_str(),
                         L"Cinder", MB_OK | MB_ICONWARNING);
+#elif defined(__linux__)
+        // The log would be in that folder.
+        const std::string why = plat::data_dir_problem();
+        fprintf(stderr, "%s Discord runs without Cinder.\n", why.c_str());
+        cinder_notify("Discord runs without Cinder", why, nullptr);
 #endif
         return 0;
     }
