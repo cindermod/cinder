@@ -48,7 +48,7 @@ export default {
         ['description:', 'Your sentence about it.'],
         ['authors:', 'You. The comma at the end is there because the plugin goes on.'],
         [hook, 'Cinder calls this before each message. It hands over two things: channelId says where the message goes, and message is the message itself. We only need the second one.'],
-        ['message.content =', 'message.content is the text of the message. The part on the right makes a new text, with 👋 in every place where o/ was. The = puts it back into the message.'],
+        ['message.content =', 'message.content is the text of the message. replaceAll looks for the first text in the brackets and puts the second one there instead, everywhere. The = puts the result back into the message.'],
         ...ends,
       ],
       task: 'Send `hi o/` in the chat first: it works already. Then teach your plugin one more thing: `:)` should become `🙂`. Add a second line like the one with replaceAll, right below it.',

@@ -1,4 +1,3 @@
-/* global NATIVE_NAMES */
 // The made-up Discord. This runs in a worker without our origin (frame.mjs): first this file, then Cinder's own
 // JavaScript, then the code of the reader. The page asks with { id, type, ... } and gets one answer { id, ... } for each.
 import { places } from './source.mjs';
@@ -12,7 +11,7 @@ let failure = null; // what the reader's code threw last
 let modules = {};
 let plugin = null;
 
-const NAMED = new Set(NATIVE_NAMES);
+const NAMED = new Set(globalThis.NATIVE_NAMES);
 const features = ['core', 'message.send', 'message.cancel', 'http.request', 'http.response', 'gateway.events', 'toast'];
 const discord = {
   hostInfo: () =>

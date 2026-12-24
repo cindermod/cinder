@@ -58,12 +58,12 @@ export default definePlugin({
     },
 });`;
 
-test('a plugin runs in the browser', { skip }, async () => {
+test('a plugin runs in the browser', { skip, timeout: 60000 }, async () => {
   assert.equal((await load(plugin('message.content = message.content.replaceAll("o/", "👋");'))).plugin?.name, 'Out');
   assert.equal((await send('hi o/')).text, 'hi 👋');
 });
 
-test('mistakes have the right line', { skip }, async () => {
+test('mistakes have the right line', { skip, timeout: 60000 }, async () => {
   const typo = await load(plugin('message content = 1;'));
   assert.deepEqual([typo.error.kind, typo.error.line], ['syntax', 5]);
   await load(plugin('message.text.trim();'));
@@ -86,7 +86,7 @@ const tries = (address) => ({
   'the page': `typeof parent === 'undefined' && typeof document === 'undefined' && typeof localStorage === 'undefined' ? Promise.reject() : 'reachable'`,
 });
 
-test('the worker can reach nothing', { skip }, async () => {
+test('the worker can reach nothing', { skip, timeout: 60000 }, async () => {
   await browser.run(`globalThis.bare = make(${JSON.stringify(BARE)})`);
   for (const [name, code] of Object.entries(tries(server.address))) {
     const tried = `(async () => { try { return 'OUT: ' + await (${code}); } catch { return 'kept in'; } })()`;
@@ -97,13 +97,13 @@ test('the worker can reach nothing', { skip }, async () => {
   assert.deepEqual(leaks, []);
 });
 
-test('a plugin gets a clear answer instead of the internet', { skip }, async () => {
+test('a plugin gets a clear answer instead of the internet', { skip, timeout: 60000 }, async () => {
   await load(plugin(`try { await fetch("${server.address}/leak9"); message.content = "out"; } catch (e) { message.content = e.message; }`));
   assert.match((await send('hi')).text, /no internet/);
   assert.deepEqual(leaks, []);
 });
 
-test('the frame has no origin, storage or cookies, and does not see the page', { skip }, async () => {
+test('the frame has no origin, storage or cookies, and does not see the page', { skip, timeout: 60000 }, async () => {
   const seen = await browser.run(`(async () => {
     const { page } = await import('/frame.mjs');
     const frame = document.createElement('iframe');
@@ -122,7 +122,7 @@ test('the frame has no origin, storage or cookies, and does not see the page', {
   assert.deepEqual(leaks, []);
 });
 
-test('an endless loop ends, and the page stays alive', { skip }, async () => {
+test('an endless loop ends, and the page stays alive', { skip, timeout: 60000 }, async () => {
   await load(plugin('for (;;);'));
   const start = Date.now();
   assert.equal((await send('hi')).error.kind, 'stopped');

@@ -45,6 +45,7 @@ export function startCode(level, i, own = {}) {
 const SYNTAX = [
   [/unterminated|invalid or unexpected token|string literal contains/i, 'A quotation mark may be missing: each text needs one before it and one after it.'],
   [/missing \) after argument|unexpected end|missing \}|end of (input|script)/i, 'A closing bracket may be missing: each { needs a } and each ( needs a ).'],
+  [/unexpected string/i, 'Something is missing before the text in quotation marks: a colon, or a comma at the end of the line above.'],
   [/./, 'Often a comma is missing at the end of the line above, or there is a bracket too many or too few.'],
 ];
 // What went wrong, in words. `line` is the line to look at, if it is known.

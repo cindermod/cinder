@@ -41,7 +41,7 @@ export async function buildEngine() {
     legalComments: 'none',
     charset: 'utf8',
     logLevel: 'error',
-    define: { NATIVE_NAMES: JSON.stringify([...NATIVE_NAMES]) },
+    define: { 'globalThis.NATIVE_NAMES': JSON.stringify([...NATIVE_NAMES]) },
     plugins: [
       {
         name: 'cinder-modules',

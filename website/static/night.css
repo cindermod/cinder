@@ -856,12 +856,12 @@ nav .install-link:hover { background:#ffd094 }
 .code-box:focus-within { outline:3px solid #ffdc87; outline-offset:2px }
 .course-editor > pre { background:#090e22; border:1px solid var(--line); border-radius:14px; overflow:hidden }
 .course-editor pre, .course-editor textarea {
-  grid-area:1/1; width:100%; min-width:0; margin:0; padding:14px 14px 14px 0; border-width:0; tab-size:4;
+  grid-area:1/1; width:100%; min-width:0; margin:0; padding:14px 0; border-width:0; tab-size:4;
   font:.9rem/1.75 ui-monospace,monospace; letter-spacing:0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:normal;
 }
 .course-editor > pre { border-width:1px }
 .course-editor pre { counter-reset:line; color:var(--text) }
-.course-editor .line { display:block; position:relative; padding-left:46px }
+.course-editor .line { display:block; position:relative; padding:0 14px 0 46px }
 .course-editor .line::before {
   counter-increment:line; content:counter(line); position:absolute; left:0; width:32px; text-align:right;
   color:#8289b3; font-size:.8rem;
@@ -870,7 +870,7 @@ nav .install-link:hover { background:#ffd094 }
 .course-editor .chosen { background:#2c2f58 }
 .course-editor .wrong { background:#4a2636; box-shadow:inset 4px 0 #ffa790 }
 .course-editor textarea {
-  padding-left:46px; resize:none; overflow:hidden; color:transparent; caret-color:white; background:none; outline:none; border-radius:0;
+  padding-inline:46px 14px; resize:none; overflow:hidden; color:transparent; caret-color:white; background:none; outline:none; border-radius:0;
 }
 .course-editor textarea::selection { background:#8f8bff66 }
 .course-editor .tok-comment { color:#a0a9ce }
@@ -893,11 +893,12 @@ nav .install-link:hover { background:#ffd094 }
 .chat small, .made-up .aside { display:block; color:var(--sub); font-size:.88rem }
 .chat .not-sent { color:#ffc3b3 }
 .made-up form { display:flex; gap:10px; margin-bottom:12px }
+.made-up form button { flex:none }
 .learned { margin-top:46px; padding-top:4px; border-top:1px solid var(--line) }
 .learned .chapter-links { margin-top:18px; padding-top:0; border:0 }
 .course-steps { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:0; padding:0; list-style:none; counter-reset:step }
 .course-steps a {
-  display:grid; grid-template-columns:40px 1fr; gap:4px 12px; height:100%; padding:18px; color:var(--sub); text-decoration:none;
+  display:grid; grid-template-columns:40px 1fr; align-content:start; gap:4px 12px; height:100%; padding:18px; color:var(--sub); text-decoration:none;
   background:var(--panel); border:1px solid var(--line); border-radius:14px;
 }
 .course-steps a:hover { background:#222548 }

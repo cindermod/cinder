@@ -130,7 +130,7 @@ function Step({ level, i, step, live, progress, save, startOver }) {
             <Text>{step.about}</Text>
           </p>
           <details open={!live}>
-            <summary>{news.length === 1 ? 'The new line' : 'The new lines'}, one by one</summary>
+            <summary>{news.length === 1 ? 'What the new line does' : 'What each new line does'}</summary>
             <dl className="line-list">
               {news.map((line, n) => (
                 <div key={n}>

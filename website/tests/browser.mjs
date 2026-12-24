@@ -39,6 +39,7 @@ export async function openBrowser(...more) {
     waiting.get(id)?.(error ? Promise.reject(Error(error.message)) : result);
     waiting.delete(id);
   };
+  socket.onclose = () => waiting.forEach((resolve) => resolve(Promise.reject(Error('The browser is gone'))));
   const call = (method, params = {}) =>
     new Promise((resolve) => {
       waiting.set(++count, resolve);
@@ -55,10 +56,14 @@ export async function openBrowser(...more) {
   }
   async function close() {
     const gone = once(child, 'exit');
-    call('Browser.close');
+    call('Browser.close').catch(() => {});
     await Promise.race([gone, sleep(5000)]);
     if (child.exitCode === null) child.kill();
-    rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    try {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch {
+      // Windows can still hold a file for a moment. The folder is in the temporary one.
+    }
   }
   return { call, run, until, close };
 }
