@@ -95,6 +95,7 @@ fs.writeFileSync(file, `Fix ${ID} for ${AT}\n\n# Lines starting with '#' will be
 check("--message finds it", run(["--message", file]).code, 1);
 check("--staged --message too, without git's comments", run(["--staged", "--message", file]).places, ["the commit message: a mail address", "the commit message: a Discord id"]);
 check("the title check doesn't show such a title", [run(["--file", file], TITLE).code, run([`Fix ${ID}`], TITLE).code], [1, 1]);
+check("what a refused title gets to read is for everybody, not only for the team", /X-Milestone|maintaining/.test(spawnSync(process.execPath, [TITLE, "Bad title"], { encoding: "utf8" }).stderr), false);
 commit(`Fix ${ID}`);
 check("nor in a range", run(["--range", "base..HEAD"], TITLE).code, 1);
 check("the private check comes first in the hook", /private-check[\s\S]*&&[\s\S]*commit-title/.test(fs.readFileSync(path.join(TOOLS, "../.githooks/commit-msg"), "utf8").replace(/^#.*$/gm, "")), true);

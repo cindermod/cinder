@@ -30,6 +30,7 @@ export function server({ owner, file, stats, request = fetch }) {
   function upgrade(value, base = defaults) {
     const { mapReviews, announcementType, announcementTitle, announcementEnabled } = base;
     const { pluginAuthors, pluginCredits } = base;
+    const { pinEnabled, pinOwn, pinWord, pinText, pinTone, pinRelease } = base;
     return settings({
       mapReviews,
       announcementType,
@@ -37,6 +38,12 @@ export function server({ owner, file, stats, request = fetch }) {
       announcementEnabled,
       pluginAuthors,
       pluginCredits,
+      pinEnabled,
+      pinOwn,
+      pinWord,
+      pinText,
+      pinTone,
+      pinRelease,
       ...value,
     });
   }
@@ -65,6 +72,7 @@ export function server({ owner, file, stats, request = fetch }) {
         const settings = { ...site };
         if (!site.announcementEnabled || !site.announcement.trim())
           Object.assign(settings, { announcement: '', announcementTitle: '' });
+        if (!site.pinEnabled) Object.assign(settings, { pinWord: '', pinText: '' });
         // The editor keeps the name and link of an author who isn't shown. Nobody else gets them.
         settings.pluginAuthors = Object.fromEntries(
           Object.entries(site.pluginAuthors).map(([id, author]) => [

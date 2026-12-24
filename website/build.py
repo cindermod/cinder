@@ -9,6 +9,7 @@ import shutil
 import build_coverage
 import handbook
 import milestones
+import seo
 from descriptions import NOTES
 
 HERE = Path(__file__).resolve().parent
@@ -159,7 +160,8 @@ def plugin_authors(records):
         if not match:
             raise ValueError(f'No author list in {path.name} for {plugin}')
         items = match[1].strip().rstrip(',')
-        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)",\s*id:\s*\d+n\s*\}'
+        # An author's Discord id is optional and stays out of everything made here: only the name goes on.
+        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)"(?:,\s*id:\s*(?:\d+n|"\d*"))?\s*,?\s*\}'
         credits = re.findall(pattern, items)
         if not credits or re.sub(pattern, '', items).replace(',', '').strip():
             raise ValueError(f'Check plugin authors for {plugin}')
@@ -173,6 +175,16 @@ def plugin_authors(records):
     if seen != set(names.values()):
         raise ValueError('Some plugins are missing credits')
     return authors, credited
+
+
+def discord_ids():
+    # The ids that authors gave with their names. check_export.py makes sure that no page has them.
+    files = [*SOURCE.glob('*/index.*'), SOURCE.parent / 'js/@utils/constants.js']
+    ids = set()
+    for path in files:
+        for authors in re.findall(r'^\s*authors:\s*\[(.*?)\]|^const known = \{(.*?)^\};', path.read_text(encoding='utf-8'), re.M | re.S):
+            ids.update(re.findall(r'\bid:\s*"?(\d{17,20})[n"]', ''.join(authors)))
+    return ids
 
 
 RAW = 'https://raw.githubusercontent.com/cindermod/cinder/main/'
@@ -229,6 +241,7 @@ def build():
     shutil.copytree(HERE / 'static', OUTPUT / 'static')
     for file in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
+    seo.write(OUTPUT, HERE / 'generated', [name for name, mark, _ in table('Platforms') if mark in ('✅', '⚠️')])
     build_coverage.export_ratings(OUTPUT)
     for_agents(OUTPUT)
     plugins = catalog()

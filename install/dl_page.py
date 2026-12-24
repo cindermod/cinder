@@ -35,7 +35,7 @@ SYSTEMS = (
 NEEDED = {"windows": {"app", "runtime"}, "linux": {"bundle"}, "macos": {"installer"}}
 # role -> (what it is, whether people download it themselves)
 ROLES = {
-    "gui-installer": ("Installer with a window", True),
+    "gui-installer": ("Installer with a window, if you already have Discord's new app", True),
     "setup": ("Installer for Debian and Ubuntu", True),
     "installer": ("Installer app", True),
     "app": ("Used by the installer", False),

@@ -3,7 +3,8 @@ import content from '../../generated/content.json';
 import Directory from '../../components/Directory';
 import plugins from '../../generated/plugins.json';
 import notes from '../../generated/notes.json';
-export const metadata = { title: 'Plugin directory' };
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/library');
 
 export default function Library() {
   return (
