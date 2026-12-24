@@ -53,6 +53,7 @@ std::unordered_map<uint8_t*, Req> g_reqs;
 thread_local const Req* t_cur = nullptr;
 std::atomic<int> g_logged{0};
 constexpr int kLogLines = 80;   // routes logged per session (route only: ids and query stripped)
+constexpr int kOddLines = 8;    // passthru: futures that don't read as {method, path}, logged per session
 
 const char* kMethods[] = {"OPTIONS", "GET", "POST", "PUT", "DELETE", "HEAD", "TRACE", "CONNECT", "PATCH", "QUERY"};
 
@@ -94,18 +95,28 @@ bool set_bytes(uint64_t* b, const std::string& s) {
     return true;
 }
 
-bool read_req(const uint8_t* self, Req* r) {
+// nullptr when the future reads as {method, path}; else which check failed, as a fixed text that
+// holds nothing of the request (never the path: it can hold ids, codes or a whole URL).
+const char* read_req(const uint8_t* self, Req* r) {
     uint64_t head[6];
-    if (!arm64_safe_read(head, self, sizeof head)) return false;
+    if (!arm64_safe_read(head, self, sizeof head)) return "the future could not be read";
     uint8_t tag = (uint8_t)head[0];
     const char* p = (const char*)head[4];
     size_t n = (size_t)head[5];
-    if (tag > 9 || !p || n == 0 || n > 4096) return false;
+    if (tag > 9) return "method tag above 9";
+    if (!p) return "no path pointer";
+    if (n == 0) return "empty path";
+    if (n > 4096) return "path longer than 4096 bytes";
     std::string path(n, '\0');
-    if (!arm64_safe_read(path.data(), p, n) || path[0] != '/') return false;
+    if (!arm64_safe_read(path.data(), p, n)) return "path could not be read";
+    if (path[0] != '/') {
+        const unsigned char c0 = (unsigned char)path[0];
+        return (c0 | 0x20) >= 'a' && (c0 | 0x20) <= 'z' ? "path starts with a letter, not a slash"
+                                                       : "path starts with another character, not a slash";
+    }
     r->method = kMethods[tag];
     r->path = std::move(path);
-    return true;
+    return nullptr;
 }
 
 bool copy_bytes(const uint64_t* b, std::string* s) {
@@ -143,7 +154,8 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
     if (!req && arm64_safe_read(&state, self + g_state_off, 1) && state == 0) {
         if (!g_pass) rest_capture(self);   // Cinder's own requests use Phoenix's client (rest_arm64.cpp)
         Req r;
-        if (read_req(self, &r)) {
+        const char* why = read_req(self, &r);
+        if (!why) {
             r.route = r.method + " " + route_of(r.path);
             if (!g_pass) {
                 std::string bkey = "block:" + r.route;
@@ -152,8 +164,12 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
             log_route(r.blocked ? "blocked" : "request", r.route, 0);
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_reqs.size() < 4096) req = &(g_reqs[self] = std::move(r));
-        } else if (g_pass) {
-            vp_log("http: passthru: a request future did not read as {method, path} (offsets?)");
+        } else if (g_pass) {   // the first kOddLines only: one line per request could flood the log
+            static std::atomic<int> odd{0};
+            const int k = ++odd;
+            if (k <= kOddLines)
+                vp_log("http: passthru: a request future did not read as {method, path}: %s%s", why,
+                       k == kOddLines ? " (no more of these lines)" : "");
         }
     }
     // A blocked request is never started: Pending with no waker registered (see core/http.cpp).
