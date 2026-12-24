@@ -93,12 +93,12 @@ if (NATIVE_NAMES.has("serverMenus")) {
     const menus = report(fixture("ServerMenus", `
         requires: ["menu.guild"],
         start() {
-            if (hasServerMenus() !== (hostPlatform() === "windows")) throw new Error("wrong menu fallback");
+            if (hasServerMenus() !== (hostPlatform() !== "macos")) throw new Error("wrong menu fallback");
         }`, `
         import { hasServerMenus } from "@api/ContextMenu";
         import { hostPlatform } from "cinder/host";
     `));
-    check("server menus on Windows, fallback on Linux and macOS", statuses(menus),
+    check("server menus on Windows and Linux, fallback on macOS", statuses(menus),
         { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
 }
 

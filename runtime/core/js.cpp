@@ -94,6 +94,7 @@ bool click_actions_on();                                           // ui/click_a
 bool click_actions_drop_key_commands();                            // ui/click_actions.cpp
 bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
+bool nav_menus_has(const char* menu);                              // ui/nav_menus.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
@@ -725,13 +726,17 @@ JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) 
     return JS_FALSE;
 #endif
 }
-// serverMenus(): whether this platform's Cinder can add to the menu of a server (ui/nav_menus.cpp; Windows
-// only for now).
-JSValue n_server_menus(JSContext*, JSValueConst, int, JSValueConst*) {
+// serverMenus(): whether plugins can add to the menu of a server here (ui/nav_menus.cpp; not on macOS yet). On Linux
+// once its hook is in.
+JSValue n_server_menus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 #ifdef _WIN32
     return JS_TRUE;
+    (void)ctx;
 #else
+#elif defined(__linux__)
+    return JS_NewBool(ctx, nav_menus_has("guild"));
     return JS_FALSE;
+    (void)ctx;
 #endif
 }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
