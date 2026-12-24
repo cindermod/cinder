@@ -353,7 +353,8 @@ def official_discord(h, versions=(OFFICIAL_OLD, OFFICIAL_NEW), nxt=OFFICIAL_NEW,
     if nxt is not None:
         write(os.path.join(cfg, "install-state", "phoenix.toml"), nxt if isinstance(nxt, bytes) else f'next = "{nxt}"\n')
     write(os.path.join(cfg, "install-state", "app.toml"), 'next = "1.0.176"\n')
-    write(os.path.join(cfg, "launcher_settings.toml"), f'distribution = "{distribution}"\n' if distribution else "")
+    if distribution:   # (no such file before Discord has written one)
+        write(os.path.join(cfg, "launcher_settings.toml"), f'distribution = "{distribution}"\n')
     write(os.path.join(cfg, "phoenix", "app.lock"), "")                                # the data all builds share
     write(os.path.join(cfg, "app-1.0.176", "Discord"), ELF_X64 + b"fake regular app", 0o755)
     return out

@@ -1567,7 +1567,7 @@ linux_official() (
       dir=$(cd "$cfg/$dir" 2>/dev/null && pwd -P) || continue
       if [ -n "$want" ]; then
          [ "$up" != "$dir" ] || { current "$dir"; return; }
-      elif tr -d '\r' <"$dir/launcher_settings.toml" 2>/dev/null |
+      elif [ -f "$dir/launcher_settings.toml" ] && tr -d '\r' <"$dir/launcher_settings.toml" |
          grep -Eq "^[[:blank:]]*distribution[[:blank:]]*=[[:blank:]]*[\"']phoenix[\"'][[:blank:]]*(#.*)?\$"; then
          current "$dir" && return 0
          none=2
