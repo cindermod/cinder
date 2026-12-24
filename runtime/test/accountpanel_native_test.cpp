@@ -28,6 +28,7 @@ void test_clicks_on(bool on) {
 }
 #else
 #include "ui/ui_inject.cpp"
+#include "ui/grey_images.h"
 #include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 #include <cstdarg>
 #include <cstdio>
@@ -76,6 +77,11 @@ bool native_page_press(uint64_t, int) { return false; }
 bool native_page_hover(uint64_t, bool) { return false; }
 void native_page_request_redraw() {}
 void native_page_request_page_redraw() {}
+bool native_div_background(uint8_t*, uint32_t) { return false; }
+bool grey_images_install() { return false; }   // no picture is drawn here
+bool grey_images_ready() { return false; }
+bool grey_images_wrap(void*, uint64_t, GreyImages, std::vector<GreyAttachment>) { return false; }
+bool grey_images_mouse(uint64_t, float, float, bool) { return false; }
 bool native_page_wrap(void*, void (*)(uint8_t*, void*), void*) { return false; }
 bool native_page_wrap_bottom(void*, float, void (*)(uint8_t*, void*), void*) { CHECK(!"the panel must not be wrapped"); return false; }
 size_t native_div_bytes() { return 0x88; }
