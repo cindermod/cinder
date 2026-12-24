@@ -5,6 +5,7 @@
 pub mod clicks;
 pub mod footer;
 pub mod gateway;
+pub mod lists;
 pub mod menus;
 pub mod misc;
 pub mod modal;
@@ -154,6 +155,34 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("click_msg_reply_handler", "menus", clicks::symbol),
     ("chat_pane_type_id", "menus", clicks::symbol),
     ("tokio_enter", "net", rest::symbol),
+    ("channel_list_item", "lists", lists::symbol),
+    ("channel_list_label", "lists", lists::symbol),
+    ("channel_list_click", "lists", lists::symbol),
+    ("member_row_a", "lists", lists::symbol),
+    ("member_row_b", "lists", lists::symbol),
+    ("member_row_c", "lists", lists::symbol),
+    ("member_row_d", "lists", lists::symbol),
+    ("dm_row_render", "lists", lists::symbol),
+    ("voice_user_row", "lists", lists::symbol),
+    ("voice_name_leaf", "lists", lists::symbol),
+    ("role_text_color", "lists", lists::symbol),
+    ("user_panels_child_call", "panels", lists::symbol),
+    ("user_panels_child", "panels", lists::symbol),
+    ("typing_dots_anim", "lists_more", lists::symbol),
+    ("typing_dots_anim_ret", "lists_more", lists::symbol),
+    ("rtc_panel_text", "lists_more", lists::symbol),
+    ("rtc_status_label", "lists_more", lists::symbol),
+    ("slider_new", "lists_more", lists::symbol),
+    ("volume_slider_call_ret", "lists_more", lists::symbol),
+    ("volume_to_slider_position", "lists_more", lists::symbol),
+    ("profile_roles_count", "lists_more", lists::symbol),
+    ("profile_roles_section", "lists_more", lists::symbol),
+    ("forum_default_layout", "lists_more", lists::symbol),
+    ("forum_default_sort", "lists_more", lists::symbol),
+    ("user_profile_open", "lists_more", lists::symbol),
+    ("dm_sort_key", "dm_order", lists::symbol),
+    ("dm_order_update", "dm_order", lists::symbol),
+    ("dm_order_rebuild", "dm_order", lists::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -179,6 +208,10 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (lists::item_fields, Some("lists")),      // channel_item_id, channel_item_name
+    (lists::member_fields, Some("lists")),    // member_row_a_name .. member_row_d_name
+    (lists::dm_row_fields, Some("lists")),    // dm_row_channel, dm_row_name
+    (lists::dm_order_fields, Some("dm_order")), // dm_key_flag, dm_key_channel, dm_order_version
 ];
 
 pub struct Found {
@@ -277,6 +310,7 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
         Some("themes") => 100,
         Some("menus") => 100,
         Some("navmenus") => 200,
+        Some("lists") | Some("lists_more") => 100,
         Some(_) => 20,
         // an index, a native part, a UI site, or fields of their own: viewport and
         // listener_fields (places 3 and 8 in FIELDS) take ~40 ms
@@ -525,11 +559,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_122() {
+    fn symbols_are_unique_and_150() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 122);
+        assert_eq!(n.len(), 150);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 122);
+        assert_eq!(n.len(), 150);
     }
 }
