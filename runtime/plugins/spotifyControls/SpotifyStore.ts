@@ -8,9 +8,13 @@
 // commands through Discord's Spotify API helper. Phoenix has neither for plugins, so this store
 // asks Discord for the Spotify connection's access token (through Phoenix's own REST client) and
 // polls Spotify's Web API for the player, as Discord's web client does. Same fields and methods.
+// All of it is about the Discord account that is logged in: after a switch the store starts over
+// (accountChanged), and what was asked for before the switch changes nothing.
 
 import { Logger } from "@utils/Logger";
 import { RestAPI } from "@webpack/common";
+import { twoAccounts } from "cinder/accounts";
+import { accountGeneration } from "cinder/stores";
 
 import { settings } from ".";
 
@@ -62,6 +66,7 @@ class CinderSpotifyStore {
     private timer: any = null;
     private ticker: any = null;
     private retryAt = 0;
+    private gen = accountGeneration();   // the account all of this is about
 
     addChangeListener(fn: () => void) { listeners.add(fn); }
     removeChangeListener(fn: () => void) { listeners.delete(fn); }
@@ -92,7 +97,9 @@ class CinderSpotifyStore {
     next() { return this._req("post", "/next"); }
 
     setVolume(percent: number) {
+        const same = this.sameAccount();
         return this._req("put", "/volume", { volume_percent: Math.round(percent) }).then(() => {
+            if (!same()) return;
             this.volume = percent;
             this.emitChange();
         });
@@ -106,21 +113,24 @@ class CinderSpotifyStore {
     }
 
     setRepeat(state: Repeat) {
-        return this._req("put", "/repeat", { state }).then(() => { this.repeat = state; this.emitChange(); });
+        const same = this.sameAccount();
+        return this._req("put", "/repeat", { state }).then(() => { if (same()) { this.repeat = state; this.emitChange(); } });
     }
 
     setShuffle(state: boolean) {
-        return this._req("put", "/shuffle", { state }).then(() => { this.shuffle = state; this.emitChange(); });
+        const same = this.sameAccount();
+        return this._req("put", "/shuffle", { state }).then(() => { if (same()) { this.shuffle = state; this.emitChange(); } });
     }
 
     seek(ms: number) {
         if (this.isSettingPosition) return Promise.resolve();
+        const same = this.sameAccount();
         this.isSettingPosition = true;
         this.position = ms;
         this.emitChange();
         return this._req("put", "/seek", { position_ms: Math.round(ms) })
             .catch(e => logger.error("Failed to seek", e))
-            .finally(() => { this.isSettingPosition = false; });
+            .finally(() => { if (same()) this.isSettingPosition = false; });
     }
 
     // ---- Cinder: the token and the player state
@@ -144,17 +154,48 @@ class CinderSpotifyStore {
         this.emitChange();
     }
 
+    // Whether the account is still the one it was when this was called.
+    private sameAccount() {
+        const gen = this.gen;
+        return () => gen === accountGeneration();
+    }
+
+    // If another account logged in since the last look: forgets the old one's Spotify, true.
+    // pausedUntil stays: Spotify counts requests per app, which is Discord's for every account.
+    private startOver() {
+        if (this.gen === accountGeneration()) return false;
+        this.gen = accountGeneration();
+        this.accountId = this.token = this.track = this.device = null;
+        this.retryAt = this.idleUntil = this.commandAt = this.volume = this.mPosition = this._start = 0;
+        this.isPlaying = this.shuffle = this.isSettingPosition = this.polling = false;
+        this.repeat = "off";
+        this.emitChange();
+        return true;
+    }
+
+    // At each login: another account's player is asked for at once.
+    accountChanged() {
+        if (this.startOver()) this.poll(true);
+    }
+
     private async getToken(force = false) {
         if (this.token && !force) return this.token;
         if (Date.now() < this.retryAt) return null;
+        const same = this.sameAccount();
+        // While two accounts are connected, or one has just left, Phoenix may still ask as the other one
+        // (cinder/accounts.js): that would be the other one's Spotify. The next poll tries again.
+        if (twoAccounts()) return null;
         try {
             const { body: connections } = await RestAPI.get({ url: "/users/@me/connections" });
+            if (!same() || twoAccounts()) return null;
             const spotify = (connections ?? []).find((c: any) => c.type === "spotify" && !c.revoked);
             if (!spotify) { this.retryAt = Date.now() + NO_CONNECTION_RETRY_MS; return null; }
             this.accountId = spotify.id;
             const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${spotify.id}/access-token` });
+            if (!same() || twoAccounts()) return null;
             this.token = body?.access_token ?? null;
         } catch (e) {
+            if (!same()) return null;
             logger.error("No Spotify access token", e);
             this.retryAt = Date.now() + 30_000;
             this.token = null;
@@ -163,11 +204,14 @@ class CinderSpotifyStore {
     }
 
     private async spotify(method: string, url: string, retry = true): Promise<Response | null> {
+        const same = this.sameAccount();
         const token = await this.getToken();
-        if (!token) return null;
+        if (!token || !same()) return null;
         const res = await fetch(url, { method: method.toUpperCase(), headers: { Authorization: `Bearer ${token}` } });
+        if (!same()) return null;
         if (res.status === 401 && retry) {
             await this.getToken(true);
+            if (!same()) return null;   // not sent again: the token would be the new account's
             return this.spotify(method, url, false);
         }
         return res;
@@ -180,13 +224,14 @@ class CinderSpotifyStore {
     private commandAt = 0;   // when the last one was sent
     // soon: right after a command (or start), not held back while idle.
     async poll(soon = false) {
+        this.startOver();
         if (!this.timer || this.polling || Date.now() < this.pausedUntil) return;   // stopped, or waiting
         if (!soon && Date.now() < this.idleUntil) return;
         this.polling = true;
-        const commands = this.commands;
-        // An answer that comes after stop(), or after a change made meanwhile, is dropped: the
-        // first would bring the player back, the second undo what was just shown.
-        const stale = () => !this.timer || commands !== this.commands;
+        const commands = this.commands, same = this.sameAccount();
+        // An answer that comes after stop(), after a change made meanwhile or for another account is
+        // dropped: it would bring the player back, undo what was just shown or show the wrong one.
+        const stale = () => !this.timer || commands !== this.commands || !same();
         try {
             const res = await this.spotify("get", API_BASE);
             if (!res || stale()) return;
@@ -230,19 +275,23 @@ class CinderSpotifyStore {
             if (!this.isSettingPosition) this.position = s.progress_ms ?? 0;
             if (changed) this.emitChange();
         } catch (e) {
-            logger.error("Player state failed", e);
+            if (same()) logger.error("Player state failed", e);
         } finally {
-            this.polling = false;
+            if (same()) this.polling = false;   // else a poll for the new account may be on its way
         }
     }
 
     _req(method: "post" | "get" | "put", route: string, query: Record<string, any> = {}) {
+        // Pressed on the old account's player: not for the new one's.
+        if (this.startOver()) { this.poll(true); return Promise.resolve(null); }
+        const same = this.sameAccount();
         this.commands++;
         this.commandAt = Date.now();
         this.idleUntil = 0;
         if (this.device?.is_active) query.device_id = this.device.id;
         const qs = Object.entries(query).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join("&");
         return this.spotify(method, API_BASE + route + (qs ? "?" + qs : "")).then(res => {
+            if (!same()) return null;
             setTimeout(() => this.poll(true), 400);
             if (res && !res.ok && res.status !== 202) throw new Error(`Spotify ${route}: ${res.status}`);
             return res;
