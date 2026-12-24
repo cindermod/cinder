@@ -767,7 +767,9 @@ const handlers = {
         for (const p of d.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     RESUMED() {
-        if (login || resuming) login = resuming ?? { id: undefined };
+        // The resume itself isn't always seen (JS was busy). Whose it was is clear then only if one account
+        // has signed in since the start. (accountGen, not sessionUsers: that one drops old sessions.)
+        if (login || resuming) login = resuming ?? { id: accountGen === 0 ? login.id : undefined };
         resuming = null;
         if (login?.id) C.noticeAccount?.(login.id);   // (@api/Notices)
     },
@@ -1342,7 +1344,8 @@ import { addHttpInterceptor } from "@api/Http";
 
 // The login that Discord has confirmed, or null: from when a login or resume is sent, or somebody logs
 // out, until READY or RESUMED. A new object each time, so code can keep it and compare. id: whose it is,
-// undefined after a resume of a session whose READY wasn't seen. For what must not reach the wrong
+// undefined after a resume of a session whose READY wasn't seen, or after one that wasn't seen itself when
+// more than one account has signed in. For what must not reach the wrong
 // account: UserStore.getCurrentUser() is still the last one while the next logs in.
 export const currentLogin = () => login;
 C.currentLogin = currentLogin;

@@ -233,6 +233,17 @@ await phoenixGets(A);
 await save();
 check("the other account's session is resumed: its list isn't saved as the second one's", [notes, savedOf("2")], [[], [["b1", "office"], ["b2", ""]]]);
 
+// The connection is resumed and Cinder didn't see the resume being sent: with one account the check goes on.
+stored.set("BetterSessions.backgroundCheck", "true");
+await restart();
+C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} }));
+sessions = [...A, session("a3", "Linux", "Opera", "Bern, Switzerland")];
+await wait(C, 20 * 60_000);
+await save();
+check("one account, resumed: checked as before", [requests.length, notes, savedOf("1").map(x => x[0])],
+    [1, ["BetterSessions: New session:\nLinux · Opera · Bern, Switzerland"], ["a1", "a2", "a3"]]);
+stored.set("BetterSessions.backgroundCheck", "false");
+
 // Not sure whose answers Discord gives.
 await restart();
 held = true;
