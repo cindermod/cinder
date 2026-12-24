@@ -6,7 +6,9 @@
 set -eu
 cd "$(dirname "$0")"
 DOCKER=${DOCKER:-docker}
-IMAGE=${CINDER_SCAN_IMAGE:-rust:1-alpine}
+# By its content too, so the Rust version is a decision and not the day's newest. For a newer one:
+# docker buildx imagetools inspect rust:1-alpine
+IMAGE=${CINDER_SCAN_IMAGE:-rust:1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32}
 mkdir -p out
 # Built in the container's own copy, so the host's target/ is neither reused nor overwritten.
 "$DOCKER" run --rm -v "$PWD:/src:ro" -v "$PWD/out:/dst" "$IMAGE" sh -euc '
