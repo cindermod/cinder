@@ -198,6 +198,16 @@ def test_the_menu_entry_has_cinders_icon(tmp_path):
     assert r.returncode == 0 and not icon.exists() and not entry.exists(), r.stdout + r.stderr
 
 
+def test_the_install_notes_fit_the_terminal(tmp_path):
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "runtime" / "patch-source.txt").write_text(
+        "Cinder scanned this Discord build itself (experimental: no signed patch map for it; saved earlier)\n")
+    r = functions(os.environ["PATH"], f'cols_cache=80 action=install dry_run= c_bold= c_reset= state_dir="{tmp_path}"; gate_note; patch_source; echo "$win_gate"')
+    *shown, window = r.stdout.splitlines()
+    assert all(len(line) <= 80 and line.startswith("  ") for line in shown[2:]), r.stdout
+    assert " ".join(" ".join(shown[2:]).split()).startswith(window) and "account at risk." in window
+
+
 def test_an_icon_of_the_users_stays(tmp_path):
     icon = tmp_path / "home" / ".local/share/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg"
     icon.parent.mkdir(parents=True)

@@ -2160,7 +2160,7 @@ gate_note() {
    return 0
 }
 # A line of the gate note: on the terminal, and in --window's question as one paragraph.
-gate_line() { say "  $1"; win_gate="$win_gate${win_gate:+ }$1"; }
+gate_line() { say "$1" | wrap $(($(cols) - 2)) | sed 's/^/  /'; win_gate="$win_gate${win_gate:+ }$1"; }
 
 # Linux, no --mode and no earlier install: open Discord with Cinder unless the user has a regular
 # Discord app. Then Cinder becomes its own app, so their Discord keeps opening as before (it may be
@@ -2424,7 +2424,7 @@ patch_source() {
       vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle or cinder.inimi.dev/maps} if it is signed and matches this Discord build, else the local scan (experimental)"
       return 0
    fi
-   [ -f "$state_dir/runtime/patch-source.txt" ] && say "  $(cat "$state_dir/runtime/patch-source.txt")"
+   [ -f "$state_dir/runtime/patch-source.txt" ] && wrap $(($(cols) - 2)) <"$state_dir/runtime/patch-source.txt" | sed 's/^/  /'
    return 0
 }
 
