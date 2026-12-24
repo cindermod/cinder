@@ -20,6 +20,7 @@
 #include <thread>
 #include <unwind.h>
 #include <vector>
+#include "core/js_lock.h"
 #include "core/seh.h"
 
 static std::string g_log;   // the last line
@@ -227,6 +228,55 @@ void exceptions() {
     check(ok == 4000, "exceptions, panics and faults on eight threads at once each end in their own guard");
 }
 
+// ---- the JS lock (core/js_lock.h), as core/js.cpp sets it up
+JsLock g_js;
+
+void locks() {
+    js_guard_depth = &cinder_guard_depth;
+    cinder_guard_on_stop([](int depth) { g_js.abandon_inside(depth); });
+    auto free_for_others = [] {
+        bool got = false;
+        std::thread([&] { got = g_js.lock_for(2000); if (got) g_js.unlock(); }).join();
+        return got;
+    };
+
+    // An exception runs the destructors: the lock is let go by them, and JS goes on.
+    code_of([] { std::lock_guard<JsLock> lk(g_js); throws(2); });
+    check(free_for_others() && !g_js.dead(), "an exception lets the JS lock go and leaves JS alone");
+
+    // A fault in a read while JS is running further out: the lock stays with who has it.
+    g_js.lock();
+    code_of([] { *(const volatile uint8_t*)boundary(); });
+    code_of([] { code_of([] { *(const volatile uint8_t*)boundary(); }); });
+    check(!g_js.dead(), "a fault under the lock, but not inside JS, changes nothing");
+    g_js.unlock();
+    check(free_for_others(), "the lock is let go as usual after it");
+
+    // A fault inside JS, two deep, below another guard: given back by the block that ended, however deep it is.
+    code_of([] {
+        inner(g_page);
+        code_of([] {
+            std::lock_guard<JsLock> a(g_js);
+            SEH_TRY { std::lock_guard<JsLock> b(g_js); *(const volatile uint8_t*)boundary(); }
+            SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { check(g_js.dead(), "a fault inside JS marks it dead"); }
+            check(cinder_guard_depth() == 2 && g_js.try_lock(), "the outer level is still held, by its owner");
+            g_js.unlock();
+        });
+    });
+    check(free_for_others(), "and let go when that one leaves");
+    code_of([] { std::lock_guard<JsLock> a(g_js); std::lock_guard<JsLock> b(g_js); *(const volatile uint8_t*)boundary(); });
+    check(free_for_others(), "a fault two locks deep lets both go: another thread gets the lock");
+    cinder_guard_on_stop(nullptr);
+
+    // An exception through QuickJS's frames: JS is marked dead before the lock is free.
+    JsLock fresh;
+    code_of([&] { std::lock_guard<JsLock> lk(fresh); js_inside(fresh, [] { return throws(1); }); });
+    check(fresh.dead() && fresh.try_lock(), "an exception out of a call into JS marks it dead");
+    fresh.unlock();
+    JsLock well;
+    check(js_inside(well, [] { return 7; }) == 7 && !well.dead(), "a call that comes back doesn't");
+}
+
 }  // namespace
 
 int main() {
@@ -262,6 +312,7 @@ int main() {
     check(outer(boundary()) == 2, "nested guards: each fault lands in the innermost live guard");
 
     exceptions();
+    locks();
 
     printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed ? 1 : 0;
