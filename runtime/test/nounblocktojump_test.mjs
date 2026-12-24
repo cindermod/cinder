@@ -11,9 +11,9 @@ import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 bootCinder({ now: () => 1000, pluginEnabled: () => true });
 const { default: Plugin } = await bundle("plugins/noUnblockToJump/index.ts");
 
-// Vencord's, plus what it means here: moderators' "Are you sure?" goes too, and Windows only.
+// Vencord's, plus what it means here: moderators' "Are you sure?" goes too, and Windows and Linux only.
 check("Vencord's definition, with the moderator note and the platform", [Plugin.name, Plugin.description, Plugin.authors.map(a => a.name), Plugin.tags, Plugin.settings ?? null],
-    ["NoUnblockToJump", "Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them. Also skips the \"Are you sure?\" moderators get for likely spammers. Windows only.", ["Rini"], ["Utility"], null]);
+    ["NoUnblockToJump", "Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them. Also skips the \"Are you sure?\" moderators get for likely spammers. Not on macOS.", ["Rini"], ["Utility"], null]);
 
 const native = fs.readFileSync(path.join(R, "plugins/noUnblockToJump/native.cpp"), "utf8");
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
@@ -22,9 +22,9 @@ check("native side registered (portable) under the plugin's name, its flag read 
         /unsigned g = cinder_settings_generation\(\);/.test(native),
         native.includes(`cinder_plugin_enabled("NoUnblockToJump", false)`)],
     [true, true, true]);
-check("jump_rejection_for_message: hooked when found, declared for the patcher (optional, Windows)",
+check("jump_rejection_for_message: hooked when found, declared for the patcher (optional, Windows and Linux)",
     [/if \(!cinder_symbol_opt\("jump_rejection_for_message"\)\) \{[\s\S]*?return false;\s*\}\s*return cinder_hook\("jump_rejection_for_message", /.test(native),
-        decls.includes(`("jump_rejection_for_message", "w", "")`)],
+        decls.includes(`("jump_rejection_for_message", "wl", "")`)],
     [true, true]);
 // The hook gives check.h's answer, with the plugin's flag and Phoenix's check (what that answer does
 // on and off is test/nounblocktojump_check_test.cpp's).

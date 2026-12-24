@@ -21,7 +21,7 @@ check("native side registered and gated under the plugin's name",
     [true, true]);
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 check("gif_picker_chat_pick: looked up by the plugin and declared for the patcher",
-    [native.includes(`cinder_symbol_opt("gif_picker_chat_pick")`), /\("gif_picker_chat_pick", "w", ""\)/.test(decls)], [true, true]);
+    [native.includes(`cinder_symbol_opt("gif_picker_chat_pick")`), /\("gif_picker_chat_pick", "wl", ""\)/.test(decls)], [true, true]);
 // handler(self, url, _, _, insert, window, cx): the patcher refuses a build where it reads an 8th
 // argument; the hook passes all seven on, with insert's low byte set while the plugin is on.
 check("hook passes the handler's seven arguments",

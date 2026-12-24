@@ -23,7 +23,7 @@ check("native side registered and gated under the plugin's name",
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 for (const sym of ["msg_image_link_hide", "msg_image_link_reply"])
     check(`${sym}: looked up by the plugin and declared for the patcher (optional)`,
-        [native.includes(`hook(exe, "${sym}", `), decls.includes(`("${sym}", "w", "")`)], [true, true]);
+        [native.includes(`hook(exe, "${sym}", `), decls.includes(`("${sym}", "wl", "")`)], [true, true]);
 check("the reply quote's copy is gated under the plugin's name too",
     /reply_hook\(void\* message\) \{\s*if \(cinder_plugin_enabled\("ImageLink", false\)\) return false;\s*return g_orig_reply\(message\);/.test(native), true);
 // Phoenix's own first test (not exactly one embed: false) comes before the settings lookup.

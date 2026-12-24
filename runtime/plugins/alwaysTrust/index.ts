@@ -15,7 +15,7 @@
  * Vencord's they take effect without a restart. Both answer Phoenix's link opener (getOnClick: chat
  * links, embeds, link buttons, menus), and `file` the attachment link classifier too, as Vencord's
  * do; the download check's other callers (the video player's link action, Activities asking to open
- * a link) keep Phoenix's own answer. Windows only for now.
+ * a link) keep Phoenix's own answer. Windows and Linux.
  */
 
 import { definePluginSettings } from "@api/Settings";
