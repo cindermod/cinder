@@ -23,6 +23,7 @@ $script = Join-Path $PSScriptRoot '..\install.ps1' | Resolve-Path
 $env:CINDER_BASE_URL = Join-Path $Fixtures 'release'
 $env:CINDER_FIXTURES = Join-Path $Fixtures 'fixtures'
 $env:CINDER_TEST_SCAN = Join-Path $Fixtures 'scan-detail.txt'   # the scan's records, replayed in First-Build
+# (-Channel asks which build, with -Update and -Repair too: nobody answers here, so those runs have -Yes)
 $runs = [ordered]@{
     'win-replace'      = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     'win-alongside'    = @('-Yes', '-Mode', 'Alongside', '-TestHome', (Join-Path $Fixtures 'home-windows'))
@@ -70,7 +71,7 @@ $runs = [ordered]@{
     'win-repair-gone'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone'))
     'win-gone-silent'  = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))   # Discord names no canary build
     'win-gone-again'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))
-    'win-gone-stable'  = @('-Update', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    'win-gone-stable'  = @('-Update', '-Yes', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-gone'))
     # the same with Discord's own app there: not that one unasked, unless the user changed to it
     'win-update-gone-own' = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone-own'))
     'win-repair-gone-own' = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone-own'))
@@ -78,7 +79,7 @@ $runs = [ordered]@{
     # Discord answers with another channel's package: never taken. An installed build newer than Discord's latest stays.
     'win-wrong-ptb'    = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-wrong-gone'   = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone'))
-    'win-repair-newer' = @('-Repair', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-newer'))
+    'win-repair-newer' = @('-Repair', '-Yes', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-newer'))
     'win-newer'        = @('-Yes', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-newer'))
     # -Channel: that channel's build, also with -Yes; -Repair with no Phoenix says it downloads one
     'win-channel'      = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
@@ -303,7 +304,8 @@ foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
 }
 if ($Only) { exit $fail }
 # Has NAME TEXT... / Lacks NAME TEXT...: the screen a person saw (FILE: another file of the run).
-# Runs of spaces and line breaks count as one space: the checks hold however a paragraph wraps.
+# Runs of spaces and line breaks count as one space: the checks hold however a paragraph wraps. The console breaks a long
+# line in the middle of a word, so Has also takes the text without any spaces (Lacks doesn't: some texts end with one).
 function Screen-Text([string]$Name, [string]$File = 'screen') {
     $f = Join-Path $Out $(if ($File -eq 'log') { "$Name.$shellName.log" } else { "$Name.$shellName.$File.txt" })
     if (Test-Path -LiteralPath $f) { return (Get-Content -LiteralPath $f -Raw) -replace '\s+', ' ' }
@@ -312,7 +314,7 @@ function Screen-Text([string]$Name, [string]$File = 'screen') {
 function Has([string]$Name, [string[]]$Want, [string]$File = 'screen') {
     $t = Screen-Text $Name $File
     foreach ($w in $Want) {
-        if ($t.Contains($w)) { Write-Right ("{0,-18} has '{1}'" -f $Name, $w) } else { "{0,-18} LACKS '{1}'" -f $Name, $w; $script:fail++ }
+        if ($t.Contains($w) -or $t.Replace(' ', '').Contains(($w -replace '\s+'))) { Write-Right ("{0,-18} has '{1}'" -f $Name, $w) } else { "{0,-18} LACKS '{1}'" -f $Name, $w; $script:fail++ }
     }
 }
 function Lacks([string]$Name, [string[]]$Want, [string]$File = 'screen') {
