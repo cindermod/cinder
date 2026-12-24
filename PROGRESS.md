@@ -20,7 +20,7 @@ Last updated: 2026-12-23
 
 ## Summary
 
-✅ 82 · 🧩 9 · ⚠️ 50 · 🚧 0 · ⌛ 4 · ❌ 17 · 🏠 6 · 🚫 29 · ➖ 0
+✅ 82 · 🧩 9 · ⚠️ 51 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
 
 197 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
@@ -59,7 +59,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ClearURLs | ✅ | Automatically removes tracking elements from URLs you send | Ported |
 | ClientTheme | ✅ | Recreation of the old client theme experiment. Add a color to your Discord client theme | Tints every theme's grey tokens through Cinder's themes, as Vencord's neutral variables (light from Phoenix's built-in light table); hex field and presets instead of a colour picker; contrast warning without the switch-theme button. Not checked live yet |
 | ColorSighted | ❌ | Removes the colorblind-friendly icons from statuses, just like 2015-2017 Discord | Tried with asset overrides (`@api/Assets`): checked live on 2.0.101989, Phoenix never loads `mana/status-*.svg` through its embedded asset lookup (the override hook sees other icons and lottie files, but no `mana/` path), so the idle, dnd and offline badges have to be found where they are drawn |
-| CommandsAPI | 🧩 | Api required by anything that uses commands | `@api/Commands`: `/name ...` sent from the message box runs the command (`ui/composer.cpp` hooks Phoenix's submit, and skips its command picker for Cinder commands unless the picker shows a match); not listed in Phoenix's picker |
+| CommandsAPI | 🧩 | Api required by anything that uses commands | `@api/Commands`: `/name ...` sent from the message box runs the command (`ui/composer.cpp` hooks Phoenix's submit, and its command picker's Enter, so a command typed in full goes before the row it highlights; Windows); not listed in Phoenix's picker |
 | ConcatenatedComponentExtractor | 🚫 | Extract components that have been concatenated by the bundler | Webpack internals |
 | ConsoleJanitor | 🚫 | Disables annoying console messages/errors | JS devtools only |
 | ConsoleShortcuts | 🚫 | Adds shorter Aliases for many things on the window. Run `shortcutList` for a list. | JS devtools only |
@@ -147,7 +147,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoTrack | ✅ | Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting | Analytics batches blocked (checked live); crash reports off via the patcher |
 | NoTypingAnimation | ⚠️ | Disables the CPU-intensive typing dots animation | The typing dots stay still: their call to gpui's animation driver gets a no-animation spec, so Phoenix draws them as when not animating and schedules no frames for them. Windows only. Not checked live yet |
 | NoUnblockToJump | ⚠️ | Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them | A jump to a blocked or ignored user's message, or a likely spammer's, goes to the message instead of Phoenix's "unblock to jump" dialog (and moderators' "Are you sure?"), as Vencord's (moderators' "Are you sure?" for a likely spammer goes too): Phoenix's jump rejection check answers allowed, for every jump (pins, search, inbox, replies and message links). Windows only. Not checked live yet |
-| oneko | ❌ | Cat follow mouse (real) | Triage: overlay DOM |
+| oneko | ⚠️ | Cat follow mouse (real) | The cat of oneko.js walks in a small click-through window of Cinder's own above Discord, while Discord is in front. Windows only. Not checked live yet |
 | OnePingPerDM | ✅ | If unread messages are sent by a user in DMs multiple times, you'll only receive one audio ping. Read the messages to reset the limit | Later DM messages marked silent while the DM is unread |
 | OpenInApp | ✅ | Open links in their respective apps instead of your browser | Ported |
 | OverrideForumDefaults | ✅ | Allows you to override default forum layout/sort order. you can still change it on a per-channel basis | Native: Phoenix's forum default getters answer with the settings, as Vencord; Windows only (not portable yet); not checked live yet |

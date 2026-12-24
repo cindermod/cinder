@@ -391,7 +391,8 @@ void read_draft(void* pane, uint64_t cx) {
 void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
-void modal_redraw_pane();
+bool modal_redraw_pane();
+void modal_redraw_front();
 #endif
 namespace {
 
@@ -781,6 +782,19 @@ bool user_panels_install(uint8_t* exe) {
 }
 }  // namespace
 
+// A slot changed: draws again what shows it. A modal's slot and a plugin setting's component are in
+// Cinder's own view; the chat bar's buttons are in the chat pane. The others are in Phoenix's views.
+static void redraw_slot(const std::string& name) {
+#ifdef __linux__
+    if (name.starts_with("modal:")) { modal_redraw_front(); return; }
+#endif
+    if (name.starts_with("modal:") || name.starts_with("setting:")) { native_page_request_page_redraw(); return; }
+#ifdef __linux__
+    if (name == "chatbar-buttons" && modal_redraw_pane()) return;
+#endif
+    native_page_request_redraw();
+}
+
 void ui_inject_set(const std::string& name, const std::string& json) {
     std::shared_ptr<const nlohmann::json> node;
     if (!json.empty()) {
@@ -798,14 +812,11 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         if (name.rfind("dm-top:", 0) == 0 && had != (node != nullptr)) g_dm_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
     }
-    native_page_request_redraw();
+    redraw_slot(name);
 #ifdef _WIN32
     // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
     // setting, openModal).
     if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0) modal_refresh_soon();
-#endif
-#ifdef __linux__
-    if (name == "chatbar-buttons") modal_redraw_pane();
 #endif
 }
 
@@ -918,6 +929,15 @@ bool ui_inject_box_text(const void* handle, void* app, std::string* out) {
     const char* p = nullptr;
     size_t n = 0;
     if (!g_entity_read || !handle || !app || !read_text_raw((const uint8_t*)handle, app, &p, &n)) return false;
+    out->assign(n, '\0');
+    return copy_guarded(out->data(), p, n);
+}
+
+// The same for the message box of a ChatPaneView (cx = its Context). False also when it isn't that view.
+bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!g_entity_read || !pane || !cx || !read_draft_raw((void*)pane, cx, &p, &n)) return false;
     out->assign(n, '\0');
     return copy_guarded(out->data(), p, n);
 }

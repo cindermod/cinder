@@ -37,7 +37,7 @@ fn crash_gate(s: &Scan) -> R<std::sync::Arc<Vec<u64>>> {
         let t0 = s.img.text.0 as i64;
         let mut sites = Vec::new();
         // movups/movaps/lea with a rip-relative operand (optional REX), target = end of instruction + disp
-        for (a, e) in rip_loads(d) {
+        for (a, e) in rip_loads(s.img.pool(), d) {
             let disp = i32::from_le_bytes(d[e - 4..e].try_into().unwrap()) as i64;
             if nodsn.contains(&((t0 + e as i64 + disp) as u64)) {
                 sites.push((t0 + a as i64) as u64);
@@ -65,27 +65,26 @@ fn crash_gate(s: &Scan) -> R<std::sync::Arc<Vec<u64>>> {
 }
 
 /// Python's `re.finditer(rb"[\x40-\x4f]?(?:\x0f[\x10\x28]|\x8d)[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]....",
-/// d, re.S)` as (start, end), several times faster than the regex: memchr finds each opcode byte
-/// (0x0f or 0x8d), the match starts at the REX before it when there is one, else at it (the `?` is
-/// greedy and the REX is leftmost), and the next search starts at the match's end.
-fn rip_loads(d: &[u8]) -> Vec<(usize, usize)> {
-    let rm = |i: usize| d.get(i).is_some_and(|&x| x & 0xC7 == 0x05);
+/// d, re.S)` as (start, end), much faster than the regex. Each opcode that matches (image::scan3,
+/// 16 bytes at a time, on the pool's threads) gives one or two starts: the REX before it when
+/// there is one (the `?` is greedy, and that start is further left), and itself. A start has one
+/// match at most, so the regex's matches are those starts taken left to right, each at or after
+/// the end of the one before.
+fn rip_loads(pool: &crate::image::Pool, d: &[u8]) -> Vec<(usize, usize)> {
+    let cands = crate::image::sweep(pool, d.len().saturating_sub(2), |r| {
+        let mut v = Vec::new();
+        crate::image::scan3(d, r, crate::image::Pat3::RipLoad, |q| {
+            let e = q + if d[q] == 0x8d { 6 } else { 7 };
+            if e > d.len() { return; }
+            if q > 0 && (0x40..=0x4f).contains(&d[q - 1]) { v.push((q - 1, e)); }
+            v.push((q, e));
+        });
+        v
+    });
     let mut out = Vec::new();
     let mut pos = 0;
-    while let Some(j) = memchr::memchr2(0x0f, 0x8d, &d[pos..]) {
-        let q = pos + j;
-        let end = if d[q] == 0x8d { rm(q + 1).then_some(q + 6) } else {
-            (d.get(q + 1).is_some_and(|&x| x == 0x10 || x == 0x28) && rm(q + 2)).then_some(q + 7)
-        }.filter(|&e| e <= d.len());
-        match end {
-            Some(e) => {
-                let a = if q > pos && (0x40..=0x4f).contains(&d[q - 1]) { q - 1 } else { q };
-                out.push((a, e));
-                pos = e;
-            }
-            None => pos = q + 1,
-        }
-        if pos >= d.len() { break; }
+    for (a, e) in cands {
+        if a >= pos { out.push((a, e)); pos = e; }
     }
     out
 }
@@ -98,10 +97,12 @@ mod tests {
         // bytes drawn mostly from the pattern's own, so matches overlap and chain
         let pick = [0x40u8, 0x48, 0x4f, 0x0f, 0x10, 0x28, 0x8d, 0x05, 0x0d, 0x3d, 0x00, 0xff, 0x41];
         let mut x: u64 = 0x9e3779b97f4a7c15;
-        for n in [0usize, 1, 5, 6, 7, 8, 9, 50, 4000, 200_000] {
+        for n in [0usize, 1, 5, 6, 7, 8, 9, 50, 4000, 200_000, 2_500_000] {   // the last cut in pieces
             let d: Vec<u8> = (0..n).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; pick[(x % pick.len() as u64) as usize] }).collect();
             let want: Vec<(usize, usize)> = re.find_iter(&d).map(|m| (m.start(), m.end())).collect();
-            assert_eq!(super::rip_loads(&d), want, "{n} bytes");
+            for t in [1, 3] {
+                assert_eq!(super::rip_loads(&crate::image::Pool::new(t), &d), want, "{n} bytes, {t} threads");
+            }
         }
     }
 }

@@ -40,7 +40,7 @@ globalThis.__native = new Proxy({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     updateInfo: () => info && JSON.stringify(info),
     updateRequest: (...a) => { calls.push(["request", ...a]); return requestOk; },
-    updateQuit: () => { calls.push(["quit"]); return false; },
+    updateQuit: (...a) => { calls.push(["quit", ...a]); return false; },
     updateSetMode: m => { calls.push(["mode", m]); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
     noticeShow: (id, text) => { if (!noticeIdOk(id)) return false; shown.push(text); noticeIds.push(id); return true; },   // (core/notice_id.h)
@@ -93,6 +93,18 @@ check("available but not for this Discord: no Update button",
 check("downloading", view(mk({ state: "downloading", latest: "0.5.0" })), ["Downloading Cinder 0.5.0...", null, true]);
 check("staged: Restart", view(mk({ state: "staged", latest: "0.5.0" })), ["Cinder 0.5.0 is ready.", "restart", false]);
 check("failed: try again", view(mk({ state: "failed", error: "could not read the release manifest" })), ["The last update check failed.", "check", false]);
+// Linux (a one-line installer install): no sign-in watcher; the release goes in when Discord starts
+const lx = { platform: "linux" };
+check("linux: staged in auto mode installs at the next start", U.describe(mk({ state: "staged", latest: "0.5.0" }, lx)).detail,
+    "It installs the next time Discord starts, or now with Restart.");
+check("windows: staged in auto mode installs when Discord closes", U.describe(mk({ state: "staged", latest: "0.5.0" })).detail,
+    "It installs when you close Discord, or now with Restart.");
+check("linux: a checkout install says cinder --update", [U.describe(mk({}, { ...lx, installed: false })).status, U.describe(mk({}, { ...lx, installed: false })).action],
+    ["This Cinder updates with `cinder --update`.", null]);
+check("linux: a request nobody took points at launcher.log",
+    /launcher\.log/.test(U.describe(mk({ state: "idle" }, { ...lx, requested: true, requestedSince: 1 }), 10 * 60e3).detail), true);
+check("linux: an install that did not finish says the next start puts it back",
+    /next time Discord starts/.test(U.describe(mk({ state: "applying", latest: "0.5.0", applying: { at: "1970-01-01T00:00:10Z" } }, lx), 60 * 60e3).detail), true);
 check("mode off: no check button", U.describe(mk({ state: "idle" }, { mode: "off" })).action, null);
 const notes = U.describe(mk({ state: "staged", latest: "0.5.0", notes: "## Fixes\n- one", notes_url: "https://github.com/x/releases/tag/v0.5.0" }));
 check("changelog and link", [notes.notes, notes.notesUrl], ["## Fixes\n- one", "https://github.com/x/releases/tag/v0.5.0"]);
@@ -115,6 +127,9 @@ check("checking for 20 minutes: stale, Check offered", U.describe(old, 1000e3 + 
 const recent = new Date(Date.now() - 3600e3).toISOString();
 let t = U.tell(mk({ state: "staged", latest: "0.5.0" }), {});
 check("staged: a Restart notice", [t.notice?.button, t.notice?.action], ["Restart now", "restart"]);
+check("staged, windows: says when it installs", t.notice?.text, "Cinder 0.5.0 is ready. It installs when you close Discord.");
+check("staged, linux: says when it installs there", U.tell(mk({ state: "staged", latest: "0.5.0" }, lx), {}).notice?.text,
+    "Cinder 0.5.0 is ready. It installs the next time Discord starts.");
 check("staged: only once", U.tell(mk({ state: "staged", latest: "0.5.0" }), t.seen).notice, undefined);
 check("available, auto mode: no notice (it downloads)", U.tell(mk({ state: "available", latest: "0.5.0" }), {}).notice, undefined);
 t = U.tell(mk({ state: "available", latest: "0.5.0" }, { mode: "notify" }), {});
@@ -160,7 +175,7 @@ let all = text(page() ?? {});
 check("page: version, Discord build, status, changelog", ["Cinder 0.4.0 (abc1234)", "Discord 2.0.101321", "Cinder 0.5.0 is ready.", "What's new in Cinder 0.5.0", "Fixes", "- crash on start", "Full changelog", "Automatically update"].filter(x => !all.includes(x)), []);
 calls.length = 0;
 click("Restart");
-check("page: Restart asks the launcher for the release shown and closes Discord", calls, [["request", "restart", "0.5.0", "0.5.0"], ["quit"]]);
+check("page: Restart asks the launcher for the release shown and closes Discord", calls, [["request", "restart", "0.5.0", "0.5.0"], ["quit", "0.5.0", "0.5.0"]]);
 info = mk({ state: "available", latest: "0.5.0", latest_build: "0.5.0+def" }, { mode: "notify" });
 calls.length = 0;
 click("Update now");
@@ -175,6 +190,13 @@ check("page: Update now sends the build that was on screen", calls, [["request",
 calls.length = 0;
 click("Update now");
 check("page: drawn again, it sends the new build", calls, [["request", "install", "0.5.0", "0.5.0+replacement"]]);
+info = mk({ state: "staged", latest: "0.5.0", latest_build: "0.5.0+def" });
+const ready = nodes(page()).filter(x => x.click && text(x).trim() === "Restart")[0];
+info = mk({ state: "staged", latest: "0.5.0", latest_build: "0.5.0+replacement" });
+calls.length = 0;
+C.uiClick(ready.click, 0);
+check("page: Restart closes Discord for the build that was on screen", calls, [["request", "restart", "0.5.0", "0.5.0+def"], ["quit", "0.5.0", "0.5.0+def"]]);
+info = mk({ state: "available", latest: "0.5.0", latest_build: "0.5.0+replacement" }, { mode: "notify" });
 calls.length = 0;
 const sw = nodes(page()).filter(x => x.click && !text(x).trim()).pop();   // the switch has no text
 C.uiClick(sw.click, 0);

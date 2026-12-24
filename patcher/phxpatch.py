@@ -2258,8 +2258,9 @@ def _win_select(img):
     moving the whole Select: value (`mov al, byte ptr [r8]; ...; cmp al, 0xff`: an Option by
     pointer), options (`imul rcx, qword ptr [r8 + 0x10], option size`) and label (`lea rcx, [rdx +
     X]` before any r9). SelectOption::new(out, value, len, label: r9) ends the option with `mov word
-    [rsi + option size - 8], 0xffff`. 2.0.101652: 0x470 bytes, label/value/options +0x2f8/0x298/
-    0x1f8; 2.0.101989: 0x478 bytes, +0x300/0x2a0/0x1f8; options 0x138 bytes on both."""
+    [rsi + option size - 8], 0xffff`; several constructors do, _select_option_takes_label tells which
+    it is. 2.0.101652: 0x470 bytes, label/value/options +0x2f8/0x298/0x1f8; 2.0.101989: 0x478 bytes,
+    +0x300/0x2a0/0x1f8; options 0x138 bytes on both."""
     if "_win_select" not in img.__dict__:
         try:
             img._win_select = _win_select_find(img)
@@ -2268,6 +2269,51 @@ def _win_select(img):
     if isinstance(img._win_select, PatchError):
         raise img._win_select
     return img._win_select
+
+
+def _select_option_takes_label(ins):
+    """Whether a constructor of Select's options is the one Cinder calls, new(out, value: *const u8,
+    len, label: &SharedString): its one call makes the value (rdx and r8 as they came in), and the
+    label's 24 bytes go from [r9] to [out + 0x40] unchanged. Discord has several more that end the
+    same way (8 on 2.0.101989): with the label as (ptr, len), the most called of all, or as an owned
+    String it converts, or with the value as an owned one. The label's pointer and out are followed
+    through registers and stack slots, so it does not matter where the compiler keeps them."""
+    import re
+    volatile = {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+    operand = re.compile(r"(xmm|q)word ptr \[(\w+)(?: \+ (0x[0-9a-f]+))?\]$")
+    # Where each is; lo, hi: the label's halves
+    label: set[str] = {"r9"}
+    out: set[str] = {"rcx"}
+    lo: set[str] = set()
+    hi: set[str] = set()
+    calls, stored = 0, set()
+    for x in ins:
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic == "call":
+            calls += 1
+            label, out, lo, hi = label - volatile, out - volatile, set(), hi - volatile
+            continue
+        if x.mnemonic in ("cmp", "test", "push"):
+            continue
+        reg: str = _X86_REG64.get(dst) or dst
+        if calls == 0 and reg in ("rdx", "r8"):
+            return False    # the value is not handed on as it came in
+        to, of = operand.match(dst), operand.match(src)
+        if to and to[2] in out:
+            if (to[1], to[3]) == ("xmm", "0x40") and src in lo:
+                stored.add("lo")
+            if (to[1], to[3]) == ("q", "0x50") and src in hi:
+                stored.add("hi")
+        found = [held for held in (label, out) if x.mnemonic == "mov" and src in held]
+        if of and of[2] in label and (of[1], of[3]) == ("xmm", None):
+            found.append(lo)
+        if of and of[2] in label and (of[1], of[3]) == ("q", "0x10"):
+            found.append(hi)
+        for held in (label, out, lo, hi):
+            held.discard(reg)
+        for held in found:
+            held.add(reg)
+    return calls == 1 and stored == {"lo", "hi"}
 
 
 def _win_select_find(img):
@@ -2316,12 +2362,11 @@ def _win_select_find(img):
             f, e = img.func_of(rva)
         except PatchError:
             continue
-        ops = [x.op_str for x in img.disasm(f, e)]
-        if e - f < 0x100 and "qword ptr [rbp - 8], r9" in ops and any(re.match(r"^xmmword ptr \[r\w+ \+ 0x28\], xmm0$", o) for o in ops) \
-                and any(re.match(r"^xmmword ptr \[r\w+ \+ 0x40\], xmm0$", o) for o in ops):
+        if e - f < 0x100 and _select_option_takes_label(img.disasm(f, e)):
             so.add(f)
-    if not so:
-        raise PatchError("ui_select_option_new: not found")
+    # Copies of one function are fine; two that differ are not told apart by who is called more.
+    if not so or (len(so) > 1 and not same_code(img, sorted(so))):
+        raise PatchError(f"ui_select_option_new: expected 1 constructor that takes the label as it is, found {len(so)}")
     out = {"new": new, "label": label, "value": value, "options": options, "into_any": into_any, "size": size,
            "option_new": max(so, key=lambda f: len(_call_sites(img, f))), "option_size": opt_size,
            "slot": _win_rc_slot(img, size, "ui_select on_change")}
@@ -3749,6 +3794,144 @@ def sym_reset_composer(img):
     if len(out) != 1:
         raise PatchError(f"reset_composer: {len(out)} functions build the clear closure")
     return out.pop()
+
+
+def _picker(img):
+    """What the composer's picker does with Enter (ui/composer.cpp, docs/composer-submit-research.md
+    section 8): {"enter", "move", "state", "index", "kind"}, the last three as offsets in ChatPaneView.
+      enter(pane, window, cx)   Enter while the picker is open: chooses the highlighted row, or closes
+                                the picker and sends when no row is highlighted
+      move(pane, delta, cx)     the arrow keys
+      state                     Option of the picker's state, dword 2 = closed
+      index                     the highlighted row, state + 0xa8
+      kind                      state + 0xb0: the character that opened it, '/' for a command's name
+    They are entries 6 and 5 of the static table chat/autocomplete.rs gives the workspace, through
+    thunks. `state` is read in pane_send, the one function that calls both autocomplete_enter and
+    submit_classify; every offset has to be the same in enter, move and pane_send. Cinder writes `index`
+    past the rows so that enter takes its own "no row" way: that way is checked here."""
+    cache = img.__dict__.setdefault("_picker_cache", {})
+    if cache:
+        return cache
+    classify = pattern_copies(img, "submit_classify")[0]
+    commit = pattern_copies(img, "autocomplete_enter")[0]
+    send = _one(set(_callers(img, classify)) & set(_callers(img, commit)), "picker: pane_send")
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(*img.func_of(send))]
+    state = _one([int(m[1], 16) for op, o in ops[:40] if op == "cmp"
+                  and (m := re.match(r"dword ptr \[rcx \+ (0x[0-9a-f]+)\], 2$", o))], "picker: the state pane_send tests")
+    index, kind, chosen = state + 0xa8, state + 0xb0, state + 0xb4
+    if not any(op == "cmp" and re.match(rf"byte ptr \[\w+ \+ {chosen:#x}\], 0$", o) for op, o in ops):
+        raise PatchError(f"picker: pane_send does not ask for a highlighted row at {chosen:#x}")
+    hits = set()
+    needle = struct.pack("<II", state, 2)       # mov qword ptr [pane + state], 2: closes the picker
+    for m in re.finditer(re.escape(needle), _text_bytes(img)):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        if e - b <= 0x400 and _picker_enter(img, b, e, state):
+            hits.add(b)
+    enter = _one(hits, "picker_enter")
+    tables = [slot - 6 * 8 for slot in _pointers_to(img, {enter} | _jumps_to(img, enter)) if img.refs(slot - 6 * 8)]
+    table = _one(tables, "picker: the table with picker_enter as entry 6")
+
+    def entry(i):
+        o = img.rva_to_off(table + 8 * i)
+        return _through_jump(img, struct.unpack("<Q", bytes(img.data[o:o + 8]))[0] - img.base)
+    # Entry 8 is for a picker opened by "@" alone: `kind` holds a character.
+    mention = entry(8)
+    if not any(x.mnemonic == "cmp" and x.op_str == f"dword ptr [rcx + {kind:#x}], 0x40"
+               for x in img.disasm(*img.func_of(mention))[:40]):
+        raise PatchError(f"picker_kind: {mention:#x} does not compare {kind:#x} with '@'")
+    move = entry(5)
+    b, e = img.func_of(move)
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+    cmps = [o for op, o in ops if op == "cmp"]
+    if b != move or e - b > 0x400 or cmps[:1] != [f"dword ptr [rcx + {state:#x}], 2"] \
+            or not any(re.match(rf"dword ptr \[\w+ \+ {kind:#x}\], ", o) for o in cmps) \
+            or not any(op == "mov" and re.match(rf"\w+, qword ptr \[\w+ \+ {index:#x}\]$", o) for op, o in ops):
+        raise PatchError(f"picker_move: {move:#x} does not move the picker's highlighted row")
+    for name, fn in (("picker_enter", enter), ("picker_move", move)):    # the hooks pass on three
+        if _stack_args(img, fn) != 4:
+            raise PatchError(f"{name}: {fn:#x} reads more than the registers' arguments ({_stack_args(img, fn)})")
+    cache.update(enter=enter, move=move, state=state, index=index, kind=kind)
+    return cache
+
+
+def _picker_enter(img, beg, end, state):
+    """Whether this is enter(pane, window, cx) for a picker's state at that offset:
+         if closed: return commit(pane, window, cx)
+         row = index < rows.len ? clone(rows[index]) : none
+         ...
+         if !(highlighted && usable(state)): drop(state); state = closed; ..; pane_send(pane, window, cx)
+    `usable` has to compare the index with the row count itself, so an index past the rows gets there."""
+    ins = img.disasm(beg, end)
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    first = next((o for op, o in ops if op == "cmp"), "")
+    if first != f"dword ptr [rcx + {state:#x}], 2":
+        return False
+    index, rows, count, chosen = state + 0xa8, state + 0x40, state + 0x48, state + 0xb4
+    k = next((k for k, (op, o) in enumerate(ops) if op == "mov" and re.match(rf"rax, qword ptr \[\w+ \+ {index:#x}\]$", o)), None)
+    if k is None:
+        return False
+    head = ops[k:k + 9]
+    if not any(op == "cmp" and re.match(rf"rax, qword ptr \[\w+ \+ {count:#x}\]$", o) for op, o in head) \
+            or not any(op == "add" and re.match(rf"\w+, qword ptr \[\w+ \+ {rows:#x}\]$", o) for op, o in head) \
+            or not any(op in ("jae", "cmovb") for op, _ in head):
+        return False
+    k = next((k for k, (op, o) in enumerate(ops) if op == "cmp" and re.match(rf"byte ptr \[\w+ \+ {chosen:#x}\], 1$", o)), None)
+    if k is None or ops[k + 1][0] != "jne":
+        return False
+    c = next((j for j in range(k + 2, min(k + 6, len(ops))) if ops[j][0] == "call" and ops[j][1].startswith("0x")), None)
+    if c is None or ops[c + 1] != ("test", "al, al") or ops[c + 2][0] != "jne" or not _picker_usable(img, int(ops[c][1], 16)):
+        return False
+    closes = [j for j in range(c, len(ops)) if ops[j][0] == "mov" and re.match(rf"qword ptr \[\w+ \+ {state:#x}\], 2$", ops[j][1])]
+    return len(closes) == 1 and sum(op == "call" for op, _ in ops[closes[0]:]) >= 2
+
+
+def _picker_usable(img, fn):
+    """bool usable(&state): `mov rax, [state + 0xa8]; cmp rax, [state + 0x48]; jae <false>`, a leaf."""
+    head = [(x.mnemonic, x.op_str) for x in img.disasm(fn, fn + 0x20)][:3]
+    return len(head) == 3 and head[0] == ("mov", "rax, qword ptr [rcx + 0xa8]") \
+        and head[1] == ("cmp", "rax, qword ptr [rcx + 0x48]") and head[2][0] == "jae"
+
+
+def _through_jump(img, fn):
+    """The function behind a thunk that is one `jmp`, else fn."""
+    x = next(iter(img.disasm(fn, fn + 5)), None)
+    return int(x.op_str, 16) if x is not None and x.mnemonic == "jmp" and x.op_str.startswith("0x") else fn
+
+
+def _jumps_to(img, fn):
+    """The addresses of `jmp fn` (e9 rel32), padding in front: thunks."""
+    text, out = _text_bytes(img), set()
+    t = np.frombuffer(text, np.uint8)
+    for lo in range(0, len(t) - 4, 1 << 25):
+        u = t[lo:lo + (1 << 25) + 4]
+        at = np.nonzero(u[:-4] == 0xe9)[0]
+        rel = (u[at + 1].astype(np.uint32) | u[at + 2].astype(np.uint32) << 8 | u[at + 3].astype(np.uint32) << 16
+               | u[at + 4].astype(np.uint32) << 24).view(np.int32).astype(np.int64)
+        for k in at[at + lo + img.text_rva + 5 + rel == fn]:
+            k = int(k) + lo
+            if k == 0 or text[k - 1] == 0xcc:
+                out.add(k + img.text_rva)
+    return out
+
+
+def _pointers_to(img, fns):
+    """The addresses of the qwords in .rdata that point at one of these functions."""
+    sec = img.secs[".rdata"]
+    blob = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
+    out = set()
+    for fn in fns:
+        needle, i = struct.pack("<Q", img.base + fn), -1
+        while (i := blob.find(needle, i + 1)) >= 0:
+            if (sec.VirtualAddress + i) % 8 == 0:
+                out.add(sec.VirtualAddress + i)
+    return out
+
+
+for _name in ("state", "index", "kind"):
+    DERIVED_FIELDS["picker_" + _name] = lambda img, _name=_name: _picker(img)[_name]
 
 
 def _closure_builders(img, closure):
@@ -8804,6 +8987,9 @@ SYMBOLS.append(("deep_link_open", sym_deep_link_open, "discord.exe"))
 # The DM list's declared row heights (ui/dm_row.cpp)
 SYMBOLS.append(("dm_list_keys", sym_dm_list_keys, "discord.exe"))
 SYMBOLS.append(("dm_list_heights", sym_dm_list_heights, "discord.exe"))
+# Enter and the arrow keys in the message box's picker (runtime/ui/composer.cpp).
+SYMBOLS.append(("picker_enter", lambda img: _picker(img)["enter"], "discord.exe"))
+SYMBOLS.append(("picker_move", lambda img: _picker(img)["move"], "discord.exe"))
 # Elements above a message's text (runtime/ui/message_top.cpp); without them the elements stay
 # under the message (MessageAccessories).
 SYMBOLS.append(("msg_text_build", sym_msg_text_build, "discord.exe"))

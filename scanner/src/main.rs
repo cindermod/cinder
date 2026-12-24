@@ -53,8 +53,8 @@ fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::
     out.insert("rip".into(), serde_json::json!([rt.len(), hex(h.finalize())]));
     let g = img.got_calls();
     let mut h = Sha256::new();
-    for i in 0..g.sites.len() { h.update(format!("{},{},{}\n", g.sites[i], g.targets[i], g.ops[i])); }
-    out.insert("got".into(), serde_json::json!([g.sites.len(), hex(h.finalize())]));
+    for i in 0..g.len() { let (site, t, op) = img.got_call(i); h.update(format!("{site},{t},{op}\n")); }
+    out.insert("got".into(), serde_json::json!([g.len(), hex(h.finalize())]));
     let mut strings = serde_json::Map::new();
     for n in needles { strings.insert(n.clone(), serde_json::json!(img.strings(n))); }
     out.insert("strings".into(), strings.into());
@@ -157,8 +157,8 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         }
         let st = cinder_scan::finders::util::SCAN_STATS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (re, tot): (f64, f64) = st.iter().fold((0.0, 0.0), |a, x| (a.0 + x.1, a.1 + x.2));
-        eprintln!("  lx_scan: {} scans of .text, {re:.3} s in the regex, {tot:.3} s in all", st.len());
-        for (p, r, t, n) in &st { eprintln!("    {r:6.3} s regex {t:6.3} s all {n:7} hits  {}", &p[..p.len().min(60)]); }
+        eprintln!("  lx_scan: {} scans of .text, {re:.3} s in the byte search, {tot:.3} s in all", st.len());
+        for (p, r, t, n) in &st { eprintln!("    {r:6.3} s search {t:6.3} s all {n:7} hits  {}", &p[..p.len().min(60)]); }
     }
     eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {} MiB, {} MiB private at exit",
         found.symbols.len(), found.fields.len(), found.errors.len(), t.elapsed().as_secs_f64(),

@@ -35,7 +35,8 @@ def test_one_plugin_leaves_the_others_out():
 
 
 def test_the_core_of_the_plugins_picks_every_js_test():
-    js = {t for t, k in checks.tests().items() if k == "js"}
+    alone = {"runtime/test/" + n + "_test.mjs" for n in "url plugin_diagnostics progress_counts".split()}      # they start no Cinder
+    js = {t for t, k in checks.tests().items() if k == "js"} - alone
     assert js <= set(picked("runtime/js/cinder.js")) and js <= set(picked("runtime/core/js.cpp"))
 
 
@@ -57,6 +58,27 @@ def test_only_text_picks_only_what_reads_it():
     readable = {t: f for t, f in picked("docs/the" + "mes.md").items() if t not in checks.UNREAD}
     assert readable == {}   # (in two parts: this file would name it otherwise)
     assert 0 < len(picked("docs/install.md")) < 40
+
+
+def test_a_sentence_is_no_import(monkeypatch):
+    """Words like "import" and "from" in a comment or a docstring connect nothing; what a file really uses does, however it names it."""
+    said = {"tools/a.py": '"""It imports from next to itself. tools/release.py checks it, docs/install.md says how."""\n# from tools/version.py\n',
+            "tools/b.py": 'def f():\n    import release\n    run([sys.executable, "tools/version.py"])\n    open(os.path.join(REPO, "docs", "install.md"))\n'
+                          'CL = "cl /nologo ..\\\\installer\\\\installer.cpp"\n',
+            "runtime/tools/a.mjs": '// import it from tools/progress-counts.mjs, see PROGRESS.md\nimport { x } from "./core_facts";\n'}
+    real = checks.text
+    monkeypatch.setattr(checks, "text", lambda path: said.get(path) or real(path))
+    found = {f: set(checks.reaches.__wrapped__(f, False)) for f in said}
+    assert found == {"tools/a.py": set(), "tools/b.py": {"tools/release.py", "tools/version.py", "docs/install.md", "installer/installer.cpp"},
+                     "runtime/tools/a.mjs": {"runtime/tools/core_facts.mjs"}}
+
+
+def test_a_page_counts_for_who_reads_it():
+    near = picked("docs/install.md")
+    assert "tools/test_release.py" in near          # it uses release.py, which reads the page
+    assert "tools/test_mapsign.py" not in near      # and this only something that names release.py
+    assert "tools/test_mapai.py" in picked("docs/ai-maps-guide.md") and "runtime/test/progress_counts_test.mjs" in picked("PROGRESS.md")
+    assert "patcher/tests/test_notices.py" in picked("THIRD_PARTY_NOTICES.md") and "tools/test_dl_page.py" in picked("docs/development.md")
 
 
 def test_a_deleted_text_picks_everything():
@@ -148,6 +170,10 @@ def test_every_test_file_has_a_kind():
     assert [f for f in looks if checks.kind_of(f) is None] == []
     for f in ("installer/mac/tests/uninstall_keeps.sh", "installer/mac/tests/uninstall_names.sh"):
         assert f in picked("installer/mac/CinderInstaller.swift") and "by hand" in (checks.why_not(f, "sh") or "")
+
+
+def test_a_test_that_takes_its_helpers_from_another_one():
+    assert "patcher/linux_update.py" in checks.closure("patcher/tests/test_linux_sync.py")
 
 
 def test_away_from_github_nothing_that_deletes(monkeypatch):
