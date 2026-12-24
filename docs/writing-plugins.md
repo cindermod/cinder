@@ -817,7 +817,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `SelectedChannelStore.getChannelId()` is the channel Phoenix last showed, taken from what Phoenix
   sends (guild subscriptions, history loads, acks, typing); `SessionsStore.getSessions()` your
   logged-in clients; `SpotifyStore.getTrack()` what you are playing (from the Spotify activity
-  Discord shows on you).
+  Discord shows on you; it makes no request). That activity can lack the album and artist ids:
+  `await SpotifyStore.fetchTrack()` then asks Spotify for them, for 5 seconds at most. It gives `null` when
+  nothing plays or another account signed in meanwhile.
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally). As in Vencord, Cinder's own
   stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.
