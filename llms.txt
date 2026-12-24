@@ -9,12 +9,12 @@ Read this first: what Cinder is, what is in scope, where things are and how to c
 ## Documentation
 
 - [Security policy](https://raw.githubusercontent.com/cindermod/cinder/main/SECURITY.md)
+- [Prebuilt patch maps](https://raw.githubusercontent.com/cindermod/cinder/main/docs/patch-maps.md)
 - [Writing Cinder plugins](https://raw.githubusercontent.com/cindermod/cinder/main/docs/writing-plugins.md)
 - [Plugin status in detail](https://raw.githubusercontent.com/cindermod/cinder/main/docs/plugin-status.md)
 - [Write one plugin for desktop and phone](https://raw.githubusercontent.com/cindermod/cinder/main/docs/portable-plugin/README.md)
 - [Themes](https://raw.githubusercontent.com/cindermod/cinder/main/docs/themes.md)
 - [Building and testing the runtime](https://raw.githubusercontent.com/cindermod/cinder/main/docs/building.md)
 - [Working on Cinder](https://raw.githubusercontent.com/cindermod/cinder/main/docs/development.md)
-- [Prebuilt patch maps](https://raw.githubusercontent.com/cindermod/cinder/main/docs/patch-maps.md)
 - [One-line installers](https://raw.githubusercontent.com/cindermod/cinder/main/docs/install.md)
 - [Contributing](https://raw.githubusercontent.com/cindermod/cinder/main/CONTRIBUTING.md)

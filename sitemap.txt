@@ -1,0 +1,15 @@
+https://cinder.inimi.dev/
+https://cinder.inimi.dev/install
+https://cinder.inimi.dev/library
+https://cinder.inimi.dev/builds
+https://cinder.inimi.dev/guide
+https://cinder.inimi.dev/developers
+https://cinder.inimi.dev/dev-first-plugin
+https://cinder.inimi.dev/dev-events
+https://cinder.inimi.dev/dev-menus
+https://cinder.inimi.dev/dev-native
+https://cinder.inimi.dev/dev-platforms
+https://cinder.inimi.dev/dev-testing
+https://cinder.inimi.dev/project
+https://cinder.inimi.dev/security
+https://cinder.inimi.dev/privacy
