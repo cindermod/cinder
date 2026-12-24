@@ -15,13 +15,15 @@ const LISTEN = `    start() {
 const RECENT = `    start() {
         FluxDispatcher.subscribe("MESSAGE_CREATE", ({ message }) => {
             recent.push(message.content);
-            if (recent.filter(text => text === message.content).length === 3) showToast("Three times the same message");
+            const same = recent.filter(text => text === message.content);
+            if (same.length === 3) showToast("Three times the same message");
         });
     },`;
 const NAMED = `const onMessage = ({ message }) => {
     recent.push(message.content);
     if (recent.length > 50) recent.shift();
-    if (recent.filter(text => text === message.content).length === 3) showToast("Three times the same message");
+    const same = recent.filter(text => text === message.content);
+    if (same.length === 3) showToast("Three times the same message");
 };`;
 
 export default {
@@ -100,7 +102,7 @@ export default {
         last.includes('FluxDispatcher.subscribe')
           ? last
           : change(last, [addImport, '@webpack/common', 'FluxDispatcher'], [addBefore, 'export default', 'const recent = [];'], [addAtEnd, RECENT]),
-      isNew: (line) => /^(const recent|start\(\)|FluxDispatcher|recent\.push|if \(recent\.filter)/.test(line),
+      isNew: (line) => /^(const recent|start\(\)|FluxDispatcher|recent\.push|const same|if \(same)/.test(line),
       task: 'Make off mean off: no toast while the plugin is off, and nothing remembered when it is switched on again. And keep at most the last 50 messages.',
       hint: 'unsubscribe needs the same function that was subscribed, so give it a name outside of start. A const array can be emptied with length = 0.',
       fuller: 'Move the arrow function out of `start` to the top level: `const onMessage = ({ message }) => { ... };`. Then `start` subscribes `onMessage`, and `stop` unsubscribes it and sets `recent.length = 0`. After the push, `if (recent.length > 50) recent.shift();` forgets the oldest message.',

@@ -27,7 +27,10 @@ const LINK = `            const guild = message.guild_id ?? ChannelStore.getChan
                 action: () => copyWithToast(link),
             }));`;
 const HOOK = `        const words = settings.store.words.split(",").map(word => word.trim()).filter(Boolean);
-        const found = words.find(word => new RegExp("\\\\b" + word.replace(/[.*+?^\${}()|[\\]\\\\]/g, "\\\\$&") + "\\\\b").test(message.content));
+        const found = words.find(word => {
+            const safe = word.replace(/[.*+?^\${}()|[\\]\\\\]/g, "\\\\$&");
+            return new RegExp("\\\\b" + safe + "\\\\b").test(message.content);
+        });
         if (found) {
             if (settings.store.tell) showToast("Held back: " + found);
             return { cancel: true };

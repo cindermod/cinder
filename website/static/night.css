@@ -846,30 +846,34 @@ nav .install-link:hover { background:#ffd094 }
 }
 .step-bar ol a[aria-current] { color:#28182a; background:#ffb467; border-color:#ffb467 }
 .step-bar > a { display:inline-flex; align-items:center; min-height:44px; margin-left:auto }
-.step-body { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.18fr); gap:clamp(24px,4vw,52px); align-items:start }
+.step-body { display:grid; grid-template-columns:minmax(0,1fr); gap:28px }
+.step-text { max-width:78ch }
 .step-text h2:first-child { margin-top:0 }
 .step-text details { border-top:1px solid var(--line); margin-top:14px }
 .line-list > div { padding:10px 0 }
 .line-list dt code { white-space:pre-wrap }
 .line-list dd { color:var(--sub); line-height:1.6 }
-.code-box { display:grid; background:#090e22; border:1px solid var(--line); border-radius:14px 14px 0 0; overflow:hidden }
+/* Code never wraps. The box scrolls, with the field and the coloured copy in it, so the two can't come apart. */
+.code-box { display:grid; grid-template-columns:minmax(max-content,1fr); background:#090e22; border:1px solid var(--line); border-radius:14px 14px 0 0; overflow:auto hidden; overscroll-behavior-x:contain }
 .code-box:focus-within { outline:3px solid #ffdc87; outline-offset:2px }
-.course-editor > pre { background:#090e22; border:1px solid var(--line); border-radius:14px; overflow:hidden }
+.course-editor > pre { background:#090e22; border:1px solid var(--line); border-radius:14px; overflow:auto hidden }
 .course-editor pre, .course-editor textarea {
   grid-area:1/1; width:100%; min-width:0; margin:0; padding:14px 0; border-width:0; tab-size:4;
-  font:.9rem/1.75 ui-monospace,monospace; letter-spacing:0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:normal;
+  font:.88rem/1.75 ui-monospace,monospace; letter-spacing:0; white-space:pre; overflow-wrap:normal; word-break:normal;
 }
 .course-editor > pre { border-width:1px }
 .course-editor pre { counter-reset:line; color:var(--text) }
 .code-box > pre { pointer-events:none }
-.course-editor .line { display:block; position:relative; padding:0 14px 0 46px }
+.course-editor .line { --row:#090e22; display:block; width:max-content; min-width:100%; padding-right:14px; background:var(--row) }
 .course-editor .line::before {
-  counter-increment:line; content:counter(line); position:absolute; left:0; width:32px; text-align:right;
-  color:#8289b3; font-size:.8rem;
+  counter-increment:line; content:counter(line); display:inline-block; position:sticky; left:0; box-sizing:border-box;
+  width:46px; padding-right:14px; text-align:right; color:#8289b3; background:var(--row);
 }
-.course-editor .new { background:#1c2a3c; box-shadow:inset 4px 0 #99eed5 }
-.course-editor .chosen { background:#2c2f58 }
-.course-editor .wrong { background:#4a2636; box-shadow:inset 4px 0 #ffa790 }
+.course-editor .new { --row:#1c2a3c }
+.course-editor .new::before { box-shadow:inset 4px 0 #99eed5 }
+.course-editor .chosen { --row:#2c2f58 }
+.course-editor .wrong { --row:#4a2636 }
+.course-editor .wrong::before { box-shadow:inset 4px 0 #ffa790 }
 .course-editor textarea {
   position:relative; padding-inline:46px 14px; resize:none; overflow:hidden; color:transparent; caret-color:white; background:none; outline:none; border-radius:0;
 }
@@ -923,16 +927,13 @@ nav .install-link:hover { background:#ffd094 }
 .course-steps .done a::before { content:"✓"; color:#99eed5 }
 .course-steps strong { font-size:1.08rem }
 .course-steps a > span:last-child { grid-column:2 }
-@media(min-width:861px) and (min-height:560px) {
-  .step-text { position:sticky; top:24px; max-height:calc(100vh - 48px); overflow:auto; scrollbar-width:thin; padding-right:10px }
-}
 @media(max-width:860px) {
-  .step-body, .level-list, .course-steps { grid-template-columns:minmax(0,1fr) }
+  .level-list, .course-steps { grid-template-columns:minmax(0,1fr) }
   .step-bar > a { margin-left:0 }
 }
 @media(max-width:600px) {
   .course-editor pre, .course-editor textarea { font-size:1rem; line-height:1.6 }
-  .course-editor .line, .course-editor textarea { padding-left:34px }
-  .course-editor .line::before { width:23px; font-size:.75rem }
+  .course-editor textarea { padding-left:34px }
+  .course-editor .line::before { width:34px; padding-right:8px }
   .made-up { padding-inline:14px }
 }

@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildEngine } from '../course/build.mjs';
-import { address, explain, levels } from '../course/course.mjs';
+import { address, explain, levels, shownCode, startCode } from '../course/course.mjs';
 import { browserPath, openBrowser, serve } from './browser.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -46,7 +46,7 @@ let browser, server;
 before(async () => {
   if (skip) return;
   const files = {
-    '/learn': ['text/html', '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/night.css"><main id="main" class="rail"></main><script type="module" src="/page.js"></script>'],
+    '/learn': ['text/html', '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/night.css"><main id="main" class="rail"></main><script type="module" src="/page.js"></script>'],
     '/page.js': ['text/javascript', await buildPage()],
     '/night.css': ['text/css', readFileSync(here('../static/night.css'), 'utf8')],
     '/static/course-engine.js': ['text/javascript', await buildEngine()],
@@ -89,12 +89,13 @@ for (const [level, { steps }] of Object.entries(levels))
         await size(width);
         await browser.call('Emulation.setTouchEmulationEnabled', { enabled: width === 390 });
         await open(id);
+        assert.equal(await browser.run('innerWidth'), width);
         const chosen = (n) => browser.until(`${inStep(id, LINES)}[${n}].classList.contains('chosen')`, 4000);
         const { x, y } = await browser.run(`(() => {
           const line = ${inStep(id, LINES)}[0];
           line.scrollIntoView({ block: 'center', behavior: 'instant' });
-          const { left, top, width, height } = line.getBoundingClientRect();
-          return { x: left + width / 2, y: top + height / 2 };
+          const { top, height } = line.getBoundingClientRect(), box = line.closest('.code-box').getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: top + height / 2 }; // on a phone the line is wider than the screen
         })()`);
         await press(x, y, width === 390);
         await chosen(0);
@@ -111,3 +112,55 @@ for (const [level, { steps }] of Object.entries(levels))
         await browser.until(`!!${inStep(id, '.answer:not(.good)')}[0]?.textContent`, 45000);
       }
     });
+
+test('no line of ours is wider than the box', { skip, timeout: 150000 }, async () => {
+  const lines = Object.entries(levels).flatMap(([level, { steps }]) => {
+    const own = {};
+    return steps.flatMap((step, i) => {
+      const start = startCode(level, i, own);
+      const shown = step.show?.code ? shownCode(level, i, start) : start;
+      if (!step.aside) own[step.id] = shown;
+      return `${start}\n${shown}`.split('\n');
+    });
+  });
+  const longest = lines.reduce((one, two) => (two.length > one.length ? two : one));
+  for (const width of [1280, 1366, 1920]) {
+    await size(width);
+    await open('first-start');
+    const { room, letter } = await browser.run(`(() => {
+      const box = ${inStep('first-start', '.code-box')}[0], number = getComputedStyle(box.querySelector('.line'), '::before').width;
+      return { room: box.clientWidth - parseFloat(number) - 14, letter: parseFloat(getComputedStyle(box.querySelector('pre')).fontSize) * 0.62 };
+    })()`);
+    // The letters of the widest fallback font (Menlo, SF Mono) are a bit over 0.6 of their height wide.
+    assert.ok(longest.length * letter <= room, `${width}: ${longest.length} letters need ${longest.length * letter} of ${room}: ${longest}`);
+  }
+});
+
+test('on a phone only the box scrolls, and the field and its copy stay together', { skip, timeout: 150000 }, async () => {
+  await size(390);
+  await open('first-start');
+  const look = () =>
+    browser.run(`(() => {
+      const box = ${inStep('first-start', '.code-box')}[0], field = box.querySelector('textarea'), line = box.querySelector('.line');
+      return {
+        page: document.documentElement.scrollWidth, scrolled: box.scrollLeft, own: field.scrollLeft + field.scrollTop,
+        off: field.getBoundingClientRect().left - box.querySelector('pre').getBoundingClientRect().left,
+        wide: [field.clientWidth, field.scrollWidth, box.querySelector('pre').clientWidth],
+        tall: [field.scrollHeight, box.querySelector('pre').clientHeight],
+      };
+    })()`);
+  await browser.run(`${inStep('first-start', 'textarea')}[0].focus()`);
+  for (let i = 0; i < 6; i++) await key('ArrowDown', 40);
+  await key('End', 35);
+  await browser.call('Input.insertText', { text: ` // ${'a long line of the reader '.repeat(4)}` });
+  await browser.until(`${inStep('first-start', '.code-box')}[0].scrollLeft > 100`, 4000);
+  const { page, own, off, wide, tall } = await look();
+  assert.equal(page, 390, 'the page stays');
+  assert.deepEqual([own, off], [0, 0]);
+  assert.ok(wide[1] <= wide[0] && wide[0] === wide[2] && Math.abs(tall[0] - tall[1]) <= 1, JSON.stringify([wide, tall]));
+  const place = await browser.run(`(() => {
+    const box = ${inStep('first-start', '.code-box')}[0].getBoundingClientRect();
+    return document.elementsFromPoint(box.left + 4, box.top + 30).length > 0 && box.left >= 0 && box.right <= innerWidth;
+  })()`);
+  assert.ok(place);
+});
