@@ -3,9 +3,10 @@
 // saves the sessions without notifying, later starts notify about new ones as Vencord does, the
 // startup check runs with backgroundCheck off, the interval only with it on. Native (REST,
 // notifications, storage, clock) is faked. Run: node test/bettersessions_test.mjs
-// (needs tools/npm install).
+// (needs tools/npm install). After an account switch each account keeps its own list.
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
+let held = false;   // two accounts are connected, or one has just left
 let clock = 1000, data = null, sessions = [];
 const stored = new Map(), notes = [], requests = [];
 const session = (id, os, platform, location) => ({ id_hash: id, client_info: { os, platform, location }, approx_last_used_time: "2026-12-18T00:00:00Z" });
@@ -16,13 +17,16 @@ const settle = () => new Promise(r => nodeTimeout(r, 10));
 // One start of Discord with Cinder: fresh cinder.js and plugin, same storage and settings.
 async function start() {
     const C = bootCinder({
+        changesHeld: () => held,
         now: () => clock, pluginEnabled: () => true, appFocused: () => true,
         settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
         dataLoad: () => data, dataSave: v => { data = v; },
         notify: (title, body) => { notes.push(`${title}: ${body}`); },
         rest: (id, method, url) => {
             if (url.startsWith("/auth/sessions")) requests.push(`${method} ${url}`);
-            nodeTimeout(() => globalThis.__cinderRestDone(id, 200, JSON.stringify({ user_sessions: sessions })), 0);
+            const answer = (list = sessions) => globalThis.__cinderRestDone(id, 200, JSON.stringify({ user_sessions: list }), "");
+            if (waiting) waiting.push(answer);
+            else nodeTimeout(answer, 0);
             return true;
         },
     });
@@ -31,6 +35,7 @@ async function start() {
     C.sync();
     return { C, BetterSessions };
 }
+let waiting = null;   // an array: requests are answered by the test
 const wait = async (C, ms) => { clock += ms; C.tick(); await settle(); C.tick(); await settle(); };
 
 // ---- first run: nothing saved yet ----
@@ -87,5 +92,116 @@ sessions = [session("f", "Windows", "Firefox", "Madrid, Spain")];
 ({ C } = await start());
 await wait(C, 30_000);
 check("saved list empty, new session: notified (only a run with nothing saved is the baseline)", notes, ["BetterSessions: New session:\nWindows · Firefox · Madrid, Spain"]);
+
+// ---- an account switch, without a restart
+const PATH = "/auth/sessions", ROUTE = "GET /auth/sessions";
+const NAMED = "BetterSessions_savedSessions_";
+const savedOf = id => {   // [id_hash, name] of the account's saved list
+    const list = JSON.parse(data)?.VencordStore?.[NAMED + id];
+    return list ? list.v.map(([hash, x]) => [hash, x.name]) : null;
+};
+const login = async (id, own) => {
+    C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: `u${id}` }, guilds: [], auth_session_id_hash: own } }));
+    await settle();
+};
+const phoenixAsks = () => C.http(`req:${ROUTE}`, PATH, 0, "");
+const phoenixGets = async list => { C.http(`res:${ROUTE}`, PATH, 200, JSON.stringify({ user_sessions: list })); await settle(); };
+const save = () => wait(C, 1_000);
+const A = [session("a1", "Windows", "Discord Client", "Oslo, Norway"), session("a2", "iOS", "Discord iOS", "Oslo, Norway")];
+const B = [session("b1", "Windows", "Discord Client", "Rome, Italy"), session("b2", "Linux", "Chrome", "Rome, Italy")];
+const map = list => ({ __cinderType: "Map", v: list.map(([hash, name]) => [hash, { name, isNew: false }]) });
+const restart = async () => {
+    held = false;
+    waiting = null;
+    data = JSON.stringify({ VencordStore: { [`${NAMED}1`]: map([["a1", "my PC"], ["a2", ""]]), [`${NAMED}2`]: map([["b1", "office"], ["b2", ""]]) } });
+    sessions = A;
+    ({ C } = await start());
+    await wait(C, 30_000);
+    notes.length = requests.length = 0;
+};
+
+await restart();
+await login("1", "a1");
+await wait(C, 60_000);
+check("the same account connects again: no new check", requests, []);
+await login("2", "b1");
+sessions = B;
+await wait(C, 29_000);
+check("another account: not checked before 30 s", requests, []);
+await wait(C, 1_000);
+await save();
+check("then its sessions are checked against its own list: nothing new", [requests.length, notes], [1, []]);
+check("each account keeps its own list, with the names", [savedOf("1"), savedOf("2")], [[["a1", "my PC"], ["a2", ""]], [["b1", "office"], ["b2", ""]]]);
+await phoenixGets([...B, session("b3", "iOS", "Discord iOS", "Paris, France")]);
+check("a session that is new for this account: notified", notes, ["BetterSessions: New session:\niOS · Discord iOS · Paris, France"]);
+await login("1", "a1");
+sessions = A;
+notes.length = 0;
+await wait(C, 30_000);
+await save();
+check("back to the first one: nothing new, its list as it was", [notes, savedOf("1")], [[], [["a1", "my PC"], ["a2", ""]]]);
+
+// Signing in makes a session: it is new to the account's list, but not news.
+await restart();
+await login("2", "b9");
+sessions = [...B, session("b9", "Windows", "Discord Client", "Oslo, Norway")];
+await wait(C, 30_000);
+await save();
+check("the session of the switch itself isn't notified", [notes, savedOf("2").map(x => x[0])], [[], ["b1", "b2", "b9"]]);
+sessions = [...sessions, session("b10", "Linux", "Firefox", "Bern, Switzerland")];
+await phoenixGets(sessions);
+check("another one is", notes, ["BetterSessions: New session:\nLinux · Firefox · Bern, Switzerland"]);
+
+// An account without a saved list.
+await restart();
+await login("3", "c1");
+sessions = [session("c1", "Windows", "Discord Client", "Oslo, Norway"), session("c2", "Linux", "Chrome", "Oslo, Norway")];
+await wait(C, 30_000);
+await save();
+check("an account seen for the first time: its list is the baseline", [notes, savedOf("3")], [[], [["c1", ""], ["c2", ""]]]);
+
+// Lists asked for before the switch.
+await restart();
+phoenixAsks();
+await login("2", "b1");
+await phoenixGets(A);
+await save();
+check("Phoenix's list of the first account comes late: dropped", [notes, savedOf("2")], [[], [["b1", "office"], ["b2", ""]]]);
+phoenixAsks();
+await phoenixGets([...B, session("b4", "Linux", "Safari", "Bern, Switzerland")]);
+check("the next list counts", notes.length, 1);
+await restart();
+phoenixAsks();
+await login("2", "b1");
+phoenixAsks();
+await phoenixGets(B);
+await phoenixGets(A);
+await save();
+check("both accounts' lists on their way: neither counts", [notes, savedOf("2")], [[], [["b1", "office"], ["b2", ""]]]);
+
+stored.set("BetterSessions.backgroundCheck", "true");
+await restart();
+waiting = [];
+await wait(C, 20 * 60_000);
+check("a background check is on its way", waiting.length, 1);
+await login("2", "b1");
+waiting[0](A);
+await settle();
+await save();
+check("its answer comes after the switch: dropped", [notes, savedOf("2")], [[], [["b1", "office"], ["b2", ""]]]);
+stored.set("BetterSessions.backgroundCheck", "false");
+
+// Not sure whose answers Discord gives.
+await restart();
+held = true;
+await login("2", "b1");
+await wait(C, 30_000);
+await phoenixGets(A);
+await save();
+check("two accounts: nothing asked, no list counts", [requests, notes, savedOf("2")], [[], [], [["b1", "office"], ["b2", ""]]]);
+held = false;
+sessions = B;
+await wait(C, 30_000);
+check("sure again: checked", [requests.length, notes], [1, []]);
 
 done();

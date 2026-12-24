@@ -382,6 +382,9 @@ same one, and rejects in the same way if not.
 `twoAccounts()` and `onAccountsChange(fn)` from `cinder/accounts` say when it is so and when it is over.
 `isConnected(id)` from there (`accountConnected(id)` underneath) tells any plugin whether an account
 whose id it already has is signed in here; it never names one.
+`requestTracker()` from there tells an `httpResponse` handler whether an answer is for the account that is
+signed in now: call its `sent(path)` in the `httpRequest` handler and `answered(path)` in the other one, which
+is false when the request may have been another account's.
 
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Blob`, `File`,
 `FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,
