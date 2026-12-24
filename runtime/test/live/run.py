@@ -33,6 +33,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 NAMES = ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media"]
+# sites that Cinder's plugins ask. Refused like every other one, until POST /web gives them an answer
+SITES = ["raw.githubusercontent.com", "cdn.jsdelivr.net", "sponsor.ajay.app", "dearrow-thumb.ajay.app", "translate-pa.googleapis.com", "manti.vendicated.dev", "api.giphy.com", "api.tenor.com", "api.listenbrainz.org", "coverartarchive.org", "musicbrainz.org", "ws.audioscrobbler.com", "api.spotify.com"]
 INSIDE_PORT = 8443
 VOICE_PORT = 50004          # the same number is in voice.mjs
 # services behind a file, which a network namespace doesn't keep out: they look names up or open pages for a program
@@ -113,13 +115,15 @@ def inside(path, command):
 def certificates(folder):
     """A certificate authority for this folder only; the client trusts no other."""
     at = lambda name: os.path.join(folder, name)
-    if all(os.path.isfile(at(n)) for n in ("ca.pem", "cert.pem", "key.pem")) and time.time() - os.path.getmtime(at("cert.pem")) < 20 * 86400:
-        return
+    names = ",".join(f"DNS:{n},DNS:*.{n}" for n in NAMES) + "".join(f",DNS:{n}" for n in ["discord-attachments-uploads-prd.storage.googleapis.com", *SITES])
+    if all(os.path.isfile(at(n)) for n in ("ca.pem", "cert.pem", "key.pem", "names.txt")) and time.time() - os.path.getmtime(at("cert.pem")) < 20 * 86400:
+        with open(at("names.txt")) as f:
+            if f.read() == names:
+                return
     def openssl(*args):
         r = subprocess.run(["openssl", *args], capture_output=True, text=True)
         if r.returncode:
             fail(f"openssl: {r.stderr.strip()[-300:]}")
-    names = ",".join(f"DNS:{n},DNS:*.{n}" for n in NAMES) + ",DNS:discord-attachments-uploads-prd.storage.googleapis.com"
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=Cinder test rig, not a real authority", "-keyout", at("ca.key"), "-out", at("ca.pem"),
             "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
     openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=discord.com", "-keyout", at("key.pem"), "-out", at("cert.csr"))
@@ -128,6 +132,8 @@ def certificates(folder):
     openssl("x509", "-req", "-in", at("cert.csr"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-CAcreateserial", "-days", "30", "-extfile", at("cert.ext"), "-out", at("cert.pem"))
     for name in ("ca.key", "cert.csr", "cert.ext"):
         os.remove(at(name))
+    with open(at("names.txt"), "w") as f:
+        f.write(names)
 
 
 def namespace_command():

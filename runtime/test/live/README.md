@@ -89,6 +89,7 @@ HTTP on 127.0.0.1, the port is in `rig.json`. Channels and people go by name or 
 | `POST /call {channel, end}` | a friend calls |
 | `POST /reconnect {fresh}` | the client has to resume, or log in again |
 | `POST /down {seconds, forget}` | the server is gone for so long: every connection breaks, new ones too. `forget`: the client has to log in again |
+| `POST /web {url, body, status, type}` | an answer for another site, for plugins that ask one (`SITES` in `run.py`): every address that starts with `url` gets it. Without one the site is refused |
 | `POST /ready {field: value}` | put over READY at the next login |
 
 ## How fast it is

@@ -37,7 +37,7 @@ for (const [host, ours] of [["discord.com", true], ["cdn.discordapp.com", true],
 
 // ---- the server
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "rig-"));
-const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=discord.com", "-addext", "subjectAltName=DNS:discord.com,DNS:*.discord.com,DNS:*.discord.gg,DNS:*.discordapp.com,DNS:*.discord.media",
+const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=discord.com", "-addext", "subjectAltName=DNS:discord.com,DNS:*.discord.com,DNS:*.discord.gg,DNS:*.discordapp.com,DNS:*.discord.media,DNS:api.tenor.com",
     "-keyout", path.join(folder, "key.pem"), "-out", path.join(folder, "cert.pem")]);
 same(made.status, 0, `openssl: ${made.stderr}`);
 const rig = await start({ folder, quiet: true });
@@ -133,6 +133,16 @@ try {
     const [refused] = await once(plain, "response");
     refused.resume();
     same(refused.statusCode, 403, "so is plain http");
+
+    // an answer for another site, made up here
+    same(await tunnel("api.tenor.com"), 403, "a site without an answer is refused");
+    same((await control("/web", { url: "http://api.tenor.com" })).json.error, "only https", "only https");
+    await control("/web", { url: "https://api.tenor.com/v1/", body: { results: [] } });
+    await control("/web", { url: "https://api.tenor.com/v1/word", status: 418, body: "tea", type: "text/plain" });
+    same((await get("api.tenor.com", "/v1/search?q=a")).json, { results: [] }, "a made-up answer");
+    same((await get("api.tenor.com", "/v1/word?q=a")).status, 418, "the longest start of the address wins");
+    same((await get("api.tenor.com", "/other")).status, 404, "nothing for other addresses of the site");
+    same(await tunnel("example.com"), 403, "other sites stay refused");
 
     // logging in
     const login = await api("POST", "/auth/login", { login: "rig.tester@example.invalid", password: "x" });

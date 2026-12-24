@@ -1,5 +1,5 @@
 // A made-up Discord on this machine, for testing Cinder in the real client without an account and without
-// the network. It is an HTTPS proxy: for Discord's names it answers itself, everything else is refused.
+// the network. It is an HTTPS proxy: for Discord's names (and what POST /web made up) it answers itself, everything else is refused.
 // It never opens a connection to anywhere. See README.md; run.py starts it.
 //   node server.mjs --folder DIR [--port N] [--socket PATH] [--control N] [--quiet]
 // DIR needs cert.pem and key.pem (run.py makes them). Prints one line of JSON with the ports when ready.
@@ -21,7 +21,7 @@ export const isOurs = host => NAMES.some(n => host === n || host.endsWith(`.${n}
 const KEEP = 5000;
 
 export function start({ folder, port = 0, control = 0, socket = null, quiet = false, print = () => {} }) {
-    const world = new World();
+    const world = new World(), web = new Map();
     const log = { sent: [], missing: [], requests: [], next: 1 };
     const file = fs.createWriteStream(path.join(folder, "server.log"));
     const note = (kind, text, more) => {
@@ -62,6 +62,8 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
                 res.writeHead(status, { ...data ? { "content-type": type, "content-length": data.length } : status === 204 ? {} : { "content-length": 0 }, "access-control-allow-origin": "*", ...more });
                 res.end(data ?? undefined);
             };
+            const made = answerOf(web, url);
+            if (made) return reply(made.status ?? 200, Buffer.from(typeof made.body === "string" ? made.body : JSON.stringify(made.body ?? null)), made.type);
             const api = /^\/api(?:\/v\d+)?(\/.*)$/.exec(url.pathname);
             if (api && /^(\w+\.)?discord(app)?\.com$/.test(host) && host !== "status.discord.com") {
                 let body = null, answer;
@@ -121,7 +123,7 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
         socket.on("error", () => {});
         if (Date.now() < back) return socket.destroy();
         open.add(socket.on("close", () => open.delete(socket)));
-        if (!isOurs(host)) {
+        if (!isOurs(host) && ![...web.keys()].some(u => new URL(u).hostname === host)) {
             note("missing", `refused ${host}`);
             return socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
         }
@@ -145,7 +147,7 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
         req.on("end", () => {
             let status = 200, out;
             try {
-                out = steer(req.method, url, parts.length ? JSON.parse(Buffer.concat(parts)) : {}, { world, gateway, rest, log, down });
+                out = steer(req.method, url, parts.length ? JSON.parse(Buffer.concat(parts)) : {}, { world, gateway, rest, log, down, web });
                 if (out === undefined) [status, out] = [404, { error: "unknown", try: Object.keys(CONTROL) }];
             } catch (e) {
                 [status, out] = [400, { error: e.message }];
@@ -167,6 +169,9 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
         },
     }));
 }
+
+/** What POST /web gave the longest start of this address. */
+const answerOf = (web, url) => web.get([...web.keys()].filter(u => url.href.startsWith(u)).sort((a, b) => b.length - a.length)[0]);
 
 /** A JSON body, also the one inside a multipart form (a message with files). */
 function readBody(raw, type) {
@@ -247,6 +252,12 @@ const CONTROL = {
     },
     // Discord goes away: every connection breaks and new ones too, for so long. With forget it doesn't know the sessions afterwards
     "POST /down": (q, { seconds = 10, forget = false }, { down }) => down(seconds, forget),
+    // an answer for another site, made up here: every address that starts with url gets it. Without one the site is refused
+    "POST /web": (q, { url, ...answer }, { web }) => {
+        if (new URL(url).protocol !== "https:") throw new Error("only https");
+        web.set(new URL(url).href, answer);
+        return { answers: [...web.keys()] };
+    },
     "POST /ready": (q, b, { world }) => Object.assign(world.ready, b),
 };
 
