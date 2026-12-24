@@ -538,8 +538,7 @@ void ui_inject_watch_chat_bar(bool (*note)(uint64_t cx), void (*box)(uint8_t* di
 //   - footer_copy_text (called by the footer alone) is hooked: it reads the version info whose
 //     field footer_copy_field is the text the element copies (its pieces joined with " "), and
 //     Cinder's lines are appended to that String first, the same way.
-void* cinder_near_slot(void* origin);                                   // platform/linux/minhook.cpp
-bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n);
+bool cinder_redirect_call(uint8_t* at, void* callee, void* to);   // platform/linux/minhook.cpp
 namespace {
 using ChildFn = void* (*)(void* out, void* parent, void* child);
 using TextNewFn = void (*)(void* out, uint32_t variant, void* string, const void* loc);
@@ -650,35 +649,16 @@ bool footer_inline_install(uint8_t* exe) {
         vp_log("ui: the settings footer's text not found on this build, Cinder's rows go under the footer");
         return false;
     }
-    // The call: `call rel32` or `call [rip + GOT slot]` (filled at load); its callee must be the one found.
-    void* target = nullptr;
-    size_t n = 0;
-    if (at[0] == 0xe8) { target = at + 5 + *(const int32_t*)(at + 1); n = 5; }
-    else if (at[0] == 0xff && at[1] == 0x15) { target = *(void* const*)(at + 6 + *(const int32_t*)(at + 2)); n = 6; }
-    if (target != callee) {
-        vp_log("ui: the settings footer's row call is not as found on this build, Cinder's rows go under the footer");
-        return false;
-    }
-    uint8_t* thunk = (uint8_t*)cinder_near_slot(at);   // movabs rax, footer_child; jmp rax
-    if (!thunk) return false;
-    void* to = (void*)&footer_child;
-    thunk[0] = 0x48; thunk[1] = 0xb8;
-    memcpy(thunk + 2, &to, 8);
-    thunk[10] = 0xff; thunk[11] = 0xe0;
-    __builtin___clear_cache((char*)thunk, (char*)thunk + 12);
-    g_foot_child = (ChildFn)target;
+    g_foot_child = (ChildFn)callee;
     g_text_variant = (uint32_t)variant;
     g_text_colour = (uint32_t)colour;
     g_text_colour_off = (size_t)off;
     g_text_bytes = (size_t)bytes;
     g_text_loc = exe + loc;
-    // call thunk (+ nop for the GOT form's sixth byte). The footer only runs while User Settings
-    // is open, never this early, so the bytes are not executing while they change.
-    int32_t rel = (int32_t)(thunk - (at + 5));
-    uint8_t code[6] = {0xe8, 0, 0, 0, 0, 0x90};
-    memcpy(code + 1, &rel, 4);
-    if (!cinder_write_code(at, code, n)) {
-        vp_log("ui: patching the settings footer's row call failed, Cinder's rows go under the footer");
+    // The footer only runs while User Settings is open, never this early, so the call is not executing
+    // while it changes.
+    if (!cinder_redirect_call(at, callee, (void*)&footer_child)) {
+        vp_log("ui: the settings footer's row call is not as found on this build, Cinder's rows go under the footer");
         return false;
     }
     g_copy_field = (size_t)copy_field;
@@ -698,10 +678,7 @@ bool footer_inline_install(uint8_t* exe) {
 // "accountpanel-above" slot to the host as its own card, where Discord puts its voice panel.
 // Nothing is added while the slot is empty. plugins.Cinder.userPanelProbe (settings.json, off by
 // default) adds a fixed 60 px tinted card, to check live whether the channel list makes room for it.
-#ifdef __linux__
-void* cinder_near_slot(void* origin);   // platform/linux/minhook.cpp
-bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n);
-#else
+#ifndef __linux__
 extern "C" LPVOID AllocateBuffer(LPVOID pOrigin);   // MinHook's buffer.c: 64 bytes within 2 GB of pOrigin
 #endif
 namespace {
@@ -784,21 +761,21 @@ bool user_panels_install(uint8_t* exe) {
         vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? "the card call's function" : "user_panels_child_call");
         return false;
     }
-    void* target = at[0] == 0xe8 ? at + 5 + *(const int32_t*)(at + 1) : nullptr;
-    size_t n = 5;
+    g_cards_child = (CardChildFn)child;
 #ifdef __linux__
-    if (at[0] == 0xff && at[1] == 0x15) { target = *(void* const*)(at + 6 + *(const int32_t*)(at + 2)); n = 6; }
-#endif
+    if (!cinder_redirect_call(at, child, (void*)&user_panels_child)) {
+        vp_log("ui: the account panel's card call at +%#llx is not a call to %s, accountpanel-above off",
+               (unsigned long long)(at - exe), kChildName);
+        return false;
+    }
+#else
+    void* target = at[0] == 0xe8 ? at + 5 + *(const int32_t*)(at + 1) : nullptr;
     if (target != child) {
         vp_log("ui: the account panel's card call at +%#llx is not a call to %s, accountpanel-above off",
                (unsigned long long)(at - exe), kChildName);
         return false;
     }
-#ifdef __linux__
-    uint8_t* thunk = (uint8_t*)cinder_near_slot(at);
-#else
     uint8_t* thunk = (uint8_t*)AllocateBuffer(at);
-#endif
     if (!thunk) {
         vp_log("ui: no memory near the account panel's card call, accountpanel-above off");
         return false;
@@ -813,18 +790,6 @@ bool user_panels_install(uint8_t* exe) {
         return false;
     }
     int32_t rel32 = (int32_t)rel;
-    g_cards_child = (CardChildFn)child;
-#ifdef __linux__
-    memcpy(thunk, code, sizeof code);
-    __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
-    uint8_t call[6] = {0xe8, 0, 0, 0, 0, 0x90};   // (+ nop for the GOT form's sixth byte)
-    memcpy(call + 1, &rel32, 4);
-    if (!cinder_write_code(at, call, n)) {
-        vp_log("ui: patching the account panel's card call failed, accountpanel-above off");
-        return false;
-    }
-#else
-    (void)n;
     DWORD old;
     if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
         vp_log("ui: the account panel's thunk can't be written (%lu), accountpanel-above off", GetLastError());

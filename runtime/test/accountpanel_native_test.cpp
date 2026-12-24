@@ -65,8 +65,7 @@ uint8_t* cinder_exe_base() { return nullptr; }
 bool cinder_plugin_enabled(const char*, bool d) { return d; }
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
 unsigned cinder_settings_generation() { return 1; }
-void* cinder_near_slot(void*) { return nullptr; }
-bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
+bool cinder_redirect_call(uint8_t*, void*, void*) { return false; }
 void modal_capture(void*, void*) {}
 bool modal_redraw_pane() { return false; }
 bool modal_can_run_ui() { return false; }   // (keybind commands: test/click_keys_native_test.cpp)
