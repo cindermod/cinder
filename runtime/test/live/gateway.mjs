@@ -197,7 +197,7 @@ class Client {
 
     receive({ op, d }) {
         const g = this.gateway, w = g.world;
-        g.log("sent", null, { op, d: op === 2 ? { ...d, token: "(hidden)" } : d });
+        g.log("sent", null, { op, d: d?.token ? { ...d, token: "(hidden)" } : d });
         const h = this[`op${op}`];
         if (h) h.call(this, d);
         else g.log("missing", `gateway op ${op} ${JSON.stringify(d)?.slice(0, 300)}`);

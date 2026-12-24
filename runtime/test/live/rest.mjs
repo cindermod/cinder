@@ -322,6 +322,9 @@ export class Rest {
         on("GET /users/@me/application-command-index", () => json({ applications: [], application_commands: [], version: "1" }));
         on("GET /widget-configs/**", () => json([]));
         on("GET /family-center/@me", () => json({ linked_users: [], teen_audit_log: null, users: [] }));
+        on("GET /guilds/:id/discovery-metadata", ({ id }) => json({ guild_id: id, primary_category_id: 0, keywords: null, emoji_discoverability_enabled: true, partner_actioned_timestamp: null, partner_application_timestamp: null, is_published: false, reasons_to_join: [], social_links: [], about: "", category_ids: [] }));
+        on("GET /games", () => json([]));
+        on("GET /users/@me/scheduled-events", () => json([]));
         on("GET /quests/@me", () => json({ quests: [], excluded_quests: [], quest_enrollment_blocked_until: null }));
         on("GET /promotions**", () => json([]));
         on("GET /changelogs/**", () => none);

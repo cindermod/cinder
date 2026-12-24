@@ -1,5 +1,6 @@
 // The live rig's made-up Discord (live/server.mjs), without a client: a small one of our own goes through its
 // proxy, logs in, reads and writes. Needs openssl for a certificate.
+import "./keep_in_folder.mjs";
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -232,6 +233,7 @@ try {
     back.send(6, { token: "x", session_id: ready.session_id, seq: session.seq - 1 });
     same(await back.event("RIG_MISSED"), { y: 2 }, "a resumed session gets what it missed");
     await back.event("RESUMED");
+    same((await control("/sent?op=6")).json[0].d.token, "(hidden)");
     back.close();
     const stranger = await gateway();
     await stranger.op(10);

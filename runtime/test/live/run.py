@@ -266,10 +266,13 @@ class Rig:
             time.sleep(0.2)
 
     def close_notice(self):
-        """The client says in a bar that there is no keyring. It would move everything on every picture."""
-        with open(os.path.join(self.folder, "client.log"), "rb") as f:
-            if b"keeping them in memory" in f.read():
-                self.xdotool("mousemove", *self.window(lambda x, y, w, h: (x + w - 27, y + 51)), "click", "1", "mousemove", *self.window(lambda x, y, w, h: (x + w // 2, y + 12)))
+        """The client says in a red bar that there is no keyring. It would move everything on every picture. True: closed."""
+        at = self.window(lambda x, y, w, h: (x + w - 60, y + 51))
+        r = at and subprocess.run(["import", "-display", self.a.display, "-window", "root", "-crop", f"1x1+{at[0]}+{at[1]}", "-depth", "8", "rgb:-"], capture_output=True).stdout
+        if not r or len(r) != 3 or not (r[0] > 80 and r[1] < 60 and r[2] < 60):
+            return False
+        self.xdotool("mousemove", str(int(at[0]) + 33), at[1], "click", "1", "mousemove", *self.window(lambda x, y, w, h: (x + w // 2, y + 12)))
+        return True
 
     def xdotool(self, *args):
         return subprocess.run(["xdotool", *args], env=dict(self.env, DISPLAY=self.a.display), capture_output=True, text=True).stdout
@@ -304,10 +307,9 @@ class Rig:
             if not told and ask(self.rig, "/state")["loggedIn"]:
                 told, begun = True, time.time()
                 self.say("the client is logged in")
-                notice = time.time() + 2.5
+                notice = time.time() + 1
             if told and notice and time.time() > notice:
-                self.close_notice()
-                notice = 0
+                notice = 0 if self.close_notice() or time.time() - begun > 20 else time.time() + 1
             if told and out and time.time() - begun > a.wait:
                 shot(self.rig, out)
                 out = None

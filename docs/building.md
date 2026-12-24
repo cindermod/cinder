@@ -178,6 +178,7 @@ line then says not to share it.
 | What | Command |
 |---|---|
 | JS plugin tests (Node 24 or newer, 26 in CI; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
+| The real Linux client against a made-up Discord on this machine, offline and without an account ([live rig](../runtime/test/live/README.md)) | `python3 runtime/test/live/run.py --phoenix DIR` |
 | C++ tests (Linux; `qjs_smoke`, `preload_test`, `release_lib_test`, `perf_bench`, `js_native_test` and `js_bytecode_test` after a build) | `sh runtime/test/<name>.sh`, each |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
