@@ -316,7 +316,7 @@ def test_launcher_text():
     """The shell launcher: --retry forgets, Discord runs as its child, stock starts relink."""
     conf = {"python": "/usr/bin/python3", "cli": "/a/linux.py", "phoenix": "/p/discord", "runtime": "/a/libcinder.so",
             "launcher": "/tmp/x/cinder", "desktop_id": "com.discord.libdiscord"}
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         conf["launcher"] = os.path.join(t, "cinder")
         text = open(linux.write_launcher(conf, t)).read()
     assert '\n      rm -f "$rt/stock" "$rt/told" "$data/launcher-state.json"\n' in text
@@ -382,7 +382,7 @@ def start(s, mode, *args):
 
 
 def test_shell_crashes_then_stock_then_retry():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         rc, runs = start(s, "segv", "discord://-/channels/1")
         assert rc == 128 + signal.SIGSEGV and len(runs) == 1 and "preload=none" not in runs[0], (rc, runs)
@@ -430,7 +430,7 @@ def test_shell_discord_opens_in_every_fallback_on_a_disk_that_cannot_be_written(
 
 
 def test_shell_retry_copies_a_damaged_runtime_again():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         copy, stamp = (os.path.join(s.root, "runtime", n) for n in ("libcinder.so", "stamp"))
         start(s, "ok", "--retry")
@@ -442,7 +442,7 @@ def test_shell_retry_copies_a_damaged_runtime_again():
 
 
 def test_shell_passes_the_exit_status_and_clears_the_count():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         start(s, "segv")
         rc, runs = start(s, "exit3")
@@ -453,7 +453,7 @@ def test_shell_passes_the_exit_status_and_clears_the_count():
 
 
 def test_shell_forwards_sigterm_and_keeps_the_count():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         start(s, "segv")
         with open(os.path.join(s.t, "mode"), "w") as f:
@@ -469,7 +469,7 @@ def test_shell_forwards_sigterm_and_keeps_the_count():
 
 
 def test_shell_a_stock_marker_for_another_stamp_is_ignored():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         linux.write_stock(s.root, "something older", "old")
         rc, runs = start(s, "ok")
