@@ -4,6 +4,7 @@ import contextlib
 import re
 import sys
 from pathlib import Path
+from typing import Optional
 from types import SimpleNamespace
 from unittest import mock
 
@@ -17,7 +18,7 @@ EXE = r"C:\Users\you\AppData\Local\Cinder\app\Cinder.exe"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
-def drop(values, exe: str | None = EXE, name="Cinder", fails=None):
+def drop(values, exe: Optional[str] = EXE, name="Cinder", fails=None):
     """(whether it went, what is left, the keys that were opened)"""
     left, opened = dict(values), []
 
