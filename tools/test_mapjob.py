@@ -3,7 +3,7 @@ import ast
 import json
 import os
 import sys
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -58,9 +58,8 @@ def run_with_a_linux_build(root, monkeypatch, arch):
         def download(b, folder):
             raise AssertionError("nothing to download for a target that can't be scanned")
         return mp.fetch(out, work, channels, cinder_min, poll=lambda c, p, a: ([build], []), download=download, **kw)
-    ran: tuple[int, Any] = mapjob.run(str(root), "0.39.0", platforms=("linux",), fetch=fetch)
-    code, state = ran
-    return code, state["targets"]
+    code, s = mapjob.run(str(root), "0.39.0", platforms=("linux",), fetch=fetch)
+    return code, cast(Any, s)["targets"]
 
 
 def test_a_supported_target_without_its_scanner_fails_the_job(tmp_path, monkeypatch):
