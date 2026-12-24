@@ -183,15 +183,17 @@ std::string os_pick_file_ex(bool save, const std::string& title, const std::stri
         std::vector<std::string> args = {"zenity", "--file-selection", "--title=" + title};
         if (save) { args.push_back("--save"); args.push_back("--confirm-overwrite"); }
         if (!name.empty()) args.push_back("--filename=" + name);
-        if (!filter.empty()) { args.push_back("--file-filter=" + filter); args.push_back("--file-filter=*"); }
+        if (!filter.empty()) { args.push_back("--file-filter=" + filter); args.push_back("--file-filter=All files | *"); }
         std::vector<const char*> a;
         for (auto& x : args) a.push_back(x.c_str());
         a.push_back(nullptr);
         out = os_run(a.data(), &st);
     } else if (have("kdialog")) {
         std::string start = name.empty() ? "." : name;
+        const size_t bar = filter.find(" | ");   // (only the patterns: its own way to name them hasn't been tried)
+        const std::string patterns = bar == std::string::npos ? filter : filter.substr(bar + 3);
         const char* a[] = {"kdialog", "--title", title.c_str(), save ? "--getsavefilename" : "--getopenfilename",
-                           start.c_str(), filter.empty() ? nullptr : filter.c_str(), nullptr};
+                           start.c_str(), patterns.empty() ? nullptr : patterns.c_str(), nullptr};
         out = os_run(a, &st);
     } else {
         error = "no file dialog program (zenity or kdialog)";

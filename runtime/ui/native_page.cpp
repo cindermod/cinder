@@ -398,7 +398,7 @@ std::string read_file(const std::wstring& path, bool* ok) {
 std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
     std::string err;
     std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "",
-                                     save ? "*.json" : "*.json settings.json.damaged-*", err);   // (a copy Cinder's note names)
+                                     save ? "JSON files | *.json" : "JSON files | *.json settings.json.damaged-*", err);   // (a copy Cinder's note names)
     if (!err.empty()) vp_log("backup: %s", err.c_str());
     return cinder_wide(p);
 }
