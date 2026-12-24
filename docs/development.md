@@ -180,7 +180,7 @@ The doctor checks notification, clipboard, dialog, URL and network support.
 
 A call into Discord belongs in `SEH_TRY { ... } SEH_EXCEPT(...) { ... }` ([seh.h](../runtime/core/seh.h)). A bad
 memory access, a C++ exception or a panic of Discord's Rust code in it ends that block, not Discord, and
-`vpcore.log` has a line that starts with `guard:` for the last two. After a bad access nothing in the block is
+`cindercore.log` has a line that starts with `guard:` for the last two. After a bad access nothing in the block is
 cleaned up: a lock it took stays taken, except the JavaScript one, which is given back and JavaScript stays off
 until the next start. So keep the block small and take no lock in it.
 
