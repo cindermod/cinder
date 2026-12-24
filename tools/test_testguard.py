@@ -506,3 +506,16 @@ def test_a_file_run_by_itself_fails_too():
     r = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(testguard.__file__), capture_output=True, text=True)
     assert r.returncode == 1 and "went on" in r.stdout and "refused, outside" in r.stderr, r.stdout + r.stderr
     assert os.path.isdir(testguard.ROOT)        # it shared this run's folder, and left it alone
+
+
+@pytest.mark.parametrize("times, stays", [(3, False), (1000, True)])
+def test_its_folder_goes_although_a_file_in_it_is_held_for_a_moment(times, stays):
+    """Windows can hold a program's file for a moment after that has ended. Held for good, the folder stays and that is said once."""
+    code = ("import os, shutil, testguard as t; t.start(); real, left = shutil.rmtree, [%d]; print(t.ROOT, flush=True)\n"
+            "def held(path, **k):\n    left[0] -= 1\n    if left[0] >= 0: raise PermissionError(13, 'held')\n    real(path, **k)\n"
+            "shutil.rmtree, t.time.sleep = held, lambda s: None") % times
+    env = {k: v for k, v in os.environ.items() if k != "CINDER_TEST_DIR"}       # (else it would share this run's)
+    r = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(testguard.__file__), env=env, capture_output=True, text=True)
+    root = r.stdout.strip()
+    assert r.returncode == 0 and os.path.basename(root).startswith(testguard.PREFIX) and testguard._inside(root)
+    assert os.path.isdir(root) == stays and r.stderr.count("could not delete the tests' folder") == stays
