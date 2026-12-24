@@ -16,7 +16,7 @@ Group=runner
 UMask=0027
 WorkingDirectory=/srv/map-src
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/usr/bin/python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.39.0 --clean-older-than 7d
+ExecStart=/usr/bin/python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.96.0 --clean-older-than 7d
 # It reads files from the internet: it can write its own folder, reach the network, and that's it.
 ProtectSystem=strict
 ReadWritePaths=/srv/map-job

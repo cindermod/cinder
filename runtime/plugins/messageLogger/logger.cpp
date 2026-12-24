@@ -12,6 +12,7 @@
 //                      fallback (off by default, other people's messages only) still writes it;
 //                      msglog_guard_outgoing takes such text out of outgoing message bodies.
 // Everything happens on frames Discord already sent us; nothing is sent back.
+#include "core/token_guard.h"
 #include "core/word_mark.h"
 #include "core/deferred.h"
 #include <memory>
@@ -57,6 +58,9 @@ struct Cached {
 std::mutex g_mu;
 std::unordered_map<std::string, Cached> g_cache;
 std::list<std::string> g_order;             // front = newest
+// The few cached messages that are deleted, have an edit history or keep an attachment: they are asked for several times a
+// second to be drawn, all others are not looked at for that. May hold some that lost it (with_history).
+std::unordered_set<std::string> g_with_history;
 std::filesystem::path g_log_path;
 // msglog.jsonl at this size becomes msglog.jsonl.old, in place of the one before it: the newest
 // records are kept, in at most about twice this. A purge removes msglog.jsonl.* by name.
@@ -86,11 +90,20 @@ bool opt(const char* key, bool def) { return cinder_setting_bool("MessageLogger"
 bool log_deletes() { return opt("logDeletes", opt("showDeleted", true)); }
 bool log_edits() { return opt("logEdits", true); }
 bool edits_in_content() { return opt("editsInContent", false); }
-// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids.
+// Says once per start that an ignore setting can't be read: else nobody sees why nothing is logged. Never its value.
+void say_unreadable(const char* ignore_setting) {
+    static std::mutex mu;
+    static std::unordered_set<std::string> said;
+    std::lock_guard<std::mutex> lk(mu);
+    if (said.insert(ignore_setting).second) vp_log("msglog: what is saved for MessageLogger.%s can't be read, so all it could mean is ignored", ignore_setting);
+}
+// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids. A saved list that can't be
+// read lists everyone: who should have been ignored isn't known, and logging them can't be taken back.
 bool listed(const char* key, const std::string& id) {
     if (id.empty()) return false;
-    json v = cinder_setting("MessageLogger", key);
-    if (!v.is_string()) return false;
+    json v = cinder_setting_raw("MessageLogger", key);
+    if (v.is_null()) return false;
+    if (!v.is_string()) { say_unreadable(key); return true; }
     const std::string s = v.get<std::string>();
     size_t pos = 0;
     while (pos <= s.size()) {
@@ -107,6 +120,22 @@ bool listed(const char* key, const std::string& id) {
 std::string str(const json& j, const char* k) {
     auto it = j.find(k);
     return (it != j.end() && it->is_string()) ? it->get<std::string>() : std::string();
+}
+
+size_t kept_attachments(const json& full);
+
+// fn(id, message, deleted, history) for every cached message of the channel that is deleted, was edited
+// or keeps an attachment an edit took out.
+template <class F>
+void with_history(const std::string& channel_id, F fn) {
+    for (auto it = g_with_history.begin(); it != g_with_history.end();) {
+        auto at = g_cache.find(*it);
+        const bool deleted = at != g_cache.end() && at->second.full.value("_cinder_deleted", false);
+        const json hist = at != g_cache.end() ? at->second.full.value("_cinder_history", json::array()) : json::array();
+        if (!deleted && hist.empty() && (at == g_cache.end() || !kept_attachments(at->second.full))) { it = g_with_history.erase(it); continue; }
+        if (str(at->second.full, "channel_id") == channel_id) fn(at->first, at->second, deleted, hist);
+        ++it;
+    }
 }
 
 // Small copy for the log file.
@@ -183,6 +212,7 @@ std::unordered_map<uint64_t, std::vector<GreyAttachment>> g_gone_of;
 bool (*g_can_grey)() = nullptr;
 bool (*g_can_red_row)() = nullptr;
 void note_gone(const std::string& id, const json& full) {
+    if (kept_attachments(full)) g_with_history.insert(id);
     const uint64_t n = strtoull(id.c_str(), nullptr, 10);
     std::vector<GreyAttachment> pictures;
     bool gone = false;
@@ -209,6 +239,7 @@ void put(const std::string& id, json full) {
     std::string original = str(full, "content");
     g_cache.emplace(id, Cached{std::move(full), std::move(original), g_order.begin()});
     while (g_cache.size() > kMaxCached) {
+        g_with_history.erase(g_order.back());
         g_cache.erase(g_order.back());
         g_order.pop_back();
     }
@@ -281,6 +312,13 @@ std::string parent_of(const std::string& channel) {
     return it == g_parent.end() ? std::string() : it->second;
 }
 
+bool ignores_self() {   // (one that can't be read counts as on)
+    json v = cinder_setting_raw("MessageLogger", "ignoreSelf");
+    if (v.is_boolean() || v.is_null()) return v == true;
+    say_unreadable("ignoreSelf");
+    return true;
+}
+
 // Vencord's ignore settings. ignoreSelf (default false): the user's own messages get their edit
 // history and stay when deleted, like everyone else's (shown, never written into their text).
 bool ignored(const json& msg) {
@@ -291,7 +329,7 @@ bool ignored(const json& msg) {
     const json* a = msg.contains("author") && msg["author"].is_object() ? &msg["author"] : nullptr;
     if (!a) return false;
     if (opt("ignoreBots", true) && a->contains("bot") && (*a)["bot"] == true) return true;
-    if (opt("ignoreSelf", false) && !g_self_id.empty() && str(*a, "id") == g_self_id) return true;
+    if (ignores_self() && !g_self_id.empty() && str(*a, "id") == g_self_id) return true;
     return listed("ignoreUsers", str(*a, "id"));
 }
 
@@ -470,6 +508,7 @@ json deleted_message(const std::string& id, Cached* c, bool can_mark = true) {
     // The fallback's history stays in a deleted message only where it was already in its content.
     if (!history_in_content(c->full)) c->full.erase("_cinder_in_content");
     c->full["_cinder_deleted"] = true;
+    g_with_history.insert(id);
     set_red(id, !c->full.value("_cinder_hl_off", false));
     c->full["_cinder_marked"] = can_mark && g_styled && mark_lines(c->original, kMarkDeleted) != c->original;
     json d = clean(c->full);
@@ -713,6 +752,7 @@ std::string process(const std::string& t, json& frame, std::vector<std::string>&
         json at = d.value("edited_timestamp", json());
         hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
         c->full["_cinder_history"] = hist;
+        g_with_history.insert(id);
         // The history is drawn under the message (index.tsx), never written into its text: Phoenix's
         // edit box starts from the stored content, so history there would be sent to Discord with
         // the next edit. The editsInContent fallback (off by default) writes it into other people's
@@ -797,7 +837,10 @@ static void queue_frame(const std::string& t, const uint8_t* p, size_t n) {
     cinder_defer([t, q] {
         // Out of the queue once handled, however that ends (jobs run in order, so it is the first).
         struct Done { ~Done() { std::lock_guard<std::mutex> lk(g_queued_mu); g_queued.pop_front(); } } done;
-        if (t == "READY" || t == "GUILD_CREATE") read_servers(t, q->frame);
+        if (t == "READY") {   // without the token that may be in it, which this has no use for
+            std::string frame = q->frame, secret;
+            read_servers(t, token_guard::hide_ready(&frame, &secret) ? frame : std::string());
+        } else if (t == "GUILD_CREATE") read_servers(t, q->frame);
         else handle(t, json::parse(q->frame, nullptr, false));
     });
 }
@@ -841,7 +884,7 @@ std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
     // READY and the channel events are read even while the plugin is off: the user's id decides
     // which messages are their own once it is turned on (their own edits are never rewritten), and
     // the channels' parents which are ignored.
-    if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", true)) return {};
+    if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", false)) return {};
     // GUILD_CREATE can be megabytes (copying 1.6 MB costs ~0.5 ms here): only while ignoreChannels
     // lists something. Servers in READY and the small channel events are always read.
     if (t == "GUILD_CREATE" && !ignores_channels()) return {};
@@ -907,11 +950,7 @@ MsgLogMenuState msglog_menu_state(const std::string& id) {
 std::vector<std::string> msglog_history_ids(const std::string& channel_id) {
     std::lock_guard<std::mutex> lk(g_mu);
     std::vector<std::string> ids;
-    for (const auto& [id, c] : g_cache) {
-        if (str(c.full, "channel_id") != channel_id) continue;
-        if (c.full.value("_cinder_deleted", false) || !c.full.value("_cinder_history", json::array()).empty() || kept_attachments(c.full))
-            ids.push_back(id);
-    }
+    with_history(channel_id, [&](const std::string& id, const Cached&, bool, const json&) { ids.push_back(id); });
     return ids;
 }
 
@@ -923,7 +962,7 @@ bool msglog_overlay() {
     const unsigned now = cinder_settings_generation() + 1;
     if (seen.load(std::memory_order_acquire) != now) {
         const json v = cinder_setting("MessageLogger", "deleteStyle");
-        chosen = v.is_string() && v.get_ref<const std::string&>() == "overlay" && cinder_plugin_enabled("MessageLogger", true);
+        chosen = v.is_string() && v.get_ref<const std::string&>() == "overlay" && cinder_plugin_enabled("MessageLogger", false);
         seen.store(now, std::memory_order_release);
     }
     return chosen && g_can_overlay && g_can_overlay();
@@ -950,7 +989,7 @@ GreyImages msglog_row_images(uint64_t id, std::vector<GreyAttachment>* attachmen
             *attachments = it->second;
         }
     }
-    return cinder_plugin_enabled("MessageLogger", true) ? which : GreyImages::none;
+    return cinder_plugin_enabled("MessageLogger", false) ? which : GreyImages::none;
 }
 
 void msglog_set_can_red_row(bool (*can)()) { g_can_red_row = can; }
@@ -1020,12 +1059,8 @@ std::string msglog_entries_json(const std::string& channel_id) {
     const bool shown = msglog_overlay() || (g_styled && g_can_red_row && g_can_red_row());
     std::lock_guard<std::mutex> lk(g_mu);
     json out = json::object();
-    for (const auto& [id, c] : g_cache) {
-        bool deleted = c.full.value("_cinder_deleted", false);
-        json hist = c.full.value("_cinder_history", json::array());
+    with_history(channel_id, [&](const std::string& id, const Cached& c, bool deleted, const json& hist) {
         const size_t gone = kept_attachments(c.full);
-        if (!deleted && hist.empty() && !gone) continue;
-        if (str(c.full, "channel_id") != channel_id) continue;
         json e = json::object();
         json edits = json::array();
         if (!c.full.value("_cinder_in_content", false))   // else the fallback already shows it
@@ -1039,7 +1074,7 @@ std::string msglog_entries_json(const std::string& channel_id) {
         e["deletedAttachments"] = grey ? kept_files(c.full) : gone;   // the line under the message: what isn't grey
         e["label"] = deleted && !shown && !c.full.value("_cinder_hl_off", false) && !c.full.value("_cinder_marked", false);
         out[id] = e;
-    }
+    });
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
@@ -1064,9 +1099,9 @@ bool message_path(const std::string& path, std::string* channel, std::string* me
     }
     return false;
 }
-} // namespace
 
-std::string msglog_guard_outgoing(const std::string& method, const std::string& path, const std::string& body) {
+// The body without a history text Cinder wrote as a whole; empty when there was none.
+std::string without_history(const std::string& method, const std::string& path, const std::string& body) {
     std::string channel, message;
     if (!message_path(path, &channel, &message)) return {};
     bool patch = method == "PATCH" && !message.empty(), post = method == "POST" && message.empty();
@@ -1091,6 +1126,30 @@ std::string msglog_guard_outgoing(const std::string& method, const std::string& 
     vp_log("MessageLogger: took %zu bytes of Cinder's edit history out of an outgoing %s %s",
            was.size() - content.size(), method.c_str(), patch ? "edit" : "message");
     j["content"] = content;
+    return j.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+// Takes Cinder's marks out of every text in a request's body.
+bool strip_marks(json& j) {
+    if (j.is_string()) {
+        auto& text = j.get_ref<std::string&>();
+        bool deleted = word_mark::strip(text, word_mark::Deleted), edited = word_mark::strip(text, word_mark::Edited);
+        return deleted || edited;
+    }
+    bool any = false;
+    if (j.is_structured()) for (auto& v : j) any |= strip_marks(v);
+    return any;
+}
+} // namespace
+
+std::string msglog_guard_outgoing(const std::string& method, const std::string& path, const std::string& body) {
+    std::string out = without_history(method, path, body);
+    // A part of a marked message, copied into the box: its words still carry the invisible marks.
+    const std::string& text = out.empty() ? body : out;
+    if (text.find(word_mark::mark(word_mark::Deleted)) == std::string::npos && text.find(word_mark::mark(word_mark::Edited)) == std::string::npos) return out;
+    json j = json::parse(text, nullptr, false);
+    if (!strip_marks(j)) return out;
+    vp_log("MessageLogger: took Cinder's invisible marks out of an outgoing message");
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 

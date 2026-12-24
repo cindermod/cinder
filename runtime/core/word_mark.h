@@ -80,4 +80,21 @@ inline bool at(const uint8_t* t, size_t n, size_t pos, Kind kind) {
     std::lock_guard<std::mutex> lk(w.mu);
     return w.has(word_key(t, pos, kind));
 }
+
+// Takes the marks of a kind out of a text, wherever they are: true when there was one. A part of a
+// marked word may have been copied, so the word needn't be known, except after a Chinese, Japanese or
+// Korean character: only there such a character can mean something (another shape of the same sign).
+inline bool strip(std::string& text, Kind kind) {
+    const std::string& gone = mark(kind);
+    bool any = false;
+    for (size_t i = 0; (i = text.find(gone, i)) != std::string::npos;) {
+        size_t c = i;   // the character before the mark
+        while (c > 0 && ((uint8_t)text[c - 1] & 0xC0) == 0x80) c--;
+        const bool sign = c > 0 && (uint8_t)text[c - 1] >= 0xE3 && i - c < 4;
+        if (sign && !at((const uint8_t*)text.data(), text.size(), i, kind)) { i += gone.size(); continue; }
+        text.erase(i, gone.size());
+        any = true;
+    }
+    return any;
 }
+}  // namespace word_mark

@@ -255,6 +255,8 @@ DESCRIPTIONS = {
     "menu_chain_set_click": "the emoji menu click setter",
     "menu_chain_push": "the add-an-emoji-menu-item helper",
     "menu_chain_alloc": "the emoji menu memory helper",
+    "menu_emoji_open": "the new emoji right-click menu",
+    "menu_emoji_click": "the new emoji menu click handler",
     "menu_role_item": "the role menu item",
     "menu_role_open": "the role menu opener",
     "menu_profile_actions_build": "the profile actions menu",
@@ -265,6 +267,8 @@ DESCRIPTIONS = {
     "channel_list_label": "the channel list names",
     "channel_list_item": "the channel list rows",
     "channel_list_click": "clicks on channels",
+    # Opened spoilers
+    "spoiler_is_open": "opened spoilers",
     # Native plugins
     "slider_new": "the slider widget",
     "volume_to_slider_position": "the volume slider scale",
@@ -305,7 +309,7 @@ DESCRIPTIONS = {
 PATCHES = {
     "crash-reports-off": "turn off crash reports",
     "krisp-host-check": "keep noise suppression working",
-    "app-access": "open Discord's access gate",
+    "app-access": "let you in where Discord shows \"No Access\"",
     "app-access-off": "give Discord's access gate back",
     "entry-loader": "let Cinder load",
 }

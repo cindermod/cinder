@@ -34,4 +34,11 @@ inline bool matches(const uint8_t* t, size_t n, size_t pos, Kind kind) {
     const auto& expected = tag(kind);
     return pos <= n && n - pos >= expected.size() && !memcmp(t + pos, expected.data(), expected.size());
 }
+// Takes every tag of a kind out of a text, wherever it is. True when there was one.
+inline bool strip(std::string& text, Kind kind) {
+    const auto& gone = tag(kind);
+    const size_t before = text.size();
+    for (size_t i = 0; (i = text.find(gone, i)) != std::string::npos;) text.erase(i, gone.size());
+    return text.size() != before;
+}
 }

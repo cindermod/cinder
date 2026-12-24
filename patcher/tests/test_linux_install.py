@@ -256,7 +256,8 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         assert text == linux.buildinfo.LOG_FIRST + "from https://site.example end\nin /home/~/x\nscan of /home/~/bin :id\n", text  # private-check: ok, made up
         assert open(os.path.join(data, "vpcore.log")).read() == linux.buildinfo.LOG_FIRST
         assert open(os.path.join(data, "redirect.log")).read() == "12:00 my own letter\n"
-        assert os.listdir(os.path.join(data, "runtime")) == []
+        # nothing of what the helpers said, only the marks of a start that failed (with flock)
+        assert set(os.listdir(os.path.join(data, "runtime"))) == ({"start.lock", "start.stock"} if shutil.which("flock") else set())
 
 
 def test_the_check_before_a_start_gets_the_data_folder():

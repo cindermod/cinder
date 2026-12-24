@@ -43,8 +43,72 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## NewGuildSettings (show all channels)
+
+Changes settings of the account: only on an account whose owner agreed.
+1. Join a community server that shows only some of its channels to new members. After a few seconds all
+   channels are in the list, and "Show All Channels" in the server's menu is ticked.
+2. Untick it: it stays unticked, also after a restart.
+3. "Apply NewGuildSettings" in the server's menu ticks it again.
+4. A server that is no community, and one with the plugin's setting off: nothing but the notification
+   settings changes. The log has no "could not show all channels".
+
+## AccountPanelServerProfile
+Windows, 2.0.101989. In a server, then in a DM. The account row is the line bottom left with your avatar,
+name, status and the mute, deafen and settings buttons.
+1. Plugin on: right-click your name. A menu with "View Server Profile" opens at the mouse, and it opens
+   your profile in that server. In a DM the item is there but disabled.
+2. The row sits exactly where it does with the plugin off, and so does the channel list above it.
+3. At 100 %, 125 % and 150 % Windows scaling, each of these does the same as with the plugin off:
+   - a left click on the avatar or the name opens the account popout, and its status menu works;
+   - a left click on mute, deafen and settings, and Tab and Enter on them;
+   - a middle click opens no menu.
+   A right-click anywhere on the row, its top edge too, opens the plugin's menu.
+4. In a voice channel, the panel with the channel's name, disconnect and the camera and screen buttons
+   shows above the row. Right: a right-click on the row opens the menu, on that panel it opens none,
+   and all the panel's buttons work with a left click. Wrong: the menu opens from the panel, a button
+   there does nothing, or the row no longer opens the menu. Leave the call: as in step 1.
+5. With SpotifyControls on and a song playing: its player and the menu both work.
+6. Under an open modal or popout: no menu. Plugin off: no menu, without a restart.
+The log has `ui: right-click layer over the account panel's row is in (64 px)` once, when the panel is
+first drawn with the plugin on, and no `right-click layer failed`.
+
+## IrcColors
+**Not fully tested.** In the Windows Sandbox test builds it colours the names above messages. Its settings
+(steps 2 to 5) and steps 6 to 8 have no recorded result.
+
+Windows, 2.0.101989 or 2.0.102170. In the test server, with messages from both test accounts, one with a role colour.
+1. Plugin on: every name above a message has its own colour, the same in every channel and after a
+   restart. A user's colour is the same as with Vencord (same seed).
+2. "Apply colors only to users who don't have a predefined color": the role colour is back, the others keep theirs.
+3. "Apply Color Only In DMs": Discord's colours in the server, the plugin's in a DM.
+4. Another seed: other colours, within a few seconds.
+5. Lightness 10 on the dark theme and 90 on the light theme: the names can still be read.
+6. A name with a gradient role keeps its gradient. Nothing crashes while scrolling a long channel fast.
+7. With ShowMeYourName on as well: its name, in the plugin's colour.
+8. Plugin off: Discord's colours again.
+The log has `header: author name of <id> coloured`.
+
+## RevealAllSpoilers
+Passed in a Windows Sandbox test build (0.67.13, `5f30fca5`): steps 1, 2 and 4, 5 with nothing left open, and
+the double click in 7. Not tried: 3, 6 and 8. Needs a patch map with `spoiler_is_open`, else it stays off.
+
+Windows, 2.0.101989 or 2.0.102170. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
+several lines, one with a spoiler in an embed, and an image marked as spoiler.
+1. Plugin on, Ctrl+click on the message with 3: all three open at once, no other message changes.
+2. Ctrl+Shift+click: the text spoilers of the channel's last 100 messages open (as many as Cinder keeps),
+   and those of the clicked message, also when it is older. The image stays hidden.
+3. Message menu on one that is still closed: "Reveal Spoilers" opens it. The item is missing on open
+   ones and on messages without a spoiler.
+4. A plain click on a closed spoiler opens only that one, as before.
+5. Open another channel and come back: only the ones opened by a plain click may still be open.
+6. Rows keep the right height, scrolling a long channel stays smooth.
+7. With MessageClickActions on: double-click still edits or replies, Ctrl+click does not.
+8. Plugin off: the ones it opened are hidden again, Ctrl+click does nothing.
+The log has `spoilers: hook MH_OK`.
+
 ## StickerPaste
-Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
+Windows, 2.0.101989 or 2.0.102170. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
 2. Plugin on, message box empty: pick one. It shows above the message box and nothing is sent. Enter
    sends it; pick another and its X takes it away again.
@@ -55,7 +119,7 @@ Windows, 2.0.101989. In a server or DM only the test accounts read, with a stick
 The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
 
 ## SecretRingToneEnabler
-Windows, 2.0.101989. Needs the other account, to call you. Outside Discord's Halloween and winter
+Windows, 2.0.101989 or 2.0.102170. Needs the other account, to call you. Outside Discord's Halloween and winter
 ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.
 1. Plugin off: the other account calls, the normal ring plays.
 2. Plugin on: one of the two secret rings plays (the beat one or Snow Halation). A second call in the
@@ -67,7 +131,7 @@ The log has `the ring is always a secret one` (or `always Snow Halation`) at sta
 ## VoiceChatDoubleClick
 **Not fully tested.** Passed in the Windows Sandbox (#284). Nobody tried Narrator (step 6) yet.
 
-Windows, 2.0.101989. In the test server, with a voice, a stage and a text channel; nobody else in them.
+Windows, 2.0.101989 or 2.0.102170. In the test server, with a voice, a stage and a text channel; nobody else in them.
 1. Plugin off: one click on the voice channel joins. Leave it again.
 2. Plugin on: one click does nothing, also after waiting a second and clicking once more. Two quick
    clicks join. The same for the stage channel.
@@ -80,17 +144,16 @@ Windows, 2.0.101989. In the test server, with a voice, a stage and a text channe
 The log has `channel click: hook MH_OK` at startup and `channel click: prevented by a plugin (click 1)`.
 
 ## NotificationVolume
-Windows, 2.0.101989. Needs the other account, for a call. Same system volume throughout.
+Windows, 2.0.101989 or 2.0.102170. Needs the other account, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the other account's incoming call ring and the
    alt joining and leaving the call are as loud as with the plugin off.
-2. At 50, each of them is clearly quieter. Write down each one: they go through four different hooks.
-   With a recording: the peak at 50 is half of the one at 100, at 25 a quarter. The ring's volume is
-   not measured yet; if its peak is a quarter at 50, change `for_ring` in its native.cpp.
+2. At 50, each of them is clearly quieter. Write down each one: the ring has a hook of its own.
+   With a recording: the peak at 50 is half of the one at 100, at 25 a quarter, for the ring too.
 3. At 0, each of them is silent, and the ring still shows and can be answered.
 4. In the call at 0: the other account's voice, a soundboard sound and Go Live audio are as loud as before.
 5. Change the slider during a call: the next join or leave uses the new volume.
 6. Plugin off: everything as in step 1.
-The log has `NotificationVolume: hook MH_OK` and `ring and call sound hooks MH_OK` at startup.
+The log has `NotificationVolume: hook MH_OK` and `NotificationVolume: ring hook MH_OK` at startup.
 
 ## DisableCallIdle
 Windows.
@@ -128,7 +191,7 @@ export default definePlugin({
    change within a second, with no hover.
 
 ## NoPendingCount
-Windows, 2.0.101989. Needs the other account, not a friend of yours. Each count is its own result:
+Windows, 2.0.101989 or 2.0.102170. Needs the other account, not a friend of yours. Each count is its own result:
 write down what each one did.
 1. Plugin off: from the other account, send a friend request and a DM that lands in Message Requests. Note the
    badge on the DM list's Friends row, the one on the Message Requests row, and any other badge that
@@ -245,7 +308,7 @@ say so instead.
 
 ## OverrideForumDefaults
 
-Windows, 2.0.101989 (the only build the getters were compared on). Needs a server with a forum
+Windows, 2.0.101989 or 2.0.102170 (the builds the getters were compared on). Needs a server with a forum
 channel whose own default layout is List and sort is Recently Active (the channel settings), and
 ideally a media channel.
 - Plugin on, Default Layout "Gallery", Default Sort Order "Date Posted": open the forum. Posts show

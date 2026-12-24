@@ -22,11 +22,14 @@
 #include "json.hpp"
 #include "MinHook.h"
 #include "core/symbols.h"
+#include "ui/name_colors.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
 bool cinder_js_user_color_texts(std::string& out);                                     // core/js.cpp
+uint64_t cinder_js_open_guild();   // core/js.cpp
 
 namespace {
 using u64 = uint64_t;
@@ -103,7 +106,7 @@ bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
     uint8_t* target = cinder_symbol_opt(sym);
     if (!target) { vp_log("colors: %s not found on this build", sym); return false; }
     MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("colors: %s hook @ +%#llx: %s", sym, (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -138,23 +141,15 @@ void refresh_wanted() {
 
 // The colour for a name Phoenix paints as text (plugins' userColor(kind, { name })): "mention" for a
 // "@Name" mention, "roleHeader" for a member list group header. 0xRRGGBB or -1. Called from the text
-// paint hook (plugins/messageLogger/render.cpp), so answers are cached 3 s.
+// paint hook (plugins/messageLogger/render.cpp), so answers are kept for a while (ui/name_colors.h).
 int32_t role_colors_name(const char* kind, const char* name, size_t n) {
-    std::string text(name, n);
-    std::string key = std::string(kind) + ":" + text;
-    ULONGLONG now = GetTickCount64();
-    {
+    const std::string text(name, n);
+    if (!strcmp(kind, "roleHeader")) {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!strcmp(kind, "roleHeader") && !g_wanted.all_headers && !g_wanted.headers.count(text)) return -1;
-        auto it = g_cache.find(key);
-        if (it != g_cache.end() && now - it->second.at < 3000) return it->second.rgb;
+        if (!g_wanted.all_headers && !g_wanted.headers.count(text)) return -1;
     }
-    int32_t rgb = -1;
-    if (!cinder_js_name_color(kind, text, &rgb)) return -1;
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (g_cache.size() > 2000) g_cache.clear();
-    g_cache[key] = {rgb, now};
-    return rgb;
+    static NameColors colors;
+    return colors.get(kind, text, GetTickCount64(), cinder_js_open_guild, [&](int32_t* rgb) { return cinder_js_name_color(kind, text, rgb); });
 }
 
 // Whether a started plugin colours names at all; painted texts ask this before role_colors_name.

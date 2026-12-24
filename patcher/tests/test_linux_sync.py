@@ -5,6 +5,7 @@ import os
 from unittest.mock import patch
 
 from test_linux_update import DISCORD, Home, LU, NEW, OLD, U, Web, staged_home, write
+from test_linux_update import setUpModule, tearDownModule  # noqa: E402,F401
 
 SHOWN = {"version": "0.15.0", "build": NEW}
 
