@@ -11,13 +11,13 @@ sys.path[:0] = [str(ROOT / "runtime/tools"), str(ROOT / "launcher/tests"), str(R
 import test_uninstall_lists as lists  # noqa: E402
 
 HEX = "0123456789abcdef" * 2
-OURS = ["settings.json", "SETTINGS.json", "launcher.json", "launcher.json.ab_d3fgh.tmp", "launcher.json.broken-999", ".log-" + HEX, "vpcore.log.1",
+OURS = ["settings.json", "SETTINGS.json", "launcher.json", "launcher.json.ab_d3fgh.tmp", "launcher.json.broken-999", ".log-" + HEX, "vpcore.log.1", "cindercore.log.1",
         f"update-request.json.1700000000.{HEX}.taking", "settings.json.damaged-1700000000123-0", "settings.json.damaged-1700000000123-99", "datastore.json.bad-1700000000",
         "cinder-settings-before-import-1700000000.json", "cinder-settings-before-import-1700000000-7.json.tmp", "cinder-settings-before-import-1700000000.json.tmp",
         "watch.lock", "userplugins"]
 THEIRS = ["sett\u0130ngs.json", "sett\u0131ngs.json", "\u017fettings.json", "watch.loc\u212a", "launcher.json.bro\u212aen", "launcher.json.ab_d3fg\u212a.tmp",
           "launcher.json.broken-\u0661", "settings.json.damaged-170000000012\u0663-0", "settings.json\u00a0", "\u00fcserplugins",
-          "settings.json.bak", "my settings.json", "launcher.json.AB_D3FGH.tmp", "launcher.json.broken-0", "launcher.json.broken-1000", ".log-notes.txt", "vpcore.log.10",
+          "settings.json.bak", "my settings.json", "launcher.json.AB_D3FGH.tmp", "launcher.json.broken-0", "launcher.json.broken-1000", ".log-notes.txt", "cindercore.log.10", "cindercore.log.user", "vpcore.log.10",
           "settings.json.damaged-1700000000123-07", "settings.json.damaged-1700000000123-100", "datastore.json.bad-17000000001",
           "cinder-settings-before-import-mine.json", "cinder-settings-before-import-mine.json.tmp", "cinder-settings-before-import-1700000000.json.tmp.bak",
           "cinder-settings-before-import-1700000000-07.json.tmp", "cinder-settings-before-import-1700000000-100.json.tmp", "cinder-settings-before-import-1700000000.tmp"]

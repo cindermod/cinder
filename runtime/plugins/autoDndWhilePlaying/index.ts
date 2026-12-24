@@ -365,6 +365,10 @@ export default definePlugin({
     description: "Automatically updates your online status (online, idle, dnd) when launching games",
     tags: ["Activity", "Utility"],
     authors: [Devs.thororen],
+    privacy: [
+        { text: "Changes the status others see while you play a game." },
+    ],
+    security: [],
     settings,
 
     flux: {

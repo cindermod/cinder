@@ -949,12 +949,18 @@
     // core/js.cpp loads the built-in plugins first, then calls beginUser(): from there on every new
     // definition is a user's. defining: the names since beginUser().
     const fromUser = new Set();
+    // Shown at each of them (core/plugin_notes.h has the same, and says so itself whatever comes from here).
+    const USER_SECURITY = "Not checked by Cinder. It can read your messages and act as you.";
+    const USER_PRIVACY = "Doesn't say what it does with your data.";
+    const NOTES = 5, NOTE_LENGTH = 140;
     let defining = null, usersOnly = false;
     function definePlugin(p) {
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
         // (the core would know it under another name, and its switch would do nothing)
         if (/[\ud800-\udfff]/u.test(name)) throw mistake("definePlugin: the name has half an emoji in it");
+        // (the core refuses such a name: userplugins::good_name)
+        if (!name || /\p{Cc}/u.test(name)) throw mistake("definePlugin: the name is empty or has a control character in it");
         // From here on the name is this text: a getter could say something else later, or throw wherever Cinder asks for it.
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
@@ -2619,6 +2625,30 @@
             const plain = v => { if (typeof v === "bigint") return String(v); try { JSON.stringify(v); return v ?? null; } catch { return null; } };
             // Half an emoji ("text".slice(0, 100)) stands alone as \ud83d in JSON: the core's parser refuses the whole list for it.
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
+            // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
+            // user's own plugin, so its page says that first, and also when it says nothing about privacy.
+            // The list is read by its indexes: its own map() or iterator could be the plugin's. At most NOTES texts of NOTE_LENGTH
+            // characters. core/plugin_notes.h has the last word on all of this. null: no list, or nothing in it is a text.
+            const notesIn = (p, field, first) => {
+                const out = first ? [first] : [];
+                let had;
+                try {
+                    const list = p[field];
+                    if (!Array.isArray(list)) return null;
+                    had = Math.min(list.length, 50);   // (somebody's Proxy can say any length)
+                    for (let i = 0; i < had && out.length < NOTES; i++) {
+                        const n = list[i], said = `${(typeof n === "string" ? n : n?.text) ?? ""}`.slice(0, 1000).replace(/\s+/g, " ").trim();
+                        if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(said)) continue;
+                        out[out.length] = said.length > NOTE_LENGTH ? said.slice(0, NOTE_LENGTH - 3).replace(/[\ud800-\udbff]$/, "") + "..." : said;
+                    }
+                } catch { return null; }
+                return out.length || !had ? out : null;
+            };
+            const saysOf = p => {
+                const own = fromUser.has(p.name);
+                return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
+                    security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
+            };
             const describeOne = p => ({
                 ...(() => {
                     const notes = hostNotes(p);
@@ -2630,6 +2660,7 @@
                 name: p.name,
                 description: String(p.description ?? ""),
                 authors: [p.authors ?? []].flat().map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+                ...saysOf(p),
                 enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
@@ -2664,6 +2695,7 @@
                     const flag = k => says(() => p[k]), guards = !!protects(name);
                     return text({
                         name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
+                        privacy: [], security: fromUser.has(name) ? [USER_SECURITY] : [],
                         enabledByDefault: !fromUser.has(name) && (flag("enabledByDefault") || flag("required")), required: requiredOf(p), protects: guards, hidden: false, menus: [], flux: [], options: [],
                         // (it doesn't run, but what it protects still comes here and is held back while it is on: down(), guardsSend)
                         gateway: guards ? Object.keys(FIELD_KEYS).flatMap(f => keysOf(p, f)) : [],

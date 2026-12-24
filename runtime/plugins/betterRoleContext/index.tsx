@@ -159,6 +159,8 @@ export default definePlugin({
     description: "Adds options to copy role color / view role icon / view role members when right clicking roles in the user profile",
     tags: ["Roles", "Utility"],
     authors: [Devs.Ven, Devs.goodbee, Devs.nightmaresan, Devs.Nuckyz],
+    privacy: [],
+    security: [],
     settings,
 
     contextMenus: {

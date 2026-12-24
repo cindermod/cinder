@@ -39,6 +39,17 @@ def put(d, m, name=None):
     return path
 
 
+def test_a_map_with_strange_reasons_is_not_published(tmp_path):
+    src, tree = str(tmp_path / "maps"), str(tmp_path / "tree")
+    good = {"menu_items_push": "Cinder uses menu_items_grow instead"}
+    put(src, signed({**a_map(), "not_in_this_build": good}))
+    for i, bad in enumerate((None, [], {}, "x", {"menu_items_push": 1}, {"menu_items_push": "x" * 201}, {"A": "x"})):
+        put(src, signed({**a_map(build=f"2.0.{i}"), "not_in_this_build": bad}))
+    put(src, signed({**a_map(build="2.0.99"), "not_in_this_build": good, "missing": ["menu_items_push"]}))
+    done, refused = mappublish.publish([src], tree, pubkey=PUB)
+    assert done == [mapapply.map_name(a_map()["discord"])] and len(refused) == 8 and all("not_in_this_build" in w for _, w in refused)
+
+
 def test_only_maps_signed_with_the_key_are_published(tmp_path):
     src, tree = str(tmp_path / "maps"), str(tmp_path / "tree")
     good = put(src, signed(a_map()))
