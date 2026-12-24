@@ -87,6 +87,7 @@ GROUPS = [
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
+        ("settings_subnav", "l", ""),                  # the rows under a page's own, none for Cinder's
     ]),
     ("Native pages: Cinder's settings pages and plugin modals in gpui widgets (ui/native_page.cpp)", [
         ("ui_div", "wlm", ""),
@@ -380,6 +381,7 @@ LINUX_RUST_ONLY = (
     "clipboard_write",
     "clipboard_write_done",
     "clipboard_write_at",
+    "settings_subnav",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

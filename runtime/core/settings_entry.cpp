@@ -224,6 +224,16 @@ void* hook_dispatch(void* out, uint32_t id, void** caps) {
 }
 #endif
 
+#ifndef _WIN32
+// The rows Phoenix shows under a page's own in the sidebar, for the parts of a long page. Developer Options has some
+// ("Overrides", "Logging"), which are no parts of Cinder's page in its place. There is no page 0: it has none.
+using Subnav = void* (*)(void* out, void* state, uint8_t page, void* cx, void* more);
+Subnav g_subnav = nullptr;
+void* hook_subnav(void* out, void* state, uint8_t page, void* cx, void* more) {
+    return g_subnav(out, state, ours() && index_of(page) >= 0 ? 0 : page, cx, more);
+}
+#endif
+
 #ifdef _WIN32
 // `mov byte ptr [rcx + disp32], dl` in set_page gives the page offset; `cmp cl, byte ptr
 // [rbx + disp32]` after `mov cl, byte ptr [rbx + page]` in on_page_changed the previous page.
@@ -396,5 +406,9 @@ void settings_entry_install() {
     if (native_page_init(cinder_exe_base()) &&
         !cinder_hook("settings_page_dispatch", (void*)&hook_dispatch, dispatch_orig))
         vp_log("settings entry: body hook failed, Cinder pages stay empty");
+#ifndef _WIN32
+    if (!cinder_symbol("settings_subnav") || !cinder_hook("settings_subnav", (void*)&hook_subnav, (void**)&g_subnav))
+        vp_log("settings entry: Discord's own rows stay under one of Cinder's in the sidebar");
+#endif
     g_active = true;
 }

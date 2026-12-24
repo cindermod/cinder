@@ -33,6 +33,9 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     if name == "icon_names" {
         return icon_names(s);
     }
+    if name == "settings_subnav" {
+        return subnav(s);
+    }
     let t = find(s)?;
     Ok(match name {
         "settings_page_title" => t.title,
@@ -62,6 +65,35 @@ pub fn icon_names(s: &Scan) -> R<u64> {
     let hits = s.strings("A Accessibility Achievements Activities ");
     let Some(&h) = hits.first() else { miss!("icon_names: icon name list not found") };
     Ok(h + 2)
+}
+
+/// The rows a page has under its own in the sidebar ("Overrides" and "Logging" under Developer Options), only in
+/// cinder-scan: subnav(out, state, page: dl, ..), the one function with the ids of several pages' lists. It takes pages
+/// from 1 and answers "none" for any other: `movzx eax, dl; ..; dec eax; cmp eax, last; ja none`.
+fn subnav(s: &Scan) -> R<u64> {
+    let of = |id: &str| -> R<BTreeSet<u64>> { Ok(s.funcs_referencing(id)?.into_iter().map(|f| f.0).collect()) };
+    let f = one(of("us-developer-options-subnav")?.intersection(&of("us-gift-subnav")?).copied(), "settings subnav")?;
+    let (b, e) = s.func_of(f)?;
+    if !takes_page_from_one(&s.disasm(b, e)?) {
+        miss!("settings subnav: the page argument is not recognised");
+    }
+    Ok(f)
+}
+
+fn takes_page_from_one(ins: &[Ins]) -> bool {
+    let mut steps = ["movzx eax, dl", "dec eax", "cmp eax, ", "ja 0x"].iter().peekable();
+    for x in ins.iter().take(32) {
+        let line = format!("{} {}", x.mnemonic, x.op_str);
+        if steps.peek().is_some_and(|want| line.starts_with(**want)) {
+            steps.next();
+            if steps.peek().is_none() {
+                return true;
+            }
+        } else if line.starts_with("call") || line.starts_with('j') {
+            return false;
+        }
+    }
+    false
 }
 
 /// `_linux_settings(img)`, cached like Python's (see `jump_raised`).
@@ -325,4 +357,26 @@ fn inline_icons(s: &Scan, sidebar: u64, title: u64) -> R<BTreeSet<Option<u64>>> 
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subnav_takes_pages_from_one() {
+        let ins = |text: &str| -> Vec<Ins> {
+            text.split("; ").map(|l| {
+                let (m, o) = l.split_once(' ').unwrap_or((l, ""));
+                Ins { address: 0, size: 1, mnemonic: m.into(), op_str: o.into() }
+            }).collect()
+        };
+        // 2.0.102170's
+        const SUBNAV: &str = "push rbx; sub rsp, 0x1e8; mov rbx, rdi; movzx eax, dl; mov r12d, 0x20; dec eax; cmp eax, 0x1d; \
+            ja 0xb09b7eb; mov r13, r8; jmp rax";
+        assert!(takes_page_from_one(&ins(SUBNAV)));
+        for (from, to) in [("eax, dl", "eax, sil"), ("dec eax; ", ""), ("ja 0x", "je 0x"), ("mov rbx, rdi", "call 0x1000")] {
+            assert!(!takes_page_from_one(&ins(&SUBNAV.replacen(from, to, 1))), "{from} -> {to}");
+        }
+    }
 }
