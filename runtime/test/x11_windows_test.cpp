@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
     *screen = 1;
     if (argc > 1 && !strcmp(argv[1], "none")) {
         *error = 1;
-        CHECK(os_pointer_inside() == -1 && !os_app_focused() && cinder_key_state(0x08) >= 0);
+        CHECK(os_pointer_inside() == -2 && !os_app_focused() && cinder_key_state(0x08) >= 0);
         printf("%d checks, %d failed\n", g_checks, g_failed);
         return g_failed ? 1 : 0;
     }

@@ -482,10 +482,11 @@ JSValue n_context_menu_open(JSContext* ctx, JSValueConst, int argc, JSValueConst
     if (argc < 1 || !click_actions_last_press(&x, &y)) return JS_FALSE;
     return JS_NewBool(ctx, nav_menu_open(arg_str(ctx, argv[0]), x, y));
 }
-// Whether the pointer is over a window of this process (hover: see js/cinder/ui.js watchLeave).
+// Whether the pointer is over a window of this process: true, false, undefined (not known this time) or null (it can
+// never be told here). For a hover: js/cinder/ui.js watchLeave.
 JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     int in = plat::pointer_inside();
-    return in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
+    return in == -2 ? JS_NULL : in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
 }
 #ifndef __APPLE__
 // hoverEnd(): the pointer left the window with no move event: no plugin element is hovered.

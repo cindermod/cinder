@@ -123,15 +123,17 @@ function forgetHovers(prefix) {
     for (const k of hoverFns.keys()) if (k.startsWith(prefix + "/")) { hoverFns.delete(k); hovered.delete(k); }
 }
 // Leaving the window in one jump sends no move event to see it by: while something is hovered,
-// ask every 200 ms whether the pointer is still over one of Phoenix's windows. A host that can't tell
-// isn't asked again: there the next mouse move in the window ends the hover.
-let leaveTimer = null;
+// ask every 200 ms whether the pointer is still over one of Phoenix's windows. An unknown answer (undefined)
+// is only that: ask again. A host that can never tell (null) isn't asked again: there the next mouse move
+// in the window ends the hover.
+let leaveTimer = null, neverTells = false;
 function watchLeave() {
-    if (leaveTimer) return;
+    if (leaveTimer || neverTells) return;
     leaveTimer = setInterval(() => {
         const inside = hovered.size ? N.pointerInside?.() : undefined;
-        if (inside === undefined) { clearInterval(leaveTimer); leaveTimer = null; return; }
-        if (inside) return;
+        if (inside === null) neverTells = true;
+        if (!hovered.size || neverTells) { clearInterval(leaveTimer); leaveTimer = null; return; }
+        if (inside !== false) return;
         const keys = [...hovered];
         hovered.clear();
         N.hoverEnd?.();

@@ -211,14 +211,25 @@ await after(250);
 pointerInside = false;
 await after(250);
 check("a host that knows where the pointer is: the hover ends", [enters, leaves], [1, 1]);
-pointerInside = undefined;   // nobody can tell
-pointerAsked = 0;
+pointerInside = undefined;   // not known this time (the Mac after a pause, Windows under a lock screen)
 C.uiClick(hoverId, 3);
-for (let i = 0; i < 4; i++) await after(250);
-check("a host that doesn't know is asked once, not five times a second", pointerAsked, 1);
-check("... which doesn't end the hover", [enters, leaves], [2, 1]);
-C.uiClick(hoverId, 4);
-check("... and the hover ends with the next move in the window", [enters, leaves], [2, 2]);
+await after(250);
+pointerInside = true;
+await after(250);
+check("an unknown answer doesn't end the hover", [enters, leaves], [2, 1]);
+pointerInside = false;
+await after(250); await after(250);
+check("... nor the asking: the hover ends once the pointer is gone", [enters, leaves], [2, 2]);
+pointerInside = null;        // it can never be told
+pointerAsked = 0;
+for (let i = 0; i < 2; i++) {
+    C.uiClick(hoverId, 3);
+    for (let j = 0; j < 3; j++) await after(250);
+    check("a host that can never tell: the hover stays", [enters, leaves], [3 + i, 2 + i]);
+    C.uiClick(hoverId, 4);
+    check("... until the next move in the window", [enters, leaves], [3 + i, 3 + i]);
+}
+check("... and it is asked once for all, not five times a second", pointerAsked, 1);
 pointerInside = true;
 M.removeSlotRenderer("test-slot", render);
 

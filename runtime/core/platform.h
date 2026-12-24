@@ -35,7 +35,7 @@ inline void clipboard_copy(const std::string& text, std::function<void(bool ok, 
 #endif
 // Whether one of this process's windows is the active one.
 bool app_focused();
-// Whether the pointer is over a window of this process: 1 yes, 0 no, -1 unknown.
+// Whether the pointer is over a window of this process: 1 yes, 0 no, -1 unknown this time, -2 this system can never tell.
 int pointer_inside();
 
 // PNG, JPEG, GIF (first frame), BMP, TIFF... to straight-alpha RGBA, at most 4096x4096.

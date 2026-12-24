@@ -123,10 +123,10 @@ public:
         free(r);
         return on;
     }
-    // Whether the pointer is over a window of this process: 1, 0, or -1 when the server can't be asked.
+    // Whether the pointer is over a window of this process: 1, 0, -1 when the server doesn't answer, or -2 when there is none to ask.
     int pointer_inside() {
         std::lock_guard<std::mutex> lk(mu);
-        if (!root || !pid_atom) return -1;
+        if (!root || !pid_atom) return -2;
         // From the root down: a window manager puts Discord's window into one of its own.
         uint32_t w = root;
         for (int depth = 0; depth < 16; depth++) {
