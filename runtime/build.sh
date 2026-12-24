@@ -59,7 +59,7 @@ SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp co
 CXXFLAGS="-O2 -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/linux/include -I$MH/include -Ithird_party/json -I$QJ \
   -Wall -Wextra -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"
 CFLAGS="-O2 -fPIC -std=gnu11 -w -D_GNU_SOURCE"
-LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now"
+LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now -Wl,--build-id"
 SANITIZE=${CINDER_SANITIZE:-}
 case ",$SANITIZE," in
   ,,) ;;

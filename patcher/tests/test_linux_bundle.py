@@ -4,11 +4,13 @@ ELF, and with mode 755 whatever its mode on disk. Builds nothing: a temp checkou
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_bundle.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import os, struct, sys, tarfile, tempfile, types
+import os, struct, sys, tarfile, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "install"))
+sys.path.insert(0, os.path.join(REPO, "install", "tests"))
 import make_manifest  # noqa: E402
+from make_fixtures import linux_elf  # noqa: E402
 
 
 def elf(machine=0x3E, interp=None):
@@ -25,9 +27,10 @@ def elf(machine=0x3E, interp=None):
     return bytes(head) + ph + data
 
 
-def checkout(t, scanner, mode=0o755):
+def checkout(t, scanner, mode=0o755, library=linux_elf(library=True), debug=linux_elf(library=True, debug=True)):
     """A temp checkout with a built libcinder.so and cinder-scan, as --collect reads them."""
-    for rel, data in (("runtime/out/libcinder.so", elf()), ("scanner/out/cinder-scan", scanner),
+    for rel, data in (("runtime/out/libcinder.so", library), ("runtime/out/libcinder.so.debug", debug),
+                      ("scanner/out/cinder-scan", scanner),
                       ("LICENSE", b"license"), ("THIRD_PARTY_NOTICES.md", b"notices"), ("patcher/linux.py", b"#")):
         path = os.path.join(t, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -37,18 +40,13 @@ def checkout(t, scanner, mode=0o755):
 
 
 def collect(t):
-    saved = make_manifest.REPO, make_manifest.cinder_version, sys.modules.get("check_linux_abi")
+    saved = make_manifest.REPO, make_manifest.cinder_version
     make_manifest.REPO = t
     make_manifest.cinder_version = lambda: ("0.9.0", "0.9.0+test")
-    sys.modules["check_linux_abi"] = types.SimpleNamespace(too_new=lambda so: [])
     try:
         make_manifest.collect(os.path.join(t, "dist"))
     finally:
-        make_manifest.REPO, make_manifest.cinder_version = saved[:2]
-        if saved[2] is None:
-            sys.modules.pop("check_linux_abi", None)
-        else:
-            sys.modules["check_linux_abi"] = saved[2]
+        make_manifest.REPO, make_manifest.cinder_version = saved
     return os.path.join(t, "dist", "cinder-linux-x86_64.tar.gz")
 
 
@@ -77,6 +75,23 @@ def test_only_a_static_x86_64_scanner_goes_in():
     with tempfile.TemporaryDirectory() as t:
         checkout(t, b"#!/bin/sh\n")
         assert "not a 64-bit ELF" in refused(t)
+
+
+def test_only_a_library_that_users_can_load_goes_in_and_its_debug_data_stays_beside_the_bundle():
+    with tempfile.TemporaryDirectory() as t:
+        checkout(t, elf())
+        with tarfile.open(collect(t)) as tf:
+            assert not [n for n in tf.getnames() if "debug" in n]
+        with open(os.path.join(t, "dist", "libcinder.so.debug"), "rb") as f:
+            assert f.read() == linux_elf(library=True, debug=True)
+        os.remove(os.path.join(t, "runtime/out/libcinder.so.debug"))
+        assert "libcinder.so.debug" in refused(t)
+    for library, why in ((linux_elf(library=True, debug=True), "debug data inside"),
+                         (linux_elf(library=True, versions=b"GLIBC_2.38"), "GLIBC_2.38"),
+                         (linux_elf(library=True, build=b"another build"), "another build")):
+        with tempfile.TemporaryDirectory() as t:
+            checkout(t, elf(), library=library)
+            assert why in refused(t), why
 
 
 if __name__ == "__main__":
