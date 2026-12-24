@@ -540,6 +540,21 @@ def test_links_stay_with_the_regular_discord_alongside():
             assert [c for c in h.calls if c[0] == "xdg-mime"] == want, h.calls
 
 
+def test_only_an_installer_that_shows_the_scan_keeps_it_from_notifying():
+    for update in (False, True):       # (an update goes in before a start of Discord, where nothing else shows)
+        with temp_home() as h:
+            envs = []
+            subprocess.call = lambda cmd, *a, **k: envs.append(k.get("env") or {}) or 0
+            os.environ.pop("CINDER_INSTALLING", None)
+            if update:
+                os.environ["CINDER_SELF_UPDATE"] = "1"
+            else:
+                os.environ.pop("CINDER_SELF_UPDATE", None)
+            with contextlib.redirect_stderr(io.StringIO()):
+                fake_install(h, checkout=False)
+            assert ("CINDER_INSTALLING" in envs[-1]) == (not update)
+
+
 def test_the_launcher_gets_a_python_that_stays():
     if not os.path.exists("/usr/bin/python3"):
         raise unittest.SkipTest("no /usr/bin/python3")

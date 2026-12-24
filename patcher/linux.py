@@ -912,8 +912,9 @@ def _scan(phoenix, exe_sha, cache, cache_path, report):
     scanner = require_scanner(load_conf(os.path.dirname(os.path.abspath(cache_path))))
     import cinder_symbols   # plain data: which symbols the runtime can do without
     log(f"scanning {phoenix} (once per Discord update)...")
-    notify("Cinder is getting ready", "Cinder is checking your version of Discord. "
-           "This usually takes a few seconds and runs once per update.")
+    if not os.environ.get("CINDER_INSTALLING"):
+        notify("Cinder is getting ready", "Cinder is checking your version of Discord. "
+               "This usually takes a few seconds and runs once per update.")
     t0 = time.time()
     m, errors, names = run_scanner(scanner, phoenix, exe_sha, report)
     optional = {n for n in names if cinder_symbols.is_declared(n) and n not in cinder_symbols.required("l")}
@@ -2025,7 +2026,10 @@ def install(a, root):
         command = shlex.quote(launcher)
         log(f"The directory {os.path.dirname(launcher)} is not on PATH. Add it to run cinder by name in a terminal.")
     # Scan now, so the first start is instant.
-    rc = subprocess.call([python, conf["cli"], "--scan-only"], env=dict(os.environ, CINDER_DATA_DIR=root))
+    env = dict(os.environ, CINDER_DATA_DIR=root)
+    if not os.environ.get("CINDER_SELF_UPDATE"):   # (the installer shows this step; an update before a start shows nothing)
+        env["CINDER_INSTALLING"] = "1"
+    rc = subprocess.call([python, conf["cli"], "--scan-only"], env=env)
     if rc == 0:
         log(f"Cinder is ready. Run `{command}` or use the Discord menu entry if enabled. `{command} --doctor` checks optional tools.")
     return rc

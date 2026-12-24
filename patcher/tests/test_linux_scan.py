@@ -86,6 +86,24 @@ def runs(t):
 
 
 @runs_scanner
+def test_the_installers_scan_needs_no_notification():
+    saved, notify, said = dict(os.environ), linux.notify, []
+    linux.notify = lambda title, body: said.append(title)
+    try:
+        for installing in (False, True):
+            with tempfile.TemporaryDirectory() as t:
+                phoenix, cache = fake_phoenix(t)
+                if installing:   # (install() sets it: the installer shows the step)
+                    os.environ["CINDER_INSTALLING"] = "1"
+                linux.symbol_map(phoenix, cache)
+                assert said == ["Cinder is getting ready"], installing
+    finally:
+        linux.notify = notify
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+@runs_scanner
 def test_scan_fills_the_cache_and_the_live_list():
     saved = dict(os.environ)
     try:
