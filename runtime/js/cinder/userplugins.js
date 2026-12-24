@@ -39,7 +39,8 @@ export const DEV = "Plugin development is on: if you allow it, it starts now, an
 
 // Not questions: why something in the folder doesn't run.
 export const PROBLEMS = {
-    dev: () => "Plugin development is on (CINDER_PLUGIN_DEV). A plugin you have allowed from your plugins folder can change while Discord runs, and Cinder doesn't ask about it again. Start Discord without it when you're done.",
+    // (one line of the bar at a usual width: a second one runs into its close button)
+    dev: () => "Plugin development is on: plugins you allowed can change without another question. When you're done, start Discord without CINDER_PLUGIN_DEV.",
     big: q => `${q.name} is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run.`,
 };
 

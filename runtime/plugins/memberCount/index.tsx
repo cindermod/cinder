@@ -14,7 +14,7 @@
  * list). Online members come from the member list Phoenix receives (as Vencord's
  * OnlineMemberCountStore); until Phoenix has loaded one for the server, Cinder asks Discord for the
  * server's approximate counts once (GET /guilds/:id?with_counts=true, where Vencord preloads the
- * member list) and shows "?" meanwhile. Voice counts members in voice channels you can see.
+ * member list) and leaves them out meanwhile. Voice counts members in voice channels you can see.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -97,10 +97,8 @@ export default definePlugin({
             const totalCount = GuildMemberCountStore.getMemberCount(guildId) ?? approx.get(guildId)?.total;
             if (totalCount == null) return;
 
-            const parts = [
-                `${onlineCount != null ? numberFormat(onlineCount) : "?"} online`,
-                `${numberFormat(totalCount)} members`,
-            ];
+            const parts = [`${numberFormat(totalCount)} members`];
+            if (onlineCount != null) parts.unshift(`${numberFormat(onlineCount)} online`);
             if (settings.store.voiceActivity) {
                 const voice = voiceActivityCount(guildId);
                 if (voice > 0) parts.push(`${numberFormat(voice)} in voice`);

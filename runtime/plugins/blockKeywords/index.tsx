@@ -105,7 +105,7 @@ function RegexHelper() {
             {list.length === 0
                 ? <Paragraph>No patterns configured</Paragraph>
                 : list.map(p => (
-                    <Card key={p.pattern}>
+                    <Card key={p.pattern} defaultPadding>
                         <Paragraph>{`${p.pattern}: ${tryOut(p, testInput)}`}</Paragraph>
                     </Card>
                 ))}

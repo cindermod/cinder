@@ -228,7 +228,7 @@ export function SettingsTagList() {
             <Heading tag="h4">Registered Tags</Heading>
             <Flex flexDirection="column" gap="0.5em" className={Margins.top8}>
                 {tags.map(tag => (
-                    <Card key={tag.name}>
+                    <Card key={tag.name} defaultPadding>
                         <Flex alignItems="center" gap={8}>
                             <Paragraph size="md" weight="medium" style={{ flexGrow: 1 }}>{tag.name}</Paragraph>
                             <Button variant="secondary" size="small" onClick={() => openCreateTagModal(tag)}>Edit</Button>

@@ -22,7 +22,7 @@ const parseIds = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 function Entry({ entry, index, change }: { entry: KeywordEntry; index: number; change(part: Partial<KeywordEntry> | null, typed?: boolean): void; }) {
     const id = (name: string) => `keywordnotify-${index}-${name}`;
     return (
-        <Card>
+        <Card defaultPadding>
             <Flex flexDirection="column" gap={8}>
                 <TextInput id={id("regex")} value={entry.regex} placeholder="example|regex" onChange={(regex: string) => change({ regex }, true)} />
                 {entry.regex && !patternOf(entry) && (
