@@ -538,3 +538,208 @@ def test_ws_message_tag_registers(monkeypatch):
     for jump in bad:
         with pytest.raises(M.MachOError, match="not read as expected"):
             W.ws_message_tag(ws_select(jump=jump), WS)
+
+
+# --- native pages (ui_*)
+
+class UiFake(Fake):
+    """Fake plus what the ui locators use: scan (every function up to maxsize: the ops decide),
+    call sites, panic Locations by adr pair, and a disasm of the instructions after a site."""
+    def __init__(self, funcs, refs=None, paths=None):
+        super().__init__(funcs, refs=refs)
+        self.paths = paths or {}
+        self.img = SimpleNamespace(disasm=self._disasm)
+
+    def scan(self, mask, value, maxsize=None, maxpos=None):
+        return {f for f, (size, _) in self.funcs.items() if maxsize is None or size <= maxsize}
+
+    def sites(self, t):
+        return [f + 4 * k for f, (_, ops) in self.funcs.items() for k, (m, o) in enumerate(ops)
+                if m == "bl" and int(o[1:], 16) == t]
+
+    def adr_pairs(self, f, reg=None):
+        return [(f, a) for a in self.paths.get(f, ())]
+
+    def location_path(self, a):
+        return a
+
+    def memcpy_sizes(self, f):
+        ops = self.ops(f)
+        return {int(o.split("#")[1], 0) for k, (m, o) in enumerate(ops[:-1])
+                if m == "mov" and o.startswith("w2, #") and ops[k + 1][0] == "bl"}
+
+    def _disasm(self, beg, end):
+        for f, (_, ops) in self.funcs.items():
+            if f <= beg < f + 4 * len(ops):
+                k = (beg - f) // 4
+                return [SimpleNamespace(mnemonic=m, op_str=o) for m, o in ops[k:k + (end - beg) // 4]]
+        return []
+
+
+def callers(target, n, base):
+    """n small functions that each call target once."""
+    return {base + 0x100 * k: (0x10, [("bl", f"#{target:#x}"), ("ret", "")]) for k in range(n)}
+
+
+SWITCH = "leyline::hosted::Switch"
+
+
+def into_any(size, extra=()):
+    return (0x84, [("mov", "x1, x0"), ("mov", f"w2, #{size:#x}"), ("add", "x0, x20, #0x330"), *extra,
+                   ("bl", "#0x900000"), ("ret", "")])
+
+
+def test_ui_type_into_any():
+    c = UiFake({0x1000: into_any(0x260), 0x2000: (0x1cc, [("mov", "w2, #0x260"), ("bl", "#0x900000")])},
+               refs={SWITCH: [0x1000, 0x2000]})
+    assert W._type_into_any(c, "switch") == (0x1000, 0x260)
+    c = UiFake({0x1000: into_any(0x260), 0x3000: into_any(0x270)}, refs={SWITCH: [0x1000, 0x3000]})
+    with pytest.raises(M.MachOError, match="expected 1 short into_any"):
+        W._type_into_any(c, "switch")
+    c = UiFake({0x1000: into_any(0x261)}, refs={SWITCH: [0x1000]})
+    with pytest.raises(M.MachOError, match="not a size"):
+        W._type_into_any(c, "switch")
+
+
+def test_ui_moves():
+    assert W._moves([("mov", "w2, #0x1f0"), ("str", "x8, [x20, #0x210]"), ("strb", "w8, [x20, #0x25b]"),
+                     ("bl", "#0x900000")]) == {0x1f0}
+    assert W._moves([("mov", "w2, #0x478"), ("str", "x8, [x1, #0x248]"), ("b", "#0x900000")]) == {0x478}
+    assert W._moves([("mov", "w2, #0x1f0"), ("mov", "x2, #-2"), ("bl", "#0x900000")]) == set()
+    assert W._moves([("mov", "w2, #0x1f0"), ("ret", ""), ("bl", "#0x900000")]) == set()
+
+
+def style_accessor(box):
+    return (0x44, [("stp", "x29, x30, [sp, #-0x10]!"), ("mov", "x29, sp"), ("ldr", "x8, [x0]"),
+                   ("cbz", "x8, #0x18"), ("ldr", "x8, [x0, #8]"), ("ldr", f"x0, [x8, #{box:#x}]"),
+                   ("ldp", "x29, x30, [sp], #0x10"), ("ret", "")])
+
+
+def test_ui_style_mut():
+    funcs = {0x1000: style_accessor(0x448), 0x2000: style_accessor(0x300),
+             **callers(0x1000, 120, 0x100000), **callers(0x2000, 30, 0x200000)}
+    c = UiFake(funcs)
+    assert W.ui_style_mut(c) == 0x1000 and c.memo["win:style_box"] == 0x448
+    c = UiFake({**funcs, **callers(0x2000, 50, 0x300000)})   # 120 against 80: not 2x
+    with pytest.raises(M.MachOError, match="ui_style_mut"):
+        W.ui_style_mut(c)
+
+
+def div_new(size):
+    return (0x13c, [("mov", f"w0, #{size:#x}"), ("mov", "w1, #8"), ("bl", "#0x5000"), ("mov", f"w2, #{size:#x}"),
+                    ("mov", "x0, x21"), ("bl", "#0x900000"), ("ret", "")])
+
+
+def test_ui_interactivity(monkeypatch):
+    funcs = {0x1000: div_new(0x4f8), 0x2000: div_new(0x400), **callers(0x1000, 5200, 0x1000000),
+             **callers(0x2000, 100, 0x2000000)}
+    c = UiFake(funcs)
+    monkeypatch.setattr(W, "_movz_w0_funcs", lambda c, lo, hi: {(0x1000, 0x4f8), (0x2000, 0x400)})
+    assert W._interactivity(c) == (0x1000, 0x4f8)
+    funcs[0x1000] = (0x13c, [("mov", "w0, #0x4f8"), ("mov", "w1, #8"), ("bl", "#0x5000"), ("mov", "w2, #0x4f0"),
+                             ("bl", "#0x900000")])   # moves another size than it allocates
+    with pytest.raises(M.MachOError, match="Div::new"):
+        W._interactivity(UiFake(funcs))
+
+
+FORMS = "external/x/discord-desktop-kit/src\\forms.rs"
+DIV, SPACING = 0x5000, 0x6000
+
+
+def sizes_memo(c, **extra):
+    c.memo["win:ui_sizes"] = {"div": DIV, "interactivity": 0x4f8, "style_box": 0x448, "switch": 0x260,
+                              "button": 0x360, "select": 0x478, "text_input": 0x310, **extra}
+    return c
+
+
+def row(spacing=SPACING, path=FORMS, size=0x260):
+    return (0xbc, [("bl", f"#{DIV:#x}"), ("bl", "#0x7000"), ("bl", "#0x7100"), ("bl", f"#{spacing:#x}"),
+                   ("bl", "#0x7200"), ("mov", f"w2, #{size:#x}"), ("bl", "#0x900000"), ("bl", "#0x7300"), ("ret", "")])
+
+
+SPACING_OPS = (0x28, [("adrp", "x8, #0x1000"), ("ldr", "x9, [x18, #0x58]"), ("and", "w10, w0, #0xff"),
+                      ("ldr", "w8, [x8, #0xf70]"), ("ucvtf", "s0, w10"), ("ldr", "s1, [x8, #0xa4]"),
+                      ("fmul", "s0, s1, s0"), ("ret", "")])
+
+
+def test_ui_switch_row():
+    funcs = {0x1000: row(), 0x2000: row(path=None), 0x3000: row(size=0x258), SPACING: SPACING_OPS,
+             0x6100: (0x28, SPACING_OPS[1][:4] + [("ret", "")])}
+    c = sizes_memo(UiFake(funcs, paths={0x1000: [FORMS], 0x2000: ["src\\other.rs"], 0x3000: [FORMS]}))
+    assert W.ui_switch_row(c) == 0x1000 and c.memo["fn:ui_switch_row"] == 0x1000
+    funcs[0x1000] = row(spacing=0x6100)   # its 4th call doesn't scale
+    c = sizes_memo(UiFake(funcs, paths={0x1000: [FORMS]}))
+    with pytest.raises(M.MachOError, match="ui_switch_row"):
+        W.ui_switch_row(c)
+
+
+def switch_new(checked=0x258, two=0x25b, slot=0x248, inner=0x1f0):
+    return (0x130, [("mov", "x20, x8"), ("mov", "w8, #0x18"), ("mov", "w21, w2"), ("strb", "w8, [x19, #0x10]"),
+                    ("stp", "x0, x1, [x19, #0x18]"), ("bl", "#0x7000"), ("mov", f"w2, #{inner:#x}"),
+                    ("add", "x8, x20, #0x259"), ("mov", "w8, #2"), ("strb", f"w21, [x20, #{checked:#x}]"),
+                    ("strb", f"w8, [x20, #{two:#x}]"), ("str", f"xzr, [x20, #{slot:#x}]"), ("bl", "#0x900000"),
+                    ("ret", "")])
+
+
+def test_ui_switch_new():
+    funcs = {0x1000: switch_new(), **callers(0x1000, 40, 0x100000)}
+    c = sizes_memo(UiFake(funcs))
+    assert W._switch_new(c) == {"fn": 0x1000, "checked": 0x258, "inner": 0x1f0, "slot": 0x248}
+    assert c.memo["sizes"]["switch_inner"] == 0x1f0
+    for bad in (switch_new(two=0x25a), switch_new(slot=0x240), switch_new(inner=0x250)):
+        with pytest.raises(M.MachOError, match="ui_switch_new"):
+            W._switch_new(sizes_memo(UiFake({0x1000: bad, **callers(0x1000, 40, 0x100000)})))
+    funcs[0x2000] = switch_new(inner=0x1e8)   # another copy, another layout
+    with pytest.raises(M.MachOError, match="different layouts"):
+        W._switch_new(sizes_memo(UiFake({**funcs, **callers(0x2000, 5, 0x200000)})))
+
+
+def button_new(tag=0x18, label=0x1e0, call=False):
+    return (0x11c, [("ldr", "q0, [x2]"), ("ldr", "x11, [x2, #0x10]"), ("mov", f"w9, #{tag:#x}"),
+                    ("str", f"q0, [x8, #{label:#x}]"), ("str", "x11, [x8, #0x1f0]"), ("strb", "w9, [x8, #0x1c0]"),
+                    ("stp", "x0, x1, [x8, #0x1c8]"), *([("bl", "#0x7000")] if call else []), ("ret", "")])
+
+
+def test_ui_button_new():
+    funcs = {0x1000: button_new(), 0x2000: button_new(), **callers(0x1000, 900, 0x1000000), **callers(0x2000, 10, 0x2000000)}
+    c = sizes_memo(UiFake(funcs))
+    assert W._button_new(c) == {"fn": 0x1000, "id": 0x1c0, "label": 0x1e0}
+    for bad in (button_new(tag=0x17), button_new(label=0x350), button_new(call=True)):
+        with pytest.raises(M.MachOError, match="ui_button_new"):
+            W._button_new(sizes_memo(UiFake({0x1000: bad, **callers(0x1000, 900, 0x1000000)})))
+
+
+def scroll(acc, off=0x3c8, cmp="w8, #0xff"):
+    return (0x100, [("bl", f"#{acc:#x}"), ("ldrb", f"w8, [x0, #{off:#x}]"), ("cmp", cmp), ("ret", "")])
+
+
+ACC = (0x44, [("ldr", "x8, [x0]"), ("cbz", "x8, #8"), ("ldr", "x0, [x0, #8]"), ("ret", "")])
+
+
+def test_ui_element_id():
+    c = sizes_memo(UiFake({0x1000: scroll(0x9000), 0x2000: scroll(0x9000), 0x9000: ACC}, refs={"mana-scroll": [0x1000, 0x2000]}))
+    assert W._element_id(c) == 0x3c8
+    for funcs, what in (({0x1000: scroll(0x9000), 0x2000: scroll(0x9100), 0x9000: ACC, 0x9100: ACC}, "accessor"),
+                        ({0x1000: scroll(0x9000), 0x2000: scroll(0x9000, off=0x3d0), 0x9000: ACC}, "mana-scroll"),
+                        ({0x1000: scroll(0x9000, off=0x440), 0x9000: ACC}, "may write"),
+                        ({0x1000: scroll(0x9000), 0x9000: (8, [("ldr", "x0, [x0, #0x10]"), ("ret", "")])}, "not the Interactivity")):
+        c = sizes_memo(UiFake(funcs, refs={"mana-scroll": [f for f in funcs if f < 0x9000]}))
+        with pytest.raises(M.MachOError, match=what):
+            W._element_id(c)
+
+
+def test_ui_child_str(monkeypatch):
+    PUSH, DIVANY, STRANY, CONV = 0x8000, 0x8100, 0x8200, 0x8300
+    kid = lambda *pre: (0x80, [*(("bl", f"#{t:#x}") for t in pre), ("bl", f"#{PUSH:#x}"), ("str", "x8, [x19, #0x80]")])
+    funcs = {0x1000: kid(STRANY), 0x1100: kid(STRANY), 0x2000: kid(CONV, STRANY), 0x3000: kid(DIVANY),
+             STRANY: (0x40, [("ldr", "x9, [x0, #0x10]"), ("ret", "")]),
+             **callers(0x1000, 60, 0x100000), **callers(0x1100, 5, 0x200000)}
+    c = UiFake(funcs)
+    monkeypatch.setattr(W, "ui_switch_row", lambda c: 0)
+    monkeypatch.setattr(W.U, "_push", lambda c: (PUSH, []))
+    monkeypatch.setattr(W.U, "_children", lambda c: {STRANY: [0x1000, 0x1100], CONV: [0x2000], DIVANY: [0x3000]})
+    monkeypatch.setattr(W.U, "ui_div_into_any", lambda c: DIVANY)
+    assert W.ui_child_str(c) == 0x1000
+    monkeypatch.setattr(W.U, "_children", lambda c: {STRANY: [0x1000], DIVANY: [0x3000]})   # no child::<String>
+    with pytest.raises(M.MachOError, match="SharedString"):
+        W.ui_child_str(c)

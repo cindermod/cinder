@@ -730,11 +730,21 @@ UI_INTO_ANY_MAX = 0xa0                  # AnyElement::new::<T>: 0x84-0x88 bytes 
 _MOVW = re.compile(r"^w(\d+), #(0x[0-9a-f]+|\d+)$")
 
 
-def _moves(ops):
-    """Sizes moved by memcpy: `mov w2, #size` with a bl in the next 3 instructions (the mac's
-    memcpy_sizes wants it right before the bl; here x0 is often set in between)."""
-    return {_imm_of(o) for k, (m, o) in enumerate(ops) if m == "mov" and o.startswith("w2, #")
-            and any(x == "bl" for x, _ in ops[k + 1:k + 4])}
+def _moves(ops, reach=12):
+    """Sizes moved by memcpy: `mov w2, #size` and then a bl (or a tail call, b) within `reach`
+    instructions that don't set x2 again (the mac's memcpy_sizes wants it right before the bl;
+    here other stores are often scheduled in between)."""
+    out = set()
+    for k, (m, o) in enumerate(ops):
+        if m != "mov" or not o.startswith("w2, #"):
+            continue
+        for x, y in ops[k + 1:k + 1 + reach]:
+            if x in ("bl", "b") and y.startswith("#"):
+                out.add(_imm_of(o))
+                break
+            if y.startswith(("w2, ", "x2, ")) or x in ("ret", "br", "blr"):
+                break
+    return out
 
 
 def _type_into_any(c, key):
@@ -760,26 +770,31 @@ def _type_into_any(c, key):
 def _interactivity(c):
     """(Div::new, size of its boxed Interactivity): the most called function (over 5000 calls, 3x the
     next) that allocates `mov w0, #S; mov w1, #8; bl` and moves the same S in (`mov w2, #S; bl`)."""
-    w = c.img.text
-    at = np.nonzero((w & np.uint32(0xFFE0001F)) == np.uint32(0x52800000))[0]   # movz w0, #imm
-    imms = (w[at] >> 5) & 0xFFFF
-    keep = (imms >= 0x400) & (imms <= 0x800) & (imms % 8 == 0)
-    fs = set()
-    for i, imm in zip(at[keep].tolist(), imms[keep].tolist()):
-        try:
-            b, e = c.img.func_of(c.img.text_rva + 4 * i)
-        except M.MachOError:
-            continue
-        if e - b <= 0x200:
-            fs.add((b, int(imm)))
     scored = []
-    for f, imm in fs:
+    for f, imm in _movz_w0_funcs(c, 0x400, 0x800):
         ops = c.ops(f)
         alloc = any(ops[k] == ("mov", f"w0, #{imm:#x}") and ops[k + 1] == ("mov", "w1, #8")
                     for k in range(len(ops) - 1))
         if alloc and imm in _moves(ops):
             scored.append((c.ncallers(f), (f, imm)))
     return U._top(scored, "ui sizes: Div::new", ratio=3, floor=5000)
+
+
+def _movz_w0_funcs(c, lo, hi, maxsize=0x200):
+    """{(function, imm)}: the <= maxsize-byte functions with a `mov w0, #imm`, lo <= imm <= hi, imm % 8 == 0."""
+    w = c.img.text
+    at = np.nonzero((w & np.uint32(0xFFE0001F)) == np.uint32(0x52800000))[0]   # movz w0, #imm
+    imms = (w[at] >> 5) & 0xFFFF
+    keep = (imms >= lo) & (imms <= hi) & (imms % 8 == 0)
+    fs = set()
+    for i, imm in zip(at[keep].tolist(), imms[keep].tolist()):
+        try:
+            b, e = c.img.func_of(c.img.text_rva + 4 * i)
+        except M.MachOError:
+            continue
+        if e - b <= maxsize:
+            fs.add((b, int(imm)))
+    return fs
 
 
 def ui_style_mut(c):
@@ -871,6 +886,244 @@ def ui_switch_row(c):
     return c.memo[key]
 
 
+_STRB_REG = re.compile(r"^w(\d+|zr), \[x(\d+), #(0x[0-9a-f]+|\d+)\]$")
+
+
+def _switch_new(c):
+    """{"fn", "checked", "inner", "slot"}: Switch::new(id: x0 ptr, x1 len, checked: w2, out: x8). The
+    Switch's last field block, as on x64: `checked` (w2, kept in a callee-saved register) stored at C
+    with (C + 4 + 7) & ~7 = the Switch's size, C + 3 set to 2, the on_change slot C - 0x10 cleared,
+    the inner part moved in (`mov w2, #inner; bl memcpy`, inner <= slot), the id built from x0/x1
+    (`stp x0, x1, [xN, #..]` with the 0x18 tag). The most called (over 20 calls) of those."""
+    key = "win:switch_new"
+    if key in c.memo:
+        return c.memo[key]
+    size = _ui_sizes(c)["switch"]
+    found = {}
+    for C in range(size - 0x10, size - 3):
+        if (C + 4 + 7) & ~7 != size:
+            continue
+        for f in c.scan(0xFFFFFC00, 0x39000000 | C << 10, maxsize=0x200):
+            ops = c.ops(f)
+            if not any(m == "stp" and re.match(r"^x0, x1, \[x\d+, #(0x[0-9a-f]+|\d+)\]$", o) for m, o in ops[:24]):
+                continue
+            saved = {o.split(", ")[0][1:] for m, o in ops if m == "mov" and re.match(r"^w(19|2[0-8]), w2$", o)}
+            stores = {}
+            for k, (m, o) in enumerate(ops):
+                mm = _STRB_REG.match(o) if m == "strb" else None
+                if mm:
+                    stores.setdefault((mm.group(2), int(mm.group(3), 0)), set()).add((mm.group(1), _const_w(ops, k, mm.group(1))))
+            for (base, off), vals in stores.items():
+                if off != C or not any(r in saved for r, _ in vals):
+                    continue
+                if not any(v == 2 for _, v in stores.get((base, C + 3), ())):
+                    continue
+                if (m_o := ("str", f"xzr, [x{base}, #{C - 0x10:#x}]")) not in ops:
+                    continue
+                inner = sorted(s for s in _moves(ops) if 0x100 <= s <= C - 0x10)
+                if len(inner) == 1:
+                    found[f] = {"fn": f, "checked": C, "inner": inner[0], "slot": C - 0x10}
+    if not found:
+        raise M.MachOError(f"ui_switch_new: no Switch::new writing a {size:#x}-byte Switch")
+    layouts = {(v["checked"], v["inner"], v["slot"]) for v in found.values()}
+    if len(layouts) != 1:
+        raise M.MachOError(f"ui_switch_new: copies write different layouts {sorted(layouts)}")
+    f = U._top([(c.ncallers(f), f) for f in found], "ui_switch_new", ratio=2, floor=20)
+    c.memo[key] = found[f]
+    sizes = dict(c.memo.get("sizes", {}))
+    sizes["switch_inner"] = found[f]["inner"]
+    c.memo["sizes"] = sizes
+    return found[f]
+
+
+def _const_w(ops, k, reg):
+    """The constant in w<reg> at ops[k] (the last `mov wR, #imm` before it, wzr = 0), else None."""
+    if reg == "zr":
+        return 0
+    for m, o in reversed(ops[:k]):
+        if o.startswith(f"w{reg}, ") or o.startswith(f"x{reg}, "):
+            mm = _MOVW.match(o)
+            return int(mm.group(2), 0) & 0xFFFFFFFF if m == "mov" and mm and mm.group(1) == reg else None
+    return None
+
+
+def _switch_inner(c, pred, what):
+    """A setter on the Switch's inner part (out: x8, inner: x0, arg: x1) that moves the whole inner
+    part to out (`mov w2, #inner`): of those matching pred(first 24 ops), the one with the most call
+    sites that move a whole Switch soon after (`mov w2, #size` within 0x80 bytes): the mac's, with
+    this build's sizes."""
+    inner, size = _switch_new(c)["inner"], _ui_sizes(c)["switch"]
+    fs = c.scan(0xFFFFFFFF, 0x52800002 | inner << 5, maxsize=0x200)
+    scored = []
+    for f in fs:
+        if not pred(c.ops(f)[:24]):
+            continue
+        n = 0
+        for s in c.sites(f):
+            if any(x.mnemonic == "mov" and x.op_str == f"w2, #{size:#x}" for x in c.img.disasm(s, s + 0x80)):
+                n += 1
+        scored.append((n, f))
+    return U._top(scored, what, ratio=2, floor=10)
+
+
+def ui_switch_inner_label(c):
+    """Switch inner label setter: checks the old Option<SharedString> at inner+0x98 first
+    (`ldrb wN, [x0, #0x98]!`, as on the mac)."""
+    return _switch_inner(c, lambda ops: any(m == "ldrb" and o.endswith(", #0x98]!") for m, o in ops),
+                         "ui_switch_inner_label")
+
+
+def ui_switch_inner_description(c):
+    """Switch inner description setter: inner+0xb0 (`add x0, x0, #0xb0`, as on the mac)."""
+    return _switch_inner(c, lambda ops: ("add", "x0, x0, #0xb0") in ops, "ui_switch_inner_description")
+
+
+def _button_new(c):
+    """{"fn", "id", "label"}: Button::new(id: x0 ptr, x1 len, label: x2 = &SharedString, out: x8), a
+    leaf (no calls): the id SharedString built in place (`strb wN, [x8, #T]` with N = 0x18, then
+    `stp x0, x1, [x8, #T + 8]`) and the label copied from [x2] (`ldr qA, [x2]`, `str qA, [x8, #L]`),
+    both inside the Button. The most called (over 200 calls, 3x the next) of those."""
+    key = "win:button_new"
+    if key in c.memo:
+        return c.memo[key]
+    size = _ui_sizes(c)["button"]
+    found = {}
+    for T in range(0x100, size - 0x18, 8):
+        v = 0xA9000000 | ((T + 8) // 8) << 15 | 1 << 10 | 8 << 5   # stp x0, x1, [x8, #T + 8]
+        for f in c.scan(0xFFFFFFFF, v, maxsize=0x200):
+            ops = c.ops(f)
+            if any(m in ("bl", "blr") for m, _ in ops):
+                continue
+            tag = any(m == "strb" and (mm := _STRB_REG.match(o)) and mm.group(2) == "8" and int(mm.group(3), 0) == T
+                      and _const_w(ops, k, mm.group(1)) == 0x18 for k, (m, o) in enumerate(ops))
+            q = {o.split(",")[0] for m, o in ops if m == "ldr" and re.match(r"^q\d+, \[x2\]$", o)}
+            labels = {int(mm.group(2), 0) for m, o in ops if m == "str" and (mm := re.match(r"^(q\d+), \[x8, #(0x[0-9a-f]+)\]$", o))
+                      and mm.group(1) in q}
+            if tag and len(labels) == 1 and next(iter(labels)) + 0x18 <= size:
+                found[f] = {"fn": f, "id": T, "label": labels.pop()}
+    f = U._top([(c.ncallers(f), f) for f in found], "ui_button_new", ratio=3, floor=200)
+    c.memo[key] = found[f]
+    return found[f]
+
+
+def ui_button_new(c):
+    """Button::new (see _button_new); put where the mac's _button_style looks it up."""
+    return _button_new(c)["fn"]
+
+
+def _rc_slot(c, size, what):
+    """The Rc<dyn Fn> callback slot Phoenix's setters fill most often on a value of `size` bytes:
+    `stp xP, xV, [xR, #X]` (or `str xP, [xR, #X]` and `str xV, [xR, #X + 8]`) with xV the vtable
+    (`adrp xV; add xV, xV, #lo`), at most 64 instructions before the value is moved on (`mov w2,
+    #size`; the stores sit in the closure's own block, the move after it). The most common X (over
+    20 setters, 4x the next), with X + 16 <= size."""
+    w = c.img.text
+    sites = np.nonzero(w == np.uint32(0x52800002 | size << 5))[0]
+    counts = {}
+    for i in sites.tolist():
+        at = c.img.text_rva + 4 * i
+        ins = c.img.disasm(at - 0x100, at)
+        vt = set()
+        pair = {}
+        hit = set()
+        for k, x in enumerate(ins):
+            o = x.op_str
+            if x.mnemonic == "add" and k and ins[k - 1].mnemonic == "adrp" and re.match(r"^(x\d+), \1, #", o) \
+                    and ins[k - 1].op_str.startswith(o.split(",")[0] + ", "):
+                vt.add(o.split(",")[0])
+                continue
+            mm = re.match(r"^(x\d+), (x\d+), \[(x\d+), #(0x[0-9a-f]+|\d+)\]$", o) if x.mnemonic == "stp" else None
+            if mm and mm.group(2) in vt:
+                hit.add(int(mm.group(4), 0))
+                continue
+            mm = re.match(r"^(x\d+), \[(x\d+), #(0x[0-9a-f]+|\d+)\]$", o) if x.mnemonic == "str" else None
+            if mm:
+                off = int(mm.group(3), 0)
+                pair[(mm.group(2), off)] = mm.group(1)
+                if mm.group(1) in vt and (mm.group(2), off - 8) in pair:
+                    hit.add(off - 8)
+        for X in hit:
+            if X + 16 <= size:
+                counts[X] = counts.get(X, 0) + 1
+    if not counts:
+        raise M.MachOError(f"{what}: no Rc setter on a {size:#x}-byte value")
+    (slot, n), *rest = sorted(counts.items(), key=lambda kv: -kv[1])[:2]
+    if n < 20 or (rest and rest[0][1] * 4 > n):
+        raise M.MachOError(f"{what}: slot {slot:#x} ({n} setters) is not clear" + (f" ({rest[0][0]:#x}: {rest[0][1]})" if rest else ""))
+    return slot
+
+
+def ui_fields(c, out, problems):
+    """The native pages' fields into out (each one proven, else left out with its reason in problems)."""
+    steps = [
+        ("ui_style_box", lambda: _ui_sizes(c)["style_box"]),
+        ("ui_switch_size", lambda: _ui_sizes(c)["switch"]),
+        ("ui_switch_inner", lambda: _switch_new(c)["inner"]),
+        ("ui_switch_slot", lambda: _switch_new(c)["slot"]),
+        ("ui_button_size", lambda: _ui_sizes(c)["button"]),
+        ("ui_button_slot", lambda: _rc_slot(c, _ui_sizes(c)["button"], "ui_button_slot")),
+        ("ui_select_size", lambda: _ui_sizes(c)["select"]),
+        ("ui_select_slot", lambda: _rc_slot(c, _ui_sizes(c)["select"], "ui_select_slot")),
+        ("ui_text_input_size", lambda: _ui_sizes(c)["text_input"]),
+        ("ui_element_id", lambda: _element_id(c)),
+    ]
+    for name, fn in steps:
+        try:
+            out[name] = int(fn())
+        except M.MachOError as e:
+            problems.append(f"fields: win arm64: {name}: {e}")
+    return out
+
+
+def ui_child_str(c):
+    """Div::child::<SharedString>, as phxpatch finds it on Linux: Div::child::<String> converts the
+    String first, so its calls before the push are (conversion, SharedString's into_any); the one
+    such into_any (not Div's) is SharedString's, and child_str the most called copy whose only call
+    before the push is it."""
+    ui_switch_row(c)
+    push, thunks = U._push(c)
+    stops = {push, *thunks}
+    pre = {}
+    for copies in U._children(c).values():
+        for f in copies:
+            cs = c.calls(f)
+            k = next((i for i, t in enumerate(cs) if t in stops), None)
+            if k:
+                pre[f] = tuple(cs[:k])
+    div_any = U.ui_div_into_any(c)
+    str_any = _one({p[-1] for p in pre.values() if len(p) == 2 and p[-1] != div_any},
+                   "ui_child_str (into_any of a SharedString)")
+    if U._is_identity(c, str_any):
+        raise M.MachOError(f"ui_child_str: {str_any:#x} is AnyElement's identity move")
+    return U._top([(c.ncallers(f), f) for f, p in pre.items() if p == (str_any,)], "ui_child_str", floor=50)
+
+
+def _element_id(c):
+    """Interactivity's element_id (Option<ElementId>, 0xff = None), as phxpatch's _win_element_id:
+    mana's Scroll names its div "mana-scroll" when it has no id: each function referencing that
+    string calls the Interactivity accessor and tests `ldrb wN, [x0, #X]; cmp wN, #0xff` right after.
+    One accessor (it returns [div + 8]: `ldr x0, [x0, #8]`), one X, inside the Interactivity and
+    clear of the style box (the runtime writes 0x20 bytes there)."""
+    offs, accessors = set(), set()
+    for f in c.funcs_ref("mana-scroll"):
+        ins = c.ins(f)
+        for k, x in enumerate(ins[:-2]):
+            m = re.match(r"^w(\d+), \[x0, #(0x[0-9a-f]+)\]$", ins[k + 1].op_str)
+            if x.mnemonic == "bl" and ins[k + 1].mnemonic == "ldrb" and m and \
+                    (ins[k + 2].mnemonic, ins[k + 2].op_str) == ("cmp", f"w{m.group(1)}, #0xff"):
+                accessors.add(c.resolve(int(x.op_str[1:], 16)))
+                offs.add(int(m.group(2), 16))
+                break
+    acc = _one(accessors, "ui_element_id (the accessor the mana-scroll functions call)")
+    if ("ldr", "x0, [x0, #8]") not in c.ops(acc) or ("ret", "") not in c.ops(acc):
+        raise M.MachOError(f"ui_element_id: {acc:#x} is not the Interactivity accessor")
+    off = _one(offs, "ui_element_id (mana-scroll)")
+    sz = _ui_sizes(c)
+    if not 0x100 <= off <= sz["interactivity"] - 0x20 or not (off + 0x20 <= sz["style_box"] or off >= sz["style_box"] + 8):
+        raise M.MachOError(f"ui_element_id: {off:#x} is not a place the runtime may write 0x20 bytes")
+    return off
+
+
 def _child_typed(key):
     """Div::child::<T> for a T found by its type name (UI_TYPES): the most called Div::child copy
     (the mac's _children: into_any, push, the Div moved) whose into_any is T's AnyElement::new."""
@@ -919,17 +1172,16 @@ UI_LOCATORS = {
     "ui_spacing": _ui(U.ui_spacing),
     "ui_div_into_any": _ui(U.ui_div_into_any),
     "ui_child_div": _ui(U.ui_child_div),
-    "ui_child_str": _ui(U.ui_child_str),
+    "ui_child_str": ui_child_str,
     "ui_child_any": _ui(U.ui_child_any),
     "ui_child_button": _child_typed("button"),
     "ui_child_text_input": _child_typed("text_input"),
-    "ui_child_switch": _child_typed("switch"),
     "ui_select_into_any": lambda c: _ui_sizes(c)["select_into_any"],
     "ui_deferred_into_any": _ui(U.ui_deferred_into_any),
-    "ui_switch_new": _ui_soft(U.ui_switch_new),
-    "ui_switch_inner_label": _ui_soft(U.ui_switch_inner_label),
-    "ui_switch_inner_description": _ui_soft(U.ui_switch_inner_description),
-    "ui_button_new": _ui_soft(U.ui_button_new),
+    "ui_switch_new": lambda c: _switch_new(c)["fn"],
+    "ui_switch_inner_label": ui_switch_inner_label,
+    "ui_switch_inner_description": ui_switch_inner_description,
+    "ui_button_new": ui_button_new,
     "ui_select_new": _ui_soft(U.ui_select_new),
     "ui_select_label": _ui_soft(U.ui_select_label),
     "ui_select_value": _ui_soft(U.ui_select_value),
@@ -1179,6 +1431,7 @@ def fields(img, syms, problems):
             out["ws_message_tag"] = ws_message_tag(c, ws)
         except M.MachOError as e:
             problems.append(f"fields: win arm64: {e}")
+    ui_fields(c, out, problems)     # the native pages' sizes, slots and offsets
     if "settings_page_dispatch_table" in syms:     # what the runtime writes into it: u8 or u16 entries
         try:
             out["settings_jump_width"] = _dispatch(c)[3]
