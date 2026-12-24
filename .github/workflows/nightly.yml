@@ -68,6 +68,11 @@ jobs:
         run: bash runtime/platform/mac/build.sh
       - name: Every test for this system
         run: python tools/checks.py run --all --only ${{ matrix.only }} --within 85
+      - name: The ARM64 test programs, built for ARM64 and run
+        # The tests above run there as x64 programs. Only the programs' names, results and failed checks reach the log.
+        if: matrix.name == 'windows-arm64' && !cancelled()
+        timeout-minutes: 20
+        run: python runtime/test/arm64_programs.py
       - name: Dry runs of install.sh
         if: runner.os == 'Linux'
         run: |
