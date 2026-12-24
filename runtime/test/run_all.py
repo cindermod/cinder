@@ -36,6 +36,7 @@ VM = {
     T + "data_dir_test": "makes and deletes folders and a junction in the temporary folder",
     T + "display_name_test": "makes and deletes a folder in the temporary folder",
     T + "minhook_detours_test": "a stress test: changes its own code while other threads run it",
+    T + "minhook_far_test": "changes its own code; ARM64 only (an x64 machine only builds it)",
     T + "settings_test": "writes and deletes many settings files",
     I + "kept_test": "makes and deletes folders in the temporary folder",
     I + "newest_test": "makes and deletes folders in the temporary folder",
@@ -55,6 +56,7 @@ PROGRAMS = {
     LOGGER: L + "logger_test.exe", SETTINGS_UI: T + "settings_ui_test.exe",
     T + "broken_test": "runtime/out/broken_test_*/broken_test.exe",
     T + "minhook_detours_test": "runtime/out/mhd/minhook_detours_test.exe",
+    T + "minhook_far_test": "runtime/out/mhf-arm64/minhook_far_test.exe",
     I + "kept_test": None, I + "newest_test": None, I + "pe_test": None, I + "phoenix_test": None, I + "wait_test": None,
 }
 # No Windows script: NAME.sh runs them on Linux (CI: every runtime/test/*.sh) or, fetch_mac_test, on a Mac.

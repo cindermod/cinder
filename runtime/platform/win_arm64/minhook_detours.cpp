@@ -22,6 +22,16 @@
 // x64). Page 0 holds the cells (RW). Each hook gets one fresh page of its own for its gate and its
 // trampoline, written while it is new, made executable once and never written again: threads run
 // through other hooks' gates at any time, so no page in use ever loses its execute right.
+//
+// The far patch (ARM64 only): an image bigger than 128 MB leaves no free memory within a branch's
+// reach of a function deep inside it (Phoenix's Discord.exe for ARM64 is 491 MB, every hooked
+// function more than 128 MB from both of its ends: no 64 KB block in reach, MH_ERROR_MEMORY_ALLOC
+// for every hook). Then the target's first three instructions become adrp x16 / ldr x16 / br x16,
+// a jump through the hook's cell straight away (adrp reaches +-4 GB), as Detours patches ARM64. That
+// replaces three instructions instead of one, so far_ok() first makes sure it can: the function's
+// own code (from its .pdata entry, or up to the next function for a leaf without one) has no
+// direct branch into the second or third, neither of those two is a call (its return would land
+// there) or the function's end, and patch() never writes while a stopped thread is inside them.
 #include "MinHook.h"
 
 #include <windows.h>
@@ -51,10 +61,15 @@ constexpr size_t kMaxThreads = 4096;                          // more: the hook 
 constexpr ULONGLONG kBudgetMs = 2000;                         // list and stop, per stop (see patch())
 constexpr int kMaxBatch = 128;                                // targets written under one stop
 #if defined(_M_ARM64)
-constexpr size_t kPatch = 4;                                  // one instruction: b gate
+constexpr size_t kNear = 4;                                   // one instruction: b gate
+constexpr size_t kFar = 12;                                   // adrp x16, cell; ldr x16, [x16, cell]; br x16
+constexpr size_t kPatch = kFar;                               // the most bytes a patch replaces
 constexpr int64_t kReach = (128ll << 20) - (int64_t)kBlockSize;
+constexpr int64_t kFarReach = (4ll << 30) - 2 * (int64_t)kBlockSize;   // adrp: +-4 GB, page-rounded
+constexpr size_t kLeafScan = 0x4000;                          // a leaf's code, at most (far_ok())
 #elif defined(_M_X64)
-constexpr size_t kPatch = 5;                                  // jmp rel32 gate
+constexpr size_t kNear = 5;                                   // jmp rel32 gate
+constexpr size_t kPatch = kNear;                              // (no far patch on x64)
 constexpr int64_t kReach = (2ll << 30) - (int64_t)kBlockSize;
 #else
 #error minhook_detours.cpp: ARM64 (or x64 for its test) only
@@ -71,8 +86,9 @@ struct Hook {
     void* real = nullptr;                         // the trampoline: the original function
     void* volatile* cell = nullptr;
     void* gate = nullptr;
-    uint8_t saved[kPatch] = {};                   // the target's bytes the patch replaced
-    uint8_t branch[kPatch] = {};                  // the patch: a branch to the gate
+    size_t len = kNear;                           // the patch's bytes: kNear, or kFar (ARM64's far patch)
+    uint8_t saved[kPatch] = {};                   // the target's bytes the patch replaced (len of them)
+    uint8_t branch[kPatch] = {};                  // the patch: a branch to the gate, or the far jump
     bool patched = false;                         // the branch is in the target (first enable)
     bool enabled = false;
     bool queued = false, queue_enable = false;
@@ -94,6 +110,7 @@ bool g_told_spent = false;
 struct Write {
     uint8_t* target;
     const uint8_t* bytes;
+    size_t len;                                   // kNear, or kFar (ARM64)
 };
 
 bool executable(void* p) {
@@ -102,19 +119,19 @@ bool executable(void* p) {
     return (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
 }
 
-bool in_reach(const void* a, const void* b) {
+bool in_reach(const void* a, const void* b, int64_t reach) {
     int64_t d = (int64_t)((const uint8_t*)a - (const uint8_t*)b);
-    return d < kReach && d > -kReach;
+    return d < reach && d > -reach;
 }
 
-// A new 64 KB block within reach of `to`, or nullptr. Free regions are searched as MinHook's
+// A new 64 KB block within `reach` of `to`, or nullptr. Free regions are searched as MinHook's
 // buffer.c does: from `to` downward, then upward, in allocation-granularity steps.
-uint8_t* alloc_block_near(const void* to) {
+uint8_t* alloc_block_near(const void* to, int64_t reach) {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     const uintptr_t gran = si.dwAllocationGranularity, o = (uintptr_t)to;
-    const uintptr_t lo = o > (uintptr_t)kReach + (uintptr_t)si.lpMinimumApplicationAddress ? o - (uintptr_t)kReach : (uintptr_t)si.lpMinimumApplicationAddress;
-    const uintptr_t hi = o < (uintptr_t)si.lpMaximumApplicationAddress - (uintptr_t)kReach ? o + (uintptr_t)kReach : (uintptr_t)si.lpMaximumApplicationAddress;
+    const uintptr_t lo = o > (uintptr_t)reach + (uintptr_t)si.lpMinimumApplicationAddress ? o - (uintptr_t)reach : (uintptr_t)si.lpMinimumApplicationAddress;
+    const uintptr_t hi = o < (uintptr_t)si.lpMaximumApplicationAddress - (uintptr_t)reach ? o + (uintptr_t)reach : (uintptr_t)si.lpMaximumApplicationAddress;
     auto take = [&](uintptr_t a) { return (uint8_t*)VirtualAlloc((void*)a, kBlockSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); };
     MEMORY_BASIC_INFORMATION mi;
     for (uintptr_t a = o - o % gran; a >= lo + gran;) {   // downward
@@ -138,13 +155,13 @@ uint8_t* alloc_block_near(const void* to) {
     return nullptr;
 }
 
-// A fresh hook page within reach of `target` and its cell, or false.
-bool take_page(const void* target, uint8_t** page, void* volatile** cell) {
+// A fresh hook page within `reach` of `target` and its cell, or false.
+bool take_page(const void* target, int64_t reach, uint8_t** page, void* volatile** cell) {
     Block* b = nullptr;
     for (Block& x : g_blocks)
-        if (x.used < kHookPages && in_reach(x.base, target) && in_reach(x.base + kBlockSize, target)) { b = &x; break; }
+        if (x.used < kHookPages && in_reach(x.base, target, reach) && in_reach(x.base + kBlockSize, target, reach)) { b = &x; break; }
     if (!b) {
-        uint8_t* mem = alloc_block_near(target);
+        uint8_t* mem = alloc_block_near(target, reach);
         if (!mem) return false;
         g_blocks.push_back({mem, 0});
         b = &g_blocks.back();
@@ -172,12 +189,13 @@ size_t write_gate(uint8_t* code, void* volatile* cell) {
 #endif
 }
 
-// The trampoline at `code`: the instructions the patch replaces (relocated by Detours), then a jump
-// back to the first one after them. Bytes written, or 0 if the target can't be patched.
-size_t write_trampoline(uint8_t* code, uint8_t* target) {
+// The trampoline at `code`: the instructions the patch replaces (its first `len` bytes, relocated by
+// Detours), then a jump back to the first one after them. Bytes written, or 0 if the target can't be
+// patched.
+size_t write_trampoline(uint8_t* code, uint8_t* target, size_t len) {
     uint8_t* dst = code;
     uint8_t* src = target;
-    while ((size_t)(src - target) < kPatch) {
+    while ((size_t)(src - target) < len) {
         void* jump_to = nullptr;
         LONG extra = 0;
         uint8_t* next = (uint8_t*)DetourCopyInstruction(dst, nullptr, src, &jump_to, &extra);
@@ -206,7 +224,7 @@ size_t write_trampoline(uint8_t* code, uint8_t* target) {
     return (size_t)(dst - code);
 }
 
-// The patch: a branch from the target to its gate.
+// The patch: a branch from the target to its gate (kNear bytes).
 void patch_bytes(uint8_t* out, const uint8_t* target, const uint8_t* gate) {
 #if defined(_M_ARM64)
     int64_t d = (int64_t)(gate - target) >> 2;
@@ -218,6 +236,101 @@ void patch_bytes(uint8_t* out, const uint8_t* target, const uint8_t* gate) {
     memcpy(out + 1, &d32, 4);
 #endif
 }
+
+#if defined(_M_ARM64)
+// The far patch (kFar bytes): a jump through the hook's cell, which must lie within kFarReach of the
+// target (adrp: +-1M pages). x16 is IP0, which a call may always lose (veneers use it); the gate
+// uses it too.
+void patch_far(uint8_t* out, const uint8_t* target, void* volatile* cell) {
+    int64_t pages = (int64_t)((uintptr_t)cell >> 12) - (int64_t)((uintptr_t)target >> 12);
+    uint32_t adrp = 0x90000010u | ((uint32_t)(pages & 3) << 29) | ((uint32_t)((pages >> 2) & 0x7FFFF) << 5);   // adrp x16, cell
+    uint32_t ldr = 0xF9400210u | ((uint32_t)(((uintptr_t)cell & 0xFFF) >> 3) << 10);   // ldr x16, [x16, #cell & 0xfff]
+    uint32_t br = 0xD61F0200u;                                                        // br x16
+    memcpy(out, &adrp, 4);
+    memcpy(out + 4, &ldr, 4);
+    memcpy(out + 8, &br, 4);
+}
+
+// Where a direct branch, call or adr at `pc` leads, or nullptr (any other instruction).
+const uint8_t* branch_dest(const uint8_t* pc, uint32_t w) {
+    auto sx = [](uint32_t v, int bits) { const int64_t m = (int64_t)1 << (bits - 1); return (int64_t)(v ^ (uint32_t)m) - m; };
+    if ((w & 0x7C000000u) == 0x14000000u) return pc + 4 * sx(w & 0x03FFFFFFu, 26);           // b, bl
+    if ((w & 0xFF000010u) == 0x54000000u) return pc + 4 * sx((w >> 5) & 0x7FFFFu, 19);       // b.cond
+    if ((w & 0x7E000000u) == 0x34000000u) return pc + 4 * sx((w >> 5) & 0x7FFFFu, 19);       // cbz, cbnz
+    if ((w & 0x7E000000u) == 0x36000000u) return pc + 4 * sx((w >> 5) & 0x3FFFu, 14);        // tbz, tbnz
+    if ((w & 0x9F000000u) == 0x10000000u)                                                     // adr
+        return pc + sx(((w >> 3) & 0x1FFFFCu) | ((w >> 29) & 3u), 21);
+    return nullptr;
+}
+
+// Whether `w` ends the code that runs on after it (ret, br, b, brk, udf), or is a call (bl, blr),
+// whose return would come back to the instruction after it.
+bool ends_or_calls(uint32_t w) {
+    if ((w & 0xFFFFFC1Fu) == 0xD65F0000u) return true;    // ret
+    if ((w & 0xFFFFFC1Fu) == 0xD61F0000u) return true;    // br
+    if ((w & 0xFFFFFC1Fu) == 0xD63F0000u) return true;    // blr
+    if ((w & 0x7C000000u) == 0x14000000u) return true;    // b, bl
+    if ((w & 0xFFE0001Fu) == 0xD4200000u) return true;    // brk
+    if ((w & 0xFFFF0000u) == 0x00000000u) return true;    // udf
+    return false;
+}
+
+// The code of the function `target` starts, as [*lo, *hi): from its .pdata entry when one starts
+// there; a leaf (no entry of its own) runs at most to the next function's entry, kLeafScan bytes
+// and the end of its memory region. false: a target inside another function's entry, or an entry
+// that can't be read (the far patch then isn't used).
+bool function_code(const uint8_t* target, const uint8_t** lo, const uint8_t** hi) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(target, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return false;
+    const uint8_t* region_end = (const uint8_t*)mbi.BaseAddress + mbi.RegionSize;
+    const uint8_t* end = region_end - target > (ptrdiff_t)kLeafScan ? target + kLeafScan : region_end;
+    HMODULE mod = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR)target, &mod) && mod) {
+        const uint8_t* base = (const uint8_t*)mod;
+        auto* nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
+        const uint64_t size = nt->OptionalHeader.SizeOfImage;
+        const IMAGE_DATA_DIRECTORY& ex = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+        const uint64_t rva = (uint64_t)(target - base);
+        if (ex.VirtualAddress && ex.Size >= 8 && (uint64_t)ex.VirtualAddress + ex.Size <= size) {
+            const DWORD* e = (const DWORD*)(base + ex.VirtualAddress);   // {BeginAddress, UnwindData}, sorted
+            const size_t n = ex.Size / 8;
+            size_t a = 0, b = n;
+            while (a < b) { size_t m = (a + b) / 2; if (e[2 * m] <= rva) a = m + 1; else b = m; }   // a: first entry past rva
+            if (a > 0) {
+                const DWORD begin = e[2 * (a - 1)], unwind = e[2 * (a - 1) + 1];
+                uint64_t len = 0;
+                if (unwind & 3) len = (uint64_t)((unwind >> 2) & 0x7FF) * 4;   // packed
+                else if ((uint64_t)unwind + 4 <= size) len = (uint64_t)(*(const DWORD*)(base + unwind) & 0x3FFFF) * 4;
+                else return false;
+                if (begin == rva) { *lo = target; *hi = target + len; return len > 0; }
+                if (rva < (uint64_t)begin + len) return false;             // inside another function
+            }
+            if (a < n && base + e[2 * a] < end) end = base + e[2 * a];      // a leaf ends where the next one starts
+        }
+    }
+    *lo = target;
+    *hi = end;
+    return true;
+}
+
+// Whether the far patch may go over `target` (see the top of this file).
+bool far_ok(const uint8_t* target) {
+    const uint8_t *lo = nullptr, *hi = nullptr;
+    if (!function_code(target, &lo, &hi) || hi - lo < (ptrdiff_t)kFar) return false;
+    uint32_t w0, w1;
+    memcpy(&w0, target, 4);
+    memcpy(&w1, target + 4, 4);
+    if (ends_or_calls(w0) || ends_or_calls(w1)) return false;
+    for (const uint8_t* pc = lo; pc + 4 <= hi; pc += 4) {
+        uint32_t w;
+        memcpy(&w, pc, 4);
+        const uint8_t* d = branch_dest(pc, w);
+        if (d && d > target && d < target + kFar) return false;   // a way into the second or third
+    }
+    return true;
+}
+#endif
 
 // Why open_threads() or the stopping failed; patch() logs it once the threads run again.
 enum class ListError { none, too_many, no_list, not_opened, over_budget, no_context, not_stopped, spent };
@@ -267,7 +380,7 @@ int open_threads(ULONGLONG start, ULONGLONG budget, ListError* err) {
     return n;
 }
 
-// Writes each of count writes (kPatch bytes over its target, count <= kMaxBatch), the other threads stopped
+// Writes each of count writes (its len bytes over its target, count <= kMaxBatch), the other threads stopped
 // once for all of them: all are written, or none. Three phases:
 //
 // A. Everything that may allocate, take a lock or wait runs while every thread runs: the thread
@@ -291,10 +404,12 @@ int open_threads(ULONGLONG start, ULONGLONG budget, ListError* err) {
 //    instruction isn't). When a context can't be read, the thread must have ended (its handle is
 //    signalled); otherwise it isn't proven stopped, so nothing is written, all are resumed and the
 //    round counts as failed.
-//    On ARM64 each patch is one aligned instruction (MH_CreateHook refuses a target that isn't
-//    4-byte aligned), so no stopped thread can be halfway through it: nothing is moved. On x64
-//    (test host only) a thread whose RIP is inside any target's 5 bytes makes the round end without
-//    writing; it is tried again, at most kRounds times.
+//    On ARM64 a near patch is one aligned instruction (MH_CreateHook refuses a target that isn't
+//    4-byte aligned), so no stopped thread can be halfway through it: nothing is moved. A far patch
+//    is three: a stopped thread at the second or third (PC inside the 12 bytes, past the first)
+//    makes the round end without writing, as one inside a target's 5 bytes does on x64 (test host
+//    only); it is tried again, at most kRounds times. The three are written one by one, after every
+//    stopped thread is known to be outside them.
 // C. The pages' protection is set back and checked, the handles closed.
 //
 // Time: kBudgetMs counts from the start of the stop, for making the list and for stopping the
@@ -357,7 +472,7 @@ MH_STATUS patch(const Write* w, int count, bool* written) {
     for (int j = 0; j < count; j++) {
         uint8_t* first = (uint8_t*)((uintptr_t)w[j].target & ~(uintptr_t)(kPage - 1));
         add_page(first);
-        if ((size_t)(w[j].target + kPatch - first) > kPage) add_page(first + kPage);
+        if ((size_t)(w[j].target + w[j].len - first) > kPage) add_page(first + kPage);
     }
     for (int k = 0; k < np; k++)
         if (!VirtualProtect(pages[k], kPage, PAGE_EXECUTE_READWRITE, &old[k])) {
@@ -365,7 +480,7 @@ MH_STATUS patch(const Write* w, int count, bool* written) {
             return MH_ERROR_MEMORY_PROTECT;
         }
     for (int j = 0; j < count; j++)
-        for (size_t i = 0; i < kPatch; i++) ((volatile uint8_t*)w[j].target)[i] = w[j].target[i];   // private copy now
+        for (size_t i = 0; i < w[j].len; i++) ((volatile uint8_t*)w[j].target)[i] = w[j].target[i];   // private copy now
     MH_STATUS st = MH_UNKNOWN;
     ListError why = ListError::none;
     bool inside = false;
@@ -392,20 +507,25 @@ MH_STATUS patch(const Write* w, int count, bool* written) {
                 break;
             }
 #if defined(_M_X64)
-            for (int j = 0; j < count; j++)
-                if (ctx.Rip > (DWORD64)w[j].target && ctx.Rip < (DWORD64)w[j].target + kPatch) inside = true;
+            const DWORD64 pc = ctx.Rip;
+#else
+            const DWORD64 pc = ctx.Pc;
 #endif
+            for (int j = 0; j < count; j++)
+                if (pc > (DWORD64)w[j].target && pc < (DWORD64)w[j].target + w[j].len) inside = true;
         }
         if (why == ListError::none && !inside) {
             for (int j = 0; j < count; j++) {
 #if defined(_M_ARM64)
-                uint32_t insn;
-                memcpy(&insn, w[j].bytes, 4);
-                InterlockedExchange((volatile LONG*)w[j].target, (LONG)insn);   // one aligned store
+                for (size_t k = 0; k < w[j].len; k += 4) {    // near: one aligned store; far: three
+                    uint32_t insn;
+                    memcpy(&insn, w[j].bytes + k, 4);
+                    InterlockedExchange((volatile LONG*)(w[j].target + k), (LONG)insn);
+                }
 #else
-                memcpy(w[j].target, w[j].bytes, kPatch);
+                memcpy(w[j].target, w[j].bytes, w[j].len);
 #endif
-                FlushInstructionCache(GetCurrentProcess(), w[j].target, kPatch);
+                FlushInstructionCache(GetCurrentProcess(), w[j].target, w[j].len);
             }
             *written = true;
             st = MH_OK;
@@ -431,8 +551,8 @@ MH_STATUS patch(const Write* w, int count, bool* written) {
     return st;
 }
 
-MH_STATUS patch_one(uint8_t* target, const uint8_t* bytes, bool* written) {
-    const Write w{target, bytes};
+MH_STATUS patch_one(uint8_t* target, const uint8_t* bytes, size_t len, bool* written) {
+    const Write w{target, bytes, len};
     return patch(&w, 1, written);
 }
 
@@ -443,7 +563,7 @@ MH_STATUS patch_hooks(Hook** hs, size_t n) {
     std::vector<Write> w;
     std::vector<Hook*> of;
     for (size_t i = 0; i < n; i++)
-        if (!hs[i]->patched) { w.push_back({(uint8_t*)hs[i]->target, hs[i]->branch}); of.push_back(hs[i]); }
+        if (!hs[i]->patched) { w.push_back({(uint8_t*)hs[i]->target, hs[i]->branch, hs[i]->len}); of.push_back(hs[i]); }
     for (size_t at = 0; at < w.size(); at += kMaxBatch) {
         const int k = (int)(w.size() - at < (size_t)kMaxBatch ? w.size() - at : (size_t)kMaxBatch);
         bool written = false;
@@ -459,13 +579,23 @@ void set_cell(void* volatile* cell, void* to) {
 }
 
 // The hook's page (gate + trampoline) and cell, ready but not patched in; false if not possible.
+// Near (a branch to the gate) when a block is in a branch's reach; else, on ARM64, the far patch.
 MH_STATUS prepare(Hook& h) {
     uint8_t* page = nullptr;
     void* volatile* cell = nullptr;
-    if (!take_page(h.target, &page, &cell)) return MH_ERROR_MEMORY_ALLOC;
+    size_t len = kNear;
+    if (!take_page(h.target, kReach, &page, &cell)) {
+#if defined(_M_ARM64)
+        if (!far_ok((const uint8_t*)h.target)) return MH_ERROR_UNSUPPORTED_FUNCTION;   // nothing taken
+        if (!take_page(h.target, kFarReach, &page, &cell)) return MH_ERROR_MEMORY_ALLOC;
+        len = kFar;
+#else
+        return MH_ERROR_MEMORY_ALLOC;
+#endif
+    }
     size_t g = write_gate(page, cell);
     uint8_t* tramp = page + ((g + 15) & ~(size_t)15);
-    if (!write_trampoline(tramp, (uint8_t*)h.target)) return MH_ERROR_UNSUPPORTED_FUNCTION;   // the page stays unused
+    if (!write_trampoline(tramp, (uint8_t*)h.target, len)) return MH_ERROR_UNSUPPORTED_FUNCTION;   // the page stays unused
     DWORD old = 0;
     if (!VirtualProtect(page, kPage, PAGE_EXECUTE_READ, &old)) return MH_ERROR_MEMORY_PROTECT;
     FlushInstructionCache(GetCurrentProcess(), page, kPage);
@@ -473,7 +603,11 @@ MH_STATUS prepare(Hook& h) {
     h.gate = page;
     h.cell = cell;
     h.real = tramp;
-    memcpy(h.saved, h.target, kPatch);
+    h.len = len;
+    memcpy(h.saved, h.target, len);
+#if defined(_M_ARM64)
+    if (len == kFar) { patch_far(h.branch, (uint8_t*)h.target, cell); return MH_OK; }
+#endif
     patch_bytes(h.branch, (uint8_t*)h.target, (uint8_t*)h.gate);
     return MH_OK;
 }
@@ -503,7 +637,7 @@ MH_STATUS set_enabled(void* target, bool on) {
     MH_STATUS st = MH_OK;
     if (on && !h.patched) {
         bool written = false;
-        st = patch_one((uint8_t*)h.target, h.branch, &written);
+        st = patch_one((uint8_t*)h.target, h.branch, h.len, &written);
         if (!written) return st;                  // the target unchanged, the hook stays disabled
         h.patched = true;
     }
@@ -538,7 +672,7 @@ MH_STATUS remove_locked(void* target) {
         return MH_OK;
     }
     bool written = false;
-    MH_STATUS st = patch_one((uint8_t*)h.target, h.saved, &written);   // the original bytes back
+    MH_STATUS st = patch_one((uint8_t*)h.target, h.saved, h.len, &written);   // the original bytes back
     if (!written) return st;
     set_cell(h.cell, h.target);                   // the gate (never freed) now reaches the target
     g_hooks.erase(it);
