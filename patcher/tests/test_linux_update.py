@@ -1166,6 +1166,263 @@ def _updates(h):
     return sorted(os.listdir(h.paths.updates)) if os.path.isdir(h.paths.updates) else []
 
 
+def test_a_failed_download_leaves_no_folder():
+    # the bundle checks out, install.sh (downloaded after it) doesn't: nothing of either is left
+    for broken in ("size", "sha"):
+        h = Home("auto")
+        w = Web()
+        good = w.files["install.sh"]
+        w.files["install.sh"] = good + b"x" if broken == "size" else b"X" * len(good)
+        h.tick(w, now=1000)
+        st = h.state()
+        assert st["state"] == "failed", st
+        assert _updates(h) == [], (broken, _updates(h))
+
+
+def test_a_failed_download_leaves_the_staged_release_alone():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    assert LU.staged(h.paths, "0.15.0") and _updates(h) == ["0.15.0"]
+    w = Web(version="0.16.0")
+    w.files["install.sh"] = b"X"
+    try:
+        LU.stage(h.paths, w.manifest, BASE, w.open)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a bad download was staged")
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
+def test_a_download_that_cannot_be_put_in_place_leaves_the_staged_release_usable():
+    # the old stage cannot be moved aside, or the new one cannot take its place
+    for stuck in ("0.15.0", ".new-0.15.0"):
+        h = Home("auto")
+        h.tick(Web(), now=1000)
+        rename = U._rename
+
+        def blocked(src, dst, *a, **k):
+            if os.path.basename(src) == stuck:
+                raise PermissionError("in use")
+            return rename(src, dst, *a, **k)
+        U._rename = blocked
+        try:
+            h.tick(Web(build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)
+        finally:
+            U._rename = rename
+        assert h.state()["state"] == "failed" and "in use" in h.state()["error"], (stuck, h.state())
+        assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0", NEW), stuck   # as it was
+        assert LU.staged(h.paths, "0.15.0", REPLACEMENT) is None
+        h.tick(Web(build=REPLACEMENT), now=1000 + 2 * LU.CHECK_EVERY)
+        assert h.state()["state"] == "staged" and staged_build(h) == REPLACEMENT, stuck
+        assert h.apply(now=2000 + 2 * LU.CHECK_EVERY) == LU.EXIT_RELAUNCH
+
+
+def next_start(paths):
+    U.clean_stages(paths, validate=LU.staged_latest, intact=LU._intact)
+
+
+def test_a_record_that_fails_leaves_one_download_that_is_ready():
+    # the write of the new receipt or of "staged" fails, is lost, or update.json can't be opened from then on
+    for what in ("receipt", "staged"):
+        for how in ("full disk", "lost", "unreadable"):
+            h = Home("auto")
+            h.tick(Web(), now=1000)
+            U.save_state(h.paths, dict(h.state(), latest_build=REPLACEMENT))      # (what the check before it leaves)
+            before, write_json, hit, where = h.state(), U.write_json, [], (what, how)
+
+            def write_(path, obj):
+                if path == h.paths.state and not hit and (obj["state"] == "staged" if what == "staged" else
+                                                          obj["stage_sha256"] != before["stage_sha256"]):
+                    hit.append(how)
+                    if how == "full disk":
+                        raise OSError(28, "No space left on device")
+                    if how == "lost":
+                        return None
+                return write_json(path, obj)
+
+            def opened(path, *a, **k):
+                if hit and how == "unreadable" and path == h.paths.state:
+                    raise PermissionError("in use")
+                return open(path, *a, **k)
+            w = Web(build=REPLACEMENT)
+            with mock.patch.object(U, "write_json", write_), mock.patch.object(U, "open", opened, create=True):
+                try:
+                    LU.stage(h.paths, w.manifest, BASE, w.open)
+                except OSError as e:
+                    assert "could not record the download" in str(e) or "could not read update.json" in str(e), where
+            assert hit, where
+            next_start(h.paths)
+            assert _updates(h) == ["0.15.0"], (where, _updates(h))
+            assert LU.staged(h.paths, "0.15.0", REPLACEMENT if what == "staged" else NEW), where
+            assert h.state()["latest_build"] == REPLACEMENT, where      # nothing else in it is lost
+            h.tick(w, now=1001)
+            h.tick(w, now=1000 + LU.CHECK_EVERY)
+            assert h.state()["state"] == "staged" and staged_build(h) == REPLACEMENT, (where, h.state())
+            assert h.apply(now=2000 + LU.CHECK_EVERY) == LU.EXIT_RELAUNCH, where
+
+
+def power_cuts(home, action, after):
+    """Runs action, and copies home before and after every step of it that changes a file, also with a deletion
+    half done: what is there when the computer goes off at that moment. (An exception would not do: new_stage
+    cleans up after one.) Then after(copy, step) for each copy. Returns the steps."""
+    copies, base, depth = [], tempfile.mkdtemp(), []
+
+    def copy(step):
+        to = os.path.join(base, str(len(copies)))
+        copytree(home, to, ignore=shutil.ignore_patterns("*.lock"))     # (Windows doesn't let anybody read those)
+        copies.append((to, step))
+        return to
+
+    def watched(name, f):
+        def call(*a, **k):
+            if depth or not str(a[0]).startswith(home):
+                return f(*a, **k)
+            depth.append(name)
+            try:
+                step = f"{name} {' '.join(os.path.basename(str(x)) for x in a[:2] if isinstance(x, str))}"
+                copy("before " + step)
+                if name == "rmtree" and os.path.isdir(a[0]):
+                    for half in ("staged.json", "app", "bundle"):       # (in whatever order the names come)
+                        part = os.path.join(copy(f"in {step}, without {half}"), os.path.relpath(a[0], home), half)
+                        if os.path.isdir(part):
+                            rmtree(part)
+                        elif os.path.exists(part):
+                            os.remove(part)
+                try:
+                    return f(*a, **k)
+                finally:
+                    copy("after " + step)
+            finally:
+                depth.pop()
+        return call
+    copytree, rmtree = shutil.copytree, shutil.rmtree
+    spots = [(shutil, "rmtree"), (os, "makedirs"), (os, "replace"), (U, "write_json")]
+    saved = [getattr(o, n) for o, n in spots]
+    for (o, n), f in zip(spots, saved):
+        setattr(o, n, watched(n, f))
+    try:
+        with contextlib.suppress(OSError):
+            action()
+    finally:
+        for (o, n), f in zip(spots, saved):
+            setattr(o, n, f)
+    for to, step in copies:
+        after(to, step)
+    rmtree(base)
+    return [step for _, step in copies]
+
+
+def test_a_power_cut_at_any_step_of_the_swap_loses_no_download():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    U.save_state(h.paths, dict(h.state(), latest_build=REPLACEMENT))      # (what the check before it leaves)
+    w, ends = Web(build=REPLACEMENT), []
+
+    def one(root, step):
+        paths = U.Paths(root)
+        next_start(paths)
+        assert os.listdir(paths.updates) == ["0.15.0"], (step, os.listdir(paths.updates))
+        s = LU.staged(paths, "0.15.0")      # (checks the receipt and every file)
+        assert s, step
+        return s["build"]
+
+    def again(root, step):
+        made = tempfile.mkdtemp()
+        copy = os.path.join(made, "data")
+        shutil.copytree(root, copy)
+        build = one(copy, step)
+        ends.append(build)
+        power_cuts(root, lambda: next_start(U.Paths(root)),
+                   lambda inner, at: check(one(inner, (step, at)) == build, (step, at)))
+        shutil.rmtree(made)
+
+    def check(ok, what):
+        assert ok, what
+    steps = power_cuts(h.root, lambda: LU.stage(h.paths, w.manifest, BASE, w.open), again)
+    assert "after replace 0.15.0 .old-0.15.0" in steps and "after replace .new-0.15.0 0.15.0" in steps, steps
+    assert ends == sorted(ends, key=[NEW, REPLACEMENT].index) and set(ends) == {NEW, REPLACEMENT}
+
+
+CUT = """
+import os, sys
+sys.path[:0] = sys.argv[1:3]
+import test_linux_update as T
+T.setUpModule()     # (this process signs and trusts with the made-up key too)
+paths, cut, rename = T.U.Paths(sys.argv[3]), int(sys.argv[4]), T.U._rename
+
+def counted(src, dst, *a):
+    global cut
+    if not cut:
+        os._exit(9)
+    cut -= 1
+    rename(src, dst, *a)
+    if not cut:
+        os._exit(9)
+T.U._rename = counted
+w = T.Web(build=T.REPLACEMENT)
+T.LU.stage(paths, w.manifest, T.BASE, w.open)
+"""
+
+
+def test_a_killed_process_leaves_the_new_download_ready():
+    # really killed after its receipt is recorded: before, between and after the two renames
+    here = os.path.dirname(os.path.abspath(__file__))
+    for n, left in enumerate(([".new-0.15.0", "0.15.0"], [".new-0.15.0", ".old-0.15.0"], [".old-0.15.0", "0.15.0"])):
+        h = Home("notify")
+        h.tick(Web(), now=1000)
+        U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+        h.tick(Web(), now=1001)
+        assert h.state()["state"] == "staged", h.state()
+        # the release came out again, and the user asked for that one
+        U.save_state(h.paths, dict(h.state(), state="available", latest_build=REPLACEMENT, wanted=True,
+                                   wanted_for={"version": "0.15.0", "build": REPLACEMENT}))
+        r = subprocess.run([sys.executable, "-c", CUT, here, PATCHER, h.root, str(n)], timeout=120)
+        assert r.returncode == 9 and _updates(h) == left, (n, r.returncode, _updates(h))
+        w = Web(build=REPLACEMENT)
+        h.tick(w, now=1002)
+        assert not w.asked and _updates(h) == ["0.15.0"], (n, _updates(h))       # nothing is downloaded again
+        assert h.state()["state"] == "staged" and LU.staged(h.paths, "0.15.0", REPLACEMENT), (n, h.state())
+        assert h.apply(now=1003) == LU.EXIT_RELAUNCH, n       # as the user asked
+
+
+def test_the_next_start_cleans_a_download_cut_short():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    for name in ("0.16.0.new", "0.14.0"):
+        os.makedirs(os.path.join(h.paths.updates, name, "files"))
+    h.tick(Web(), now=1001)
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
+def test_interrupted_check_keeps_only_the_complete_current_build():
+    for damage in (None, "different build", "incomplete"):
+        h = staged_home()
+
+        def stop(url, timeout=60):
+            assert h.state()["state"] == "checking"
+            raise SystemExit("check interrupted")
+
+        try:
+            LU.check(h.paths, h.root, h.lx(), LU.config(h.paths), DISCORD, opener=stop, now=2000)
+        except SystemExit as exc:
+            assert str(exc) == "check interrupted"
+        assert h.state()["state"] == "checking"
+        if damage == "different build":
+            U.save_state(h.paths, dict(h.state(), latest_build="0.15.0+replacement"))
+        elif damage == "incomplete":
+            os.remove(os.path.join(h.paths.stage("0.15.0"), "bundle", "cinder-scan"))
+        os.makedirs(os.path.join(h.paths.updates, ".new-0.16.0"))
+        w = Web()
+        h.tick(w, now=2001)
+        assert not w.asked and not h.runs and h.state()["state"] == "checking"
+        assert _updates(h) == ([] if damage else ["0.15.0"]), damage
+        if not damage:
+            assert LU.staged_latest(h.paths, h.state())
+            h.tick(w, now=2001 + LU.CHECK_EVERY)
+            assert h.state()["state"] == "staged" and w.asked == [BASE + "/manifest.json"]
+
+
 @contextlib.contextmanager
 def unreadable(h, nth):
     """Only the nth open of update.json fails, as after a moment of wrong permissions. Yields the count of opens."""
@@ -1209,6 +1466,7 @@ READERS = {   # name: (what comes before, the run whose opens fail one after the
     "check not due": (None, lambda h: h.tick(Web(), now=2000)),
     "check": (None, lambda h: h.tick(Web(), now=1000 + LU.CHECK_EVERY)),
     "yes": (_yes, lambda h: h.tick(Web(), now=2000)),
+    "other build": (None, lambda h: h.tick(Web(build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)),
     "start": (None, lambda h: h.apply(now=2000)),
     "failed install": (_fails, lambda h: h.apply(now=2000)),
     "start after a cut": (_cut_short, lambda h: h.apply(now=2000)),
@@ -1218,7 +1476,7 @@ READERS = {   # name: (what comes before, the run whose opens fail one after the
 
 def _ready(h):
     """Whether the download is complete, and what is installed."""
-    return LU.staged(h.paths, "0.15.0") is not None, LU.installed_build(h.root)
+    return [n for n in _updates(h) if LU._intact(os.path.join(h.paths.updates, n), n)] == ["0.15.0"], LU.installed_build(h.root)
 
 
 def test_an_update_record_that_cannot_be_read_never_costs_the_download():
@@ -1340,6 +1598,21 @@ def test_a_newer_click_is_not_replaced_by_the_one_given_back():
         h.tick(w, now=1002)
         wanted = newer["action"] == "install"
         assert h.state()["state"] == ("staged" if wanted else "available") and _downloads(w) == wanted, h.state()
+
+
+def test_another_check_leaves_an_active_download_alone():
+    h = Home("auto")
+
+    class Delayed(Web):
+        def open(self, url, timeout=60):
+            if url.endswith("/install.sh"):
+                assert h.state()["state"] == "downloading"
+                h.tick(Web(), now=1001)
+            return super().open(url, timeout)
+
+    h.tick(Delayed(), now=1000)
+    assert h.state()["state"] == "staged", h.state()
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
 
 
 def test_a_click_given_back_without_links_never_replaces_a_newer_one():
