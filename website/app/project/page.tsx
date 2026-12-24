@@ -157,7 +157,8 @@ export default function About() {
             You can{' '}
             <a href="https://github.com/cindermod/cinder">browse the source</a> or{' '}
             <a href="https://github.com/cindermod/cinder/issues/new">report a non-security bug</a> on
-            GitHub. For questions and ideas, <a href={links.discord}>join our Discord server</a>.
+            GitHub. For questions and ideas, <a href={links.discord}>join our Discord server</a> or email{' '}
+            <a href="mailto:contact@inimi.dev">contact@inimi.dev</a>.
           </p>
           <p id="safety">
             Keep security issues private and out of the Discord server. <a href="/security#report">Contact the security team</a> to
