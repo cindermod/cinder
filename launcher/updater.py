@@ -108,6 +108,23 @@ def read_json(path):
     return v if isinstance(v, dict) else {}
 
 
+def read_settings(path):
+    """read_json for a file whose settings decide something. Windows can refuse the read while another program has the file or
+    just replaces it: tried again for a second. Raises the PermissionError then: nobody knows what it says."""
+    for more in range(20)[::-1]:
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                v = json.load(f)
+            return v if isinstance(v, dict) else {}
+        except (FileNotFoundError, ValueError):
+            return {}
+        except PermissionError:
+            if not more:
+                raise
+            time.sleep(0.05)
+    return {}
+
+
 def write_json(path, obj):
     """Atomic: a temp file of its own in the same folder, renamed over path (retried while a scanner
     or a reader holds the file), as launcher-state.json is written."""
@@ -1790,8 +1807,9 @@ def set_installed(paths, build):
 
 def unpause(paths, s, st):
     """launcher.json "paused" (Cinder waits for a release that supports this Discord build) goes when
-    the release being installed lists that build. Returns the value removed (for repause), or None."""
-    cfg = read_json(paths.config)
+    the release being installed lists that build. Returns the value removed (for repause), or None. OSError when
+    the settings can't be read: the release is put back then, and tried again later, instead of leaving Cinder paused."""
+    cfg = read_settings(paths.config)
     raw = cfg.get("paused")
     p = str(raw or "").removeprefix("phoenix-")
     listed = p in (s.get("discord_builds") or [])

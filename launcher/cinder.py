@@ -144,14 +144,16 @@ def app_exe_path(folder):
     return os.path.join(folder, buildinfo.app_exe(folder))
 
 
+class Unread(dict):
+    """The settings when launcher.json is there but can't be read: empty, and nobody knows what they say. So Cinder may be
+    paused for this Discord, or not have checked it: nothing new is patched then (may_build)."""
+
+
 def load_config(path=None):
-    """launcher.json as a dict ({} when missing or unreadable: the launcher then works as before)."""
-    try:
-        with open(path or CONFIG_PATH, encoding="utf-8-sig") as f:
-            cfg = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return cfg if isinstance(cfg, dict) else {}
+    """launcher.json as a dict: {} when missing or malformed (the launcher then works as before), Unread when Windows
+    refuses to have it read, also after some tries."""
+    cfg, known = _read_json(path or CONFIG_PATH, "utf-8-sig")
+    return cfg if known else Unread()
 
 
 def pick_build(source, cfg):
@@ -180,7 +182,9 @@ def allowed_by(cfg, name):
 
 def may_build(cfg, name, dst):
     """Whether Cinder may patch this Discord build now. Where install.ps1 checks new ones (check_update),
-    only after a check that said so, or when Cinder ran on this Discord before."""
+    only after a check that said so, or when Cinder ran on this Discord before. Never when the settings can't be read."""
+    if isinstance(cfg, Unread):
+        return False
     if not cfg.get("check_update") or allowed_by(cfg, name):
         return True
     try:
@@ -228,16 +232,16 @@ def report_progress(pct, text):
         pass
 
 
-_refused = set()        # the state files that could not be read for a whole second: asked only once from then on
+_refused = set()        # the files (state, settings) that could not be read for a whole second: asked only once from then on
 
 
-def _read_state(path):
-    """(what launcher-state.json holds, whether it may be written over). A missing or malformed one is {} and may. Windows can
-    refuse the read while another start just puts a new file there, or while a scanner has it: tried again for a second.
-    After that it is {} too, because Discord has to start, but what the file holds must stay."""
+def _read_json(path, encoding="utf-8"):
+    """(what this file holds, whether that is known, so it may be written over). A missing or malformed one is {} and may.
+    Windows can refuse the read while another start just puts a new file there, or while a scanner has it: tried again for a
+    second. After that it is {} too, because Discord has to start, but what the file holds must stay."""
     for more in range(1 if path in _refused else 20)[::-1]:
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding=encoding) as f:
                 st = json.load(f)
         except (FileNotFoundError, ValueError):
             st = {}
@@ -261,7 +265,7 @@ def load_state(path=None):
     """launcher-state.json: {"failed": {build dir: {"key", "stock"}}, "crashes": {key: {"count", ...}},
     "stock_started": {"at", "pid", "born"}, "told": session, "opened_at", "starting_at" and "stock_wish": seconds, "links": [[time, args]]
     (leave_link)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
-    return _whole_state(_read_state(path or STATE_PATH)[0])
+    return _whole_state(_read_json(path or STATE_PATH)[0])
 
 
 def _whole_state(st):
@@ -324,7 +328,7 @@ def update_state(fn, path=None):
             held.enter_context(single_instance(path + ".lock", timeout=10))
         except (TimeoutError, OSError) as e:
             log.warning("%s.lock: %s; going on without it", path, e)
-        st, known = _read_state(path)
+        st, known = _read_json(path)
         r = fn(_whole_state(st))
         if known:
             save_state(st, path)
@@ -1466,6 +1470,16 @@ def tidy_state(st):
         del st["crashes"][k]
 
 
+def built_access(build_dir):
+    """The app-access setting this build was made with."""
+    try:
+        with open(os.path.join(build_dir, "build.json"), encoding="utf-8") as f:
+            made = json.load(f).get("app_access")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return made if made in (True, "auto") else False
+
+
 def launch(a):
     """Returns process exit code. Never starts a build that check_build rejects, except the previous one
     when the user wants it because a new one can't be made (previous_build).
@@ -1507,6 +1521,10 @@ def launch(a):
         except (OSError, ValueError) as e:   # it is built now; a later build waits for the watcher's check
             log.warning("launcher.json: %s", e)
     with_runtime = not a.gate_only
+    unread = isinstance(cfg, Unread) or getattr(a, "unread", False)     # (parse_args has read them too)
+    if unread:
+        log.warning("launcher.json can't be read: only a build that is ready is started, and nothing is patched")
+        a.app_access = a.app_access or built_access(dst)    # (the build that is there is as the setting was)
     if a.gate_only:   # Discord with only its access gate opened, in a folder of its own
         dst = os.path.join(a.out, "gate", name)
     phash = buildinfo.patcher_hash()
@@ -1517,6 +1535,12 @@ def launch(a):
     log.info("current Phoenix: %s; build %s: %s", name, dst, reason or "up to date")
     if a.app_access:
         log.warning("app-access patch requested")
+
+    if reason and with_runtime and unread and not (a.force or a.allow_build):
+        if not a.build_only:
+            start_stock(src, a, f"Cinder could not read its settings, so it did not prepare Discord {ver}. It tries again at the next "
+                                "start. If this stays, restart Windows", tell=True)
+        return 0
 
     if reason and with_runtime and not (a.force or a.allow_build or may_build(cfg, name, dst)):
         log.info("%s is not patched before install.ps1 has checked that Cinder may run on it", name)
@@ -1797,7 +1821,7 @@ def check_before_start(a):
     def script():
         cfg = load_config()
         name = pick_build(a.source, cfg)
-        return None if not name or is_paused(cfg, name) or may_build(cfg, name, os.path.join(a.out, name)) else cfg["check_update"]
+        return None if not name or isinstance(cfg, Unread) or is_paused(cfg, name) or may_build(cfg, name, os.path.join(a.out, name)) else cfg["check_update"]
     if not script() or updater.lock_held(os.path.join(CINDER_HOME, "watch.lock")):
         return False
     over, busy, name = [], object(), pick_build(a.source, load_config())
@@ -2044,6 +2068,10 @@ def watch(a):
     while True:
         try:
             cfg = load_config()
+            if isinstance(cfg, Unread):     # Cinder may be paused, or its updates off: the next round reads them again
+                log.warning("watch: launcher.json can't be read, so nothing is done now")
+                woke = idle(a.interval)
+                continue
             if woke == "restart":   # only the update: Discord is about to close, nothing else changed
                 woke = None
                 if buildinfo.FROZEN and update_round(a, cfg, pick_build(a.source, cfg)) == "exit":
@@ -2125,7 +2153,7 @@ def watch(a):
                 elif not reason:
                     held = None
                     refresh_map(a, name)
-            if buildinfo.FROZEN and update_round(a, cfg, current) == "exit":
+            if buildinfo.FROZEN and not isinstance(cfg, Unread) and update_round(a, cfg, current) == "exit":
                 log.info("watch: the update runs from its own copy; this watcher stops")
                 return 0
         except Exception:
@@ -2591,6 +2619,7 @@ def parse_args(argv):
     a.log_details = f"\n\nDetails: {LOG_PATH}"
     # --app-access: the patch must apply. launcher.json's app_access: where it is ported ("auto").
     a.app_access = True if (a.app_access or a.gate_only) else config_app_access(cfg)
+    a.unread = isinstance(cfg, Unread)
     return a
 
 
