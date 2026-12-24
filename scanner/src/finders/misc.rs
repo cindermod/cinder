@@ -210,7 +210,7 @@ pub fn rail_items(s: &Scan) -> R<Fields> {
 }
 
 /// `_lx_listener_fields`: Interactivity's mouse-down listeners Vec and App's propagate_event byte.
-/// And, cinder-scan only, `listeners_mouse_move`, as phxpatch's _listener_fields finds it on Windows:
+/// And `listeners_mouse_move`, as phxpatch's _listener_fields finds it on Windows:
 /// the listeners that call Hitbox::is_hovered and read the event's position but no button are pushed
 /// to two Vecs 0x18 apart (move and the one after it); gpui keeps the first at mouse-down + 0x48
 /// (down, up, pressure, move). Left out, with a note, where that does not hold.
