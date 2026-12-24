@@ -419,7 +419,11 @@ bool inline_icons_init(uint8_t* exe) {
 #endif
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
+#ifdef __linux__
+    uint8_t* pi = nullptr;   // the map may have paint_image (platform/linux/grey_images.cpp), but there is no decoder yet
+#else
     uint8_t* pi = cinder_symbol_opt("paint_image");
+#endif
     g_ri_shift = cinder_field_opt("render_image_shift", -1);
     if (g_ri_shift != -1 && g_ri_shift != 0 && g_ri_shift != 8) {
         vp_log("inline icons: RenderImage shift %lld is not one Cinder knows, images are left blank", (long long)g_ri_shift);
@@ -671,8 +675,10 @@ bool span_text(const uint8_t* layout, const uint8_t** t, size_t* n) {
 const uint8_t* line_runs(const uint8_t* a) {
     const uint8_t* t = *(const uint8_t* const*)(a + 0x48);
     size_t n = *(const size_t*)(a + 0x50);
+    const float* line = *(const float* const*)(a + 0x00);
+    const float* origin = n && line && !g_span ? *(const float* const*)(a + 0x30) : nullptr;
     if (n == 0 && (!g_span || !span_text(*(const uint8_t* const*)(a + 0x08), &t, &n))) return nullptr;
-    return render_line_runs(t, n, *(const uint8_t* const*)(a + 0x10), *(const size_t*)(a + 0x18));
+    return render_line_runs(t, n, *(const uint8_t* const*)(a + 0x10), *(const size_t*)(a + 0x18), origin, line ? *line : 0);
 }
 
 bool g_line_icons = false;   // what drawing icons in a line needs was found

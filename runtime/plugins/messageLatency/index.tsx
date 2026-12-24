@@ -63,6 +63,8 @@ export default definePlugin({
     description: "Displays an indicator for messages that took ≥n seconds to send",
     tags: ["Chat", "Utility"],
     authors: [Devs.arHSM],
+    privacy: [],
+    security: [],
     settings,
 
     stringDelta(delta: number, showMillis: boolean) {

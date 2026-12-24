@@ -805,3 +805,5 @@ nav .install-link:hover { background:#ffd094 }
   .version-history li>div:last-child { grid-column:2; grid-row:1/3 }
 }
 @media(prefers-reduced-motion:no-preference) { .version-history ul {animation:arrive .24s ease-out} }
+.stats-switch { display:flex; align-items:center; gap:12px; min-height:44px; color:var(--text); font-weight:610; cursor:pointer }
+.stats-switch input { flex:none; width:20px; min-width:0; height:20px; min-height:0; margin:0; padding:0; accent-color:var(--peach); cursor:pointer }

@@ -24,6 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
+import map_notes  # noqa: E402
 from mapapply import _TOKEN, made, map_name  # noqa: E402
 import mapverify  # noqa: E402
 import ownfolder  # noqa: E402
@@ -73,6 +74,8 @@ def publishable(path, pubkey, min_status="verified-static"):
     rank = STATUS_RANK.get(m.get("status"))
     if rank is None or rank < STATUS_RANK[min_status]:
         return None, f"status {m.get('status')!r} is below {min_status}"
+    if map_notes.odd(m):
+        return None, map_notes.odd(m)
     ok, why = mapverify.live_ok(m)              # verified/supported only with a passing live launch
     if not ok:
         return None, f"no live evidence: {why}"

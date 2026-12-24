@@ -1,10 +1,10 @@
 //! Ports `_lx_scroll_handle_new`, `_lx_hitbox_is_hovered` and the field finders `_lx_element_id`,
 //! `_lx_viewport`, `_lx_scroll_handle`, `_lx_rail_items`, `_lx_listener_fields`,
 //! `_lx_request_frame_force` (phxpatch.py).
-use super::util::{bre, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
+use super::util::{find_bytes, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     match name {
@@ -115,14 +115,13 @@ pub fn viewport(s: &Scan) -> R<Fields> {
     let begs = &s.img.funcs()?.0;
     // (offset, function start) for every `movss xmm, [reg + off]`; deduplicated it is Python's `per`.
     let mut per: Vec<(u32, u32)> = Vec::new();
-    // The captures are the match's last 5 bytes (modrm, disp32): sliced from plain matches, which
-    // are the same as captures' and much faster.
-    for m in bre(r"\xf3[\x40-\x4f]?\x0f\x10[\x80-\xbf]....").find_iter(d) {
-        let e = m.end();
+    // The captures are the match's last 5 bytes (modrm, disp32): sliced from the matches, which
+    // is the same as the captures and much faster.
+    for (st, e) in find_bytes(s.img.pool(), r"\xf3[\x40-\x4f]?\x0f\x10[\x80-\xbf]....", d) {
         if d[e - 5] & 7 == 4 { continue; }
         let off = u32::from_le_bytes(d[e - 4..e].try_into().unwrap());
         if !(0x800..0x40000).contains(&off) { continue; }
-        let a = t0 + m.start() as u64;
+        let a = t0 + st as u64;
         let i = begs.partition_point(|&b| b as u64 <= a);
         // numpy's begs[-1] when a lies before the first function
         let fb = if i == 0 { *begs.last().unwrap() } else { begs[i - 1] };
@@ -209,11 +208,15 @@ pub fn rail_items(s: &Scan) -> R<Fields> {
 }
 
 /// `_lx_listener_fields`: Interactivity's mouse-down listeners Vec and App's propagate_event byte.
+/// And, cinder-scan only, `listeners_mouse_move`, as phxpatch's _listener_fields finds it on Windows:
+/// the listeners that call Hitbox::is_hovered and read the event's position but no button are pushed
+/// to two Vecs 0x18 apart (move and the one after it); gpui keeps the first at mouse-down + 0x48
+/// (down, up, pressure, move). Left out, with a note, where that does not hold.
 pub fn listener_fields(s: &Scan) -> R<Fields> {
     let h = hitbox_is_hovered(s)?;
     let fs: BTreeSet<u64> = s.lx_callers(h).into_iter().filter_map(|c| s.lx_fn(c).map(|f| f.0)).collect();
     let mut stop = Counter::new();
-    for f in fs {
+    for &f in &fs {
         let ins = s.lx_body(f, None)?;
         let mut app: BTreeSet<String> = BTreeSet::from(["r9".to_string()]);
         for x in ins.iter().take(24) {
@@ -236,13 +239,13 @@ pub fn listener_fields(s: &Scan) -> R<Fields> {
     let t0 = s.img.text.0;
     let limit = s.img.size_of_image as i64 - 0x30;
     let mut vecs = Counter::new();
-    // Fixed length (14 bytes): the captures are bytes 3..7 and the last 4, sliced from plain matches.
-    for m in bre(r"[\x48\x4c]\x8b[\x80-\xbf]....[\x48\x4c]\x3b[\x80-\xbf]....").find_iter(d) {
-        let (st, e) = (m.start(), m.end());
+    let mut moves: BTreeMap<i64, BTreeSet<u64>> = BTreeMap::new();   // Vec -> its position listeners
+    // Fixed length (14 bytes): the captures are bytes 3..7 and the last 4, sliced from the matches.
+    for (st, e) in find_bytes(s.img.pool(), r"[\x48\x4c]\x8b[\x80-\xbf]....[\x48\x4c]\x3b[\x80-\xbf]....", d) {
         let a = u32::from_le_bytes(d[st + 3..st + 7].try_into().unwrap()) as u64;
         let b = u32::from_le_bytes(d[e - 4..e].try_into().unwrap()) as u64;
         if a != b + 0x10 || !(0x100..=0x400).contains(&b) { continue; }
-        let site = t0 + m.start() as u64;
+        let site = t0 + st as u64;
         for x in s.disasm(site, site + 0x60).unwrap_or_default() {
             if x.mnemonic != "lea" || !x.op_str.contains("rip") { continue; }
             let Some(v) = rip_target(&x) else { continue };
@@ -254,6 +257,8 @@ pub fn listener_fields(s: &Scan) -> R<Fields> {
                 let body = s.disasm(fb, fe.min(fb + 0x300)).unwrap_or_default();
                 if body.iter().take(40).any(|y| y.op_str.contains("byte ptr [rsi + 0x10]")) {
                     vecs.add(b as i64);
+                } else if fs.contains(&fb) && reads_position(&body) {
+                    moves.entry(b as i64).or_default().insert(fb);
                 }
                 break;
             }
@@ -265,7 +270,29 @@ pub fn listener_fields(s: &Scan) -> R<Fields> {
         let top: Vec<String> = vecs.most_common(4).iter().map(|(o, k)| format!("('{o:#x}', {k})")).collect();
         miss!("listener fields: button Vecs [{}]", top.join(", "));
     }
-    Ok(vec![("listeners_mouse_down".into(), offs[0]), ("app_propagate".into(), prop)])
+    let mut out = vec![("listeners_mouse_down".into(), offs[0]), ("app_propagate".into(), prop)];
+    match mouse_move_vec(&moves, offs[0]) {
+        Some(v) => out.push(("listeners_mouse_move".into(), v)),
+        None => s.note("listeners_mouse_move", &format!("position listeners at {:x?}, mouse-down {:#x}", moves.keys().collect::<Vec<_>>(), offs[0])),
+    }
+    Ok(out)
+}
+
+/// Whether a listener reads both halves of the event's position (its first 8 bytes) near its start.
+fn reads_position(body: &[Ins]) -> bool {
+    let head = &body[..body.len().min(40)];
+    ["[rsi]", "[rsi + 4]"].iter().all(|at| {
+        head.iter().any(|y| y.mnemonic == "movss" && y.op_str.ends_with(&format!("dword ptr {at}")))
+    })
+}
+
+/// The mouse-move Vec: the only one that shares a listener with the Vec 0x18 after it, 0x48 after
+/// mouse-down.
+fn mouse_move_vec(moves: &BTreeMap<i64, BTreeSet<u64>>, down: i64) -> Option<i64> {
+    let pairs: Vec<i64> = moves.iter()
+        .filter(|(v, fs)| moves.get(&(*v + 0x18)).is_some_and(|next| !fs.is_disjoint(next)))
+        .map(|(v, _)| *v).collect();
+    (pairs == [down + 0x48]).then_some(down + 0x48)
 }
 
 /// `_lx_request_frame_force`: the force_render byte of RequestFrameOptions, from the per-frame
@@ -328,5 +355,34 @@ mod tests {
             assert!(IS_HOVERED.contains(from));
             assert!(!is_hovered_shape(&ins(&IS_HOVERED.replace(from, to))), "{from} -> {to}");
         }
+    }
+
+    fn vecs(v: &[(i64, &[u64])]) -> BTreeMap<i64, BTreeSet<u64>> {
+        v.iter().map(|(o, fs)| (*o, fs.iter().copied().collect())).collect()
+    }
+
+    #[test]
+    fn mouse_move_is_the_vec_that_shares_a_listener_with_the_next() {
+        let good = vecs(&[(0x1e0, &[1, 2]), (0x1f8, &[2, 3])]);
+        assert_eq!(mouse_move_vec(&good, 0x198), Some(0x1e0));
+        assert_eq!(mouse_move_vec(&good, 0x1b0), None);                                      // not 0x48 after mouse-down
+        assert_eq!(mouse_move_vec(&vecs(&[(0x1e0, &[1, 2]), (0x1f8, &[3])]), 0x198), None);  // no shared listener
+        assert_eq!(mouse_move_vec(&vecs(&[(0x1e0, &[1])]), 0x198), None);                    // one Vec only
+        assert_eq!(mouse_move_vec(&vecs(&[(0x1e0, &[1]), (0x1f8, &[1, 2]), (0x210, &[2])]), 0x198), None);   // two pairs
+        assert_eq!(mouse_move_vec(&vecs(&[]), 0x198), None);
+    }
+
+    #[test]
+    fn position_listeners_read_both_halves() {
+        let ins = |ops: &[(&str, &str)]| -> Vec<Ins> {
+            ops.iter().map(|(m, o)| Ins { address: 0, size: 1, mnemonic: (*m).into(), op_str: (*o).into() }).collect()
+        };
+        let (x, y) = (("movss", "xmm0, dword ptr [rsi]"), ("movss", "xmm1, dword ptr [rsi + 4]"));
+        assert!(reads_position(&ins(&[("push", "rbx"), x, y])));
+        assert!(!reads_position(&ins(&[x])));
+        assert!(!reads_position(&ins(&[x, ("movss", "xmm1, dword ptr [rdi + 4]")])));
+        let mut late = vec![("nop", ""); 40];
+        late.extend([x, y]);
+        assert!(!reads_position(&ins(&late)));   // further into the function: some other read
     }
 }

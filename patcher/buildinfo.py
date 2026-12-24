@@ -93,7 +93,7 @@ LOG_NOTE = "Cinder's log (2). "
 LOG_FIRST = LOG_NOTE + "No names, texts, links or ids\n"
 
 
-LOGS = ("vpcore", "cinder", "launcher", "redirect", "install")
+LOGS = ("cindercore", "vpcore", "cinder", "launcher", "redirect", "install")
 CHANNELS = ("ptb", "canary")    # folders in Cinder's own
 
 
@@ -257,7 +257,7 @@ def log_start(name, head):
         return "now" if lines[0].startswith(LOG_NOTE) else "older"
     if name.startswith("launcher."):
         return "older" if any(_LAUNCHER.match(ln) or _SAID.match(ln) for ln in lines) else "foreign"
-    shape = _CORE if name.startswith(("vpcore.", "cinder.")) else _INSTALL if name.startswith("install.") else _LAUNCHER
+    shape = _CORE if name.startswith(("cindercore.", "vpcore.", "cinder.")) else _INSTALL if name.startswith("install.") else _LAUNCHER
     return "older" if shape.match(lines[0]) else "foreign"
 
 
@@ -547,7 +547,7 @@ def sha256_file(path):
 
 def patcher_hash(root=HERE, names=PATCHER_FILES):
     """One hash over the patcher sources (these names in root): a changed patcher means builds are
-    stale. linux.py hashes every module of root with it, for its own cache."""
+    stale. linux.py hashes only the modules of its app with it (app_modules), for its own cache."""
     h = hashlib.sha256()
     for name in names:
         h.update(name.encode() + b"\0")

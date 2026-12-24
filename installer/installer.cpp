@@ -1567,8 +1567,10 @@ constexpr const wchar_t* kOurFiles[] = {
 constexpr const wchar_t* kOurData[] = {
     L"settings.json", L"settings.json.tmp", L"settings.json.damaged-<ms>-0", L"settings.json.damaged-<ms>-<nn>",
     L"settings.json.last-good.json", L"settings.json.last-good.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
-    L"msglog.jsonl", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
-    L"user-plugins.json", L"user-plugins.json.tmp", L"import-vencord.json", L"import-vencord.imported.json", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
+    L"msglog.jsonl", L"msglog.jsonl.old", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
+    L"user-plugins.json", L"user-plugins.json.tmp", L"import-vencord.json", L"import-vencord.imported.json", L"import-vencord.read.json",
+    L"cinder-settings-before-import-<seconds>.json", L"cinder-settings-before-import-<seconds>-<nn>.json",
+    L"cinder-settings-before-import-<seconds>.json.tmp", L"cinder-settings-before-import-<seconds>-<nn>.json.tmp", L"cindercore.log", L"cindercore.log.1", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
     L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
 
 // Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)
@@ -1603,7 +1605,7 @@ constexpr const wchar_t* kLeftDirs[] = {L"phoenix", L"takeover", L"kept-files", 
 bool holds_settings(const OpenFolder& dir) {
     std::vector<Entry> in;
     bool all = dir.list(&in);
-    if (std::any_of(in.begin(), in.end(), [](const Entry& e) { return !e.folder() && same_name(e.name, L"vpcore.log"); })) return true;
+    if (std::any_of(in.begin(), in.end(), [](const Entry& e) { return !e.folder() && (same_name(e.name, L"cindercore.log") || same_name(e.name, L"vpcore.log")); })) return true;   // vpcore.log: its name before 1.0.0
     return all && std::all_of(in.begin(), in.end(), [](const Entry& e) {
         if (is_data(e)) return true;
         if (!e.folder()) return same_name(e.name, L"install.json") || same_name(e.name, L"install.ps1");
@@ -2272,7 +2274,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     uninstalled = true;
     if (own && (in_app || same_name(running, moved))) {
         // This installer's own file goes once this process has exited, and nothing else. The helper waits on its pid (a fixed delay lost the race whenever
-        // the window stayed open); with purge it also removes the then empty Cinder folder (not
+        // the window stayed open), and tries for half a minute: a virus scanner can hold the file just then. With purge it also removes the then empty Cinder folder (not
         // recursive).
         auto ps_quote = [](const std::wstring& s) {   // a PowerShell '...' literal: double every quote
             std::wstring r = L"'";
@@ -2283,8 +2285,8 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
             return r + L"'";
         };
         std::wstring helper = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
-                              L" -ErrorAction SilentlyContinue; Remove-Item -LiteralPath " + ps_quote(running) +
-                              L" -Force -ErrorAction SilentlyContinue";
+                              L" -ErrorAction SilentlyContinue; foreach ($i in 1..60) { Remove-Item -LiteralPath " + ps_quote(running) +
+                              L" -Force -ErrorAction SilentlyContinue; if (-not [IO.File]::Exists(" + ps_quote(running) + L")) { break }; Start-Sleep -Milliseconds 500 }";
         if (whole) helper += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
         std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
                            helper + L"\"";

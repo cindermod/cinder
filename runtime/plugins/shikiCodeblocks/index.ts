@@ -265,6 +265,11 @@ export default definePlugin({
     description: "Brings vscode-style codeblocks into Discord, powered by Shiki",
     tags: ["Appearance", "Chat", "Customisation"],
     authors: [Devs.Vap],
+    privacy: [
+        { text: "Downloads the colors for code from jsDelivr, GitHub or your own link.",
+          contacts: ["cdn.jsdelivr.net", "raw.githubusercontent.com"] },
+    ],
+    security: [],
     settings,
 
     start() {

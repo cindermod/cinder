@@ -89,6 +89,8 @@ const SilentTypingToggle: ChatBarButtonFactory = ({ isMainChat }) => {
 export default definePlugin({
     name: "SilentTyping",
     authors: [Devs.Ven, Devs.Rini, Devs.ImBanana],
+    privacy: [],
+    security: [],
     description: "Hide that you are typing",
     tags: ["Chat", "Privacy"],
     protects: "that you are typing",   // runs first; blocked if it fails (js/cinder.js blocked)

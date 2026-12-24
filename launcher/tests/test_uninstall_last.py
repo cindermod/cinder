@@ -320,7 +320,14 @@ def pc(exe):
             if not more:
                 raise
             time.sleep(0.1)
-    shutil.rmtree(raw(p.top))
+    for more in range(50)[::-1]:   # (the uninstall's last step may still be taking Cinder's own folder away, in here)
+        try:
+            shutil.rmtree(raw(p.top))
+            break
+        except OSError:
+            if not more:
+                raise
+            time.sleep(0.1)
 
 
 def raw(path):
@@ -365,6 +372,26 @@ def test_each_last_step_fails(pc, from_app, step):
     else:
         pc.delete(UNINSTALL + "\\held")
     pc.finish()
+
+
+def test_the_last_file_goes_although_something_holds_it_for_a_moment(pc):
+    """A virus scanner can have the uninstaller's own copy open just when the helper wants to delete it."""
+    starts, last = f'"{pc.app_exe}" --uninstall', os.path.join(pc.home, "CinderInstaller.removing.exe")
+    for _ in range(5):
+        pc.install(starts)
+        assert pc.start(starts, T_PURGE="1").startswith("+")
+        try:
+            held = in_use(last)
+        except OSError:      # the helper was faster: once more
+            wait_until_gone(last)
+            continue
+        with held:
+            time.sleep(4)
+            assert os.path.exists(last)
+        break
+    else:
+        raise AssertionError("the helper was faster five times")
+    wait_until_gone(last)
 
 
 def test_ended_at_any_step_the_entry_finishes_it(pc):
@@ -504,11 +531,11 @@ def test_only_names_that_are_exactly_cinders_are_deleted(pc):
     hexes = "0123456789abcdef" * 2
     ours = ("launcher.json.tmp", "launcher.json.ab_d3fgh.tmp", "launcher-state.ab_d3fgh.tmp", f"update-request.json.1700000000.{hexes}.taking",
             f".log-{hexes}", "launcher.json.broken", "install.json.broken-1", "launcher.json.broken-999", "settings.json", "settings.json.tmp",
-            "datastore.json.bad-1700000000", "vpcore.log.1", "launcher.log.1")
+            "datastore.json.bad-1700000000", "msglog.jsonl", "msglog.jsonl.old", "cindercore.log.1", "vpcore.log.1", "launcher.log.1")
     theirs = ("launcher.json.mine.tmp", "launcher.json.my-notes.tmp", "launcher.json.AB_D4FGH.tmp", "launcher.json.bak", "launcher.json.broken-mine",
               "launcher.json.broken-0", "launcher.json.broken-1000", "update-request.json.mine.taking", ".log-notes.txt", f".log-{hexes}.txt",
               f".log-{hexes}0", "settings.json.bak", "settings.json.mine", "datastore.json.bad-mine", "datastore.json.bad-17000000001",
-              "msglog.jsonl.mine", "vpcore.log.mine", "vpcore.log.10")
+              "msglog.jsonl.mine", "msglog.jsonl.old.mine", "cindercore.log.user", "cindercore.log.10", "vpcore.log.mine", "vpcore.log.10")
     for name in ours + theirs:
         pc.put(name)
     assert pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1").startswith("+")
@@ -1201,7 +1228,7 @@ def locked(path):
 
 
 def wait_until_gone(*paths):
-    for _ in range(100):   # (the running file goes once its process has ended)
+    for _ in range(200):   # (the running file goes once its process has ended)
         if not any(map(os.path.exists, paths)):
             return
         time.sleep(0.2)

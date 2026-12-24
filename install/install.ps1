@@ -249,7 +249,7 @@ function Get-LogStart([string]$Path) {
         if (@($lines -cmatch "$launcher|^(cinder: |Cinder: |Cinder |Discord .* Cinder)").Count) { return 'older' }
         return 'foreign'
     }
-    $shape = if ($name -match '^(vpcore|cinder)\.') { '^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} ' }
+    $shape = if ($name -match '^(cindercore|vpcore|cinder)\.') { '^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} ' }
              elseif ($name -like 'install.*') { '^===== [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}  install\.' } else { $launcher }
     if ($lines[0] -cmatch $shape) { return 'older' }
     return 'foreign'
@@ -261,7 +261,7 @@ function Restart-OldLogs {
             if ($folder -ine $script:CinderHome) { W "  $folder isn't a plain folder: the logs in it are left as they are." 'Yellow' }   # else Keep-Log says it
             continue
         }
-        foreach ($name in 'vpcore', 'cinder', 'launcher', 'redirect', 'install') {
+        foreach ($name in 'cindercore', 'vpcore', 'cinder', 'launcher', 'redirect', 'install') {
             foreach ($end in '.log', '.log.1') {
                 $old = Join-Path $folder ($name + $end)
                 try {
@@ -1127,6 +1127,11 @@ function Head-Size([string]$Url) {
     } catch { return 0 }
 }
 
+# For the watcher (launcher/cinder.py patient_call), which stops a check without news: that it goes on, and whether the user was asked.
+function Send-News {
+    if ($env:CINDER_CHECK_NEWS) { try { [IO.File]::WriteAllText($env:CINDER_CHECK_NEWS, $(if ($script:Asked) { 'asked' } else { 'download' })) } catch { } }
+}
+
 # Download-Step INDEX URL DEST SIZE SHA256: progress bar in the status line, then size and SHA-256
 # checks; a file that fails them is deleted.
 function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [string]$Sha) {
@@ -1145,7 +1150,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
         $out = [IO.File]::Create($Dest)
         $hasher = [Security.Cryptography.SHA256]::Create()
         $buf = New-Object byte[] 262144
-        $got = [long]0; $lastGot = [long]0; $lastMs = 0; $speed = 0.0
+        $got = [long]0; $lastGot = [long]0; $lastMs = 0; $speed = 0.0; $newsMs = -30000
         $sw = [Diagnostics.Stopwatch]::StartNew()
         try {
             while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
@@ -1154,6 +1159,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
                 $got += $n
                 $ms = $sw.ElapsedMilliseconds
                 if ($ms - $lastMs -ge 500) { $speed = ($got - $lastGot) * 1000.0 / ($ms - $lastMs); $lastGot = $got; $lastMs = $ms }
+                if ($ms - $newsMs -ge 30000) { Send-News; $newsMs = $ms }
                 Tick (Bar $got $Size $speed)
             }
             [void]$hasher.TransformFinalBlock($buf, 0, 0)
@@ -1437,7 +1443,7 @@ function Phoenix-Offers {
             if (-not (Discord-UrlOk $b.Value.url)) { Say-PassedOver "Phoenix $($b.Name)" $b.Value.url; continue }
             $offers += [pscustomobject]@{ Label = "Phoenix $($b.Name) (tested with Cinder: $($b.Value.status))"; Version = $b.Name
                 Url = $b.Value.url; Sha = $b.Value.sha256; Size = [long]$b.Value.size; Supported = (Supported $b.Name)
-                Pinned = ($b.Name -eq $d.Value.pin); Channel = 'pinned' }
+                Pinned = ($b.Name -eq $d.Value.pin); Channel = 'pinned'; Latest = '' }
         }
         $offers = @($offers | Sort-Object { -not $_.Pinned })
     }
@@ -1450,11 +1456,12 @@ function Phoenix-Offers {
         if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
         $v = ($j.full.host_version -join '.')
         $at = $url -replace '^https://[^/]+'   # the same package, whichever of the servers it is on
-        if ($offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at }) { continue }
+        $listed = $offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at } | Select-Object -First 1
+        if ($listed) { $listed.Latest = $ch; continue }   # (the release's list has it, with the package it was tested with)
         $sup = Supported $v
         $t = if ($sup) { "supported by Cinder $($script:Release)" } elseif ((Compat $v).status -eq 'bad') { "doesn't work with Cinder yet" } else { 'not tested with Cinder yet' }
         $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $j.full.package_sha256
-            Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch }
+            Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch; Latest = $ch }
     }
     return $offers
 }
@@ -1473,15 +1480,18 @@ function Choose-Phoenix {
     if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "Check your connection and try again. If no download appears, Discord may not offer its new app for $($script:OsArch) yet." }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
     $labels += $(if ($script:Phx) { "Keep Phoenix $($script:PhxVersion)" } else { 'Cancel and install Discord yourself, then rerun this installer' })
-    # The default: with -Channel, that channel's latest build; else the pinned build (the one this
+    # The default: with -Channel, that channel's latest build, which can be the pinned one too (Latest says it; for stable
+    # the pinned one also when Discord names none and there is no app yet); else the pinned build (the one this
     # release was tested with) if Cinder supports it, else the newest build Cinder supports.
     $pinOk = $offers | Where-Object { $_.Pinned -and $_.Supported } | Select-Object -First 1
-    $ok = if ($Channel) { $offers | Where-Object { $_.Channel -eq $Channel } | Select-Object -First 1 }
+    $latest = $offers | Where-Object { $Channel -and $_.Latest -eq $Channel } | Select-Object -First 1
+    $ok = if ($latest) { $latest }
+        elseif ($Channel) { if ($Channel -eq 'stable' -and -not $script:Phx) { $pinOk } }
         elseif ($pinOk) { $pinOk }
         else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
-    # A repair never goes back to an older build of the same channel by itself: the app that is there stays.
+    # A repair or an update never goes back to an older build of the same channel by itself: the app that is there stays.
     $same = $script:PhxChannel -eq $Channel -or ($Channel -eq 'stable' -and $script:PhxChannel -notin 'ptb', 'canary')
-    if ($Repair -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
+    if (($Repair -or $Update) -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
         $ok = $null
         if (-not (Supported $script:PhxVersion)) {
             Say "  Cinder $($script:Release) does not support Discord $($script:PhxVersion) yet. It stays, because the other build is older. To go back to it, run this installer without -Yes and choose it."
@@ -3044,7 +3054,7 @@ function Holds-Cinder([string]$Folder) {
 }
 # What an uninstall leaves: the runtime's log is in it, or nothing but Cinder's names. An empty folder is that too.
 function Holds-Settings($Place) {
-    if ($Place.Files -contains 'vpcore.log') { return $true }
+    if ($Place.Files -contains 'cindercore.log' -or $Place.Files -contains 'vpcore.log') { return $true }   # vpcore.log: its name before 1.0.0
     $dirs = 'userplugins', 'themes'
     return $Place.All -and -not @($Place.Files | Where-Object { $_ -in $dirs -or -not (Is-CinderName $_ ($CinderData + 'install.json', 'install.ps1')) }).Count -and
         -not @($Place.Folders | Where-Object { $_ -notin ($dirs + $CinderLeft) }).Count
@@ -3093,8 +3103,10 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
 $CinderLeft = 'phoenix', 'takeover', 'kept-files', 'ptb', 'canary', 'app.new', 'app.setup'
 $CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-0', 'settings.json.damaged-<ms>-<nn>',
     'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
-    'msglog.jsonl', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
-    'user-plugins.json', 'user-plugins.json.tmp', 'import-vencord.json', 'import-vencord.imported.json', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
+    'msglog.jsonl', 'msglog.jsonl.old', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
+    'user-plugins.json', 'user-plugins.json.tmp', 'import-vencord.json', 'import-vencord.imported.json', 'import-vencord.read.json',
+    'cinder-settings-before-import-<seconds>.json', 'cinder-settings-before-import-<seconds>-<nn>.json',
+    'cinder-settings-before-import-<seconds>.json.tmp', 'cinder-settings-before-import-<seconds>-<nn>.json.tmp', 'cindercore.log', 'cindercore.log.1', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
     'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
 # Whether this is one of these names. What changes in a name is exactly as Cinder writes it, so that no name somebody
 # gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
@@ -3368,7 +3380,7 @@ function Do-CheckUpdate {
         $ch = if ($script:PhxChannel -and $script:PhxChannel -ne 'pinned') { $script:PhxChannel } else { 'stable' }
         $script:ChannelNow = $ch
         Set-Variable -Name Channel -Value $ch -Scope Script
-        $o = @(Phoenix-Offers) | Where-Object { $_.Channel -eq $ch } | Select-Object -First 1
+        $o = @(Phoenix-Offers) | Where-Object { $_.Latest -eq $ch } | Select-Object -First 1
         if ($o) { $offered = $o.Version; $script:PickPhx = $o }
     } else {
         # Discord updated itself: the newest build it installed, even while a pin keeps an older one.
@@ -3379,6 +3391,9 @@ function Do-CheckUpdate {
     if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
     # Whether $target is the Discord that runs: Cinder's own is downloaded only below, and looked at again once it is there
     $here = -not $script:PhxOwned -or -not $current -or $target -eq $current
+    # The watcher only wants to know about a newer Discord. quiet or ask: the one here works; late: perhaps not any more (launcher/cinder.py check_update)
+    $look = if ($Gui) { [string]$env:CINDER_NEWER_DISCORD } else { '' }
+    if ($look -and ($here -or [version]$target -lt [version]$current)) { Say "Discord ${current}: there is no newer one."; return }
     if (-not $here) {
         $by = Allowed-By $current
         if ($by -and -not ($by -eq 'list' -and (Needs-NewCinder $script:InstalledVersion (Compat $current).cinder))) {
@@ -3388,8 +3403,14 @@ function Do-CheckUpdate {
         }
     }
     # A skipped version stays skipped only while another one runs instead of it
-    if ($target -eq $script:Record['skipped'] -and (-not $here -or (Pin-Works $target))) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
+    if ($target -eq $script:Record['skipped'] -and $look -ne 'late' -and (-not $here -or (Pin-Works $target))) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
     $by = Allowed-By $target
+    # Cinder can't use it yet, or only after an update of its own, which is offered anyway: no window and no pause while
+    # the one here still works. A copy of Discord in the way is said only when it matters, too.
+    $later = $by -and $by -ne 'try' -and (Needs-NewCinder $script:InstalledVersion (Compat $target).cinder)
+    if (($look -eq 'quiet' -and (-not $by -or $later -or (Discord-InApp))) -or ($look -eq 'ask' -and $later)) {
+        Say "Discord $target is out. Discord $current stays for now."; return
+    }
     # Before anything is saved about $target, when this would download Discord or replace Cinder
     if ((-not $here -and ($by -or $target -ne $script:LCfg['paused'])) -or ($by -and $by -ne 'try' -and -not $Gui -and $script:InstalledVersion -ne $script:ReleaseBuild)) {
         if (Discord-InTheWay) { return }
@@ -3454,7 +3475,13 @@ function Do-CheckUpdate {
     $try = $c.status -eq 'unlisted'
     $q = if ($try) { "Discord $target is not yet supported by Cinder $($script:Release)." }
         else { "Discord $target does not work with Cinder yet." }
-    if ($Gui) { $choice = Gui-Choice $q $try; $script:Asked = $true } else {
+    if ($look) { $q = "Discord $current $(if ($look -eq 'late') { 'may have stopped working' } else { 'will stop working soon' }). $q" }
+    $skip = switch ($look) {
+        '' { 'Skip: Cinder stays on. Discord can still update itself.' }
+        'late' { 'Skip: keep this Discord with Cinder. It may not work any more.' }
+        default { 'Skip: keep this Discord with Cinder. It will stop working soon.' }
+    }
+    if ($Gui) { $script:Asked = $true; Send-News; $choice = Gui-Choice $q $try $skip; Send-News } else {
         Say $q
         $choice = Menu 'How should Cinder handle this update?' 1 @(@(
             "Update Discord, pause Cinder until it supports $target (recommended)",
@@ -3609,7 +3636,8 @@ function Gui-Note([string]$Text) {
 }
 
 # Three or, with $Try, four buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
-function Gui-Choice([string]$Text, [bool]$Try = $false) {
+# $Skip: the line about the second one.
+function Gui-Choice([string]$Text, [bool]$Try, [string]$Skip) {
     if ($DryRun) { Log "would ask in a window: $Text (Pause / Skip / Uninstall$(if ($Try) { ' / Try it' })); taking Pause"; return 1 }
     try {
         Add-Type -AssemblyName System.Windows.Forms
@@ -3617,7 +3645,7 @@ function Gui-Choice([string]$Text, [bool]$Try = $false) {
         $f.Text = 'Cinder'; $f.Width = $(if ($Try) { 682 } else { 520 }); $f.Height = 225; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
         $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
         $l = New-Object Windows.Forms.Label
-        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip: Cinder stays on. Discord can still update itself.`nUninstall Cinder and update Discord.$(if ($Try) { "`nTry it: use Cinder anyway. Some plugins may not work." })"
+        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`n$Skip`nUninstall Cinder and update Discord.$(if ($Try) { "`nTry it: use Cinder anyway. Some plugins may not work." })"
         $l.SetBounds(14, 12, $f.Width - 40, 115); $f.Controls.Add($l)
         $i = 0; $picked = @{ n = 1 }   # a reference the button closures share
         foreach ($t in @('Pause Cinder', 'Skip update', 'Uninstall Cinder') + @(if ($Try) { 'Try it' })) {

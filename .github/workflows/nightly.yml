@@ -1,0 +1,139 @@
+# Every night on the default branch: every test that a GitHub runner can run, on Windows x64, Windows on ARM, Linux and a Mac.
+# GitHub starts schedules nowhere else; by hand it runs on any branch. What can't run here (Discord's own files, a signed-in Discord, power
+# cuts) is printed as "not run"; docs/building.md says where those are tested. The same rules as in checks.yml: no secrets.
+name: nightly
+
+on:
+  schedule:
+    - cron: "23 1 * * *"   # not on the hour: GitHub is busiest then
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  all:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04, only: "js,py,sh,cargo" }
+          - { name: windows-x64, os: windows-2025-vs2026, only: "js,py,native,ps1" }
+          - { name: windows-arm64, os: windows-11-vs2026-arm, only: "js,py,native,ps1" }
+          - { name: mac-arm64, os: macos-15, only: "js,py,sh" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        shell: bash          # it stops at the first command that fails, on Windows too
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+      - name: Build on Windows
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call runtime\build.cmd || exit /b 1
+          call runtime\build.cmd arm64 || exit /b 1
+      - name: Build on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          # clang++: sehlint_test. libcurl and libwebp: fetch_test and linux_image_test load them as Cinder does.
+          if ! command -v clang++ || ! ldconfig -p | grep 'libcurl\.so\.4 ' || ! ldconfig -p | grep 'libwebp\.so\.7 '; then
+            sudo apt-get update -q && sudo apt-get install -y -q clang libcurl4t64 libwebp7
+          fi
+          sh runtime/build.sh
+      - name: Build on the Mac
+        if: runner.os == 'macOS'
+        run: bash runtime/platform/mac/build.sh
+      - name: Every test for this system
+        run: python tools/checks.py run --all --only ${{ matrix.only }} --within 85
+      - name: The ARM64 test programs, built for ARM64 and run
+        # The tests above run there as x64 programs. Only the programs' names, results and failed checks reach the log.
+        if: matrix.name == 'windows-arm64' && !cancelled()
+        timeout-minutes: 20
+        run: python runtime/test/arm64_programs.py
+      - name: Dry runs of install.sh
+        if: runner.os == 'Linux'
+        run: |
+          python install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
+          sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
+      - name: Dry runs of install.ps1 with PowerShell 7 and with Windows' own   # its stand-ins for Discord are for x64
+        if: ${{ !cancelled() && matrix.name == 'windows-x64' }}
+        shell: pwsh
+        run: |
+          $fixtures = Join-Path $env:RUNNER_TEMP 'install-fixtures'
+          python install/tests/make_fixtures.py $fixtures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bad = 0
+          foreach ($shell in 'pwsh', 'powershell.exe') {   # both, also when the first one finds something
+            pwsh -NoProfile -File install/tests/run_windows.ps1 -Fixtures $fixtures -Shell $shell -Quiet
+            if ($LASTEXITCODE) { $bad = 1 }
+          }
+          exit $bad
+
+  website:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # the About page reads the milestones from the commits
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Test and build the website, and run its examples
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          cd website
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+          python3 check_export.py
+          python3 check_examples.py
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CINDER_SANITIZE: address,undefined
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Build and test with the sanitizers
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          if ! ldconfig -p | grep 'libcurl\.so\.4 ' || ! ldconfig -p | grep 'libwebp\.so\.7 '; then
+            sudo apt-get update -q && sudo apt-get install -y -q libcurl4t64 libwebp7
+          fi
+          sh runtime/build.sh
+          ldd runtime/out/libcinder.so | grep -q 'libasan\.so'
+          python3 tools/checks.py run --all --only sh --within 40

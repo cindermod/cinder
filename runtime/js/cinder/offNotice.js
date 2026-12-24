@@ -31,7 +31,10 @@ function connected() {
     const off = host.offWanted(), before = told();
     const names = off.map(p => p.name), fresh = off.filter(p => !before.includes(p.name));
     if (fresh.length)
-        showNotice({ message: offText(fresh), color: NoticeColors.WARNING, onClosed: () => remember(names), onNotificationClick: () => remember(names) });
+        showNotice({
+            message: offText(fresh), color: NoticeColors.WARNING,
+            onClosed: () => remember(names), onNotificationClick: () => remember(names), onToast: () => remember(names),
+        });
     else if (before.length > names.length) remember(names);   // back again: told anew if it breaks again
 }
 

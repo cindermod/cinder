@@ -61,12 +61,14 @@ extern char** environ;
 #include <unordered_map>
 #include <unordered_set>
 #include "core/plugins.h"
+#include "core/plugin_notes.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "ui/page_parts.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
+#include "core/import_vencord.h"
 #include "core/inline_icons.h"
 #include "core/platform.h"
 #include "core/utf8_text.h"
@@ -76,9 +78,8 @@ bool modal_request_open(const std::string& key);      // ui/modal.cpp
 bool modal_request_close(const std::string& key);     // ui/modal.cpp
 void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
-extern bool cinder_log_refused();                // something else is where vpcore.log should be (core/vpcore.cpp)
+extern bool cinder_log_refused();                // something else is where cindercore.log should be (core/vpcore.cpp)
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
-extern int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
 #ifdef _WIN32
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -87,6 +88,7 @@ extern int cinder_import_vencord(const std::string& text);   // core/import_venc
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
+bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
 // without plugins in between.
@@ -104,6 +106,7 @@ void modal_refresh_from_event(void* app);   // ui/modal.cpp
 #ifdef __linux__
 // ui/modal.cpp: redraws on request and while typing (see its notify_hook).
 void modal_redraw_request();
+void modal_redraw_page();
 void modal_redraw_note_view(void* cx);
 void modal_redraw_watch_field(const void* entity);
 #define WATCH_FIELD(e) modal_redraw_watch_field(e)
@@ -240,7 +243,7 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -307,12 +310,17 @@ nlohmann::json option_value(const PluginDef& p, const PluginOption& o) {
 
 // After a change made in one of Cinder's switch, click or select callbacks (UI thread, app: the
 // callback's App): redraws the page, and on Windows an open modal too (ui/modal.cpp,
-// modal_refresh_from_event: the modal's view is cached and the change does not notify it).
+// modal_refresh_from_event: the modal's view is cached and the change does not notify it). What the
+// change turned on or off may show anywhere, so the whole window follows; on Linux the page or modal
+// goes first, by itself, so the switch does not wait for that.
 void redraw_after_change(void* app) {
 #ifdef _WIN32
     modal_refresh_from_event(app);
 #else
     (void)app;
+#endif
+#ifdef __linux__
+    native_page_request_page_redraw();
 #endif
     native_page_request_redraw();
 }
@@ -321,6 +329,11 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     uint64_t a = self->action;
     if (kind_of(a) == K_KEEP_STAFF) {   // applies at the next start (settings_entry decide())
         cinder_setting_set_bool("Cinder", "keepStaffPage", checked != 0);
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_PRIVACY_NOTES) {
+        cinder_setting_set_bool("Cinder", "privacyNotes", checked != 0);
         redraw_after_change(app);
         return;
     }
@@ -354,8 +367,8 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 
 // Vencord's Backup & Restore page: settings as one JSON file. The export has Vencord's backup shape
 // ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups.
-// A Vencord backup goes through the importer (same-name plugins get its
-// enabled state and matching option values). The file dialogs run on their own thread.
+// Of a Vencord backup the page first shows what it would change (slot "import:vencord",
+// js/cinder/vencordImport.js). The file dialogs run on their own thread.
 #ifndef __APPLE__
 std::mutex g_backup_mu;
 std::string g_backup_status;
@@ -364,7 +377,7 @@ std::atomic<bool> g_backup_busy{false};
 void set_backup_status(const std::string& s) {
     { std::lock_guard<std::mutex> lk(g_backup_mu); g_backup_status = s; }
     vp_log("backup: %s", s.c_str());
-    native_page_request_redraw();
+    native_page_request_page_redraw();
 }
 
 std::string read_file(const std::wstring& path, bool* ok) {
@@ -372,6 +385,7 @@ std::string read_file(const std::wstring& path, bool* ok) {
     *ok = (bool)f;
     std::stringstream ss;
     if (f) ss << f.rdbuf();
+    if (f.bad()) *ok = false;
     return ss.str();
 }
 
@@ -439,17 +453,15 @@ DWORD WINAPI backup_thread(LPVOID param) {
             bool ok;
             std::string text = read_file(file, &ok);
             nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
-            if (!ok || !d.is_object()) set_backup_status("That file is not a settings backup.");
+            if (!ok) set_backup_status("That file could not be read. Nothing was changed.");
+            else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
             else if (d.contains("cinder")) {
                 if (cinder_settings_import(d)) set_backup_status("Settings imported.");
                 else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
             } else {
-                int n = cinder_import_vencord(text);
-                if (n < 0) set_backup_status("That file is not a Cinder or Vencord settings backup.");
-                else if (!cinder_settings_flush()) set_backup_status("Could not save imported settings. Check the Cinder folder.");
-                else set_backup_status("Vencord settings imported into " + std::to_string(n) + " plugin(s).");
+                set_backup_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
             }
         }
     }
@@ -572,7 +584,7 @@ std::string notif_time(int64_t ms) {
     return buf;
 }
 
-// ---- Cinder Logs: the end of vpcore.log (the log this runtime writes), read when the viewer opens
+// ---- Cinder Logs: the end of cindercore.log (the log this runtime writes), read when the viewer opens
 // and on Refresh. Secrets never reach the screen: see redact.
 constexpr size_t kLogLines = 500;
 std::mutex g_logv_mu;
@@ -584,7 +596,7 @@ std::filesystem::path log_path() {
     return {};   // macOS logs elsewhere (cinder.log) and has no viewer (no modals there yet)
 #else
     std::wstring d = native_page_cinder_dir();
-    return d.empty() ? std::filesystem::path() : std::filesystem::path(d) / "vpcore.log";
+    return d.empty() ? std::filesystem::path() : std::filesystem::path(d) / "cindercore.log";
 #endif
 }
 
@@ -648,7 +660,7 @@ void logv_load() {
     std::filesystem::path p = log_path();
 #ifndef __APPLE__
     // Something else is there, so nothing of it is shown (core/log_file.h).
-    if (cinder_log_refused()) { p.clear(); lines.push_back("vpcore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
+    if (cinder_log_refused()) { p.clear(); lines.push_back("cindercore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
 #endif
     std::ifstream f(p, std::ios::binary);
     if (!p.empty() && f) {
@@ -903,7 +915,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     size_t pi = plugin_of(a);
     const PluginDef* p = plugin_at(pi);
 #ifndef __APPLE__
-    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: vpcore.log
+    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: cindercore.log
         std::wstring dir = native_page_cinder_dir();
         if (dir.empty()) return;
         if (opt_of(a) == 1) dir += L"\\userplugins";
@@ -1921,6 +1933,8 @@ std::string backup_status() {
 #endif
 }
 
+void add_slot(DivBuf& root, const std::string& slot);   // below
+
 // Vencord's Backup & Restore tab, as a section: Cinder's settings category has no page left for it
 // (it borrows Phoenix's three staff pages, two on macOS).
 void build_backup(DivBuf& root, const std::string& warning) {
@@ -1931,7 +1945,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
     else info_card(sec, "Settings recovery", {pooled(warning), overwrite}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
-    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.",
+    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too. You see what it would change first.",
               14, 0, g_look.muted);
     space(sec, 4);
     add_label(sec, "Settings Export contains:", 14, 600, g_look.text);
@@ -1951,6 +1965,12 @@ void build_backup(DivBuf& root, const std::string& warning) {
     add_div(sec, b);
     std::string st = backup_status();
     if (!st.empty()) add_label(sec, pooled(st), 14, 0, g_look.muted);
+#ifdef __APPLE__
+    // Nothing is imported unseen.
+    if (!native_tree_style_ok() && ui_inject_slot("import:vencord"))
+        add_label(sec, "This build can't show what the file would change, so nothing was imported.", 14, 0, g_look.muted);
+#endif
+    add_slot(sec, "import:vencord");
     add_div(root, sec);
 }
 
@@ -1979,6 +1999,9 @@ void build_core_settings(DivBuf& root) {
         rows.push_back({"cinder-keep-staff", cinder_setting_bool("Cinder", "keepStaffPage", false), "Keep Discord's Experiments page",
                         "Your account can see Discord's staff pages, and Cinder borrows them for its tabs. On: Experiments stays and Themes moves onto this page. Restart Discord to apply.",
                         action(K_KEEP_STAFF)});
+    rows.push_back({"cinder-privacy-notes", cinder_setting_bool("Cinder", "privacyNotes", true), "Show privacy notes",
+                    "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
+                    action(K_PRIVACY_NOTES)});
     DivBuf sec;
     section(sec, "Settings");
     add_label(sec, "Plugins and their settings are on the Plugins tab.", 14, 0, g_look.muted);
@@ -2220,7 +2243,7 @@ void notif_modal(DivBuf& root) {
         {"cinder-notif-clear", "Clear Notification Log", 2 /* critical */, nullptr, action(K_NOTIF_CLEAR)}});
 }
 
-// Cinder Logs: the end of vpcore.log, oldest first, opened at the newest line.
+// Cinder Logs: the end of cindercore.log, oldest first, opened at the newest line.
 void logs_modal(DivBuf& root) {
     std::vector<std::string> lines = logv_snapshot();
     cinder_modal(root, kLogsModal, "Cinder Logs", action(K_MODAL_CLOSE, 0, M_LOGS), 900, true, [&](DivBuf& b) {
@@ -2253,7 +2276,7 @@ void logs_modal(DivBuf& root) {
             float y = -v[2];
             memcpy(off + 0x1c, &y, 4);
         }
-        native_page_request_redraw();
+        native_page_request_page_redraw();
     }
 }
 
@@ -2342,14 +2365,13 @@ void build_cinder(DivBuf& root) {
 
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
 
-// A COMPONENT setting: the plugin's component, rendered by cinder/ui.js into its slot while the
-// plugin's settings are open.
-void add_component(DivBuf& root, const PluginDef& p, const char* key) {
+// What cinder/ui.js rendered into a slot of these pages; nothing while it is empty.
+void add_slot(DivBuf& root, const std::string& slot) {
 #ifdef __APPLE__
     // Element trees write StyleRefinement fields not all checked on macOS yet (docs/mac-ui-abi.md).
     if (!native_tree_style_ok()) return;
 #endif
-    auto tree = ui_inject_slot(std::string("setting:") + p.name + ":" + key);
+    auto tree = ui_inject_slot(slot);
     if (!tree || !tree->is_object()) return;
     native_tree_set_context(g_app, g_window);
     DivBuf d;
@@ -2357,6 +2379,22 @@ void add_component(DivBuf& root, const PluginDef& p, const char* key) {
     native_tree_set_context(nullptr, nullptr);
     add_div(root, d);
 }
+
+// A COMPONENT setting: the plugin's component, rendered into its slot while the plugin's settings
+// are open.
+void add_component(DivBuf& root, const PluginDef& p, const char* key) {
+    add_slot(root, std::string("setting:") + p.name + ":" + key);
+}
+
+// What a plugin's definition says about security and privacy, a line each under its description.
+void add_plugin_notes(DivBuf& d, const PluginDef& p, float size) {
+    for (const char* t : p.security) add_label(d, t, size, 0, g_look.warn_line);
+    if (cinder_setting_bool("Cinder", "privacyNotes", true))
+        for (const char* t : p.privacy) add_label(d, t, size, 0, g_look.warn_line);
+}
+
+// A name is one line on its card: a plugin's own can be as long as it likes.
+const char* shown_name(const PluginDef& p) { return pooled(plugin_notes::short_text(p.name, 60, 1)); }
 
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
 // then the description.
@@ -2368,7 +2406,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     stack(name, 0);
     st_grow(name);
     if (g_btn_icon > 0) st_one_line(name);   // text buttons leave too little room for one line
-    add_label(name, p.name, 15, 700, g_look.text);
+    add_label(name, shown_name(p), 15, 700, g_look.text);
     add_div(head, name);
     bool has = !p.options.empty() || !p.components.empty();
     icon_action(head, pooled(std::string("cinder-ex-") + p.name), has ? "Settings" : "CircleInformation",
@@ -2377,7 +2415,9 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
     add_div(c, head);
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
+    if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_line);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
+    add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
 
@@ -2387,8 +2427,10 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
     hrow(head, 8);
     stack(name, 4);
     st_grow(name);
-    add_label(name, p.name, 20, 700, g_look.text);
+    add_label(name, shown_name(p), 20, 700, g_look.text);
+    if (p.unchecked) add_label(name, p.unchecked, 13, 0, g_look.warn_line);
     if (p.description && *p.description) add_label(name, p.description, 14, 0, g_look.text);
+    add_plugin_notes(name, p, 13);
     add_div(head, name);
     icon_action(head, pooled(std::string("cinder-cl-") + p.name), "XLarge", "Close", action(K_EXPAND, i));
     add_div(c, head);
@@ -2402,7 +2444,7 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         std::string names;
         for (const char* n : p.authors) names += (names.empty() ? "" : ", ") + std::string(n);
         add_label(a, "Authors", 16, 600, g_look.text);
-        add_label(a, pooled(names), 14, 0, g_look.muted);
+        add_label(a, pooled(plugin_notes::short_text(names, 200, 1)), 14, 0, g_look.muted);
         add_div(c, a);
     }
     if (!p.options.empty() || !p.components.empty()) {
@@ -3047,6 +3089,15 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
     return true;
 }
 
+bool native_div_background(uint8_t* div, uint32_t rgba) {
+    uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
+    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+    if (!S) return false;
+    memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
+    put_hsla(S + kBackground + 8, rgba);
+    return true;
+}
+
 // Like native_page_wrap, for an element that is absolutely positioned (a plain wrapper would lay
 // out at 0 x 0 and the element be placed against it): the wrapper is absolute too, at the bottom of
 // the same parent, full width and `height` tall. `decorate` gets an overlay over the element (also
@@ -3245,7 +3296,7 @@ void cinder_notif_log_add(const std::string& json, int limit) {
         while (g_notifs.size() > max) g_notifs.pop_back();
         notif_save_locked();
     }
-    native_page_request_redraw();
+    native_page_request_page_redraw();
 }
 // The log as Vencord's getNotificationLog returns it (newest first).
 std::string cinder_notif_log_json() {
@@ -3267,7 +3318,7 @@ bool native_page_hover(uint64_t id, bool on) {
     int cur = g_link_hover.load();
     if (on) g_link_hover = i;
     else if (cur == i) g_link_hover = -1;
-    if (g_link_hover.load() != cur) native_page_request_redraw();
+    if (g_link_hover.load() != cur) native_page_request_page_redraw();
     return true;
 }
 
@@ -3356,13 +3407,20 @@ static BOOL CALLBACK redraw_one(HWND h, LPARAM) {
 #ifndef __APPLE__   // macOS: platform/mac/native_page_mac.cpp
 void native_page_request_redraw() {
 #ifdef __linux__
-    modal_redraw_request();   // forced frames and a notify of the view Cinder draws in
+    modal_redraw_request();   // forced frames, and a notify of the view Cinder draws in
 #else
     if (!g_redraw_ready.load(std::memory_order_acquire) || !g_token_off) return;
     EnumWindows(redraw_one, 0);
 #endif
 }
 #endif
+void native_page_request_page_redraw() {
+#ifdef __linux__
+    modal_redraw_page();
+#else
+    native_page_request_redraw();
+#endif
+}
 
 // ------------------------------------------------------------------ element trees
 // Plugin elements in Phoenix's UI (ui/ui_inject.cpp): a description made by js/cinder/ui.js,
@@ -3501,6 +3559,11 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
             if (S) S[0x27d] = 5;   // kCursor: pointer
         }
         if (hv) ui_inject_add_hover(out.b, id);
+#ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
+        // "hbg": the background while the mouse is over it (ui/hover_colors.h).
+        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id))
+            tree_style(out, nlohmann::json{{"bg", *h}});
+#endif
     }
 }
 
@@ -3579,6 +3642,15 @@ bool native_page_new_entity(void* out, void* app, void* window) {
     return true;
 }
 
+// Reads the entity and does nothing with it. Inside a view's render this is what makes gpui draw that
+// view again when the entity is notified: App::notify only reaches the windows that read it.
+void native_page_read_entity(const void* entity, void* app) {
+    if (!g_ready || !g_text_fields || !entity || !app) return;
+    uint32_t id[2];
+    memcpy(id, entity, sizeof id);
+    fn<EntityGet>(F_ENTITY_GET)((uint8_t*)app + 0x28, id[0], id[1]);
+}
+
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
@@ -3592,7 +3664,7 @@ void native_page_set_option_state(const std::string& plugin, const std::vector<s
         if (next.hidden == cur.hidden && next.disabled == cur.disabled) return;
         cur = std::move(next);
     }
-    native_page_request_redraw();
+    native_page_request_page_redraw();
 }
 
 // Test drivers (platform/mac/debug_mac.mm), so a test needs no clicks on the page: the Plugins

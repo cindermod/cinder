@@ -54,6 +54,8 @@ export default definePlugin({
     name: "JumpToTop",
     description: "Adds a button to jump to the first message in a channel",
     authors: [Devs.Kaerion],
+    privacy: [],
+    security: [],
     tags: ["Chat", "Utility"],
     chatBarButton: { icon: UpArrowIcon, render: JumpButton },
 });

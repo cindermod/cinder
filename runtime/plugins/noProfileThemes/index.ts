@@ -39,6 +39,8 @@ export default definePlugin({
     description: "Completely removes Nitro profile themes from everyone but yourself",
     tags: ["Appearance"],
     authors: [Devs.TheKodeToad],
+    privacy: [],
+    security: [],
 
     httpResponse: {
         "GET /users/:id/profile"(body: any, { status }: { status: number; }) {
