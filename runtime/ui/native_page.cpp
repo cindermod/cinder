@@ -925,7 +925,12 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", (wchar_t*)d, nullptr, nullptr, SW_SHOWNORMAL);
 #else
-            cinder_open_url_direct(cinder_utf8(std::wstring((wchar_t*)d)));   // xdg-open opens folders too
+            std::string why;
+            std::error_code ec;
+            if (!os_open_path((wchar_t*)d, why)) {
+                vp_log("settings: a folder could not be opened: %s", why.c_str());
+                tell_user((std::filesystem::is_directory(wpath((wchar_t*)d), ec) ? "Couldn't open the folder: " : "Couldn't open the file: ") + why);
+            }
 #endif
             free(d);
             return 0;

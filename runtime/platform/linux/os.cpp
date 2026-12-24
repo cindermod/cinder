@@ -1,5 +1,5 @@
 // Linux counterparts of the Windows-only runtime files: core/fetch.cpp (WinHTTP), core/notify.cpp
-// (tray balloons), core/links.cpp (opening links), core/crashlog.cpp (vectored handler) and
+// (tray balloons), core/crashlog.cpp (vectored handler) and
 // ui/settings_ui.cpp (the Win32 Cinder Settings window), plus the desktop helpers in os.h.
 #include <windows.h>
 #include "platform/linux/os.h"
@@ -108,6 +108,20 @@ static int wait_exit(pid_t pid, int ms) {
         }
         usleep(10 * 1000);
     }
+}
+
+int os_run_a_while(const char* const* argv, int ms) {
+    pid_t pid;
+    if (!spawn(argv, -1, -1, &pid)) return -1;
+    for (int waited = 0; waited <= ms; waited += 10) {
+        int st = 0;
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        if (r < 0 && errno != EINTR) return -1;
+        usleep(10 * 1000);
+    }
+    std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
+    return kStillRunning;
 }
 
 int os_feed(const char* const* argv, const std::string& input, int timeout_ms) {
@@ -244,11 +258,7 @@ void cinder_notify(const std::string& title, const std::string& body, std::funct
     }).detach();
 }
 
-// ---------------------------------------------------------------- links (core/links.cpp on Windows)
-void cinder_open_url_direct(const std::string& u) {
-    const char* a[] = {"xdg-open", u.c_str(), nullptr};
-    if (!os_spawn(a)) vp_log("links: xdg-open could not start");
-}
+// ---------------------------------------------------------------- links (core/links.cpp on Windows; opening them: open.cpp)
 // Key history comes from Phoenix's window messages on Windows; not tracked on Linux.
 bool cinder_key_pressed_within(int, unsigned) { return false; }
 // Plugin keybinds (core/links.cpp on Windows): not ported, so plugins get no onKeyDown here.

@@ -1,6 +1,6 @@
 // core/platform.h on Linux. Desktop services go through the helpers of platform/linux/os.cpp
-// (zenity/kdialog, xdg-open), each "not available" when its program is missing.
-// clipboard_copy: platform/linux/clipboard.cpp.
+// (zenity/kdialog), "not available" when the program is missing.
+// clipboard_copy: platform/linux/clipboard.cpp. open_url: platform/linux/open.cpp.
 #include "core/platform.h"
 #include "core/data_dir.h"
 #include "platform/linux/os.h"
@@ -141,11 +141,6 @@ void start_thread(size_t stack, std::function<void()> fn) {
         vp_log("platform: thread could not start (%d)", rc);
         delete job;
     }
-}
-
-bool open_url(const std::string& url) {
-    const char* a[] = {"xdg-open", url.c_str(), nullptr};
-    return os_spawn(a);
 }
 
 }  // namespace plat
