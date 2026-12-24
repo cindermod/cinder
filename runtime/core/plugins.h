@@ -61,6 +61,7 @@ struct PluginDef {
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
     std::vector<uint64_t> author_ids;   // the authors' Discord ids, in the order of authors, 0 for none (core/plugin_authors.h)
+    bool from_user = false;   // from the user plugins folder: nobody at Cinder has looked at what it says about itself
     bool file_name = false;   // a user plugin that has not run yet: its name is its file's, which the log must not have
 };
 

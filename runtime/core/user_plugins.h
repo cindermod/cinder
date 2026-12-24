@@ -160,7 +160,7 @@ inline bool valid_about(const nlohmann::json& a) {
     auto texts = [&](const char* k) {
         return !a.contains(k) || (a[k].is_array() && std::all_of(a[k].begin(), a[k].end(), [](const json& x) { return x.is_string(); }));
     };
-    for (const char* k : {"enabledByDefault", "required", "hidden", "protects"}) if (!is(a, k, &json::is_boolean)) return false;
+    for (const char* k : {"enabledByDefault", "required", "hidden", "protects", "user"}) if (!is(a, k, &json::is_boolean)) return false;
     for (const char* k : {"authors", "authorIds", "menus", "flux", "gateway"}) if (!texts(k)) return false;
     if (!is(a, "description", &json::is_string) || !is(a, "options", &json::is_array)) return false;
     if (a.contains("options")) for (const json& o : a["options"]) {

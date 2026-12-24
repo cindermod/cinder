@@ -2648,6 +2648,7 @@
                 name: p.name,
                 description: String(p.description ?? ""),
                 ...authorsOf(p),
+                ...(fromUser.has(p.name) ? { user: true } : {}),   // its page says that Cinder hasn't checked the authors
                 enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),

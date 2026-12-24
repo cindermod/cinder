@@ -31,3 +31,26 @@ inline std::vector<uint64_t> read_author_ids(const nlohmann::json& plugin, size_
         if ((*f)[i].is_string()) ids[i] = parse_author_id((*f)[i].get_ref<const std::string&>());
     return ids;
 }
+
+// Discord's page of a person, "" for no id. Only ever opened by a click (ui/native_page.cpp).
+inline std::string author_profile_url(uint64_t id) { return id ? "https://discord.com/users/" + std::to_string(id) : std::string(); }
+
+// A name on a settings page that can be clicked, as the 48 bits its press and hover listeners give back: the banner's credits
+// count from 0, an author is bit 47 with the plugin and the author.
+constexpr uint64_t kAuthorLink = 1ull << 47;
+constexpr uint64_t author_link(size_t plugin, size_t author) {
+    return plugin < 1u << 24 && author < 1u << 16 ? kAuthorLink | (uint64_t)plugin << 16 | (uint64_t)author : 0;
+}
+constexpr bool is_author_link(uint64_t link) { return (link & kAuthorLink) != 0; }
+constexpr size_t author_link_plugin(uint64_t link) { return (size_t)(link >> 16 & 0xffffff); }
+constexpr size_t author_link_author(uint64_t link) { return (size_t)(link & 0xffff); }
+
+// How many of the names from at on go on one line (a row doesn't wrap): up to width bytes, at least one.
+inline size_t authors_on_line(const std::vector<const char*>& names, size_t at, size_t width) {
+    size_t n = 0;
+    for (size_t used = 0; at + n < names.size(); n++) {
+        used += std::string_view(names[at + n]).size() + 2;
+        if (n && used > width) break;
+    }
+    return n;
+}

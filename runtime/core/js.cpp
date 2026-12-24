@@ -1502,6 +1502,7 @@ void register_plugins() {
         d.description = keep(p.value("description", ""));
         for (const json& a : p["authors"]) d.authors.push_back(keep(a.get<std::string>()));
         d.author_ids = read_author_ids(p, d.authors.size());
+        d.from_user = p.value("user", false) || !p.value("loaded", true);   // (one that hasn't run is a user plugin)
         d.enabledByDefault = p.value("enabledByDefault", false);
         d.file_name = p.value("fileName", false);
         if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off

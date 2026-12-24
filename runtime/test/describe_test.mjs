@@ -53,6 +53,12 @@ C.describe();
 const told = logs.filter(l => l.includes("plain number"));
 check("... and said once, with the plugin and how to write it", [told.length, /plugin PlainNumber:.*id: 1234n.*id: "1234"/.test(told[0]), /Alice|Bob|\d{5}/.test(told[0])], [1, true, false]);
 
+// Only a user plugin is marked as one: its page says that nobody at Cinder has checked its authors.
+C.beginUser();
+await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Theirs", description: "x", authors: [{ name: "Alice", id: 100000000000000001n }], user: false });` });
+check("a user plugin is marked, whatever it says itself, and has its ids", JSON.parse(C.endUser()).map(p => [p.name, p.user, p.authorIds]), [["Theirs", true, ["100000000000000001"]]]);
+check("... Cinder's own aren't", JSON.parse(C.describe()).filter(p => p.user).map(p => p.name), ["Theirs"]);
+
 // One that can't be described: its switch is there, but it isn't started, as its hooks aren't known.
 check("it is listed with its switch", [of("Getter").enabledByDefault, of("Getter").hidden, of("Getter").gateway, /can't read/.test(of("Getter").description)], [true, false, [], true]);
 check("and named in the log", logs.some(l => l.includes("Getter: can't be described")), true);
@@ -71,5 +77,5 @@ on.delete("LateAuthors"); C.syncOne("LateAuthors"); C.syncOne("LateAuthors");
 check("... until it is switched off", globalThis.ran.slice(4), ["LateAuthors stop"]);
 let refused = "";
 try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Half \\ud83d", description: "x" });` }); } catch (e) { refused = e.message; }
-check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 13]);
+check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 14]);
 done();

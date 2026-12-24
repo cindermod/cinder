@@ -518,11 +518,12 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 
 - **Finding it.** In Discord: User Settings, Advanced, turn on Developer Mode. Then right-click your own name and choose Copy User ID.
 - **Everybody can see it.** It is in the plugin's source and in Cinder itself, and in the history of the repository even after you take it out
-  again. An ID leads to your profile. Only add your own, never somebody else's without asking. A port keeps the IDs its authors
+  again. An ID leads to your profile: in the plugin's window in Cinder's settings, a click on your name opens it in the browser. Only add your own, never somebody else's without asking. A port keeps the IDs its authors
   published themselves.
 - **Write it with an `n` at the end**, as in Vencord, or as text (`id: "100000000000000001"`). A plain number loses its last
   digits: Cinder doesn't use it and says so in `vpcore.log`. Anything else that isn't a Discord ID is ignored. The plugin runs either way.
 - Cinder's website shows names only.
+- For a plugin that doesn't come with Cinder, its window says that Cinder hasn't checked who made it: anybody can write any name and ID into a file.
 
 ### definePlugin fields
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with
