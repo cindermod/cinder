@@ -206,13 +206,14 @@ def test_an_answer_clears_the_note_and_discords_own_list_has_the_same_deadline()
             w.write("manifest.sig", sign_release.signature(SEED, MANIFEST.encode(), b"cinder-release-text").decode())
             # the installer's own Phoenix: Discord is asked for a newer build, and doesn't answer
             w.write("phoenix/.cinder-phoenix", "2.0.1\nstable\n")
+            w.write("data/install.conf", w.read("data/install.conf") + f"phoenix_owned={w.path('phoenix')}\n")
             os.makedirs(w.path("phoenix/bin"))
             w.write("phoenix/bin/discord-phoenix", "\x7fELF")
             w.write("data/runtime/check-failed", "old\n")
             w.net('case $url in *.sig) cat "$T/manifest.sig" ;; *) sleep 2.5; cat "$T/manifest" ;; esac', STALL)
             secs = w.start()
-            assert secs >= SECS - 1
             assert "discord.com" in w.read("net") and not w.note
+            assert secs >= SECS - 1
             assert "Discord 2.0.1 is supported by Cinder 1.0.0" in w.read("data/launcher.log")
             assert w.log()[1:] == ["scan", f"discord cinder {LINK}"] and w.log()[0].startswith("notify Getting")
             return secs

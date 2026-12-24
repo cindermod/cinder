@@ -160,7 +160,8 @@ def test_install_ps1_takes_no_package_of_another_channel(shell):
         "function Detail-Section([string]$Text) { }", "function Fail([string]$Text) { throw $Text }",
         "function Supported([string]$Build) { return $true }", "function Get-Text([string]$Url) { return $script:Answer }",
         "function Menu { throw 'it asks which one' }",
-        ps_function("Discord-UrlOk"), ps_function("Say-PassedOver"), ps_function("Phoenix-Offers"), ps_function("Choose-Phoenix"),
+        ps_function("Discord-UrlOk"), ps_function("Say-PassedOver"), ps_function("Phoenix-Offers"), ps_function("Own-Channel"),
+        "$script:Record = @{}", ps_function("Choose-Phoenix"),
         "$in = ConvertFrom-Json $env:ADDRESSES; $script:Man = $in.man",
         "foreach ($a in $in.answers) { $script:Answer = $a; $o = @(Phoenix-Offers); $w = $script:WrongAnswers -join ','; "
         "$e = 'none'; try { Choose-Phoenix } catch { $e = $_.Exception.Message }; [Console]::Out.WriteLine(\"$($o.Count)|$w|$e\") }"])
@@ -182,7 +183,8 @@ def test_install_ps1_channel_stable_takes_its_latest(shell):
         "function Supported([string]$Build) { return $true }", "function Compat([string]$Build) { return @{ status = 'unlisted' } }",
         "function Get-Text([string]$Url) { return $script:Answer }", "function Head-Size([string]$Url) { return 5 }",
         "function Menu([string]$Title, [int]$Default, [string[]]$Options) { return $Default }",
-        ps_function("Discord-UrlOk"), ps_function("Say-PassedOver"), ps_function("Phoenix-Offers"), ps_function("Choose-Phoenix"),
+        ps_function("Discord-UrlOk"), ps_function("Say-PassedOver"), ps_function("Phoenix-Offers"), ps_function("Own-Channel"),
+        "$script:Record = @{}", ps_function("Choose-Phoenix"),
         "$in = ConvertFrom-Json $env:ADDRESSES; $script:Man = $in.man",
         "foreach ($a in $in.answers) { foreach ($app in $null, 'C:\\app') { $script:Answer = $a; $script:Phx = $app; $script:PickPhx = $null; "
         "try { Choose-Phoenix; $e = [string]$script:PickPhx.Version } catch { $e = $_.Exception.Message }; [Console]::Out.WriteLine($e) } }",

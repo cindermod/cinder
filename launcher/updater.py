@@ -913,6 +913,11 @@ def _stage_entry(name):
     return name.endswith((".new", ".old")) and bool(VERSION_RE.fullmatch(name[:-4]))
 
 
+def _mounted_in(path):
+    # (On Windows a mounted disk is a kind of link: _is_link knows it, and rmtree doesn't go into one.)
+    return os.name != "nt" and buildinfo.mounted_in(path)
+
+
 def _clear(paths, path):
     """Deletes one of Cinder's own folders in updates, as another one takes its name. OSError when updates is a link (nothing
     is deleted behind one) or somebody has put a copy of Discord's app in that folder (install.ps1 -Dir)."""
@@ -921,6 +926,8 @@ def _clear(paths, path):
     found = _discord_in(path)
     if found:
         raise OSError(f"A copy of Discord's app is, or may be, in {found}. Move it somewhere else, then update again.")
+    if os.path.lexists(path) and _mounted_in(path):
+        raise OSError(f"Another disk is, or may be, mounted in {path}. Unmount it, then update again.")
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -939,7 +946,7 @@ def _prune_stages(paths, keep):
     keep = {os.path.normcase(v) for v in keep if isinstance(v, str)}
     for name in os.listdir(paths.updates):
         path = os.path.join(paths.updates, name)
-        if _stage_entry(name) and os.path.normcase(name) not in keep and not _is_link(path) and not _discord_in(path):
+        if _stage_entry(name) and os.path.normcase(name) not in keep and not _is_link(path) and not _discord_in(path) and not _mounted_in(path):
             shutil.rmtree(path, ignore_errors=True)
 
 
