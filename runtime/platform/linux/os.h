@@ -14,6 +14,8 @@ bool os_app_focused();
 // Image bytes (PNG, JPEG, GIF's first frame, BMP; WebP with the system's libwebp) to straight-alpha
 // RGBA, at most 4096 x 4096 (platform/linux/image.cpp). False for anything else.
 bool os_decode_image(const std::string& bytes, int& w, int& h, std::string& rgba);
+// Whether Discord is on Wayland. A WAYLAND_DISPLAY that is set but empty means the user forces X11.
+bool os_wayland();
 // Whether PATH has the program.
 bool os_have(const char* prog);
 // Runs argv[0] with argv (PATH lookup), detached, without Cinder's preload. False if it could not start.

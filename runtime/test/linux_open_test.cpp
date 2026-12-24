@@ -2,7 +2,9 @@
 // what it was given and exits as told. Checks: the four Open buttons' paths, built the Windows way with
 // "\\", arrive as real paths; a program that goes on running has opened; everything else that isn't
 // exit status 0 is told to the user, in words, and without the address in the log. Without xdg-open the
-// file manager and the portal of a session bus of their own (test/fake_dbus.h) are asked.
+// file manager and the portal of a session bus of their own (test/fake_dbus.h) are asked. On Wayland a web
+// link goes to a pretend Phoenix's open_url on its UI thread, everything else and every failure of that to
+// xdg-open as before.
 // Run: runtime/test/linux_open_test.sh (Linux only).
 #include <windows.h>
 #include <atomic>
@@ -19,9 +21,12 @@
 #include <thread>
 #include <unistd.h>
 #include <utility>
+#include <cstring>
+#include <vector>
 
 #include "core/js.h"
 #include "core/platform.h"
+#include "core/symbols.h"
 #include "core/toast.h"
 #include "platform/linux/os.h"
 #include "fake_dbus.h"
@@ -46,6 +51,37 @@ namespace plat {
 void start_thread(size_t, std::function<void()> fn) { std::thread(std::move(fn)).detach(); }
 }
 
+
+// ---- the pretend Phoenix: App::open_url, and a UI thread that draws a frame every 20 ms while the window is seen
+static char g_app[8];
+static std::atomic<int> g_mode{0};   // 0: the build hasn't the function, 1: it opens the link, 2: it faults
+static std::string g_opened;
+static bool g_app_ok = true;
+static void phoenix_open(void* app, const char* text, size_t length) {
+    if (g_mode == 2) *(volatile int*)16 = 1;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_app_ok = g_app_ok && app == g_app;
+    g_opened.assign(text, length);
+}
+static std::string opened() { std::lock_guard<std::mutex> lk(g_mu); return std::exchange(g_opened, ""); }
+uint8_t* cinder_symbol_opt(const char* name) { return g_mode && !strcmp(name, "open_url") ? (uint8_t*)&phoenix_open : nullptr; }
+static std::vector<std::function<void(const void*, void*, void*)>> g_ui;
+static std::atomic<bool> g_drawn{true};
+bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_ui.push_back(std::move(fn));
+    return true;
+}
+static void ui_thread() {
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (!g_drawn) continue;
+        std::vector<std::function<void(const void*, void*, void*)>> q;
+        { std::lock_guard<std::mutex> lk(g_mu); q.swap(g_ui); }
+        for (auto& f : q) f(nullptr, g_app, nullptr);
+    }
+}
+
 static int n = 0, bad = 0;
 static void check(const char* name, bool ok) {
     n++;
@@ -67,6 +103,42 @@ int main(int argc, char** argv) {
     g_dir = argv[1];
     setenv("DBUS_SESSION_BUS_ADDRESS", ("unix:path=" + g_dir + "/none").c_str(), 1);
     std::string why;
+    if (argc > 2 && !strcmp(argv[2], "wayland")) {
+        cinder_fault_handler_install();   // (the runtime's constructor does)
+        std::thread(ui_thread).detach();
+        const std::string url = "https://example.com/a?b=c", args = "1 " + url + "\n";
+        g_mode = 1;
+        setenv("WAYLAND_DISPLAY", "", 1);
+        check("X11 (an empty WAYLAND_DISPLAY): xdg-open", os_open(url, why) && given() == args && opened().empty());
+        setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+        check("Wayland: Phoenix opens a web link, and xdg-open doesn't too", os_open(url, why) && opened() == url && given().empty());
+        check("... with its own App", g_app_ok);
+        check("... an http one too", os_open("http://example.com", why) && opened() == "http://example.com");
+        check("a folder still goes to xdg-open", os_open("/tmp", why) && given() == "1 /tmp\n" && opened().empty());
+        check("... and another kind of link", os_open("example:1", why) && given() == "1 example:1\n" && opened().empty());
+        std::string path = getenv("PATH");
+        setenv("PATH", "/nowhere", 1);
+        check("without xdg-open Phoenix, which can't say so, isn't asked: told", !os_open(url, why) && opened().empty() && why == "xdg-open (package xdg-utils) is missing");
+        setenv("PATH", path.c_str(), 1);
+        g_drawn = false;
+        check("a window that isn't drawn: xdg-open", os_open(url, why) && given() == args);
+        g_drawn = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        check("... and not opened a second time later", opened().empty());
+        g_mode = 2;
+        check("a fault in Phoenix's function: xdg-open", os_open(url, why) && given() == args);
+        g_mode = 1;
+        check("... which isn't used again", os_open(url, why) && given() == args && opened().empty());
+        printf("\n%d/%d passed\n", n - bad, n);
+        return bad ? 1 : 0;
+    }
+    if (argc > 2 && !strcmp(argv[2], "old")) {   // a build without the function
+        setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+        check("no open_url on this build: xdg-open", os_open("https://example.com", why) && given() == "1 https://example.com\n");
+        printf("\n%d/%d passed\n", n - bad, n);
+        return bad ? 1 : 0;
+    }
+    unsetenv("WAYLAND_DISPLAY");
     // As ui/native_page.cpp and ui/themes.cpp build them.
     const std::wstring base = L"/media/a disk/.local/share/cinder";
     struct { std::wstring path; const char* want; } buttons[] = {

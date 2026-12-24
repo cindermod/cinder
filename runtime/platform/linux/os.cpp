@@ -154,6 +154,11 @@ std::string os_run(const char* const* argv, int* status) {
     return out;
 }
 
+bool os_wayland() {
+    const char* w = getenv("WAYLAND_DISPLAY");
+    return w && *w;
+}
+
 bool os_have(const char* prog) {
     const char* path = getenv("PATH");
     std::string p = path ? path : "/usr/bin:/bin";

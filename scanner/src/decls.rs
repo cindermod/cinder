@@ -17,6 +17,7 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("Inline decorations", "Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)"),
     ("Navigation menus", "Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)"),
     ("Clipboard", "Clipboard: copying text the way Phoenix's own Copy items do (platform/linux/clipboard.cpp)"),
+    ("Links", "Links: opening them the way Phoenix does (platform/linux/open.cpp)"),
 ];
 
 /// Each Linux symbol (cinder_symbols.declared("l")) in declaration order: (name, its group in
@@ -146,4 +147,5 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("menu_search_result_build", 12, false),
     ("clipboard_write", 13, false),
     ("clipboard_item_new", 13, false),
+    ("open_url", 14, false),
 ];

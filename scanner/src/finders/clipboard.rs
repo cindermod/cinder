@@ -19,7 +19,10 @@ use std::sync::Arc;
 
 const NO_SERIAL: &str = "Wayland: no input serial to own the clipboard";
 
-struct Clipboard { write: u64, item_new: u64 }
+struct Clipboard { write: u64, item_new: u64, platform: Platform }
+/// gpui's Linux platform: its vtable, and where App has its `Rc<dyn Platform>`.
+#[derive(Clone, Copy)]
+pub(super) struct Platform { pub vtable: u64, pub in_app: i64 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     let c = find(s)?;
@@ -31,6 +34,9 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
 }
 
 fn find(s: &Scan) -> R<Arc<Clipboard>> { s.memo("clipboard", || search(s)) }
+
+/// For the platform's other functions (links.rs).
+pub(super) fn platform(s: &Scan) -> R<Platform> { Ok(find(s)?.platform) }
 
 /// The offset of the vtable slot at `slot`: a vtable is {drop, size, align, functions...}, so the
 /// first word before the slot that is no function is the alignment.
@@ -48,24 +54,26 @@ fn slot_offset(s: &Scan, slot: u64) -> R<u64> {
     miss!("clipboard: no vtable start before the platform's write_to_clipboard")
 }
 
-/// Whether `ins` only fetches App's Rc<dyn Platform> from rsi and jumps to slot `off` of its vtable,
-/// with rdi (out) and rdx (item) untouched.
-fn is_wrapper(ins: &[Ins], off: u64) -> bool {
-    let [data, vtable, align, dec, round, add, inner, jump] = ins else { return false };
+/// If `ins` only fetches App's Rc<dyn Platform> from `app` (the register of the first or second
+/// argument) into the same register and jumps to slot `off` of its vtable, with the other arguments
+/// untouched: where App has it.
+pub(super) fn wrapper(ins: &[Ins], off: u64, app: &str) -> Option<i64> {
+    let [data, vtable, align, dec, round, add, inner, jump] = ins else { return None };
     let load = |x: &Ins| {
         if x.mnemonic != "mov" { return None; }
-        let m = rmatch(r"(r[abc]x|r[89]|r1[01]), qword ptr \[rsi \+ (0x[0-9a-f]+)\]$", &x.op_str)?;
+        let m = rmatch(&format!(r"(r[abc]x|r[89]|r1[01]), qword ptr \[{app} \+ (0x[0-9a-f]+)\]$"), &x.op_str)?;
         Some((m[1].to_string(), parse_int(&m[2])?))
     };
-    let (Some((d, at)), Some((v, vt_at))) = (load(data), load(vtable)) else { return false };
+    let (Some((d, at)), Some((v, vt_at))) = (load(data), load(vtable)) else { return None };
     let is = |x: &Ins, m: &str, ops: String| x.mnemonic == m && x.op_str == ops;
-    d != v && vt_at == at + 8
-        && is(align, "mov", format!("rsi, qword ptr [{v} + 0x10]"))
-        && is(dec, "dec", "rsi".into())
-        && is(round, "and", "rsi, 0xfffffffffffffff0".into())
-        && is(add, "add", format!("rsi, {d}"))
-        && is(inner, "add", "rsi, 0x10".into())
-        && is(jump, "jmp", format!("qword ptr [{v} + {off:#x}]"))
+    let ok = d != v && vt_at == at + 8
+        && is(align, "mov", format!("{app}, qword ptr [{v} + 0x10]"))
+        && is(dec, "dec", app.into())
+        && is(round, "and", format!("{app}, 0xfffffffffffffff0"))
+        && is(add, "add", format!("{app}, {d}"))
+        && is(inner, "add", format!("{app}, 0x10"))
+        && is(jump, "jmp", format!("qword ptr [{v} + {off:#x}]"));
+    ok.then_some(at)
 }
 
 /// Whether `ins` ends like the platform's write_to_clipboard: out (rdi at the start) gets 1 and,
@@ -110,9 +118,9 @@ fn search(s: &Scan) -> R<Clipboard> {
     let jumps = s.lx_scan(&(r"\xff[\xa0-\xa3]".to_string() + &esc(&le32(off as i64, "clipboard slot")?)), Some(0x40), None);
     let mut wrappers = Vec::new();
     for &f in jumps.keys() {
-        if is_wrapper(&s.lx_body(f, None)?, off) { wrappers.push(f); }
+        if let Some(at) = wrapper(&s.lx_body(f, None)?, off, "rsi") { wrappers.push((f, at)); }
     }
-    let write = one(wrappers, "App::write_to_clipboard")?;
+    let (write, in_app) = one(wrappers, "App::write_to_clipboard")?;
     let callers = s.lx_callers(write);
     let mut before: BTreeMap<u64, usize> = BTreeMap::new();
     for &site in &callers {
@@ -125,7 +133,7 @@ fn search(s: &Scan) -> R<Clipboard> {
     if n * 2 <= callers.len() || !is_new_string(&s.lx_body(item_new, None)?) {
         miss!("clipboard: ClipboardItem::new_string not as expected ({n} of {} copies)", callers.len());
     }
-    Ok(Clipboard { write, item_new })
+    Ok(Clipboard { write, item_new, platform: Platform { vtable: slot - off, in_app } })
 }
 
 #[cfg(test)]
@@ -146,15 +154,18 @@ mod tests {
 
     #[test]
     fn only_the_plain_wrapper_counts() {
-        assert!(is_wrapper(&code(&WRAPPER), 0x250));
-        assert!(!is_wrapper(&code(&WRAPPER), 0x248), "another slot");
+        assert_eq!(wrapper(&code(&WRAPPER), 0x250, "rsi"), Some(0x300));
+        assert!(wrapper(&code(&WRAPPER), 0x248, "rsi").is_none(), "another slot");
+        assert!(wrapper(&code(&WRAPPER), 0x250, "rdi").is_none(), "another argument");
+        let first: Vec<_> = WRAPPER.iter().map(|l| l.replace("rsi", "rdi")).collect();
+        assert_eq!(wrapper(&code(&first.iter().map(|l| l.as_str()).collect::<Vec<_>>()), 0x250, "rdi"), Some(0x300));
         for (i, other) in [(0, "mov rdi, qword ptr [rsi + 0x300]"), (1, "mov rcx, qword ptr [rsi + 0x310]"),
                            (0, "mov rdx, qword ptr [rsi + 0x300]"), (5, "add rsi, rcx"), (6, "add rsi, 0x18")] {
             let mut c = WRAPPER;
             c[i] = other;
-            assert!(!is_wrapper(&code(&c), 0x250), "{other}");
+            assert!(wrapper(&code(&c), 0x250, "rsi").is_none(), "{other}");
         }
-        assert!(!is_wrapper(&code(&WRAPPER[1..]), 0x250));
+        assert!(wrapper(&code(&WRAPPER[1..]), 0x250, "rsi").is_none());
     }
 
     const NEW: [&str; 16] = [

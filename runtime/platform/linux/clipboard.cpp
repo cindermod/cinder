@@ -10,20 +10,17 @@
 // One thread does the copies one after the other, so the last text asked for is the one that stays.
 #include <windows.h>
 #include "platform/linux/os.h"
+#include "platform/linux/ui_call.h"
 #include "core/platform.h"
 #include "core/seh.h"
 #include "core/symbols.h"
 #include "core/utf8_text.h"
 #include "core/log.h"
-#include <chrono>
-#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
-#include <memory>
+#include <functional>
 #include <mutex>
-
-bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 
 namespace {
 
@@ -68,51 +65,18 @@ int write_native(void* app, const std::string& raw) {
     return write_guarded(app, &s);
 }
 
-struct Handoff {
-    std::mutex mu;
-    std::condition_variable cv;
-    enum { waiting, running, done, given_up } state = waiting;
-    int answer = 0;
-};
-
-// Hands the text to the UI thread and waits for its answer: 1 copied, 0 not.
+// Hands the text to the UI thread and says whether it was copied.
 bool copy_native(const std::string& text) {
     static bool faulted = false;   // (copy thread only)
     if (faulted || !find_native()) return false;
-    auto h = std::make_shared<Handoff>();
-    bool asked = modal_run_ui([h, text](const void*, void* app, void*) {
-        {
-            std::lock_guard<std::mutex> lk(h->mu);
-            if (h->state != Handoff::waiting) return;
-            h->state = Handoff::running;
-        }
-        int answer = app ? write_native(app, text) : 0;
-        std::lock_guard<std::mutex> lk(h->mu);
-        h->answer = answer;
-        h->state = Handoff::done;
-        h->cv.notify_one();
-    });
-    if (!asked) return false;
-    std::unique_lock<std::mutex> lk(h->mu);
-    // A window that isn't drawn (another workspace) runs nothing: it isn't waited for long.
-    h->cv.wait_for(lk, std::chrono::milliseconds(1000), [&] { return h->state != Handoff::waiting; });
-    if (h->state == Handoff::waiting) {
-        h->state = Handoff::given_up;
-        vp_log("copy: Discord's window isn't drawing, trying another way");
-        return false;
-    }
-    if (!h->cv.wait_for(lk, std::chrono::seconds(5), [&] { return h->state == Handoff::done; })) return false;
-    if (h->answer == -1) {
+    int answer = run_on_ui([text](void* app) { return write_native(app, text); });
+    if (answer == kNotRun) vp_log("copy: Discord's window isn't drawing, trying another way");
+    if (answer == 0) vp_log("copy: Phoenix could not take the clipboard");
+    if (answer == -1) {
         faulted = true;
         vp_log("copy: Phoenix's clipboard faulted, not used again in this run");
     }
-    if (h->answer == 0) vp_log("copy: Phoenix could not take the clipboard");
-    return h->answer == 1;
-}
-
-bool wayland() {
-    const char* w = getenv("WAYLAND_DISPLAY");
-    return w && *w;   // (set but empty: the user forces X11)
+    return answer == 1;
 }
 
 // 1 copied, 0 none of them could, -1 there is none.
@@ -122,7 +86,7 @@ int copy_with_program(const std::string& text) {
     static const char* const xsel[] = {"xsel", "--clipboard", "--input", nullptr};
     int found = -1;
     for (const char* const* argv : {wl, xclip, xsel}) {
-        if ((argv == wl && !wayland()) || !os_have(argv[0])) continue;
+        if ((argv == wl && !os_wayland()) || !os_have(argv[0])) continue;
         found = 0;
         // Each forks a process that keeps the text and ends itself, so its exit status says whether it worked.
         int st = os_feed(argv, text, 3000);
@@ -152,7 +116,7 @@ void run_jobs() {
             int p = copy_with_program(j.text);
             ok = p == 1;
             if (!ok) why = find_native() ? "click into Discord's window and try again"
-                         : p == -1 ? std::string("install ") + (wayland() ? "wl-clipboard" : "xclip")
+                         : p == -1 ? std::string("install ") + (os_wayland() ? "wl-clipboard" : "xclip")
                                    : "the clipboard program failed";
         }
         if (!ok) vp_log("copy: nothing was copied (%s)", why.c_str());

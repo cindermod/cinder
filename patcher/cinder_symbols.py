@@ -338,6 +338,9 @@ GROUPS = [
         ("clipboard_write", "l", ""),
         ("clipboard_item_new", "l", ""),
     ]),
+    ("Links: opening them the way Phoenix does (platform/linux/open.cpp)", [
+        ("open_url", "l", ""),
+    ]),
 ]
 
 # Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
@@ -380,6 +383,7 @@ LINUX_RUST_ONLY = (
     "tokio_enter",
     "clipboard_write",
     "clipboard_item_new",
+    "open_url",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

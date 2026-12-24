@@ -22,3 +22,5 @@ chmod +x "$OPEN_DIR/bin/xdg-open"
 bus=$(command -v dbus-daemon >/dev/null && echo bus) || echo "SKIP the session bus's part: no dbus-daemon"
 # shellcheck disable=SC2086
 PATH="$OPEN_DIR/bin:$PATH" out/linux_open_test "$OPEN_DIR" $bus
+PATH="$OPEN_DIR/bin:$PATH" out/linux_open_test "$OPEN_DIR" wayland
+PATH="$OPEN_DIR/bin:$PATH" out/linux_open_test "$OPEN_DIR" old
