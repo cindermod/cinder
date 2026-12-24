@@ -18,6 +18,9 @@ int32_t role_colors_name(const char* kind, const char* name, size_t n) {
     g_asked++;
     return !strcmp(kind, "roleHeader") && std::string(name, n) == "Admins" ? 0x00ff00 : -1;
 }
+bool msglog_overlay() { return false; }
+void* grey_images_painting_all() { return nullptr; }   // no deleted message is drawn here
+uint32_t themes_token(void*, const char*, uint32_t fallback) { return fallback; }
 bool shiki_active() { return false; }
 bool shiki_code_color(const float*, float*) { return false; }
 static int g_themes_told = 0;
