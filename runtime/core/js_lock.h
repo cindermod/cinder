@@ -19,6 +19,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 class JsLock {
@@ -29,13 +30,27 @@ public:
     void lock() { lock_for(kNoLimit); }
     bool try_lock() {
         if (!mu_.try_lock()) return false;
-        depth_++;
+        taken();
         return true;
     }
     void unlock() {
-        depth_--;
+        if (--depth_ == 0) owner_.store(std::thread::id(), std::memory_order_relaxed);
         mu_.unlock();
     }
+
+    // After a fault inside a guarded block (core/seh.h) that held the lock: no destructor ran, so it
+    // is still taken, and JS was left half way through something. Called by the thread that faulted.
+    // If that one holds the lock, JS is marked dead for good and the lock let go, as often as it was
+    // taken; whoever waits for it gets it and finds dead() set. True: that was the case.
+    bool abandon() {
+        if (owner_.load(std::memory_order_relaxed) != std::this_thread::get_id()) return false;
+        dead_.store(true, std::memory_order_seq_cst);   // before the lock is free: nobody enters JS unaware
+        while (depth_ > 1) unlock();
+        unlock();   // the last one: depth_ is another thread's from here on
+        return true;
+    }
+    // JS must not run again (read under the lock).
+    bool dead() const { return dead_.load(std::memory_order_seq_cst); }
 
     // Waits at most wait_ms (kNoLimit: no bound) for the lock: a real timed wait, woken when it is
     // let go. waited_us: how long it waited (0 when the lock was free). False: not taken.
@@ -47,7 +62,7 @@ public:
         bool got = true;
         if (wait_ms == kNoLimit) mu_.lock();
         else got = mu_.try_lock_until(t0 + std::chrono::milliseconds(wait_ms));
-        if (got) depth_++;
+        if (got) taken();
         if (waiting_.fetch_sub(1, std::memory_order_seq_cst) == 1) {
             std::lock_guard<std::mutex> lk(yield_mu_);   // (pairs with the predicate check in yield)
             yield_cv_.notify_all();
@@ -75,7 +90,7 @@ public:
         unlock();
         yield(max_ms);
         mu_.lock();
-        depth_ = 1;
+        taken();
         suspended_.store(false, std::memory_order_relaxed);
         return true;
     }
@@ -87,7 +102,13 @@ public:
     int waiting() const { return waiting_.load(std::memory_order_relaxed); }
 
 private:
+    void taken() {   // by this thread, which holds mu_
+        if (depth_++ == 0) owner_.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    }
+
     std::recursive_timed_mutex mu_;
+    std::atomic<std::thread::id> owner_{};   // only ever compared with the asking thread's own id
+    std::atomic<bool> dead_{false};
     int depth_ = 0;   // how many times the owner holds mu_ (only the owner touches it)
     std::atomic<bool> suspended_{false};
     std::atomic<int> waiting_{0};
@@ -154,13 +175,27 @@ inline std::deque<JsJob> js_take_io(JsQueue& q) {
     return io;
 }
 
+// Enters JS for one piece of work: lets a waiting thread in first, takes the lock with scope() (a JsScope
+// with its budget), and runs fn unless a fault has stopped JS (JsLock::abandon). That is asked under the
+// lock: the thread let in, or one that held the lock meanwhile, may be the one that faulted, so an
+// answer from before counts for nothing. False: fn didn't run.
+template <class Scope, class Fn>
+bool js_enter(JsLock& lock, Scope&& scope, Fn&& fn) {
+    lock.yield();
+    [[maybe_unused]] auto held = scope();
+    if (lock.dead()) return false;
+    fn();
+    return true;
+}
+
 // Runs the jobs that were queued when it was called, one by one, each under the JS lock of its own:
 // in_scope(job) enters JS (a JsScope with the job's budget), calls job() and leaves. Jobs queued
 // meanwhile (also by the jobs it runs) wait for the next pass, so a steady stream of them never
 // keeps the JS thread from its timers and the plugin sync. A job is taken from the queue only once
 // the lock is held: code waiting in __native.waitIO holds JS and runs the completions it waits for
 // itself, so they must stay queued until then (seq, not a count, marks the end of the pass for
-// that reason). Returns how many ran.
+// that reason). After a fault no further job runs (asked under the lock, as in js_enter). Returns how many
+// ran.
 template <class InScope>
 unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
     unsigned n = 0;
@@ -178,6 +213,7 @@ unsigned js_run_queued(JsLock& lock, JsQueue& q, InScope&& in_scope) {
         lock.yield();
         bool ran = false;
         in_scope([&] {
+            if (lock.dead()) return;
             std::function<void()> fn;
             {
                 std::lock_guard<std::mutex> lk(q.mu);

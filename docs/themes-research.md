@@ -506,7 +506,7 @@ build.
   saves for those tables are then not Discord's originals, and the cache cannot be flushed from
   outside. So turning a theme off or editing it while such a setting is active may leave stale
   colours until restart. [L]
-- **Detection.** None new. All of this runs inside vpcore.dll and touches no network path.
+- **Detection.** None new. All of this runs inside cindercore.dll and touches no network path.
 
 ### 5.6 Runtime checks for the first live session
 

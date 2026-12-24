@@ -33,6 +33,7 @@ def hooks(*names):
 # {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
 # and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
+# "emojimenu" and "voicerows" are only here: a map without them can still be signed, but a test should see that they're off.
 LINES = {
     "win": {
         "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
@@ -50,6 +51,8 @@ LINES = {
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
         "notices": (("notice: ready",), ("notices fall back to notifications",)),
         "requests": REQUESTS,
+        "emojimenu": (("menus: emoji menu: ready",), ("no plugin items in the emoji menu",)),
+        "voicerows": (("channel list: name label hook ",), ("plugin names on voice rows off", "plugin channel names off")),
     },
     "linux": {
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
@@ -77,7 +80,8 @@ LINES = {
 NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "Discord's live connection", "settings": "Cinder in Discord's settings", "pages": "Cinder's settings pages", "plugins": "Plugin list and its settings",
          "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
-         "requests": "Cinder's own web requests"}
+         "requests": "Cinder's own web requests", "emojimenu": "Plugin entries in the emoji menu",
+         "voicerows": "Plugin names on voice channels"}
 # Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
 # line says that they didn't go in.
 IN_GROUPS = {"win": {
@@ -87,8 +91,10 @@ IN_GROUPS = {"win": {
     "version": ("ui_site_settings_footer",),
     "menu": ("message_menu_item", "message_menu_entry_item"),
     "requests": ("rest_future_poll", "rest_future_drop", "rest_encode_body"),
+    "emojimenu": ("menu_emoji_open", "menu_emoji_click"),
+    "voicerows": ("channel_list_label",),
 }}
-STATUS = {"toast: hook ", "inline icons: paint_line hook "}
+STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name label hook "}
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
   1. Discord's settings, then every Cinder page: is it filled, do the switches and dropdowns work?
   2. The bottom of the settings list: does Cinder's version stand there?

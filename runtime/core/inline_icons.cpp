@@ -50,6 +50,7 @@
 
 #include "core/log.h"
 #include "ui/tooltip.h"
+#include "core/hook_batch.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
@@ -158,8 +159,9 @@ constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size agai
 using PaintImage = void* (*)(void* window, const float* bounds, const float* bounds2, const float* radii, void* arc,
                              size_t frame, uint8_t grayscale);
 PaintImage g_paint_image = nullptr;
-// render_image_shift: 0 or 8, or -1 when the patcher did not read RenderImage's constructor (an
-// older symbol map: Cinder's first layout, shift 0, without the constructor's other fields).
+// render_image_shift: 0 or 8, or -1 when the patcher did not read RenderImage's constructor. That is
+// Cinder's first layout (shift 0, without the constructor's other fields), and only right on the two
+// builds it was compared on: on any other one a missing field turns images off.
 int64_t g_ri_shift = -1;
 
 // All slot state is protected by g_mu. Draw records only retain a generation,
@@ -417,6 +419,12 @@ bool inline_icons_init(uint8_t* exe) {
         vp_log("inline icons: RenderImage shift %lld is not one Cinder knows, images are left blank", (long long)g_ri_shift);
         pi = nullptr;
     }
+#ifdef _WIN32
+    if (pi && g_ri_shift == -1 && !cinder_is_baseline() && strcmp(cinder_build(), "phoenix-2.0.101652") != 0) {
+        vp_log("inline icons: RenderImage's layout is unknown on this build, images are left blank");
+        pi = nullptr;
+    }
+#endif
     g_paint_image = (PaintImage)pi;
     vp_log("inline icons: paint_image %s", pi ? "found" : "not found on this build, images are left blank");
 #ifdef __linux__
@@ -676,13 +684,13 @@ void paint_line_install() {
     const char* diag = getenv("CINDER_DIAG");
     g_line_diag = diag && *diag == '1';   // as core/vpcore.cpp reads it
     MH_STATUS st = MH_CreateHook(at, (void*)&paint_line_hook, (void**)&g_line_orig);
-    if (st == MH_OK) st = MH_EnableHook(at);
+    if (st == MH_OK) st = cinder_enable_hook(at);
     vp_log("inline icons: paint_line hook %s%s", MH_StatusToString(st),
            g_align_x ? "" : " (text_align_x missing: icons in left-aligned text only)");
     if (st != MH_OK) return;
     uint8_t* span = cinder_symbol_opt("rich_text_glyph_runs");
     MH_STATUS ss = span ? MH_CreateHook(span, (void*)&span_hook, (void**)&g_span_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (ss == MH_OK) ss = MH_EnableHook(span);
+    if (ss == MH_OK) ss = cinder_enable_hook(span);
     vp_log("inline icons: rich text span hook %s%s", MH_StatusToString(ss),
            ss == MH_OK ? "" : " (icons in rich text spans are left blank)");
 }

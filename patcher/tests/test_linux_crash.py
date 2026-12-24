@@ -243,7 +243,7 @@ def test_launcher_text():
     assert [line.strip() for line in exited[1:3]] == ["told=$?", 'say "$said"']
     assert exited[3].strip().startswith(f'[ $told = {linux.EXIT_STOCK} ] && stock "$@"')
     assert "--relink" in text and "[ -n com.discord.libdiscord ]" in text
-    assert text.count('exec "$bin" "$@"') == 3   # stock(), Cinder uninstalled from the question, a folder others can open
+    assert text.count('exec "$bin" "$@"') == 4   # stock(), Cinder uninstalled from the question or while waiting, a folder others can open
 
 
 # ---- the shell launcher itself (Linux)
