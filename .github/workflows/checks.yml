@@ -58,7 +58,7 @@ jobs:
 
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,16 +86,43 @@ jobs:
       - name: The runtime builds   # first: some C++ tests link what it made
         if: steps.pick.outputs.build == 'true'
         run: sh runtime/build.sh
-      - name: JS, Python, Linux and scanner tests
-        run: python tools/checks.py run --base "$BASE" --only js,py,sh,cargo
+      - name: JS, Python, Linux and scanner tests   # --within: it stops and lists what failed before the job's limit does
+        run: python tools/checks.py run --base "$BASE" --only js,py,sh,cargo --within 30
       - name: Dry runs of install.sh
         run: |
           python install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
           sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
 
-  windows:
+  windows-python:      # side by side with windows-native: together they take longer than one job should
     runs-on: windows-2025-vs2026
-    timeout-minutes: 30
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }   # pwsh only looks at the last command
+          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: The Python tests that differ on Windows
+        run: python tools/checks.py run --base $env:BASE --only py --windows-py --within 37
+
+  windows-native:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -119,13 +146,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Does the runtime have to be built?
         id: pick
-        run: python tools/checks.py pick --base $env:BASE --only native,ps1,py --windows-py
+        run: python tools/checks.py pick --base $env:BASE --only native,ps1
       - name: The runtime builds
         if: steps.pick.outputs.build == 'true'
         shell: cmd
         run: runtime\build.cmd
-      - name: Native tests, installer tests and the Python tests that differ on Windows
-        run: python tools/checks.py run --base $env:BASE --only native,ps1,py --windows-py
+      - name: Native tests and installer tests
+        run: python tools/checks.py run --base $env:BASE --only native,ps1 --within 32
 
   website:
     runs-on: ubuntu-24.04
@@ -148,7 +175,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund --prefix website
       - name: Its tests and examples
         if: steps.pick.outputs.website == 'true'
-        run: python3 tools/checks.py run --base "$BASE" --only website
+        run: python3 tools/checks.py run --base "$BASE" --only website --within 8
       - name: It builds
         if: steps.pick.outputs.website == 'true'
         run: |
@@ -158,7 +185,7 @@ jobs:
 
   checks:
     if: always()
-    needs: [lint, linux, windows, website]
+    needs: [lint, linux, windows-python, windows-native, website]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -168,4 +195,4 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
-          [ "$RESULTS" = "success success success success" ]
+          [ "$RESULTS" = "success success success success success" ]

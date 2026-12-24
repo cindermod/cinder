@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import time
 
 import pytest
 
@@ -91,13 +92,20 @@ def test_a_test_that_no_job_runs_is_red(monkeypatch, capsys):
 
 
 def test_the_jobs_are_those_of_the_workflow():
-    jobs = re.split(r"^  (\w+):\n", checks.text(".github/workflows/checks.yml").split("\njobs:\n")[1], flags=re.M)
+    jobs = re.split(r"^  ([\w-]+):[^\n]*\n", checks.text(".github/workflows/checks.yml").split("\njobs:\n")[1], flags=re.M)
     found = {}
     for name, body in zip(jobs[1::2], jobs[2::2]):
         for only, windows_py in re.findall(r"checks\.py run --base \S+ --only (\S+)( --windows-py)?", body):
             assert name not in found
             found[name] = ("windows" if "runs-on: windows" in body else "linux", only, bool(windows_py))
+        minutes = re.search(r"checks\.py run .*--within (\d+)", body)
+        limit = re.search(r"timeout-minutes: (\d+)", body)
+        assert name not in found or minutes and limit and int(minutes[1]) + 7 <= int(limit[1]), name    # time for the steps before it
     assert found == checks.JOBS
+    gate = dict(zip(jobs[1::2], jobs[2::2]))["checks"]
+    needs, green = re.search(r"needs: \[(.*)\]", gate), re.search(r'= "([a-z ]+)" \]', gate)
+    assert needs and needs[1].split(", ") == [n for n in jobs[1::2] if n != "checks"]
+    assert green and green[1].split() == ["success"] * (len(jobs[1::2]) - 1)
 
 
 @pytest.mark.parametrize("code, says, red", [(0, "3 passed in 0.1s", False), (0, "2 skipped in 0.1s", True), (5, "1 skipped in 0.1s", True),
@@ -107,6 +115,18 @@ def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
     bad, not_run = checks.run(["tools/test_version.py"], 1)
     assert bool(bad) == red and not not_run
     capsys.readouterr()
+
+
+def test_what_failed_is_listed_when_the_time_is_over(monkeypatch, capsys):
+    """The first one leaves a program behind that keeps its output open: that must not hold us up."""
+    left = ("import subprocess, sys, time; print('so far', flush=True); "
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)']); time.sleep(20)")
+    monkeypatch.setattr(checks, "commands", lambda kind, tests: [(t, [sys.executable, "-c", left], None) for t in tests])
+    began = time.monotonic()
+    bad, _ = checks.run(["tools/test_version.py", "tools/test_checks.py"], 15, within=3 / 60)
+    assert time.monotonic() - began < 15
+    assert len(bad) == 2 and "stopped after" in bad[0] and "not started" in bad[1]
+    assert "so far" in capsys.readouterr().out
 
 
 def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):

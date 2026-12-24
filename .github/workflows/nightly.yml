@@ -67,7 +67,7 @@ jobs:
         if: runner.os == 'macOS'
         run: bash runtime/platform/mac/build.sh
       - name: Every test for this system
-        run: python tools/checks.py run --all --only ${{ matrix.only }}
+        run: python tools/checks.py run --all --only ${{ matrix.only }} --within 85
       - name: Dry runs of install.sh
         if: runner.os == 'Linux'
         run: |
@@ -117,4 +117,4 @@ jobs:
           fi
           sh runtime/build.sh
           ldd runtime/out/libcinder.so | grep -q 'libasan\.so'
-          python3 tools/checks.py run --all --only sh
+          python3 tools/checks.py run --all --only sh --within 40

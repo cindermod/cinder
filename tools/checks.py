@@ -21,11 +21,13 @@ runners, tests that install, uninstall or stop programs are not run at all (ONLY
 import argparse
 import collections
 import functools
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -59,7 +61,8 @@ SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap in
           **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
           "patcher/tests/test_linux_launcher_recovery.py": "unix"}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
-JOBS = {"linux": ("linux", "js,py,sh,cargo", False), "windows": ("windows", "native,ps1,py", True), "website": ("linux", "website", False)}
+JOBS = {"linux": ("linux", "js,py,sh,cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
+        "website": ("linux", "website", False)}
 WINDOWS_WORDS = re.compile(r"win32|os\.name|winreg|powershell|only_vm")
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
@@ -335,9 +338,24 @@ def commands(kind, picked):
         ([("website examples", [py, "website/check_examples.py"], REPO)] if examples else [])
 
 
-def run(picked, minutes):
-    """Prints one line per command. Returns ([failed], [(not run, why)])."""
+def start(command, folder, seconds):
+    """(exit code, what it said). Its output goes to a file: with a pipe, a program that it left running would keep us waiting."""
+    with tempfile.TemporaryFile() as out:
+        try:
+            code = subprocess.run(command, cwd=folder, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=seconds).returncode
+        except subprocess.TimeoutExpired:
+            code = f"stopped after {seconds / 60:.1f} minutes"
+        except OSError as e:
+            code = f"could not start: {e.strerror}"
+        out.seek(0)
+        return code, out.read().decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def run(picked, minutes, within=None):
+    """Prints one line per command. Returns ([failed], [(not run, why)]). within: minutes for all of them together. What is
+    left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job."""
     bad, not_run = [], []
+    end = time.monotonic() + within * 60 if within else float("inf")
     by_kind = collections.defaultdict(list)
     for t in sorted(picked):
         k = tests()[t]
@@ -348,23 +366,19 @@ def run(picked, minutes):
             by_kind[k].append(t)
     for kind in KINDS:
         for what, command, folder in commands(kind, by_kind[kind]) if by_kind[kind] else ():
-            start = time.monotonic()
-            try:
-                p = subprocess.run(command, cwd=folder, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                   stdin=subprocess.DEVNULL, timeout=minutes * 60)
-                code, said = p.returncode, p.stdout + p.stderr
-            except subprocess.TimeoutExpired:
-                code, said = f"stopped after {minutes} minutes", ""
-            except OSError as e:
-                code, said = f"could not start: {e.strerror}", ""
+            began = time.monotonic()
+            if began >= end:
+                bad.append(f"{what}: not started, the {within} minutes for all tests were over")
+                continue
+            code, said = start(command, folder, min(minutes * 60, end - began))
             last = (said.strip().splitlines() or [""])[-1][:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
-            print(f"{state:<8}{time.monotonic() - start:6.1f} s  {what}  {last}", flush=True)
+            print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)
             if skipped:
                 bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
             if skipped or code != 0:
-                bad.append(what)
+                bad.append(what if isinstance(code, int) else f"{what}: {code}")
                 print(f"---- {what}: {code}\n{said[-20000:]}", flush=True)
     return bad, not_run
 
@@ -379,8 +393,11 @@ def main(argv=None):
     ap.add_argument("--windows-py", action="store_true", help="of the Python tests, only those that differ on Windows")
     ap.add_argument("--json", help="write the choice to this file")
     ap.add_argument("--list", action="store_true", help="name every test that is left out")
-    ap.add_argument("--minutes", type=int, default=15, help="for one command")
+    ap.add_argument("--minutes", type=float, default=15, help="for one command")
+    ap.add_argument("--within", type=float, help="minutes for all commands together: less than the job's own limit")
     a = ap.parse_args(argv)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)     # a log that is watched shows each line at once
     if a.all:
         picked, notes, now = dict.fromkeys(tests(), "--all"), ["everything, as asked"], []
     else:
@@ -420,7 +437,7 @@ def main(argv=None):
         print(f"FAILED: {t}: picked, and no job of .github/workflows/checks.yml runs it")
     if a.do == "pick":
         return 1 if lost else 0
-    bad, not_run = run(mine, a.minutes)
+    bad, not_run = run(mine, a.minutes, a.within)
     for t, why in not_run:
         print(f"not run: {t}: {why}")
     print(f"\n{len(mine) - len(not_run)} picked and run, {len(not_run)} not run, {len(left)} left out, {len(bad)} failed" + "".join(f"\nFAILED: {b}" for b in bad))
