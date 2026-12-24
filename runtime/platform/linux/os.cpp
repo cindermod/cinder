@@ -14,6 +14,7 @@
 #include <strings.h>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -427,10 +428,10 @@ void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 // launcher (CINDER_LAUNCHER, set by the launcher script) whenever it changes. Nothing happens
 // when Discord was started without the launcher.
 // A second program that wants the file for itself (another Cinder, say) would answer each write with one of its own:
-// after kRewrites in kRewritesMs it gets to keep it, until Discord starts again.
+// after kRewrites in kRewritesIn it gets to keep it, until Discord starts again.
 namespace {
 constexpr int kRewrites = 5;
-constexpr uint64_t kRewritesMs = 60 * 1000;
+constexpr std::chrono::seconds kRewritesIn{60};
 
 std::string apps_dir() {
     const char* x = getenv("XDG_DATA_HOME");
@@ -484,9 +485,9 @@ void links_install() {
     std::string launcher = l, dir = apps_dir();
     if (dir.empty()) return;
     std::thread([launcher, dir] {
-        uint64_t wrote[kRewrites] = {};
+        std::chrono::steady_clock::time_point wrote[kRewrites];
         int writes = restore_url_handler(dir, launcher);
-        if (writes) wrote[0] = GetTickCount64();
+        if (writes) wrote[0] = std::chrono::steady_clock::now();
         int fd = inotify_init1(IN_CLOEXEC);
         if (fd < 0 || inotify_add_watch(fd, dir.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO) < 0) return;
         alignas(inotify_event) char buf[4096];
@@ -498,9 +499,9 @@ void links_install() {
                 if (ev->len && g_desktop_id + ".url-handler.desktop" == ev->name) {
                     usleep(200 * 1000);   // let a writer finish its rename/update-desktop-database
                     if (restore_url_handler(dir, launcher)) {
-                        const uint64_t now = GetTickCount64();
-                        uint64_t& oldest = wrote[writes++ % kRewrites];
-                        if (writes > kRewrites && now - oldest < kRewritesMs) {
+                        const auto now = std::chrono::steady_clock::now();
+                        auto& oldest = wrote[writes++ % kRewrites];
+                        if (writes > kRewrites && now - oldest < kRewritesIn) {
                             vp_log("links: another program keeps changing the discord:// handler, it is left as it is until the next start");
                             close(fd);
                             return;
