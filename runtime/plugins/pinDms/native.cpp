@@ -101,7 +101,7 @@ void* __fastcall key_hook(uint8_t* out, void* state, void* channel) {
 
 #ifdef __linux__
 // (out, state, ...), before the function itself: a pre-hook, for its arguments are many.
-void on_update(uintptr_t, uintptr_t state, uintptr_t, uintptr_t, uintptr_t, uintptr_t) {
+void on_update(uintptr_t, uintptr_t, uintptr_t state, uintptr_t, uintptr_t, uintptr_t) {
     enabled();   // turning the plugin on or off changes the order, too
     if (state >= 0x10000 && g_resort.exchange(false)) ++*(u64*)(state + g_version);
 }
