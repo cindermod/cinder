@@ -1067,7 +1067,10 @@ nav .install-link:hover { background:#ffd094 }
   .chat .message > i { width:38px; height:38px }
 }
 
-@media(prefers-reduced-motion:reduce) { .replay { display:none !important } }
+@media(prefers-reduced-motion:reduce) {
+  .replay { display:none !important }
+  .deleted-demo,.menu-demo { padding-bottom:22px }
+}
 @media(prefers-reduced-motion:no-preference) {
   .tiny,.tiny * { transition:background-color .5s,color .5s,box-shadow .5s }
   .switches input,.switches input::before,.extra { transition:background-color .2s,transform .28s var(--spring),grid-template-columns .26s ease-out,opacity .26s }

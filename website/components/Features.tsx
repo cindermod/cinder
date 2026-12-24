@@ -110,9 +110,9 @@ export default function Features() {
           <div>
             <h3>Deleted messages stay</h3>
             <p>
-              Somebody deletes a message? It stays in the chat, in red.
-              {earlierVersions && ' Edited ones show what they said before, in grey above the new text.'} Cinder forgets all of it when you
-              close Discord, unless you choose to save it.
+              A deleted message stays in the chat, in red.
+              {earlierVersions && ' An edited one shows its earlier text in grey, above the new one.'} Cinder forgets
+              all of it when you close Discord, unless you choose to save it.
             </p>
             <PluginLink name="MessageLogger" />
           </div>
