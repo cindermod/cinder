@@ -227,6 +227,10 @@ constexpr int64_t kWsPending = -2, kMsgBinary = 3;
 int64_t g_ws_message = kNoField;
 const uint8_t kEmptyMessage[1] = {0};   // dangling-but-valid pointer of the empty message
 std::atomic<bool> g_empty_sent{false};
+// The map's tag is used only once this session has shown it: a real Ready(message) result of
+// ws_next with q[0] == g_ws_message and a Text (2) or Binary (3) message. Until then no instant
+// delivery (injected events wait for the next gateway message, as without the field).
+std::atomic<bool> g_tag_seen{false};
 std::atomic<uint64_t> g_empty_at{0};
 uint8_t* g_exe_lo = nullptr;
 uint8_t* g_exe_hi = nullptr;
@@ -234,42 +238,76 @@ uint8_t* g_exe_hi = nullptr;
 // Our own reference to the task's waker (RawWakerVTable { clone, wake, wake_by_ref, drop }), so
 // waking it later from another thread can never touch a freed task. The (tokio) clone returns the
 // RawWaker in x0:x1 with its vtable in x0 (macOS, same compiler); any other waker is not woken.
+// Every read of the waker and every call into its vtable is guarded (as the SEH blocks on x64): a
+// fault rejects that waker kind for good and turns instant delivery off for the session.
 std::mutex g_wake_mu;
 void* g_wake_data = nullptr;
 void** g_wake_vt = nullptr;
+void** g_wake_rejected = nullptr;    // a waker kind that faulted or whose clone did not behave
+std::atomic<bool> g_wake_off{false};  // a call into a waker faulted: no instant delivery any more
 
 bool in_exe(void* p) { return (uint8_t*)p >= g_exe_lo && (uint8_t*)p < g_exe_hi; }
 
 bool read_waker(void* cx, void*& data, void**& vt) {
-    void** waker = *(void***)cx;   // &Waker = RawWaker { data, vtable } in some order
-    if (!waker) return false;
-    void* a = waker[0];
-    void* b = waker[1];
-    if (in_exe(b) && !in_exe(a)) { data = a; vt = (void**)b; return true; }
-    if (in_exe(a) && !in_exe(b)) { data = b; vt = (void**)a; return true; }
+    void** waker = nullptr;   // &Waker = RawWaker { data, vtable } in some order
+    void* w[2];
+    if (!arm64_safe_read(&waker, cx, sizeof waker) || !waker || !arm64_safe_read(w, waker, sizeof w)) return false;
+    if (in_exe(w[1]) && !in_exe(w[0])) { data = w[0]; vt = (void**)w[1]; return true; }
+    if (in_exe(w[0]) && !in_exe(w[1])) { data = w[1]; vt = (void**)w[0]; return true; }
     return false;
 }
 
+// One slot of the vtable (0 clone, 2 wake_by_ref, 3 drop), read and called under the guard.
+bool waker_slot(void** vt, int i, void*& fn) {
+    return arm64_safe_read(&fn, vt + i, sizeof fn) && in_exe(fn);
+}
+
+// Under g_wake_mu: after a fault, forget the waker without calling into it again.
+void waker_faulted(void** vt, const char* what) {
+    g_wake_rejected = vt;
+    g_wake_data = nullptr;
+    g_wake_vt = nullptr;
+    g_wake_off = true;
+    vp_log("inject: the gateway waker faulted (%s), instant delivery off", what);
+}
+
 void capture_waker(void* cx) {
+    if (g_wake_off) return;
     void* data;
     void** vt;
     if (!read_waker(cx, data, vt)) return;
-    static void** rejected = nullptr;   // a waker kind whose clone did not behave as expected
     std::lock_guard<std::mutex> lk(g_wake_mu);
-    if ((data == g_wake_data && vt == g_wake_vt) || vt == rejected) return;
-    if (((void** (*)(void*))vt[0])(data) != vt) {   // a reference may have leaked; never try this kind again
-        rejected = vt;
+    if (g_wake_off || (data == g_wake_data && vt == g_wake_vt) || vt == g_wake_rejected) return;
+    void* clone = nullptr;
+    void* got = nullptr;
+    if (!waker_slot(vt, 0, clone) || !arm64_guarded([&] { got = ((void* (*)(void*))clone)(data); }))
+        return waker_faulted(vt, "clone");
+    if (got != (void*)vt) {   // a reference may have leaked; never try this kind again
+        g_wake_rejected = vt;
         vp_log("inject: gateway waker not recognised, instant delivery off");
         return;
     }
-    if (g_wake_vt) ((void (*)(void*))g_wake_vt[3])(g_wake_data);
+    if (g_wake_vt) {
+        void** old = g_wake_vt;
+        void* old_data = g_wake_data;
+        void* drop = nullptr;
+        if (!waker_slot(old, 3, drop) || !arm64_guarded([&] { ((void (*)(void*))drop)(old_data); })) {
+            waker_faulted(old, "drop");   // the new clone stays unreleased: a leak, never a second call
+            return;
+        }
+    }
     g_wake_data = data;
     g_wake_vt = vt;
 }
 
 void wake_gateway() {
     std::lock_guard<std::mutex> lk(g_wake_mu);
-    if (g_wake_vt) ((void (*)(void*))g_wake_vt[2])(g_wake_data);
+    if (!g_wake_vt || g_wake_off) return;
+    void** vt = g_wake_vt;
+    void* data = g_wake_data;
+    void* wake = nullptr;
+    if (!waker_slot(vt, 2, wake) || !arm64_guarded([&] { ((void (*)(void*))wake)(data); }))
+        waker_faulted(vt, "wake_by_ref");
 }
 
 // passthru: the distinct result tags ws_next returned (the first 8), logged when new, and the last
@@ -297,9 +335,14 @@ void ws_next_c(void* out, void* state, void* cx) {
         note(kWsNext, "tag %lld", (long long)tag);
         return;
     }
+    if (!g_tag_seen && q[0] == g_ws_message && (q[1] == 2 || q[1] == 3)) {   // Text or Binary: the tag holds
+        g_tag_seen = true;
+        vp_log("inject: ws_next's message tag %lld seen, instant delivery on", (long long)g_ws_message);
+    }
+    if (!g_tag_seen) return;   // the waker too: nothing of it is read or called before the tag is proven
     capture_waker(cx);
     // (no decoder: on_message's hook didn't go in after all, nothing injected may be handed out)
-    if (q[0] != kWsPending || !g_decode_text || !inject_pending()) return;
+    if (q[0] != kWsPending || !g_tag_seen || g_wake_off || !g_decode_text || !inject_pending()) return;
     if (g_empty_sent && GetTickCount64() - g_empty_at < 5000) return;   // one in flight
     q[0] = g_ws_message; q[1] = kMsgBinary;                              // Ready(message: Binary(Vec { cap, ptr, len }))
     q[2] = 0; q[3] = (int64_t)(uintptr_t)kEmptyMessage; q[4] = 0; q[5] = 0;   // cap 0: never freed
