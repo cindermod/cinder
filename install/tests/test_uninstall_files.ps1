@@ -14,7 +14,7 @@ $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
+$functions = 'Remove-Cinder', 'Get-SignInEntry', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
@@ -59,7 +59,7 @@ function Run([string]$Side, [bool]$All) {
     New-Item -ItemType Directory -Force -Path "$top\outside" | Out-Null; [IO.File]::WriteAllText("$top\outside\source.js", 'x')
     New-Item -ItemType Junction -Path (Join-Path $script:CinderHome 'userplugins\linked') -Value "$top\outside" | Out-Null
     foreach ($k in 'Run', 'RunOnce', 'Uninstall\Cinder', 'Uninstall\Cinder-ptb') { New-Item -Path "$reg\$k" -Force | Out-Null }
-    foreach ($v in 'Cinder', 'Cinder PTB', 'Other') { Set-ItemProperty -LiteralPath "$reg\Run" -Name $v -Value x }
+    foreach ($v in @('Cinder', "`"$top\Cinder\app\Cinder.exe`" --watch"), @('Cinder PTB', "`"$top\Cinder\ptb\app\Cinder.exe`" --watch"), @('Other', 'x')) { Set-ItemProperty -LiteralPath "$reg\Run" -Name $v[0] -Value $v[1] }
     foreach ($v in 'CinderUpdate', 'CinderUpdate-ptb', 'Other') { Set-ItemProperty -LiteralPath "$reg\RunOnce" -Name $v -Value x }
     Remove-Cinder
     $script:before = "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.json')) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.ps1'))"
@@ -233,6 +233,8 @@ try {
     Run 'ptb' $true
     Check 'purge of PTB' (Left) ''
     Check 'PTB''s entries only' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder, Other | CinderUpdate, Other'
+    Set-ItemProperty -LiteralPath "$reg\Run" -Name 'Cinder PTB' -Value '"C:\Games\Cinder.exe" --watch'; Remove-Cinder
+    Check 'somebody else''s sign-in entry with that name stays' (Values 'Run') 'Cinder, Cinder PTB, Other'
 } finally {
     Remove-Item -LiteralPath $reg -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $top -Recurse -Force -ErrorAction SilentlyContinue

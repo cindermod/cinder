@@ -27,7 +27,10 @@ std::wstring var(const wchar_t* name) { wchar_t v[1024]; DWORD n = GetEnvironmen
 const std::wstring top = var(L"T_TOP");
 void say(const std::wstring& what) { printf("%ls\n", what.c_str()); fflush(stdout); }
 struct { int channel = 0; bool access = true; } S;
-struct Setup { int id = 0; HANDLE process = nullptr; DWORD code = 1; int channel = 0; std::wstring exe, app, kept; bool awake = true, asks = true; } still_runs;
+struct Previous { bool there = true; } previous;
+struct Setup { int id = 0; HANDLE process = nullptr; DWORD code = 1; int channel = 0; std::wstring exe, app, kept; bool awake = true, asks = true; Previous before; } still_runs;
+void install_done(const Previous&) { say(L"done"); }
+std::wstring way_back(const Previous&, const std::wstring& why) { say(L"way back"); return why; }
 bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 std::wstring cinder_home() { return top; }
 std::wstring app_dir() { return top + L"\\app"; }
@@ -75,6 +78,7 @@ def programs(tmp_path_factory):
     end = does[does.index("    STARTUPINFOW si{sizeof si};"):]
     assert end.count("CreateProcessW(") == 1 and not re.findall(r"\b(?:Delete|Remove|Move|Copy|Terminate)\w*\(", end)
     parts = [lists.body(cpp, f) + "\n}\n" for f in ("bool lock_held(const wchar_t* name) {", "bool start_watcher(", "std::wstring not_started(")]
+    parts.append(re.findall(r"(?m)^bool is_ready\(.*\n", cpp)[0])
     (at / "end.cpp").write_text(BEFORE + "".join(parts) + RUN.replace("END", end), encoding="utf-8")
     (at / "cinder.cpp").write_text(CINDER, encoding="utf-8")
     (at / "end.cmd").write_text(f'@echo off\ncall "{build.VCVARS}" >nul || exit /b 1\ncd /d "%~dp0"\n'
@@ -95,8 +99,8 @@ def pc(programs, tmp_path):
                                env={**os.environ, "T_TOP": str(tmp_path), "T_ASIDE": str(tmp_path / "taken.exe"), **env})
             assert r.returncode == 0, r.stdout + r.stderr
             *before, said = r.stdout.splitlines()
-            assert before in ([], ["entries: 2.0.0"])
-            return bool(before), said
+            assert before in (["way back"], ["done", "entries: 2.0.0"])   # (the Cinder from before is kept until there are entries for this one)
+            return before[0] == "done", said
     PC.exe.parent.mkdir()
     PC.real = lambda self: shutil.copy(programs / "cinder.exe", self.exe)
     return PC()

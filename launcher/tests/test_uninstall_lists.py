@@ -222,7 +222,10 @@ def test_a_new_start_forgets_a_running_setup_only_once_it_was_stopped():
     assert done.index("if (wp || setup_stopped) S.setup[S.channel] = (int)wp;") < done.index("PostMessageW(w, kMsgSetup, 1, e)")
     assert ended.index("ended_meanwhile.push_back(lp);") < ended.index("start_watcher(")
     # only what ends with kMsgDone, which empties that list: "Get Cinder X" makes the window busy too
-    assert "if (S.busy && !newest::O.fetching && ((Setup*)lp)->channel == S.channel) {" in ended
+    assert "if (S.busy && !newest::O.fetching) {" in ended
+    # it works in that install's folders, and the Cinder from before goes only when the new one is ready
+    assert ended.index("std::exchange(S.channel, e.channel)") < ended.index("start_watcher(") < ended.index("install_done(e.before)") < ended.index("S.channel = shown;")
+    assert "if (is_ready(e.code)) start_watcher(" in ended and ended.count("way_back(e.before, ") == 2
     # one that ended by itself just before is forgotten too: where nothing was replaced, its watcher starts
     does = body(CPP, "std::wstring install_app(bool desktop) {")
     assert does.index("bool watched = stop_cinder_watcher() || S.setup[S.channel];") < does.index("auto watch_again = [&] { if (watched ")
@@ -392,6 +395,13 @@ def test_only_cinders_names_go_in_its_own_folders():
     names = [set(re.findall(r"'([^']+)'", ps[ps.index("if ($Folder)"):])), set(re.findall(r'L"([^"]+)"', cpp[cpp.index("folders = "):]))]
     assert names[0] == names[1] == {"_internal", "licenses", "Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", "install-unfinished", "LICENSE",
                                     "THIRD_PARTY_NOTICES.md", "cinder-files.txt"}
+
+
+def test_a_sign_in_entry_goes_only_when_it_is_cinders():
+    """Any program can have an entry with that name: all four places compare what it starts."""
+    assert CPP.count("RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, ") == CPP.count("has_sign_in_entry() ? RegDeleteKeyValueW(") + CPP.count("if (has_sign_in_entry()) RegDeleteKeyValueW(") == 2
+    assert re.findall(r"Get-RegValue \$script:RunKey [^)\s]+", PS) == ["Get-RegValue $script:RunKey $script:LnkName"] * 2   # (Get-SignInEntry itself, and whether the name is free)
+    assert PS.count("if ($null -ne (Get-SignInEntry)) { Act") == 2 and "run = (Get-SignInEntry);" in PS
 
 
 def test_what_the_patcher_keeps_beside_the_builds_goes():

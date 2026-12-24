@@ -665,8 +665,15 @@ bool stop_cinder_watcher() {
     return stopped;
 }
 
-// Where a Cinder before 1.0 started its watcher at sign-in (value: lnk_name()). Only to remove it.
+// Where a Cinder before 1.0 started its watcher at sign-in (value: lnk_name()). Only to remove it, and only when it is the
+// one for this Cinder.exe (as launcher/cinder.py drop_sign_in_entry): any program can have an entry with that name.
 const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+bool has_sign_in_entry() {
+    wchar_t now[2048];
+    DWORD n = sizeof now;
+    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str(), RRF_RT_REG_SZ, nullptr, now, &n) == ERROR_SUCCESS &&
+           _wcsicmp(now, (L"\"" + app_dir() + L"\\Cinder.exe\" --watch").c_str()) == 0;
+}
 
 // Whether a Cinder has this lock of launcher/cinder.py (single_instance).
 bool lock_held(const wchar_t* name) {
@@ -1267,6 +1274,14 @@ std::wstring kept_why;     // why set_aside could not make room, when it is not 
 void old_copy_goes(const OpenFolder& home, const std::wstring& name);
 std::wstring kept_text();
 
+// The Cinder from before an install, kept in app.old until the new one has shown that it works (way_back, install_done).
+struct Previous {
+    std::wstring real;        // where Cinder's folder really is
+    std::string settings;     // launcher.json
+    bool there = false;       // one to go back to
+    bool watched = false;     // its watcher was running
+};
+
 // The setup of an install that goes on after the window stopped waiting for it.
 struct Setup {
     int id = 0;                 // which one (0: it ended while the window waited)
@@ -1275,6 +1290,7 @@ struct Setup {
     int channel = 0;
     std::wstring exe, app, kept;   // kept: kept_text() of that install
     bool awake = true, asks = true;
+    Previous before;
 } still_runs;   // of the last do_install (worker then waits for it)
 
 std::wstring still_paused() {
@@ -1331,6 +1347,73 @@ bool rename_in(const OpenFolder& home, const std::wstring& from, const std::wstr
     }
 }
 
+// In app until its install is finished, as install.ps1 writes it ($CinderUnfinished). An app.old beside it is the Cinder that worked.
+const wchar_t kUnfinished[] = L"install-unfinished";
+
+// Whether a first run that ended with this left Cinder ready: also when it is paused (3), or Discord was opened meanwhile (8).
+bool is_ready(DWORD code) { return code == 0 || code == 3 || code == 8; }
+
+// app.old gets its place back from a Cinder that didn't get ready, which is in app.failed then. When that can't be done, app stays.
+bool swap_back(const OpenFolder& home) {
+    const std::wstring in_app = home.path + L"\\app\\CinderInstaller.exe", moved = home.path + L"\\CinderInstaller.removing.exe";
+    const bool there = !home.find(L"app").name.empty();
+    // (this program can be the one in app, and a running program can be moved but not deleted)
+    if (same_name(running, in_app) && MoveFileExW(in_app.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING)) running = moved;
+    if (there && (!set_aside(home, L"app.failed") || !rename_in(home, L"app", L"app.failed"))) return false;
+    if (!rename_in(home, L"app.old", L"app")) {
+        if (there) rename_in(home, L"app.failed", L"app");
+        return false;
+    }
+    if (!exists(in_app)) CopyFileW(running.c_str(), in_app.c_str(), TRUE);   // (without it nothing could uninstall Cinder)
+    return true;
+}
+
+// The new Cinder is ready: nothing needs the one from before any more.
+void install_done(const Previous& before) {
+    OpenFolder home(cinder_home());
+    if (!home.open() || home.real != before.real) return;
+    bool done = false;
+    {
+        OpenFolder app(home, home.find(L"app"), false);
+        done = app.open() && erase(app, app.find(kUnfinished));
+    }
+    if (done) old_copy_goes(home, L"app.old");   // (with that file, the next install would put back what is left of it)
+}
+
+// What an install changed in launcher.json as it was before: the pause, the update check, the access switch, and the versions
+// of Discord that Cinder may run on.
+bool settings_back(const std::string& was) {
+    return change_settings(S.channel, [&](std::string s) {
+        for (const char* name : {"paused", "check_update", "app_access", "allowed"}) {
+            size_t from, to;
+            s = json_member(was, name, &from, &to) ? json_set(s, name, was.substr(from, to - from)) : json_remove(s, name);
+        }
+        return s;
+    });
+}
+
+// The new Cinder didn't get ready (why). The one from before gets its place and its settings back. Returns what to say.
+std::wstring way_back(const Previous& before, const std::wstring& why) {
+    if (!before.there) return why;
+    const std::wstring app = app_dir();
+    stop_cinder_watcher();
+    bool back = false;
+    {
+        OpenFolder home(cinder_home());
+        back = home.open() && home.real == before.real && swap_back(home);
+        if (back) old_copy_goes(home, L"app.failed");
+    }
+    if (!back) return why + L"\nThe Cinder from before is in " + app + L".old, and it could not be moved back. Close programs that use a file in there, then run setup again.";
+    const bool saved = settings_back(before.settings);
+    // (its line in Windows' list of apps already has the new version when the setup went on in the background)
+    std::wstring version = app_version(app);
+    if (!version.empty() && RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"DisplayVersion", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS)
+        RegSetKeyValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"DisplayVersion", REG_SZ, version.c_str(), (DWORD)((version.size() + 1) * sizeof(wchar_t)));
+    if (before.watched) start_watcher(app + L"\\Cinder.exe", app);
+    return L"!The new Cinder didn't get ready, so the one from before is back in its place" + std::wstring(saved ? L"." : L". Not all of its settings could be put back.") +
+           L"\nWhat went wrong: " + why.substr(1);
+}
+
 // What opens Cinder, and its line in Windows' list of apps. Only for one that is ready.
 void add_entries(const std::wstring& exe, const std::wstring& app, bool desktop, const std::wstring& version) {
     post_status(L"Adding Cinder to the Start Menu...");
@@ -1342,7 +1425,7 @@ void add_entries(const std::wstring& exe, const std::wstring& app, bool desktop,
     CoUninitialize();
     register_uninstall(app + L"\\CinderInstaller.exe", version);
     // What an older Cinder set and this one doesn't (as install.ps1 Remove-OldEntries). One that stays does no harm.
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
+    if (has_sign_in_entry()) RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
     const std::wstring lnk = lnk_in(FOLDERID_Programs, lnk_name() + L" (access gate only)");
     if (!lnk.empty()) DeleteFileW(lnk.c_str());
 }
@@ -1395,7 +1478,9 @@ std::wstring install_app(bool desktop) {
     std::wstring version = payload_version();
     std::string v8(version.begin(), version.end());
     write_file(fresh + L"\\version.txt", (const uint8_t*)v8.data(), v8.size());
-    if (!CopyFileW(running.c_str(), (fresh + L"\\CinderInstaller.exe").c_str(), FALSE)) {   // (without it nothing could uninstall Cinder)
+    const char unfinished[] = "The install of this Cinder is not finished yet.\r\n";
+    if (!write_file(fresh + L"\\" + kUnfinished, (const uint8_t*)unfinished, sizeof unfinished - 1) ||
+        !CopyFileW(running.c_str(), (fresh + L"\\CinderInstaller.exe").c_str(), FALSE)) {   // (without it nothing could uninstall Cinder)
         clear(L"app.setup");
         return L"!Setup could not copy the installer. Check your free disk space, or download the installer again, and try again.";
     }
@@ -1415,6 +1500,14 @@ std::wstring install_app(bool desktop) {
         if (!rename_in(home, L"app.old", L"app")) {
             clear(L"app.setup");
             return L"!Setup stopped: the Cinder from before is in " + old + L", and it could not be moved back to " + app + L". Close programs that use a file in it, then run setup again.";
+        }
+        healed = true;
+    }
+    // One that was put in place, but not finished: the one from before goes back first, or it would be deleted below.
+    if (!cut && !was.link() && !before.link() && exists(app + L"\\" + kUnfinished) && !exists(old + L"\\" + kUnfinished) && exists(old + L"\\Cinder.exe")) {
+        if (!swap_back(home)) {
+            clear(L"app.setup");
+            return L"!Setup stopped: the last install didn't finish. The Cinder from before is in " + old + L", and it could not be moved back to " + app + L". Close programs that use a file in there, then run setup again.";
         }
         healed = true;
     }
@@ -1473,7 +1566,8 @@ std::wstring install_app(bool desktop) {
         return L"!Setup could not move Cinder's files into place. Close Cinder and try again.";
     }
     uninstalled = false;
-    old_copy_goes(home, L"app.old");
+    const Previous previous{home.real, settings(S.channel), had && !half && exists(old + L"\\Cinder.exe") && !exists(old + L"\\" + kUnfinished), watched};
+    if (!previous.there) old_copy_goes(home, L"app.old");
     // A fresh app: the self-update's way back (app.prev) and its state (an "applying" left by an
     // applier stopped above) belong to the old one; the next watcher must not roll this one back.
     clear(L"app.new");
@@ -1497,7 +1591,7 @@ std::wstring install_app(bool desktop) {
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --build-only --allow-build --set-app-access " + (S.access ? L"on" : L"off");
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi)) {
-        return not_started(exe, GetLastError());
+        return way_back(previous, not_started(exe, GetLastError()));
     }
     CloseHandle(pi.hThread);
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
@@ -1519,15 +1613,17 @@ std::wstring install_app(bool desktop) {
         // No watcher yet: it would find no build and ask about this Discord (install.ps1 -CheckUpdate) in the middle of the
         // setup, then wait for launcher.lock to build it. It starts when the setup has ended (worker).
         static int installs = 0;
-        still_runs = {++installs, pi.hProcess, 1, S.channel, exe, app, L"", awake, asks};
+        still_runs = {++installs, pi.hProcess, 1, S.channel, exe, app, L"", awake, asks, previous};
         return !awake ? still_paused() : L"Cinder is installed. It is still setting itself up in the background, which takes a while on this PC. When that is done, open \"" +
-                                             lnk_name() + L"\" from the Start Menu. You can close this window.";
+                                             lnk_name() + L"\" from the Start Menu. Leave this window open until then.";
     }
     CloseHandle(pi.hProcess);
     DWORD refused = 0;
-    bool watcher = start_watcher(exe, app, code == 8 ? 5000 : 0, &refused);
-    if (refused || !exists(exe)) return not_started(exe, refused);
-    if (code == 0 || code == 3 || code == 8) add_entries(exe, app, desktop, version);   // (ready, paused, or Discord is open: setup_said)
+    bool watcher = is_ready(code) && start_watcher(exe, app, code == 8 ? 5000 : 0, &refused);
+    if (refused || !exists(exe)) return way_back(previous, not_started(exe, refused));
+    if (!is_ready(code)) return way_back(previous, setup_said(code, false, awake, asks));
+    install_done(previous);
+    add_entries(exe, app, desktop, version);
     return setup_said(code, watcher, awake, asks);
 }
 
@@ -2210,7 +2306,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     auto gone_lnk = [&](const std::wstring& lnk) {
         if (!lnk.empty() && !DeleteFileW(lnk.c_str()) && exists(lnk)) stuck += L"\n" + lnk;
     };
-    LSTATUS run = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
+    LSTATUS run = has_sign_in_entry() ? RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str()) : ERROR_SUCCESS;
     if (run != ERROR_SUCCESS && run != ERROR_FILE_NOT_FOUND) stuck += L"\nthe sign-in entry " + lnk_name() + L" (Task Manager, Startup apps)";
     // left by a self-update cut short between its two renames (launcher/updater.py way_back)
     RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
@@ -2660,7 +2756,7 @@ void click(int b) {
     InvalidateRect(S.wnd, nullptr, FALSE);
 }
 
-std::vector<LPARAM> ended_meanwhile;   // kMsgSetup's, that came while an install or uninstall of the same channel ran
+std::vector<LPARAM> ended_meanwhile;   // kMsgSetup's, that came while an install or uninstall ran
 
 LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
@@ -2723,7 +2819,7 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     }
     case kMsgSetup: {   // the setup that went on in the background has ended
         // (not for the download of a newer installer: that changes nothing here, and ends without kMsgDone)
-        if (S.busy && !newest::O.fetching && ((Setup*)lp)->channel == S.channel) {   // (whether it was stopped is known at the end, and a watcher would be in the way)
+        if (S.busy && !newest::O.fetching) {   // (whether it was stopped is known at the end, and only one of them may change files)
             ended_meanwhile.push_back(lp);
             return 0;
         }
@@ -2731,10 +2827,21 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         delete (Setup*)lp;
         if (e.id != S.setup[e.channel]) return 0;   // (stopped by what the user did since)
         S.setup[e.channel] = 0;
+        const int shown = std::exchange(S.channel, e.channel);   // (its folders: no install or uninstall runs now)
+        kept_files.clear();
+        kept_still.clear();
         DWORD refused = 0;
-        start_watcher(e.exe, e.app, 0, &refused);
+        if (is_ready(e.code)) start_watcher(e.exe, e.app, 0, &refused);
+        std::wstring said;
+        if (refused || !exists(e.exe)) said = way_back(e.before, not_started(e.exe, refused));
+        else if (!is_ready(e.code)) said = way_back(e.before, setup_said(e.code, false, e.awake, e.asks));
+        else {
+            install_done(e.before);
+            said = setup_said(e.code, true, e.awake, e.asks);
+        }
+        said += e.kept + kept_text();
+        S.channel = shown;
         if (wp || S.busy || S.channel != e.channel) return 0;   // (something else is shown by now)
-        std::wstring said = (refused || !exists(e.exe) ? not_started(e.exe, refused) : setup_said(e.code, true, e.awake, e.asks)) + e.kept;
         S.status_error = said[0] == L'!';
         S.status_ok = said[0] == L'+';
         S.status = said.substr(S.status_error || S.status_ok ? 1 : 0);

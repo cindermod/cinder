@@ -77,5 +77,5 @@ def test_no_installer_writes_one():
     cpp = (ROOT / "installer" / "installer.cpp").read_text(encoding="utf-8")
     writes = [line.strip() for line in ps.splitlines() if "Set-ItemProperty" in line and "RunKey" in line]
     assert writes == ["if ($null -ne $Was.run) { Set-ItemProperty -LiteralPath $script:RunKey -Name $script:LnkName -Value $Was.run }"]   # (Undo-Install)
-    assert re.findall(r"(\w+)\(HKEY_CURRENT_USER, kRunKey", cpp) == ["RegDeleteKeyValueW", "RegDeleteKeyValueW"]
+    assert re.findall(r"(\w+)\(HKEY_CURRENT_USER, kRunKey", cpp) == ["RegGetValueW", "RegDeleteKeyValueW", "RegDeleteKeyValueW"]
     assert "--gate-only'" not in ps and not [line for line in cpp.splitlines() if "make_shortcut(" in line and "gate" in line]

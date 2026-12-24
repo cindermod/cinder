@@ -417,6 +417,19 @@ def test_ended_at_any_step_the_entry_finishes_it(pc):
     assert 15 < n < 199
 
 
+@pytest.mark.parametrize("ours", [True, False])
+def test_only_cinders_own_sign_in_entry_goes(pc, ours):
+    """An older Cinder's. Another program can have one with that name."""
+    run, starts = r"Software\Microsoft\Windows\CurrentVersion\Run", f'"{pc.app_exe}" --uninstall'
+    pc.install(starts)
+    value = f'"{pc.home}\\app\\Cinder.exe" --watch' if ours else r'"C:\Games\Cinder.exe" --watch'
+    # (Run as the program sees it: under its own HKEY_CURRENT_USER, like UNINSTALL)
+    pc.set(run, "Cinder", value)
+    pc.set(run, "Other", "x")
+    assert pc.start(starts).startswith("+")
+    assert pc.values(run) == {"Other": "x", **({} if ours else {"Cinder": value})}
+
+
 def test_a_copy_left_by_an_older_installer_goes(pc):
     """It was ended after it had moved itself: the entry starts nothing. Any installer finishes it, also that copy itself."""
     moved = os.path.join(pc.home, "CinderInstaller.removing.exe")

@@ -13,7 +13,7 @@ $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Complete-Install', 'Remove-OldEntries', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Register-Cinder', 'Start-Watcher',
+foreach ($name in 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Register-Cinder', 'Start-Watcher',
         'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
         'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In', 'Is-OurBackup',
@@ -130,7 +130,7 @@ function Start-Pc([string]$Before) {
     Get-ChildItem -LiteralPath $top -Force | Remove-Item -Recurse -Force
     if (Test-Path -LiteralPath $reg) { Remove-Item -LiteralPath $reg -Recurse -Force }
     foreach ($d in 'programs', 'desktop', 'taskbar', 'Cinder') { New-Item -ItemType Directory -Path "$top\$d" | Out-Null }
-    $script:Stuck = @(); Start-Remover
+    $script:Stuck = @(); Start-Remover; $script:Watched = $Before -ne 'fresh'   # (Close-Cinder: its watcher ran)
     New-Item -Path $script:RunKey -Force | Out-Null
     Put "$top\new.dll" 'dll'; Put "$top\new.ps1" 'ps1'; Put "$script:DiscordDir\Discord.exe" 'discord'
     New-Shortcut "$top\programs\Discord.lnk" "$script:DiscordDir\Discord.exe" '' $top 'Discord' $null
@@ -161,7 +161,7 @@ try {
             Check "${what}: and says what is there" "$($script:Said[0]) | $($script:Started.Count) started" 'Discord''s shortcuts and links are as they were, and nothing opens Cinder. Its files are in Cinder. | 0 started'
         } else {
             Check "${what}: the Cinder from before is back, with its settings and record" "$(App) | $(Json $script:LauncherCfg) | $(Json $script:RecordPath)" "1.0.0 | $cfg | $rec"
-            Check "${what}: and says so" "$($script:Said -join ' ') | $($script:Started.Count) started" 'The Cinder from before is back in its place, and opens as before. | 0 started'
+            Check "${what}: and says so" "$($script:Said -join ' ') | $($script:Started -join ' ')" 'The Cinder from before is back in its place, and opens as before. | 1.0.0 --watch'
         }
         Check "${what}: the next try works" (Install $to 'works' 0 $mode) 'done'
         $good = Entries
@@ -215,6 +215,15 @@ try {
         $left = Get-RegValue $script:RunKey 'Cinder'
         Check "a Cinder from before 1.0, the update $($c[0])" "$($left -eq $run) $(Test-Path -LiteralPath $gate) $((Entries) -ceq $before) | theirs: $(Get-RegValue $script:RunKey 'Discord') | $($script:Started -join ' ')" "$($c[1]) $($c[1]) $($c[1]) | theirs: theirs | $(if ($c[1]) { '1.0.0' } else { '2.0.0' }) --watch"
     }
+    # somebody else's sign-in entry that is called Cinder: never changed
+    foreach ($c in 'works', 'fails') {
+        Start-Pc 'Replace'; $theirs = '"C:\Games\Cinder.exe" --watch'
+        Set-ItemProperty -LiteralPath $script:RunKey -Name 'Cinder' -Value $theirs
+        $null = Install '2.0.0' $c 0
+        Check "somebody else's sign-in entry named Cinder, the update $c" (Get-RegValue $script:RunKey 'Cinder') $theirs
+    }
+    Start-Pc 'Replace'; $script:Watched = $false; $null = Install '2.0.0' 'fails' 0
+    Check 'no watcher ran before: none starts after the way back' "$($script:Started.Count) | $(App)" '0 | 1.0.0'
     # What comes after a run that was stopped or could not put everything back: -Update from 1.0.0 to 2.0.0
     $Update = $true; $mode = 'Replace'
     Start-Pc 'Replace'; $before = Entries; $null = Install '2.0.0' 'works' 0; $good = Entries

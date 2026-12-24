@@ -135,6 +135,7 @@ $script:Work = $null
 $script:AppZip = $null; $script:AppStage = $null   # the release's Cinder zip, and where it is unpacked
 $script:Decoder = $null   # what unpacks Discord's package (Brotli-Decoder)
 $script:LogPath = $null
+$script:Watched = $false   # Close-Cinder: whether something of the Cinder from before ran
 $script:Asked = $false; $script:Began = $false   # -CheckUpdate: whether it asked the user in a window, whether a download began
 $script:RunArgs = (@($Bound.Keys | Sort-Object | ForEach-Object { if ($Bound[$_] -is [switch] -or $Bound[$_] -is [bool]) { "-$_" } else { "-$_ $($Bound[$_])" } }) -join ' ')
 
@@ -2087,6 +2088,8 @@ function Close-Cinder {
     $ps = @(Cinder-Processes)
     if ($TestHome) { $ps = @() }
     if ($ps.Count -eq 0) { 'nothing running'; return }
+    $exe = Join-Path $script:AppDir 'Cinder.exe'
+    foreach ($p in $ps) { try { if ($p.Path -ieq $exe) { $script:Watched = $true } } catch { } }   # (for a way back: its watcher starts again)
     Act "stop $($ps.Count) process(es): $(($ps | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ')" {
         foreach ($p in $ps) { try { $p.Kill(); [void]$p.WaitForExit(5000) } catch { } }
     }
@@ -2134,7 +2137,7 @@ function Complete-Install([hashtable]$At, [scriptblock]$Put, [string]$Mode, [str
         if (-not $DryRun) {
             foreach ($line in @(Undo-Install $was) + @(Gone-Lines)) { Log $line; Say "  $line" }
             # (the watcher from before was closed for the new files)
-            if ($null -ne $was.run) { try { $script:InUse = $null; Start-Watcher } catch { Log "the watcher didn't start: $_" } }
+            if ($script:Watched -and [IO.File]::Exists((Join-Path $script:AppDir 'Cinder.exe'))) { try { $script:InUse = $null; Start-Watcher } catch { Log "the watcher didn't start: $_" } }
         }
         throw $why
     }
@@ -2145,11 +2148,19 @@ function Complete-Install([hashtable]$At, [scriptblock]$Put, [string]$Mode, [str
     if ($script:OldApp -and -not (Is-Unfinished $script:AppDir)) { Clear-OldCopy $script:OldApp }
 }
 
+# The sign-in entry of a Cinder before 1.0, when it is the one for this Cinder.exe (as launcher/cinder.py drop_sign_in_entry):
+# any program can have one with that name.
+function Get-SignInEntry {
+    $now = Get-RegValue $script:RunKey $script:LnkName
+    if ($now -is [string] -and $now -ieq "`"$($script:CinderHome)\app\Cinder.exe`" --watch") { return $now }
+    return $null
+}
+
 # What an older Cinder set and this one doesn't: its sign-in entry, and its shortcut for Discord without plugins. Only once
 # everything worked, as the Cinder from before still needs them. One that stays does no harm.
 function Remove-OldEntries {
     try {
-        if ($null -ne (Get-RegValue $script:RunKey $script:LnkName)) { Act "remove the sign-in entry ($($script:RunKey)\$($script:LnkName))" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $script:LnkName } }
+        if ($null -ne (Get-SignInEntry)) { Act "remove the sign-in entry ($($script:RunKey)\$($script:LnkName))" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $script:LnkName } }
         $l = Join-Path $script:ProgramsDir "$($script:LnkName) (access gate only).lnk"
         if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     } catch { Log "left behind: $_" }
@@ -2169,7 +2180,7 @@ function Entries-Before {
     $l = Join-Path $script:ProgramsDir $script:LnkName; $desk = Join-Path $script:DesktopDir "$($script:LnkName).lnk"
     $n = Proto-Now
     $links = Test-Path -LiteralPath "$l.lnk"; $taken = @(Taken-Shortcuts)
-    return @{ there = [IO.File]::Exists((Join-Path $script:AppDir 'Cinder.exe')); entry = $entry; run = (Get-RegValue $script:RunKey $script:LnkName); settings = $script:LCfg.Clone(); record = $script:Record.Clone()
+    return @{ there = [IO.File]::Exists((Join-Path $script:AppDir 'Cinder.exe')); entry = $entry; run = (Get-SignInEntry); settings = $script:LCfg.Clone(); record = $script:Record.Clone()
         lnk = $l; links = $links; taken = $taken; opens = $links -or $taken.Count -gt 0 -or (Into-Cinder $n.command) -or (Into-Cinder $n.icon)
         mode = $(if ($script:Record['mode']) { [string]$script:Record['mode'] } else { 'Alongside' })
         gate = $(if ($script:Record['gate']) { [string]$script:Record['gate'] } else { 'Leave' })
@@ -3518,7 +3529,7 @@ function Remove-Cinder {
     # (only when there is one to mark: it looks at every folder)
     if (@($script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) -and -not (Is-Marked $_) }).Count) { Mark-Recorded $script:CinderHome }
     $n = $script:LnkName
-    if ($null -ne (Get-RegValue $script:RunKey $n)) { Act "remove the sign-in entry ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n } }
+    if ($null -ne (Get-SignInEntry)) { Act "remove the sign-in entry ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n } }
     # left by a self-update cut short between its two renames (launcher/updater.py way_back)
     $once = 'CinderUpdate' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
     if ($null -ne (Get-RegValue $script:RunOnceKey $once)) { Act "remove $($script:RunOnceKey)\$once" { Remove-ItemProperty -LiteralPath $script:RunOnceKey -Name $once } }
