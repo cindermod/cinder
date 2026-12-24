@@ -27,6 +27,7 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Still send the events needed for badges to track your progress (eg: hours played, hours streamed)",
         default: true,
+        ifUnreadable: false,   // sends the least
         disabled() { return !this.store.disableAnalytics; }
     }
 });
@@ -39,6 +40,8 @@ export default definePlugin({
     description: "Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting",
     protects: "your activity from Discord's analytics",   // runs first; never sent without it where the host can stop it
     authors: [Devs.Cyn, Devs.Ven, Devs.Nuckyz, Devs.Arrow, Devs.Cramber],
+    privacy: [],
+    security: [],
     required: true,
     settings,
 

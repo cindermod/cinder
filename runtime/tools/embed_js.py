@@ -1,4 +1,4 @@
-"""Embeds Cinder's JavaScript into vpcore.dll.
+"""Embeds Cinder's JavaScript into cindercore.dll.
 
 Writes out/gen/js_bundle.cpp holding every file under js/ (the plugin API: Vencord-style
 modules such as js/@utils/types.js for `import ... from "@utils/types"`) and every bundled

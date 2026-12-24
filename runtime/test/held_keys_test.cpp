@@ -64,6 +64,26 @@ int main() {
     h.event(REPEAT_INFO, junk);
     CHECK(h.held(BACKSPACE));
 
+    // The keyboard goes away with a key down (no leave, no release). Other objects change nothing.
+    int one = 0, two = 0, other = 0;
+    CHECK(h.listen(&one) && h.listen(&one) && h.listen(&two));
+    h.gone(&other);
+    h.gone(nullptr);
+    CHECK(h.held(BACKSPACE));
+    h.gone(&one);
+    CHECK(!h.held(BACKSPACE));
+    key(h, A, 1);
+    h.gone(&one);   // its address belongs to another object now
+    CHECK(h.held(A));
+    h.gone(&two);
+    CHECK(!h.held(A));
+    // Four at a time, and a place is free again when one is gone.
+    int more[5] = {};
+    for (int i = 0; i < 4; i++) CHECK(h.listen(&more[i]));
+    CHECK(!h.listen(&more[4]) && h.listen(&more[2]));
+    h.gone(&more[1]);
+    CHECK(h.listen(&more[4]));
+
     // The last key there is, and codes past it.
     key(h, LAST, 1);
     CHECK(h.held(LAST));

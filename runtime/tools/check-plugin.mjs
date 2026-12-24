@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { NATIVE_NAMES } from "./core_facts.mjs";
-import { diagnose } from "./check-plugin/diagnostics.mjs";
+import { diagnose, missingNotes } from "./check-plugin/diagnostics.mjs";
 import { profiles } from "./check-plugin/profiles.mjs";
 import { pluginAt, Problem, readPlugin, sourcePlace } from "./plugin_bundle.mjs";
 
@@ -38,7 +38,10 @@ function errorsIn(said, placeOf) {
     for (const text of said.split("\n\n")) {
         const first = clean(text.split("\n")[0].replace(/^\[[^\]]*\] /, ""), 240).trim();
         let at;
-        for (const [, line, column] of text.matchAll(/plugin\.js:(\d+):(\d+)/g)) if (at = placeOf(+line, +column)) break;
+        for (const [, line, column] of text.matchAll(/plugin\.js:(\d+):(\d+)/g)) {
+            at = placeOf(+line, +column);
+            if (at) break;
+        }
         if (first) found.add(` ${first}${at ? ` (${clean(at)})` : ""}`);
     }
     return [...found].join(";");
@@ -102,7 +105,7 @@ export async function checkPlugin(plugin, options) {
     for (const d of known.values()) if (d.hosts?.length === asked.length) delete d.hosts;
     // Static hints cannot see a native settings reader or a working alternative to a patch, so they never fail a plugin.
     const ok = !failed.length && asked.some(r => r.status === "starts" || r.status === "limited");
-    return { ok, diagnostics: [...known.values()], profiles: profilesRun };
+    return { ok, diagnostics: [...known.values(), ...missingNotes(made.plain, "js")], profiles: profilesRun };
 }
 
 /** The result as text: the hosts with the same result in one line. */

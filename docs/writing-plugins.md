@@ -43,7 +43,7 @@ CINDER_PLUGIN_DEV=1 cinder
 
 (On Windows run `set CINDER_PLUGIN_DEV=1` in a Command Prompt and start Cinder from there. On macOS put the variable in front of
 the command that starts Cinder, as on Linux.) Cinder asks whether the plugin may run. Say yes, and it says hello. If it is
-listed but off, switch it on: Discord's User Settings, Cinder, Plugins (or Ctrl+Shift+F10 on Windows).
+listed but off, switch it on: Discord's User Settings, Cinder Settings, Plugins (or Ctrl+Shift+F10 on Windows).
 
 **4. Change something.** Edit the `showToast` line in `index.tsx` and save. A moment later the new version runs, without
 a restart. The window with `dev` shows what happens:
@@ -75,7 +75,7 @@ others put into their [user plugins folder](#where-plugins-live).
 - Cinder looks at the user plugins folder a few times a second. A new plugin is asked about at once, a plugin that you
   have allowed is loaded again when its file changes, without another question, and a deleted one stops;
 - what `console` gets and the full text of errors are also written to `plugin-dev.log` in [Cinder's folder](#cinders-folder).
-  **Don't share that file**: other than `vpcore.log` it can have messages and names in it. It starts anew with each
+  **Don't share that file**: other than `cindercore.log` it can have messages and names in it. It starts anew with each
   Discord, and a start without dev mode deletes it;
 - Cinder says that it is on. Started without the variable, Discord asks again about a plugin that was changed meanwhile.
 
@@ -102,9 +102,9 @@ time limit.
 | You see | Do this |
 |---|---|
 | Cinder doesn't ask, and nothing starts | Was Discord still running (tray)? It has to start with `CINDER_PLUGIN_DEV=1`. Then `plugin-dev.log` is there |
-| The plugin is listed but off | Switch it on in Discord's User Settings, Cinder, Plugins |
+| The plugin is listed but off | Switch it on in Discord's User Settings, Cinder Settings, Plugins |
 | `Cinder has no module ...` | The message says what to use instead, if there is something. See [Port a Vencord plugin](#port-a-vencord-plugin) |
-| It works in the check, not in Discord | A feature can be missing in your version of Discord. `vpcore.log` says which. On Linux also see [what Linux supports](development.md#linux) |
+| It works in the check, not in Discord | A feature can be missing in your version of Discord. `cindercore.log` says which. On Linux also see [what Linux supports](development.md#linux) |
 | `Intl.DateTimeFormat` or the like is missing | Cinder's engine is QuickJS, neither a browser nor Node. See [the globals](#api) |
 
 ## Add a message menu action
@@ -128,6 +128,8 @@ export default definePlugin({
     name: "CopyMessageThing",
     description: "Copy a message ID or link from its menu.",
     authors: [Devs.Example],
+    privacy: [],
+    security: [],
     settings,
     contextMenus: {
         message(children, { message, channel }) {
@@ -339,10 +341,10 @@ The environment variable `CINDER_DATA_DIR` names another one, for a second profi
 | `settings.json` | the settings of all plugins, under `plugins.<Name>` |
 | `datastore.json` | what plugins keep with `@api/DataStore` |
 | `user-plugins.json` | which user plugins you have allowed |
-| `vpcore.log` | the log, for when you ask for help |
+| `cindercore.log` | the log, for when you ask for help |
 | `plugin-dev.log` | all that a plugin says, only [in dev mode](#what-dev-mode-does). Don't share it |
 
-People share `vpcore.log`: never log what somebody typed or received, names or ids. An error is in it with its kind, a status
+People share `cindercore.log`: never log what somebody typed or received, names or ids. An error is in it with its kind, a status
 number and the place in the code. Its text can have an address or a piece of an answer in it, so only what the
 JavaScript engine itself says is there ("cannot read property of undefined"), without the name. The same goes for a thrown text or
 an object after the first text of `console.warn` and `console.error`. `plugin-dev.log` has all of it.
@@ -351,28 +353,34 @@ an object after the first text of `console.warn` and `console.error`. `plugin-de
 
 | | Vencord | Cinder |
 |---|---|---|
-| Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `vpcore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
+| Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `cindercore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
 | User | `src/userplugins/<name>/` | `userplugins/<name>.js` or `userplugins/<name>/index.js` in [Cinder's folder](#cinders-folder) (plain JS, one ES module; `cinder-plugin` makes it from TypeScript) |
-
-**Cinder asks before a user plugin runs**, once for each new file and again whenever the file or one it
-imports has changed. A yes counts from the next start of Discord. The plugins that were in the folder
-when Cinder began to ask count as allowed. The answers are in `user-plugins.json` next to
-`settings.json`; if that file is missing or damaged, Cinder asks again. A user plugin:
-- is on only when the user switched it on: `enabledByDefault`, `required` and `hidden` do nothing;
-- is not loaded at all while it is off. Switching it on loads it, switching it off stops it, and its
-  code is gone after a restart;
-- can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
-  (`import("./" + name)`) is refused, because nobody was asked about that file;
-- can't use the name of a built-in plugin.
-
-In [dev mode](#what-dev-mode-does) a yes also counts for later changes, and counts at once.
 
 People share the log, so it never has the name of a user plugin's file, nor the text of an error that a plugin throws. An
 error has its kind, a reason if it is a known one, and the line: `user plugin 3 of 5: TypeError, not a function`, then
 `at user plugin 3 of 5:12`. The number counts the `.js` files and the folders with an `index.js` by name; on Windows
 `dir /b` lists them that way (Explorer puts folders first and sorts numbers its own way). It belongs to that start of
-Discord: after you add or remove a file, an older log counts differently. The question before a
-plugin runs, and the page of one you haven't allowed, say which number it has.
+Discord: after you add or remove a file, an older log counts differently. A plugin that didn't load is
+also the one that is missing on the Plugins page. The question before a plugin runs says which number it has.
+
+**Cinder asks before a user plugin runs**, once for each new file and again whenever the file or one it
+imports has changed. A yes counts from the next start of Discord. The answers are in `user-plugins.json`
+next to `settings.json`; if that file is missing or damaged, Cinder asks about every file again. A user plugin:
+- is on only when the user switched it on: `enabledByDefault`, `required` and `hidden` do nothing;
+- is not loaded at all while it is off. Switching it on loads it, switching it off stops it, and its
+  code is gone after a restart;
+- can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
+  (`import("./" + name)`) is refused, because nobody was asked about that file;
+- can't use the name of a built-in plugin, nor one that is empty or has a control character in it;
+- is on the Plugins page under its file's name when it runs without defining a plugin. Its switch then counts from the next start;
+- shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a
+  [`privacy` list](#privacy-and-security-notes) the page also says that the plugin doesn't tell what it does with data.
+
+While it runs, a user plugin can do what you can do in Discord, and what it says about itself is its own word: Cinder
+checks neither. That is what the line on the Plugins page means.
+
+In [dev mode](#what-dev-mode-does) a yes also counts for later changes, and counts at once. With `CINDER_JS_DIR` set
+([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask at all.
 
 User plugins are loaded as they are, so what is in that folder must be JavaScript without JSX. `cinder-plugin dev` and `build` make it
 from TypeScript and TSX the way Cinder's build does it for its own plugins. Written by hand, a menu item is
@@ -394,10 +402,11 @@ command again. The generator refuses to overwrite either file.
 
 - `node runtime/tools/check-plugin.mjs runtime/plugins/showMeTheTime` checks its imports and starts it on simulated hosts.
 - `node runtime/tools/build_plugins.mjs` bundles all plugins, quickly. To run them, build Cinder: `runtime\build.cmd` on Windows,
-  then start Cinder as usual (the launcher rebuilds when `vpcore.dll` changed); `runtime/build.sh` on Linux, with Cinder
+  then start Cinder as usual (the launcher rebuilds when `cindercore.dll` changed); `runtime/build.sh` on Linux, with Cinder
   installed once with `./install-linux.sh --dev` so it loads the checkout's build, then restart `cinder`.
 - `runtime/tools/node_modules/.bin/tsc --noEmit -p runtime` checks the types of all plugins. Not all
   of them pass yet; `runtime/test/types_test.mjs` prints how many errors there are.
+- Every plugin that comes with Cinder says what it does with data: fill in the [privacy and security notes](#privacy-and-security-notes).
 - Plugins start off, all of them.
 - If `Devs.SomeName` does not carry the original author's ID, keep the author's literal `{ name, id }` from upstream instead.
 
@@ -467,7 +476,7 @@ the way a reload does (below) and fails if that adds a plugin or throws.
 This is for a checkout of Cinder: its own JavaScript and the plugins that come with it. (For a plugin of your own, use
 [dev mode](#what-dev-mode-does).) Start Discord with `CINDER_JS_DIR` set to the checkout's `runtime` folder, for example
 `CINDER_JS_DIR=$PWD/runtime cinder` on Linux. Cinder then reads `js/...` from `runtime/js/` and
-plugins from `runtime/out/gen/plugins/` before its embedded copies (`vpcore.log` says
+plugins from `runtime/out/gen/plugins/` before its embedded copies (`cindercore.log` says
 "js: development mode"). A change to Cinder's own JS then needs only a Discord restart.
 
 A plugin can be swapped while Discord runs:
@@ -498,13 +507,13 @@ Imports use Vencord's paths, and [your editor](#files-types-and-libraries) knows
 | Module | Exports |
 |---|---|
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
-| `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none), `migratePluginSetting(name, oldKey, newKey)` (for a renamed setting). `withPrivateSettings<...>()` also takes the names, `withPrivateSettings(["profiles"])`: an import of Vencord settings only takes over private settings it knows by name |
+| `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none), `migratePluginSetting(name, oldKey, newKey)` (for a renamed setting), `savedValue(name, key)` (what is saved, unchecked). `withPrivateSettings<...>()` also takes the names, `withPrivateSettings(["profiles"])`: an import of Vencord settings only takes over private settings it knows by name |
 | `@api/ContextMenu` | `addContextMenuPatch` (in `start()`: a patch belongs to the plugin starting; one added elsewhere is not used, and logged), `removeContextMenuPatch`, `findGroupChildrenByChildId` |
 | `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (Discord's: `text`, `position` top or bottom, `shouldShow`, `forceOpen`, `spacing`; `children` gets `onMouseEnter`/`onMouseLeave`/... to put on the hovered element; the bubble floats above it, over what is around), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`, `jumpToMessage`, `sendGreetMessage`, `getSendMessageOptionsForReply`, and `_sendMessage` for messages without files: content, tts, stickers, reply, allowed mentions, flags and polls), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` and the hooks), `useState`/`useEffect`/`useRef`/`useMemo`/`useCallback`/`useReducer` (see "Hooks"), `TextInput`, `TextArea`, Discord's `Modal` (`title`, `subtitle`, `actions`, `actionBarInput`, `notice`, `input` under the header; `size` sm/md/lg/xl), `TabBar` (`TabBar.Item` children, `selectedItem`, `onItemSelect`), `Timestamp`, `Select` (`options`, `isSelected`, `select`), `SearchableSelect` (`options`, `value`, `onChange`, `multi`; the list opens under the box with a search field), `Button`, `Switch`, `FormSwitch`, `Checkbox`, `Text` (`variant` like `"text-md/normal"`), `Forms` (`FormTitle`, `FormText`, `FormSection`, `FormDivider`, `FormSwitch`), `UsernameUtils` (`getName`), stores: `AuthenticationStore` (`getId`, `getSessionId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `ApplicationStreamingStore` (Go Live streams from voice states), `ApplicationStreamPreviewStore` (`getPreviewURL` returns a promise), `DraftStore` (`getDraft(channelId, DraftType.ChannelMessage)`: the open message box's text; other channels give ""), `UploadAttachmentStore` (`getUpload`, `getUploads`) and `UploadManager` (`clearAll`, `remove`): the files of commands' `ATTACHMENT` options (see `commands` below), `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`, `getMessageNotifications`, `getChannelMessageNotifications`, `isSuppressEveryoneEnabled`, `isSuppressRolesEnabled`, `getGuildFlags`, `isOptInEnabled`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits`, `UserAffinitiesStore` (Vencord's getters, from `GET /users/@me/affinities/v2/users`; empty until a plugin calls Cinder's `fetch(force)`, which asks once through Phoenix's client when the last answer is over an hour old and resolves to whether it holds this account's answer). On an account switch (a READY for another user) the stores drop what they knew through the old account (users stay), and `accountGeneration()` from `cinder/stores` goes up: work started for one account (a request, a lookup) can compare it when it completes and drop what isn't for the account in. A reconnect of the same account changes nothing. Answers to Phoenix's own requests made before a switch can still arrive after it (the HTTP hook can't tell which request an answer is for), so data that must not mix accounts is better asked for and checked by the plugin, `Parser` (Vencord's whole surface: `parse(content, inline?, state?)` and the other `parse*` give an array of nodes (a new array each call): code blocks (mid-line too), quotes (not nested, as Discord's), headings, `-#` subtext and lists are drawn; a line is bold only when all of it is, other markers are dropped and the words kept; spoilers show as `[spoiler]` (over several lines, or around a code block, too); an unclosed ``` is typed text; mentions, channels, roles (`state.guildId` or `state.channelId`), emoji, timestamps and masked links read as Discord shows them, and `<https://...>` as typed. Parse time is linear in the text, and parses are cached until a known user, role or channel name changes. `*ToAST` give one text node; `defaultRules`, `createReactRules()`, `combineAndInjectMentionRule` and the other rule tables never match, and can be changed) |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `datastore.json` in [Cinder's folder](#cinders-folder); a file that cannot be read is renamed to `datastore.json.bad-<time>` and logged before anything is saved) |
 | `@api/Notifications` | `showNotification({ title, body, onClick, onClose })`, `getNotificationLog()`: as Vencord, the "Notification Style" setting (Cinder settings page, `Settings.notifications.useNative`) picks one of the system's notifications or an in-app one; in-app is Phoenix's toast ("title: body"), which can't be clicked, so `onClick` only runs for the system's |
-| `@api/Notices` | `showNotice({ message, buttonText, color, callback })` (or Vencord's older `showNotice(message, buttonText, onOkClick)`), `popNotice`, `NoticeColors`: Phoenix's own notice bar across the top of the window, one notice at a time and the rest queued, as in Vencord. `callback({ dismiss })` runs on the button; Phoenix's Dismiss button closes it. The message is shown as plain text |
+| `@api/Notices` | `showNotice({ message, buttonText, color, callback })` (or Vencord's older `showNotice(message, buttonText, onOkClick)`), `popNotice`, `NoticeColors`: Phoenix's own notice bar across the top of the window, one notice at a time and the rest queued, as in Vencord. `callback({ dismiss })` runs on the button; Phoenix's Dismiss button closes it. It stays until then, also when another server or page is opened (not on macOS yet); it goes when your plugin is switched off, and with a log out or another account's sign-in. The message is shown as plain text |
 | `@api/MessageAccessories` | `addMessageAccessory(id, props => element, position?)` / `removeMessageAccessory`, or `renderMessageAccessory(props)` in `definePlugin`: elements under a message, lined up with its text (props: `{ message, channel }`). Drawn for the open channel's newest 80 messages |
 | `@api/ChatButtons` | `addChatBarButton(id, props => element, icon)` / `removeChatBarButton(id)`, or `chatBarButton: { icon, render }` in `definePlugin`, and the `ChatBarButton` component (`tooltip`, `onClick`, `onContextMenu` for a right-click, `children` = the icon): buttons in the chat bar, left of Phoenix's gift button, as in Vencord. Only the main message box has them (`isMainChat` and `isAnyChat` are always true; not the edit box), none when you can't send in the channel. `props` = `{ channel, disabled, isEmpty, type, isMainChat, isAnyChat }` (`isEmpty` follows the message box; the buttons are rebuilt when it becomes empty or not). A button can be hidden with `Settings.uiElements.chatBarButtons[id].enabled = false`. The `tooltip` shows above the button on hover; icons are one colour (see "Icons in text"). |
 | `@api/ServerList` | `addServerListElement(ServerListRenderPosition.Above, Component)` / `removeServerListElement`: elements below the Home button in the server list (see "Elements in Phoenix's UI"). `In` is drawn at the same place for now |
@@ -540,11 +549,24 @@ Phoenix's own client (its headers, rate limits and retries; Cinder never reads t
 resolves to `{ ok, status, body, text }`, `body` parsed from JSON. A failed request (non-2xx or
 network) rejects; the status of a failed request is not available yet. `url` is relative to the
 API root (`/users/@me`); requests are only sent once Phoenix has made one of its own. The routes that sign in
-(`/auth/...` and a few more) are refused, and `http*` handlers aren't asked about them. A `body` that
-is a `FormData` (or a `Blob`, sent as its `file` field) goes out as `multipart/form-data`, the way
+(`/auth/...` and a few more) are refused, and `http*` handlers aren't asked about them. A change of `/users/@me` is
+refused when `email`, `email_token`, `password` or `new_password` is in it. A `body` that is
+a `FormData` (or a `Blob`, sent as its `file` field) goes out as `multipart/form-data`, the way
 Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, filename }]` option,
 with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
 variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GET are refused.
+
+While Cinder isn't sure which account a change would be for, only `GET` is sent. That is so while two
+accounts are connected, after one of them left until Discord's next own request (which is very likely for the
+account that is left, not surely), after a sign-in that didn't get through, and for 30 seconds at most when
+Discord's requests go out with another login although no account signed in. Every other request (`POST`, `PUT`,
+`PATCH`, `DELETE`) then rejects with `twoAccounts: true` on the error, and Cinder tells the user once per plugin
+(`refused` in the options: your own words for it). Only while an account signs in after another one (or again) does
+such a request wait first, until Discord says which account it is, ten seconds at most; it is sent if it is the
+same one, and rejects in the same way if not.
+`twoAccounts()` and `onAccountsChange(fn)` from `cinder/accounts` say when it is so and when it is over.
+`isConnected(id)` from there (`accountConnected(id)` underneath) tells any plugin whether an account
+whose id it already has is signed in here; it never names one.
 
 Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Blob`, `File`,
 `FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,
@@ -568,7 +590,7 @@ A `setTimeout` or `setInterval` made by a plugin's code belongs to that plugin. 
 turned off, Cinder runs its `stop()` and then clears every timer the plugin had running before
 `stop()` was called. An interval that `stop()` forgets therefore stops too. A timer that `stop()`
 itself sets, such as a last save or a delayed cleanup, is kept and runs. A `start()` that throws is
-handled the same way: its `stop()` runs, then the timers `start()` left are cleared. `vpcore.log`
+handled the same way: its `stop()` runs, then the timers `start()` left are cleared. `cindercore.log`
 names a plugin that left timers running: `plugin X stopped; it left 2 timer(s) running, cleared`.
 Clearing your own timers in `stop()` is still the right thing to do, as in Vencord. The clearing is
 a safety net.
@@ -594,12 +616,17 @@ up again.
 A plugin that is off sets no timers. Its code may still run after `stop()`: an `async start()`
 that is still waiting, a `fetch` answer that arrives later, or a listener it forgot to remove. A
 `setTimeout` or `setInterval` from that code returns an id but never fires, so a poll loop ends
-there (`vpcore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
+there (`cindercore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
 that `stop()` set runs, but it cannot set another.
 
 A setting that does nothing is worse than a missing one, and `runtime/test/deadsettings_test.mjs` fails for it. For one of
 Vencord's that Cinder can't do yet, write why: `unavailable: "Not on Cinder yet: ..."`. Its page then shows it disabled, with
 that sentence. One that has no meaning here is better left out.
+
+settings.json can hold a value that an option can't have: from a hand edit, an import, or a version where the setting was of
+another kind. `settings.store` then gives the option's default, and the file keeps what it has. If the default shows or sends
+more than the user may have wanted, name the safe value: `ifUnreadable: false`. With `null` the plugin can tell that the value
+is unknown and hold back. `CUSTOM` settings have no type, so check those yourself.
 
 Settings code (`onChange`, `hidden()`, `disabled()`, a `COMPONENT` setting) also runs while the
 plugin is off. It counts as the plugin's only while the plugin is on; otherwise its timers belong to
@@ -625,7 +652,7 @@ use the global timers.
 
 All plugins share one JavaScript thread, so a call has a time limit: 3 s for `start()` and `stop()`, 5 s for a timer or a
 `flux` handler, and 250 ms or less where Discord waits for the answer (a menu, a click, a request). A call that goes over it is
-cut off where it is, `finally` blocks included, and `vpcore.log` names the plugin. While a timer or a `flux` handler runs,
+cut off where it is, `finally` blocks included, and `cindercore.log` names the plugin. While a timer or a `flux` handler runs,
 Discord can be waiting for the thread: after a second of that it is cut off early, and until then menus open without the
 plugins' items and clicks go through. Spread long work over several timers.
 
@@ -676,6 +703,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 ### definePlugin fields
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with
   Cinder is on by default, so leave `enabledByDefault` out there (`runtime/test/defaults_test.mjs` checks it).
+- `privacy`, `security`: what somebody should know before turning the plugin on, see
+  [below](#privacy-and-security-notes). Every plugin that comes with Cinder has both.
 - `settings` (`definePluginSettings`): `BOOLEAN`, `STRING`, `NUMBER`, `SELECT` and `SLIDER`
   get native editors on the settings page. Values are in `settings.store.<key>`, stored in
   `settings.json` in [Cinder's folder](#cinders-folder) under `plugins.<Name>`. An object or array value
@@ -937,8 +966,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` keeps the message from being sent. On Windows and Linux at Enter it stays in the box
-  (the text, files and reply). A message that a listener cancels on the request (it reached the
-  request without that Enter, or a listener cancels only there) is refused: the desktop core makes
+  (the text, files and reply), with the note "Not sent: <plugin> cancelled it". A message that a
+  listener cancels on the request (it reached the request without that Enter, or a listener cancels
+  only there) is refused: the desktop core makes
   the request's body `{}`, which Discord turns down, so Phoenix shows the message as failed and none
   of it leaves; the note "Not sent: <plugin> ..." says why. A refused edit isn't saved (Discord
   answers it as if nothing changed), and the note says so. A refused message's files are at Discord
@@ -955,8 +985,25 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   back too: Cinder knows this from its `httpRequest` / `httpBlock` routes and from
   `onBeforeMessageSend` / `onBeforeMessageEdit` given as fields. A listener that it adds only in
   `start()` (`addMessagePreSendListener`) can't be known then, so give such a plugin a route of
-  its own (the field, or an `httpRequest` handler). Not checked at all: forum posts,
-  threads started with a message, and the text of slash commands (#408).
+  its own (the field, or an `httpRequest` handler).
+  A protecting plugin's send listener also checks forum posts and slash commands (ordinary ones
+  aren't asked there, as in Vencord). A forum post's first message comes to it as a message would
+  (`channelId` is the forum's); its changes count, and a post it stops isn't made (the note says
+  "Post not made: ..."). A slash command's text options come one at a time, `msg.content` being
+  what was typed into the option and `options.command` (`{ name, option }`) saying which. They are
+  checked, never changed: the text is the bot's, and a changed one can break the command, so a
+  listener that changes it stops the command, as a cancel or a failure does ("Command not sent:
+  ..."). A message, an edit, a post or a command in a shape Cinder doesn't know (a body that isn't
+  a JSON object, an edit whose `content` isn't text, an option without a type, a command inside
+  `payload_json`, a post's text beside its message) is held while a protecting plugin is on, and
+  the log says which kind of shape, never what is in it. An edit without text (only hiding embeds)
+  goes as it is, and so do empty fields (`null`, `""`, `[]`): a command without options, a text
+  option left empty, a thread without a message. An option of a type Discord adds later is held
+  only when it could hold a text. Not checked: a message's poll and embeds, a forum post's title,
+  tags and embeds, what goes to a bot while a command is typed (its suggestions), and bots' forms.
+  On Windows such a listener is also asked at Enter for text starting with `/` that isn't a Cinder command, where
+  Cinder can't tell a command of Discord or a bot from a message: a cancel keeps the text in the box, a change goes only
+  into a message, never into a command. Every other listener is asked on the message request, so never for a command.
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.
@@ -981,15 +1028,51 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `SelectedChannelStore.getChannelId()` is the channel Phoenix last showed, taken from what Phoenix
   sends (guild subscriptions, history loads, acks, typing); `SessionsStore.getSessions()` your
   logged-in clients; `SpotifyStore.getTrack()` what you are playing (from the Spotify activity
-  Discord shows on you).
+  Discord shows on you). Its album and artist ids can be missing: `await SpotifyStore.loadTrack()` asks
+  Spotify for them, so call it only for something the user just asked for.
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally). As in Vencord, Cinder's own
   stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.
+
+### Privacy and security notes
+```ts
+privacy: [
+    { text: "Sends the text you translate to Google.", contacts: ["translate.googleapis.com"] },
+],
+security: [],
+```
+Cinder shows each `text` under the plugin's description. People can hide the privacy notes with "Show privacy notes" on
+Cinder's settings page. The security notes always show. An empty list is a statement: there is nothing to say. A plugin that comes
+with Cinder needs both lists.
+
+A **privacy** note is due when the plugin
+- contacts anything other than Discord, also when only a click does it, and also for pictures and lists;
+- sends something to others through Discord that they wouldn't get without it (an activity, a status);
+- keeps something about people or messages on the computer, beyond its own settings;
+- shows or uses something that others may not expect to be seen (deleted messages, hidden channels);
+- reads something outside Discord by itself: the clipboard, files, other programs.
+
+A **security** note is due when the plugin
+- removes or weakens a warning or a protection of Discord;
+- starts or opens something outside Discord by itself, or lets other programs in (a local server, a pipe);
+- runs code or follows rules that it downloads;
+- keeps a login or a key for another service;
+- can get the account into trouble with Discord's rules. Say so calmly, and only when it is really so.
+
+Native code alone is no reason for a note.
+
+`text` is one plain sentence, at most two, of 10 to 140 characters together, with a full stop. A list has at most 5 notes. Say what goes where, or what is kept. Write what the
+plugin does, not what it "may" do. `contacts` lists the hosts that a privacy note is about. The page doesn't show them.
+
+`node runtime/test/plugin_notes_test.mjs` checks the lists of Cinder's plugins. A host outside Discord that a plugin's code
+names has to be in its `contacts`, or in the test's `NOT_CONTACTED` with the reason (a link that only opens in the browser,
+an example). A plugin whose code asks something by itself (`fetch`) needs contacts, or a line in `DISCORD_ONLY`. A host in `contacts` that the code doesn't name fails as well. The test can't prove a plugin harmless: it doesn't
+see an address that is put together while the plugin runs, or what is kept and shown. A reviewer compares the notes with the code.
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),
 `managedStyle`/CSS (a `.css` file that a plugin imports is left out of its bundle, and the build says so), `messagePopoverButton`, `headerBarButton`, `renderNicknameIcon`, `toolboxActions` and
 `userProfileBadge` (`addProfileBadge` works). See `docs/vencord-triage.md` for which Vencord plugins port.
-`vpcore.log` says once per plugin of your own which of these it has, and also names a field with a slip in it
+`cindercore.log` says once per plugin of your own which of these it has, and also names a field with a slip in it
 ("Cinder doesn't know onMesageClick. Did you mean onMessageClick?"). A plugin with nothing else says
 so on its page.

@@ -1,5 +1,5 @@
 // core/presence_guard.h: what goes out when the plugins couldn't check a presence or a login.
-// Linux: sh test/presence_guard_test.sh. Windows: cl /std:c++20 /EHsc /I. /Ithird_party\\json test\\presence_guard_test.cpp
+// Linux: sh test/presence_guard_test.sh. Windows: test\presence_guard_test.cmd
 #include "core/presence_guard.h"
 #include <cstdio>
 
@@ -34,8 +34,12 @@ int main() {
     check("half an emoji, cut by a plugin: not readable, which isn't the same as no activities",
           bare(3, update(std::string("{\"name\":\"C\",\"type\":4,\"state\":\"") + "\\" "ud83d\"}," + game)), "?");
     check("activities that aren't a list: left out", bare(3, R"({"op":3,"d":{"activities":{"a":1}}})"), R"({"op":3,"d":{"activities":[]}})");
-    check("a login still asks for everything", identify_full(login(game, R"("guild_versions":{"1":2},"private_channels_version":"5","read_state_version":7,"highest_last_message_id":"9","api_code_version":1)")),
-          login(game, R"("guild_versions":{},"read_state_version":0,"highest_last_message_id":"0","api_code_version":1)"));
-    check("a login without that part: as it came", identify_full(R"({"op":2,"d":{"token":"t"}})"), "");
+    // Everything else stays byte for byte: a token that no reader would write like that (and one that isn't even text).
+    for (const std::string token : {R"("\u0061\/b\ud83d")", "\"\xff\xfe\"", "{ \"a\" : [1.50, 1E2] }"}) {
+        const std::string before = "{\"op\":2, \"d\" : {\"token\":" + token + " , \"n\":1.0,\"presence\":{\"since\":1.0, \"activities\" : ", after = ",\"afk\":false},\"z\":\"\\u0041\"}}";
+        check("the rest: byte for byte", bare(2, before + "[" + game + "]" + after), before + "[]" + after);
+    }
+    check("activities said twice: both", bare(3, R"({"op":3,"d":{"activities":[1],"\u0061ctivities":[2]}})"), R"({"op":3,"d":{"activities":[],"\u0061ctivities":[]}})");
+    check("no whole frame: not readable", bare(3, R"({"op":3,"d":{"activities":[1])") + bare(2, R"({"op":2,"d":{"presence":{"activities":[1],}}})"), "??");
     return bad;
 }

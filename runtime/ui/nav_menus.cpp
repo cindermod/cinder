@@ -13,7 +13,8 @@
 // a stock "item with a click capturing a u64" (no drop glue) and are converted by
 // context_menu_convert_item. The server menu uses another, 0x488-byte record without closures; a
 // single dispatcher handles clicks by the item's id, so ours carry a "cinder:" id and the
-// dispatcher hook runs them.
+// dispatcher hook runs them. 2.0.101989 makes an emoji picker menu of the same records, with a
+// click closure of its own (emoji_open_hook, on Linux emoji_records_hook, and emoji_click_hook).
 //
 // 2.0.101652 grew the items (0x218, server records 0x498), inlined both Vec::push functions into
 // the builders and calls the item constructor without the old (out, label, u64) wrapper. There
@@ -45,6 +46,7 @@
 #include "MinHook.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 void* modal_key_new();   // ui/modal.cpp
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
@@ -71,7 +73,7 @@ using fn20 = R20(__fastcall*)(ARGS20);
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
           CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, SEARCH_BUILD,
-          GROW_A, GROW_B, ITEM_INNER, KIND_BUILD, USER_BUILD_GUILD, USER_BUILD_MEMBERS,
+          GROW_A, GROW_B, ITEM_INNER, KIND_BUILD, USER_BUILD_GUILD, USER_BUILD_MEMBERS, EMOJI_OPEN, EMOJI_CLICK,
           EMOJI_RECORDS, EMOJI_RECORDS_CLICK, EMOJI_RECORDS_CLICK_2, kFns };
 // Symbol names (vp-symbols.json), indexed by Fn.
 const char* const kDef[kFns] = {
@@ -100,8 +102,11 @@ const char* const kDef[kFns] = {
     // menu_user_build two builders loop over the kinds themselves, (out, user, guild, ...): the one
     // menu_user_build is registered with, and the guild settings members page's.
     "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
-    // Linux 2.0.101989 and later: the emoji picker's menu as a list of the server menu's records, and the
-    // two functions that run a click in it (the picker's and the other place it opens from).
+    // 2.0.101989 has a second emoji picker menu, made of the server menu's records. Windows: the function that opens
+    // it, (out, window, &{Vec<record>, ...}), and its click closure, (self, &id SmolStr, ...)
+    "menu_emoji_open", "menu_emoji_click",
+    // Linux: the function that makes the list, and the two that run a click in it (the picker's and the other
+    // place it opens from)
     "menu_emoji_records_build", "menu_emoji_records_click", "menu_emoji_records_click_2",
 };
 uint8_t* g_fn[kFns];
@@ -411,7 +416,13 @@ bool nav_menu_open(const std::string& nav, float x, float y) {
 
 namespace {
 
-bool snowflake(u64 v) { return v > (1ull << 50) && v < (1ull << 62); }
+bool snowflake(u64 v) { return menu_is_id(v); }
+// Linux finds the builders by their strings and shape: a menu whose arguments aren't ids gets no plugin items.
+#if defined(__linux__)
+constexpr bool kCheckIds = true;
+#else
+constexpr bool kCheckIds = false;
+#endif
 
 template <int I>
 R20 __fastcall build_hook(ARGS20) {
@@ -419,22 +430,16 @@ R20 __fastcall build_hook(ARGS20) {
     // inside this one (a submenu) must not leave its context behind.
     struct Restore { Ctx saved; ~Restore() { t_ctx = saved; } } restore{t_ctx};
     switch (I) {
-    case USER_BUILD: t_ctx = Ctx{"user-context", a2, (a3 & 0xff) ? a4 : 0}; break;   // (out, user, Option<guild>)
+    case USER_BUILD:                                                                  // (out, user, Option<guild>)
+        t_ctx = !kCheckIds || menu_ids_ok(a2, a3, a4) ? Ctx{"user-context", a2, (a3 & 0xff) ? a4 : 0} : Ctx{};
+        break;
     case USER_BUILD_GUILD:                                                            // (out, user, guild, ...)
     case USER_BUILD_MEMBERS:   // found by shape on 2.0.101989 only: no menu unless a2 is a user id
         t_ctx = snowflake(a2) ? Ctx{"user-context", a2, snowflake(a3) ? a3 : 0} : Ctx{};
         break;
-    case CHAN_BUILD: t_ctx = Ctx{"channel-context", a2, 0}; break;                    // (out, channel, ...)
-    case GDM_BUILD: t_ctx = Ctx{"gdm-context", a2, 0}; break;                         // (out, channel, ...)
-    case GUILD_BUILD:                                                                 // (out, cx, guild, ...)
-#if defined(__linux__)
-        // Found by its strings and shape on Linux (2.0.101686, 2.0.101989): no menu unless a3 is a
-        // server id.
-        t_ctx = snowflake(a3) ? Ctx{"guild-context", a3, 0} : Ctx{};
-#else
-        t_ctx = Ctx{"guild-context", a3, 0};
-#endif
-        break;
+    case CHAN_BUILD: t_ctx = !kCheckIds || snowflake(a2) ? Ctx{"channel-context", a2, 0} : Ctx{}; break;   // (out, channel, ...)
+    case GDM_BUILD: t_ctx = !kCheckIds || snowflake(a2) ? Ctx{"gdm-context", a2, 0} : Ctx{}; break;        // (out, channel, ...)
+    case GUILD_BUILD: t_ctx = !kCheckIds || snowflake(a3) ? Ctx{"guild-context", a3, 0} : Ctx{}; break;    // (out, cx, guild, ...)
     }
     bool menu = t_ctx.nav != nullptr;
     R20 r = g_orig[I](PASS20);
@@ -445,10 +450,7 @@ R20 __fastcall build_hook(ARGS20) {
 // (out Vec<MenuItem>, user, Option<GuildId>, ...): the profile "..." menu returns its finished list.
 R20 __fastcall profile_actions_hook(ARGS20) {
     R20 r = g_orig[PROFILE_ACTIONS](PASS20);
-#if defined(__linux__)
-    // Found by shape on Linux: no items unless a2 is a user id (and a4 a server id when given).
-    if (!snowflake(a2) || ((a3 & 0xff) && !snowflake(a4))) return r;
-#endif
+    if (kCheckIds && !menu_ids_ok(a2, a3, a4)) return r;
     if (!g_failed_a && a1) append_a((void*)a1, Ctx{"user-profile-actions", a2, (a3 & 0xff) ? a4 : 0});
     return r;
 }
@@ -528,16 +530,20 @@ R20 __fastcall finish_a_hook(ARGS20) {
 size_t guild_disabled_offset() {
     return g_item_b == 0x488 ? 0x476 : g_item_b == 0x498 ? 0x486 : g_item_b == 0x4b0 ? 0x49e : 0;
 }
+// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it: known for the 0x4b0-byte
+// record alone (2.0.101989, `mov word ptr [rdx + 0x496], icon`).
+size_t record_icon_offset() { return g_item_b == 0x4b0 ? 0x496 : 0; }
 std::mutex g_guild_mu;
-struct GuildAction { std::string plugin, id; std::function<void()> native; };
+struct GuildAction { std::string nav, plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
 
 void append_b(void* vec, const Ctx& c) {
     if (!plausible_vec(vec)) { vp_log("menus: %s: unexpected item list, no plugin items", c.nav); return; }
     const std::vector<Item>& items = items_for(c);
     size_t n = 0;
+    const bool emoji = strcmp(c.nav, "expression-picker") == 0;
     for (const Item& it : items) {
-        std::string id = std::string(kGuildPrefix) + std::to_string(n++) + ":" + it.plugin + ":" + it.id;
+        std::string id = std::string(kGuildPrefix) + (emoji ? "e" : "") + std::to_string(n++) + ":" + it.plugin + ":" + it.id;
         uint8_t label[24] = {};
         label[0] = 24;   // SmolStr: &'static str
         const char* text = intern(it.label);
@@ -549,22 +555,23 @@ void append_b(void* vec, const Ctx& c) {
         // Off the baseline the label is read back too.
         if (*(u64*)buf != ~0ull || buf[kBLabel] != 24 || (g_check && *(const char**)(buf + kBLabel + 8) != text)) {
             g_failed_b = true;
-            vp_log("menus: unexpected server menu record, plugin items in server menus off");
+            vp_log("menus: unexpected server menu record, plugin items made of them off");
             return;
         }
         // A phoenixAction isn't run from this menu (Cinder has no click arguments for it here): greyed out.
         if (it.disabled || !it.phoenix.empty()) {
             // Phoenix's flag (as on its "Mark As Read"); a click on the id finds no action either way.
             if (size_t kd = guild_disabled_offset()) buf[kd] = 1;
+            std::lock_guard<std::mutex> lk(g_guild_mu);
+            g_guild_actions.erase(id);   // it may have run something in a menu before
         } else {
             std::lock_guard<std::mutex> lk(g_guild_mu);
             if (g_guild_actions.size() > 512) g_guild_actions.clear();
-            g_guild_actions[id] = {it.plugin, it.id, it.native};
+            g_guild_actions[id] = {c.nav, it.plugin, it.id, it.native};
         }
-        // Where Phoenix writes an emoji record's icon (`mov word ptr [rsi + 0x496], 0x258`: the star).
-        if (g_item_b == 0x4b0 && strcmp(c.nav, "expression-picker") == 0) {
-            const int icon = it.icon.empty() ? -1 : phoenix_icon(it.icon);
-            if (icon >= 0) *(uint16_t*)(buf + 0x496) = (uint16_t)icon;
+        if (size_t ki = emoji && !it.icon.empty() ? record_icon_offset() : 0) {
+            int icon = phoenix_icon(it.icon);
+            if (icon >= 0) *(uint16_t*)(buf + ki) = (uint16_t)icon;
         }
         push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }
@@ -578,11 +585,12 @@ R20 __fastcall guild_finish_hook(ARGS20) {
     return g_orig[GUILD_FINISH](PASS20);
 }
 
-// Runs the plugin item with this id; false: the id isn't one of ours.
-bool record_click(const char* nav, u64 ptr, u64 len) {
+// Runs the item with this id if it is one of ours ("cinder:" and more); false if it is not.
+bool run_record(const char* ptr, size_t len) {
     char id[256];
-    if (!ptr || len <= sizeof kGuildPrefix - 1 || len >= sizeof id || !read_bytes((const void*)ptr, id, (size_t)len) ||
-        memcmp(id, kGuildPrefix, sizeof kGuildPrefix - 1) != 0) return false;
+    if (!ptr || len <= sizeof kGuildPrefix - 1 || len >= sizeof id || !read_bytes(ptr, id, len) ||
+        memcmp(id, kGuildPrefix, sizeof kGuildPrefix - 1) != 0)
+        return false;
     id[len] = 0;
     GuildAction target;
     {
@@ -592,7 +600,7 @@ bool record_click(const char* nav, u64 ptr, u64 len) {
     }
     if (!target.plugin.empty()) {
         vp_log("menus: click %s (%s)", target.id.c_str(), target.plugin.c_str());
-        run_item(nav, target.plugin, target.id, target.native);
+        run_item(target.nav, target.plugin, target.id, target.native);
     }
     return true;
 }
@@ -600,7 +608,7 @@ bool record_click(const char* nav, u64 ptr, u64 len) {
 // The dispatcher gets the clicked item's id as (ptr, len) in arguments 5 and 6 and returns what
 // Phoenix should do; an unknown id falls through to "nothing".
 R20 __fastcall guild_click_hook(ARGS20) {
-    if (record_click("guild-context", a5, a6)) {
+    if (run_record((const char*)a5, (size_t)a6)) {
         // Let Phoenix finish the click as for an id it does not know: no action of its own, and the
         // value it returns for that (returning anything ourselves would mean one of its actions).
         static const char kUnknown[] = "cinder";
@@ -723,17 +731,10 @@ void append_chain(uint8_t* menu, const Ctx& c) {
 // starts with its image URL as a String ("https://cdn.discordapp.com/emojis/<id>.webp?size=32", checked
 // live for a still emoji; an animated one is expected as .gif); a standard emoji has none (u64::MAX).
 bool emoji_from_url(u64 s, u64& id, bool& animated) {
-    u64 str[3] = {};
-    if (!s || !read_bytes((const void*)s, str, sizeof str) || str[2] == 0 || str[2] > 512 || str[2] > str[0]) return false;
-    char url[513] = {};
-    if (!read_bytes((const void*)str[1], url, (size_t)str[2])) return false;
-    const char* p = strstr(url, "/emojis/");
-    if (!p) return false;
-    p += 8;
-    id = 0;
-    while (*p >= '0' && *p <= '9') id = id * 10 + (u64)(*p++ - '0');
-    animated = strncmp(p, ".gif", 4) == 0 || strstr(p, "animated=true") != nullptr;
-    return id != 0;
+    uint64_t found = 0;
+    if (!menu_emoji_from_url(s, read_bytes, found, animated)) return false;
+    id = found;
+    return true;
 }
 
 R20 __fastcall emoji_build_hook(ARGS20) {
@@ -748,8 +749,9 @@ R20 __fastcall emoji_build_hook(ARGS20) {
     return r;
 }
 
+// ---- the emoji picker's menu made of the server menu's records (2.0.101989)
 #if defined(__linux__)
-// The same menu as a list of records: (out Vec<record>, &emoji, whether it has an image link), the emoji's
+// The function that makes the list: (out Vec<record>, &emoji, whether it has an image link), the emoji's
 // id a String at +0x18 (none: u64::MAX, a standard emoji) and at +0x60 whether it is a sticker.
 R20 emoji_records_hook(ARGS20) {
     R20 r = g_orig[EMOJI_RECORDS](PASS20);
@@ -764,20 +766,34 @@ R20 emoji_records_hook(ARGS20) {
     tooltip_note_menu();
     return r;
 }
+#else
+// The picker builds the records and hands them to `open(out, window, &args)`: args starts with the Vec and has the
+// emoji's image URL (Option<String>, as above) at +0x78. The patcher checks both on each build. Ours go on that
+// list before the menu opens. Each builder fills a list of its own, so no menu gets them twice.
+constexpr size_t kOpenUrl = 0x78;
+R20 __fastcall emoji_open_hook(ARGS20) {
+    if (a3 > 0x10000 && !g_failed_b) {
+        u64 id = 0;
+        bool animated = false;
+        if (!emoji_from_url(a3 + kOpenUrl, id, animated)) id = 0;   // a standard emoji (or not understood)
+        append_b((void*)a3, Ctx{"expression-picker", id, animated ? 1ull : 0ull});
+    }
+    return g_orig[EMOJI_OPEN](PASS20);
+}
+#endif
 
-// (&state, &SmolStr id, &mut App): an id Phoenix doesn't know does nothing there.
+// (self, &id SmolStr, ...): it compares the id with Phoenix's own ("favorite", "copy", ...) and does nothing for any
+// other, so one of ours is run here and then left to it.
 template <int I>
-R20 emoji_records_click_hook(ARGS20) {
-    uint8_t s[24];
+R20 __fastcall emoji_click_hook(ARGS20) {
+    uint8_t s[24];   // SmolStr: 0..23 inline length, then the bytes; 24 &'static str, 25 Arc<str> (bytes at +16)
     if (a2 && read_bytes((const void*)a2, s, sizeof s)) {
-        const u64 ptr = *(const u64*)(s + 8), len = *(const u64*)(s + 16);
-        // inline up to 23 bytes; 24: a &'static str; 25: an Arc<str>, behind its two counts
-        if (s[0] <= 23) record_click("expression-picker", a2 + 1, s[0]);
-        else if (s[0] == 24 || s[0] == 25) record_click("expression-picker", s[0] == 25 && ptr ? ptr + 16 : ptr, len);
+        const char* ptr = *(const char**)(s + 8);
+        if (s[0] <= 23) run_record((const char*)s + 1, s[0]);
+        else if (ptr && (s[0] == 24 || s[0] == 25)) run_record(ptr + (s[0] == 25 ? 16 : 0), *(size_t*)(s + 16));
     }
     return g_orig[I](PASS20);
 }
-#endif
 
 // ---- the role menu (right-click on a role in a profile; Vencord's "dev-context" with props { id })
 // Its only item, "Copy Role ID", is made by `role_item(out, role id)`; the caller then puts it in a
@@ -918,7 +934,7 @@ bool learn_chain() {
 
 bool hook(Fn f, void* detour) {
     MH_STATUS st = MH_CreateHook(g_fn[f], detour, (void**)&g_orig[f]);
-    if (st == MH_OK) st = MH_EnableHook(g_fn[f]);
+    if (st == MH_OK) st = cinder_enable_hook(g_fn[f], kDef[f]);
     if (st != MH_OK) vp_log("menus: hook %s: %s", kDef[f], MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -964,9 +980,9 @@ bool nav_menus_install() {
         if (g_fn[f]) found++;
     }
     for (int f = 0; f < kFns; f++) {
+        // The records' emoji menu has a line of its own below.
+        if (f >= EMOJI_OPEN) continue;
         // A build has either these three or what they were inlined from.
-        // An older map, and every Windows one, has no emoji records: the emoji menu's own line says so.
-        if (f >= EMOJI_RECORDS) continue;
         const Fn instead = f == ITEM_NEW ? ITEM_INNER : f == PUSH_A ? GROW_A : f == PUSH_B ? GROW_B : kFns;
         if (g_fn[f] || (instead != kFns && g_fn[instead]) || (f >= KIND_BUILD && kinds_optional)) continue;
 #if defined(__linux__)
@@ -984,8 +1000,9 @@ bool nav_menus_install() {
     bool a = (g_fn[ITEM_NEW] || g_inner) && (g_fn[PUSH_A] || g_fn[GROW_A]) && g_fn[FINISH_A] &&
              learn_push(PUSH_A, GROW_A, g_item_a, kSizesA, g_inline_a, "user/channel");
     g_ok_a = a;
-    bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] &&
-             (g_fn[PUSH_B] || g_fn[GROW_B]) && learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
+    const bool records = g_fn[GUILD_ITEM_NEW] && (g_fn[PUSH_B] || g_fn[GROW_B]) &&
+                         learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
+    bool b = records && g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK];
     if (a) context_menu_note_item_size(g_item_a);   // where Phoenix's disabled flag is
     int menus = 0;
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
@@ -1010,24 +1027,42 @@ bool nav_menus_install() {
         menus++;
         g_guild_on = true;
     }
+    bool chain = false, list = false;   // the emoji menu's older kind, and the one of 2.0.101989
     if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
         g_fn[RC_ALLOC] && learn_chain() && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
-        g_emoji_on = true;
+        chain = true;
+    // The click first: an item that can't be run should not show.
 #if defined(__linux__)
-    // Since 2.0.101989 Phoenix has that builder and one that makes records; the picker uses the records
-    // (seen in the running client), so without them nothing shows there.
-    g_emoji_on = b && g_fn[EMOJI_RECORDS] && g_fn[EMOJI_RECORDS_CLICK] && g_fn[EMOJI_RECORDS_CLICK_2] &&
-                 hook(EMOJI_RECORDS_CLICK, (void*)&emoji_records_click_hook<EMOJI_RECORDS_CLICK>) &&
-                 hook(EMOJI_RECORDS_CLICK_2, (void*)&emoji_records_click_hook<EMOJI_RECORDS_CLICK_2>) &&
-                 hook(EMOJI_RECORDS, (void*)&emoji_records_hook);
+    static constexpr Fn kList[] = {GUILD_ITEM_NEW, EMOJI_RECORDS, EMOJI_RECORDS_CLICK, EMOJI_RECORDS_CLICK_2};
+    if (records && g_fn[EMOJI_RECORDS] && g_fn[EMOJI_RECORDS_CLICK] && g_fn[EMOJI_RECORDS_CLICK_2] &&
+        hook(EMOJI_RECORDS_CLICK, (void*)&emoji_click_hook<EMOJI_RECORDS_CLICK>) &&
+        hook(EMOJI_RECORDS_CLICK_2, (void*)&emoji_click_hook<EMOJI_RECORDS_CLICK_2>) &&
+        hook(EMOJI_RECORDS, (void*)&emoji_records_hook))
+        list = true;
+#else
+    static constexpr Fn kList[] = {GUILD_ITEM_NEW, EMOJI_OPEN, EMOJI_CLICK};
+    if (records && g_fn[EMOJI_OPEN] && g_fn[EMOJI_CLICK] && hook(EMOJI_CLICK, (void*)&emoji_click_hook<EMOJI_CLICK>) &&
+        hook(EMOJI_OPEN, (void*)&emoji_open_hook))
+        list = true;
 #endif
-    if (g_emoji_on) menus++;
-    else vp_log("menus: no plugin items in the emoji menu on this build");
+    // 2.0.101989 (records of 0x4b0) still has the older kind's builder, but its picker shows the list (seen on Windows
+    // and Linux): there the older hook alone is no emoji menu.
+    g_emoji_on = list || (chain && records && g_item_b != 0x4b0);
+    if (g_emoji_on) {
+        menus++;
+        vp_log("menus: emoji menu: ready");
+    } else {
+        std::string lacks;
+        for (Fn f : kList)
+            if (!g_fn[f]) lacks += (lacks.empty() ? "" : ", ") + std::string(kDef[f]);
+        vp_log("menus: no plugin items in the emoji menu on this build (%s)",
+               !lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known");
+    }
     // The role, profile "..." and search result menus use the user menu's items (made and pushed as
     // there, each read back off the baseline).
     if (a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
         MH_STATUS st = MH_CreateHook(g_fn[ROLE_OPEN], (void*)&role_open_hook, (void**)&g_role_open_orig);
-        if (st == MH_OK) st = MH_EnableHook(g_fn[ROLE_OPEN]);
+        if (st == MH_OK) st = cinder_enable_hook(g_fn[ROLE_OPEN], kDef[ROLE_OPEN]);
         if (st == MH_OK) menus++;
         else vp_log("menus: hook menu_role_open: %s", MH_StatusToString(st));
     }
@@ -1053,6 +1088,6 @@ bool nav_menus_has(const char* menu) {
     if (m == "channel") return g_orig[CHAN_BUILD] || g_orig[GDM_BUILD];
     if (m == "guild") return g_guild_on;
     if (m == "role") return g_role_open_orig;
-    if (m == "expression") return g_orig[EMOJI_BUILD];
+    if (m == "expression") return g_emoji_on;
     return m == "element" && g_ok_a && (cinder_is_baseline() || cinder_symbol_opt("context_menu_open"));
 }

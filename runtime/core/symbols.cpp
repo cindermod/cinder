@@ -2,6 +2,7 @@
 // version and per-build struct fields, and hooks on verified symbols. Portable: Windows hooks
 // with MinHook, macOS with platform/mac/minhook_arm64.cpp (same API).
 #include "core/symbols.h"
+#include "core/hook_batch.h"
 #include <MinHook.h>
 #include <cstdint>
 #include <cstdio>
@@ -193,12 +194,82 @@ int64_t cinder_field_opt(const char* name, int64_t absent) {
     return absent;
 }
 
+// core/hook_batch.h with MinHook.
+namespace {
+struct MinHookLib {
+    static constexpr int ok = MH_OK, enabled = MH_ERROR_ENABLED, not_created = MH_ERROR_NOT_CREATED;
+    int create(void* t, void* d, void** o) { return MH_CreateHook(t, d, o); }
+    int enable(void* t) { return MH_EnableHook(t); }
+    int disable(void* t) { return MH_DisableHook(t); }
+    int queue_enable(void* t) { return MH_QueueEnableHook(t); }
+    int queue_disable(void* t) { return MH_QueueDisableHook(t); }
+    int apply_queued() { return MH_ApplyQueued(); }
+};
+MinHookLib g_mh;
+hook_batch::Batch<MinHookLib>& batch() { static hook_batch::Batch<MinHookLib> b(g_mh); return b; }
+
+// What the symbol map calls the function at target; several names when the linker made one function of
+// some that are the same. "" when it isn't in the map.
+std::string name_in_map(void* target) {
+    std::string names;
+    if (g_exe)
+        for (const auto& [name, s] : tables().syms)
+            if (g_exe + s.rva == target) names += (names.empty() ? "" : "/") + name;
+    return names;
+}
+
+std::string hook_label(const hook_batch::Outcome& o) {
+    char rva[32];
+    snprintf(rva, sizeof rva, "+%#llx", (unsigned long long)((uint8_t*)o.target - g_exe));
+    return o.name.empty() ? std::string(rva) : o.name + " @ " + rva;
+}
+}  // namespace
+
+void cinder_hooks_begin(const char* name) { batch().begin(name); }
+
+MH_STATUS cinder_enable_hook(void* target, const char* name) {
+    if (!batch().open()) return (MH_STATUS)batch().enable(target);   // (at once: the caller logs how it went)
+    return (MH_STATUS)batch().enable(target, (name && *name ? std::string(name) : name_in_map(target)).c_str());
+}
+void cinder_hooks_unit_begin() { batch().begin_unit(); }
+void cinder_hooks_unit_end() { batch().end_unit(); }
+void cinder_hooks_unit_fail() { batch().fail_unit(); }
+void cinder_hooks_when_out(void* target, void (*fn)()) { batch().when_out(target, fn); }
+
+int cinder_hooks_apply() {
+    hook_batch::Result r = batch().apply();
+    std::string alone, failed, partners;
+    for (const hook_batch::Outcome& o : r.not_at_once) {
+        std::string& to = o.alone ? alone : o.partner ? partners : failed;
+        to += (to.empty() ? "" : ", ") + hook_label(o) + (o.alone || o.partner ? "" : std::string(": ") + MH_StatusToString((MH_STATUS)o.status));
+        if (o.alone) continue;
+        // (no name given, and none in the map: the address stands for it)
+        const std::string what = o.name.empty() ? hook_label(o) : o.name;
+        cinder_health("hook", what.c_str(), false,
+                      o.partner ? "off again: another hook it works with didn't go in" : MH_StatusToString((MH_STATUS)o.status));
+    }
+    const MH_STATUS applied = (MH_STATUS)r.apply_status;
+    vp_log("hooks: batch %s: %d of %d in at once in %.1f ms (MH_ApplyQueued: %s)%s%s%s%s%s%s%s", r.batch.c_str(),
+           r.in - r.alone, r.queued, r.ms, MH_StatusToString(applied),
+           alone.empty() ? "" : "; on their own after it: ", alone.c_str(), failed.empty() ? "" : "; NOT in: ", failed.c_str(),
+           partners.empty() ? "" : "; off again with them: ", partners.c_str(),
+           r.removed ? "; some were taken out again by their callers before" : "");
+    return r.in;
+}
+
 bool cinder_hook(const char* name, void* detour, void** orig) {
     uint8_t* target = cinder_symbol(name);
-    if (!target) { cinder_health("hook", name, false, "its function was not found"); return false; }
-    MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
-    vp_log("hook %s @ +%#llx: %s", name, (unsigned long long)(target - g_exe), MH_StatusToString(st));
+    if (!target) {
+        batch().fail_unit();   // (in a unit: its partners don't go in alone)
+        cinder_health("hook", name, false, "its function was not found");
+        return false;
+    }
+    const bool queued = batch().open();
+    MH_STATUS st = (MH_STATUS)batch().hook(name, target, detour, orig);
+    // queued: written by cinder_hooks_apply(), which logs (and marks in health) any that didn't go in
+    vp_log("hook %s @ +%#llx: %s%s", name, (unsigned long long)(target - g_exe), MH_StatusToString(st),
+           queued && st == MH_OK ? " (queued)" : "");
+    if (st != MH_OK) batch().fail_unit();
     cinder_health("hook", name, st == MH_OK, st == MH_OK ? std::string() : MH_StatusToString(st));
     return st == MH_OK;
 }

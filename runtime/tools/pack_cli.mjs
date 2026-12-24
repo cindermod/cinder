@@ -15,7 +15,7 @@ if (existsSync(to) && readdirSync(to).length) fail(`${to} is not empty`);
 mkdirSync(to, { recursive: true });
 
 // (the same places as here: the tools find js/ and types/ beside their own folder)
-for (const path of ["js", "types", "test/quickjs_env.mjs", "tools/check-plugin", ...["cinder-plugin", "check-plugin", "core_facts", "plugin_bundle", "plugin_syntax"].map(f => `tools/${f}.mjs`)])
+for (const path of ["js", "types", "test/quickjs_env.mjs", "tools/check-plugin", ...["cinder-plugin", "check-plugin", "core_facts", "plugin_bundle", "plugin_notes", "plugin_syntax"].map(f => `tools/${f}.mjs`)])
     cpSync(join(R, path), join(to, path), { recursive: true });
 cpSync(join(R, "..", "LICENSE"), join(to, "LICENSE"));
 writeFileSync(join(to, "core_facts.json"), JSON.stringify({ names: [...NATIVE_NAMES], helpers: NATIVE_HELPERS, boot: BOOT_IMPORTS, symbols: [...symbolPlatforms()] }));

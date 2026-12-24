@@ -21,6 +21,7 @@ pub mod native;
 pub mod navmenus;
 pub mod net;
 pub mod notice;
+pub mod pictures;
 pub mod rest;
 pub mod services;
 pub mod settings;
@@ -169,6 +170,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("click_msg_reply_handler", "menus", clicks::symbol),
     ("chat_pane_type_id", "menus", clicks::symbol),
     ("tokio_enter", "net", rest::symbol),
+    ("paint_image", "native", pictures::symbol),
+    ("div_element_paint", "native", pictures::symbol),
     ("submit_classify", "composer", composer::symbol),
     ("autocomplete_enter", "composer", composer::symbol),
     ("entity_read_rich_text", "composer", composer::symbol),
@@ -187,7 +190,6 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("masked_link_paste", "composer", composer::symbol),
     ("deep_link_open", "composer", composer::symbol),
     ("gif_picker_chat_pick", "composer", composer::symbol),
-    ("paint_image", "images", images::symbol),
     ("msg_text_build", "message", content::symbol),
     ("ui_node_new_node", "message", content::symbol),
     ("ui_node_add_cached", "message", content::symbol),
@@ -303,7 +305,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (services::spotify_fields, Some("services")),   // spotify_poll_state
     (services::idle_fields, Some("services")),      // idle_timer_ms
     (message::color_fields, Some("message")), // header_name_color
-    (images::image_fields, Some("images")), // render_image_shift
+    (images::image_fields, None),             // render_image_shift
     (message::reply_fields, Some("message")), // reply_ref_id, reply_author_name_len
     (message::hover_fields, Some("message")), // hover_bar_extra_kinds, hover_bar_delete_only
     (content::fields, Some("message")),       // content_props_message_id

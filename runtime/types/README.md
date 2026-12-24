@@ -3,6 +3,7 @@
 What an editor and `tsc` know about the modules a plugin can import. One file here for each module in
 `runtime/js/`, under the same path. The files are written by hand, except `@vencord/discord-types/enums.d.ts`
 (`node runtime/tools/enum_types.mjs`).
+`gifenc.d.ts` and `ports.d.ts` are only for the plugins that come with Cinder (`runtime/tsconfig.json`).
 
 Adding a module or an export to `runtime/js/`: declare it here too. `node runtime/test/types_test.mjs`
 fails until both sides name the same exports, and prints the lines to start from.

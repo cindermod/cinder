@@ -624,7 +624,7 @@ mac_sret_entry and calls the original through mac_sret_thunk):
 
 * `buffer_frame(x8 out, x0 self, x1 stream, x2 &Frame)`: the Frame's payload is a bytes::Bytes
   `{vtable, ptr, len, data}` at +0. Cinder reads the op from the first bytes, calls
-  cinder_js_gateway_send, and on a rewrite drops the old payload through `vt[4](&data, ptr, len)`
+  cinder_js_gateway_out, and on a rewrite drops the old payload through `vt[4](&data, ptr, len)`
   and puts `{STATIC_VTABLE, buf, n, 0}` in its place (the buffer stays in a ring of the last 8, wiped
   before reuse). **The token:** the log holds only the opcode, the lengths and which capability bits
   changed, e.g. "gateway out: op 2 rewritten, 2119 -> 1358 bytes, capability bits changed: 0".

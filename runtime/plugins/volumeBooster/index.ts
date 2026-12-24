@@ -156,6 +156,10 @@ const settings = definePluginSettings({
 export default definePlugin({
     name: "VolumeBooster",
     authors: [Devs.Nuckyz, Devs.sadan],
+    privacy: [
+        { text: "Keeps the volumes over 200% that you set for people on this computer." },
+    ],
+    security: [],
     description: "Allows you to set the user and stream volume above the default maximum",
     tags: ["Voice", "Utility"],
     settings,

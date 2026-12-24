@@ -479,4 +479,12 @@ check("durations", [formatDuration(4320, "minutes"), formatDuration(90, "seconds
     check("a changed channel with users is shown, one without isn't", [!!mine(out), !!mine(empty)], [true, false]);
     globalThis.BigInt = RealBigInt; Array.prototype.some = some; VoiceStateStore.getVoiceStates = states;
 }
+
+// ---- the choice as Cinder stored it before it used Vencord's values
+for (const [old, now] of [["voice", 1], ["voiceWithUsers", 2], ["all", 0]]) {
+    enabled = false; C.syncOne("ShowHiddenChannels");
+    stored.set("ShowHiddenChannels.channelFilter", JSON.stringify(old));
+    enabled = true; C.syncOne("ShowHiddenChannels");
+    check(`an old "${old}" becomes ${now}`, stored.get("ShowHiddenChannels.channelFilter"), String(now));
+}
 done();

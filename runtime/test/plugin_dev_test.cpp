@@ -166,7 +166,7 @@ int main(int argc, char** argv) {
     check("... and the plugin before it still runs", js("String(__cinder.plugins.find(p => p.name === 'Mine').started)") == "true");
     save("my/index.js", plugin("Mine", "two", "flux: { MESSAGE_CREATE() {} }, start() { throw new Error('the reason in full'); }"));
     check("start() that throws: with its text", soon([] { return has("plugin-dev.log", "the reason in full"); }));
-    check("... which vpcore.log never has", !has("vpcore.log", "the reason in full"));
+    check("... which cindercore.log never has", !has("cindercore.log", "the reason in full"));
     save("my/index.js", plugin("Mine", "three", "flux: { MESSAGE_CREATE() {} }"));
     check("put right: runs", soon([] { return started().find("Mine three") != std::string::npos; }), started());
     { std::lock_guard<std::mutex> lk(g_flux_mu); check("... and gets its events", wanted_locked("MESSAGE_CREATE", false)); }
@@ -224,7 +224,7 @@ int main(int argc, char** argv) {
     {   // both in one turn of the JS lock, so the order is always this one
         JsScope scope(3000);
         allow_locked("race.js", sha);
-        for (UserPlugin& u : g_user_plugins) if (u.files.key == "race.js" && u.files.hash == sha) user_plugin_changed(u, std::move(raced));
+        for (userplugins::Loader::Item& u : g_user_plugins.items) if (u.files.key == "race.js" && u.files.hash == sha) user_plugin_changed(u, std::move(raced));
     }
     check("allowed and changed at once: runs", soon([] { return started().find("Race two") != std::string::npos; }), started());
     wait_ms(500);

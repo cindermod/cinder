@@ -23,29 +23,29 @@ static std::string text(const fs::path& p) { std::ifstream f(p, std::ios::binary
 static void put(const fs::path& p, const std::string& t) { std::ofstream(p, std::ios::binary) << t; }
 static const std::string NOTE = std::string(cinder_log_note(false)) + "\n", MINE = "12:00 my own letter\n";
 
-// Opens vpcore.log in the folder and writes a line. What was refused, or "no log".
+// The log's name: cindercore.log, and vpcore.log as Cinder called it before 1.0.0. Every case runs with both.
+static std::string LOG;
+
+// Opens LOG in the folder and writes a line. What was refused, or "no log".
 static std::string run(const fs::path& folder, bool ids = false, CinderLogUse use = CinderLogUse::alone) {
     std::vector<std::string> refused;
-    FILE* f = cinder_log_open(folder, "vpcore.log", ids, use, &refused);
+    FILE* f = cinder_log_open(folder, LOG.c_str(), ids, use, &refused);
     if (f) { fprintf(f, "line\n"); fclose(f); }
     std::string out = f ? "written" : "no log";
     for (const auto& r : refused) out += " " + r;
     return out;
 }
 
-int main(int argc, char** argv) {
-    if (argc < 2) return 2;
-    const fs::path root = fs::path(argv[1]);
-    if (!fs::is_empty(root)) { printf("the folder must be empty\n"); return 2; }
+static void cases(const fs::path& root, int argc, char** argv) {
     int n = 0;
     auto folder = [&] { fs::path d = root / ("case" + std::to_string(++n)); fs::create_directory(d); return d; };
     std::error_code ec;
     {   // plain ones
         fs::path d = folder();
-        check("a new log", {run(d), text(d / "vpcore.log")}, "written|" + NOTE + "line\n");
-        check("goes on", {run(d), text(d / "vpcore.log")}, "written|" + NOTE + "line\nline\n");
-        put(d / "vpcore.log", "12:00:01.250 old\n"); put(d / "launcher.log", "2026-12-22 12:00:01,250 INFO old\n"); put(d / "install.log.1", NOTE + "kept\n"); put(d / "redirect.log", "");
-        check("old ones start again", {run(d), text(d / "vpcore.log"), text(d / "launcher.log"), text(d / "install.log.1"), text(d / "redirect.log")},
+        check("a new log", {run(d), text(d / LOG)}, "written|" + NOTE + "line\n");
+        check("goes on", {run(d), text(d / LOG)}, "written|" + NOTE + "line\nline\n");
+        put(d / LOG, "12:00:01.250 old\n"); put(d / "launcher.log", "2026-12-22 12:00:01,250 INFO old\n"); put(d / "install.log.1", NOTE + "kept\n"); put(d / "redirect.log", "");
+        check("old ones start again", {run(d), text(d / LOG), text(d / "launcher.log"), text(d / "install.log.1"), text(d / "redirect.log")},
               "written|" + NOTE + "line\n|" + NOTE + "|" + NOTE + "kept\n|");
         fs::create_directory(d / "ptb"); put(d / "ptb" / "launcher.log", "2026-12-22 12:00:01,250 INFO old\n");
         run(d);
@@ -53,23 +53,23 @@ int main(int argc, char** argv) {
     }
     {   // files that only have the name of a log
         fs::path d = folder();
-        put(d / "vpcore.log", MINE); put(d / "install.log", MINE); put(d / "launcher.log.1", MINE);
-        check("somebody's own files stay", {run(d), text(d / "vpcore.log"), text(d / "install.log"), text(d / "launcher.log.1")}, "no log launcher.log.1 install.log|" + MINE + "|" + MINE + "|" + MINE);
+        put(d / LOG, MINE); put(d / "install.log", MINE); put(d / "launcher.log.1", MINE);
+        check("somebody's own files stay", {run(d), text(d / LOG), text(d / "install.log"), text(d / "launcher.log.1")}, "no log launcher.log.1 install.log|" + MINE + "|" + MINE + "|" + MINE);
     }
     {   // log-ids.txt was there for one Discord, and another channel's starts without it
         fs::path d = folder();
         const std::string shows = std::string(cinder_log_note(true)) + "\n";
-        check("it says that it shows ids", {run(d, true), text(d / "vpcore.log")}, "written|" + shows + "line\n");
-        check("and goes on saying it while the first one may write them", {run(d, false, CinderLogUse::beside), text(d / "vpcore.log")}, "written|" + shows + "line\nline\n");
-        check("alone it starts again", {run(d), text(d / "vpcore.log")}, "written|" + NOTE + "line\n");
-        check("showing ids is said at once", {run(d, true, CinderLogUse::beside), text(d / "vpcore.log")}, "written|" + shows + "line\n");
+        check("it says that it shows ids", {run(d, true), text(d / LOG)}, "written|" + shows + "line\n");
+        check("and goes on saying it while the first one may write them", {run(d, false, CinderLogUse::beside), text(d / LOG)}, "written|" + shows + "line\nline\n");
+        check("alone it starts again", {run(d), text(d / LOG)}, "written|" + NOTE + "line\n");
+        check("showing ids is said at once", {run(d, true, CinderLogUse::beside), text(d / LOG)}, "written|" + shows + "line\n");
     }
     {   // nobody knows whether another Cinder writes: nothing changes, not even an old log
         fs::path d = folder();
         const std::string shows = std::string(cinder_log_note(true)) + "\n", old = "2026-12-22 12:00:01,250 INFO old\n";
-        put(d / "vpcore.log", shows + "ids\n"); put(d / "launcher.log", old);
+        put(d / LOG, shows + "ids\n"); put(d / "launcher.log", old);
         for (bool ids : {false, true})
-            check("without the lock the log stays", {run(d, ids, CinderLogUse::unknown), text(d / "vpcore.log"), text(d / "launcher.log")}, "no log|" + shows + "ids\n|" + old);
+            check("without the lock the log stays", {run(d, ids, CinderLogUse::unknown), text(d / LOG), text(d / "launcher.log")}, "no log|" + shows + "ids\n|" + old);
 #ifdef _WIN32
         // Two other channels, each with a real mutex that is absent, there, or there and closed to this process.
         const std::wstring name = L"Local\\CinderLogTest-" + std::to_wstring(GetCurrentProcessId()) + L"-";
@@ -103,49 +103,49 @@ int main(int argc, char** argv) {
     {   // a symbolic link
         fs::path d = folder(), letter = d / "letter.txt";
         put(letter, MINE);
-        fs::create_symlink(letter, d / "vpcore.log", ec);
+        fs::create_symlink(letter, d / LOG, ec);
         if (ec) printf("SKIP symbolic links: %s\n", ec.message().c_str());
         else {
             fs::create_symlink(letter, d / "launcher.log"); fs::create_symlink(d / "nothing", d / "install.log");
             check("links: nothing is written", {run(d), text(letter)}, "no log launcher.log install.log|" + MINE);
-            check("and they are still links", {std::to_string(fs::is_symlink(d / "vpcore.log")), std::to_string(fs::is_symlink(d / "launcher.log")), std::to_string(fs::exists(d / "nothing"))}, "1|1|0");
+            check("and they are still links", {std::to_string(fs::is_symlink(d / LOG)), std::to_string(fs::is_symlink(d / "launcher.log")), std::to_string(fs::exists(d / "nothing"))}, "1|1|0");
         }
     }
     {   // a second name of a file
         fs::path d = folder(), letter = d / "letter.txt";
         put(letter, MINE);
-        fs::create_hard_link(letter, d / "vpcore.log"); fs::create_hard_link(letter, d / "launcher.log.1");
+        fs::create_hard_link(letter, d / LOG); fs::create_hard_link(letter, d / "launcher.log.1");
         check("hard links: nothing is written", {run(d), text(letter), std::to_string(fs::hard_link_count(letter))}, "no log launcher.log.1|" + MINE + "|3");
     }
     {   // folders, one that can't be written
         fs::path d = folder();
-        fs::create_directory(d / "vpcore.log"); fs::create_directory(d / "redirect.log");
-        check("folders: left alone", {run(d), std::to_string(fs::is_directory(d / "vpcore.log"))}, "no log redirect.log|1");
+        fs::create_directory(d / LOG); fs::create_directory(d / "redirect.log");
+        check("folders: left alone", {run(d), std::to_string(fs::is_directory(d / LOG))}, "no log redirect.log|1");
         fs::path r = folder();
-        put(r / "vpcore.log", MINE); put(r / "launcher.log", MINE);
-        for (const char* f : {"vpcore.log", "launcher.log"}) fs::permissions(r / f, fs::perms::owner_read);
+        put(r / LOG, MINE); put(r / "launcher.log", MINE);
+        for (const std::string& f : {LOG, std::string("launcher.log")}) fs::permissions(r / f, fs::perms::owner_read);
 #ifndef _WIN32
         if (geteuid() != 0)
 #endif
-        check("read only: left alone", {run(r), text(r / "vpcore.log"), text(r / "launcher.log")}, "no log launcher.log|" + MINE + "|" + MINE);
-        for (const char* f : {"vpcore.log", "launcher.log"}) fs::permissions(r / f, fs::perms::owner_all);
+        check("read only: left alone", {run(r), text(r / LOG), text(r / "launcher.log")}, "no log launcher.log|" + MINE + "|" + MINE);
+        for (const std::string& f : {LOG, std::string("launcher.log")}) fs::permissions(r / f, fs::perms::owner_all);
     }
-    // On Windows a link needs a privilege. The caller can make them: "links" has a link vpcore.log to letter.txt in it, and
+    // On Windows a link needs a privilege. The caller can make them: "links" has a link cindercore.log (or vpcore.log) to letter.txt in it, and
     // "junction" is one to the folder "disk".
     if (argc > 2) {
         const fs::path made = argv[2], letter = made / "links" / "letter.txt";
-        if (fs::symlink_status(made / "links" / "vpcore.log").type() != fs::file_type::not_found) check("a link made by the caller", {run(made / "links"), text(letter)}, "no log|" + MINE);
-        check("a junction works", {run(made / "junction"), text(made / "disk" / "vpcore.log")}, "written|" + NOTE + "line\n");
+        if (fs::symlink_status(made / "links" / LOG).type() != fs::file_type::not_found) check("a link made by the caller", {run(made / "links"), text(letter)}, "no log|" + MINE);
+        check("a junction works", {run(made / "junction"), text(made / "disk" / LOG)}, "written|" + NOTE + "line\n");
         // "channel" has a junction ptb to the folder "projects" in it, where an install.log of somebody's is.
         const fs::path log = made / "projects" / "install.log";
         check("a channel's folder that is a junction", {run(made / "channel"), text(log)}, "written ptb|" + MINE);
     }
     {   // the folder itself is a link: that is how people keep it on another disk
         fs::path real = folder(), link = root / "linked";
-        put(real / "vpcore.log", "12:00:01.250 old\n");
+        put(real / LOG, "12:00:01.250 old\n");
         fs::create_directory_symlink(real, link, ec);
         if (ec) printf("SKIP a linked folder: %s\n", ec.message().c_str());
-        else check("a linked folder works", {run(link), text(real / "vpcore.log")}, "written|" + NOTE + "line\n");
+        else check("a linked folder works", {run(link), text(real / LOG)}, "written|" + NOTE + "line\n");
         check("a folder that isn't there", {run(root / "nowhere")}, "no log");
         fs::path home = folder(), projects = folder();
         put(projects / "install.log", MINE); put(projects / "launcher.log.1", MINE);
@@ -157,9 +157,9 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     {   // open to others in an older Cinder; and a lock through a link would make the file behind it
         fs::path d = folder();
-        put(d / "vpcore.log", "12:00:01.250 old\n");
-        fs::permissions(d / "vpcore.log", fs::perms(0644));
-        check("an old log becomes private", {run(d), std::to_string((int)fs::status(d / "vpcore.log").permissions())}, "written|384");
+        put(d / LOG, "12:00:01.250 old\n");
+        fs::permissions(d / LOG, fs::perms(0644));
+        check("an old log becomes private", {run(d), std::to_string((int)fs::status(d / LOG).permissions())}, "written|384");
         fs::create_symlink(d / "behind", d / "link.lock");
         check("no lock through a link", {std::to_string(cinder_take_lock(d / "link.lock") == CinderLock::failed), std::to_string(fs::exists(d / "behind"))}, "1|0");
     }
@@ -167,31 +167,53 @@ int main(int argc, char** argv) {
         const std::string many(2 << 20, 'x'), was = NOTE + "12:00:01.250 " + many + "\n", older = NOTE + "the one before\n";
         auto sizes = [](const fs::path& p) { return std::to_string(text(p).size()); };
         fs::path d = folder();
-        put(d / "vpcore.log", NOTE + "short\n");
-        check("a short log goes on", {run(d), text(d / "vpcore.log"), std::to_string(fs::exists(d / "vpcore.log.1"))}, "written|" + NOTE + "short\nline\n|0");
-        put(d / "vpcore.log", was);
-        check("a long one gets the older name", {run(d), text(d / "vpcore.log"), std::to_string(text(d / "vpcore.log.1") == was)}, "written|" + NOTE + "line\n|1");
-        put(d / "vpcore.log", was); put(d / "vpcore.log.1", older);
-        check("in place of the older one before it", {run(d), text(d / "vpcore.log"), std::to_string(text(d / "vpcore.log.1") == was)}, "written|" + NOTE + "line\n|1");
-        put(d / "vpcore.log", was); put(d / "vpcore.log.1", older);
-        check("not beside another Cinder", {run(d, false, CinderLogUse::beside), sizes(d / "vpcore.log"), text(d / "vpcore.log.1")}, "written|" + std::to_string(was.size() + 5) + "|" + older);
-        put(d / "vpcore.log", was); put(d / "vpcore.log.1", MINE);
-        check("somebody's own file with the older name stays", {run(d), text(d / "vpcore.log"), text(d / "vpcore.log.1")}, "written vpcore.log.1|" + NOTE + "line\n|" + MINE);
-        fs::remove(d / "vpcore.log.1"); put(d / "letter.txt", MINE); fs::create_symlink(d / "letter.txt", d / "vpcore.log.1"); put(d / "vpcore.log", was);
-        check("a link as well", {run(d), text(d / "vpcore.log"), text(d / "letter.txt"), std::to_string(fs::is_symlink(d / "vpcore.log.1"))}, "written vpcore.log.1|" + NOTE + "line\n|" + MINE + "|1");
+        put(d / LOG, NOTE + "short\n");
+        check("a short log goes on", {run(d), text(d / LOG), std::to_string(fs::exists(d / (LOG + ".1")))}, "written|" + NOTE + "short\nline\n|0");
+        put(d / LOG, was);
+        check("a long one gets the older name", {run(d), text(d / LOG), std::to_string(text(d / (LOG + ".1")) == was)}, "written|" + NOTE + "line\n|1");
+        put(d / LOG, was); put(d / (LOG + ".1"), older);
+        check("in place of the older one before it", {run(d), text(d / LOG), std::to_string(text(d / (LOG + ".1")) == was)}, "written|" + NOTE + "line\n|1");
+        put(d / LOG, was); put(d / (LOG + ".1"), older);
+        check("not beside another Cinder", {run(d, false, CinderLogUse::beside), sizes(d / LOG), text(d / (LOG + ".1"))}, "written|" + std::to_string(was.size() + 5) + "|" + older);
+        put(d / LOG, was); put(d / (LOG + ".1"), MINE);
+        check("somebody's own file with the older name stays", {run(d), text(d / LOG), text(d / (LOG + ".1"))}, "written " + LOG + ".1|" + NOTE + "line\n|" + MINE);
+        fs::remove(d / (LOG + ".1")); put(d / "letter.txt", MINE); fs::create_symlink(d / "letter.txt", d / (LOG + ".1")); put(d / LOG, was);
+        check("a link as well", {run(d), text(d / LOG), text(d / "letter.txt"), std::to_string(fs::is_symlink(d / (LOG + ".1")))}, "written " + LOG + ".1|" + NOTE + "line\n|" + MINE + "|1");
         fs::path e = folder();
-        put(e / "vpcore.log", NOTE + many + "\n");
+        put(e / LOG, NOTE + many + "\n");
         run(e, true);
-        check("the first line of the new one says that it shows ids", {text(e / "vpcore.log")}, std::string(cinder_log_note(true)) + "\nline\n");
+        check("the first line of the new one says that it shows ids", {text(e / LOG)}, std::string(cinder_log_note(true)) + "\nline\n");
     }
     {   // a pipe, which would hold up the start, and somebody else's folder
         fs::path d = folder();
-        mkfifo((d / "vpcore.log").c_str(), 0600);
+        mkfifo((d / LOG).c_str(), 0600);
         check("a pipe", {run(d)}, "no log");
         CinderLogGot got = CinderLogGot::none;
-        if (geteuid() != 0) check("somebody else's folder", {std::to_string(cinder_log_open_fd("/etc", "vpcore.log", true, &got)), std::to_string(got == CinderLogGot::refused), std::to_string(fs::exists("/etc/vpcore.log"))}, "-1|1|0");
+        if (geteuid() != 0) check("somebody else's folder", {std::to_string(cinder_log_open_fd("/etc", LOG, true, &got)), std::to_string(got == CinderLogGot::refused), std::to_string(fs::exists("/etc/" + LOG))}, "-1|1|0");
     }
 #endif
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    const fs::path root = fs::path(argv[1]);
+    if (!fs::is_empty(root)) { printf("the folder must be empty\n"); return 2; }
+    for (const char* name : {"cindercore.log", "vpcore.log"}) {
+        LOG = name;
+        const fs::path d = root / fs::path(name).stem();
+        fs::create_directory(d);
+        cases(d, argc, argv);
+    }
+    {   // an update from a test build that wrote vpcore.log: it stays as it is beside the new log
+        const fs::path d = root / "update";
+        fs::create_directory(d);
+        LOG = "cindercore.log";
+        put(d / "vpcore.log", NOTE + "a line of the old build\n"); put(d / "vpcore.log.1", NOTE + "older\n");
+        check("the old log stays", {run(d), text(d / "cindercore.log"), text(d / "vpcore.log"), text(d / "vpcore.log.1")},
+              "written|" + NOTE + "line\n|" + NOTE + "a line of the old build\n|" + NOTE + "older\n");
+        put(d / "vpcore.log", MINE);
+        check("and somebody's own vpcore.log too", {run(d), text(d / "vpcore.log")}, "written vpcore.log|" + MINE);
+    }
     {   // what one run writes
         CinderLogLimit l;
         auto pass = [&](const char* fmt) { const char* p = l.pass(fmt); return std::string(p == fmt ? "as it is" : !p ? "nothing" : p == CinderLogLimit::kLast ? "the last line" : p); };

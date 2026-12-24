@@ -1,7 +1,7 @@
 """Prebuilt patch maps: build one from a patcher output folder, and verify one against an install.
 
     python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable
-                                   --cinder-min 0.36.0 [--status supported|experimental] [-o map.json]
+                                   --cinder-min 0.96.0 [--status supported|experimental] [-o map.json]
     python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe|DiscordPTB.exe|DiscordCanary.exe]
     python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json] [--unchecked]
     python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
@@ -33,6 +33,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
 from mapapply import FORMAT, SIG_PREFIX, apply_file, canonical_json, check_plain, check_signature, map_name, signing_bytes  # noqa: E402,F401
 import map_notes  # noqa: E402
+import mapapply  # noqa: E402
 
 RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime")
 
@@ -124,9 +125,11 @@ def _in_folder(folder, rel):
     return os.path.join(folder, *rel.replace("\\", "/").split("/"))
 
 
-def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None):
+def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None, removed=(), earlier=None):
     """A map (with "signature": null) from a patcher output folder (build.json, vp-symbols.json and
-    the patched files)."""
+    the patched files). removed: symbols and fields that are wrong: they are left out, and builds that
+    have them from an older map or a scan lose them. earlier: the map this one takes the place of: what that
+    one removed stays removed, or a build that never took that map would refuse this one."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {STATUSES}")
     with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
@@ -168,6 +171,18 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
 
     missing = sorted(w["patch"].split(":", 1)[1] for w in info.get("warnings", [])
                      if w.get("patch", "").startswith("symbol:"))
+    fields = dict(vp.get("fields", {}))
+    for name in removed:
+        if symbols.pop(name, None):
+            missing = sorted({*missing, name})
+        elif fields.pop(name, None) is None and name not in missing:
+            raise ValueError(f"{name!r} can't be removed: the build has no such symbol or field")
+    stay, before = set((earlier or {}).get("removed") or ()) - set(removed), earlier or {}
+    for name in stay:                       # (this scan may not have found it at all)
+        if symbols.pop(name, None) or name in before.get("missing", ()) or name in mapapply.not_needed(before):
+            missing = sorted({*missing, name})
+        fields.pop(name, None)
+    removed = sorted({*removed, *stay})
     m = {
         "format": FORMAT,
         "status": status,
@@ -176,13 +191,15 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
         "files": files,
         "edits": edits,
         "symbols": symbols,
-        "fields": vp.get("fields", {}),
+        "fields": fields,
         "missing": missing,
+        **({"removed": removed} if removed else {}),
         # when the finders ran. Signed: it says which of two maps for a build is newer (mapapply.supersedes)
         "made": int(os.path.getmtime(os.path.join(folder, "build.json"))),
         "checks": checks or {},
         "signature": None,
     }
+    m = map_notes.explain(m)
     check_plain(m)        # the canonical JSON rule: ASCII keys and strings, ints, lists, objects, null
     return m
 
@@ -364,8 +381,8 @@ def debug_jsonc(m, name, info=None, runtime_dir=RUNTIME_DIR, folder=None):
                 if what:
                     why = f"PE header: {what}"
             return map_notes.edit_note(v, why)
-        if section == "missing":
-            return whats.get(v) or map_notes.describe(v)
+        if section in ("missing", "not_in_this_build"):
+            return whats.get(v if k is None else k) or map_notes.describe(v if k is None else k)
         return ""
 
     def comment(text):
@@ -376,7 +393,7 @@ def debug_jsonc(m, name, info=None, runtime_dir=RUNTIME_DIR, folder=None):
     for i, k in enumerate(keys):
         v, comma = m[k], ("," if i < len(keys) - 1 else "")
         top = map_notes.TOP.get(k, "")
-        if isinstance(v, dict) and v and k in ("files", "symbols", "fields", "checks"):
+        if isinstance(v, dict) and v and k in ("files", "symbols", "fields", "not_in_this_build", "checks"):
             items = list(v.items())
             out.append(f"  {_j(k)}: {{{comment(top)}")
             for n, (ik, iv) in enumerate(items):
@@ -440,6 +457,8 @@ def main(argv=None):
     b.add_argument("--status", default="experimental", choices=tuple(x for x in STATUSES if x != "verified"),
                    help="'supported' only once the verification gate passed (docs/patch-maps.md)")
     b.add_argument("--checks", help="JSON object of the checks that ran, e.g. '{\"scans\": \"65/65\"}'")
+    b.add_argument("--removed", action="append", default=[], metavar="NAME",
+                   help="leave out this symbol or field, and take it away from builds that have it: it is wrong")
     b.add_argument("-o", "--out", help="write here instead of stdout")
     v = sub.add_parser("verify", help="check a map against an installed build")
     v.add_argument("map")
@@ -502,7 +521,7 @@ def main(argv=None):
         return 0
     if a.cmd == "build":
         m = build_map(a.folder, a.platform, a.arch, a.channel, a.cinder_min, a.status,
-                      json.loads(a.checks) if a.checks else None)
+                      json.loads(a.checks) if a.checks else None, a.removed)
         text = json.dumps(m, indent=1) + "\n"
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:

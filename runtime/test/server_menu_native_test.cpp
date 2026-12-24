@@ -12,6 +12,7 @@
 #include "core/context_menu.h"
 #include "core/menu_items.h"
 #include "core/symbols.h"
+#include "test/hook_at_once.h"
 
 bool nav_menus_install();
 bool nav_menus_guild_on();
@@ -59,7 +60,8 @@ int main(int argc, char** argv) {
     bool before = nav_menus_guild_on();
     nav_menus_install();
     const bool emoji = how.rfind("menu_emoji_", 0) == 0;   // the server menu needs none of these
-    bool ok = !before && nav_menus_guild_on() == (how == "all" || emoji) && nav_menus_emoji_on() == (how == "all" || how == "hook");   // "hook" is the server menu's builder alone
+    const bool server = how == "hook" || how == "menu_guild_build" || how == "menu_guild_finish" || how == "menu_guild_click";   // the emoji menu none of these
+    bool ok = !before && nav_menus_guild_on() == (how == "all" || emoji) && nav_menus_emoji_on() == (how == "all" || server);
     printf("%s %s: server %s, emoji %s\n", ok ? "PASS" : "FAIL", how.c_str(), nav_menus_guild_on() ? "on" : "off", nav_menus_emoji_on() ? "on" : "off");
     return ok ? 0 : 1;
 }

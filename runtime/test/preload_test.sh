@@ -15,11 +15,12 @@ CINDER_SANITIZE=
 case ",$(cat out/sanitize 2>/dev/null)," in
   *,address,*) SAN_PRELOAD="$(${CXX:-g++} -print-file-name=libasan.so):"; export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0:handle_segv=0:handle_abort=0}" ;;
 esac
-${CXX:-c++} -std=c++20 -O1 -Wall -Wextra test/preload_test.cpp -o "$dir/phoenix" -ldl -pthread
+${CXX:-c++} -std=c++20 -O1 -Wall -Wextra -I. -Ithird_party/json test/preload_test.cpp -o "$dir/phoenix" -ldl -pthread
 # A libwayland-client with only what platform/linux/keys.cpp asks for; a proxy is its class name.
 mkdir "$dir/lib" "$dir/runtime"
 printf '%s\n' 'const char* wl_proxy_get_class(const char* p) { return p; }' \
-  'static volatile int n; int wl_proxy_add_dispatcher(void* p, void* f, const void* i, void* d) { n = p && f && !i && !d; return 0; }' |
+  'static volatile int n; int wl_proxy_add_dispatcher(void* p, void* f, const void* i, void* d) { n = p && f && !i && !d; return 0; }' \
+  'static volatile int gone; void wl_proxy_destroy(void* p) { gone = p != 0; }' |
   ${CC:-cc} -x c -O1 -shared -fPIC - -o "$dir/lib/libwayland-client.so.0"
 ln -s "$PWD/out/libcinder.so" "$dir/runtime/libcinder.so"
 "$dir/phoenix" map >"$dir/runtime/vp-symbols.json"
@@ -52,15 +53,15 @@ for display in "" wayland-test; do
   seq "$runs" | WAYLAND_DISPLAY=$display xargs -P 8 -I {} "$dir/start" "start$display.{}" "$([ -z "$display" ] && echo loaded || echo keyboard)"
   rc=0; ended "start$display" || rc=1
   check $rc "$what: $runs starts, none crashed"
-  n=$(grep -lE 'js: [0-9]+ plugin\(s\) loaded, 0 failed' "$dir/start$display".*/data/vpcore.log | wc -l)
+  n=$(grep -lE 'js: [0-9]+ plugin\(s\) loaded, 0 failed' "$dir/start$display".*/data/cindercore.log | wc -l)
   rc=0; [ "$n" = "$runs" ] || rc=1
   check $rc "$what: the plugins loaded in all of them ($n)"
   # A login that goes out before this hook isn't filtered: it comes before the plugins load.
-  n=$(awk 'FNR == 1 { early = 0 } /hook ws_buffer_frame_[ab] @ .*: MH_OK/ { early++ } /js: .*plugin\(s\) loaded/ && early == 2 { n++ } END { print n + 0 }' "$dir/start$display".*/data/vpcore.log)
+  n=$(awk 'FNR == 1 { early = 0 } /hook ws_buffer_frame_[ab] @ .*: MH_OK/ { early++ } /js: .*plugin\(s\) loaded/ && early == 2 { n++ } END { print n + 0 }' "$dir/start$display".*/data/cindercore.log)
   rc=0; [ "$n" = "$runs" ] || rc=1
   check $rc "$what: what Discord sends is hooked before the plugins load ($n)"
 done
-n=$(grep -l "keys: keys and the focus come from Phoenix's Wayland keyboard" "$dir"/startwayland-test.*/data/vpcore.log | wc -l)
+n=$(grep -l "keys: keys and the focus come from Phoenix's Wayland keyboard" "$dir"/startwayland-test.*/data/cindercore.log | wc -l)
 rc=0; [ "$n" = "$runs" ] || rc=1
 check $rc "Wayland: its keyboard is listened to ($n)"
 
@@ -96,6 +97,7 @@ export default definePlugin({ name: "Busy", description: "saves", authors: [{ na
         }, 1);
     } });
 EOF
+  "$dir/phoenix" allow "$dir/busy.$i/data" busy.js
 done
 seq "$runs" | xargs -P 8 -I {} "$dir/start" busy.{} saved 5
 rc=0; ended busy || rc=1
@@ -121,7 +123,7 @@ check $rc "no global of Cinder's is destroyed at exit"
 for how in "null 139" "null-handler 139" "null-once 139" "overflow 139" "threads 139" "abort 134" "raise 139"; do
   name="crash-${how% *}"
   start "$name" crash "${how% *}"
-  log="$dir/$name/data/vpcore.log"
+  log="$dir/$name/data/cindercore.log"
   signal=SIGSEGV; at="at Phoenix\+0x[0-9a-f]+, address 0x8, thread [0-9]+ \(phoenix\)$"
   case $how in abort*) signal=SIGABRT at='at libc\.so\.6\+0x' ;; raise*) at='at libc\.so\.6\+0x[0-9a-f]+, thread' ;;
     overflow*) at="at Phoenix\+0x[0-9a-f]+, an address that isn't null, thread" ;; esac
@@ -137,12 +139,12 @@ done
 # When several threads crash at once, none may end the process while another still writes.
 seq "$runs" | xargs -P 8 -I {} "$dir/start" several.{} crash threads
 # (one report can have several "called from" lines)
-n=$(for log in "$dir"/several.*/data/vpcore.log; do
+n=$(for log in "$dir"/several.*/data/cindercore.log; do
   [ "$(grep -c 'crash: SIG' "$log")" = 1 ] && grep -q 'crash:   called from' "$log" && echo whole; done | wc -l)
 rc=0; [ "$n" = "$runs" ] || rc=1
 check $rc "four threads that crash at once leave one whole report ($n of $runs)"
 start ignored ignored
-rc=0; [ "$(cat "$dir/ignored/status")" = 0 ] && ! grep -q crash: "$dir/ignored/data/vpcore.log" || rc=1
+rc=0; [ "$(cat "$dir/ignored/status")" = 0 ] && ! grep -q crash: "$dir/ignored/data/cindercore.log" || rc=1
 check $rc "a fault signal that is sent while it is ignored stays ignored"
 
 # ---- a plugin that never stops logging
@@ -152,8 +154,9 @@ import definePlugin from "@utils/types";
 export default definePlugin({ name: "Chatty", description: "talks", authors: [{ name: "x", id: 1n }], enabledByDefault: true,
     start() { for (let i = 0; i < 1000; i++) console.log("x".repeat(16000)); } });
 EOF
+"$dir/phoenix" allow "$dir/chatty/data" chatty.js
 start chatty full
-log="$dir/chatty/data/vpcore.log"
+log="$dir/chatty/data/cindercore.log"
 size=$(wc -c <"$log")
 rc=0; [ "$size" -gt 5000000 ] && [ "$size" -lt 5500000 ] && tail -n 1 "$log" | grep -q 'logs: 5 MB since Discord started' || rc=1
 check $rc "one run writes 5 MB at most ($size bytes)"
@@ -167,7 +170,7 @@ ln -s "$PWD/out/libcinder.so" "$dir/nogate/libcinder.so"
 sed 's/crash_reports_gate_branch/something_else/' "$dir/runtime/vp-symbols.json" >"$dir/nogate/vp-symbols.json"
 CINDER_TEST_RUNTIME="$dir/nogate" WAYLAND_DISPLAY=wayland-test start nogate exit 1500 keyboard
 rc=0
-grep -q 'cinder: hooks off' "$dir/nogate/data/vpcore.log" && ! grep -qE 'hook .*MH_OK|keys: held keys' "$dir/nogate/data/vpcore.log" || rc=1
+grep -q 'cinder: hooks off' "$dir/nogate/data/cindercore.log" && ! grep -qE 'hook .*MH_OK|keys: held keys' "$dir/nogate/data/cindercore.log" || rc=1
 check $rc "without the crash reports gate nothing is hooked"
 
 [ $failed = 0 ] && echo "all passed" || { echo "SOME FAILED"; exit 1; }

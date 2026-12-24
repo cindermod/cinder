@@ -6,8 +6,8 @@ import path from "node:path";
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.mjs";
 
 const saved = new Map();
-async function session(off, { bar = true } = {}) {
-    const notices = [], notifications = [], started = [];
+async function session(off, { bar = true, useNative } = {}) {
+    const toasts = [], ids = [], notices = [], notifications = [], started = [];
     globalThis.startedHere = started;
     const C = bootCinder({
         now: () => 1000,
@@ -16,10 +16,12 @@ async function session(off, { bar = true } = {}) {
         pluginEnabled: (p, def) => typeof off?.plugins?.[p] === "string" ? false : saved.has(p + ".enabled") ? saved.get(p + ".enabled") === "true" : def,
         settingGet: (p, k) => saved.get(p + "." + k),
         settingSet: (p, k, v) => { saved.set(p + "." + k, v); return true; },
-        noticeShow: (id, text) => { if (bar) notices.push(text); return bar; },
-        notify: (title, body) => notifications.push(body),
+        noticeShow: (id, text) => { if (bar) { notices.push(text); ids.push(id); } return bar; },
+        toast: text => { toasts.push(text); return true; },
+        notify: (title, body, id) => { notifications.push(body); ids.push(id); },
     });
-    await bundle({ ts: `
+    const { Settings } = await bundle({ ts: `
+        export { Settings } from "@api/Settings";
         import definePlugin from "@utils/types";
         const start = name => () => { globalThis.startedHere.push(name); };
         definePlugin({ name: "Pins", description: "d", authors: [], start: start("Pins") });
@@ -29,10 +31,11 @@ async function session(off, { bar = true } = {}) {
         definePlugin({ name: "Fine", description: "d", authors: [], start: start("Fine") });
         definePlugin({ name: "NoTrack", description: "d", authors: [], required: true, start: start("NoTrack") });
     ` }, { imports: BOOT_IMPORTS });
+    if (useNative) Settings.notifications.useNative = useNative;
     C.sync();
     const page = Object.fromEntries(JSON.parse(C.describe()).map(p => [p.name, p]));
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "100000000000000001", username: "alice" } } }));
-    return { C, notices, notifications, started, page, ready };
+    return { C, toasts, ids, notices, notifications, started, page, ready };
 }
 const fresh = (more = {}) => {
     saved.clear();
@@ -62,12 +65,24 @@ check("one notice: the plugins that were on, and what isn't protected", s.notice
     ["This version of Discord broke Pins, Quiet and Dots, so they are off for now and come back by themselves. Not protected until then: that you are typing (Quiet)."]);
 check("the switches are still saved as on", ["Pins", "Quiet", "Dots"].map(p => saved.get(p + ".enabled")), ["true", "true", "true"]);
 
+check("shown isn't told: a bar can be missed", saved.get("Cinder.offTold"), undefined);
+s = await session({ plugins: { Pins: "", Quiet: "" }, features: { "text.typing": "" } });
+s.ready();
+check("not closed: again at the next start", s.notices.length, 1);
+s.C.noticeEvent(s.ids[0], "gone");
+check("taken away by Discord: not told", saved.get("Cinder.offTold"), undefined);
+s = await session({ plugins: { Pins: "", Quiet: "" }, features: { "text.typing": "" } });
+s.ready();
+s.C.noticeEvent(s.ids[0], "close");
+s.ready();
+check("closed: not again in this session", s.notices.length, 1);
 s = await session({ plugins: { Pins: "", Quiet: "" }, features: { "text.typing": "" } });
 s.ready();
 check("not again at the next start", s.notices, []);
 s = await session({ plugins: { Pins: "", Quiet: "", Fine: "" }, features: { "text.typing": "" } });
 s.ready();
 check("a new one is told alone", s.notices, ["This version of Discord broke Fine, so it is off for now and comes back by itself."]);
+s.C.noticeEvent(s.ids[0], "close");
 s = await session();
 s.ready();
 check("list gone: all on again, nothing to say", [s.started.toSorted(), s.notices, saved.get("Cinder.offTold")], [["Fine", "NoTrack", "Pins", "Quiet"], [], "[]"]);
@@ -79,6 +94,12 @@ fresh();
 s = await session({ plugins: { Pins: "" } }, { bar: false });
 s.ready();
 ok("no notice bar: a notification", s.notifications.length === 1 && s.notifications[0].includes("Pins"));
+check("... told when it was clicked", [saved.get("Cinder.offTold"), (s.C.notificationClick(s.ids[0]), saved.get("Cinder.offTold"))], [undefined, '["Pins"]']);
+
+fresh();
+s = await session({ plugins: { Pins: "" } }, { bar: false, useNative: "never" });
+s.ready();
+check("only a toast is possible: told with it", [s.toasts.length, s.notifications.length, saved.get("Cinder.offTold")], [1, 0, '["Pins"]']);
 
 for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins: 1 } }, null]) {
     fresh();
@@ -126,10 +147,12 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
     ` });
     C.sync();
     check("safe mode: only what is required starts, and no choice changes", [C.plugins.filter(p => p.started).map(p => p.name), JSON.stringify([...saved])], [["Core"], before]);
-    const js = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/g, "\n"), load = js.slice(js.indexOf("void load_user_plugins("), js.lastIndexOf("JSValue n_user_plugin_questions("));
+    const js = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/g, "\n"), all = fs.readFileSync(path.join(R, "core/user_plugins.h"), "utf8").replace(/\r\n/g, "\n"), load = all.slice(all.indexOf("    void load(const Disk& d,"), all.indexOf("nlohmann::json page("));
     ok("its page says why", js.includes('if (cinder_safe_mode() && !p.value("required", false)) d.off = kCinderSafeOff;'));
-    ok("no file of the user's runs or is asked about", load.indexOf("if (safe && u.what == Load::Run) u.what = Load::Off;") < load.indexOf("run_user_plugin(u)") && load.includes("if (safe && u.what == Load::Run)") && load.includes("if (u.what == Load::Ask && !safe)"));
-    ok("the record of them is made from the saved switches", load.includes('safe ? cinder_setting_bool(name.c_str(), "enabled", false) : cinder_plugin_enabled('));
+    // (user_plugins_test.cpp runs such a start)
+    ok("no file of the user's runs or is asked about", load.includes("if (safe && u.what == Load::Run)") && load.indexOf("if (safe && u.what == Load::Run) u.what = Load::Off;") < load.indexOf("(run(u) ? loaded") && load.includes("if (u.what == Load::Ask && !safe)"));
+    ok("... for the whole of a safe start", js.includes("g_user_plugins.safe = cinder_safe_mode();"));
+    ok("the record of them is made from the saved switches", js.includes('return cinder_safe_mode() ? cinder_setting_bool(name.c_str(), "enabled", false) : cinder_plugin_enabled('));
 }
 
 // core/broken.cpp refuses the symbols that Settings, Updater and NoTrack work with: every symbol of those groups in

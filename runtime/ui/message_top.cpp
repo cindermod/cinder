@@ -32,6 +32,7 @@
 #include "plugins/messageLogger/logger.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 bool ui_inject_message_top_wanted();                                              // ui/ui_inject.cpp
@@ -212,7 +213,7 @@ bool message_top_install(uint8_t* exe) {
     }
     if (!native_page_ready()) { vp_log("message top: native elements are off, elements above messages off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&text_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, "msg_text_build");
     vp_log("message top: text builder hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;
 }

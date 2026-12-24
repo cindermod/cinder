@@ -34,10 +34,18 @@ bool plat::write_file_atomic(const plat::fs::path&, const std::string&, int64_t*
 #ifdef __APPLE__   // platform/mac/include/MinHook.h: plain void*, no calling convention
 MH_STATUS MH_CreateHook(void*, void*, void**) { return MH_OK; }
 MH_STATUS MH_EnableHook(void*) { return MH_OK; }
+MH_STATUS MH_DisableHook(void*) { return MH_OK; }
+MH_STATUS MH_QueueEnableHook(void*) { return MH_OK; }
+MH_STATUS MH_QueueDisableHook(void*) { return MH_OK; }
+MH_STATUS MH_ApplyQueued(void) { return MH_OK; }
 const char* MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 #else
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
 MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_DisableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_QueueEnableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_QueueDisableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_ApplyQueued(VOID) { return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 #endif
 

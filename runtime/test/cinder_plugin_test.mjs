@@ -85,7 +85,7 @@ const ported = (names, body) => writeFileSync(at("ported", "index.ts"), `import 
 import definePlugin, { type PluginNative } from "@utils/types";
 import { ${names} } from "@webpack/common";
 const Native = VencordNative.pluginHelpers.Ported as PluginNative<typeof import("./native")>;
-export default definePlugin({ name: "Ported", description: "", authors: [],
+export default definePlugin({ name: "Ported", description: "", authors: [], privacy: [], security: [],
     flux: { VOICE_STATE_UPDATES({ voiceStates }: { voiceStates: VoiceState[]; }) { for (const s of voiceStates) void Native.write(s.userId); } },
     start() { ${body} } });
 `);

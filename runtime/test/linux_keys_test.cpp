@@ -150,6 +150,20 @@ static int wayland() {
     key(F1, 1); key(F1, 0);
     CHECK(cinder_key_pressed_within(0x70, 60000));
 
+    // The keyboard goes away with keys down (a seat that loses it sends no leave): nothing stays held or repeats.
+    auto destroy = (void (*)(Proxy*))dlsym(lib, "wl_proxy_destroy");
+    key(BACKSPACE, 1);
+    key(UP, 1);
+    destroy(&pointer);
+    CHECK(GetKeyState(8) < 0 && pointer.dispatcher == nullptr);
+    destroy(&board);
+    usleep(30 * 1000);
+    told();
+    usleep(120 * 1000);
+    CHECK(GetKeyState(8) == 0 && told().empty() && board.dispatcher == nullptr);
+    board = {"wl_keyboard", nullptr, nullptr, nullptr};   // plugged in again
+    CHECK(add(&board, &phoenix, &g_impl, &g_impl) == 0 && board.dispatcher != &phoenix);
+
     // Given back.
     cinder_key_want(VK_K_UP, CTRL, false);
     cinder_key_want('Z', CTRL, false);

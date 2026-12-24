@@ -9,4 +9,4 @@ export const TRUST: string;
 /** @internal */
 export const DEV: string;
 /** @internal */
-export const PROBLEMS: Record<"write" | "read" | "dev" | "big", (question?: any) => string>;
+export const PROBLEMS: Record<"dev" | "big", (question?: any) => string>;

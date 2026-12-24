@@ -20,9 +20,9 @@ Last updated: 2026-12-24
 
 ## Summary
 
-✅ 86 · 🧩 9 · ⚠️ 46 · 🚧 0 · ⌛ 4 · ❌ 17 · 🏠 6 · 🚫 29 · ➖ 0
+✅ 91 · 🧩 9 · ⚠️ 47 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
 
-197 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
+202 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
 ## Plugins
 
@@ -52,6 +52,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | BetterUploadButton | ✅ | Upload with a single click, open menu with right click | `runtime/plugins/betterUploadButton` (native: a click passes Phoenix's own double-click-to-upload, a right press on the "+" opens the menu). On Windows and Linux |
 | BetterYouTubeEmbeds | 🚫 | Block ads & bypass UMG blocks | Electron webview script injection |
 | BiggerStreamPreview | ✅ | This plugin allows you to enlarge stream previews | User menu item; the preview opens in Discord's image window |
+| BlockKeywords | ✅ | Blocks messages containing specific user-defined keywords, as if the user sending them was blocked. | Not in Vencord: Such a message is taken out, not folded away. From Equicord; not checked live yet |
 | BlurNSFW | ⚠️ | Blur attachments in NSFW channels until hovered | Attachments in NSFW channels become spoilers, so Phoenix blurs them until clicked (no hover). Embeds are not blurred |
 | CallTimer | ⚠️ | Adds a timer to vcs | Voice panel timer; "In voice for ..." is in the user's right-click menu instead of the voice hover card (the timer checked live on Linux, that item not) |
 | CharacterCounter | ✅ | Adds a character counter to the chat input | Native: Phoenix's composer counter shown whenever the draft is not empty, as "count/max"; colours stay Phoenix's (Vencord's colorEffects setting not ported) |
@@ -108,9 +109,11 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ImageLink | ✅ | Never hide image links in messages, even if it's the only content | The link stays shown above its image or gif, in replies too; Windows (messages checked live) and Linux (messages and replies checked live on 2.0.102170). Message requests not checked yet |
 | ImageZoom | ❌ | Lets you zoom in to images and gifs. Use scroll wheel to zoom in and shift + scroll wheel to increase lens radius / size | Triage: needs an image viewer render hook |
 | ImplicitRelationships | ⚠️ | Shows your implicit relationships in the Friends tab. | The list is in the plugin's settings instead of the Friends tab (Phoenix's Friends page takes no new section): the people Discord's affinities say you talk to most who aren't friends, blocked, pending or ignored, by affinity or by name, with Message and Profile. Live only seen empty (Linux) |
-| IrcColors | ⚠️ | Makes username colors in chat unique, like in IRC clients | The name above a message, with Vencord's colours and settings; one that can't be read on the chat's background is made lighter or darker. Not the member list yet, and names with a gradient keep it. Seen live on Windows 2.0.101989 and Linux 2.0.102170 and 2.0.101989, its settings not yet |
+| InRole | ✅ | Know who is in a role with the role context menu or /inrole command. | Not in Vencord: Only members Discord has loaded; the role menu needs Developer Mode. From Equicord; not checked live yet |
+| IrcColors | ⚠️ | Makes username colors in chat unique, like in IRC clients | The name above a message, with Vencord's colours and settings; one that can't be read on the chat's background is made lighter or darker. Not the member list yet, and names with a gradient keep it. Windows (2.0.101989 and 2.0.102170) and Linux. Seen live on Windows 2.0.101989 and Linux 2.0.102170 and 2.0.101989, its settings not yet |
 | JumpToTop | ✅ | Adds a button to jump to the first message in a channel | Up arrow in the chat bar (Phoenix's channel header has no plugin slot); opens the first message through Phoenix's discord:// handler. Checked live on Linux |
 | KeepCurrentChannel | ✅ | Attempt to navigate to the channel you were in before switching accounts or loading Discord. | Reopens the saved channel at start through Phoenix's discord:// handler, once the channel is known. Checked live on 2.0.101989 |
+| KeywordNotify | ✅ | Sends a notification if a given message matches certain keywords or regexes | Not in Vencord: No "Keywords" tab in the inbox. From Equicord; not checked live yet |
 | LoadingQuotes | ⚠️ | Replace Discords loading quotes | Quotes in the connecting screen's "Did you know" tip; Windows only, not checked live yet |
 | MemberCount | ✅ | Shows the number of online members, total members, and users in voice channels on the server — in the member list and tooltip. | Ported |
 | MemberListDecoratorsAPI | ⚠️ | API to add decorators to member list (both in servers and DMs) | Text and icons after names in member list and DM rows; an icon in a Tooltip shows it on hover (Windows; hover not checked live yet) |
@@ -121,7 +124,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | MessageEventsAPI | 🧩 | Api required by anything using message events. | `@api/MessageEvents`, `onBeforeMessageSend`; async listeners are awaited, network included, for up to 5 s (`__native.waitIO`) |
 | MessageLatency | ✅ | Displays an indicator for messages that took ≥n seconds to send | Vencord's signal-bars icon after the header time (message decorations), its tooltip as a line in the time's tooltip; bars Vencord greys out are drawn faded (icons in text have one colour) |
 | MessageLinkEmbeds | ⚠️ | Adds a preview to messages that link another message | A card under the message (message accessory) with the linked message's place, author, time, text, images and a line per other file; fetched when not loaded. Vencord's automod embeds setting picks a smaller card (not checked live yet). The text through Cinder's Parser: code blocks, quotes, headings, lists and all-bold lines drawn; other inline styles shown as plain words, spoilers hidden (not checked live yet). Still missing: inline styles mid-line and message components (Phoenix draws Discord's own embed itself, so the card is Cinder's). Checked live |
-| MessageLogger | ⚠️ | Temporarily logs deleted and edited messages. | Deletes and edit history kept; no overlay style or deleted attachments |
+| MessageLogger | ⚠️ | Temporarily logs deleted and edited messages. | Deletes (bulk deletes too), edit history and deleted attachments kept, red text or red overlay, grey pictures (Linux); no collapsing |
 | MessagePopoverAPI | 🧩 | API to add buttons to message popovers. | Covered by the message context menu (no hover bar buttons) |
 | MessageUpdaterAPI | 🧩 | API for updating and re-rendering messages. | `FluxDispatcher.dispatch` of a MESSAGE_UPDATE |
 | MoreQuickReactions | ❌ | Increases the number of reactions available in the Quick React hover menu | Triage 2026-12-19: on 2.0.101989 the hover bar draws whatever reactions its props hold; the list comes from a selector (hover_bar::quick::HoverQuickReactions) reached only through the selector machinery's vtables, and no count limit was found near it |
@@ -147,7 +150,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NoTrack | ✅ | Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting | Analytics batches go out empty, or not at all with badge tracking off (checked live); crash reports off via the patcher |
 | NoTypingAnimation | ⚠️ | Disables the CPU-intensive typing dots animation | The typing dots stay still: their call to gpui's animation driver gets a no-animation spec, so Phoenix draws them as when not animating and schedules no frames for them. Windows and Linux. Checked live on Linux, not on Windows yet |
 | NoUnblockToJump | ⚠️ | Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them | A jump to a blocked or ignored user's message, or a likely spammer's, goes to the message instead of Phoenix's "unblock to jump" dialog (and moderators' "Are you sure?"), as Vencord's (moderators' "Are you sure?" for a likely spammer goes too): Phoenix's jump rejection check answers allowed, for every jump (pins, search, inbox, replies and message links). Windows and Linux (a reply to a blocked person checked live on Linux 2.0.102170, on and off). Not checked live on Windows yet |
-| oneko | ❌ | Cat follow mouse (real) | Triage: overlay DOM |
+| oneko | ⚠️ | Cat follow mouse (real) | The cat of oneko.js walks in a small click-through window of Cinder's own above Discord, while Discord is in front. Windows only. Not checked live yet |
 | OnePingPerDM | ✅ | If unread messages are sent by a user in DMs multiple times, you'll only receive one audio ping. Read the messages to reset the limit | Later DM messages marked silent while the DM is unread |
 | OpenInApp | ✅ | Open links in their respective apps instead of your browser | Ported |
 | OverrideForumDefaults | ✅ | Allows you to override default forum layout/sort order. you can still change it on a per-channel basis | Native: Phoenix's forum default getters answer with the settings, as Vencord; Windows and Linux; checked live on Linux 2.0.102170, not on Windows yet |
@@ -167,7 +170,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | RelationshipNotifier | ✅ | Notifies you when a friend, group chat, or server removes you. | Ported |
 | ReplaceGoogleSearch | ✅ | Replaces the Google search with different Engine(s) | Searches the whole message text (no text selection on Phoenix) |
 | ReplyTimestamp | ✅ | Shows a timestamp on replied-message previews | Native: "Name [6:39 PM]" on reply previews (calendar format on other days, Phoenix's 12/24 h clock); the time sits inside the name, so it takes the name's colour |
-| RevealAllSpoilers | ⚠️ | Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click | Ctrl+click on a message with spoilers, Ctrl+Shift+click for the channel's last 100 messages and the clicked one, or "Reveal Spoilers" in the message menu, until you open another channel. Spoilers in text, not images and files. Checked live on Windows 2.0.101989 and Linux 2.0.102170 and 2.0.101989 |
+| RevealAllSpoilers | ⚠️ | Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click | Ctrl+click on a message with spoilers, Ctrl+Shift+click for the channel's last 100 messages and the clicked one, or "Reveal Spoilers" in the message menu, until you open another channel. Spoilers in text, not images and files. Windows (2.0.101989 and 2.0.102170) and Linux. Checked live on Windows 2.0.101989 and Linux 2.0.102170 and 2.0.101989 |
 | ReverseImageSearch | ✅ | Adds ImageSearch to image context menus | Ported |
 | ReviewDB | ⚠️ | Review other users (Adds a new settings to profiles) | View Reviews in the user and server menus and a profile's "..." menu opens the reviews modal; reviews have Discord's markdown. Logged in (asks first, in the modal or settings): write, vote, delete, report, block, new-review and ReviewDB notices. No profile card (native). Markdown, badge names on hover and the profile menu not checked live yet |
 | RoleColorEverywhere | ⚠️ | Adds the top role color anywhere possible | Voice list, mentions, role headers; not reactors, polls, message text |
@@ -191,17 +194,19 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | SpotifyCrack | ⚠️ | Free listen along, no auto-pausing in voice chat, and allows activity to continue playing when idling | No auto-pause (Windows and Linux). Listen-along premium spoof left out on purpose (paid gating). Keep-activity-on-idle: whether Phoenix drops it is not known yet; the setting logs it for a live check |
 | SpotifyShareCommands | ✅ | Share your current Spotify track, album or artist via slash command (/track, /album, /artist) | /track, /album, /artist |
 | StartupTimings | 🚫 | Adds Startup Timings to the Settings menu | Electron/React timings |
-| StickerPaste | ✅ | Makes picking a sticker in the sticker picker insert it into the chatbox instead of instantly sending | A sticker from the picker goes in the message box, as Phoenix does when there is text there. Autocomplete and suggestions keep Phoenix's choice. Windows (2.0.101989) and Linux: elsewhere, or when the client is busy, a picked sticker is still sent at once. Checked live on Linux; not on Windows yet |
+| StickerPaste | ✅ | Makes picking a sticker in the sticker picker insert it into the chatbox instead of instantly sending | A sticker from the picker goes in the message box, as Phoenix does when there is text there. Autocomplete and suggestions keep Phoenix's choice. Windows (2.0.101989 and 2.0.102170) and Linux: elsewhere, or when the client is busy, a picked sticker is still sent at once. Checked live on Linux; not on Windows yet |
 | StreamerModeOnStream | ⌛ | Automatically enables streamer mode when you start streaming in Discord | Needs a way to toggle Phoenix's streamer mode |
 | Summaries | 🚫 | Shows Discord's AI conversation summaries in channels that have them | Removed from Vencord; Discord killed the feature |
 | SuperReactionTweaks | ⌛ | Customize the limit of Super Reactions playing at once, and super react by default | Play limit: nothing to limit (Phoenix played no burst animations for incoming super reactions in the sandbox); super react by default needs Nitro to test, picker toggle not located |
 | SupportHelper | 🚫 | Helps us provide support to you | Vencord support server tooling |
 | TextReplace | ✅ | Replace text in your messages. You can find pre-made rules in the #textreplace-rules channel in Vencord's Server | Vencord's rules and editor; Move Up/Down instead of dragging |
 | ThemeAttributes | 🚫 | Adds data attributes to various elements for theming purposes | CSS only |
+| ToneIndicators | ✅ | Show what tone indicators like /srs, /gen, etc. mean, under the message they are in. | Not in Vencord: A line under the message instead of a tooltip. From Equicord; not checked live yet |
 | Translate | ✅ | Translate messages with Google Translate, DeepL or Kagi. | Accessory, modal, Auto Translate; no Shift+click |
 | TypingIndicator | ⚠️ | Adds an indicator if someone is typing on a channel. | Dots on voice rows; text rows mostly miss typing; not on macOS |
 | TypingTweaks | ⚠️ | Show avatars and role colours in the typing indicator | Role colours, avatars, several-typers text with avatars and, on Windows, role colours on its names (not checked live yet); on Linux avatars and colours checked live, no colours in the several-typers text; only colours on macOS |
 | Unindent | ✅ | Trims leading indentation from codeblocks | Ported |
+| UnitConverter | ✅ | Converts metric units to Imperial units and vice versa | Not in Vencord: An entry in the message menu. From Equicord; not checked live yet |
 | UnlockedAvatarZoom | ❌ | Allows you to zoom in further in the image crop tool when changing your avatar | Triage: avatar crop tool UI |
 | UnsuppressEmbeds | ✅ | Allows you to unsuppress embeds in messages | Ported |
 | UpsideDownText | ✅ | Flips your messages upside down before they are sent | Not in Vencord: a third-party plugin (see THIRD_PARTY_NOTICES.md). Checked live on Linux |
@@ -237,7 +242,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Windows (x64) | ✅ | Main platform: plugin statuses above are for Windows unless the note says otherwise |
 | macOS (arm64) | ⚠️ | Installer, gateway, REST, settings pages, chat bar buttons, decorations, message menu, toasts and notices work. Stubbed for now (`runtime/platform/mac/unported_mac.cpp`): themes, modals, reading or writing the message box draft, MessageClickActions' click position, menus opened by plugins, images inside text |
 | Linux (x86-64) | ⚠️ | Works, tried in Discord 2.0.102170 and 2.0.101989 against a made-up server ([live rig](runtime/test/live/README.md); [each feature and plugin, against Windows](docs/linux-status.md)): JS plugins, gateway and REST hooks, instant delivery of Cinder's own events, the settings pages and their search, themes, toasts, notices, dialogs, pictures in text, plugin items in all eight right-click menus and menus that plugins open, message decorations, names, colours and times, elements above and below a message, the hover bar, spoilers, links, member, DM, channel and voice rows, the place above the account panel, Cinder's slash commands and cancelled messages at Enter, the message box's text, stickers, GIFs, counter, `:` autocomplete and "+" button, plugin keybinds on X11, and opening a channel or message. Not there: LoadingQuotes, replacing Discord's own pictures and icons (`@api/Assets`), icons on names whose effect runs, and clicks on text channel rows for plugins. Not tried yet: sound, a tray, a real graphics card. Where a build's Enter hook is not found, a typed slash command of Cinder's runs from the request of its message, which is refused, so its text is not posted |
-| Windows (arm64) | 🚧 | In progress. Patch maps from the mac arm64 finders and win arm64 locators (63 symbols on stable 2.0.101989, every required one) with ARM64 entry-loader and crash-reports-off edits. Not yet: the ARM64 runtime build, the installer, a run on a device |
+| Windows (arm64) | 🚧 | In progress. Patch maps from the mac arm64 finders and win arm64 locators (63 symbols on stable 2.0.101989, every required one) with ARM64 entry-loader and crash-reports-off edits, and a runtime that builds for ARM64 ([docs/building.md](docs/building.md)). Not yet: its hooks into Discord, the installer, a run on a device |
 | macOS (Intel x64) | ➖ | Planned. Not started |
 | Linux (arm64) | ➖ | Planned. Not started |
 | iOS (`.ipa`) | ➖ | Planned for later: a Cinder build of the mobile app. Not started |

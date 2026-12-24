@@ -10,6 +10,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once), before min and max: it has <chrono>
 #define min(a, b) ((a) < (b) ? (a) : (b))   // as windows.h on Windows
 #define max(a, b) ((a) > (b) ? (a) : (b))
 #include "ui/name_contrast.h"
@@ -121,6 +122,11 @@ int main() {
     g_name_fn[0x34] = 0x4c;
     CHECK(message_header_install() && draw(none) && g_js_calls == 0);
     g_name_fn[0x34] = 0x4d;
+    g_build = "phoenix-2.0.102170";                     // compared as well
+    CHECK(message_header_install() && !draw(none) && g_js_calls == 1);
+    g_js_calls = 0;
+    g_gen++;
+    g_build = "phoenix-2.0.101989";
     CHECK(message_header_install());
 
     CHECK(!draw(none) && g_js_calls == 1 && !g_js_colored);
@@ -167,6 +173,11 @@ int main() {
     CHECK(!draw(none) && g_color.l < 0.8f);
     g_background = 0x323339ff;
     CHECK(!draw(none, false) && g_color.l > 0.9f);
+
+    // Rounding in Phoenix's conversion can end just above 1 (#0101ff): still a colour, and the next name's too.
+    g_js_rgb = 0x66ff66;
+    CHECK(!draw(Color{1, {}, 2 / 3.0f, 1.00000012f, 0.50196081f, 1.00000012f}) && g_color.a == 1.0f);
+    CHECK(!draw(role) && g_color.a == 0.5f);
 
     // Not a colour: Phoenix's argument goes through, and it stays off.
     CHECK(draw(Color{7, {}, 0, 0, 0, 0}) && draw(none));

@@ -36,6 +36,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 #ifdef __linux__
 bool cinder_redirect_call(uint8_t* at, void* callee, void* to);   // platform/linux/minhook.cpp
@@ -145,9 +146,9 @@ bool take_number() {
 bool take_number() { return cinder_smolstr_filter(smol_filter); }
 #endif
 
-bool hook(uint8_t* target, void* detour, void** orig) {
+bool hook(const char* name, uint8_t* target, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, name);
     return st == MH_OK;
 }
 
@@ -166,10 +167,10 @@ bool start() {
         return false;
     }
     g_remaining = rem, g_max = max, g_count = count, g_flair = flair, g_upsell = upsell;
-    bool ok = state ? hook(state, (void*)&state_hook, (void**)&g_state_orig)
-                    : hook(props, (void*)&props_hook, (void**)&g_props_orig);
+    bool ok = state ? hook("char_counter_state", state, (void*)&state_hook, (void**)&g_state_orig)
+                    : hook("char_counter_props", props, (void*)&props_hook, (void**)&g_props_orig);
     // The text swap needs both hooks; without them the counter still shows Phoenix's own number.
-    if (ok && take_number()) hook(render, (void*)&render_hook, (void**)&g_render_orig);
+    if (ok && take_number()) hook("char_counter_render", render, (void*)&render_hook, (void**)&g_render_orig);
     vp_log("CharacterCounter: hooks %s%s", ok ? "on" : "failed", g_render_orig ? "" : " (no count/max text)");
     return ok;
 }

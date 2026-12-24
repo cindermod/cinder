@@ -1,26 +1,24 @@
 //! Pictures in text on Linux (core/inline_icons.cpp): no Python finder, cinder-scan only
-//! (patcher/cinder_symbols.py LINUX_RUST_ONLY).
+//! (patcher/cinder_symbols.py LINUX_RUST_ONLY_FIELDS).
 //!
 //!   - field render_image_shift: how far RenderImage's fields sit past where the runtime first built them,
 //!     0 or 8, from gpui's RenderImage::new: id +0xf0, frames +0xf8, scale +0x138 = 1.0, and the bytes
 //!     +0x50 = 2 and +0xe4 = -1, each S later. With 8 there is a new first field, an Arc of nothing
 //!     (0x10 bytes, counts 1 and 1). Every constructor found must agree (as phxpatch.py _render_image_shift).
-//!   - paint_image: Window::paint_image(&mut self, bounds, bounds, corners, Arc<RenderImage>, frame,
-//!     grayscale), the only function gpui's img element calls that reads its fifth argument as a
-//!     RenderImage. The runtime builds that image itself, so a function that reads it elsewhere is refused.
-use super::util::{find_bytes, one, parse_int, rmatch, rsearch, Fields, Miss, Scan, LX_GPUI, R};
+//!     The runtime builds that image itself, so the field is only given when paint_image (pictures.rs) reads its
+//!     fifth argument as a RenderImage laid out like that.
+use super::util::{find_bytes, one, rmatch, rsearch, Fields, Scan, R};
 use crate::dis::Ins;
+use crate::miss;
 use std::collections::BTreeSet;
 
-pub fn symbol(s: &Scan, name: &str) -> R<u64> {
-    match name {
-        "paint_image" => paint_image(s),
-        _ => Err(Miss::Error(format!("images has no {name}"))),
-    }
-}
-
 /// `render_image_shift`.
-pub fn image_fields(s: &Scan) -> R<Fields> { Ok(vec![("render_image_shift".into(), shift(s)?)]) }
+pub fn image_fields(s: &Scan) -> R<Fields> {
+    let sh = shift(s)?;
+    let (b, e) = s.func_of(super::pictures::paint_image(s)?)?;
+    if !paints(&s.disasm(b, e)?, sh) { miss!("render_image_shift: paint_image does not read an image shifted by {sh}"); }
+    Ok(vec![("render_image_shift".into(), sh)])
+}
 
 fn shift(s: &Scan) -> R<i64> {
     let (d, t0) = (s.img.text_bytes(), s.img.text.0);
@@ -50,20 +48,6 @@ fn constructs(ins: &[Ins], sh: i64) -> bool {
             && has(format!("dword ptr [{r} + {:#x}], 0xffffffff", 0xe4 + sh))
             && [0xf8, 0x108, 0x118, 0x128].iter().all(|o| has(format!("xmmword ptr [{r} + {:#x}], xmm", o + sh)))
     })
-}
-
-fn paint_image(s: &Scan) -> R<u64> {
-    let sh = shift(s)?;
-    let mut called = BTreeSet::new();
-    for f in s.location_funcs_any(&format!("{LX_GPUI}elements/img.rs")) {
-        called.extend(s.lx_body(f, None)?.iter().filter(|x| x.mnemonic == "call").filter_map(|x| parse_int(&x.op_str)).map(|a| a as u64));
-    }
-    let mut hits = BTreeSet::new();
-    for f in called {
-        let Some((b, e)) = s.lx_fn(f) else { continue };
-        if b == f && e - b > 0x400 && paints(&s.disasm(b, e)?, sh) { hits.insert(b); }
-    }
-    one(hits, "paint_image")
 }
 
 /// Whether `ins` keeps its fifth argument and reads it as an ArcInner<RenderImage> with that shift: what

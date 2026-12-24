@@ -72,12 +72,23 @@ export type UserColorKind = "author" | "voice" | "mention" | "roleHeader" | "typ
 /** A right-click menu's own patches, by the menu's name. */
 export type ContextMenus = NavContextMenus;
 
+/** A sentence for the plugin's page, 140 characters at most. */
+export interface PluginNote {
+    text: string;
+    /** In `privacy`: the hosts it is about, `["api.example.com"]`. */
+    contacts?: readonly string[];
+}
+
 export interface PluginDef {
     /** The plugin's name, one word: settings are kept under it. */
     name: string;
     /** One sentence for the settings page. */
     description: string;
     authors: readonly PluginAuthor[];
+    /** Cinder only: what the plugin sends where, and what it keeps. Empty: nothing to say. */
+    privacy?: readonly PluginNote[];
+    /** Cinder only: what in it weakens a protection. Empty: nothing to say. */
+    security?: readonly PluginNote[];
     /** What it is about, as in Vencord. Nothing shows it yet. */
     tags?: readonly string[];
     settings?: DefinedSettings<any, any, any>;
@@ -105,8 +116,8 @@ export interface PluginDef {
     onMessageClick?(message: Message, channel: Channel, event: MessageClickEvent): void;
 
     // ---- Cinder only: what Vencord plugins patch webpack modules for ----
-    /** Features of the host that the plugin can't do without: `["menu.message"]`. Without them it is shown as not available. */
-    requires?: readonly HostFeature[];
+    /** Features of the host that the plugin can't do without: `["menu.message"]`. Without them it is shown as not available. Of a list in it, one is enough: `[["text.dmRow", "text.memberRow"]]`. */
+    requires?: readonly (HostFeature | readonly HostFeature[])[];
     /** Sees a gateway event before Discord does. Return the event changed, null to drop it, or nothing. */
     gateway?: Record<string, (d: any) => unknown> & Handlers;
     /** Sees what Discord sends to the gateway, by opcode name or number. Return it changed, or nothing. */
@@ -115,6 +126,8 @@ export interface PluginDef {
     httpRequest?: Record<string, (body: any, request: HttpInfo) => unknown> & Handlers;
     /** The answer to a request before Discord reads it. Return a new body, or nothing. No I/O in it. */
     httpResponse?: Record<string, (body: any, request: HttpInfo) => unknown> & Handlers;
+    /** The answer to a request, only to look at: Discord doesn't wait for it. */
+    httpWatch?: Record<string, (body: any, request: HttpInfo) => unknown> & Handlers;
     /** Return true to stop a request before it is sent. It never completes, so only for ones nobody waits for. */
     httpBlock?: Record<string, (request: HttpRequestInfo) => unknown> & Handlers;
     /** The address of a GET, `"/path?query"`. Return another one, or nothing. */
@@ -142,9 +155,9 @@ export interface PluginDef {
     messageReplyName?(answered: Pick<Message, "id" | "channel_id" | "guild_id"> & { author: { id: string } }, name: string, reply: { id: string; timestamp: string }): string | null | undefined | void;
     /** The name of a channel in a server's list. Call `redrawChannelNames()` when the answer changes. */
     channelListName?(channel: Channel, name: string): ReactNode | void;
-    /** A click on a channel in a server's list, before Discord opens it. Windows only for now. */
+    /** A click on a channel in a server's list, before Discord opens it. Not on macOS yet. */
     onChannelClick?(channel: Channel, event: { detail: number; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; preventDefault(): void; [field: string]: any }): void;
-    /** A sticker was picked: true puts it into the message box instead of sending it. Windows only for now. */
+    /** A sticker was picked: true puts it into the message box instead of sending it. Not on macOS yet. */
     stickerToDraft?(channelId: string): boolean | undefined | void;
     /** True keeps a typed message from being sent, and in the box. */
     refuseSend?(channelId: string, text: string): boolean | undefined | void;
@@ -186,6 +199,8 @@ interface OptionCommon {
     restartNeeded?: boolean;
     /** Why this setting of a ported plugin does nothing yet: it is shown greyed out with this sentence. */
     unavailable?: string;
+    /** Cinder only: what counts when the saved value can't be this option's, where the default would show others something. */
+    ifUnreadable?: any;
 }
 export interface OptionString extends OptionCommon { type: OptionType.STRING; default?: string; multiline?: boolean; onChange?(value: string): void; isValid?(value: string): boolean | string; }
 export interface OptionNumber extends OptionCommon { type: OptionType.NUMBER; default?: number; onChange?(value: number): void; isValid?(value: number): boolean | string; }

@@ -7,6 +7,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_up
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import base64, contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -18,8 +19,10 @@ sys.path.insert(0, os.path.join(REPO, "install"))
 import sign_release  # noqa: E402
 
 SEED = bytes(range(32))   # a made-up release key: every release here is really signed and checked
-U.RELEASE_KEY = "ssh-ed25519 " + base64.b64encode(
+TEST_KEY = "ssh-ed25519 " + base64.b64encode(
     U._ssh_string(b"ssh-ed25519") + U._ssh_string(sign_release.ed25519.public_key(SEED))).decode()
+_key = mock.patch.object(U, "RELEASE_KEY", TEST_KEY)
+setUpModule, tearDownModule = _key.start, _key.stop   # only while these tests run: the launcher's tests share the module
 BASE = "https://example.test/dl"
 OLD, NEW = "0.14.0+abc", "0.15.0+def"
 DISCORD = "2.0.101989"
@@ -500,24 +503,74 @@ def test_no_install_while_discord_runs_or_when_not_asked():
 
 def test_no_install_while_another_start_holds_the_lock():
     h = staged_home()
-    with U.file_lock(h.paths.lock):
+    with U.file_lock(h.paths.lock), mock.patch.object(LU, "INSTALL_WAIT", 1):
         assert h.apply(now=2000) == 0 and not h.runs
 
 
 def test_two_starts_at_once_install_an_update_once():
-    """The launcher asks for it before it takes start.lock: update.lock is what keeps the second one out, and what is
-    due is only read once that is held."""
-    h, second = staged_home(), []
-    install = h.install
+    """The launcher asks for it before it takes start.lock. The second one waits here, installs nothing, and then goes on
+    with the launcher the first one wrote. Another try that failed leaves it the old one, which works too."""
+    import threading
+    for works in (True, False):
+        h, second = staged_home(), []
+        install, going, looked = h.install, threading.Event(), threading.Event()
+        held = U.lock_held
 
-    def busy(cmd, env):   # the other start comes while the new release is going in
-        second.append(LU.apply_staged(h.root, h.lx(), run=install, now=2000, tell=lambda *a: None))
-        return install(cmd, env)
-    first = LU.apply_staged(h.root, h.lx(), run=busy, now=2000, tell=lambda *a: None)
-    assert (first, second, len(h.runs)) == (LU.EXIT_RELAUNCH, [0], 1)
-    # and one that looked at update.json before, but gets its turn only now
-    assert h.apply(now=2000) == 0 and len(h.runs) == 1
-    assert h.read("app", "VERSION").strip() == NEW and h.read("app.prev", "VERSION").strip() == OLD
+        def lock_held(path):
+            got = held(path)
+            if got:
+                looked.set()
+            return got
+
+        def slow(cmd, env):   # the other start comes while the new release is going in
+            going.set()
+            assert looked.wait(20)      # (it found the lock taken)
+            time.sleep(0.5)
+            assert second == []         # and still waits
+            return install(cmd, env) if works else 1
+
+        def other():
+            assert going.wait(20)
+            second.append(LU.apply_staged(h.root, h.lx(), run=install, now=2000, tell=lambda *a: None))
+        t = threading.Thread(target=other)
+        with mock.patch.object(U, "lock_held", lock_held):
+            t.start()
+            first = LU.apply_staged(h.root, h.lx(), run=slow, now=2000, tell=lambda *a: None)
+            t.join(30)
+        assert (first, second) == (LU.EXIT_RELAUNCH if works else 0, [LU.EXIT_RELAUNCH]), (works, first, second)
+        assert len(h.runs) == (1 if works else 0) and h.read("app", "VERSION").strip() == (NEW if works else OLD)
+        # it starts the launcher again once, not over and over
+        assert h.apply(now=2000) == 0 and len(h.runs) == (1 if works else 0)
+
+
+def test_a_short_look_at_the_lock_does_not_cost_the_install():
+    """Another start tries update.lock for a moment, just when this one wants it: the release still goes in now."""
+    import threading
+    h, held = staged_home(), threading.Event()
+
+    def look():
+        with U.file_lock(h.paths.lock, timeout=0):
+            held.set()
+            time.sleep(0.5)
+    t = threading.Thread(target=look)
+    with mock.patch.object(LU, "_installing_elsewhere", return_value=False):    # (it had looked before that)
+        t.start()
+        assert held.wait(20)
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH and len(h.runs) == 1
+    t.join(20)
+
+
+def test_a_start_does_not_wait_for_a_check():
+    """It has update.lock too, and may download for minutes. Nor longer than INSTALL_WAIT for an install."""
+    h = staged_home()
+    t0 = time.monotonic()
+    with U.file_lock(h.paths.lock, timeout=0):
+        U.update_state(h.paths, lambda st: st.__setitem__("state", "checking"))
+        assert h.apply(now=2000) == 0 and time.monotonic() - t0 < 5
+        U.update_state(h.paths, lambda st: st.__setitem__("state", "applying"))
+        with mock.patch.object(LU, "INSTALL_WAIT", 1):
+            assert h.apply(now=2000) == 0 and time.monotonic() - t0 >= 1
+    assert not h.runs
 
 
 # ---------------------------------------------------------------- exactly the build asked for
@@ -882,7 +935,9 @@ def helper_line(start):
         native = f.read()
     line = ""
     for at in (native.index("kRunLogged ="), native.index(start, native.index("kRunLogged +"))):
-        line += "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', re.match(r'(?:[^"]*"(?:[^"\\]|\\.)*")+?;', native[at - 1:], re.S)[0])).replace('\\"', '"')
+        text = re.match(r'(?:[^"]*"(?:[^"\\]|\\.)*")+?;', native[at - 1:], re.S)
+        assert text, start
+        line += "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', text[0])).replace('\\"', '"')
     return line
 
 
@@ -1210,14 +1265,11 @@ def test_a_record_that_fails_leaves_one_download_that_is_ready():
                     raise PermissionError("in use")
                 return open(path, *a, **k)
             w = Web(build=REPLACEMENT)
-            U.write_json, U.open = write_, opened
-            try:
-                LU.stage(h.paths, w.manifest, BASE, w.open)
-            except OSError as e:
-                assert "could not record the download" in str(e) or "could not read update.json" in str(e), where
-            finally:
-                U.write_json = write_json
-                del U.open
+            with mock.patch.object(U, "write_json", write_), mock.patch.object(U, "open", opened, create=True):
+                try:
+                    LU.stage(h.paths, w.manifest, BASE, w.open)
+                except OSError as e:
+                    assert "could not record the download" in str(e) or "could not read update.json" in str(e), where
             assert hit, where
             next_start(h.paths)
             assert _updates(h) == ["0.15.0"], (where, _updates(h))
@@ -1315,6 +1367,7 @@ CUT = """
 import os, sys
 sys.path[:0] = sys.argv[1:3]
 import test_linux_update as T
+T.setUpModule()     # (this process signs and trusts with the made-up key too)
 paths, cut, rename = T.U.Paths(sys.argv[3]), int(sys.argv[4]), T.U._rename
 
 def counted(src, dst, *a):
@@ -1620,6 +1673,7 @@ def test_a_click_given_back_without_links_never_replaces_a_newer_one():
 
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     failed = 0
+    setUpModule()
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
             try:

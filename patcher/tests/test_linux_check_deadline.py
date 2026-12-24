@@ -69,8 +69,15 @@ class World:
         self.write_launcher()
 
     def write_launcher(self):
-        self.launcher = linux.write_launcher({"python": self.path("python"), "cli": os.path.join(PATCHER, "linux.py"), "phoenix": self.path("phoenix/discord"),
-                                              "runtime": self.path("libcinder.so"), "launcher": self.path("home/cinder")}, self.data)
+        delay, linux.CHECK_DELAY = linux.CHECK_DELAY, 0     # what can wait until Discord is up: world() waits for its end
+        try:
+            self.launcher = self._launcher()
+        finally:
+            linux.CHECK_DELAY = delay
+
+    def _launcher(self):
+        return linux.write_launcher({"python": self.path("python"), "cli": os.path.join(PATCHER, "linux.py"), "phoenix": self.path("phoenix/discord"),
+                                     "runtime": self.path("libcinder.so"), "launcher": self.path("home/cinder")}, self.data)
 
     def path(self, name):
         return os.path.join(self.tmp, name)
@@ -132,6 +139,11 @@ def world():
         raise unittest.SkipTest("Linux: the shell launcher")
     with tempfile.TemporaryDirectory(prefix="cinder-check-") as t:
         yield World(t)
+        # The launcher starts Discord while the check it gave up on is still ending: it must not write in a folder being deleted.
+        end = time.monotonic() + 10
+        while t in subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout:
+            assert time.monotonic() < end, "something of the launcher still runs"
+            time.sleep(0.1)
 
 
 def in_time(limit, start):

@@ -52,7 +52,7 @@ const sharingUpdate = (proto, partial = false) => C.flux("USER_SETTINGS_PROTO_UP
 const send = (activities = [], status = "online", op = 3) => {
     const presence = { status, since: 0, activities, afk: false };
     const text = C.intercept(`send:${op}`, JSON.stringify({ op, d: op === 2 ? { token: "t", presence } : presence }));
-    if (text.startsWith("HOLD")) return [];   // a plugin that protects them couldn't check: the core sends none (core/presence_guard.h)
+    if (text.startsWith("HOLD")) return [];   // the core then leaves the activities out (core/presence_guard.h)
     const d = text ? JSON.parse(text).d : op === 2 ? { presence } : presence;
     return (op === 2 ? d.presence : d).activities;
 };
@@ -137,6 +137,9 @@ s.hideWithActivity = true;
 await updatePresence();
 check("hidden with any other activity", names(send([{ name: "Game", type: 0 }])), ["Game"]);
 check("a custom status isn't one", send([custom]).length, 2);
+s.hideWithActivity = "false";   // saved as something that is neither on nor off: hidden, rather than shown to others
+await updatePresence();
+check("... and when that can't be read", names(send([{ name: "Game", type: 0 }])), ["Game"]);
 s.hideWithActivity = false;
 
 // ---- Settings of the activity ----

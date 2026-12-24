@@ -49,6 +49,7 @@ function shouldBeNative(data) {
     return false;
 }
 
+// Returns true (Cinder's) when it was a toast, which nobody can click or close.
 export function showNotification(data = {}) {
     const { title, body, onClick } = data;
     persistNotification(data);
@@ -57,7 +58,7 @@ export function showNotification(data = {}) {
         if (N.toast?.(text, 0)) {
             // The caller's timer, as its own setTimeout would be: onClose runs under it.
             if (data.onClose) C.timers.set(() => data.onClose(), Settings.notifications.timeout, { owner: C.currentOwner() });
-            return;
+            return true;
         }
     }
     const id = String(nextId++);

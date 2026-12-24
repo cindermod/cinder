@@ -26,6 +26,7 @@
 #include "ui/name_colors.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
 uint64_t cinder_js_open_guild();   // core/js.cpp
@@ -124,7 +125,7 @@ bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
     uint8_t* target = cinder_symbol_opt(sym);
     if (!target) { vp_log("colors: %s not found on this build", sym); return false; }
     MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("colors: %s hook @ +%#llx: %s", sym, (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -145,6 +146,11 @@ void refresh_wanted() {
     { std::lock_guard<std::mutex> lk(g_mu); if (now < g_wanted.next) return; }
     std::string s;
     if (!cinder_js_user_color_texts(s)) return;   // JS is busy: ask at the next text
+    if (s == "?") {   // names keep their colour; asked again in a second, not at every text
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_wanted.next = now + 1000;
+        return;
+    }
     Wanted w;
     w.next = now + 1000;
     if (!s.empty()) {
@@ -163,7 +169,7 @@ void refresh_wanted() {
 int32_t role_colors_name(const char* kind, const char* name, size_t n) {
     static NameColors colors;
     const std::string text(name, n);
-    if (!strcmp(kind, "roleHeader")) {
+    if (!strcmp(kind, "roleHeader")) {   // only the names plugins would colour are worth a call
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_wanted.all_headers && !g_wanted.headers.count(text)) return -1;
     }

@@ -30,7 +30,7 @@ let now = 1000;
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-    uiSet: (slot, json) => uiSlots.set(slot, json), settingsBackup: () => "copy.json",
+    uiSet: (slot, json) => uiSlots.set(slot, json), settingsBackup: () => "copy.json", settingsFlush: () => true,
 }, { allowErrors: /Invalid regex in a rule$/ });   // the bad patterns the test enters
 const [{ default: Plugin, applyRules, migrateRules }, { renderAll }, { planImport, applyImport }] = await bundle(["plugins/textReplace/index.tsx", "cinder/ui", "cinder/vencordImport"],
     { imports: ["cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"] });

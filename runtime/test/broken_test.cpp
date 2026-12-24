@@ -34,7 +34,7 @@ uint8_t* cinder_exe_hi() { return image + sizeof image; }   // (platform/linux/w
 bool cinder_exe_readable(const void* p, size_t n) { return (uint8_t*)p >= image && (uint8_t*)p + n <= image + sizeof image; }
 #endif
 
-static int g_broken_installs = 0, g_fine_installs = 0;
+static int g_broken_installs = 0, g_fine_installs = 0, g_fixed_installs = 0;
 static NativePatch g_broken_patch{"PinDMs", [] { g_broken_installs++; return true; }, true};
 static NativePatch g_fine_patch{"Fine", [] { g_fine_installs++; return true; }, true};
 
@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
     CHECK(cinder_symbol("ui_div") == image + 0x800);
     cinder_symbols_load(map, image);   // loaded again: still off
     CHECK(!cinder_symbol("dm_sort_key"));
-    cinder_install_native_patches(true);
+    CHECK(cinder_install_native_patches(true) == "Waiting");   // the others are portable: nothing to report about them on any build
     CHECK(g_broken_installs == 0 && g_fine_installs == 1);
 
     // what the installs came to, for the Plugins page; nothing about one that the list has off
@@ -172,6 +172,10 @@ int main(int argc, char** argv) {
     CHECK(!lacking.off && !strcmp(lacking.note, "A part"));
     cinder_plugin_lacks("Lacking", "Does nothing", nullptr);
     CHECK(!strcmp(lacking.off, "Does nothing") && !lacking.note);
+
+    static NativePatch one{"One", [] { g_fixed_installs++; return true; }}, two{"Two", [] { g_fixed_installs++; return true; }};
+    CHECK(cinder_install_native_patches(true) == "Waiting, One, Two" && g_fixed_installs == 0);
+    CHECK(cinder_install_native_patches(false).empty() && g_fixed_installs == 2);
 
     printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);
     return g_fail ? 1 : 0;

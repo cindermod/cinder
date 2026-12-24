@@ -59,7 +59,7 @@ SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in t
 # in modules_hash, so changing a Windows finder does not rescan every Linux install. A list of what to
 # leave out, so that a new module is in by default (patcher/tests/test_linux_modules.py checks it).
 NOT_LINUX = frozenset(name + ".py" for name in (
-    "anchor_rules", "elf_arm64", "fields", "gen_native_patterns", "mac_symbols", "mac_ui_symbols", "macho",
+    "anchor_rules", "check", "elf_arm64", "fields", "gen_native_patterns", "mac_symbols", "mac_ui_symbols", "macho",
     "map_notes", "native_anchors", "native_fields", "native_patterns", "pe_arm64", "phxpatch", "port_symbols",
     "update", "winarm64_patch", "winarm64_symbols"))
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
@@ -1233,7 +1233,7 @@ def exited(root, key, rc, secs, tell=None):
             (tell or notify)("Discord will start without Cinder",
                              f"{why}. Cinder tries again when Discord or Cinder updates; now: {retry}")
         return 0
-    log(f"Discord with Cinder crashed at start (exit {rc} after {secs} s, {n} of {CRASH_LIMIT}); see vpcore.log")
+    log(f"Discord with Cinder crashed at start (exit {rc} after {secs} s, {n} of {CRASH_LIMIT}); see cindercore.log")
     repair_copy(root, key)
     if not remembered:
         (tell or notify)("Discord started without Cinder", "Discord closed right after starting with Cinder, and Cinder "
@@ -2273,12 +2273,12 @@ SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, onc
 BEFORE_IMPORT = f"cinder-settings-before-import-{SECONDS}"
 DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MILLIS}-[0-9]", f"settings.json.damaged-{MILLIS}-[1-9][0-9]",
               "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
-              "msglog.jsonl", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
+              "msglog.jsonl", "msglog.jsonl.old", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
               "errors.json", "import-vencord.json", "import-vencord.read.json", "import-vencord.imported.json", "blocked.json",
-              "vpcore.log", "vpcore.log.1", "plugin-dev.log", "launcher.log.1",
+              "cindercore.log", "cindercore.log.1", "vpcore.log", "vpcore.log.1", "plugin-dev.log", "launcher.log.1",
               "install.log", "install.log.1",
               # the settings kept before an import (core/js.cpp n_settings_backup; -1 to -99: more in the same second)
-              *(f"{BEFORE_IMPORT}{more}.json{tmp}" for more in ("", "-[0-9]", "-[0-9][0-9]") for tmp in ("", f".tmp.{SIX}")),
+              *(f"{BEFORE_IMPORT}{more}.json{tmp}" for more in ("", "-[1-9]", "-[1-9][0-9]") for tmp in ("", ".tmp", f".tmp.{SIX}")),
               "user-plugins.json", "user-plugins.json.tmp",   # which of the user's plugins may run (core/js.cpp)
               *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json", "user-plugins.json")),
               "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
@@ -2728,12 +2728,12 @@ def status(root):
                 print(f"             the install of Cinder {last.get('version')} was rolled back: {last.get('why', '')}")
     print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
     print_health(root)
-    print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")
+    print(f"  logs       {os.path.join(root, 'cindercore.log')}, {os.path.join(root, 'launcher.log')}")
     print(share_hint(conf))
     return 0
 
 
-# vpcore.log lines that say a part of Cinder is off on this build (their wording is kept stable).
+# cindercore.log lines that say a part of Cinder is off on this build (their wording is kept stable).
 _OFF_LINE = re.compile(r"\boff\b|not found on this build|not in the symbol map|do not match this build")
 
 
@@ -2761,20 +2761,22 @@ def print_health(root):
     else:
         print("  health     no report yet (written when Discord starts with Cinder)")
     lines = []
+    # vpcore.log: what Cinder called it before 1.0.0. An update leaves it there; it is read while there is no new one.
+    core_log = "vpcore.log" if not os.path.lexists(os.path.join(root, "cindercore.log")) and os.path.lexists(os.path.join(root, "vpcore.log")) else "cindercore.log"
     try:
-        for line in buildinfo.read_log(root, "vpcore.log").splitlines():
+        for line in buildinfo.read_log(root, core_log).splitlines():
             if "vpcore loaded:" in line:
                 lines = []
             elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)
                   and not line[13:].startswith(("symbol ", "field ", "hook "))):
                 lines.append(line[13:].rstrip())
     except buildinfo.NotALog as e:
-        print(f"  log        vpcore.log isn't written: {e}")
+        print(f"  log        {core_log} isn't written: {e}")
         return
     except OSError:
         return
     if lines:
-        print(f"  off        {len(lines)} parts that this Discord build doesn't have, or where Cinder isn't sure (vpcore.log):")
+        print(f"  off        {len(lines)} parts that this Discord build doesn't have, or where Cinder isn't sure ({core_log}):")
         said = list(dict.fromkeys(lines))
         for line in said[:OFF_SHOWN]:
             print(f"             {line[:140]}")

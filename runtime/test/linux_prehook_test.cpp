@@ -48,6 +48,7 @@ bool cinder_hook(const char* name, void* detour, void** orig) {
     uint8_t* fn = cinder_symbol_opt(name);
     return fn && MH_CreateHook(fn, detour, orig) == MH_OK && MH_EnableHook(fn) == MH_OK;
 }
+MH_STATUS cinder_enable_hook(void* target, const char*) { return MH_EnableHook(target); }
 bool cinder_plugin_enabled(const char*, bool) { return g_enabled; }
 bool cinder_setting_bool(const char*, const char*, bool def) { return def; }
 unsigned cinder_settings_generation() { return g_gen; }

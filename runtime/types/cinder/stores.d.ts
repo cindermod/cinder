@@ -5,6 +5,8 @@ import type { RelationshipType } from "@vencord/discord-types/enums";
 type Id = string | null | undefined;
 type ById<T> = Record<string, T>;
 
+/** Cinder only: gives a user as Discord's API sends it what UserStore's have. Doesn't store it. */
+export function asUser(user: { id: string; [field: string]: any }): User;
 export const UserStore: FluxStore & {
     getCurrentUser(): User;
     getUser(id: Id): User | undefined;
@@ -71,7 +73,7 @@ export const PermissionStore: FluxStore & {
     can(permission: bigint, channelOrGuild: Channel | Guild | null | undefined, guildId?: Id, overwrites?: any, userId?: Id): boolean;
     computePermissions(channelOrGuild: Channel | Guild | null | undefined, guildId?: Id, overwrites?: any, userId?: Id): bigint;
     getChannelPermissions(channel: Channel): bigint;
-    getGuildPermissions(guild: Guild | string): bigint;
+    getGuildPermissions(guild: Pick<Guild, "id"> | string): bigint;
     canManageUser(permission: bigint, user: User | string, guild: Guild): boolean;
 };
 /** For PermissionStore.can: `PermissionsBits.MANAGE_MESSAGES`. */
@@ -132,7 +134,13 @@ export interface SpotifyTrack {
     artists: { id: string; name: string; type: "artist"; uri: string; href: string; external_urls: { spotify: string } }[];
 }
 /** What you listen to, from the activity that Discord shows on you. */
-export const SpotifyStore: FluxStore & { getTrack(): SpotifyTrack | null; isPlaying(): boolean; getActivity(): Activity | null };
+export const SpotifyStore: FluxStore & {
+    getTrack(): SpotifyTrack | null;
+    /** Cinder only: getTrack() with the ids of the artists and the album, asked for at Spotify if they are missing. Only for something the user just asked for. undefined when the account changed meanwhile. */
+    loadTrack(): Promise<SpotifyTrack | null | undefined>;
+    isPlaying(): boolean;
+    getActivity(): Activity | null;
+};
 export const StickersStore: FluxStore & { getStickerById(id: Id): Sticker | undefined; getStickersByGuildId(guildId: Id): Sticker[]; getName(): string };
 export const EmojiStore: FluxStore & {
     getCustomEmojiById(id: Id): CustomEmoji | undefined;

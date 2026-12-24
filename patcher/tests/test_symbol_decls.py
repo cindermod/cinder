@@ -43,7 +43,7 @@ def _phxpatch():
 def mac_core_names():
     """The names mac_symbols.build_map_image (build_map's body) writes itself (not through
     native_anchors or mac_ui_symbols)."""
-    tree = ast.parse(open(os.path.join(PATCHER, "mac_symbols.py")).read())
+    tree = ast.parse(open(os.path.join(PATCHER, "mac_symbols.py"), encoding="utf-8").read())
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_map_image")
     # keys of a finder's result (rest_future(img)["poll"]) are not names
     keys = {id(n.slice) for n in ast.walk(fn) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Call)}
@@ -178,7 +178,7 @@ def test_mac_registry():
 
 def _mac_ui_symbols():
     """mac_ui_symbols.SYMBOLS, read from the source (the module itself needs macho)."""
-    tree = ast.parse(open(os.path.join(PATCHER, "mac_ui_symbols.py")).read())
+    tree = ast.parse(open(os.path.join(PATCHER, "mac_ui_symbols.py"), encoding="utf-8").read())
     node = next(n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "SYMBOLS")
     return ast.literal_eval(node.value)
 
@@ -187,7 +187,7 @@ def runtime_sources():
     for p in glob.glob(os.path.join(RUNTIME, "**", "*"), recursive=True):
         rel = os.path.relpath(p, RUNTIME)
         if p.endswith((".cpp", ".mm", ".h")) and not rel.startswith(("third_party", "test", "out")):
-            yield rel, open(p, errors="replace").read()
+            yield rel, open(p, encoding="utf-8", errors="replace").read()
 
 
 LOOKUP = re.compile(r'cinder_(?:symbol|symbol_opt|symbol_unchecked|symbol_head|hook)\s*\(\s*"([^"]+)"')

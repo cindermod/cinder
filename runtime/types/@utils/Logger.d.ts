@@ -1,4 +1,4 @@
-/** Lines with the plugin's name in front, in vpcore.log. */
+/** Lines with the plugin's name in front, in cindercore.log. */
 export class Logger {
     constructor(name: string, color?: string);
     name: string;

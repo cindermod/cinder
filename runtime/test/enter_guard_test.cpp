@@ -16,6 +16,11 @@ int main() {
     CHECK(!enter_names_command({}, "/tenor cat"));
     CHECK(!enter_names_command({""}, "/ x"));
 
+    // Discord counts characters, not bytes
+    CHECK(enter_characters("") == 0);
+    CHECK(enter_characters("abc") == 3);
+    CHECK(enter_characters("\xE3\x81\x82\xC3\xA9" "a\xF0\x9F\x98\x80") == 4);
+
     // one limit for all questions of one Enter
     EnterWait w;
     CHECK(w.left(10000) == 2000);

@@ -32,6 +32,8 @@ export const SettingsStore: {
     /** @deprecated Does nothing here. */
     removeGlobalChangeListener(listener: (...args: any[]) => void): void;
 };
+/** Cinder only: what is saved for a setting, as it is, also when the option can't have it. For moving over an older kind of value. */
+export function savedValue(plugin: string, setting: string): any;
 export function useSettings(paths?: readonly string[]): typeof Settings;
 /** Shows or hides a chat bar button (Cinder only). */
 export function setUiElement(kind: "chatBarButtons" | "messagePopoverButtons", id: string, enabled: boolean): void;

@@ -30,7 +30,7 @@ P, L = ed25519.p, ed25519.q
 def vectors():
     """[(name, public key, message, signature)]"""
     out = []
-    for block in (HERE / "rfc8032_ed25519.txt").read_text().split("\n\n")[1:]:
+    for block in (HERE / "rfc8032_ed25519.txt").read_text(encoding="utf-8").split("\n\n")[1:]:
         name, public, *message, signature = block.split()[1:]
         out.append((name, *(bytes.fromhex(x) for x in (public, "".join(message).strip("-"), signature))))
     assert [len(v[2]) for v in out] == [0, 1, 2, 1023, 64]

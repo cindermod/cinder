@@ -1,6 +1,7 @@
 // A stand-in for Phoenix that the built libcinder.so is preloaded into (test/preload_test.sh). It has
 // the few functions that Cinder looks for in a program before main(), and nothing of Discord.
 //   preload_test map            the symbol map for this program (vp-symbols.json)
+//   preload_test allow FOLDER KEY   user-plugins.json with the user's yes for the user plugin KEY in this data folder
 //   preload_test loaded         until the log says that the plugins started, then exit()
 //   preload_test exit MS [keyboard]   exit() after MS milliseconds, whatever Cinder is doing
 //   preload_test saved N        exit() once the test's plugin has saved its Nth value; prints the last one it said
@@ -17,9 +18,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <thread>
+#include "core/user_plugins.h"
+
+void vp_log(const char*, ...) {}
 
 // gate: a check with a "je" for crash_reports_gate_branch. clone: the shape gateway_out.cpp reads
 // (the lea at +16). frame_a and frame_b: something that can be hooked.
@@ -76,7 +81,8 @@ static void print_map() {
 }
 
 static std::string log_text() {
-    std::ifstream f(std::string(getenv("CINDER_DATA_DIR")) + "/vpcore.log");
+    std::ifstream f(std::string(getenv("CINDER_DATA_DIR")) + "/cindercore.log");
+    if (!f) f.open(std::string(getenv("CINDER_DATA_DIR")) + "/vpcore.log");   // a build from before 1.0.0 (test/bench_compare.py)
     std::stringstream s;
     s << f.rdbuf();
     return s.str();
@@ -148,6 +154,19 @@ __attribute__((noinline)) static void crash(const char* how) {
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
     if (mode == "map") { print_map(); return 0; }
+    if (mode == "allow" && argc > 3) {
+        const std::string data = argv[2];
+        const userplugins::Plugin p = userplugins::collect(data + "/userplugins", argv[3], [](const std::string& path, std::string& out) {
+            std::ifstream in(path, std::ios::binary);
+            out.assign(std::istreambuf_iterator<char>(in), {});
+            return (bool)in;
+        });
+        if (p.files.empty()) return 9;
+        userplugins::Record r;
+        userplugins::answer(r, p.key, p.hash, true);
+        std::ofstream(data + "/user-plugins.json") << userplugins::dump(r);
+        return 0;
+    }
     const char* pre = getenv("LD_PRELOAD");
     if ((pre && strstr(pre, "libcinder")) || getenv("CINDER_TARGET")) {
         fprintf(stderr, "what Phoenix starts would load Cinder too\n");

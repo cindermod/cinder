@@ -27,6 +27,8 @@ export default definePlugin({
     tags: ["Notifications", "Appearance"],
     authors: [Devs.rushii],
     requires: ["hook.NoSystemBadge"],   // its native.cpp does the work
+    privacy: [],
+    security: [],
 
     // For hosts that read choices (phones): the number on the app icon.
     choices: { "app.badge": "none" },

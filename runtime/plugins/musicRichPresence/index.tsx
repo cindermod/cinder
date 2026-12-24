@@ -146,6 +146,7 @@ export const settings = definePluginSettings({
         description: "Hide presence if you have any other presence",
         type: OptionType.BOOLEAN,
         default: false,
+        ifUnreadable: true,
     },
     statusName: {
         description: "Custom status text. You can use the following variables: {artist} | {album} | {title}",
@@ -458,6 +459,16 @@ export default definePlugin({
     tags: ["Activity", "Media"],
     searchTerms: ["lastfm", "LastFMRichPresence"],
     authors: [Devs.Rini, Devs.Ven, Devs.angelcube, Devs.RuiNtD, Devs.blahajZip, Devs.archeruwu],
+    privacy: [
+        { text: "Asks Last.fm or ListenBrainz what you listen to, by your user name there.",
+          contacts: ["ws.audioscrobbler.com", "api.listenbrainz.org"] },
+        { text: "With ListenBrainz, looks up your songs at MusicBrainz and the Cover Art Archive.",
+          contacts: ["musicbrainz.org", "coverartarchive.org"] },
+        { text: "Shows others the song you listen to as your activity." },
+    ],
+    security: [
+        { text: "Keeps your Last.fm key on this computer." },
+    ],
     requires: ["gateway.send"],
     requiresRestart: false,
 

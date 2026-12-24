@@ -13,6 +13,28 @@ union WlArgument { int32_t i; uint32_t u; const char* s; void* o; uint32_t n; Wl
 
 class HeldKeys {
 public:
+    // The wl_keyboards whose events come here, until gone() is told. False: no room for another.
+    bool listen(const void* keyboard) {
+        for (auto& k : keyboards_) if (k.load(std::memory_order_relaxed) == keyboard) return true;
+        for (auto& k : keyboards_) {
+            const void* free = nullptr;
+            if (k.compare_exchange_strong(free, keyboard)) return true;
+        }
+        return false;
+    }
+    // Any Wayland object is destroyed. A keyboard that goes away (unplugged, or its seat lost it) says no
+    // leave and no release: the keys held on it count as up, and the focus as gone. True: it was one.
+    bool gone(const void* object) {
+        if (!object) return false;
+        for (auto& k : keyboards_) {
+            const void* same = object;
+            if (k.load(std::memory_order_relaxed) != object || !k.compare_exchange_strong(same, nullptr)) continue;
+            focused_.store(false, std::memory_order_relaxed);
+            clear();
+            return true;
+        }
+        return false;
+    }
     // wl_keyboard's events by number: 0 keymap, 1 enter(serial, surface, keys), 2 leave(serial,
     // surface), 3 key(serial, time, key, state), 4 modifiers, 5 repeat_info.
     void event(uint32_t opcode, const WlArgument* args) {
@@ -58,6 +80,7 @@ private:
     std::atomic<int> mods_{0};
     std::atomic<uint32_t> group_{0};
     std::atomic<bool> focused_{false};
+    std::atomic<const void*> keyboards_[4] = {};   // one for each seat
 };
 
 // Which key events Phoenix doesn't get: a press that a plugin wants, and then that key's repeats and its

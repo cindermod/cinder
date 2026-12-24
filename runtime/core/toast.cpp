@@ -28,6 +28,7 @@ void modal_redraw_any();   // ui/modal.cpp
 #include <string>
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -86,7 +87,7 @@ bool toast_install(uint8_t* /*exe*/) {
         return false;
     }
     MH_STATUS st = MH_CreateHook(current, (void*)&hook_current, (void**)&g_current_orig);
-    if (st == MH_OK) st = MH_EnableHook(current);
+    if (st == MH_OK) st = cinder_enable_hook(current);
     vp_log("toast: hook %s", MH_StatusToString(st));
     if (st != MH_OK) g_show = nullptr;
     return st == MH_OK;

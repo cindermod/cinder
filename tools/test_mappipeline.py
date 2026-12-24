@@ -68,6 +68,26 @@ def test_gate_failures_make_experimental():
         assert m["status"] == "experimental" and "clips.exe" in m["checks"]["static"]
 
 
+def test_a_new_map_removes_what_the_last_one_did():
+    """From map to map for the same Discord, in the same folder or another; --restore ends it."""
+    with tempfile.TemporaryDirectory() as d:
+        stock, out, other = stock_folder(d), os.path.join(d, "out"), os.path.join(d, "other")
+        path, m = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan())
+        assert "removed" not in m and "gateway_peek" in m["symbols"]
+        lost = {**m, "symbols": {}, "missing": sorted([*m["missing"], "gateway_peek"]), "removed": ["gateway_peek"]}
+        write(path, json.dumps(lost).encode())
+        write(os.path.join(out, "canary-win-x64-2.0.101989.json"), json.dumps(
+            {**lost, "discord": {**m["discord"], "channel": "canary"}, "removed": ["row_message_id"], "made": m["made"] + 99}).encode())
+        for _ in range(2):                              # the second one from the first
+            _, m = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan())
+            assert m["removed"] == ["gateway_peek"] and "gateway_peek" in m["missing"] and not m["symbols"]
+            assert m["fields"] and m["status"] == "verified-static"
+        _, m = mp.make_map(stock, "stable", "0.36.0", other, scan=fake_scan(), before=[out, os.path.join(d, "none")])
+        assert m["removed"] == ["gateway_peek"]
+        _, m = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan(), restore=["gateway_peek"])
+        assert "removed" not in m and "gateway_peek" in m["symbols"] and "gateway_peek" not in m["missing"]
+
+
 def test_platform_and_signed_maps_are_refused():
     with tempfile.TemporaryDirectory() as d:
         stock, out = stock_folder(d), os.path.join(d, "out")
@@ -84,12 +104,12 @@ def test_sign():
         stock, out = stock_folder(d), os.path.join(d, "out")
         path, _ = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan())
         before = open(path, "rb").read()
-        password = "made-up test password"            # never the real key
-        pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
+        encoded = base64.b64encode(bytes(range(32))).decode()   # never the real key
+        pub = base64.b64encode(ed25519.public_key(bytes(range(32)))).decode()
         with pytest.raises(PermissionError):
-            mp.sign_file(path, "wrong", pub)
+            mp.sign_file(path, base64.b64encode(bytes(32)).decode(), pub)
         assert open(path, "rb").read() == before         # nothing written
-        signed = mp.sign_file(path, password, pub, unchecked=True)
+        signed = mp.sign_file(path, encoded, pub, unchecked=True)
         assert mp.pm.check_signature(json.load(open(path)), pub) and signed["signature"]
         assert json.load(open(os.path.join(out, "index.json")))["maps"][0]["signed"] is True
 
@@ -289,10 +309,10 @@ def test_status_local_map(tmp_path, monkeypatch):
     path, m = mp.make_map(stock_folder(root), "stable", "0.36.0", root, scan=fake_scan())
     target = m["discord"]
     assert mp.local_status(root, target) == "unsigned"
-    password = "test only"
-    pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
+    encoded = base64.b64encode(bytes(range(32))).decode()
+    pub = base64.b64encode(ed25519.public_key(bytes(range(32)))).decode()
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", pub)
-    signed = mp.sign_file(path, password, pub, unchecked=True)
+    signed = mp.sign_file(path, encoded, pub, unchecked=True)
     assert mp.local_status(root, target) == "signed"
     write(path, json.dumps({**signed, "status": "changed"}).encode())
     assert mp.local_status(root, target) == "invalid-signature"

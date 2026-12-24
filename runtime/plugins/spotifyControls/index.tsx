@@ -49,6 +49,11 @@ export default definePlugin({
     description: "Adds a Spotify player above the account panel",
     tags: ["Media", "Activity"],
     authors: [Devs.Ven, Devs.afn, Devs.KraXen72, Devs.Av32000, Devs.nin0dev],
+    privacy: [
+        { text: "Uses your Spotify connection in Discord to ask Spotify what you play and to control it.",
+          contacts: ["api.spotify.com"] },
+    ],
+    security: [],
     requires: ["signin", "slot.account"],
     settings,
 

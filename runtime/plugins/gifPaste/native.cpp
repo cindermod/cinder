@@ -33,6 +33,7 @@
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/hook_batch.h"
 
 
 namespace {
@@ -57,7 +58,7 @@ bool start() {
     uint8_t* fn = cinder_symbol_opt("gif_picker_chat_pick");
     if (!fn) { vp_log("GifPaste: GIF pick handler not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&pick_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("GifPaste: GIF pick hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
     return st == MH_OK;
 }

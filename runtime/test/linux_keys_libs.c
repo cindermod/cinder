@@ -15,6 +15,7 @@ int wl_proxy_add_dispatcher(struct proxy* p, void* dispatcher, const void* impl,
     p->data = data;
     return 0;
 }
+void wl_proxy_destroy(struct proxy* p) { p->cls = "destroyed"; p->dispatcher = NULL; }
 #endif
 
 #ifdef XCB

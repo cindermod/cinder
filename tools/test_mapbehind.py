@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import types
 
@@ -241,16 +242,26 @@ def test_a_draft_only_looks_at_what_users_get(tmp_path, capsys, monkeypatch, whe
     assert e.value.code == 2 and "--maps is for a dry run" in err and mapapply.DEFAULT_MAP_BASE in err
 
 
-def run_main(monkeypatch, tmp_path, rows, *more):
+def run_main(monkeypatch, tmp_path, rows, *more, signed=lambda *a: None):
     """release.main with everything but the map check stood in for. Returns (exit code, whether a draft was made)."""
     drafts, plan = [], {"assets": [{"name": n} for n in WIN], "version": "0.60.0"}
     monkeypatch.setenv("GITHUB_TOKEN", "made_up")
-    for name, stand_in in (("default_branch", lambda *a: "main"), ("build", lambda a: plan), ("print_plan", lambda *a: None),
-                           ("override_problems", lambda a: []), ("local_problems", lambda *a: []), ("remote_problems", lambda *a: []),
+    for name, stand_in in (("fetch_release_branch", lambda *a: "main"), ("build", lambda a: plan), ("print_plan", lambda *a: None),
+                           ("override_problems", lambda a: []), ("use_signed_options", lambda a: None), ("add_signed", signed), ("local_problems", lambda *a: []), ("remote_problems", lambda *a: []),
                            ("make_draft", lambda *a: drafts.append(1) or ({"html_url": "made-up"}, []))):
         monkeypatch.setattr(release, name, stand_in)
     monkeypatch.setattr(mb, "check", lambda *a: rows)
+    if "--draft" in more:
+        more += ("--signed", "made-up", "--tested", "made-up")
     return release.main(["--dist", str(tmp_path), *more]), bool(drafts)
+
+
+@pytest.mark.parametrize("error", release.SIGNED_ERRORS)
+def test_no_draft_when_the_signed_folder_fails_its_second_check(monkeypatch, tmp_path, capsys, error):
+    def signed(*a):
+        raise subprocess.CalledProcessError(1, "git") if error is subprocess.SubprocessError else error("made up")
+    assert run_main(monkeypatch, tmp_path, [], "--draft", signed=signed) == (1, False)
+    assert capsys.readouterr().err.startswith("error: ")
 
 
 def test_the_draft_itself(monkeypatch, tmp_path, capsys):

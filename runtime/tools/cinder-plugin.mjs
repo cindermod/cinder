@@ -107,6 +107,9 @@ export default definePlugin({
     name: "${name}",
     description: "Says hello when it starts.",
     authors: [{ name: ${JSON.stringify(author)}, id: 0n }],
+    // What it sends where, keeps or shows, and what weakens a protection: a sentence each, shown on its page.
+    privacy: [],
+    security: [],
     requires: ["toast"],   // what it can't do without: where a system has no toasts, Cinder says so on its page
     settings,
 

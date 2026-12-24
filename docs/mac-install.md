@@ -32,8 +32,9 @@ Stock Discord keeps working as before. Running stock and Cinder at the same time
 **Repair / Update** reinstalls Cinder.app and rebuilds the patched copy. **Uninstall** first gives
 Discord back everything "Open Cinder when Discord opens" took over (Dock tile, discord:// links,
 login item, the background watcher), then removes Cinder.app, its Dock entry and the patched
-copies. Settings, plugins and themes (`~/Library/Application Support/Cinder`) stay unless
-"Uninstall: also delete my settings" is ticked. Discord's own app files are never changed.
+copies. Settings, plugins, themes, plugin data and logs (`~/Library/Application Support/Cinder`) stay
+unless "Uninstall: also delete all data" is ticked. Then those go, and any other file in that folder still stays. Discord's
+own app files are never changed.
 
 ## How it works
 
@@ -309,8 +310,9 @@ Command line: `Cinder --takeover on|off|status [--app PATH]`. The watcher logs t
   supported yet, it offers stock Discord. The old copy stays until it is pruned.
 - Limitation: while you only ever open Cinder, nothing downloads Discord updates. Discord
   updates when stock Discord runs (with "Open Cinder when Discord opens" on: start Cinder with
-  Option held); Cinder picks the new build up on its next start. Windows works the same way (its
-  sign-in watcher only patches sooner, it does not download).
+  Option held); Cinder picks the new build up on its next start. On Windows it is the same for
+  Discord's own app, but Cinder says so when that stays behind, and it downloads newer builds itself when
+  its installer downloaded Discord.
 
 ## Building
 
@@ -337,7 +339,8 @@ anywhere.
                                      through LaunchServices, for ssh sessions; --takeover /
                                      --no-takeover: "Open Cinder when Discord opens" on / off,
                                      neither: as it was)
-    --uninstall [--yes] [--purge]    Uninstall (--purge: also settings)
+    --uninstall [--yes] [--purge]    Uninstall (--purge: also settings, plugins, themes, plugin
+                                     data and logs, without asking)
     --launch                         Start Cinder
 
 Variables named `CINDER_*` in the environment pass through `--launch` and the launcher to

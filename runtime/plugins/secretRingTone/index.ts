@@ -34,6 +34,8 @@ export default definePlugin({
     tags: ["Notifications", "Fun"],
     authors: [Devs.AndrewDLO, Devs.FieryFlames, Devs.RamziAH],
     requires: ["hook.SecretRingToneEnabler"],   // its native.cpp does the work
+    privacy: [],
+    security: [],
     settings,
 
     start() {

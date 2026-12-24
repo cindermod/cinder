@@ -1,5 +1,6 @@
 // Static hints about a plugin's code, its files in one piece (tools/plugin_bundle.mjs). Nothing of it is evaluated.
 import { transformSync } from "esbuild";
+import { FIELDS } from "../plugin_notes.mjs";
 
 // Let the same parser as the build remove comments, types and JSX. Lower template literals so
 // their expressions count as code but the text does not. Keep groups together when splitting on
@@ -141,6 +142,21 @@ const isSyntaxError = e => Array.isArray(e?.errors) && e.errors.some(x => x?.loc
 export function diagnose(source, loader, parse = transformSync, elsewhere = []) {
     try { return hints(source, loader, parse, elsewhere); }
     catch (e) { return isSyntaxError(e) ? [] : unavailable(String(e?.message ?? e).split("\n")[0]); }
+}
+
+// The lists every plugin that comes with Cinder has (tools/plugin_notes.mjs). Without them a user's own plugin runs
+// as well, but its page says that it doesn't tell what it does with data.
+export function missingNotes(source, loader) {
+    let all;
+    try { all = groups(source, loader, transformSync); } catch { return []; }   // (diagnose() or the build says why)
+    for (const list of all) for (let i = 0; i < list.length; i++) {
+        const args = list[i + 1];
+        if (list[i] !== "definePlugin" || args?.open !== "(" || args[0]?.open !== "{") continue;
+        const plugin = fields(args[0]), missing = FIELDS.filter(f => !plugin.has(f));
+        if (missing.length && !plugin.has("...")) return [{ code: "missing-notes",
+            message: `Add ${missing.join(" and ")} to definePlugin: what the plugin sends, keeps or weakens, or an empty list. See "Privacy and security notes" in docs/writing-plugins.md.` }];
+    }
+    return [];
 }
 
 function hints(source, loader, parse, elsewhere) {

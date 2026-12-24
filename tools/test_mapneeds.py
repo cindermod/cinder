@@ -139,10 +139,10 @@ def test_the_values_are_the_runtimes_own():
     buffers = {n: int(size, 16) for n, size in re.findall(r"struct alignas\(16\) (\w+Buf) \{ uint8_t b\[(0x\w+)\]", text)}
     dims = re.findall(r'\{"(ui_\w+)", &\w+, (?:sizeof\((\w+)\)|(0x\w+))\}', text.split("bool win_dims()")[1].split("for (const Dim& d : dims)")[0])
     assert len(dims) == 8 and {n: range(1, (buffers[b] if b else int(most, 16)) + 1) for n, b, most in dims} == \
-        {n: r for n, r in takes.items() if n.startswith("ui_") and n != "ui_style_box"}
+        {n: r for n, r in takes.items() if n.startswith("ui_") and n not in ("ui_style_box", "ui_text_input_size")}
     assert "if (box < 0x100 || box >= 0x1000 || box % 8)" in text and takes["ui_style_box"] == range(0x100, 0x1000, 8)
     assert "if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton)" in text
-    assert "if (kSelectSlot + 16 > kSelect) no_dropdowns(" in text
+    assert "if (kSelectSlot + 16 > kSelect) no_dropdowns(" in text      # (without it the pages stay, but a map should have all of it)
     with open(os.path.join(RUNTIME, "core", "inline_icons.cpp"), encoding="utf-8") as src:
         assert "if (rs < 0x20 || rs > 0x80 || rs % 8)" in src.read() and takes["text_run_size"] == range(0x20, 0x81, 8)
 
@@ -173,17 +173,18 @@ def test_a_new_lookup_cant_hide():
 
 # as on 2.0.101989
 SIZES = {"ui_style_box": 0x448, "ui_switch_size": 0x260, "ui_switch_inner": 0x1f0, "ui_switch_slot": 0x248, "ui_button_size": 0x360, "ui_button_slot": 0x2e8,
-         "ui_select_size": 0x478, "ui_select_slot": 0x3a0, "ui_select_option_size": 0x138, "text_run_size": 0x40, "rest_opts_size": 0x2b8}
+         "ui_select_size": 0x478, "ui_select_slot": 0x3a0, "ui_select_option_size": 0x138, "text_run_size": 0x40, "rest_opts_size": 0x2b8,
+         "ui_text_input_size": 0x310}
 
 
 def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000", status="verified-static"):
-    """A map with every must-have: of alternatives the last one."""
+    """A map with every must-have: of alternatives the last one that every Cinder knows."""
     m = {"format": 1, "status": status, "discord": {"build": build, "platform": system[0], "arch": system[1], "channel": channel},
          "cinder_min": "0.39.0", "files": {}, "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {"static": "static gate passed: x"},
          "signature": None}
     for needs in mn.NEEDS[system].values():
         for need in needs.split():
-            for n in need.replace("?", "+").split("|")[-1].split("+"):
+            for n in [x for x in need.replace("?", "+").split("|") if x not in mn.SINCE_SYMBOL.get(system, {})][-1].split("+"):
                 if n not in without:
                     m["fields" if n[0] == "#" else "symbols"][n.lstrip("#")] = \
                         SIZES.get(n[1:], 8) if n[0] == "#" else {"rva": "0x1000", "head": "00" * 16}
@@ -236,17 +237,92 @@ def test_one_of_two_ways_is_enough(allow):
 
 
 def test_the_values_of_a_request(allow):
-    for system in mn.NEEDS:
+    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
         m = a_map(system)
         for size in (0x2a0, 0x2b8):
             m["fields"]["rest_opts_size"] = size
             assert mn.missing(m) == {}
-        for size, said in ((0x2c8, "doesn't take 0x2c8, it knows 0x2a0 and 0x2b8"), ("0x2b8", "doesn't take '0x2b8'"), ([], "doesn't take []")):
+        for size, said in ((0x2c8, f"doesn't take 0x2c8, it knows {sizes}"), ("0x2b8", "doesn't take '0x2b8'"), ([], "doesn't take []")):
             m["fields"]["rest_opts_size"] = size
             assert set(mn.missing(m)) == {"requests"} and said in mn.why_not(m)
-    with open(os.path.join(RUNTIME, "core", "rest.cpp"), encoding="utf-8") as f:
-        known = re.search(r"kOptsOld = (0x\w+), kOptsNew = (0x\w+);", f.read())
-    assert mn.REQUEST_SIZES["rest_opts_size"] == (int(known[1], 16), int(known[2], 16)), "the runtime knows other sizes now"
+    m["fields"]["rest_opts_size"] = 0x2e0                                        # still the Mac: its runtime doesn't know it
+    assert set(mn.missing(m)) == {"requests"} and "doesn't take 0x2e0" in mn.why_not(m)
+    with open(os.path.join(RUNTIME, "core", "request_opts.h"), encoding="utf-8") as f:
+        known = [int(x, 16) for x in re.findall(r"^constexpr size_t k\w+ = (0x\w+);", f.read(), re.M)]
+    assert mn.TAKES["win", "x64"]["rest_opts_size"] == tuple(known), "the runtime knows other sizes now"
+
+
+def test_a_new_value_needs_the_cinder_that_knows_it(allow, monkeypatch):
+    m = a_map()
+    m["fields"]["rest_opts_size"] = 0x2e0
+    monkeypatch.setitem(mn.SINCE, ("win", "x64"), {("rest_opts_size", 0x2e0): None})
+    m["cinder_min"] = "9999.0.0"
+    assert set(mn.missing(m)) == {"requests"} and "no released Cinder takes 0x2e0 yet" in mn.why_not(m)
+    monkeypatch.setitem(mn.SINCE, ("win", "x64"), {("rest_opts_size", 0x2e0): "0.98.0"})
+    for least in ("0.39.0", "0.97.9", "0.9.99", "0.98", "", None, 98, "0.98.0+x"):
+        m["cinder_min"] = least
+        assert set(mn.missing(m)) == {"requests"} and "only Cinder 0.98.0 and later take 0x2e0" in mn.why_not(m), least
+    for least in ("0.98.0", "0.98.1", "0.100.0", "1.0.0"):
+        m["cinder_min"] = least
+        assert mn.missing(m) == {}, least
+    m["cinder_min"], m["fields"]["rest_opts_size"] = "0.39.0", 0x2b8
+    assert mn.missing(m) == {}
+
+
+def test_the_first_cinder_with_canarys_request_options(allow):
+    m = a_map(channel="canary")
+    m["fields"]["rest_opts_size"], m["cinder_min"] = 0x2e0, "0.95.9"
+    assert set(mn.missing(m)) == {"requests"} and "only Cinder 0.96.0 and later take 0x2e0, and the map's cinder_min is 0.95.9" in mn.why_not(m)
+    m["cinder_min"] = "0.96.0"
+    assert mn.missing(m) == {} and mn.why_not(m) is None
+
+
+def test_the_first_cinder_with_canarys_text_input(allow):
+    # an older Cinder ignores the field and takes 0x310 bytes for a TextInput of 0x328
+    m = a_map(channel="canary")
+    m["fields"]["ui_text_input_size"], m["cinder_min"] = 0x328, "0.95.9"
+    assert set(mn.missing(m)) == {"plugins"} and "only Cinder 0.96.0 and later take 0x328, and the map's cinder_min is 0.95.9" in mn.why_not(m)
+    m["cinder_min"] = "0.96.0"
+    assert mn.missing(m) == {} and mn.why_not(m) is None
+
+
+def test_each_new_value_is_one_the_runtime_takes():
+    for system, values in mn.SINCE.items():
+        for (field, value), since in values.items():
+            assert value in mn.TAKES[system][field] and (since is None or mn._version(since)), (field, value)
+    for system, symbols in mn.SINCE_SYMBOL.items():
+        asks = names(" ".join(mn.NEEDS[system].values()))
+        assert all(n in asks and (since is None or mn._version(since)) for n, since in symbols.items())
+
+
+def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
+    old, new = "settings_page_dispatch", "settings_page_dispatch_closure"
+    m = a_map(channel="canary")
+    assert old in m["symbols"] and new not in m["symbols"] and mn.missing(m) == {}
+    head = m["symbols"].pop(old)
+    assert mn.missing(m)["settings"].names == [old]                              # neither
+    m["symbols"][new], m["cinder_min"] = head, "9999.0.0"
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: None})
+    assert mn.missing(m)["settings"].names == [f"{new} (no released Cinder takes it yet)"]
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: "0.98.0"})
+    assert mn.missing(m) == {}
+    m["cinder_min"] = "0.97.9"
+    assert "only Cinder 0.98.0 and later take it, and the map's cinder_min is 0.97.9" in (mn.why_not(m) or "")
+    m["symbols"][old] = head
+    assert mn.missing(m) == {}
+
+
+def test_the_new_design_of_the_notice_bar(allow):
+    old, new = "message_notice_new", "global_banner_new"
+    m = a_map(channel="canary")
+    head = m["symbols"][old]
+    assert mn.missing(m) == {}                                                   # only the old one, as every Cinder knows it
+    m["symbols"][new] = head
+    assert mn.missing(m) == {}                                                   # both: 0.96.0 takes it too
+    del m["symbols"][old]
+    assert mn.missing(m)["notices"].names == [f"{new} (no released Cinder takes it yet)"]
+    del m["symbols"][new]
+    assert "notices" in mn.missing(m)
 
 
 @pytest.mark.parametrize("field, value, said", [
@@ -262,6 +338,15 @@ def test_a_value_the_runtime_refuses_is_missing(allow, field, value, said):
     m["fields"][field] = value
     assert set(mn.missing(m)) == ({"text"} if field == "text_run_size" else {"pages", "version"} if field == "ui_style_box" else {"pages", "plugins"})
     assert said in mn.why_not(m)
+
+
+@pytest.mark.parametrize("value", [0, 0x320, 0x340])
+def test_a_text_input_the_finder_couldnt_prove(allow, value):
+    # 0 is what the patcher writes when it can't prove TextInput's size: only the text fields are lost
+    m = a_map()
+    m["fields"]["ui_text_input_size"] = value
+    assert set(mn.missing(m)) == {"plugins"}
+    assert "it knows 0x310 and 0x328" in mn.why_not(m)
 
 
 def test_the_tag_is_only_needed_with_its_hook(allow):
@@ -333,7 +418,7 @@ def test_make_map_calls_it_experimental(allow, tmp_path, monkeypatch):
             (tmp_path / "work" / "build.json").write_text("{}")
             return work
     monkeypatch.setattr(am.mp.mapplatforms, "adapter", lambda *a, **k: Plat())
-    monkeypatch.setattr(am.mp.pm, "build_map", lambda *a: a_map(without=lacks))
+    monkeypatch.setattr(am.mp.pm, "build_map", lambda *a, **k: a_map(without=lacks))
     monkeypatch.setattr(am.mp.pm, "write_debug", lambda *a: None)
     monkeypatch.setattr(am.mp, "static_gate", lambda *a: (True, "static gate passed: x"))
     _, m = am.mp.make_map(str(stock), "stable", "0.39.0", str(tmp_path / "out"), work=str(tmp_path / "work"))
@@ -452,6 +537,8 @@ def a_log(platform, without=(), more=()):
     ("NOT in: shown_notice_get @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "notices"}), ("NOT in: workspace_lookup @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "modals"}),
     ("NOT in: ui_site_settings_footer @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "version"}),
     ("NOT in: message_menu_item @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "menu"}), ("NOT in: rest_future_poll @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "requests"}),
+    ("NOT in: menu_emoji_click @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "emojimenu"}),
+    ("NOT in: channel_list_label @ +0x10: MH_ERROR_MEMORY_PROTECT", {"hooks", "voicerows"}),
     ("NOT in: gateway_parse_b @ +0x20: MH_ERROR_MEMORY_PROTECT; off again with them: gateway_parse_a @ +0x10", {"hooks", "gateway"})])
 def test_startcheck_a_hook_that_didnt_go_in(said, off):
     group = "hooks: batch Cinder: "
@@ -469,6 +556,16 @@ def test_startcheck_takes_only_the_last_start():
     assert startcheck.check(a_log("win") + "12:00:03.000 start: Cinder 1.0.0\n", "win")["hooks"][0] == "no word"
 
 
+@pytest.mark.parametrize("piece, said, feature", [
+    ("menus: emoji menu: ready", "menus: no plugin items in the emoji menu on this build (not found: menu_emoji_open, menu_emoji_click)", "emojimenu"),
+    ("channel list: name label hook ", "channel list: name label not found on this build, plugin names on voice rows off", "voicerows"),
+    ("channel list: name label hook ", "channel list: name label hook @ +0x10: MH_ERROR_UNSUPPORTED_FUNCTION", "voicerows")])
+def test_startcheck_names_what_the_newer_menus_lack(piece, said, feature):
+    found = startcheck.check(a_log("win", {piece}, (said,)), "win")
+    assert found.pop(feature) == ("off", said) and {state for state, _ in found.values()} == {"ready"}
+    assert startcheck.check(a_log("win", {piece}), "win")[feature][0] == "no word"
+
+
 def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
     new = a_log("win")
     old = "\n".join(x for x in new.splitlines() if "start: Cinder" not in x) + "\n"
@@ -480,6 +577,16 @@ def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
         assert startcheck.main([str(path), "--platform", "win"]) == 2 and said in capsys.readouterr().out
     path.write_text(old + new, encoding="utf-8")
     assert startcheck.main([str(path), "--platform", "win"]) == 0
+
+
+def test_startcheck_either_settings_loader():
+    old, new = "settings_page_dispatch", "settings_page_dispatch_closure"
+    piece = f"hook {old}"                       # (a_log writes the first of the two)
+    pages = lambda *said: (startcheck.check(a_log("win", {piece}, said), "win") or {})["pages"][0]
+    for name in (old, new):
+        assert pages(f"hook {name} @ +0x10: MH_OK (queued)") == "ready"
+        assert pages(f"hook {name} @ +0x10: MH_ERROR_MEMORY_PROTECT") == "off"
+    assert pages() == "no word"
 
 
 def test_startcheck_the_plugins_code():
@@ -531,7 +638,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway"} if platform == "win" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)
@@ -544,3 +651,18 @@ def test_startcheck_knows_the_runtimes_lines():
             for piece in off:
                 if piece != "site settings_footer" and piece not in SOON:   # "ui: site %s not found on this build"; the Mac says it soon
                     assert piece in logged, f"{platform}: nothing logs {piece!r}"
+
+
+def test_startcheck_reads_the_old_log_only_without_a_new_one(tmp_path, capsys):
+    """An update leaves vpcore.log (the log's name before 1.0.0) where it is: it is read while there is no cindercore.log."""
+    new, old = a_log("win"), "12:00:00.001 x\n"
+    (tmp_path / "vpcore.log").write_text(new, encoding="utf-8")
+    for given in (tmp_path, tmp_path / "cindercore.log"):
+        assert startcheck.log_path(str(given)) == str(tmp_path / "vpcore.log")
+        assert startcheck.main([str(given), "--platform", "win"]) == 0
+    (tmp_path / "vpcore.log").write_text(old, encoding="utf-8")
+    (tmp_path / "cindercore.log").write_text(new, encoding="utf-8")
+    assert startcheck.log_path(str(tmp_path)) == str(tmp_path / "cindercore.log")
+    assert startcheck.main([str(tmp_path), "--platform", "win"]) == 0
+    assert startcheck.log_path(str(tmp_path / "vpcore.log")) == str(tmp_path / "vpcore.log")
+    capsys.readouterr()

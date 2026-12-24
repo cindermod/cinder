@@ -26,10 +26,10 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
 timers.length = 0;
 C.setSelected("c1", "g1");
 check("hoisted roles with a colour", wanted(), { headers: ["Mods"] });
-// (the plugin makes its lists in a timer, and says "?", not known yet, until then)
-check("the first paint is told: not known yet", C.userColor("roleHeader", "", "", "Mods"), "?");
+// By hand, outside of painting: the plugin makes its lists in a timer, and says "?", not known yet, until then.
+check("which it colours: not before its list is made", C.userColor("roleHeader", "", "", "Mods"), "?");
 while (timers.length) timers.shift()();
-check("which it colours", C.userColor("roleHeader", "", "", "Mods"), String(0xabcdef));
+check("then it has the colour", C.userColor("roleHeader", "", "", "Mods"), String(0xabcdef));
 stored.set("RoleColorEverywhere.memberList", false);
 check("none with that setting off", wanted(), { headers: [] });
 stored.delete("RoleColorEverywhere.memberList");

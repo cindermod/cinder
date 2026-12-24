@@ -27,6 +27,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -82,9 +83,9 @@ bool start() {
     }
     g_volume_slider_ret = ret;
     MH_STATUS a = MH_CreateHook(slider, (void*)&slider_hook, (void**)&g_slider);
-    if (a == MH_OK) a = MH_EnableHook(slider);
+    if (a == MH_OK) a = cinder_enable_hook(slider);
     MH_STATUS b = MH_CreateHook(curve, (void*)&curve_hook, (void**)&g_curve);
-    if (b == MH_OK) b = MH_EnableHook(curve);
+    if (b == MH_OK) b = cinder_enable_hook(curve);
     vp_log("VolumeBooster: slider hook %s, curve hook %s", MH_StatusToString(a), MH_StatusToString(b));
     return a == MH_OK || b == MH_OK;
 }

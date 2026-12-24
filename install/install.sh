@@ -110,6 +110,8 @@ Cinder installer (Linux and macOS) for Discord plugins
   --mode replace     launch Discord with Cinder from the menu, discord:// links or the `discord` command.
                      On macOS this applies to the Dock, links and login item.
   --mode alongside   open Cinder separately and keep your usual Discord shortcuts
+                     Without --mode: macOS asks; Linux takes alongside when a regular Discord app is
+                     installed and replace otherwise; a reinstall keeps what you had.
   --yes              no questions (defaults), --verbose every command, --dry-run change nothing
   --window           use the Linux graphical installer (zenity) without a terminal
   CINDER_BASE_URL    where releases come from (now: see the top of this script)
@@ -223,7 +225,7 @@ log_start() {
    head -c 4096 "$1" 2>/dev/null | tr -d '\000\r' | LC_ALL=C awk -v name="${1##*/}" -v note="$log_note" '
       BEGIN { d = "[0-9]"; dd = d d; day = dd dd "-" dd "-" dd; time = dd ":" dd ":" dd
               launcher = "^" day " " time "," dd d " "
-              shape = name ~ /^(vpcore|cinder)[.]/ ? "^" time "[.]" dd d " " : name ~ /^install[.]/ ? "^===== " day "T" time "  install[.]" : launcher }
+              shape = name ~ /^(cindercore|vpcore|cinder)[.]/ ? "^" time "[.]" dd d " " : name ~ /^install[.]/ ? "^===== " day "T" time "  install[.]" : launcher }
       NR == 1 { sub(/^\357\273\277/, "") }
       /^[ \t]*$/ { next }
       !seen { seen = 1
@@ -235,7 +237,7 @@ log_start() {
 }
 restart_old_logs() {
    [ -O "$1" ] || return 0
-   for old_log in vpcore cinder launcher redirect install; do
+   for old_log in cindercore vpcore cinder launcher redirect install; do
       for old_log in "$1/$old_log.log" "$1/$old_log.log.1"; do
          [ -s "$old_log" ] && plain_log "$old_log" || continue
          [ "$(log_start "$old_log")" != older ] || first_line | put_log "$old_log"
@@ -2412,7 +2414,7 @@ source_fallback() {
       say "  This is a Cinder checkout: build from source with"
       say "    sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $phoenix_arg}"
    else
-      say "  To build it from source: git clone --recursive https://github.com/cindermod/cinder"
+      say "  To build it from source: git clone --recursive --branch main https://github.com/cindermod/cinder"
       say "  then run ./install-linux.sh in it (needs g++, node 18+, Python 3.9+, git)."
    fi
 }
@@ -2854,7 +2856,7 @@ do_uninstall() {
    section "Done"
    box "Cinder is uninstalled${dry_run:+ (dry run: nothing changed)}" \
       "Discord's own files were never changed." \
-      "$([ -n "$purge" ] && echo "Settings and plugins were deleted." || echo "Settings and plugins stay in $(tilde "$state_dir")")" \
+      "$(data_note)" \
       "$([ -z "$prev_owned" ] || [ -n "$remove_owned" ] || phoenix_stays)"
    # files Cinder did not put into its own folders (linux.py remove_folder leaves them)
    if [ "$os" = linux ] && [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
@@ -2865,6 +2867,17 @@ do_uninstall() {
 
 # (nothing for one that somebody deleted by hand)
 phoenix_stays() { [ ! -d "$prev_owned" ] || printf '%s' "Discord's app that Cinder downloaded stays in $(tilde "$prev_owned")."; }
+
+# data_note: what happened to the user's data, looked at and not assumed: without linux.py or Cinder.app
+# there is nobody left who deletes it.
+data_note() {
+   if [ -z "$purge" ]; then echo "Settings and plugins stay in $(tilde "$state_dir")"; return; fi
+   if [ -n "$dry_run" ]; then echo "A real run would also delete settings, plugins, themes and logs."; return; fi
+   for dn in settings.json datastore.json userplugins themes; do
+      if there "$state_dir/$dn"; then echo "Settings and plugins are still in $(tilde "$state_dir"): delete that folder yourself."; return; fi
+   done
+   echo "Settings, plugins, themes and logs were deleted."
+}
 
 same_folder() { [ "$1" = "$2" ] || { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" && pwd -P)" = "$(cd "$2" && pwd -P)" ]; }; }
 
@@ -3097,7 +3110,8 @@ ask_unsupported() {
       say "$q"
       menu choice 1 "What now?" \
          "Update Discord, pause Cinder until it supports $t (recommended)" \
-         "Skip this Discord update for now (keep Discord ${current:-as it is} with Cinder)" \
+         "$(if [ -n "$phx_owned" ]; then echo "Skip this Discord update for now (keep Discord ${current:-as it is} with Cinder)"
+            else echo "Skip: leave Cinder on (Discord can still update itself)"; fi)" \
          "Update Discord and uninstall Cinder"
    fi
    case $choice in
@@ -3213,7 +3227,7 @@ gui_choice() {
       r=$(osascript -e "button returned of (display dialog \"$1
 
 Pause: Discord updates and runs without Cinder until Cinder supports it.
-Skip: keep this Discord with Cinder for now.
+Skip: Cinder stays on. Discord can still update itself.
 Uninstall: remove Cinder.\" with title \"Cinder\" buttons {\"$c\", \"$b\", \"$a\"} default button \"$a\")" 2>/dev/null) || return 1
    elif need zenity && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "$dry_run" ]; then
       r=$(zenity --list --radiolist --title=Cinder --text="$1" --column= --column=Choice TRUE "$a" FALSE "$b" FALSE "$c" 2>/dev/null) || return 1

@@ -1,0 +1,241 @@
+# Every change: type checks and linters (only new findings count), and the tests that the changed files can affect
+# (tools/checks.py; the same command works on your computer). Everything else runs every night: nightly.yml.
+# "checks" at the end is the only job the branch rules ask for. It always reports, so nothing waits for a job that never ran.
+#
+# A pull request from a fork runs this with a read-only token and without secrets. There are no secrets here at all, and there
+# must never be: logs and artifacts are public. Never use pull_request_target. Actions: only GitHub's own, by full commit.
+name: checks
+
+on:
+  pull_request:
+    branches: [main, develop]
+    types: [opened, synchronize, reopened, edited]   # edited: another base branch or title needs a new answer, see below
+  push:
+    branches: [main, develop]  # the merge itself: two changes that were fine alone can break each other
+
+permissions:
+  contents: read
+
+# When only the description of a pull request changed, nothing is checked again. That run must not stop one that is going on (so it has
+# a group of its own), and it must not answer for it: its last job isn't called "checks". test_checks.py wants the same condition everywhere.
+concurrency:
+  group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # The branch this change goes to. Only ever used as "$BASE": a branch can have any name.
+  BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  lint:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Commit titles and private details
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node tools/commit-title.mjs "$PR_TITLE"
+          node tools/commit-title.mjs --range "$BASE..$HEAD_SHA"
+          node tools/private-check.mjs --range "$BASE..$HEAD_SHA"
+      - name: Install the tools
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/lint
+          python -m pip install --disable-pip-version-check --require-hashes -r tools/lint/requirements.txt
+      - name: Type checks and linters
+        run: python tools/lint.py --base "$BASE"
+
+  linux:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26   # url_test compares with node's own URL: older nodes differ (^ in paths)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Which tests, and what is left out
+        id: pick
+        run: python tools/checks.py pick --base "$BASE" --list
+      - name: Install packages
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+          sudo sysctl -w vm.mmap_rnd_bits=28   # ASan's shadow memory doesn't fit the runner's 32 bits
+          # clang++: sehlint_test. libcurl and libwebp: fetch_test and linux_image_test load them as Cinder does.
+          if ! command -v clang++ || ! ldconfig -p | grep 'libcurl\.so\.4 ' || ! ldconfig -p | grep 'libwebp\.so\.7 '; then
+            sudo apt-get update -q && sudo apt-get install -y -q clang libcurl4t64 libwebp7
+          fi
+      - name: The runtime builds   # first: some C++ tests link what it made
+        if: steps.pick.outputs.build == 'true'
+        run: sh runtime/build.sh
+      - name: JS, Python, Linux and scanner tests   # --within: it stops and lists what failed before the job's limit does
+        run: python tools/checks.py run --base "$BASE" --only js,py,sh,cargo --within 30
+      - name: Dry runs of install.sh
+        run: |
+          python install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
+          sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
+
+  windows-python:      # side by side with windows-native: together they take longer than one job should
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }   # pwsh only looks at the last command
+          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: The Python tests that differ on Windows
+        run: python tools/checks.py run --base $env:BASE --only py --windows-py --within 37
+
+  windows-native:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }   # pwsh only looks at the last command
+          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Does the runtime have to be built?
+        id: pick
+        run: python tools/checks.py pick --base $env:BASE --only native,ps1
+      - name: The runtime builds
+        if: steps.pick.outputs.build == 'true'
+        shell: cmd
+        run: runtime\build.cmd
+      - name: Native tests and installer tests
+        run: python tools/checks.py run --base $env:BASE --only native,ps1 --within 32
+
+  windows-install:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Did install.ps1 change, or what its dry runs need?
+        id: pick
+        run: python tools/checks.py pick --base $env:BASE --only ps1
+      - name: Install packages
+        if: steps.pick.outputs.install != 'false'      # without an answer they run
+        run: python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+      - name: Dry runs of install.ps1 with PowerShell 7 and with Windows' own
+        if: steps.pick.outputs.install != 'false'
+        run: |
+          $fixtures = Join-Path $env:RUNNER_TEMP 'install-fixtures'
+          python install/tests/make_fixtures.py $fixtures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bad = 0
+          foreach ($shell in 'pwsh', 'powershell.exe') {   # both, also when the first one finds something
+            pwsh -NoProfile -File install/tests/run_windows.ps1 -Fixtures $fixtures -Shell $shell -Quiet
+            if ($LASTEXITCODE) { $bad = 1 }
+          }
+          exit $bad
+
+  website:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Which of its tests
+        id: pick
+        run: python3 tools/checks.py pick --base "$BASE" --only website
+      - name: Install packages
+        if: steps.pick.outputs.website == 'true'
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools   # its examples are built with Cinder's own tools
+          npm ci --ignore-scripts --no-audit --no-fund --prefix website
+      - name: Its tests and examples
+        if: steps.pick.outputs.website == 'true'
+        run: python3 tools/checks.py run --base "$BASE" --only website --within 8
+      - name: It builds
+        if: steps.pick.outputs.website == 'true'
+        run: |
+          cd website
+          npm run build
+          python3 check_export.py
+
+  checks:
+    name: ${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && 'only the description changed' || 'checks' }}
+    if: always()
+    needs: [lint, linux, windows-python, windows-native, windows-install, website]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job above has passed
+        if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = "success success success success success success" ]

@@ -22,6 +22,8 @@ export default definePlugin({
     description: "Never hide image links in messages, even if it's the only content",
     tags: ["Media", "Appearance"],
     authors: [Devs.Kyuuhachi, Devs.Sqaaakoi],
+    privacy: [],
+    security: [],
 
     // For hosts that ask for it as a value: phones. On desktop native.cpp does it.
     choices: { "messages.imageLink": "show" },

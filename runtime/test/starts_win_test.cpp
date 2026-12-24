@@ -1,5 +1,5 @@
 // core/starts.cpp with real processes: which way of ending counts as a bad start. Built twice by
-// test/starts_win_test.cmd: as the library (CINDER_LIB, in place of vpcore.dll) and as the program
+// test/starts_win_test.cmd: as the library (CINDER_LIB, in place of cindercore.dll) and as the program
 // that loads it (in place of Discord.exe). Everything is in a folder of its own; no window opens.
 #include <windows.h>
 #include <cstdio>

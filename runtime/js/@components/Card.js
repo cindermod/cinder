@@ -11,6 +11,7 @@ const BG = {
     danger: "var(--background-feedback-mod-critical, #3d2629)", success: "var(--background-feedback-mod-positive, #263b2c)",
     brand: "var(--background-mod-normal, #2c2f4d)",
 };
+/** @param {{ variant?: string, defaultPadding?: boolean, children?: any, style?: Record<string, any>, [prop: string]: any }} props */
 export function Card({ variant = "normal", defaultPadding, children, style, ...rest }) {
     return C.h("div", { ...rest, style: { background: BG[variant] ?? BG.normal, borderRadius: 8, ...(defaultPadding ? { padding: 16 } : {}), ...style } }, children);
 }

@@ -12,27 +12,28 @@
   <a href="PROGRESS.md">Plugins</a> &nbsp; · &nbsp;
   <a href="docs/writing-plugins.md">Develop</a> &nbsp; · &nbsp;
   <a href="https://cinder.inimi.dev/">Website</a> &nbsp; · &nbsp;
-  <a href="https://discord.gg/qjFwxh7JRA">Discord</a>
+  <a href="https://discord.gg/qjFwxh7JRA">Discord</a> &nbsp; · &nbsp;
+  <a href="#contact">Contact</a>
 </p>
 
 ## Get Cinder
 
-**Cinder is in testing. No public release is available yet.** You can build it from source
-if you have access to Phoenix, or [follow releases](https://github.com/cindermod/cinder/releases)
-and wait for the first installer.
+**Cinder is in testing.** The [install guide](https://cinder.inimi.dev/install) says which release is out.
+You can also build it from source if you have access to Phoenix, and
+[follow releases](https://github.com/cindermod/cinder/releases) on GitHub.
 
 | Build from source | What works today |
 | --- | --- |
-| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. Themes don’t work yet on Phoenix 2.0.101989, the newest version. |
+| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. |
 | [Linux x86-64](docs/development.md#linux) | Plugins, themes, menus, slash commands, message decorations and keyboard shortcuts work. LoadingQuotes and replacing Discord's own icons don't yet. [Every plugin on Linux](docs/linux-status.md). |
 | [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
 Windows ARM64, iOS and Android have no installable builds on this branch.
 
 <details>
-<summary><strong>Installer commands for the first release</strong> · Not available yet</summary>
+<summary><strong>Installer commands</strong></summary>
 
-Wait until the [install guide](https://cinder.inimi.dev/install) announces the first release.
+They work as soon as the [install guide](https://cinder.inimi.dev/install) shows a release for your system.
 These commands download and run an installer. You can read the [PowerShell](install/install.ps1)
 and [shell](install/install.sh) scripts first.
 
@@ -69,10 +70,10 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 - **FavoriteEmojiFirst** puts your favorites at the top when you type `:`.
 
 On Windows and Linux, try [a small JSON theme](docs/themes.md) and switch it on
-in **Cinder Settings → Themes**. On Windows, themes don’t work yet on Phoenix 2.0.101989.
+in **Cinder Settings → Themes**.
 
-The [progress table](PROGRESS.md) covers 197 plugins and features. It counts 86 as done,
-9 built into Cinder and 46 with partial support. These ratings refer to Windows unless a row says otherwise.
+The [progress table](PROGRESS.md) covers 202 plugins and features. It counts 91 as done,
+9 built into Cinder and 47 with partial support. These ratings refer to Windows unless a row says otherwise.
 Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 
 ## Keep regular Discord handy
@@ -80,14 +81,14 @@ Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 Cinder leaves the original Discord app files in place. On Windows and macOS it runs a
 separate copy. On Linux it loads Cinder when you start Discord through the launcher.
 
-Discord opens Phoenix to some accounts only. On Windows, `install.ps1` changes that check in Cinder’s copy, on the
-versions the patch was made for. `-Gate Leave` leaves it as it is. [SECURITY.md](SECURITY.md) has the details.
+Discord opens Phoenix to some accounts only. On Windows, both installers change that check in Cinder’s copy, on the
+versions the patch was made for. You can turn that off: a checkbox in the installer window, a question or `-Gate Leave` in `install.ps1`. [SECURITY.md](SECURITY.md) has the details.
 
 For a source build, the Windows launcher gives you a separate way to open Cinder.
 On Linux, use `./install-linux.sh --desktop-id none` to leave your current menu entry
 and links alone. On Mac, clear **Open Cinder when Discord opens** to keep both choices.
 
-The release scripts will offer **Alongside** for separate shortcuts or **Replace** to
+The release scripts offer **Alongside** for separate shortcuts or **Replace** to
 start Cinder from Discord’s shortcut. [Compare startup options](docs/install.md#which-shortcut-should-i-use).
 
 To switch back, quit Cinder and use the uninstall option for your setup.
@@ -107,14 +108,25 @@ translation provider. Only install plugins you trust.
 
 Cinder has no usage tracking of its own. Before you turn on any plugin, it contacts:
 
-- `cinder.inimi.dev/dl` for new Cinder versions: every 6 hours on Windows and Linux, and on a Mac when Discord has
-  updated. Turn the regular check off in the Updater plugin’s settings, or with `cinder --updates off` on Linux.
+- `cinder.inimi.dev/dl` for new Cinder versions: every 6 hours on Windows and Linux, and when Discord has updated.
+  A Mac only checks after a Discord update, and only if you installed Cinder with the shell command. On Linux,
+  `cinder --updates off` turns the 6-hour check off. On Windows, `"updates": "off"` in
+  `%LOCALAPPDATA%\Cinder\launcher.json` stops Cinder from looking for and installing new versions. It still reads the
+  release list every 6 hours, to see whether your version of Discord is known not to work with Cinder. The switch in
+  the Updater plugin’s settings only chooses between installing updates by itself and asking you first.
 - `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux. `CINDER_MAP_URL=off`
   turns it off.
-- Discord’s own download servers, when the installer looks for or downloads Phoenix.
+- Discord’s own download servers, when the installer looks for or downloads Phoenix. On Windows, Cinder also asks every
+  6 hours which version is the newest, or sooner when it got no answer or your version is too old.
+- GitHub, when you open the Windows installer window: it looks for a newer installer, and downloads it if you choose so.
+- PyPI, on Linux, only when the installer has to unpack Phoenix and finds nothing that can. It then gets Python’s `brotli`
+  package with pip, which also tells PyPI your Python version, system and processor type.
 
 These are plain downloads. The server sees your IP address, the name of the program and which file it asks for, and
 nothing about your account or messages.
+
+Plugins you turn on can contact other services. SpotifyControls and SpotifyShareCommands, for example, ask Spotify
+about what you play, with the Spotify account you connected to Discord.
 
 Cinder switches off Discord’s own crash reports in the copy or session it starts. The built-in NoTrack plugin removes
 most of Discord’s analytics. [SECURITY.md](SECURITY.md#what-cinder-contacts) has the details.
@@ -132,6 +144,8 @@ It reloads in Discord each time you save, and one more command checks it without
 For work on Cinder itself, start with the [repository tour and launcher guide](docs/development.md),
 [build and test instructions](docs/building.md) and [contribution guide](CONTRIBUTING.md).
 
+Using an AI? Point it to [AGENTS.md](AGENTS.md): what Cinder is, what is in scope and how to check the work.
+
 ## How it’s made
 
 Discord’s new client, Phoenix, is one huge native program with no public source code, and any update can move everything
@@ -144,8 +158,12 @@ work and what ships.
 Changes are reviewed by a separate agent that didn’t write them, and changes to the core are tested in a real Discord
 environment before they go in. The code is all here, so you can check it yourself.
 
-Found something we missed? [Open an issue](https://github.com/cindermod/cinder/issues) or tell us in our
-[Discord server](https://discord.gg/qjFwxh7JRA). For a security problem, [report it privately](SECURITY.md) instead.
+## Contact
+
+- **Discord:** join our [Discord server](https://discord.gg/qjFwxh7JRA) for questions, help and ideas.
+- **Email:** write to [contact@inimi.dev](mailto:contact@inimi.dev) if you’d rather not use Discord.
+- **Bugs:** [open an issue](https://github.com/cindermod/cinder/issues) or tell us in the Discord server.
+- **Security problems:** please [report them privately](SECURITY.md) instead.
 
 ## Credits and license
 

@@ -5,6 +5,8 @@
 // settings.json under plugins.<name>.<key>; "enabled" is the plugin toggle.
 // Each plugin lives in plugins/<name>/ with its definition in index.ts(x), as in Vencord; native
 // hooks go in native.cpp next to it (NativePatch below). JS plugins register here at startup.
+#include <optional>
+#include <string>
 #include <vector>
 #include "json.hpp"
 
@@ -24,7 +26,24 @@ struct PluginOption {
     bool multiline = false;                 // String only: edited in a multi-line box (Vencord's STRING multiline)
     std::vector<double> markers = {};       // Number from a SLIDER: -/+ step between these (sorted); empty = step 1
     bool unavailable = false;               // of Vencord's, but not on Cinder: always disabled, and its page says so
+    // What counts for a saved value that can't be this option's, where the default would show or send more than somebody
+    // may have wanted (definePluginSettings' ifUnreadable). Not set: the default.
+    std::optional<nlohmann::json> unreadable = {};
 };
+
+// Whether a saved value can be the option's. js/cinder.js (optionFits) says the same of what a plugin's own store
+// reads; test/odd_settings.json has the cases for both.
+inline bool option_fits(const PluginOption& o, const nlohmann::json& v) {
+    switch (o.type) {
+    case OptionType::Boolean: return v.is_boolean();
+    case OptionType::Number: return v.is_number();
+    case OptionType::String: return v.is_string();
+    case OptionType::Select:
+        for (const SelectChoice& c : o.choices) if (c.value == v) return true;
+        return o.choices.empty();
+    }
+    return true;
+}
 
 struct PluginDef {
     const char* name;
@@ -41,6 +60,12 @@ struct PluginDef {
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
     const char* note = nullptr;   // what of it doesn't work here, one line each, for its page; the rest does
+    bool file_name = false;   // a user plugin that has not run yet, or that names none: its name is its file's, which the log must not have
+    // One sentence each, from the plugin's `privacy` and `security`: the page shows them under the description.
+    std::vector<const char*> privacy, security;
+    // Set: a plugin of the user's own, and the line that says nobody at Cinder checked it (core/plugin_notes.h). It
+    // stands above the description, where nothing the plugin says can push it away.
+    const char* unchecked = nullptr;
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);
@@ -67,8 +92,9 @@ struct NativePatch {
     const char* feature;
     NativePatch(const char* plugin, bool (*install)(), bool portable = false, const char* feature = nullptr);
 };
-// Runs every registered NativePatch's install() (only the portable ones when portable_only).
-void cinder_install_native_patches(bool portable_only = false);
+// Runs every registered NativePatch's install() (only the portable ones when portable_only). Returns the
+// plugins whose native side waits for the checked build ("A, B"), "" when none does.
+std::string cinder_install_native_patches(bool portable_only = false);
 // The plugins whose native side is left out by it (core/broken.h).
 void cinder_native_patches_skip(bool (*skip)(const char* plugin));
 #if defined(_M_ARM64)

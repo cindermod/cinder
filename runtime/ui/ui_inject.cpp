@@ -29,6 +29,7 @@
 #include "ui/tooltip.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "core/hook_batch.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
@@ -663,7 +664,7 @@ bool footer_inline_install(uint8_t* exe) {
     }
     g_copy_field = (size_t)copy_field;
     MH_STATUS st = copy && copy_field >= 0 && copy_field <= 0x400 && copy_field % 8 == 0 ? MH_CreateHook(copy, (void*)&copy_text_hook, (void**)&g_copy_text_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (st == MH_OK) st = MH_EnableHook(copy);
+    if (st == MH_OK) st = cinder_enable_hook(copy);
     vp_log("ui: settings footer rows inside the build line (call at +%#llx), copied with it: %s",
            (unsigned long long)(at - exe), MH_StatusToString(st));
     return true;
@@ -1009,7 +1010,7 @@ bool ui_inject_install(uint8_t* exe) {
         }
         if (s.only == &rail_home && g_rail_items < 0) { vp_log("ui: the server list's item offset is unknown on this build, site %s off", s.name); continue; }
         MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
-        if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK) st = cinder_enable_hook(p);
         if (st == MH_OK && strcmp(s.name, "account_panel") == 0) {
             g_account_hooked = true;
             vp_log("ui: site account_panel at +%#llx", (unsigned long long)(p - exe));
@@ -1025,7 +1026,7 @@ bool ui_inject_install(uint8_t* exe) {
         uint8_t* p = cinder_symbol_opt(sym);
         if (!p) { vp_log("ui: chat bar %s button not found on this build", k.name); continue; }
         MH_STATUS st = MH_CreateHook(p, chat_hook_for(i), (void**)&g_chat_orig[i]);
-        if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK) st = cinder_enable_hook(p);
         if (st == MH_OK) chat++;
         else vp_log("ui: chat bar %s hook: %s", k.name, MH_StatusToString(st));
     }

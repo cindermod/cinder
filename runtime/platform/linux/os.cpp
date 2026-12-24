@@ -431,9 +431,7 @@ void cinder_fetch_no_redirect(std::string method, std::string url, std::vector<s
     start(std::move(method), std::move(url), std::move(headers), std::move(body), std::move(done), false);
 }
 
-// ---------------------------------------------------------------- research probes
-// core/probe.cpp is for research on Windows, not in the Linux build. Pre-hooks: platform/linux/prehook.cpp.
-void probes_install(const std::wstring&, uint8_t*) {}
+// Pre-hooks: platform/linux/prehook.cpp. core/probe.cpp is for research on Windows, not in the Linux build.
 
 // --- discord:// links. Phoenix (re)writes $XDG_DATA_HOME/applications/
 // <desktop id>.url-handler.desktop (com.discord.libdiscord) on every start, with Exec= its own executable, so a

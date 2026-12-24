@@ -26,6 +26,7 @@
 #include <unordered_map>
 #include "MinHook.h"
 #include "core/smolstr.h"
+#include "core/compared_builds.h"
 #include "core/symbols.h"
 #include "core/utf8_text.h"
 #include "ui/name_contrast.h"
@@ -33,6 +34,7 @@
 #include "ui/themes.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // core/js.cpp
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);   // core/js.cpp
@@ -269,8 +271,6 @@ struct NameColor { uint8_t set, pad[3]; float h, s, l, a; };
 static_assert(sizeof(NameColor) == 20);
 bool g_color_on = false;
 
-constexpr const char* kColorBuilds[] = {"phoenix-2.0.101989"};   // where argument 4 was compared
-
 // Whether the producer still reads argument 4 as above: kept in r14 (mov r14, r9 at +0x34), then
 // lea rax, [r14 + 4]; cmp byte [r14], 0; cmovne r13, rax; movups xmm0, [r13].
 bool reads_name_color(const uint8_t* fn) {
@@ -289,9 +289,7 @@ bool reads_name_color(const uint8_t* fn) {
 // floats are; missing when anything else reads the colour), so no list of builds is needed.
 bool color_as_known(const uint8_t* fn) {
     if (int64_t at = cinder_field_opt("header_name_color", kNoField); at != kNoField) return at == offsetof(NameColor, h);
-    bool listed = false;
-    for (const char* b : kColorBuilds) listed |= strcmp(cinder_build(), b) == 0;
-    return listed && reads_name_color(fn);
+    return cinder_build_compared() && reads_name_color(fn);   // where argument 4 was compared
 }
 std::atomic<bool> g_color_failed{false};
 struct ColorEntry { int32_t rgb = -1; ULONGLONG at = 0; uint32_t gen = 0; };
@@ -335,7 +333,10 @@ bool read_color(u64 p, NameColor* c) {
     SEH_TRY { memcpy(c, (const void*)p, sizeof *c); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
     if (c->set > 1) return false;
     if (!c->set) return true;
-    for (float v : {c->h, c->s, c->l, c->a}) if (!(v >= 0.0f && v <= 1.0f)) return false;
+    for (float* v : {&c->h, &c->s, &c->l, &c->a}) {
+        if (!(*v >= 0.0f && *v <= 1.001f)) return false;   // rounding can end just above 1 (#0101ff)
+        if (*v > 1.0f) *v = 1.0f;
+    }
     return true;
 }
 
@@ -397,7 +398,7 @@ bool message_author_name_install() {
     g_color_on = color_as_known(target);   // looked at before the hook changes its first bytes
     if (!g_color_on) vp_log("header: how the author name producer reads its colour is not known on this build, plugin author colours off");
     MH_STATUS st = MH_CreateHook(target, (void*)&name_hook, (void**)&g_name_orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("header: author name hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -410,7 +411,7 @@ bool message_header_install() {
     if (!g_dealloc) { vp_log("header: rust_dealloc not found, message decorations off"); return false; }
     if (!target) { vp_log("header: time body not found on this build, message decorations off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&time_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("header: time builder hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     message_author_name_install();
     return st == MH_OK;

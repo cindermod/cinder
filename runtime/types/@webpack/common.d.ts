@@ -118,7 +118,8 @@ export const ContextMenuApi: {
     /** @deprecated Does nothing: Discord closes its menus itself. */
     closeContextMenu(): void;
 };
-export const Clipboard: { copy(text: string): void; readonly SUPPORTS_COPY: boolean };
+/** copy() gives false, and tells the user, when the text could not be copied. */
+export const Clipboard: { copy(text: string): boolean; readonly SUPPORTS_COPY: boolean };
 export const ClipboardUtils: typeof Clipboard;
 /** @deprecated Not here: `npm install moment` and import it from there, or use DateUtils or `<Timestamp>`. */
 export const moment: undefined;

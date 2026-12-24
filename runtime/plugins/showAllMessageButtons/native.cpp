@@ -22,6 +22,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_message_extra_kinds(std::string& out);   // core/js.cpp
 
 namespace {
@@ -104,7 +105,7 @@ bool start() {
     g_vec = ptr - 8;   // RawVec: cap, then the pointer and the length
     g_delete_only = del;
     MH_STATUS st = MH_CreateHook(p, (void*)&render_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p);
     vp_log("ShowAllMessageButtons: hover bar hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
     return st == MH_OK;
 }

@@ -17,12 +17,12 @@ is what [PROGRESS.md](../PROGRESS.md) and [plugin-status.md](plugin-status.md) s
 
 ## In short
 
-Of 130 bundled plugins: 105 work, 16 work partly, 1 is off and says so, 8 can't be tested here. None is
-known to be broken.
+Of 136 bundled plugins: 105 work, 16 work partly, 2 are off and say so, 8 can't be tested here, 5 are new and weren't
+seen yet. None is known to be broken.
 
-- **Less than Windows**: LoadingQuotes, NoSystemBadge, ShowHiddenChannels, TypingTweaks; also `@api/Assets`,
+- **Less than Windows**: LoadingQuotes, NoSystemBadge, oneko, ShowHiddenChannels, TypingTweaks; also `@api/Assets`,
   text channel rows for plugins, and Ctrl+Shift+F10.
-- **More than Windows 2.0.101989**: themes (and ClientTheme with them), and plugin items in the emoji picker's menu
+- **More than Windows 2.0.101989**: plugin items in the emoji picker's menu
   (CopyEmojiMarkdown, ExpressionManager).
 - **Needs a program**: zenity or kdialog to pick files, xdg-open for links, notify-send for notifications, speech-dispatcher
   for VcNarrator. `cinder --doctor` names what is missing.
@@ -35,7 +35,7 @@ known to be broken.
 | Wayland | partly | starts, settings, copying text, 6 minutes of use. Not every plugin | both | Has no counterpart |
 | Settings pages, plugin search, a plugin's own settings | works | - | both | Same |
 | Backup and restore | works | settings saved to a file and read back, with zenity | both | Same |
-| Themes (.json, .css) | works | colours of the whole client, switched while it runs | both | **Better**: they don't work on Windows 2.0.101989 yet |
+| Themes (.json, .css) | works | colours of the whole client, switched while it runs | both | Same |
 | Toasts, the bar across the top, dialogs | works | - | both | Same. Toasts don't show on Windows 2.0.101652 |
 | Desktop notifications | works | with notify-send and dunst. Other desktops not tried | both | Same |
 | Plugin items in menus | works | messages, search results, people, profiles, channels, group chats, servers, roles, the emoji picker | both | **Better** in one place: nothing in the emoji picker's menu on Windows 2.0.101989 |
@@ -69,11 +69,12 @@ known to be broken.
 | BetterSessions | partly | a notification for a new session. No renaming, no exact times | both | Same |
 | BetterUploadButton | works | a click opens Discord's file dialog, and the picture was sent; right click opens the menu | both | Same |
 | BiggerStreamPreview | works | opens in Discord's image window | both | Same |
+| BlockKeywords | not seen | - | - | Same code. Not checked on Windows |
 | BlurNSFW | works | a picture in an age-gated channel is a spoiler | 2.0.102170 | Same code. Not checked on Windows |
 | CallTimer | works | the time in the voice panel | both | Same |
 | CharacterCounter | works | the count in the message box | both | Same |
 | ClearURLs | works | tracking parts are gone from a sent link | 2.0.102170 | Same |
-| ClientTheme | works | the whole client is tinted | 2.0.102170 | Better: themes don't work on Windows 2.0.101989 yet |
+| ClientTheme | works | the whole client is tinted | 2.0.102170 | Same |
 | CopyEmojiMarkdown | works | the item in the emoji picker for messages and for reactions; the pasted text is the emoji | both | Better: on Windows 2.0.101989 plugins get no items in that menu |
 | CopyFileContents | works | the text of a file was copied | 2.0.102170 | Same |
 | CopyUserMention | works | copied | 2.0.102170 | Same |
@@ -103,9 +104,11 @@ known to be broken.
 | ImageFilename | works | the name under the picture | 2.0.102170 | Same code. Not checked on Windows |
 | ImageLink | works | the link stays above its picture, in replies too | both | Same |
 | ImplicitRelationships | partly | the list in its settings, which was empty and said so | 2.0.102170 | Not checked on Windows either |
+| InRole | not seen | - | - | Same code. Not checked on Windows |
 | IrcColors | works | names above messages have their colours | both | Same |
 | JumpToTop | works | opens the first message | 2.0.102170 | Same |
 | KeepCurrentChannel | works | the channel is open again after a restart | 2.0.102170 | Same |
+| KeywordNotify | not seen | - | - | Same code. Not checked on Windows |
 | LoadingQuotes | off, says so | its card says "Not available on this platform: the sentences on the loading screen" | 2.0.102170 | **Only on Windows**, where it was not checked live |
 | MemberCount | works | the numbers | both | Same |
 | MessageClickActions | works | double-click to edit or reply, Backspace+click to delete | 2.0.102170 | Same |
@@ -127,6 +130,7 @@ known to be broken.
 | NoTrack | works | Discord's analytics go out empty (`events: []`) | 2.0.102170 | Same |
 | NoTypingAnimation | works | the dots stand still | 2.0.102170 | Same code. Not checked on Windows |
 | NoUnblockToJump | works | a reply to a blocked person's message jumps to it | 2.0.102170 | Same code. Not checked on Windows |
+| oneko | off, says so | - | - | **Only on Windows** |
 | OnePingPerDM | works | later messages of a chat come as silent ones; the sound itself was not heard | 2.0.102170 | Same |
 | OpenInApp | works | a Spotify link is handed to the app | 2.0.102170 | Same |
 | OverrideForumDefaults | works | both defaults | 2.0.102170 | Same code. Not checked on Windows |
@@ -166,10 +170,12 @@ known to be broken.
 | SpotifyShareCommands | works | `/track` sends the made-up song | both | Same |
 | StickerPaste | works | the sticker goes into the message box | both | Same code. Not checked on Windows |
 | TextReplace | works | "brb" was sent as "be right back" | 2.0.102170 | Same |
+| ToneIndicators | not seen | - | - | Same code. Not checked on Windows |
 | Translate | works | a made-up translation under the message | 2.0.102170 | Same |
 | TypingIndicator | partly | dots and the picture on a voice channel's row. Text channels mostly miss it | 2.0.102170 | Same |
 | TypingTweaks | partly | colours, pictures and the text for several people. No colours inside that text | both | Less: Windows colours those names too (not checked there) |
 | Unindent | works | the code is moved left | 2.0.102170 | Same |
+| UnitConverter | not seen | - | - | Same code. Not checked on Windows |
 | UnsuppressEmbeds | works | both ways | both | Same |
 | Updater | partly | its page with the version. No release exists to update to | 2.0.102170 | Other way: Linux updates with `cinder --update` |
 | UpsideDownText | works | sent upside down | 2.0.102170 | Same code. Not checked on Windows |

@@ -31,7 +31,7 @@ function fixture(name, fields, imports = "") {
     writeFileSync(join(cwd, file), `
         import definePlugin from "@utils/types";
         ${imports}
-        export default definePlugin({ name: "${name}", description: "Test", authors: [], ${fields} });
+        export default definePlugin({ name: "${name}", description: "Test", authors: [], ${/\bprivacy:/.test(fields) ? "" : "privacy: [], security: [],"} ${fields} });
     `);
     return file;
 }
@@ -60,6 +60,9 @@ for (const [name, specifier] of [["VencordImport", "@api/Themes"], ["NodeImport"
 const styled = report(fixture("Styled", "start() {}", `import "./style.css"; import hash from "~git-hash"; void hash;`), 0, ["css"]);
 check("a Vencord plugin's style sheet is a hint and no missing module, ~git-hash is neither", styled.diagnostics,
     [{ code: "css", message: 'Styled.ts:3: "./style.css" is left out. Phoenix has no CSS: give the elements a style prop.' }]);
+// A plugin without its notes still passes: a user's own may leave them out.
+const asked = report(fixture("NoSecurity", "privacy: [], start() {}"), 0, ["missing-notes"]);
+ok("a missing list is asked for by name", /Add security to definePlugin/.test(asked.diagnostics[0].message), JSON.stringify(asked.diagnostics));
 
 const pending = report(fixture("Pending", "async onBeforeMessageSend() { await new Promise(() => {}); }"), 1);
 check("unsettled send is diagnosed once", pending.diagnostics.map(d => d.code), ["unanswered"]);
@@ -170,7 +173,7 @@ function folder(name, files) {
     for (const [file, text] of Object.entries(files)) writeFileSync(join(cwd, name, file), text);
     return name;
 }
-const plugin = (name, fields) => `export default definePlugin({ name: "${name}", description: "Test", authors: [], ${fields} });`;
+const plugin = (name, fields) => `export default definePlugin({ name: "${name}", description: "Test", authors: [], privacy: [], security: [], ${fields} });`;
 check("a folder with JSX, a setting used in another file and an async start", [statuses(report(folder("whole", {
     "index.tsx": `import definePlugin from "@utils/types";
         import { settings } from "./settings";

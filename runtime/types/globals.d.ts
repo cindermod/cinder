@@ -36,7 +36,7 @@ declare function setInterval<A extends unknown[]>(callback: (...args: A) => void
 declare function clearTimeout(id: number | null | undefined): void;
 declare function clearInterval(id: number | null | undefined): void;
 declare function queueMicrotask(callback: () => void): void;
-/** Goes to vpcore.log, and with CINDER_PLUGIN_DEV=1 whole to plugin-dev.log. */
+/** Goes to cindercore.log, and with CINDER_PLUGIN_DEV=1 whole to plugin-dev.log. */
 declare const console: Record<"log" | "info" | "warn" | "error" | "debug" | "trace", (...args: unknown[]) => void>;
 declare const performance: { now(): number };
 

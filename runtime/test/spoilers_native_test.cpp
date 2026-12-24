@@ -2,6 +2,7 @@
 //   sh test/spoilers_native_test.sh   (from runtime/; Linux)
 #include <windows.h>
 #include <MinHook.h>
+#include "hook_at_once.h"
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -46,7 +47,7 @@ static bool open(uint64_t id, uint16_t index = 0) {
 }
 
 int main() {
-    for (const char* b : {"", "phoenix-2.0.101652", "phoenix-2.0.1019890"}) { g_build = b; CHECK(!spoilers_install()); }
+    for (const char* b : {"", "phoenix-2.0.101652", "phoenix-2.0.1019890", "phoenix-2.0.10217"}) { g_build = b; CHECK(!spoilers_install()); }
     g_build = "phoenix-2.0.101989";
     g_found = false;
     CHECK(!spoilers_install() && !g_hook && !spoilers_reveal({5}));
@@ -60,12 +61,13 @@ int main() {
     g_enable = MH_ERROR_MEMORY_ALLOC;
     CHECK(!spoilers_install() && g_removed == 1 && !spoilers_reveal({5}));
     g_enable = MH_OK;
-    CHECK(spoilers_install());
+    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.101989"}) { g_build = b; CHECK(spoilers_install()); }
     // Linux: the scan checked the function's code, so what it begins with doesn't matter.
     memset(g_fn, 0, sizeof g_fn);
     CHECK(!spoilers_install());
     g_build = "linux-26c80f1dadd5";
     CHECK(spoilers_install());
+    g_build = "phoenix-2.0.101989";
 
     CHECK(!open(5) && !open(7, 0) && open(7, 1) && !open(0));
     CHECK(spoilers_reveal({5, 0, 5}));

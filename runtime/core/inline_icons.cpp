@@ -54,6 +54,7 @@
 #include "core/log.h"
 #include "plugins/messageLogger/render.h"
 #include "ui/tooltip.h"
+#include "core/hook_batch.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
@@ -417,7 +418,7 @@ bool inline_icons_init(uint8_t* exe) {
 #endif
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
-    uint8_t* pi = cinder_symbol_opt("paint_image");
+    uint8_t* pi = cinder_symbol_opt("paint_image");   // (Linux: hooked by platform/linux/grey_images.cpp, which passes these on)
     g_ri_shift = cinder_field_opt("render_image_shift", -1);
     if (g_ri_shift != -1 && g_ri_shift != 0 && g_ri_shift != 8) {
         vp_log("inline icons: RenderImage shift %lld is not one Cinder knows, images are left blank", (long long)g_ri_shift);
@@ -733,13 +734,13 @@ void paint_line_install() {
     const char* diag = getenv("CINDER_DIAG");
     g_line_diag = diag && *diag == '1';   // as core/vpcore.cpp reads it
     MH_STATUS st = MH_CreateHook(at, (void*)&paint_line_hook, (void**)&g_line_orig);
-    if (st == MH_OK) st = MH_EnableHook(at);
+    if (st == MH_OK) st = cinder_enable_hook(at);
     vp_log("inline icons: paint_line hook %s%s", MH_StatusToString(st),
            g_align_x ? "" : " (text_align_x missing: icons in left-aligned text only)");
     if (st != MH_OK) return;
     uint8_t* span = cinder_symbol_opt("rich_text_glyph_runs");
     MH_STATUS ss = span ? MH_CreateHook(span, (void*)&span_hook, (void**)&g_span_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (ss == MH_OK) ss = MH_EnableHook(span);
+    if (ss == MH_OK) ss = cinder_enable_hook(span);
     vp_log("inline icons: rich text span hook %s%s", MH_StatusToString(ss),
            ss == MH_OK ? "" : " (icons in rich text spans are left blank, their text keeps its colours)");
     g_line_colours = ss == MH_OK;

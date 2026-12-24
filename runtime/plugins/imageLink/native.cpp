@@ -26,6 +26,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -52,7 +53,7 @@ void hook(uint8_t* exe, const char* sym, const char* what, void* detour, void** 
     uint8_t* fn = cinder_symbol_opt(sym);
     if (!fn) { vp_log("ImageLink: %s is not found on this build", what); return; }
     MH_STATUS st = MH_CreateHook(fn, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("ImageLink: %s hook @ +%#llx: %s", what, (unsigned long long)(fn - exe), MH_StatusToString(st));
 }
 

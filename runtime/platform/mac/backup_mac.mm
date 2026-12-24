@@ -2,6 +2,7 @@
 // uses ShellExecute and IFileDialog). Folders open in Finder; the file panels are AppKit's, run on
 // the main queue after the click has been handled (as plat::pick_file does).
 #include "platform/mac/native_page_mac.h"
+#include "core/import_vencord.h"
 #include "core/platform.h"
 #include "core/settings.h"
 #include "json.hpp"
@@ -13,7 +14,6 @@
 #include <string>
 
 #include "core/log.h"
-bool cinder_js_preview_vencord(const std::string& text, bool from_file);   // core/js.cpp
 void native_page_request_redraw();
 
 namespace {
@@ -34,11 +34,13 @@ void write_export(const std::string& file) {
         : "Could not export settings. Check settings.json and choose a separate, writable file.");
 }
 
-// A Cinder backup replaces settings; of a Vencord backup the page shows what it would change first
+// A Cinder backup replaces settings. Of a Vencord backup the page shows what it would change first
 // (js/cinder/vencordImport.js).
 void read_import(const std::string& text, bool ok) {
     nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
-    if (!ok || !d.is_object()) {
+    if (!ok) {
+        set_status("That file could not be read. Nothing was changed.");
+    } else if (!d.is_object()) {
         set_status("That file is not a settings backup.");
     } else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1) {
         set_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");

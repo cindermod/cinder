@@ -22,17 +22,20 @@
 #endif
 #endif
 #include "core/seh.h"
+#include "core/settings_visible.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include "core/context_menu.h"
 #include "core/settings_entry.h"
 #include "ui/native_page.h"
 #include "core/settings.h"
+#include "core/hook_batch.h"
 #include "core/symbols.h"
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp
 #include "core/log.h"
@@ -57,6 +60,9 @@ PageChanged g_changed = nullptr;
 // host::section: (out AnyElement*, host_state, data, vtable, window, cx) -> out
 using Dispatch = void* (*)(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx);
 Dispatch g_dispatch = nullptr;
+// The same as a closure (Linux, and Windows from 2.0.102180 on): (out, id, &{state, data, vtable, window, cx}) -> out
+using DispatchClosure = void* (*)(void* out, uint32_t id, void** caps);
+DispatchClosure g_dispatch_closure = nullptr;
 
 const uint8_t* g_category = nullptr;    // the borrowed category's table entry
 uint8_t g_pages[kMaxPages] = {};        // its pages, in sidebar order
@@ -124,33 +130,88 @@ void decide(bool real_visible) {
 
 bool ours() { return g_active && g_mode == 1; }
 
-bool hook_visible(uint8_t page, uint64_t gates) {
-    bool r = g_visible(page, gates);
-    if (!g_active || index_of(page) < 0) return r;
-    decide(r);
-    return g_mode == 1 ? true : r;
-}
-
 #ifdef _WIN32
-// Whether the title is asked for by the sidebar (its row label) rather than the page header or
-// one of Phoenix's other ~20 callers: the function holding the return address, from the exe's
-// unwind table, is settings_sidebar. (On 2.0.101652 its three title calls sit in the sidebar
-// function itself, 0x15341e..0x157a5e, not in a chained fragment.)
-bool called_from_sidebar(void* ret) {
-    static const uint8_t* sidebar = cinder_symbol("settings_sidebar");
-    if (!sidebar) return true;   // unknown: the short name everywhere, as before
+// The function holding a code address, from the exe's unwind table; nullptr if it has no entry.
+// A chained entry (UNW_FLAG_CHAININFO) is a fragment: its primary function follows the unwind
+// codes (count rounded up to even, 2 bytes each, after the 4-byte header).
+const uint8_t* function_of(const void* at) {
     DWORD64 base = 0;
-    PRUNTIME_FUNCTION f = RtlLookupFunctionEntry((DWORD64)ret, &base, nullptr);
-    // A chained entry (UNW_FLAG_CHAININFO) is a fragment: its primary function follows the
-    // unwind codes (count rounded up to even, 2 bytes each, after the 4-byte header).
+    PRUNTIME_FUNCTION f = RtlLookupFunctionEntry((DWORD64)at, &base, nullptr);
     for (int depth = 0; f && depth < 8; depth++) {
         const uint8_t* ui = (const uint8_t*)(base + f->UnwindData);
         if (!((ui[0] >> 3) & UNW_FLAG_CHAININFO)) break;
         f = (PRUNTIME_FUNCTION)(ui + 4 + 2 * ((ui[2] + 1) & ~1));
     }
-    return !f || (const uint8_t*)(base + f->BeginAddress) == sidebar;
+    return f ? (const uint8_t*)(base + f->BeginAddress) : nullptr;
+}
+
+// Whether the title is asked for by the sidebar (its row label) rather than the page header or
+// one of Phoenix's other ~20 callers: the function holding the return address is
+// settings_sidebar. (On 2.0.101652 its three title calls sit in the sidebar function itself,
+// 0x15341e..0x157a5e, not in a chained fragment.)
+bool called_from_sidebar(void* ret) {
+    static const uint8_t* sidebar = cinder_symbol("settings_sidebar");
+    if (!sidebar) return true;   // unknown: the short name everywhere, as before
+    const uint8_t* f = function_of(ret);
+    return !f || f == sidebar;
+}
+
+// Whether visible() is asked by the sidebar's page list (core/settings_visible.h): ret is the
+// hook's return address, in Discord (MinHook enters the hook with a jump, so no frame of its own
+// lies between). On 2.0.101989, 2.0.102154 and 2.0.102170 the sidebar asks through
+// settings_page_vec and a filter that ends in a tail jump to visible(), so ret is in
+// settings_page_vec or its helper and the sidebar is one or two frames further up; the settings
+// gear's menu and opening Settings at a page ask from functions the sidebar doesn't call.
+// The sidebar asks every frame Settings draws: each return address is looked up once (its
+// callers are fixed code) and the answer kept.
+constexpr int kCached = 32;
+std::atomic<uintptr_t> g_vis_ret[kCached];
+bool g_vis_yes[kCached];
+std::mutex g_vis_mu;
+int g_vis_n = 0;
+
+bool asked_for_sidebar(void* ret) {
+    for (int i = 0; i < kCached; i++)
+        if (g_vis_ret[i].load(std::memory_order_acquire) == (uintptr_t)ret) return g_vis_yes[i];
+    static const uint8_t* sidebar = cinder_symbol("settings_sidebar");   // the install needs it (category_table)
+    void* frames[16];
+    const int n = RtlCaptureStackBackTrace(0, 16, frames, nullptr);
+    int at = 0;
+    while (at < n && frames[at] != ret) at++;
+    if (!sidebar || at == n) {   // not on the stack walk: as before, so Cinder's category stays
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) vp_log("settings entry: visible() asked from %p, not found on the stack", ret);
+        return true;
+    }
+    const void* fns[kSidebarDepth] = {};
+    const int k = n - at < kSidebarDepth ? n - at : kSidebarDepth;
+    for (int i = 0; i < k; i++) fns[i] = function_of(frames[at + i]);
+    const bool yes = sidebar_asks(fns, k, sidebar);
+    std::lock_guard<std::mutex> lk(g_vis_mu);
+    if (g_vis_n < kCached) {
+        for (int i = 0; i < g_vis_n; i++) if (g_vis_ret[i].load(std::memory_order_relaxed) == (uintptr_t)ret) return yes;
+        g_vis_yes[g_vis_n] = yes;
+        g_vis_ret[g_vis_n++].store((uintptr_t)ret, std::memory_order_release);
+        vp_log("settings entry: visible() from %p: %s", ret, yes ? "the sidebar, Cinder's answer" : "elsewhere, Discord's answer");
+    }
+    return yes;
 }
 #endif
+
+// Cinder's "yes" for its pages only where the sidebar lists them; Discord's own answer everywhere
+// else (macOS and Linux: everywhere, as before). decide() gets Discord's answer whoever asks first.
+bool hook_visible(uint8_t page, uint64_t gates) {
+    bool r = g_visible(page, gates);
+    if (!g_active || index_of(page) < 0) return r;
+    decide(r);
+    const bool on = g_mode == 1;
+#ifdef _WIN32
+    const bool for_sidebar = on && !r && asked_for_sidebar(_ReturnAddress());
+#else
+    const bool for_sidebar = true;
+#endif
+    return settings_visible_answer(true, on, for_sidebar, r);
+}
 
 // Page 0's sidebar row is "Cinder" and its header "Cinder Settings", as Vencord's row "Vencord"
 // opens "Vencord Settings" (Windows only so far: the other platforms keep "Cinder" for both).
@@ -213,18 +274,28 @@ void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* windo
     }
     return g_dispatch(out, state, data, vt, window, cx);
 }
-#else
-// Linux: the dispatcher is a closure, (out, id, &{state, data, vtable, window, cx}).
-using DispatchLx = void* (*)(void* out, uint32_t id, void** caps);
-DispatchLx g_dispatch_lx = nullptr;
-void* hook_dispatch(void* out, uint32_t id, void** caps) {
+#endif
+void* hook_dispatch_closure(void* out, uint32_t id, void** caps) {
     if (ours() && native_page_widgets()) {
         int i = index_of(((uint8_t*)caps[0])[g_page_off]);
         if (i >= 0 && native_page_build(i, out, caps[3], caps[4])) return out;
     }
-    return g_dispatch_lx(out, id, caps);
+    return g_dispatch_closure(out, id, caps);
 }
+
+// The body dispatcher, and whether it is the closure. On Windows the two forms have a name each, and a map has
+// the one whose arguments the patcher has proven. So a Cinder that only knows the other form finds nothing,
+// instead of reading the page from a number.
+const uint8_t* dispatcher(bool* closure) {
+#ifdef _WIN32
+    const uint8_t* f = cinder_symbol_opt("settings_page_dispatch_closure");
+    *closure = f && !cinder_symbol_opt("settings_page_dispatch");
+    return *closure ? f : cinder_symbol("settings_page_dispatch");
+#else
+    *closure = true;
+    return cinder_symbol("settings_page_dispatch");
 #endif
+}
 
 #ifndef _WIN32
 // The rows Phoenix shows under a page's own in the sidebar, for the parts of a long page. Developer Options has some
@@ -349,9 +420,7 @@ bool find_category(const uint8_t* table) {
 // Body dispatcher: `movzx eax, byte ptr [r + PAGE_OFF]`, `lea rcx, [rip + table]`, `movsxd`.
 // Page 1 (Account) is drawn elsewhere, so its case only returns an Empty element:
 // `mov rcx, [rbp + out]; call Empty; nop; jmp merge`. Borrowed pages are pointed at that case.
-bool find_jump_table() {
-    const uint8_t* f = cinder_symbol("settings_page_dispatch");
-    if (!f) return false;
+bool find_jump_table(const uint8_t* f) {
     for (int i = 0; i < 0x2000; i++) {
         if (f[i] != 0x0F || f[i + 1] != 0xB6) continue;
         uint32_t d;
@@ -392,7 +461,7 @@ bool find_jump_table() {
 // Linux: the patcher reads the layout with a disassembler and passes it as fields (see
 // _linux_settings in patcher/phxpatch.py). The jump table is only patched if every one of its 31
 // entries lands inside the dispatcher.
-bool layout_from_fields() {
+bool layout_from_fields(const uint8_t* lo) {
     int64_t page = cinder_field("settings_page_off", -1), prev = cinder_field("settings_prev_off", -1);
     int64_t table = cinder_field("settings_category_table", -1), jump = cinder_field("settings_jump_table", -1);
     if (page <= 0 || page > 0x10000 || prev <= 0 || prev > 0x10000 || table <= 0 || jump <= 0) return false;
@@ -401,8 +470,6 @@ bool layout_from_fields() {
     uint8_t* exe = cinder_exe_base();
     if (!find_category(exe + table)) return false;
     g_jump = (int32_t*)(exe + jump);
-    const uint8_t* lo = cinder_symbol("settings_page_dispatch");
-    if (!lo) return false;
     const uint8_t* hi = lo + 0x10000;
     for (int p = 0; p < 31; p++) {
         const uint8_t* t = (const uint8_t*)g_jump + g_jump[p];
@@ -419,13 +486,16 @@ bool layout_from_fields() {
 
 void settings_entry_install() {
     static const char* const kSyms[] = {"settings_page_changed", "settings_page_title", "settings_page_visible",
-                                        "settings_category_header", "settings_page_icons", "settings_page_dispatch"};
+                                        "settings_category_header", "settings_page_icons"};
     for (const char* s : kSyms)
         if (!cinder_symbol(s)) { vp_log("settings entry: %s missing, no Cinder category", s); return; }
+    bool closure = false;
+    const uint8_t* dispatch = dispatcher(&closure);
+    if (!dispatch) { vp_log("settings entry: settings_page_dispatch missing, no Cinder category"); return; }
 #ifdef _WIN32
-    bool layout = decode_offsets() && find_category(category_table()) && find_jump_table();
+    bool layout = decode_offsets() && find_category(category_table()) && find_jump_table(dispatch);
 #else
-    bool layout = layout_from_fields();
+    bool layout = layout_from_fields(dispatch);
 #endif
     if (!layout) {
         vp_log("settings entry: layout not recognised (page %#x, prev %#x, %d pages, table %p), no Cinder category",
@@ -433,6 +503,7 @@ void settings_entry_install() {
         return;
     }
     // All or nothing: the hooks pass through until g_active is set.
+    HookUnit unit;
     if (!cinder_hook("settings_page_changed", (void*)&hook_changed, (void**)&g_changed) ||
         !cinder_hook("settings_page_title", (void*)&hook_title, (void**)&g_title) ||
         !cinder_hook("settings_category_header", (void*)&hook_header, (void**)&g_header) ||
@@ -440,13 +511,18 @@ void settings_entry_install() {
         vp_log("settings entry: a hook failed, no Cinder category");
         return;
     }
+    const char* name = "settings_page_dispatch";
+    void* detour = (void*)&hook_dispatch_closure;
+    void** orig = (void**)&g_dispatch_closure;
 #ifdef _WIN32
-    void** dispatch_orig = (void**)&g_dispatch;
-#else
-    void** dispatch_orig = (void**)&g_dispatch_lx;
+    if (closure) {
+        name = "settings_page_dispatch_closure";
+    } else {
+        detour = (void*)&hook_dispatch;
+        orig = (void**)&g_dispatch;
+    }
 #endif
-    if (native_page_init(cinder_exe_base()) &&
-        !cinder_hook("settings_page_dispatch", (void*)&hook_dispatch, dispatch_orig))
+    if (native_page_init(cinder_exe_base()) && !cinder_hook(name, detour, orig))
         vp_log("settings entry: body hook failed, Cinder pages stay empty");
 #ifndef _WIN32
     if (!cinder_symbol("settings_subnav") || !cinder_hook("settings_subnav", (void*)&hook_subnav, (void**)&g_subnav))

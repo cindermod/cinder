@@ -42,7 +42,7 @@ THEMES = """/**
 
 
 def trouble(text):
-    """The lines of vpcore.log that shouldn't be there, without their time, each with the number of times it came."""
+    """The lines of cindercore.log that shouldn't be there, without their time, each with the number of times it came."""
     found = {}
     for line in text.splitlines():
         line = re.sub(r"^\d\d:\d\d:\d\d\.\d+ ", "", line)
@@ -239,7 +239,7 @@ class Walk:
     # ---- is it well?
     def log(self):
         try:
-            with open(os.path.join(self.c.folder, "home/.local/share/cinder/vpcore.log"), encoding="utf-8", errors="replace") as f:
+            with open(os.path.join(self.c.folder, "home/.local/share/cinder/cindercore.log"), encoding="utf-8", errors="replace") as f:
                 return f.read()
         except OSError:
             return ""
@@ -315,12 +315,12 @@ class Soak(Bench):
 
     def errors(self, walk):
         """What the logs say; [] is good."""
-        out = [f"vpcore.log: {line} ({n} times)" for line, n in trouble(walk.log()).items()]
+        out = [f"cindercore.log: {line} ({n} times)" for line, n in trouble(walk.log()).items()]
         with open(os.path.join(walk.c.folder, "client.log"), encoding="utf-8", errors="replace") as f:
             return out + [f"client.log: {line.strip()[:300]}" for line in f if PANIC.search(line)]
 
     def begin(self, side):
-        log = os.path.join(self.home(side), "home/.local/share/cinder/vpcore.log")
+        log = os.path.join(self.home(side), "home/.local/share/cinder/cindercore.log")
         if os.path.exists(log):
             os.remove(log)
         # Discord starts minimised after a run that was ended by a signal while it was: the window starts as in a new home
@@ -368,7 +368,7 @@ class Soak(Bench):
         if found:
             keep = os.path.join(self.folder, f"failed-{n}")
             os.makedirs(keep, exist_ok=True)
-            for name in ("client.log", "run.log", "home/.local/share/cinder/vpcore.log"):
+            for name in ("client.log", "run.log", "home/.local/share/cinder/cindercore.log"):
                 if os.path.exists(os.path.join(self.home(side), name)):
                     subprocess.run(["cp", os.path.join(self.home(side), name), keep])
         return {"start": n, "side": side, "found": found, "marks": marks}

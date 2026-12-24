@@ -67,6 +67,8 @@ export default definePlugin({
     name: "NoServerEmojis",
     authors: [Devs.UlyssesZhan],
     requires: ["hook.NoServerEmojis"],   // its native.cpp does the work
+    privacy: [],
+    security: [],
     description: "Do not show server emojis in the autocomplete menu.",
     tags: ["Emotes", "Servers"],
     settings,

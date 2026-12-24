@@ -26,7 +26,15 @@ for mode in snapshot broken dismissed; do
 done
 "$out" "$dir/unsaved" unsaved
 "$out" "$dir/unsaved" unsaved
-for mode in mixed missing linked hardlink collision stays unsafe guard short; do
+"$out" "$dir/gone" snapshot
+"$out" "$dir/gone" gone
+"$out" "$dir/gone" "gone again"
+"$out" "$dir/room" "no room"
+"$out" "$dir/room" "no room again"
+"$out" "$dir/held" held
+"$out" "$dir/held-flush" "held flush"
+"$out" "$dir/held-import" "held import"
+for mode in mixed missing linked hardlink collision stays unsafe guard short odd; do
     "$out" "$dir/$mode" "$mode"
 done
 "$out" "$dir/named" named

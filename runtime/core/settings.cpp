@@ -9,6 +9,7 @@
 #include <cstring>
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string_view>
@@ -35,6 +36,9 @@ std::string g_warning;
 fs::path g_recovery;
 bool g_using_defaults = false;
 bool g_blocked = false;    // saving is paused: g_warning says why
+bool g_unkept = false;     // settings.json is gone, and the last good backup could not be copied yet (keep_last_good)
+bool g_held = false;       // (because it can't be read)
+bool g_write_now = false;  // that is over: the writer doesn't wait for its next try (up to 60 s)
 bool g_linked = false;     // a link, or a file with a second name: read, never written
 uint64_t g_unreadable = 0; // since when a write waits for somebody else's edit to be complete
 constexpr uint64_t OUTSIDE_EDIT_MS = 5000;
@@ -213,7 +217,25 @@ fs::path recovered_copy(const json& settings) {
     return fs::is_regular_file(fs::symlink_status(copy, ec)) ? copy : fs::path();
 }
 
+// The bytes of the last good backup, if Import Settings takes them and they are not just the defaults. *held: it is
+// there, but can't be read now (another program has it, or no permission), so nobody knows. Not for a folder or a link:
+// a backup never replaces those (save_snapshot).
+bool read_last_good(const fs::path& file, std::string& bytes, bool* held = nullptr) {
+    if (!read_complete(file, bytes)) {
+        std::error_code ec;
+        const auto type = fs::symlink_status(file, ec).type();
+        if (held) *held = type == fs::file_type::regular || type == fs::file_type::none || type == fs::file_type::unknown;
+        return false;
+    }
+    const auto backup = json::parse(bytes, nullptr, false);
+    return valid_backup(backup) && backup.contains("lastGood") && backup["lastGood"] == true &&
+           backup["settings"] != for_backup(cinder_default_settings());
+}
+
 std::string recovery_notice() {
+    if (std::string kept; read_last_good(g_recovery, kept))     // (keep_last_good)
+        return "settings.json was gone. To go back to the settings of your last good start, use Import Settings and choose " +
+               utf8(g_recovery.filename()) + " (the whole path is " + utf8(g_recovery) + "). This note goes away when you delete that file.";
     std::string text = "Cinder couldn't read settings.json. The original is at " + utf8(g_recovery) +
                        ". This note goes away when you delete that file.";
     std::string saved;
@@ -267,6 +289,24 @@ bool preserve(const std::string& bytes) {
     return false;
 }
 
+// settings.json is gone, but not the backup of the last good start. The next start would replace that with the
+// defaults this one uses, so it is kept like a damaged file first. False when there is nothing to keep. While it
+// can't be read, or there is no room for the copy, nothing is saved, and it is tried again at every look at the file.
+void recover(bool preserved);
+bool keep_last_good() {
+    std::string bytes;
+    const bool waited = g_unkept;
+    g_unkept = g_held = false;
+    if (!read_last_good(last_good(g_path), bytes, &g_held) && !g_held) return false;
+    g_unkept = g_held || !preserve(bytes);
+    recover(!g_unkept);
+    if (waited && !g_unkept) {
+        g_write_now = true;
+        g_cv->notify_all();
+    }
+    return true;
+}
+
 void recover(bool preserved) {
     g_blocked = !preserved;
     if (!g_generation) {
@@ -280,6 +320,10 @@ void recover(bool preserved) {
     const char* using_now = g_using_defaults ? "Using defaults. " : "Keeping your current settings. ";
     std::string warning = std::string(using_now) + (preserved
         ? recovery_notice()
+        : g_unkept && g_held ? "Saving is paused: settings.json is gone, and the settings of your last good start can't be read right now. "
+                               "Close programs that use " + utf8(last_good(g_path)) + ", or check its permissions."
+        : g_unkept ? "Saving is paused: settings.json is gone, and there is no room for a copy of your last good settings, " +
+                     utf8(last_good(g_path)) + ". Check free space and permissions of that folder."
         : "Saving is paused: settings.json can't be read, or there is no room for a copy of it. Check free space and permissions of " + utf8(g_path));
     if (warning == g_warning) return;
     g_warning = warning;
@@ -302,6 +346,7 @@ void reload_locked(bool force = false, bool before_write = false) {
     int64_t mtime = 0;
     if (!plat::file_mtime(g_path, mtime)) {
         if (status.type() != fs::file_type::not_found) return recover(false);
+        if ((g_generation == 0 || g_unkept) && keep_last_good()) return;
         if (g_blocked) { g_warning.clear(); ++g_generation; }
         g_blocked = false;
         g_disk.clear();
@@ -312,6 +357,7 @@ void reload_locked(bool force = false, bool before_write = false) {
         }
         return;
     }
+    g_unkept = false;
     if (!g_linked && !before_write && !g_blocked && g_generation && mtime == g_mtime) return;
     std::string bytes;
     if (!read_complete(g_path, bytes, g_linked)) return recover(false);
@@ -385,6 +431,7 @@ void writer() {
     for (;;) {
         g_cv->wait(lk, [] { return g_dirty && !g_writing; });
         write_pending(lk);
+        g_write_now = false;    // (what was kept just now went out with this write)
         // A failed write (disk full, folder gone, file locked) is tried again after 1 s, then 2, 4, ...
         // up to 60 s: no write (an fsync) every second for as long as it fails. Changes made meanwhile
         // are in the cache and go out with the next try; a flush (exit) tries at once.
@@ -392,7 +439,7 @@ void writer() {
             unsigned shift = g_failures > 7 ? 6 : g_failures - 1;
             auto delay = std::chrono::seconds(std::min(60u, 1u << shift));
             auto until = std::chrono::steady_clock::now() + delay;
-            g_cv->wait_until(lk, until, [] { return !g_dirty; });   // a flush wrote it meanwhile
+            g_cv->wait_until(lk, until, [] { return !g_dirty || g_write_now; });   // a flush wrote it meanwhile, or it works again
         }
     }
 }
@@ -447,13 +494,45 @@ void cinder_settings_init(const std::filesystem::path& path) {
         }).detach();
 }
 
-json cinder_setting(const char* name, const char* key) {
+// The plugins' options, by name, and whether each is on by default. Under g_mu: Phoenix's threads read settings while
+// the plugins are still being registered.
+struct Known {
+    bool enabled = false;
+    std::map<std::string, PluginOption, std::less<>> options;
+};
+static std::map<std::string, Known, std::less<>> g_known;
+
+void cinder_settings_know(const PluginDef& def) {
+    Known k;
+    k.enabled = def.enabledByDefault;
+    for (const PluginOption& o : def.options) k.options.insert_or_assign(o.key, o);
     std::lock_guard<std::mutex> lk(g_mu);
+    g_known.insert_or_assign(def.name, std::move(k));
+    if (g_generation) g_generation++;   // (0: the file hasn't been read yet) what was read before may read differently now
+}
+
+static json saved_locked(const char* name, const char* key) {
     if (g_path.empty()) return nullptr;
     const json* p = plugin(name);
     if (!p) return nullptr;
     auto it = p->find(key);
     return it != p->end() ? *it : json();
+}
+
+json cinder_setting_raw(const char* name, const char* key) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return saved_locked(name, key);
+}
+
+json cinder_setting(const char* name, const char* key) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    json v = saved_locked(name, key);
+    if (v.is_null()) return v;
+    auto k = g_known.find(std::string_view(name));
+    if (k == g_known.end()) return v;
+    auto o = k->second.options.find(std::string_view(key));
+    if (o == k->second.options.end() || option_fits(o->second, v)) return v;
+    return o->second.unreadable ? *o->second.unreadable : o->second.def;
 }
 
 json cinder_plugin_settings(const char* name) {
@@ -495,7 +574,11 @@ bool cinder_plugin_blocked(const char* name) {
 
 bool cinder_plugin_enabled(const char* name, bool def) {
     if (cinder_plugin_blocked(name)) return false;
-    return cinder_setting_bool(name, "enabled", def);
+    std::lock_guard<std::mutex> lk(g_mu);
+    const json v = saved_locked(name, "enabled");
+    if (v.is_boolean()) return v.get<bool>();
+    auto k = g_known.find(std::string_view(name));
+    return k != g_known.end() ? k->second.enabled : def;
 }
 
 // The cache is newer than the file from here on; lk: g_mu is held.

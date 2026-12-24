@@ -6,7 +6,8 @@
 //     Phoenix (the wayland-backend crate) loads libwayland-client with dlopen and gives every object
 //     one dispatcher with wl_proxy_add_dispatcher. That function is hooked before Phoenix's main()
 //     runs; a wl_keyboard gets Cinder's dispatcher, which notes the event and calls Phoenix's. No other
-//     object is touched. The functions are libwayland's public ABI, so no Phoenix build matters.
+//     object is touched. wl_proxy_destroy tells when a keyboard goes away with keys down. These are
+//     libwayland's public ABI, so no Phoenix build matters.
 //   - X11: the functions that hand a program its next event (xcb_poll_for_event and the two like it)
 //     are hooked the same way, for keybinds and the focus. If Phoenix gets its events some other way
 //     none is ever seen: keybinds then do nothing and the focus stays unknown. Held keys are asked
@@ -87,8 +88,10 @@ void tell(int vk, int mods, bool repeat) {
 using Dispatcher = int (*)(const void* impl, void* proxy, uint32_t opcode, const void* message, WlArgument* args);
 using AddDispatcher = int (*)(void* proxy, Dispatcher dispatcher, const void* impl, void* data);
 using GetClass = const char* (*)(void* proxy);
+using Destroy = void (*)(void* proxy);
 
 AddDispatcher g_add = nullptr;
+Destroy g_destroy = nullptr;
 GetClass g_class = nullptr;
 std::atomic<Dispatcher> g_phoenix{nullptr};   // the dispatcher Phoenix gives its keyboards
 
@@ -212,9 +215,20 @@ int add_dispatcher(void* proxy, Dispatcher dispatcher, const void* impl, void* d
         vp_log("keys: a keyboard with another dispatcher, not listened to");
         return g_add(proxy, dispatcher, impl, data);
     }
+    if (!g_held.listen(proxy)) return g_add(proxy, dispatcher, impl, data);
     int rc = g_add(proxy, &on_keyboard, impl, data);
+    if (rc != 0) g_held.gone(proxy);
     if (rc == 0 && !g_wayland.exchange(true)) vp_log("keys: keys and the focus come from Phoenix's Wayland keyboard");
     return rc;
+}
+
+// Runs for every Wayland object, a few times a frame: only four pointers are compared.
+void destroy(void* proxy) {
+    if (g_held.gone(proxy)) {   // before the address can belong to another object
+        g_grab.clear();
+        ++g_repeat;
+    }
+    g_destroy(proxy);
 }
 
 // ---- X11 (libxcb's public ABI)
@@ -382,9 +396,12 @@ void linux_keys_install() {
     if (wayland) {
         void* h = dlopen("libwayland-client.so.0", RTLD_NOW | RTLD_LOCAL);   // the copy Phoenix's dlopen returns
         void* add = h ? dlsym(h, "wl_proxy_add_dispatcher") : nullptr;
+        void* gone = h ? dlsym(h, "wl_proxy_destroy") : nullptr;
         g_class = h ? (GetClass)dlsym(h, "wl_proxy_get_class") : nullptr;
-        if (!add || !g_class) vp_log("keys: no libwayland-client, no keys on Wayland");
-        else hook(add, (void*)&add_dispatcher, (void**)&g_add, "wl_proxy_add_dispatcher");
+        if (!add || !gone || !g_class) vp_log("keys: no libwayland-client, no keys on Wayland");
+        // wl_proxy_destroy first: without it no keyboard is listened to, or its keys could stay down for good.
+        else if (hook(gone, (void*)&destroy, (void**)&g_destroy, "wl_proxy_destroy"))
+            hook(add, (void*)&add_dispatcher, (void**)&g_add, "wl_proxy_add_dispatcher");
     }
     // On a Wayland desktop only if it is loaded anyway: Phoenix may still have been told to use X11.
     if (void* h = set("DISPLAY") ? dlopen("libxcb.so.1", RTLD_NOW | RTLD_LOCAL | (wayland ? RTLD_NOLOAD : 0)) : nullptr) {

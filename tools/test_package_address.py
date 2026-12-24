@@ -72,7 +72,7 @@ def run_ps(shell, script, data):
     r = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", "-"], input=script + "\n", env=env,
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and not r.stderr.strip(), r.stderr
-    return r.stdout
+    return re.sub(r"\x1b\[\?1[hl]", "", r.stdout)     # (PowerShell on Linux switches the keypad on and off in between)
 
 
 def run_sh(script):
@@ -163,6 +163,57 @@ def test_install_ps1_offers(shell):
     out = run_ps(shell, script, {"man": man, "answers": [json.dumps(answer(u)) for u in (GOOD[0], GOOD[2], BAD[4], "")]})
     lines = out.splitlines()
     assert [x for x in lines if x.startswith("offers")] == ["offers 1"] * 4 and out.count("Left out Discord's latest stable version") == 1, out
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_install_ps1_takes_no_package_of_another_channel(shell):
+    """-Channel ptb: PTB's own package is offered. When Discord names a stable one, it is no offer and the install stops."""
+    script = "\n\n".join([
+        "$Verbose = $false; $Channel = 'ptb'; $DiscordApi = 'x'; $DownloadPhoenixAllowed = 1; $script:Phx = $null",
+        "$script:Arch = 'x86_64'; $script:OsArch = 'windows-x86_64'; $script:Side = 'ptb'; $script:Release = '1.0.0'",
+        "function Log([string]$Text) { }", "function Say([string]$Text) { }", "function Log-Or-Say([string]$Text) { }",
+        "function Detail-Section([string]$Text) { }", "function Fail([string]$Text) { throw $Text }",
+        "function Supported([string]$Build) { return $true }", "function Get-Text([string]$Url) { return $script:Answer }",
+        "function Menu { throw 'it asks which one' }",
+        ps_function("Discord-UrlOk"), ps_function("Say-PassedOver"), ps_function("Phoenix-Offers"), ps_function("Choose-Phoenix"),
+        "$in = ConvertFrom-Json $env:ADDRESSES; $script:Man = $in.man",
+        "foreach ($a in $in.answers) { $script:Answer = $a; $o = @(Phoenix-Offers); $w = $script:WrongAnswers -join ','; "
+        "$e = 'none'; try { Choose-Phoenix } catch { $e = $_.Exception.Message }; [Console]::Out.WriteLine(\"$($o.Count)|$w|$e\") }"])
+    own = "https://ptb.dl2.discordapp.net" + PKG.replace("/stable/", "/ptb/")
+    out = run_ps(shell, script, {"man": {"discord": {}}, "answers": [json.dumps(answer(u)) for u in (own, GOOD[0], "https://ptb.dl2.discordapp.net" + PKG)]})
+    stopped = "0|ptb|Discord's answer for its ptb channel names a package of another channel. Nothing was changed. Try again later."
+    assert out.splitlines() == ["1||it asks which one", stopped, stopped], out
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_install_ps1_channel_stable_takes_its_latest(shell):
+    """-Channel stable: Discord's latest, whether the release's list has it (as the pinned one or as another) or not. No answer:
+    the pinned one when there is no app yet, else the app stays. An update never goes back to an older one."""
+    script = "\n\n".join([
+        "$Verbose = $false; $Channel = 'stable'; $DiscordApi = 'x'; $DownloadPhoenixAllowed = 1; $script:PhxVersion = $null",
+        "$script:Arch = 'x86_64'; $script:OsArch = 'windows-x86_64'; $script:Side = 'stable'; $script:Release = '1.0.0'",
+        "function Log([string]$Text) { }", "function Say([string]$Text) { }", "function Log-Or-Say([string]$Text) { }",
+        "function Detail-Section([string]$Text) { }", "function Fail([string]$Text) { throw $Text }", "function Check-Dir { }",
+        "function Supported([string]$Build) { return $true }", "function Compat([string]$Build) { return @{ status = 'unlisted' } }",
+        "function Get-Text([string]$Url) { return $script:Answer }", "function Head-Size([string]$Url) { return 5 }",
+        "function Menu([string]$Title, [int]$Default, [string[]]$Options) { return $Default }",
+        ps_function("Discord-UrlOk"), ps_function("Say-PassedOver"), ps_function("Phoenix-Offers"), ps_function("Choose-Phoenix"),
+        "$in = ConvertFrom-Json $env:ADDRESSES; $script:Man = $in.man",
+        "foreach ($a in $in.answers) { foreach ($app in $null, 'C:\\app') { $script:Answer = $a; $script:Phx = $app; $script:PickPhx = $null; "
+        "try { Choose-Phoenix; $e = [string]$script:PickPhx.Version } catch { $e = $_.Exception.Message }; [Console]::Out.WriteLine($e) } }",
+        "$Update = $true; $script:PhxVersion = '2.0.102170'; $script:Phx = 'C:\\app'",
+        "foreach ($a in $in.answers) { $script:Answer = $a; $script:PickPhx = $null; Choose-Phoenix; [Console]::Out.WriteLine('update ' + $script:PickPhx.Version) }"])
+
+    def package(n):
+        return GOOD[0].replace("2.0.101989", f"2.0.{n}")
+
+    def latest(n):
+        return json.dumps({"full": {"host_version": [2, 0, n], "package_sha256": "a" * 64, "package_size": 5, "url": package(n)}})
+    man = {"discord": {"windows-x86_64": {"pin": "2.0.101989", "builds": {
+        f"2.0.{n}": {"status": "partial", "url": package(n), "sha256": "a" * 64, "size": 5} for n in (101989, 102170)}}}}
+    out = run_ps(shell, script, {"man": man, "answers": [latest(101989), latest(102170), latest(102300), json.dumps(answer(""))]})
+    assert out.splitlines() == ["2.0.101989"] * 2 + ["2.0.102170"] * 2 + ["2.0.102300"] * 2 + ["2.0.101989", ""] + [
+        "update ", "update 2.0.102170", "update 2.0.102300", "update "], out
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="no sh")

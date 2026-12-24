@@ -37,6 +37,7 @@
 #include "ui/themes.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                             // ui/ui_inject.cpp
 bool native_page_new_entity(void* out, void* app, void* window);                 // ui/native_page.cpp
@@ -70,15 +71,16 @@ const void* g_opts_vt = nullptr;
 std::atomic<void*> g_window{nullptr}, g_app{nullptr};
 HWND g_msg_hwnd = nullptr;
 void (*g_closed_listener)(const std::string& key) = nullptr;
+void (*g_drawn_listener)(const std::string& key) = nullptr;
 
 std::mutex g_mu;
 struct Request { bool open; std::string key; std::function<void(const void* ws, void* app, void* window)> fn; ULONGLONG until = 0; };
 std::deque<Request> g_requests;
-struct Open { std::string key; uint8_t entity[0x20]; };
+struct Open { std::string key; uint8_t entity[0x20]; bool drawn = false; };
 std::unordered_map<uint64_t, Open> g_open_modals;   // backing entity id -> modal
+RedrawViews g_views;   // the same ids, for redraws (UI thread only: no g_mu inside Phoenix's updates)
 std::unordered_set<std::string> g_broken;           // keys whose modal could not be drawn: closed, not opened again (UI thread)
 bool request(bool open, const std::string& key);
-RedrawViews g_views;   // the same ids, for redraws (UI thread only: no g_mu inside Phoenix's updates)
 
 // The between-frames hand-off (see the top). wake() asks for the queue to run at the next chance.
 bool handoff_ok();
@@ -249,6 +251,18 @@ void* render_modal(void* out, const ModalHandle* h, void* window, void* app) {
     g_built_this_frame = true;
     return r;
 }
+// The first time its content is in a frame.
+void say_drawn(uint64_t id) {
+    std::string key;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_open_modals.find(id);
+        if (it == g_open_modals.end() || it->second.drawn) return;
+        it->second.drawn = true;
+        key = it->second.key;
+    }
+    if (g_drawn_listener) g_drawn_listener(key);
+}
 void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app) {
 #ifndef _WIN32
     native_page_read_entity(h->entity, app);   // so that notify_views reaches this view
@@ -269,7 +283,7 @@ void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* ap
     native_tree_set_context(app, window);   // text inputs in the modal
     int built = tree ? build_tree_guarded(tree.get(), out) : 0;
     native_tree_set_context(nullptr, nullptr);
-    if (built == 1) return out;
+    if (built == 1) { say_drawn(id); return out; }
     // An empty box over Discord helps nobody: this modal is closed, and the plugin hears of it as of
     // any other close. The others go on, unless the fault turned the native pages off.
     if (!key.empty() && (built < 0 || !native_page_ready()) && g_broken.insert(key).second) {
@@ -821,6 +835,7 @@ bool modal_request_close(const std::string& key) {
     return request(false, key);
 }
 void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_listener = fn; }
+void modal_set_drawn_listener(void (*fn)(const std::string& key)) { g_drawn_listener = fn; }
 // The SmolStr constructor (symbol smol_str_new), resolved at install; null when absent.
 void* modal_key_new() { return (void*)g_key_new; }
 
@@ -930,7 +945,7 @@ bool modal_install() {
     if (!p) { vp_log("modal: workspace lookup not found on this build, modals off"); return false; }
     find_ws_type(p);
     MH_STATUS st = MH_CreateHook(p, (void*)&lookup_hook, (void**)&g_lookup_orig);
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p);
     vp_log("modal: lookup hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
     uint8_t* kn = cinder_symbol_opt("smol_str_new");
     g_key_new = (KeyNewFn)kn;

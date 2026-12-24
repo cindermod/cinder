@@ -6,6 +6,19 @@ export const ModalTransitionState: { readonly ENTERING: 0; readonly ENTERED: 1; 
 export interface ModalProps { transitionState: number; onClose(): void; }
 export type RenderFunction = (props: ModalProps) => ReactNode;
 export interface ModalOptions { modalKey?: string; onCloseRequest?(): void; onCloseCallback?(): void; }
+/** For openModalWhenReady. */
+export interface ModalWhenReadyOptions extends ModalOptions {
+    /** The user closed it. What is remembered or sent then belongs here: quitting Discord closes windows too. */
+    onSeen?(): void;
+    /** Discord took it. */
+    onOpen?(): void;
+    /** It is on the screen for the first time. */
+    onDrawn?(): void;
+    /** Discord took none in time: say it in another way. */
+    onUnavailable?(): void;
+    /** Asked before each try: false ends the wait. */
+    stillWanted?(): boolean;
+}
 
 /**
  * A window of the plugin's own. Gives its key.
@@ -13,10 +26,14 @@ export interface ModalOptions { modalKey?: string; onCloseRequest?(): void; onCl
  *     openModal(props => <ModalRoot {...props}><ModalContent>Hello</ModalContent></ModalRoot>);
  */
 export function openModal(render: RenderFunction, options?: ModalOptions): string;
+/** Cinder only: for a window that opens by itself at the start, when Discord may not have drawn anything yet. */
+export function openModalWhenReady(render: RenderFunction, options?: ModalWhenReadyOptions): string;
 export function openModalLazy(factory: () => Promise<RenderFunction>, options?: ModalOptions): Promise<string>;
 export function closeModal(key: string): void;
 export function closeAllModals(): void;
 export function hasModalOpen(key: string): boolean;
+/** Cinder only: whether it still waits in openModalWhenReady. */
+export function isModalWaiting(key: string): boolean;
 /** @deprecated Not on Phoenix: use openImageModal from @utils/discord. */
 export function openMediaModal(props: any): void;
 

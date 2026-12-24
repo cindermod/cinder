@@ -20,6 +20,7 @@
 #include "core/enter_guard.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 int cinder_js_run_command(const std::string& text, uint64_t channel_id);    // core/js.cpp: 0 not one, 1 ran, 2 keep the text
 bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
 bool cinder_js_too_long_command(const std::string& text);                  // core/js.cpp
@@ -36,7 +37,8 @@ constexpr uint64_t kOutcomeNothing = 4;   // nothing to send: Phoenix clears the
 constexpr uint64_t kOutcomeKeep = 3;      // nothing, the box left as it is
 constexpr size_t kOutcomeSize = 0x48;
 
-using Classify = void* (__fastcall*)(void* out, void* client, uint64_t channel, const char* text, size_t len);
+// It takes 5 arguments; a6 and a7 are passed on in case a new Discord adds some.
+using Classify = void* (__fastcall*)(void* out, void* client, uint64_t channel, const char* text, size_t len, uint64_t a6, uint64_t a7);
 Classify g_orig = nullptr;
 
 bool read_text(const char* t, size_t n, std::string* out) {
@@ -54,34 +56,36 @@ void* keep(void* out) {
     return out;
 }
 
-void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const char* text, size_t len) {
+void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const char* text, size_t len, uint64_t a6, uint64_t a7) {
     std::string all;
-    bool have = out && text && channel && len > 0 && len <= 4000 && read_text(text, len, &all);
-    // All of it: any amount of white space may stand before the "/", and a cut could fall into the name.
-    std::string longer;
-    if (out && text && channel && len > 4000 && read_text(text, len, &longer) && cinder_js_too_long_command(longer)) return keep(out);
+    // All of it, whatever its length: the plugins' checks below hold for a long message too.
+    bool have = out && text && channel && len > 0 && read_text(text, len, &all);
     if (have && cinder_js_refuse_send(all, channel)) {
         static std::atomic<int> refused{0};
         if (refused.fetch_add(1) < 10) vp_log("composer: refused by a plugin (%zu bytes), kept in the box", len);
         return keep(out);
     }
-    // Only "/..." of a sane length is ours to look at as a command.
-    size_t i = have ? enter_start(all) : 0;
-    bool slash = have && i < all.size() && all[i] == '/';
-    int kept = have && !slash ? cinder_js_pre_send(all, channel) : 0;
-    if (kept) {
+    // Everything that goes to Phoenix passes the plugins' check first. Also "/..." that isn't Cinder's:
+    // only Phoenix knows whether it is a command of Discord or a bot, or is sent as a message. Its text
+    // goes on as it was typed (a plugin's changes are for the message request), so a command stays as it is.
+    auto to_phoenix = [&]() -> void* {
+        int kept = have ? cinder_js_pre_send(all, channel) : 0;
+        if (!kept) return g_orig(out, client, channel, text, len, a6, a7);
         static std::atomic<int> logged_kept{0};
         if (logged_kept.fetch_add(1) < 10)
             vp_log(kept == 2 ? "composer: held for a slow check at Enter (%zu bytes), kept in the box"
                              : "composer: cancelled by a plugin at Enter (%zu bytes), kept in the box", len);
         return keep(out);
-    }
-    if (!slash) return g_orig(out, client, channel, text, len);
+    };
+    size_t i = have ? enter_start(all) : 0;
+    if (!have || i >= all.size() || all[i] != '/') return to_phoenix();
+    // Only "/..." of a length Discord takes as a message is run as a command.
+    if (enter_characters(all) > kEnterMaxCharacters) return cinder_js_too_long_command(all) ? keep(out) : to_phoenix();
     int ran = cinder_js_run_command(all, channel);
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 10) vp_log("composer: \"/...\" (%zu bytes) -> %s", len, ran == 1 ? "Cinder command" : ran ? "Cinder command, not run: kept in the box" : "Phoenix");
     if (ran == 2) return keep(out);
-    if (!ran) return g_orig(out, client, channel, text, len);
+    if (!ran) return to_phoenix();
     memset(out, 0, kOutcomeSize);
     *(uint64_t*)out = kOutcomeNothing;
     return out;
@@ -102,7 +106,7 @@ bool __fastcall autocomplete_hook(void* handle, void* window, void* app) {
     size_t i = enter_start(d);
     static std::atomic<int> seen{0};
     if (i < d.size() && d[i] == '/' && seen.fetch_add(1) < 5)
-        vp_log("composer: Enter with the command picker open, %zu bytes from the %s", d.size(), live ? "box" : "last chat bar");
+        vp_log("composer: Enter on \"/...\", %zu bytes from the %s", d.size(), live ? "box" : "last chat bar");
     if (i < d.size() && d[i] == '/' && cinder_js_has_command(d)) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 5) vp_log("composer: Cinder command, sent as typed");
@@ -187,10 +191,12 @@ void picker_install() {
         vp_log("composer: the command picker's Enter not found on this build, a highlighted bot command goes first");
         return;
     }
+    HookUnit unit;
     MH_STATUS st = MH_CreateHook(move, (void*)&picker_move_hook, (void**)&g_orig_move);
     if (st == MH_OK) st = MH_CreateHook(enter, (void*)&picker_enter_hook, (void**)&g_orig_enter);
-    if (st == MH_OK) st = MH_EnableHook(move);
-    if (st == MH_OK) st = MH_EnableHook(enter);
+    if (st == MH_OK) st = cinder_enable_hook(move);
+    if (st == MH_OK) st = cinder_enable_hook(enter);
+    if (st != MH_OK) cinder_hooks_unit_fail();
     vp_log("composer: Enter in the command picker @ +%#llx: %s", (unsigned long long)(enter - cinder_exe_base()), MH_StatusToString(st));
 }
 
@@ -202,13 +208,14 @@ bool composer_install() {
     uint8_t* target = cinder_symbol_opt("submit_classify");
     if (!target) { vp_log("composer: submit_classify not found on this build, slash commands off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&classify_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("composer: submit hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     cinder_set_composer_at_enter(st == MH_OK);
+    if (st == MH_OK) cinder_hooks_when_out(target, [] { cinder_set_composer_at_enter(false); });   // (queued, then not written)
     if (st == MH_OK) {
         uint8_t* ac = cinder_symbol_opt("autocomplete_enter");
         MH_STATUS sa = ac ? MH_CreateHook(ac, (void*)&autocomplete_hook, (void**)&g_orig_ac) : MH_ERROR_NOT_EXECUTABLE;
-        if (sa == MH_OK) sa = MH_EnableHook(ac);
+        if (sa == MH_OK) sa = cinder_enable_hook(ac);
         vp_log("composer: text change hook: %s", ac ? MH_StatusToString(sa) : "not found on this build");
         picker_install();
     }

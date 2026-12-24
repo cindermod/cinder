@@ -24,13 +24,16 @@ detached OpenSSH signature before decoding remote offers. Notify mode still requ
 for the exact version and build shown. Start with a trusted installer or launcher.
 
 The applier holds update.lock while it swaps app\\ and patches; update.json "applying" records
-what it was doing, so a round after a crash can finish the rollback (finish_interrupted).
+what it was doing, so a round after a crash can finish the rollback (handoff_rollback). Between the
+swap's two renames there is no app\\ and nothing that could look: way_back() covers that moment.
 """
-import base64, contextlib, hashlib, json, os, re, shutil, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+import base64, contextlib, hashlib, json, os, re, shutil, stat, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 if not getattr(sys, "frozen", False):
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
+import buildinfo  # noqa: E402
 import net  # noqa: E402  (every https request)
+from buildinfo import discord_in as _discord_in, is_link as _is_link  # noqa: E402
 
 SCHEMA = 1
 DEFAULT_BASE = "https://cinder.inimi.dev/dl"   # the installers' default (install.ps1 $CinderDefaultBase)
@@ -41,9 +44,13 @@ PLACEHOLDER_BASES = ("https://cinder.example/dl",)
 CHECK_EVERY = 6 * 3600
 RETRY_EVERY = 1800   # after a failed check or download, or a failed install (transient)
 APPLY_TRIES = 3      # installs of one release (hand-offs, transient patch failures) before it is given up
+IN_USE_TRIES = 5     # EXIT_IN_USE this often in a row without an open Discord: from then on only every IN_USE_EVERY
+IN_USE_EVERY = 6 * 3600
 BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, never half an hour)
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
+EXIT_IN_USE = 8      # --build-only (buildinfo.IN_USE): Discord ran from the old build, so the new one could not take its place; try again
 OS_ARCH = ("windows", "x86_64")
+ARM = ("windows", "aarch64")   # as install/make_manifest.py names it
 MODES = ("notify", "auto", "off")   # the first is the default
 USER_AGENT = "cinder-updater"
 
@@ -59,6 +66,13 @@ def _warn(msg, *args):
 
 
 class Paths:
+    arm = False   # not a path: the Discord there is now is the one for Windows on ARM (cinder.updater_paths)
+
+    @property
+    def os_arch(self):
+        """Whose files and list of a release count: those for the Discord there is, not for this Cinder or the PC."""
+        return ARM if self.arm else OS_ARCH
+
     def __init__(self, home):
         self.home = home
         self.app = os.path.join(home, "app")
@@ -102,6 +116,8 @@ def write_json(path, obj):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(obj, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())   # else a power cut can leave the new name on an empty file
         for i in range(20):
             try:
                 os.replace(tmp, path)
@@ -205,17 +221,27 @@ def installed_build(paths):
     except (OSError, UnicodeError):
         return None
     if os.path.isfile(os.path.join(paths.app, "Cinder.exe")):
-        v = display_version()
+        v = display_version(paths)
         return v if parse_version(v) else None
     return None
 
 
-def display_version():
-    """HKCU Uninstall\\Cinder DisplayVersion, or None."""
+def channel_suffix(paths):
+    """"", "-ptb" or "-canary": each channel's Cinder has registry entries of its own, named as both
+    installers name them (install.ps1, installer.cpp)."""
+    leaf = os.path.basename(os.path.normpath(paths.home)).lower()
+    return f"-{leaf}" if leaf in ("ptb", "canary") else ""
+
+
+def uninstall_key(paths):
+    return r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder" + channel_suffix(paths)
+
+
+def display_version(paths):
+    """This Cinder's Apps & Features DisplayVersion (HKCU), or None."""
     with contextlib.suppress(OSError, ImportError):
         import winreg
-        key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, uninstall_key(paths)) as k:
             v = winreg.QueryValueEx(k, "DisplayVersion")[0]
             return v if isinstance(v, str) else None
     return None
@@ -378,7 +404,7 @@ def read_manifest(base, opener=open_url):
 
 
 def assets(m, os_arch=OS_ARCH):
-    """{role: file entry} of what Windows needs: app (Cinder.exe's folder), runtime (vpcore.dll)
+    """{role: file entry} of what Windows needs: app (Cinder.exe's folder), runtime (cindercore.dll)
     and the install.ps1 the Apps & Features entry runs. Raises ValueError when one is missing."""
     out = {}
     for f in m.get("files") or []:
@@ -400,13 +426,79 @@ def assets(m, os_arch=OS_ARCH):
 
 
 def supports(m, discord_build, os_arch=OS_ARCH):
-    """True when the release lists this Discord build (a.b.c) or lets unlisted builds run."""
+    """True when the release lists this Discord build (a.b.c) or lets unlisted builds run. False for one
+    it lists as bad (install/compat.json)."""
     if not discord_build:
         return True
     d = (m.get("discord") or {}).get("-".join(os_arch)) or {}
     if discord_build in (d.get("builds") or {}):
-        return True
+        return discord_build in good_builds(d)
     return d.get("unlisted") == "try"
+
+
+def is_for_arm(m):
+    """Whether a release has all its files and a list for Windows on ARM. An odd entry is none."""
+    key = "-".join(ARM)
+    try:
+        d = m["discord"][key]
+        return key not in (m.get("missing") or ()) and all(isinstance(f["url"], str) and f["url"] for f in assets(m, ARM).values()) \
+            and all(isinstance(b, dict) for b in (d.get("builds") or {}).values())
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def good_builds(d):
+    """The Discord builds a manifest's "discord" entry lists, without the ones known not to work."""
+    return sorted(v for v, b in (d.get("builds") or {}).items() if (b or {}).get("status") != "bad")
+
+
+def bad_builds(d):
+    """The ones it says don't work (install/compat.json "bad")."""
+    return sorted(v for v, b in (d.get("builds") or {}).items() if (b or {}).get("status") == "bad")
+
+
+def known_bad(paths, cfg, record, opener=open_url):
+    """The Discord builds the release on the server says don't work. The list of a release older than the
+    installed one doesn't count. Raises OSError or ValueError when it can't be read."""
+    base = base_of(cfg, record)
+    if base is NO_BASE:
+        return []
+    m, _ = read_manifest(base, opener)
+    have = parse_version(installed_build(paths))
+    if have and parse_version(m["version"]) < have:
+        return []
+    if paths.arm and not is_for_arm(m):
+        return []
+    return bad_builds((m.get("discord") or {}).get("-".join(paths.os_arch)) or {})
+
+
+def staged_supports(paths, s, discord_build):
+    """supports() and runs_from_map() for a downloaded release, by its staged.json."""
+    if not discord_build:
+        return True
+    if s.get("arch", OS_ARCH[1]) != paths.os_arch[1]:   # (Discord's versions have the same numbers for both)
+        return False
+    if discord_build in s["discord_builds"]:
+        return True
+    if discord_build in (s.get("discord_bad") or ()):
+        return False
+    return s.get("unlisted") == "try" or built_from_map(paths, discord_build)
+
+
+def runs_from_map(paths, m, discord_build):
+    """Whether Cinder already runs on this Discord build because a signed patch map fits it, and the
+    release doesn't say that the build is bad: then it needs no entry in the release's list."""
+    d = (m.get("discord") or {}).get("-".join(paths.os_arch)) or {}
+    if not discord_build or discord_build in (d.get("builds") or {}):
+        return False
+    return built_from_map(paths, discord_build)
+
+
+def built_from_map(paths, discord_build):
+    if paths.arm:   # (a build that is there is one of the x64 Discord with that number: this Cinder makes none for ARM)
+        return False
+    info = read_json(os.path.join(paths.builds, buildinfo.folder_name(discord_build), "build.json"))
+    return isinstance(info, dict) and info.get("status") == "ok" and bool(info.get("patch_map"))
 
 
 def download(url, dest, size, sha, opener=open_url, progress=None):
@@ -522,11 +614,19 @@ def attempts(st, version):
     return int(a.get("count") or 0) if isinstance(a, dict) and a.get("version") == version else 0
 
 
-def hold_off(st, version, now=None):
-    """After a failed or cut-short install: this release not again before RETRY_EVERY. Scoped to
+def not_a_try(st, version):
+    """Discord or another installer was in the way: this install doesn't count, and nothing holds the next one off."""
+    if attempts(st, version):
+        st["attempts"]["count"] -= 1
+    st.pop("retry_after", None)
+    st.pop("retry_for", None)
+
+
+def hold_off(st, version, now=None, every=RETRY_EVERY):
+    """After a failed or cut-short install: this release not again before every. Scoped to
     the release by "retry_for", so a newer one staged meanwhile goes in at once. "retry_after"
     stays a plain number: an older watcher (float(st["retry_after"])) still reads the state."""
-    st["retry_after"] = (time.time() if now is None else now) + RETRY_EVERY
+    st["retry_after"] = (time.time() if now is None else now) + every
     st["retry_for"] = version
 
 
@@ -625,7 +725,6 @@ def staged_latest(paths, st):
 
 
 def _directory(path):
-    import stat
     info = os.lstat(path)
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise OSError("the download contains a redirected path")
@@ -676,7 +775,7 @@ def _verified_stage(paths, st, discord_build=None):
         s = staged_latest(paths, st)
         if not s or parse_version(s.get("build")) != parse_version(version):
             return None
-        if discord_build and discord_build not in s["discord_builds"] and s.get("unlisted") != "try":
+        if not staged_supports(paths, s, discord_build):
             return None
         if s.get("payload") == _payload(os.path.join(folder, "app"), os.path.join(folder, "install.ps1")):
             return s
@@ -707,7 +806,7 @@ def _ready_to_install(paths, st, version, current, discord_build):
         for key in ("wanted", "wanted_for", "restart", "attempts", "retry_after", "retry_for", "stage_sha256"):
             st.pop(key, None)
         save_state(paths, st)
-        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _drop(paths, paths.stage(version))
         _log("Cinder %s stays: the downloaded %s is not newer", current, version)
         return None
     if not target or not have:
@@ -722,7 +821,7 @@ def _ready_to_install(paths, st, version, current, discord_build):
                      "This download has no file checks. Check for updates again or run the latest Cinder installer.")
             st.update(state="failed", error=error)
             st.pop("stage_sha256", None)
-        elif discord_build and discord_build not in s["discord_builds"] and s.get("unlisted") != "try":
+        elif not staged_supports(paths, s, discord_build):
             st.update(state="available", error=f"Cinder {version} does not list Discord {discord_build} yet")
         else:
             return s
@@ -770,7 +869,9 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st["state"] = "idle"
     elif given_up(st, latest, discord_build):
         st.update(state="idle", error=f"Cinder {latest} did not work with Discord {discord_build or ''}. Cinder rolled back to the previous version and will wait for an update to either app.")
-    elif not supports(m, discord_build):
+    elif paths.arm and not is_for_arm(m):
+        st.update(state="available", error=f"Cinder {latest} does not support Windows on ARM yet.")
+    elif not supports(m, discord_build, paths.os_arch) and not runs_from_map(paths, m, discord_build):
         st.update(state="available", error=f"Cinder {latest} does not yet list Discord {discord_build} as supported.")
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"To update to Cinder {latest}, download the latest Cinder installer and select Repair / Update.")
@@ -794,13 +895,34 @@ def _stage_entry(name):
     return name.endswith((".new", ".old")) and bool(VERSION_RE.fullmatch(name[:-4]))
 
 
+def _clear(paths, path):
+    """Deletes one of Cinder's own folders in updates, as another one takes its name. OSError when updates is a link (nothing
+    is deleted behind one) or somebody has put a copy of Discord's app in that folder (install.ps1 -Dir)."""
+    if _is_link(paths.updates):
+        raise OSError(f"{paths.updates} is a link. Delete the link, then update again.")
+    found = _discord_in(path)
+    if found:
+        raise OSError(f"A copy of Discord's app is, or may be, in {found}. Move it somewhere else, then update again.")
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _drop(paths, path):
+    """The same for a folder that can stay."""
+    try:
+        _clear(paths, path)
+    except OSError as e:
+        _warn("%s stays: %s", path, e)
+
+
 def _prune_stages(paths, keep):
-    if not os.path.isdir(paths.updates):
+    # (what is behind a link is not looked through for something to delete: the downloads stay)
+    if not os.path.isdir(paths.updates) or _is_link(paths.home) or _is_link(paths.updates):
         return
     keep = {os.path.normcase(v) for v in keep if isinstance(v, str)}
     for name in os.listdir(paths.updates):
-        if _stage_entry(name) and os.path.normcase(name) not in keep:
-            shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
+        path = os.path.join(paths.updates, name)
+        if _stage_entry(name) and os.path.normcase(name) not in keep and not _is_link(path) and not _discord_in(path):
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def _intact(folder, version):
@@ -837,7 +959,7 @@ def _settle_stages(paths, intact, tries=20):
         if take != dest:
             aside = old if take == work else work
             if os.path.lexists(dest):
-                shutil.rmtree(aside, ignore_errors=True)
+                _clear(paths, aside)
                 _rename(dest, aside, tries)
             _rename(take, dest, tries)
 
@@ -857,9 +979,9 @@ def new_stage(paths, version, *, receipt=False, intact=_intact):
     old = os.path.join(paths.updates, ".old-" + version)
     with file_lock(os.path.join(paths.home, "update-stage.lock")):
         _settle_stages(paths, intact)   # (.new- and .old- are deleted below)
+        _clear(paths, work)   # (nothing is recorded when that can't be done)
         record(state="downloading")
         before = load_state(paths).get("stage_sha256")
-        shutil.rmtree(work, ignore_errors=True)
         try:
             os.makedirs(work)
         except (FileExistsError, PermissionError) as e:
@@ -873,12 +995,12 @@ def new_stage(paths, version, *, receipt=False, intact=_intact):
                 if load_state(paths).get("stage_sha256") != sha:   # what is on the disk decides
                     raise OSError("could not record the download in update.json")
             if os.path.isdir(dest):
-                shutil.rmtree(old, ignore_errors=True)
+                _clear(paths, old)
                 _rename(dest, old)
                 moved = True
             _rename(work, dest)
         except BaseException:
-            shutil.rmtree(work, ignore_errors=True)
+            _drop(paths, work)
             if moved:
                 _rename(old, dest)
             if receipt:   # the one that is still there
@@ -894,14 +1016,14 @@ def stage(paths, m, fbase, opener=open_url):
     version = m["version"]
     if parse_version(m.get("build") or version) != parse_version(version):
         raise ValueError("the build does not match the release version")
-    files = assets(m)
+    files = assets(m, paths.os_arch)
     with new_stage(paths, version, receipt=True) as dest:
-        _stage_windows(m, files, fbase, opener, dest)
+        _stage_windows(m, files, fbase, opener, dest, paths.os_arch)
     _log("Cinder %s is staged in %s", version, paths.stage(version))
     return version
 
 
-def _stage_windows(m, files, fbase, opener, dest):
+def _stage_windows(m, files, fbase, opener, dest, os_arch=OS_ARCH):
     version = m["version"]
     dl = os.path.join(dest, "files")
     for role in ("app", "runtime", "script"):
@@ -913,16 +1035,21 @@ def _stage_windows(m, files, fbase, opener, dest):
             p = os.path.normpath(os.path.join(app, n))
             if not p.startswith(os.path.normpath(app) + os.sep):
                 raise ValueError(f"{files['app']['name']}: entry outside the folder: {n}")
-        z.extractall(app)
+        z.extractall(os.path.join(dl, "app"))
+    _copy_tree(os.path.join(dl, "app"), app)
+    shutil.rmtree(os.path.join(dl, "app"), ignore_errors=True)
     if not os.path.isfile(os.path.join(app, "Cinder.exe")):
         raise ValueError(f"{files['app']['name']} has no Cinder.exe")
-    shutil.copyfile(os.path.join(dl, files["runtime"]["name"]), os.path.join(app, "vpcore.dll"))
+    shutil.copyfile(os.path.join(dl, files["runtime"]["name"]), os.path.join(app, buildinfo.RUNTIME_DLL))
     with open(os.path.join(app, "version.txt"), "w", encoding="utf-8") as f:
         f.write(m.get("build") or version)
     shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.ps1"))
-    d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
+    d = (m.get("discord") or {}).get("-".join(os_arch)) or {}
+    d = {**d, "builds": good_builds(d), "bad": bad_builds(d)}
     write_json(os.path.join(dest, "staged.json"), {"trust": RELEASE_KEY, "version": version, "build": m.get("build") or version,
+                                                    "arch": os_arch[1],
                                                     "staged": now_iso(), "discord_builds": sorted(d.get("builds") or {}),
+                                                    "discord_bad": d["bad"],
                                                     "unlisted": d.get("unlisted"),
                                                     "payload": _payload(app, os.path.join(dest, "install.ps1"))})
 
@@ -1195,7 +1322,7 @@ def give_up(paths, st, version, discord_build, why, result="rolled-back"):
     for k in ("attempts", "retry_after", "retry_for", "restart", "wanted", "wanted_for", "applying"):
         st.pop(k, None)
     if record_saved(paths, st):   # (else the record still offers it, so the download stays)
-        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _drop(paths, paths.stage(version))
     _warn("%s", why)
 
 
@@ -1289,13 +1416,266 @@ def _rename(src, dst, tries=20):
             time.sleep(0.5)
 
 
+# ---------------------------------------------------------------- the way back when app\ is missing
+
+RUN_ONCE = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
+RUN_ONCE_MAX = 260   # characters; Windows ignores a longer command
+
+
+def run_once_name(paths):
+    """CinderUpdate, CinderUpdate-ptb, CinderUpdate-canary: one per Cinder, as the uninstallers
+    (install.ps1 Remove-Cinder, installer.cpp do_uninstall) know it."""
+    return "CinderUpdate" + channel_suffix(paths)
+
+
+def set_run_once(name, command):
+    """This user's RunOnce entry name (no admin rights needed), on disk when this returns; None
+    removes it. Raises OSError."""
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_ONCE, 0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as k:
+        if command is None:
+            with contextlib.suppress(FileNotFoundError):
+                winreg.DeleteValue(k, name)
+        else:
+            winreg.SetValueEx(k, name, 0, winreg.REG_SZ, command)
+            winreg.FlushKey(k)   # Windows writes the registry up to a minute later by itself
+
+
+def clear_way_back(paths):
+    try:
+        set_run_once(run_once_name(paths), None)
+    except (OSError, ImportError) as e:   # harmless: put_back does nothing while app\ is there
+        _warn("could not remove the RunOnce entry: %s", e)
+
+
+@contextlib.contextmanager
+def way_back(paths):
+    """Around the two renames that swap app\\: killed (or the power cut) between them, there is no
+    app\\, and the sign-in entry, the shortcuts and discord:// all point into it. So for that
+    moment only, the next sign-in also starts the downloaded copy, which lies outside app\\
+    (put_back). Windows removes a RunOnce entry before it runs it: it runs once at most.
+
+    Only a download that still matches its receipt is ever named there. Without the entry (a damaged
+    download, a policy, an antivirus that blocks it) the update goes on as it did before there was one."""
+    armed = False
+    try:
+        st = load_state(paths)
+        if _verified_stage(paths, st):
+            exe = os.path.join(paths.stage(st["latest"]), "app", "Cinder.exe")
+            command = f'"{exe}" ' + " ".join(put_back_args(st["latest"]))
+            if len(command) > RUN_ONCE_MAX:
+                raise OSError(f"the path is too long for it ({len(command)} characters)")
+            set_run_once(run_once_name(paths), command)
+            armed = True
+    except (OSError, ImportError) as e:
+        _warn("no RunOnce entry for this swap: %s", e)
+    try:
+        yield
+    finally:
+        if armed and os.path.isdir(paths.app):
+            _settle(paths)   # the entry must not be gone from the disk before the renames are on it
+            clear_way_back(paths)
+
+
+def put_back_args(version):
+    return ["--apply-update", version, "--roll-back", "--if-missing"]
+
+
+def put_back(paths, version, *, start, wait=None, restart=False):
+    """The downloaded copy, started by the RunOnce entry (way_back) or by a Cinder.exe that was
+    started from app.prev (leave_prev). app\\ there: whatever happened since (the swap finished, an
+    installer ran), nothing is touched. Missing: the previous release goes back, the update stays
+    downloaded for a later try, and the watcher starts."""
+    if wait:
+        wait()
+    if os.path.isdir(paths.app):
+        _log("app is there: nothing to put back")
+        if restart:
+            start(os.path.join(paths.app, "Cinder.exe"), [])
+        return 0
+    apply_update(paths, version, run=None, start=start, restart=restart, roll_back_only=True)
+    return 0 if os.path.isdir(paths.app) else 1
+
+
+def leave_prev(paths, start, my_pid, args, restart=True, wait=20):
+    """For a Cinder.exe running from app.prev: Windows follows a rename, so with app\\ missing a
+    click on a shortcut to app\\Cinder.exe starts app.prev\\Cinder.exe (and Windows rewrites the
+    shortcut). True when the Cinder that belongs there takes over: app\\Cinder.exe, or the
+    downloaded copy, which puts app.prev back once this process has ended (a folder cannot be renamed
+    while a program runs from it) and then starts it."""
+    app_exe = os.path.join(paths.app, "Cinder.exe")
+    deadline = time.monotonic() + wait
+    while not os.path.isfile(app_exe) and lock_held(paths.lock) and time.monotonic() < deadline:
+        time.sleep(0.2)   # an update between its two renames
+    if os.path.isfile(app_exe):
+        start(app_exe, args)
+        return True
+    st = load_state(paths)
+    if os.path.isdir(paths.app) or not _verified_stage(paths, st):
+        return False
+    exe = os.path.join(paths.stage(st["latest"]), "app", "Cinder.exe")
+    more = ["--wait-pid", str(my_pid)] + (["--restart"] if restart else [])
+    return handed_off(start(exe, put_back_args(st["latest"]) + more), 1)
+
+
+def _copy_file(src, dst, *, follow_symlinks=True):
+    """shutil.copy2, with the file on the disk before it is closed (opening it again to flush it costs
+    a virus scan per file)."""
+    with open(src, "rb") as i, open(dst, "wb") as o:
+        shutil.copyfileobj(i, o, 1 << 20)
+        o.flush()
+        os.fsync(o.fileno())
+    shutil.copystat(src, dst)
+    return dst
+
+
+def _copy_tree(src, dst):
+    """Written files reach the disk some seconds later, and a rename can get there first: after a
+    power cut app\\ would be there with empty files. So these are written through."""
+    shutil.copytree(src, dst, copy_function=_copy_file)
+
+
+def _settle(paths):
+    """The renames so far on disk: flushing a file created after them writes NTFS's journal that far."""
+    with contextlib.suppress(OSError):
+        fd, tmp = tempfile.mkstemp(prefix="update.json.", suffix=".tmp", dir=paths.home)
+        try:
+            os.write(fd, b"x")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+            os.remove(tmp)
+
+
+# ---------------------------------------------------------------- swap and roll back
+
+# What Cinder itself puts into app\\ besides the files in the list that comes with every release (install/make_manifest.py).
+# install.ps1 ($CinderAppFiles) and installer.cpp (kAppFiles) have the same names. The list is the last to go.
+APP_LIST = "cinder-files.txt"
+APP_FILES = ("Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", APP_LIST)
+KEPT = "kept-files"   # nothing of Cinder's ever deletes it, no uninstall either
+_PART = r'[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]'
+PLAIN_PATH = re.compile(f"{_PART}(?:/{_PART})*")
+
+
+def _app_names(folder):
+    """Cinder's own files in its app folder, "/" between the parts, Cinder.exe first: without it nobody puts that copy back."""
+    listed = []
+    if os.path.lexists(os.path.join(folder, APP_LIST)):
+        with open(os.path.join(folder, APP_LIST), encoding="utf-8-sig") as f:
+            listed = [n for n in f.read().split("\n") if PLAIN_PATH.fullmatch(n) and n not in APP_FILES]
+    return ["Cinder.exe", *listed, *APP_FILES[1:]]
+
+
+_moved, _stays = [], []   # what set_aside made in kept-files, and what is still in an old copy, until _remember
+
+
+def _others_in(folder):
+    """Whether something in an old copy of app\\ isn't Cinder's, or may not be."""
+    if _is_link(folder) or not os.path.isdir(folder):
+        return False
+    try:
+        names = {os.path.normcase(n) for n in _app_names(folder)}
+    except (OSError, UnicodeError):
+        return True
+    return any(_is_link(os.path.join(root, n)) or n in files and os.path.normcase(os.path.relpath(os.path.join(root, n), folder)) not in names
+               for root, dirs, files in os.walk(folder) for n in dirs + files)
+
+
+def _remember(st):
+    """What set_aside did goes into update.json, for the result of this update. True when there was something."""
+    new = bool(_moved or _stays)
+    for key, folders in (("kept", _moved), ("left", _stays)):
+        if folders:
+            st[key] = [*(st[key] if isinstance(st.get(key), list) else []), *folders]
+            folders.clear()
+    return new
+
+
+def _told(st):
+    """The same for "last", which the Updater page shows: {"kept": folders, "left": folders}, without what there is not."""
+    kept, left = (v if isinstance(v, list) else [] for v in (st.pop("kept", None), st.pop("left", None)))
+    left = [f for f in left if _others_in(f)]   # (moved since)
+    return {k: ", ".join(dict.fromkeys(map(str, v))) for k, v in (("kept", kept), ("left", left)) if v}
+
+
+def set_aside(paths, folder):
+    """Makes the name of an old copy of app\\ (app.prev, app.failed) free. Cinder's own files in it are deleted. When anything
+    else is in there, the folder with the rest is renamed into kept-files, and the new place is returned: files only ever move by
+    that one rename. All that isn't known counts as somebody's: without a list that is most of an old release. OSError when
+    the name is not free afterwards. What isn't Cinder's is still in there then, and the next try goes on."""
+    if not os.path.lexists(folder):
+        return None
+    if _is_link(folder):   # only the link goes
+        (os.unlink if os.path.islink(folder) else os.rmdir)(folder)
+        return None
+    found = _discord_in(folder)
+    if found:
+        raise OSError(f"a copy of Discord's app is, or may be, in {found}")
+    try:
+        names = _app_names(folder)
+    except (OSError, UnicodeError) as e:
+        _warn("%s can't be read (%s): the whole folder is kept", os.path.join(folder, APP_LIST), e)
+        names = []
+    dirs = set()
+    for n in names:
+        parts = n.split("/")
+        above = [os.path.join(folder, *parts[:i]) for i in range(1, len(parts))]
+        path = os.path.join(folder, *parts)
+        if any(map(_is_link, above)) or not os.path.isfile(path):
+            continue
+        dirs.update(above)
+        try:
+            os.remove(path)
+        except PermissionError:   # read-only, or a scanner looks at it
+            os.chmod(path, 0o666)
+            time.sleep(0.1)
+            os.remove(path)
+    for d in sorted(dirs, key=len, reverse=True):
+        with contextlib.suppress(OSError):   # something else is in it
+            os.rmdir(d)
+    if not os.listdir(folder):
+        os.rmdir(folder)
+        return None
+    inside = os.path.join(paths.home, KEPT)
+    if os.path.lexists(inside) and (_is_link(inside) or not os.path.isdir(inside)):
+        raise OSError(f"{folder} has files that aren't Cinder's, and they can't be moved: {inside} is a link or a file. Rename or remove it, then try again.")
+    os.makedirs(inside, exist_ok=True)
+    first = to = os.path.join(inside, time.strftime("%Y-%m-%d"))
+    n = 1
+    while os.path.lexists(to):
+        n += 1
+        to = f"{first}-{n}"
+    _rename(folder, to)
+    _log("files in %s that aren't Cinder's are in %s now", paths.app, to)
+    _moved.append(to)
+    return to
+
+
+def _set_aside_later(paths, folder):
+    """The same where nothing waits for the name."""
+    try:
+        return set_aside(paths, folder)
+    except OSError as e:
+        _warn("%s stays for now: %s", folder, e)
+        if _others_in(folder):
+            _stays.append(folder)
+        return None
+
+
 def swap_in(paths, version, *, expected=None):
     """updates\\<v>\\app -> app.new -> app, the old app kept as app.prev. On any failure app is as
     it was. Returns True when the old app was moved to app.prev."""
     src = os.path.join(paths.stage(version), "app")
     new = paths.app + ".new"
+    # Somebody can have put Discord's app in there with install.ps1 -Dir. It goes with the old app, so nothing does.
+    for folder in (paths.app, paths.prev, new, new + "-2", paths.app + ".failed"):
+        found = _discord_in(folder)
+        if found:
+            raise OSError(f"A copy of Discord's app is, or may be, in {found}. Move it somewhere else, then update again.")
     shutil.rmtree(new, ignore_errors=True)
-    shutil.copytree(src, new)
+    _set_aside_later(paths, new + "-2")   # (from a copy_back that was cut short)
+    _copy_tree(src, new)
     # Check the copy before adding the existing local uninstaller or moving app.
     if expected is not None:
         try:
@@ -1310,17 +1690,22 @@ def swap_in(paths, version, *, expected=None):
     # An install made by CinderInstaller.exe keeps it in app\ as its uninstaller (Apps & Features).
     keep = os.path.join(paths.app, "CinderInstaller.exe")
     if os.path.isfile(keep) and not os.path.exists(os.path.join(new, "CinderInstaller.exe")):
-        shutil.copy2(keep, new)
-    shutil.rmtree(paths.prev, ignore_errors=True)
-    had = os.path.isdir(paths.app)
-    if had:
-        _rename(paths.app, paths.prev)
+        _copy_file(keep, os.path.join(new, "CinderInstaller.exe"))
     try:
-        _rename(new, paths.app)
+        set_aside(paths, paths.prev)
     except OSError:
-        if had:
-            _rename(paths.prev, paths.app)
+        shutil.rmtree(new, ignore_errors=True)
         raise
+    had = os.path.isdir(paths.app)
+    with way_back(paths):
+        if had:
+            _rename(paths.app, paths.prev)
+        try:
+            _rename(new, paths.app)
+        except OSError:
+            if had:
+                _rename(paths.prev, paths.app)
+            raise
     return had
 
 
@@ -1328,36 +1713,57 @@ def roll_back(paths):
     """app.prev back into place (the new app goes). True when done. Never leaves app\\ missing:
     when app.prev cannot go in, the new app comes back (False), or as a last resort app.prev is
     copied."""
-    if not os.path.isdir(paths.prev):
+    if not os.path.isfile(os.path.join(paths.prev, "Cinder.exe")):   # (set_aside was not done with it: no release any more)
         return False
     bad = paths.app + ".failed"
-    shutil.rmtree(bad, ignore_errors=True)
-    if os.path.isdir(paths.app):
-        _rename(paths.app, bad)
-    try:
-        _rename(paths.prev, paths.app)
-    except OSError as e:
-        _warn("could not put app.prev back (%s)", e)
-        if os.path.isdir(bad):
-            with contextlib.suppress(OSError):
-                _rename(bad, paths.app)
-        if os.path.isdir(paths.app):
+    moved = os.path.isdir(paths.app)
+    if moved:   # (else nothing needs the name, and app is missing: that comes first)
+        try:
+            set_aside(paths, bad)
+        except OSError as e:
+            _warn("app.prev is not put back: %s", e)
             return False
-        copy_back(paths)   # last resort: never no app\
-    shutil.rmtree(bad, ignore_errors=True)
+    with way_back(paths):
+        if moved:
+            _rename(paths.app, bad)
+        try:
+            _rename(paths.prev, paths.app)
+        except OSError as e:
+            _warn("could not put app.prev back (%s)", e)
+            if moved:
+                with contextlib.suppress(OSError):
+                    _rename(bad, paths.app)
+            if os.path.isdir(paths.app):
+                return False
+            copy_back(paths)   # last resort: never no app\
+    _set_aside_later(paths, bad)
     return True
 
 
 def copy_back(paths):
-    """app.prev, which cannot be renamed, copied to the app folder: beside it first, so app is never half a copy."""
-    new = paths.app + ".new"
-    shutil.rmtree(new, ignore_errors=True)
-    shutil.copytree(paths.prev, new)
-    _rename(new, paths.app)
+    """app.prev, which cannot be renamed, copied to the app folder: beside it first, so app is never half a copy. Under
+    another name when app.new can't go (it has a copy of Discord's app in it, or is in use): there is no app until this is done."""
+    new, n = paths.app + ".new", 1
+    if not _discord_in(new):
+        shutil.rmtree(new, ignore_errors=True)
+    while os.path.lexists(new):
+        n += 1
+        new = f"{paths.app}.new-{n}"
+    os.mkdir(new)   # (not in the try: a folder that somebody else made just now is not deleted)
+    try:
+        # The list first: when this is cut short, the next update or install knows by it what is Cinder's in here.
+        if os.path.isfile(os.path.join(paths.prev, APP_LIST)):
+            _copy_file(os.path.join(paths.prev, APP_LIST), os.path.join(new, APP_LIST))
+        shutil.copytree(paths.prev, new, copy_function=_copy_file, dirs_exist_ok=True)   # (on the disk before the rename, as _copy_tree)
+        _rename(new, paths.app)
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+
 
 def recover(paths):
     """A swap cut short (power loss between the two renames): app missing, app.prev there."""
-    if not os.path.isdir(paths.app) and os.path.isdir(paths.prev):
+    if not os.path.isdir(paths.app) and os.path.isfile(os.path.join(paths.prev, "Cinder.exe")):
         _rename(paths.prev, paths.app)
         _warn("app was missing after an interrupted update: the previous release is back")
         return True
@@ -1367,7 +1773,7 @@ def recover(paths):
 def _save_installer(paths, version, expected):
     """The build may have taken minutes. Check the copy before replacing the
     saved installer so a changed source or a full disk leaves the old one intact."""
-    with tempfile.NamedTemporaryFile(dir=paths.home, delete=False) as f:
+    with tempfile.NamedTemporaryFile(prefix="install.ps1.", suffix=".tmp", dir=paths.home, delete=False) as f:
         tmp = f.name
     try:
         shutil.copyfile(os.path.join(paths.stage(version), "install.ps1"), tmp)
@@ -1387,7 +1793,7 @@ def set_installed(paths, build):
             write_json(paths.record, rec)
     except OSError as e:
         _warn("could not record version %s in install.json: %s", build, e)
-    set_display_version(build)
+    set_display_version(paths, build)
 
 
 def unpause(paths, s, st):
@@ -1396,12 +1802,15 @@ def unpause(paths, s, st):
     cfg = read_json(paths.config)
     raw = cfg.get("paused")
     p = str(raw or "").removeprefix("phoenix-")
-    if p and (p in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
+    listed = p in (s.get("discord_builds") or [])
+    if p and p not in (s.get("discord_bad") or ()) and (listed or s.get("unlisted") == "try"):
         # A crash after the config write must still leave a usable rollback record.
         st["applying"]["paused"] = raw
         if not record_saved(paths, st):
             raise OSError("could not save the previous pause for rollback")
         del cfg["paused"]
+        if listed:   # the release's own word: no check has to come before the patch (cinder.py may_build)
+            cfg["allowed"] = {**(cfg["allowed"] if isinstance(cfg.get("allowed"), dict) else {}), p: "list"}
         write_json(paths.config, cfg)
         _log("Cinder supports Discord %s now: no longer paused", p)
         return raw
@@ -1414,7 +1823,7 @@ def repause(paths, raw):
     if not raw:
         return True
     try:
-        # unpause() removed one key from an existing object. A missing file or
+        # unpause() changed an existing object. A missing file or
         # a partial write during rollback is not an empty configuration.
         with open(paths.config, encoding="utf-8-sig") as f:
             cfg = json.load(f)
@@ -1423,6 +1832,11 @@ def repause(paths, raw):
         if "paused" in cfg:  # someone changed it after unpause()
             return True
         cfg["paused"] = raw
+        p, allowed = str(raw).removeprefix("phoenix-"), cfg.get("allowed")
+        if isinstance(allowed, dict) and allowed.get(p) == "list":   # that was the word of the release that goes
+            del allowed[p]
+            if not allowed:
+                del cfg["allowed"]
         write_json(paths.config, cfg)
     except (FileNotFoundError, ValueError) as e:   # nothing whole to put it back into, now or later
         _warn("could not restore the pause in launcher.json: %s", e)
@@ -1431,12 +1845,11 @@ def repause(paths, raw):
         return False
     return True
 
-def set_display_version(build):
+def set_display_version(paths, build):
     """Apps & Features shows the installed version (install.ps1 Register-Cinder wrote the key)."""
     with contextlib.suppress(OSError, ImportError):
         import winreg
-        key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, uninstall_key(paths), 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, build)
 
 
@@ -1449,7 +1862,8 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
     The patch's exit code says why it failed: EXIT_REPORTED (the patcher's own record for these
     inputs) gives this release up for this Discord build; anything else (a file in use, out of
     memory, a timeout) rolls back, keeps it staged and tries again after RETRY_EVERY, at most
-    APPLY_TRIES times. Whatever happens, app\\ is there and a watcher starts at the end."""
+    APPLY_TRIES times. EXIT_IN_USE (Discord was opened meanwhile) rolls back too, but is not one of
+    those tries: it goes in when Discord closes. Whatever happens, app\\ is there and a watcher starts at the end."""
     if wait:
         wait()
     app_exe = os.path.join(paths.app, "Cinder.exe")
@@ -1464,12 +1878,7 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
         except (TimeoutError, StateUnreadable) as e:   # (update.json is read before anything is changed)
             _warn("%s; Cinder %s waits", e if isinstance(e, StateUnreadable) else "another installer holds update.lock", version)
 
-            def later(st):   # not a failed try either
-                if attempts(st, version):
-                    st["attempts"]["count"] -= 1
-                st.pop("retry_after", None)
-                st.pop("retry_for", None)
-            update_state(paths, later)
+            update_state(paths, lambda st: not_a_try(st, version))
             return 1
     finally:
         if not os.path.isdir(paths.app):
@@ -1500,10 +1909,7 @@ def _apply(paths, version, run, procs, discord_build):
     app_exe = os.path.join(paths.app, "Cinder.exe")
     if busy(paths, procs):
         _log("Discord with Cinder is open again: Cinder %s waits for the next time it closes", version)
-        if attempts(st, version):   # not a failed try
-            st["attempts"]["count"] -= 1
-        st.pop("retry_after", None)   # it goes in as soon as Discord closes again
-        st.pop("retry_for", None)
+        not_a_try(st, version)   # it goes in as soon as Discord closes again
         save_state(paths, st)
         return 1, True
     st.update(state="applying", applying={"version": version, "from": old, "at": now_iso(), "swapped": False})
@@ -1515,12 +1921,14 @@ def _apply(paths, version, run, procs, discord_build):
         recover(paths)
         swap_in(paths, version, expected=s["payload"])
     except OSError as e:
+        _remember(st)
         st.pop("applying", None)
         st.update(state="staged", error=f"Cinder could not replace the app folder. It will try again later.\n{e}")
         hold_off(st, version)
         st.pop("restart", None)
         save_state(paths, st)
         return 1, False
+    _remember(st)
     st["applying"]["swapped"] = True
     # --build-only does nothing for a build Cinder is paused for: unpause first when this release
     # lists it (put back on a rollback), so the patch really runs.
@@ -1530,20 +1938,23 @@ def _apply(paths, version, run, procs, discord_build):
             raise OSError("could not record the swap")
         was_paused = unpause(paths, s, st)
         rc = run([app_exe, "--build-only"])
+        if rc == 0 and not os.path.isfile(app_exe):   # (moved away by something else meanwhile)
+            raise FileNotFoundError(f"{app_exe} is gone")
     except Exception as e:   # the patch's own process could not run, or ran too long
         _warn("--build-only: %s", e)
         rc = -1
     if _replaced_during_rollback(paths, st, version):
         return 1, False
     last = {"version": version, "from": old, "at": now_iso(), "discord": discord_build}
-    final = True
+    final, opened = True, False
     if rc == 0:
         try:
             _save_installer(paths, version, s["payload"]["install.ps1"])
         except OSError as e:   # (the old one is still whole, and uninstalls this release too)
             _warn("could not save the new install.ps1: %s", e)
-        last.update(result="ok")
+        last.update(result="ok", **_told(st))
         st.update(state="idle", current=s.get("build") or version, error=None, last=last, confirm=True)
+        st.pop("in_use", None)
         for k in ("attempts", "retry_after", "retry_for"):
             st.pop(k, None)
     else:
@@ -1553,15 +1964,24 @@ def _apply(paths, version, run, procs, discord_build):
         except OSError as e:
             back = False
             _warn("rollback failed: %s", e)
+        _remember(st)
+        if rc == EXIT_IN_USE:
+            not_a_try(st, version)
+            opened = bool(busy(paths, procs))
+        if rc != EXIT_IN_USE or opened:
+            st.pop("in_use", None)
         if not back:
             # app\ still holds the new release: a later round finishes the rollback
             st.update(state="rollback-pending", error=f"Cinder {version} could not prepare Discord. Cinder has not yet restored the previous version.")
             st.pop("restart", None)
             save_state(paths, st)
             _warn("%s", st["error"])
-            return 1, False
+            return 1, opened
         if not paused:   # the record keeps the pause: a later round puts it back and settles the rest
-            return 1, False
+            if st.get("kept") or st.get("left"):
+                save_state(paths, st)
+            return 1, opened
+        last.update(_told(st))
         reported = rc == EXIT_REPORTED
         tries = attempts(st, version)
         if reported or tries >= APPLY_TRIES:
@@ -1571,6 +1991,20 @@ def _apply(paths, version, run, procs, discord_build):
             st.update(state="idle", current=installed_build(paths), error=why, last=last)
             for k in ("attempts", "retry_after", "retry_for"):
                 st.pop(k, None)
+        elif rc == EXIT_IN_USE:
+            final = False
+            why = f"Discord was opened while Cinder {version} was being installed. " + (
+                "Cinder installs it when you close Discord." if opened else "Cinder will try again later.")
+            last.update(result="retry", why=why)
+            st.update(state="staged", current=installed_build(paths), error=why, last=last)
+            if not opened:   # closed again, or something else has it open: tick would come back at once, each time
+                seen = st.get("in_use")
+                n = 1 + (int(seen.get("count") or 0) if isinstance(seen, dict) and seen.get("version") == version else 0)
+                st["in_use"] = {"version": version, "count": n}
+                hold_off(st, version, every=RETRY_EVERY if n < IN_USE_TRIES else IN_USE_EVERY)
+                if n == IN_USE_TRIES:
+                    _warn("the old build was in use %d times in a row without an open Discord: from now on Cinder %s is tried every %d hours",
+                          n, version, IN_USE_EVERY // 3600)
         else:
             final = False
             why = f"Cinder {version} could not prepare Discord this time (exit {rc}). Cinder will try again later."
@@ -1593,8 +2027,8 @@ def _apply(paths, version, run, procs, discord_build):
         set_installed(paths, s.get("build") or version)
         _log("Cinder %s is installed (was %s)", version, old)
     if final:
-        shutil.rmtree(paths.stage(version), ignore_errors=True)
-    return (0 if rc == 0 else 1), False
+        _drop(paths, paths.stage(version))
+    return (0 if rc == 0 else 1), opened
 
 
 def already_back(paths, a):
@@ -1617,11 +2051,15 @@ def _finish_rollback(paths, version):
                                        or os.path.isdir(paths.prev)):
         # (also when "swapped" was not saved yet: app.prev there and app\ not the old release)
         try:
-            if not roll_back(paths):
+            back = roll_back(paths)
+            if not back:
                 _warn("the previous release could not be put back yet")
-                return 1
         except OSError as e:
+            back = False
             _warn("rollback failed: %s", e)
+        if _remember(st):
+            save_state(paths, st)
+        if not back:
             return 1
     rolled_back(paths, st, version, a)
     return 1
@@ -1633,7 +2071,7 @@ def rolled_back(paths, st, version, a):
         return   # the record stays as it is: the next round tries again
     why = f"The update to Cinder {version} was interrupted. The previous version is back."
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
-              last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why})
+              last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why, **_told(st)})
     hold_off(st, version)
     for k in ("applying", "rollback_tries", "rollback_after"):
         st.pop(k, None)
@@ -1687,6 +2125,15 @@ def confirmed(paths):
         build = installed_build(paths)
         if read_json(paths.record).get("version") not in (None, build):   # cut short just before it was written
             set_installed(paths, build)
-        shutil.rmtree(paths.prev, ignore_errors=True)
+        for folder in (paths.prev, paths.app + ".failed"):
+            _set_aside_later(paths, folder)
+
+        def tell(st):   # (the Updater page says so with the result of this update, and no longer after the next one)
+            _remember(st)
+            if isinstance(st.get("last"), dict):
+                for k, v in _told(st).items():
+                    st["last"][k] = f"{st['last'][k]}, {v}" if st["last"].get(k) else v
+        if _moved or _stays:
+            update_state(paths, tell)
         return True
     return False

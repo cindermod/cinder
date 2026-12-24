@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include "core/symbols.h"
+#include "ui/grey_images.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
 
@@ -44,11 +45,18 @@ bool native_page_ready() { return true; }
 bool native_page_wrap(void*, void (*)(uint8_t*, void*), void*) { return false; }
 bool native_page_wrap_bottom(void*, float, void (*)(uint8_t*, void*), void*) { return false; }
 bool native_div_overlay_bottom(void*, float, void (*)(uint8_t*, void*), void*) { return false; }
+bool native_div_background(uint8_t*, uint32_t) { return false; }
+void native_page_request_redraw() {}
+bool grey_images_install() { return false; }   // no picture is drawn here
+bool grey_images_ready() { return false; }
+bool grey_images_wrap(void*, uint64_t, GreyImages, std::vector<GreyAttachment>) { return false; }
+bool grey_images_mouse(uint64_t, float, float, bool) { return false; }
 void ui_inject_message(void*, uint64_t) {}
 short cinder_key_state(int) { return 0; }
 
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
 MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
+MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 
 // Phoenix's Reply and Edit: what each got.

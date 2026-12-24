@@ -84,6 +84,7 @@ GROUPS = [
         ("settings_page_visible", "wlm", "l"),
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
+        ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -210,6 +211,7 @@ GROUPS = [
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
         ("paint_image", "wlm", ""),
+        ("div_element_paint", "l", ""),               # Linux: grey pictures (platform/linux/grey_images.cpp)
         ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
         ("display_name_paint_40", "w", ""),          # the same where its glyphs are 0x40 bytes (2.0.101989)
         ("display_name_glyphs", "w", ""),
@@ -230,6 +232,7 @@ GROUPS = [
         ("shown_notice_dismiss_click", "wl", ""),
         ("shown_notice_render_ret", "wlm", ""),         # a return address, not a function
         ("message_notice_new", "wlm", ""),
+        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [
@@ -265,6 +268,8 @@ GROUPS = [
         ("menu_chain_set_click", "wl", ""),
         ("menu_chain_push", "wl", ""),
         ("menu_chain_alloc", "l", ""),                 # Linux: __rust_alloc(size, align), where Windows has rc_alloc
+        ("menu_emoji_open", "w", ""),                  # the emoji menu of server menu records (2.0.101989)
+        ("menu_emoji_click", "w", ""),
         ("menu_emoji_records_build", "l", ""),         # Linux since 2.0.101989: the picker's menu, of the server menu's records
         ("menu_emoji_records_click", "l", ""),
         ("menu_emoji_records_click_2", "l", ""),
@@ -392,6 +397,8 @@ LINUX_RUST_ONLY = (
     "click_msg_reply_handler",
     "chat_pane_type_id",
     "tokio_enter",
+    "paint_image",
+    "div_element_paint",
     "submit_classify",
     "autocomplete_enter",
     "entity_read_rich_text",
@@ -410,7 +417,6 @@ LINUX_RUST_ONLY = (
     "masked_link_paste",
     "deep_link_open",
     "gif_picker_chat_pick",
-    "paint_image",
     "msg_text_build",
     "ui_node_new_node",
     "ui_node_add_cached",

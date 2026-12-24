@@ -47,18 +47,12 @@ export default function About() {
             </a>
           </div>
           <ol className="milestones" aria-label="Project milestones">
-            <li>
-              <time dateTime="2026-12-18">18 Dec 2026</time>Linux gained text rendering support. The
-              project began publishing a plugin-by-plugin progress list in the repository.
-            </li>
-            <li>
-              <time dateTime="2026-12-19">19 Dec 2026</time>Patch maps gained a common interface so each
-              desktop platform can handle its own files.
-            </li>
-            <li>
-              <time dateTime="2026-12-20">20 Dec 2026</time>The Rust scanner joined the Linux launcher.
-              Work on Arm64 maps expanded to mobile research.
-            </li>
+            {content.milestones.map(({ date, day, text }) => (
+              <li key={date + text}>
+                <time dateTime={date}>{day}</time>
+                {text}
+              </li>
+            ))}
           </ol>
         </section>
         <section id="authors">
@@ -157,7 +151,8 @@ export default function About() {
             You can{' '}
             <a href="https://github.com/cindermod/cinder">browse the source</a> or{' '}
             <a href="https://github.com/cindermod/cinder/issues/new">report a non-security bug</a> on
-            GitHub. For questions and ideas, <a href={links.discord}>join our Discord server</a>.
+            GitHub. For questions and ideas, <a href={links.discord}>join our Discord server</a> or email{' '}
+            <a href="mailto:contact@inimi.dev">contact@inimi.dev</a>.
           </p>
           <p id="safety">
             Keep security issues private and out of the Discord server. <a href="/security#report">Contact the security team</a> to

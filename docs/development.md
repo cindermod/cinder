@@ -10,7 +10,7 @@ Use these instructions to run Cinder from a checkout. For packaged builds, see t
 | --- | --- |
 | [launcher](../launcher/) | The everyday launcher. It finds Phoenix, prepares Cinder when needed and starts the client. |
 | [patcher](../patcher/) | The tools that identify a Discord build and prepare Cinder’s copy. See [Discord updates](discord-updates.md) for what changes between builds. |
-| [runtime](../runtime/) | The native runtime and JavaScript plugin host. On Windows the runtime builds as `vpcore.dll` with C++ and MSVC. |
+| [runtime](../runtime/) | The native runtime and JavaScript plugin host. On Windows the runtime builds as `cindercore.dll` with C++ and MSVC. |
 | [runtime/core](../runtime/core/) | Startup in `vpcore.cpp`, settings, probes and the plugin registry in `plugins.cpp`. |
 | [runtime/ui](../runtime/ui/) | The Cinder settings interface. |
 | [runtime/plugins](../runtime/plugins/) | One folder per plugin. Start with `index.ts` or `index.tsx`. Some plugins also have `native.cpp` and tests. The build picks up new plugin folders. |
@@ -27,9 +27,11 @@ output out of git. This includes `_ref/`, `analysis/`, `build/` and `sandbox-out
 Install Git and clone the repository with its submodules.
 
 ```sh
-git clone --recursive https://github.com/cindermod/cinder.git
+git clone --recursive --branch main https://github.com/cindermod/cinder.git
 cd cinder
 ```
+
+`main` is what gets released. To work on Cinder, leave `--branch main` out: you get `develop`, where new work goes first.
 
 If you already have a checkout, run `git submodule update --init --recursive` at its root.
 Start with a working Phoenix installation for your account. Check
@@ -88,7 +90,7 @@ Run `python launcher\cinder.py --help` for the full list.
 
 `--app-access` applies the patch for Discord's access gate and fails where it isn’t ported. A source
 build leaves the gate alone without it. `install.ps1` turns the patch on in `launcher.json`
-(`"app_access": true`) unless you pass `-Gate Leave`. See [Discord’s access gate](install.md#discords-access-gate).
+(`"app_access": true`) unless you say no or pass `-Gate Leave`, and so does CinderInstaller.exe unless you clear its checkbox. See [Discord’s access gate](install.md#discords-access-gate).
 
 ### Development loop
 
@@ -159,7 +161,7 @@ if Phoenix changes it.
 | `cinder --update-discord` | Release install: look for a newer build of the Discord the installer downloaded, and ask. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
 | `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
-| `cinder --uninstall` | Remove Cinder and keep settings, themes and user plugins. Add `--purge` to remove those too. |
+| `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
 
 ### Startup and recovery
@@ -183,18 +185,19 @@ set before it, so the variable alone only works without the launcher.)
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
 before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
 
-Data and `vpcore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
+Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
 After a crash of Discord the log says where it was (lines with `crash:`).
 Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
 The doctor checks notification, clipboard, dialog, URL and network support.
 
-Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests,
-toasts, hover tips, clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites.
-Text takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names, code themes. Instant delivery,
-message decorations, keyboard shortcuts for plugins and most plugins' own native changes are still missing.
+Linux supports JavaScript plugins, settings, themes, dialogs, chat bar buttons, REST requests, toasts, hover tips,
+clicks on messages, plugin items in right-click menus, slash commands, plugin keybinds, and incoming and outgoing event
+rewrites, with instant delivery of Cinder's own events. Text takes plugin colours, and messages, names and the member,
+DM and voice lists take decorations. Loading screen quotes, replacing Discord's own icons and clicks on text
+channel rows are still missing.
 A plugin that can do nothing without them has no switch, and its page says why. One that lost only a part says which.
-Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
+Check [what works on Linux](linux-status.md) and `cinder --status` for specifics.
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 
 ## macOS

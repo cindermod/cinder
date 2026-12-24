@@ -21,11 +21,11 @@ The Intel Mac map is `cinder-scan`'s own. The Python finders wrote the same one 
 function main's corrected finder picks: the same code as on Linux. It has 22 of the Linux map's 87 symbols: the finders know
 the Linux build's code, and the Mac build is compiled differently.
 
-The maps of Discord's own Linux builds are `cinder-scan`'s, all 222 symbols and 75 fields. Every new
+The maps of Discord's own Linux builds are `cinder-scan`'s, all 226 symbols and 75 fields. Every new
 finder was read against the disassembly and its hook was tried in the running client
 (docs/live-checks.md). The two DiscordPhoenixPatcher maps have none of the symbols that came after
-their 120: those binaries were not at hand to scan again, so `golden.sh` and `rust_only` name them as
-appeared there. The 120 of linux-e2779f8468c8.json are at the same addresses as in the stock 2.0.101989.
+their 122: those binaries were not at hand to scan again, so `golden.sh` and `rust_only` name them as
+appeared there. The 122 of linux-e2779f8468c8.json are at the same addresses as in the stock 2.0.101989.
 Add the rest from a real scan of those binaries, not from the stock map.
 
 One entry was corrected by hand: `ui_select_option_new_str` in linux-e2779f8468c8.json. Both scans had
@@ -33,8 +33,7 @@ picked the constructor's twin that takes the label as a SharedString, because it
 on that build; the runtime calls the one that takes text (its head is the same as in
 linux-3eca16cabb13.json, where the right one was picked).
 
-`theme_def_id` (0xc24) was added by hand to both, when the finder came. On stock 2.0.101989 the scan gives
-it; the build of linux-3eca16cabb13.json has not been scanned with it yet.
+`theme_def_id` (0xc24) was added by hand to both, when the finder came. The scan gives it on both builds.
 
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other

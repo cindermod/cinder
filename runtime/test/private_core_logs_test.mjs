@@ -1,4 +1,4 @@
-// Node test: what the C++ core and the plugins' C++ write into the log (vpcore.log, cinder.log on a Mac). People share
+// Node test: what the C++ core and the plugins' C++ write into the log (cindercore.log, cinder.log on a Mac). People share
 // it when they ask for help. Ids, links and the user's name in a path are taken out of every line as it is written
 // (core/log_clean.h, tested in log_clean_test.cpp). Names and texts can't be recognised there. So here every text that a
 // line puts in must be a fixed one, or be on the list below.
@@ -19,39 +19,52 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 const KNOWN = {
     "core/asset_overrides.cpp": ["why"],
     "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()", "icon.c_str()"],
-    "core/crashlog.cpp": ["at"],
+    // place(): a module and an offset, a number below 0x10000, or one of two words (test/crashlog_test.cpp)
+    "core/crashlog.cpp": ["g.name", "place((uint64_t)e->ExceptionRecord->ExceptionAddress, at, sizeof at)",
+        "place(e->ExceptionRecord->ExceptionInformation[1], at, sizeof at)", "place(g.v, at, sizeof at)", "place(v, at, sizeof at)"],
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
-    "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()"],
+    // what: maybe_recover() is only called with the literals "missed" and "partial"
+    // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame
+    "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
-    "core/js.cpp": ["where", "line.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()",
+    // problem: one of two words, "big" or "unreadable"
+    "core/import_vencord.cpp": ['*problem ? problem : "Cinder\'s plugins are off"'],
+    "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "line.c_str()",
         "error.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
         // what core/log_clean.h made of a request's route
         "route.c_str()",
         // a user plugin by its number, a plugin's own name but never the name of a file, an error by its number
-        "user_number(u).c_str()", "userplugins::log_name(p.name.c_str())", "userplugins::log_name(who.c_str())", "userplugins::log_name(name.c_str())", 'userplugins::log_name(json_str(p, "name", "?").c_str())', "error_number(e).c_str()",
-        'g_user_problem == "write" ? "user-plugins.json can\'t be written" : "their folder can\'t be read"',
+        "userplugins::log_name(p.name.c_str())", "userplugins::log_name(who.c_str())", "userplugins::log_name(name.c_str())", 'userplugins::log_name(json_str(p, "name", "?").c_str())', "error_number(e).c_str()",
         // reload_module: the folder of one of Cinder's own plugins, or the number of a user's
         "label.c_str()",
         // why a presence went out unchecked: a fixed text of the caller's
         "why"],
     "core/inline_icons.cpp": ["r.error.c_str()"],   // core/fetch.cpp's and libcurl's own fixed sentences
     "core/links.cpp": ["name"],
+    // why: give_up() is only called with fixed string literals
+    "core/notice.cpp": ["why"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],
     "core/settings.cpp": ["using_now"],
     "core/settings_entry.cpp": ["s"],
-    "core/symbols.cpp": ["name", "what"],
+    // a hook batch's fixed name, and the names (or addresses) of Cinder's hooks that didn't go in with it
+    // partners.c_str(): built like alone and failed, from hook_label(): a hook's fixed name in Cinder's code and its offset in Discord's exe
+    "core/symbols.cpp": ["name", "what", "r.batch.c_str()", "alone.c_str()", "failed.c_str()", "partners.c_str()"],
     "core/updater_native.cpp": ["action.c_str()", 'req.contains("build") ? build.c_str() : ""', "mode.c_str()", "state.c_str()",
         'str_of(st, "latest", "?").c_str()'],
-    "core/vpcore.cpp": ["name.c_str()", "cinder_build_name()"],
+    "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date",
+        // Discord's build and the version people know it by, from the symbol map
+        'build.empty() ? "(unknown version)" : build.c_str()', 'people == build ? "" : (" (" + people + ")").c_str()'],
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
-    "ui/native_page.cpp": ["p->name", "userplugins::log_name(p->name)", "missing", "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", "ps[dev_pending].name", "d.name", "key.c_str()"],
+    "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
+        "missing"],   // a part of a dropdown by its fixed name in the code (no_dropdowns)
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
-        "c.id.c_str()", "c.plugin.c_str()"],
+        "c.id.c_str()", "c.plugin.c_str()",
+        '!lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known"'],
     "ui/role_colors.cpp": ["sym"],
     // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
     "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
@@ -68,12 +81,13 @@ const KNOWN = {
     "platform/mac/message_top_mac.cpp": ["why"],
     "platform/mac/native_page_mac.cpp": ["f.name"],
     "platform/mac/notify_mac.mm": ["what", 'err.localizedDescription.UTF8String ?: "?"', 'err ? (err.localizedDescription.UTF8String ?: "?") : ""'],
-    "platform/mac/rest_mac.cpp": ["what", "error.c_str()"],
+    // at: an offset in Discord's program, or one fixed text
+    "platform/mac/rest_mac.cpp": ["what", "at", "error.c_str()"],
     "platform/mac/settings_entry_mac.cpp": ["s"],
     "platform/mac/ui_inject_mac.cpp": ["name"],
     "plugins/alwaysTrust/native.cpp": ["fmt"],
     "plugins/imageLink/native.cpp": ["what"],
-    "plugins/messageLogger/logger.cpp": ["method.c_str()"],
+    "plugins/messageLogger/logger.cpp": ["method.c_str()", "ignore_setting"],   // key: the name of one of its settings
     // tokens: themes_header_color(), the same names of colours or one of its fixed texts
     "plugins/messageLogger/render.cpp": ["name", "tokens.c_str()"],
     "plugins/noSystemBadge/native.cpp": ["base"],

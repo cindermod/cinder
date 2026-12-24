@@ -2,7 +2,8 @@
 
     python3 startcheck.py LOG [--platform win|linux|osx]        (default: this machine's)
 
-LOG is vpcore.log in Cinder's folder, or cinder.log on a Mac.
+LOG is cindercore.log in Cinder's folder, or cinder.log on a Mac; or the folder (not on a Mac). Without a cindercore.log there,
+vpcore.log is read: the log's name before Cinder 1.0.0, which an update leaves where it is.
 
 "Discord starts" is not a test: a build whose map lacks something starts fine, with Cinder's pages empty. This
 reads the last start in the log. It is one file for Python 3 alone, so it can be copied to a Mac or a VM.
@@ -11,6 +12,7 @@ Exit codes: 0 every feature is ready; 1 one is off, or the log has no word about
 The log only shows that Cinder got its hooks in, not that it looks right. What to look at is said at the end.
 """
 import argparse
+import os
 import re
 import sys
 
@@ -33,6 +35,7 @@ def hooks(*names):
 # {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
 # and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
+# "emojimenu" and "voicerows" are only here: a map without them can still be signed, but a test should see that they're off.
 LINES = {
     "win": {
         "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
@@ -41,7 +44,7 @@ LINES = {
                     ("injection off", "outgoing rewrites off", "no instant delivery", "instant delivery off")),
         "modals": (("modal: ready",), ("modals off",)),
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
-        "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF + ("settings pages and plugin modals off",)),
+        "pages": (("native page: ready", "hook settings_page_dispatch|hook settings_page_dispatch_closure"), PAGES_OFF + ("settings pages and plugin modals off",)),
         "plugins": (("native page: ready",), PAGES_OFF + ("settings pages and plugin modals off",) + ("no text fields", "text options read-only")),
         "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
         "text": (hooks("text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs")
@@ -50,6 +53,8 @@ LINES = {
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
         "notices": (("notice: ready",), ("notices fall back to notifications",)),
         "requests": REQUESTS,
+        "emojimenu": (("menus: emoji menu: ready",), ("no plugin items in the emoji menu",)),
+        "voicerows": (("channel list: name label hook ",), ("plugin names on voice rows off", "plugin channel names off")),
     },
     "linux": {
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
@@ -79,18 +84,21 @@ LINES = {
 NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "Discord's live connection", "settings": "Cinder in Discord's settings", "pages": "Cinder's settings pages", "plugins": "Plugin list and its settings",
          "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
-         "requests": "Cinder's own web requests"}
+         "requests": "Cinder's own web requests", "emojimenu": "Plugin entries in the emoji menu",
+         "voicerows": "Plugin names on voice channels"}
 # Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
 # line says that they didn't go in.
 IN_GROUPS = {"win": {
     "toasts": ("theme_current",),
-    "notices": ("shown_notice_get", "shown_notice_dismiss_click", "message_notice_new"),
+    "notices": ("shown_notice_get", "shown_notice_dismiss_click", "message_notice_new", "global_banner_new"),
     "modals": ("workspace_lookup",),
     "version": ("ui_site_settings_footer",),
     "menu": ("message_menu_item", "message_menu_entry_item"),
     "requests": ("rest_future_poll", "rest_future_drop", "rest_encode_body"),
+    "emojimenu": ("menu_emoji_open", "menu_emoji_click"),
+    "voicerows": ("channel_list_label",),
 }}
-STATUS = {"toast: hook ", "inline icons: paint_line hook "}
+STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name label hook "}
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
   1. Discord's settings, then every Cinder page: is it filled, do the switches and dropdowns work?
   2. The bottom of the settings list: does Cinder's version stand there?
@@ -155,12 +163,23 @@ def check(text, platform):
     return out
 
 
+def log_path(path):
+    """The log to read: path, or in a folder its cindercore.log. A cindercore.log that isn't there: vpcore.log beside it,
+    when that one is."""
+    if os.path.isdir(path):
+        path = os.path.join(path, "cindercore.log")
+    old = os.path.join(os.path.dirname(path), "vpcore.log")
+    if os.path.basename(path) == "cindercore.log" and not os.path.lexists(path) and os.path.lexists(old):
+        return old
+    return path
+
+
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Which features of Cinder came up at the last start, from its log (vpcore.log, or cinder.log on a Mac).")
+    p = argparse.ArgumentParser(description="Which features of Cinder came up at the last start, from its log (cindercore.log, or cinder.log on a Mac).")
     p.add_argument("log")
     p.add_argument("--platform", choices=sorted(LINES), default={"win32": "win", "darwin": "osx"}.get(sys.platform, "linux"))
     a = p.parse_args(argv)
-    with open(a.log, encoding="utf-8", errors="replace") as f:
+    with open(log_path(a.log), encoding="utf-8", errors="replace") as f:
         text = f.read()
     found = check(text, a.platform)
     if found is None:

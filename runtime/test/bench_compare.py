@@ -257,9 +257,9 @@ class Bench:
         for f in ("main", "ended"):
             if os.path.exists(f"{env['BENCH_OUT']}/{f}"):
                 os.remove(f"{env['BENCH_OUT']}/{f}")
-        log = env["HOME"] + "/.local/share/cinder/vpcore.log"
-        if os.path.exists(log):   # ("loaded" waits for a line in it)
-            os.remove(log)
+        for name in ("cindercore.log", "vpcore.log"):   # ("loaded" waits for a line in it; vpcore.log: its name before 1.0.0)
+            if os.path.exists(f"{env['HOME']}/.local/share/cinder/{name}"):
+                os.remove(f"{env['HOME']}/.local/share/cinder/{name}")
         t = time.time()
         rc = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=110).returncode
         out = []

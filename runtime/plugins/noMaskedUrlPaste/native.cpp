@@ -22,18 +22,20 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
-using masked_t = void*(__fastcall*)(void* out, const char* sel, size_t sel_len, const char* pasted, size_t pasted_len);
+// It takes 5 arguments; a6 and a7 are passed on in case a new Discord adds some.
+using masked_t = void*(__fastcall*)(void* out, const char* sel, size_t sel_len, const char* pasted, size_t pasted_len, uint64_t a6, uint64_t a7);
 masked_t g_masked = nullptr;
 
-void* __fastcall masked_hook(void* out, const char* sel, size_t sel_len, const char* pasted, size_t pasted_len) {
+void* __fastcall masked_hook(void* out, const char* sel, size_t sel_len, const char* pasted, size_t pasted_len, uint64_t a6, uint64_t a7) {
     if (cinder_plugin_enabled("NoMaskedUrlPaste", false)) {
         *(int64_t*)out = -1;   // None: "not a link", the editor pastes the text as it is
         return out;
     }
-    return g_masked(out, sel, sel_len, pasted, pasted_len);
+    return g_masked(out, sel, sel_len, pasted, pasted_len, a6, a7);
 }
 
 bool start() {
@@ -42,7 +44,7 @@ bool start() {
     uint8_t* fn = cinder_symbol_opt("masked_link_paste");
     if (!fn) { vp_log("NoMaskedUrlPaste: the paste-a-link hook not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&masked_hook, (void**)&g_masked);
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("NoMaskedUrlPaste: hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
     return st == MH_OK;
 }

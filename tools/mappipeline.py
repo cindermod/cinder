@@ -1,7 +1,7 @@
 """Make unsigned patch maps on a build machine (issue #173; docs/patch-maps.md).
 
-    python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out DIR
-    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] --cinder-min 0.36.0
+    python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.96.0 --out DIR
+    python tools/mappipeline.py fetch --out DIR --work DIR [--channels stable,ptb,canary] [--platforms win,linux] --cinder-min 0.96.0
     python tools/mappipeline.py sign DIR/<name>.json | sign --all DIR [--key-store [PATH]]
     python tools/mappipeline.py key-setup [--key-store PATH]
     python tools/mappipeline.py index DIR
@@ -33,8 +33,9 @@ attest / promote: the live launch gate (tools/mapverify.py). The live check reco
 build made from a verified-static map as an attestation; promote checks it against the map and
 writes the map as "verified" (unsigned, before signing).
 
-sign: done by hand. Asks for the map signing password without echo; the key stays in memory. Nothing is
-written unless the key is the one in patcher/map_pubkey.py.
+sign: done by hand. Asks for the key (32 bytes in base64) without echo; it stays in memory. Nothing is
+written unless it is the one in patcher/map_pubkey.py. key-check asks the same way and only says whether
+it is that one.
 
 Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan
 or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned, and the
@@ -43,7 +44,6 @@ platform (and per arch where they differ), and the others say why they can't be 
 """
 import argparse
 import contextlib
-import getpass
 import hashlib
 import json
 import os
@@ -60,6 +60,7 @@ import discord_manifests as dm  # noqa: E402
 import ed25519  # noqa: E402
 from mapapply import made, map_name, not_looked_for  # noqa: E402
 import mapbehind  # noqa: E402
+import mapkey  # noqa: E402
 import mapneeds  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
@@ -210,10 +211,19 @@ def write_index(out):
     return maps
 
 
-def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=None, scan=None, timer=None):
+def earlier_map(target, folders):
+    """The newest map for exactly this Discord in folders, or None: what it removes, the next one does too."""
+    found = [m for f in folders if os.path.isdir(f) for path, m in folder_maps(f)
+             if os.path.basename(path) == map_name(target) and map_name(m["discord"]) == map_name(target)]
+    return max(found, key=made, default=None)
+
+
+def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=None, scan=None, timer=None, before=(), restore=()):
     """Scan, build, gate and write one map. Returns (path, map). Raises NotScannable for a target
     no adapter can scan yet. scan: overrides the adapter's scan (tests). timer: a Timer that times
-    the scan and the map + static gate (default: a new one, printing to stderr)."""
+    the scan and the map + static gate (default: a new one, printing to stderr). before: folders with
+    maps that this one may take the place of, besides out: their "removed" goes on, but for the names in
+    restore (a finder that found a wrong address finds the right one now)."""
     timer = timer or Timer()
     target = f"{channel}-{platform}-{arch}-{os.path.basename(os.path.normpath(stock)).replace('phoenix-', '', 1)}"
     plat = mapplatforms.adapter(platform, arch, need_scan=scan is None)
@@ -232,7 +242,12 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
         with timer.phase(target, "map + static gate") as note:
             with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
                 info = json.load(f)
-            m = pm.build_map(folder, platform, arch, channel, cinder_min)
+            build = os.path.basename(os.path.normpath(stock)).replace("phoenix-", "", 1)
+            last = earlier_map({"channel": channel, "platform": platform, "arch": arch, "build": build}, (out, *before))
+            if last and last.get("removed"):
+                last = {**last, "removed": [n for n in last["removed"] if n not in restore]}
+                print(f"{target}: still removed, as in the map before: {', '.join(last['removed']) or 'nothing'}", file=sys.stderr)
+            m = pm.build_map(folder, platform, arch, channel, cinder_min, earlier=last)
             edited = {e["file"] for e in m["edits"]}
             for rel, h in m["files"].items():           # symbols-only platforms leave files unpatched
                 if h["patched_sha256"] is None and rel not in edited:
@@ -339,10 +354,10 @@ def _fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, 
 SIGNABLE = ("verified-static", "verified", "supported")   # what sign --all and a stored key sign
 
 
-def sign_file(path, password, pubkey=None, unchecked=False):
-    """Sign the map at path with the key from `password` (the map signing password); writes it
-    only when that key is the expected one. The password and the seed are never printed or written."""
-    seed = hashlib.sha256(password.encode("utf-8")).digest()
+def sign_file(path, encoded, pubkey=None, unchecked=False):
+    """Sign the map at path with the key in base64; writes it only when that key is the expected one.
+    The key is never printed or written."""
+    seed = mapkey.parse_seed(encoded)
     try:
         return sign_with_seed(path, seed, pubkey, unchecked=unchecked)
     finally:
@@ -362,7 +377,7 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False, ai="
         from map_pubkey import PUBLIC_KEY as pubkey
     import base64
     if base64.b64encode(ed25519.public_key(seed)).decode() != pubkey:
-        raise PermissionError("that password doesn't give the key in patcher/map_pubkey.py: nothing was written")
+        raise PermissionError("that key isn't the one in patcher/map_pubkey.py: nothing was written")
     with open(path, encoding="utf-8") as f:
         m = json.load(f)
     if not isinstance(m, dict):
@@ -481,7 +496,11 @@ def sign_all(folder, seed, pubkey=None, ai="unfixed"):
     looks like a map Cinder's tools make (mapshape). ai: as for sign_with_seed; one with an AI's own work
     in it is never signed among others, so that a person sees it.
     Returns [(path, "signed" or why not)]."""
-    done = []
+    if pubkey is None:
+        from map_pubkey import PUBLIC_KEY as pubkey
+    # one signed with the key from before would stay behind, and publish leaves it out
+    done = [(path, "not signed: it has another key's signature. Look at it, then take the signature out")
+            for path, m in folder_maps(folder) if m.get("signature") and not pm.check_signature(m, pubkey)]
     for path, status in unsigned_maps(folder):
         if status not in SIGNABLE:
             done.append((path, f"{SKIPPED}{status!r} (only {', '.join(SIGNABLE)} are)"))
@@ -506,6 +525,9 @@ def main(argv=None):
     b.add_argument("--arch", default="x64")
     b.add_argument("--cinder-min", required=True)
     b.add_argument("--out", required=True)
+    b.add_argument("--before", action="append", default=[], metavar="DIR", help="a folder with the map that this one replaces, "
+                   "when that isn't in --out: what it removes stays removed")
+    b.add_argument("--restore", action="append", default=[], metavar="NAME", help="a removed symbol or field that is right now")
     b.add_argument("--work", help="where the scan writes (default: a temp folder, removed after)")
     f = sub.add_parser("fetch", help="download the latest builds and make their maps")
     f.add_argument("--channels", default=",".join(CHANNEL_DIRS))
@@ -513,7 +535,7 @@ def main(argv=None):
     f.add_argument("--out", required=True)
     f.add_argument("--work", required=True, help="downloads, stock folders and scans")
     f.add_argument("--platforms", default=",".join(dm.PLATFORMS), help="only these platforms (default: all)")
-    s = sub.add_parser("sign", help="sign a map, or --all in a folder (asks for the key item's password, "
+    s = sub.add_parser("sign", help="sign a map, or --all in a folder (asks for the key, "
                                     "or uses the stored key with --key-store)")
     s.add_argument("map", nargs="?", help="the map to sign (or use --all DIR)")
     s.add_argument("--all", metavar="DIR", help="sign every unsigned verified-static (or better) map in DIR")
@@ -523,8 +545,9 @@ def main(argv=None):
     s.add_argument("--unchecked", action="store_true",
                    help="one map, by hand: sign it although it doesn't look like a map Cinder's tools make "
                         "(mapshape.py). Only after looking at every edit in it yourself")
-    k = sub.add_parser("key-setup", help="store the signing key for the user who signs (asks for the password once; never for the job's user)")
+    k = sub.add_parser("key-setup", help="store the signing key for the user who signs (asks for the key once; never for the job's user)")
     k.add_argument("--key-store", metavar="PATH", help="where (default: mapkey.default_path())")
+    sub.add_parser("key-check", help="ask for the signing key and say whether it is the right one. Signs and stores nothing")
     i = sub.add_parser("index", help="rewrite DIR/index.json")
     i.add_argument("out")
     report = sub.add_parser("status", help="compare current Discord feeds with local maps (read only)")
@@ -605,7 +628,7 @@ def main(argv=None):
         print(f"{path}: verified (unsigned: sign it next)")
         return 0
     if a.cmd == "build":
-        path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work)
+        path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work, before=a.before, restore=a.restore)
         print(f"{path}: {m['status']} ({m['checks']['static']})")
         ram = peak_ram_mb()
         if ram:
@@ -625,16 +648,20 @@ def main(argv=None):
         print(f"time: fetch total {time.monotonic() - t0:.1f} s" + (f", peak RAM {ram} MB" if ram else ""),
               file=sys.stderr)
         return 0
-    if a.cmd == "key-setup":
-        import mapkey
-        password = getpass.getpass("The map signing password: ")
+    if a.cmd == "key-check":
         try:
-            path = mapkey.store(mapkey.seed_from_password(password), a.key_store or None)
+            mapkey.ask()
         except mapkey.KeyStoreError as e:
-            print(e, file=sys.stderr)
+            print(f"STOP: {e}")
             return 1
-        finally:
-            del password
+        print("ALL GOOD: that is the key for Cinder's maps. Nothing was signed or stored.")
+        return 0
+    if a.cmd == "key-setup":
+        try:
+            path = mapkey.store(mapkey.ask(), a.key_store or None)
+        except mapkey.KeyStoreError as e:
+            print(f"nothing was stored: {e}", file=sys.stderr)
+            return 1
         print(f"stored the signing key for this user at {path} (sign with --key-store)")
         return 0
     if a.cmd == "sign":
@@ -643,16 +670,17 @@ def main(argv=None):
         if a.unchecked and (a.all or a.key_store is not None):
             ap.error("sign: --unchecked is for one map, signed by hand")
         if a.key_store is not None:
-            import mapkey
             try:
                 seed = mapkey.load(a.key_store or None)
             except mapkey.KeyStoreError as e:
                 print(e, file=sys.stderr)
                 return 2
         else:
-            password = getpass.getpass("The map signing password: ")
-            seed = hashlib.sha256(password.encode("utf-8")).digest()
-            del password
+            try:
+                seed = mapkey.ask()
+            except mapkey.KeyStoreError as e:
+                print(f"STOP: nothing was signed: {e}", file=sys.stderr)
+                return 1
         try:
             if a.all:
                 results = sign_all(a.all, seed, ai="unfixed" if a.key_store is None else "none")

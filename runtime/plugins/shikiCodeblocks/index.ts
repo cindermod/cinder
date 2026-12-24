@@ -29,6 +29,8 @@ const Native = VencordNative.pluginHelpers.ShikiCodeblocks as {
 const N = globalThis.__native as any;
 
 const SHIKI_REPO = "shikijs/textmate-grammars-themes";
+// A saved theme is its whole address, this commit included: whoever raises it has to move the saved ones over as well
+// (savedValue in @api/Settings), or they are no choice any more and fall back to the default.
 const SHIKI_REPO_COMMIT = "bc5436518111d87ea58eb56d97b3f9bec30e6b83";
 const shikiRepoTheme = (name: string) => `https://cdn.jsdelivr.net/gh/${SHIKI_REPO}@${SHIKI_REPO_COMMIT}/packages/tm-themes/themes/${name}.json`;
 
@@ -314,6 +316,11 @@ export default definePlugin({
     description: "Brings vscode-style codeblocks into Discord, powered by Shiki",
     tags: ["Appearance", "Chat", "Customisation"],
     authors: [Devs.Vap],
+    privacy: [
+        { text: "Downloads the colors for code from jsDelivr, GitHub or your own link.",
+          contacts: ["cdn.jsdelivr.net", "raw.githubusercontent.com"] },
+    ],
+    security: [],
     settings,
 
     start() {

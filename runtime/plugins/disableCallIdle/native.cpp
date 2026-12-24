@@ -28,6 +28,7 @@
 #include <mutex>
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/compared_builds.h"
 #include "core/symbols.h"
 
 #include "core/log.h"
@@ -124,17 +125,6 @@ nlohmann::json set_camp_helper(const nlohmann::json& args) {
     return set_camp(args[0].get<bool>());
 }
 
-// The builds the check was compared on (phxpatch._call_idle_check, test_build_scans.py). On Linux the
-// scanner checks on each build that what leaves the call is what the jne skips.
-constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
-
-bool checked_build(const char* build) {
-    if (cinder_build_is_scanned(build)) return true;
-    for (const char* b : kCheckedBuilds)
-        if (strcmp(build, b) == 0) return true;
-    return false;
-}
-
 bool start() {
     {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -145,7 +135,7 @@ bool start() {
         g_check = nullptr;   // set again below only when this build's check is found and right
     }
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("DisableCallIdle: off, the call idle check was not compared on %s", *build ? build : "this build"); return false; }
+    if (!cinder_build_compared()) { vp_log("DisableCallIdle: off, the call idle check was not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* check = cinder_symbol_opt("voice_call_idle_check");
     if (!check) { vp_log("DisableCallIdle: call idle check not found on this build"); return false; }
     if (!looks_right(check) || check[3] != kPhoenix) {
@@ -164,6 +154,6 @@ bool start() {
 
 // The plugin itself (definition) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build, but start() only acts on the builds
-// checked_build() knows. The helper only uses what start() found (nothing elsewhere).
+// in core/compared_builds.h. The helper only uses what start() found (nothing elsewhere).
 static NativePatch reg{"DisableCallIdle", start, true};
 static NativeHelper camp{"DisableCallIdle", "setCamp", set_camp_helper, true};

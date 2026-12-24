@@ -32,6 +32,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
@@ -196,7 +197,7 @@ bool member_row_install() {
         if (!g_name[i]) { vp_log("member row: %s's layout not known on this build, left alone", kRows[i]); continue; }
 #endif
         MH_STATUS st = MH_CreateHook(p, hs[i], (void**)&g_o[i]);
-        if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK) st = cinder_enable_hook(p);
         if (st == MH_OK) ok++; else vp_log("member row: %s %s", kRows[i], MH_StatusToString(st));
     }
     vp_log("member row: %d/%d hooks", ok, kCount);

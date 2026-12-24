@@ -28,7 +28,9 @@ def stub_path(t, pm):
 
 def install_sh(path, script):
     """install.sh's functions (its last line, the call of main, left out), then script, under PATH."""
-    with open(os.path.join(REPO, "install", "install.sh")) as f:
+    if os.name == "nt":
+        raise unittest.SkipTest("runs install.sh with /bin/sh")
+    with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
         lib, entry = f.read().rstrip("\n").rsplit("\n", 1)
     if entry != 'main "$@"':
         raise AssertionError("install.sh must end with the call of main")
@@ -39,7 +41,7 @@ def install_sh(path, script):
 
 def install_linux_sh(path):
     """install-linux.sh's pkgs_for, on its own (the script itself builds and installs)."""
-    with open(os.path.join(REPO, "install-linux.sh")) as f:
+    with open(os.path.join(REPO, "install-linux.sh"), encoding="utf-8") as f:
         fn = re.search(r"^pkgs_for\(\) \{.*?^\}", f.read(), re.M | re.S).group(0)
     return subprocess.run(["/bin/sh", "-c", fn + "\npkgs_for"], capture_output=True, text=True,
                           env={"PATH": path}).stdout.strip()

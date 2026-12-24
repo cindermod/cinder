@@ -8,6 +8,7 @@
 #include <vector>
 #include "core/gateway_events.h"
 #include "json.hpp"
+#include "ui/grey_images.h"
 
 struct MsgLogStats {
     size_t cached = 0, in_cache = 0, deletes_logged = 0, deletes_uncached = 0, edits_logged = 0, parse_errors = 0,
@@ -15,6 +16,8 @@ struct MsgLogStats {
 };
 
 void msglog_open(const std::filesystem::path& path);
+// Size at which the log file is moved to <name>.old (10 MB; the test makes it small).
+void msglog_set_log_limit(long bytes);
 bool msglog_wants(const std::string& t);
 // t = gateway event name, frame = raw JSON of the whole frame.
 // Returns a replacement frame for Phoenix to parse instead, or "" to leave it alone.
@@ -24,6 +27,20 @@ MsgLogStats msglog_stats();
 // True once the paint hook is live: a deleted message's words get invisible red markers (Vencord
 // look); without it its content stays as it was and index.tsx draws a "deleted" label.
 void msglog_set_styled(bool on);
+// Vencord's deleteStyle "overlay", where message rows can be tinted (native.cpp says whether): deleted
+// messages keep their own colours on a red row. False: the red text, or index.tsx's label.
+void msglog_set_can_overlay(bool (*can)());
+bool msglog_overlay();
+// The colour behind a message's row, 0xRRGGBBAA, 0 for none. Cheap: asked for every row drawn.
+uint32_t msglog_row_tint(uint64_t id);
+// How a message's pictures are drawn, where that can be chosen (native.cpp says whether; ui/grey_images.h): a deleted
+// message's all without their colours, an edited one's only where an edit took them out, for which attachments gets the
+// message's pictures and videos. Asked while a row is drawn.
+void msglog_set_can_grey(bool (*can)());
+GreyImages msglog_row_images(uint64_t id, std::vector<GreyAttachment>* attachments);
+// Whether all the text of a deleted message's row turns red (render.cpp), its time and links too. Then the "deleted"
+// label isn't needed, whatever the message is made of.
+void msglog_set_can_red_row(bool (*can)());
 // MESSAGE_UPDATE dispatch frame for a cached message with the given content, "" if not cached.
 std::string msglog_update_frame(const std::string& id, const std::string& content);
 

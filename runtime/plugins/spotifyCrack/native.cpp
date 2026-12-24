@@ -23,6 +23,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -81,7 +82,7 @@ bool start() {
     if (st_off <= 0) { vp_log("SpotifyCrack: the auto-pause task's state byte not found on this build"); return false; }
     g_state = (size_t)st_off;
     MH_STATUS st = MH_CreateHook(p, (void*)&poll_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p);
     vp_log("SpotifyCrack: auto-pause hook @ +%#llx (state +%#zx): %s", (unsigned long long)(p - exe), g_state,
            MH_StatusToString(st));
     return st == MH_OK;

@@ -6,6 +6,9 @@
 #include <cstddef>
 #include <cstring>
 
+// The payload of a close frame starts with its code, 1000 to 4999: no command does. (A close without a code is empty.)
+inline bool gateway_close_code(unsigned char first, size_t len) { return len >= 2 && len <= 125 && first >= 3 && first <= 0x13; }
+
 class MainGateway {
 public:
     // A command (op) on its way over websocket ctx: whether plugins may change it. Those are the main gateway's, and any

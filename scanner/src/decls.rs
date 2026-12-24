@@ -152,6 +152,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("paint_line", 14, false),
     ("text_align_x", 14, false),
     ("paint_image", 14, false),
+    ("div_element_paint", 14, false),
     ("voice_user_row", 15, false),
     ("voice_name_leaf", 15, false),
     ("role_text_color", 15, false),

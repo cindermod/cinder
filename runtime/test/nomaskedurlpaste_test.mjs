@@ -24,6 +24,6 @@ check("masked_link_paste: looked up by the plugin and declared for the patcher",
     [native.includes('cinder_symbol_opt("masked_link_paste")'), decls.includes('("masked_link_paste", "wl", "")')], [true, true]);
 // None is the String capacity niche, -1 in out's first word, as the function writes it itself.
 check("answers None and returns out", /\*\(int64_t\*\)out = -1;[^\n]*\n\s*return out;/.test(native), true);
-check("off: the original with every argument", /return g_masked\(out, sel, sel_len, pasted, pasted_len\);/.test(native), true);
+check("off: the original with every argument", /return g_masked\(out, sel, sel_len, pasted, pasted_len, a6, a7\);/.test(native), true);
 
 done();

@@ -29,10 +29,9 @@ check("every bundled plugin has its row", sorted(list.map(r => r[0])), sorted(na
 check("five cells in each row", [...rows(head), ...list].filter(r => r.length !== 5).map(r => r[0]), []);
 check("each state is one the text explains", [...rows(head), ...list].filter(r => !states.includes(r[1])).map(r => r[0]), []);
 const count = s => list.filter(r => r[1] === s).length;
-check("the numbers in the text", /Of (\d+) bundled plugins: (\d+) work, (\d+) work partly, (\d+) is off and says so, (\d+) can't be tested here\./
+check("the numbers in the text", /Of (\d+) bundled plugins: (\d+) work, (\d+) work partly, (\d+) (?:is|are) off and says? so, (\d+) can't be tested here, (\d+) (?:is|are) new\b/
     .exec(head.replace(/\n/g, " "))?.slice(1).map(Number),
-    [names.length, count("works"), count("partly"), count("off, says so"), count("not testable here")]);
-check("a plugin nobody saw isn't left out of the numbers", count("not seen"), 0);
+    [names.length, count("works"), count("partly"), count("off, says so"), count("not testable here"), count("not seen")]);
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 process.exit(bad ? 1 : 0);

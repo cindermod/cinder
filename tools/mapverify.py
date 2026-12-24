@@ -33,7 +33,7 @@ KIND = "cinder-live-launch"
 # what the live check has to have seen, each "pass" (docs/patch-maps.md):
 LIVE_CHECKS = {
     "launch": "Discord started from the build made with this map, and its window came up",
-    "runtime": "Cinder's runtime loaded (vpcore.dll / libcinder.so) and said so in its log",
+    "runtime": "Cinder's runtime loaded (cindercore.dll / libcinder.so) and said so in its log",
     "symbols": "the runtime took every symbol of the map: no head mismatch or missing-symbol line in its log",
     "gateway": "a live gateway event (e.g. MESSAGE_CREATE) reached the runtime's hooks",
 }

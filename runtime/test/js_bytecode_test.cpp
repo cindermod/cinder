@@ -4,9 +4,11 @@
 #include "core/js.h"
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/user_plugins.h"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <unistd.h>
 
 int main(int argc, char** argv) {
@@ -18,6 +20,15 @@ import { findByProps } from "@webpack";
 let stack = "";
 try { definePlugin(null); } catch (e) { stack = e.stack; }
 export default definePlugin({ name: "Where", description: "thrown at " + stack, authors: [] });)";
+    // The user has allowed it: a file that nobody answered for doesn't run.
+    userplugins::Record allowed;
+    const userplugins::Plugin where = userplugins::collect((dir / "userplugins").string(), "where.js", [](const std::string& p, std::string& out) {
+        std::ifstream in(p, std::ios::binary);
+        out.assign(std::istreambuf_iterator<char>(in), {});
+        return (bool)in;
+    });
+    userplugins::answer(allowed, where.key, where.hash, true);
+    std::ofstream(dir / "user-plugins.json") << userplugins::dump(allowed);
     std::ofstream(dir / "settings.json") << "{}";
     cinder_settings_init(dir / "settings.json");
     if (!cinder_js_init(dir / "userplugins")) return 1;

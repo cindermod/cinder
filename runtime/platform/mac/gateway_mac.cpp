@@ -11,12 +11,13 @@
 //
 // The IDENTIFY frame carries the account token: nothing here logs, stores or copies a payload
 // anywhere but into Phoenix's own send path. Logs hold the op, lengths and capability bits only.
+#include "core/sent_frames.h"
 #include "core/gateway.h"
 #include "core/gateway_events.h"
 #include "core/gateway_main.h"
 #include "core/js.h"
 #include "core/symbols.h"
-#include "json.hpp"
+#include "core/identify_state.h"
 #include "platform/mac/guard_mac.h"
 #include "platform/mac/native_page_mac.h"
 #include <MinHook.h>
@@ -135,10 +136,8 @@ BufferFrame g_bf_orig[2] = {};
 const void* g_static_vtable = nullptr;
 MainGateway g_main;
 // Replacement payloads stay alive for a while after the call: tungstenite hands the frame back
-// inside a WriteBufferFull error (to retry later) instead of copying it. Wiped when dropped.
-std::mutex g_sent_mu;
-std::deque<std::string> g_sent;
-constexpr size_t kSentKept = 8;
+// inside a WriteBufferFull error (to retry later) instead of copying it.
+SentFrames& g_sent = *new SentFrames;   // (never destroyed: Phoenix may still send at exit)
 
 // "{"op":N," -> N, or -1.
 int op_of(const uint8_t* p, size_t n) {
@@ -149,59 +148,43 @@ int op_of(const uint8_t* p, size_t n) {
     return (i > 6 && i < n && p[i] == ',') ? op : -1;
 }
 
-// Which bits of d.capabilities a rewrite changed (0: none or no capabilities). Never logs text.
-unsigned long long capability_change(const uint8_t* before, size_t n, const std::string& after) {
-    using nlohmann::json;
-    json a = json::parse(before, before + n, nullptr, false), b = json::parse(after, nullptr, false);
-    auto caps = [](const json& f) -> unsigned long long {
-        if (!f.is_object() || !f.contains("d") || !f["d"].is_object()) return 0;
-        const json& c = f["d"].value("capabilities", json());
-        return c.is_number_integer() ? c.get<unsigned long long>() : 0;
-    };
-    return caps(a) ^ caps(b);
-}
-
 void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* frame) {
     BufferFrame orig = g_bf_orig[which];
     uint64_t f[3];
     uint8_t head[10];
-    if (!mac_safe_read(f, frame, sizeof f) || !f[1] || f[2] < 8 || !mac_safe_read(head, (void*)f[1], sizeof head))
+    if (!mac_safe_read(f, frame, sizeof f) || !f[1] || f[2] < 2 || !mac_safe_read(head, (void*)f[1], f[2] < sizeof head ? f[2] : sizeof head))
         return orig(out, self, stream, frame);
+    if (gateway_close_code(head[0], f[2])) cinder_js_gateway_closed(self);
     const uint8_t* ptr = (const uint8_t*)f[1];
     size_t len = (size_t)f[2];
     int op = op_of(head, len < sizeof head ? len : sizeof head);
     if (op < 0) return orig(out, self, stream, frame);
+    cinder_js_gateway_sent(self, op, ptr, len);
     bool began = false;
     const bool main = g_main.sends(self, op, ptr, len, &began);
     if (began) vp_log("gateway out: main gateway is %p (op %d, %zu bytes)", self, op, len);
-    if (!main || !g_static_vtable) return orig(out, self, stream, frame);
+    if (!main) return orig(out, self, stream, frame);
+    if (!g_static_vtable) {
+        if (op == 2 || op == 3) cinder_js_presence_unchecked(op, "a payload can't be replaced on this build");
+        if (op == 2) cinder_gateway_identify_sent(ptr, len);   // left as it was
+        return orig(out, self, stream, frame);
+    }
 
-    std::string res = cinder_js_gateway_send(op, ptr, len);
+    std::string res = cinder_js_gateway_out(op, ptr, len);
+    if (op == 2) cinder_gateway_identify_sent(res.empty() ? ptr : (const uint8_t*)res.data(), res.empty() ? len : res.size());
     if (res.empty()) return orig(out, self, stream, frame);
     if (op == 2) {
-        unsigned long long changed = capability_change(ptr, len, res);
+        const unsigned long long changed = identify_capabilities({(const char*)ptr, len}) ^ identify_capabilities(res);   // (0: none)
         vp_log("gateway out: op 2 rewritten, %zu -> %zu bytes, capability bits changed: %#llx", len, res.size(), changed);
     } else {
         vp_log("gateway out: op %d rewritten, %zu -> %zu bytes", op, len, res.size());
     }
-    const uint8_t* buf;
-    {
-        std::lock_guard<std::mutex> lk(g_sent_mu);
-        g_sent.push_back(std::move(res));
-        buf = (const uint8_t*)g_sent.back().data();
-        size_t n = g_sent.back().size();
-        ((BytesDrop)((void**)frame[0])[4])((void*)frame[3], ptr, len);   // drop the old payload
-        frame[0] = (uint64_t)g_static_vtable;
-        frame[1] = (uint64_t)buf;
-        frame[2] = n;
-        frame[3] = 0;
-        while (g_sent.size() > kSentKept) {
-            std::string& old = g_sent.front();
-            volatile char* p = old.data();
-            for (size_t i = 0; i < old.size(); i++) p[i] = 0;
-            g_sent.pop_front();
-        }
-    }
+    const std::string& kept = g_sent.keep(std::move(res));
+    ((BytesDrop)((void**)frame[0])[4])((void*)frame[3], ptr, len);   // drop the old payload
+    frame[0] = (uint64_t)g_static_vtable;
+    frame[1] = (uint64_t)kept.data();
+    frame[2] = kept.size();
+    frame[3] = 0;
     orig(out, self, stream, frame);
 }
 void buffer_frame_a(void* out, void* self, void* stream, uint64_t* frame) { buffer_frame(0, out, self, stream, frame); }
@@ -393,6 +376,9 @@ void gateway_out_install() {
     static bool done = false;   // (early, before the plugins are loaded: platform/mac/main_mac.cpp)
     if (done) return;
     done = true;
+    // From here an IDENTIFY that doesn't pass the hook (not in yet, or not made) leaves unchanged:
+    // the READY after it is partial (core/ready_watch.h).
+    cinder_gateway_identify_watched();
     g_static_vtable = static_vtable();
     if (!g_static_vtable) { vp_log("gateway out: bytes STATIC_VTABLE not found, outgoing rewrites off"); return; }
     void* fns[2] = {(void*)&buffer_frame_a, (void*)&buffer_frame_b};

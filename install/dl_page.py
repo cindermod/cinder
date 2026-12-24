@@ -149,7 +149,8 @@ def discord_line(m, key):
     if not known:
         return ""
     known.sort(key=lambda v: [int(n) for n in re.findall(r"\d+", v)], reverse=True)
-    rest = (" With any other version, Cinder stays off until an update supports it."
+    rest = (" With any other version, Cinder needs a patch map for it, or asks you what to do." if key.startswith("windows-")
+            else " With any other version, Cinder stays off until an update supports it."
             if entry.get("unlisted", "pause") == "pause" else "")
     return f"<p>For Discord {html.escape(', '.join(known))}.{rest}</p>"
 

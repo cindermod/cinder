@@ -1,6 +1,6 @@
 // Says once which of the user's plugins are off because this version of Discord broke them
 // (core/broken.h, js/cinder.js "hostInfo().off"). Only plugins the user has on; one that protects
-// something is always named with what it protects.
+// something is always named with what it protects. Told is what the user closed, not what was only shown.
 import { FluxDispatcher } from "@webpack/common";
 import { NoticeColors, showNotice } from "@api/Notices";
 
@@ -31,7 +31,10 @@ function connected() {
     const off = host.offWanted(), before = told();
     const names = off.map(p => p.name), fresh = off.filter(p => !before.includes(p.name));
     if (fresh.length)
-        showNotice({ message: offText(fresh), color: NoticeColors.WARNING, onShown: () => remember(names) });
+        showNotice({
+            message: offText(fresh), color: NoticeColors.WARNING,
+            onClosed: () => remember(names), onNotificationClick: () => remember(names), onToast: () => remember(names),
+        });
     else if (before.length > names.length) remember(names);   // back again: told anew if it breaks again
 }
 

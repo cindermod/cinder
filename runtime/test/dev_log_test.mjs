@@ -1,5 +1,5 @@
 // Node test: what plugin-dev.log gets (js/cinder.js, core/dev_log.h): everything, with the plugin's name, and only when
-// the core has it open. vpcore.log has the same few words in both cases.
+// the core has it open. cindercore.log has the same few words in both cases.
 // Run: node runtime/test/dev_log_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
@@ -26,7 +26,7 @@ async function run(devLog) {
 }
 const none = await run(undefined), off = await run(false), on = await run(true);
 check("off, or a core without it: nothing is handed over after the first no", [none.dev.length, off.dev.length], [0, 1]);
-check("vpcore.log is the same with and without it", [on.log, off.log], [none.log, none.log]);
+check("cindercore.log is the same with and without it", [on.log, off.log], [none.log, none.log]);
 ok("... and has none of the texts", none.log.length === 6 && !/wrote|again|example|before|its own/.test(none.log.join()), JSON.stringify(none.log));
 ok("a log line, with the plugin's name", on.dev.includes('log [Loud] hello {"from":"Alice"}'), JSON.stringify(on.dev));
 ok("a warning, all of it", on.dev.includes("warn [Loud] odd: Alice wrote this 7"));

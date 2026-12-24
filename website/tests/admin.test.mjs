@@ -19,7 +19,8 @@ test('the preview label replaces the old default and keeps custom button text', 
 test('Discord PKCE, owner check, session, write protection, persistence and history', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cinder-admin-'));
   const owner = '123456789012345678',
-    file = join(dir, 'history.json');
+    file = join(dir, 'history.json'),
+    stats = join(dir, 'totals.json');
   assert.throws(() => server({ owner: [owner], file }));
   assert.throws(() => server({ owner: owner + ',' + owner, file }));
   const { mapReviews, announcementType, announcementTitle, announcementEnabled, ...rest } = defaults;
@@ -41,7 +42,7 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
   };
   let api, url;
   async function start() {
-    api = server({ owner, file, request });
+    api = server({ owner, file, stats, request });
     await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
     url = 'http://127.0.0.1:' + api.address().port;
   }
@@ -73,6 +74,10 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
   const cookie = session.split(';')[0];
   const { csrf, settings, ownerId } = await (await get('/api/admin', cookie)).json();
   assert.equal(ownerId, owner);
+  assert.equal((await get('/api/admin/stats')).status, 401);
+  assert.equal((await get('/api/admin/stats', cookie)).status, 404);
+  writeFileSync(stats, '{"2026-12-24":{"visit windows":2}}');
+  assert.deepEqual(await (await get('/api/admin/stats', cookie)).json(), { '2026-12-24': { 'visit windows': 2 } });
   assert.deepEqual(settings.mapReviews, {});
   assert.deepEqual(settings.pluginAuthors, {});
   assert.deepEqual(settings.pluginCredits, {});
