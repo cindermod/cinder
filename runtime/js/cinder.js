@@ -2131,8 +2131,12 @@
         return clean.length > 60 ? clean.slice(0, 60).join("").trimEnd() + "..." : clean.join("") || "?";
     };
     const shownNames = ps => ps.slice(0, 5).map(p => shownName(p.name)).join(", ") + (ps.length > 5 ? ` and ${ps.length - 5} more` : "");
-    const protectText = v => v === undefined || v === null || v === false ? ""
-        : (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : shownName(w)).join(", ") || "something";
+    const protectText = v => {   // (as many of them as there are known words)
+        if (v === undefined || v === null || v === false) return "";
+        const words = (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w), most = Object.keys(PROTECTS).length;
+        return words.slice(0, most).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : shownName(w)).join(", ")
+            + (words.length > most ? ` and ${words.length - most} more` : "") || "something";
+    };
     const protects = o => { try { return o ? protectText(byName.get(o)?.protects) : ""; } catch { return "something"; } };
     function checkProtects({ name, protects: v }) {   // (the log says what is wrong, not what the plugin wrote)
         const known = Object.keys(PROTECTS).map(w => `"${w}"`).join(", ");
