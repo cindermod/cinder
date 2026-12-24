@@ -380,9 +380,10 @@ FetchResult run(const std::string& method, const std::string& url,
     must(CURLOPT_HEADERDATA, &r);
     c.easy_setopt(h, CURLOPT_USERAGENT, "Cinder");   // (these two may be missing)
     c.easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
-    // The user's own certificate file, which only the curl program reads by itself.
+    // The user's own certificate file, which only the curl program reads by itself. A path that can't be
+    // read (left over from another program's setup) is ignored: the system's certificates are used.
     const char* ca = getenv("SSL_CERT_FILE");
-    if (ca && *ca) must(CURLOPT_CAINFO, ca);
+    if (ca && *ca && access(ca, R_OK) == 0) must(CURLOPT_CAINFO, ca);
     int rc = refused ? 0 : c.easy_perform(h);
     if (refused) {
         log_refused(refused);

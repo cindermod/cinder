@@ -51,12 +51,17 @@ static bool has(const std::string& s, const std::string& part) { return s.find(p
 // answers with what was set.
 static int options(const std::string& refuses) {
     auto get = [](auto fn, const char* method = "GET") { return wait(fn, method, "https://example.invalid/"); };
+    unsetenv("SSL_CERT_FILE");
     FetchResult a = get(cinder_fetch), b = get(cinder_fetch_no_redirect), c = get(cinder_fetch, "POST");
     if (refuses == "nothing" || refuses == "names") {
         std::string by = refuses == "names" ? "bits" : "names";
         CHECK(a.body == "tls>=1.2 allowed:http,https/" + by + " redirects:https/" + by + "/10");
         CHECK(b.body == "tls>=1.2 allowed:http,https/" + by + " redirects:none");
         CHECK(c.body == b.body);
+        setenv("SSL_CERT_FILE", "/dev/null", 1);   // the user's own certificates
+        CHECK(get(cinder_fetch).body == a.body + " ca:/dev/null");
+        setenv("SSL_CERT_FILE", "/nonexistent/ca.pem", 1);   // can't be read: the system's
+        CHECK(get(cinder_fetch).body == a.body);
     } else if (refuses == "redirect limits") {
         CHECK(a.status == 200 && a.body == "tls>=1.2 allowed:http,https/names redirects:none");
         CHECK(b.body == a.body && c.body == a.body);
