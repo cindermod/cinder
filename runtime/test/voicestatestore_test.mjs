@@ -6,7 +6,7 @@ import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 let clock = 1000;
 const C = bootCinder({ now: () => clock, pluginEnabled: () => true });
-const { VoiceStateStore: V, ApplicationStreamingStore: S, SelectedChannelStore } = await bundle("cinder/stores");
+const { VoiceStateStore: V, ApplicationStreamingStore: S, SelectedChannelStore, GuildMemberStore } = await bundle("cinder/stores");
 const gateway = (type, d) => C.flux(type, JSON.stringify({ op: 0, t: type, d }));
 
 const iterator = Object.getPrototypeOf(new Map().values()), next = iterator.next;
@@ -61,6 +61,9 @@ gateway("VOICE_STATE_UPDATE", { guild_id: "g8", user_id: "me", channel_id: "g8v"
 check("me on another device", SelectedChannelStore.getVoiceChannelId(), undefined);
 gateway("VOICE_STATE_UPDATE", { guild_id: "g8", user_id: "me", channel_id: "g8v", session_id: "mine" });
 check("me here", SelectedChannelStore.getVoiceChannelId(), "g8v");
+gateway("READY", { user: { id: "me", username: "m" }, session_id: "mine", users: [{ id: "early", username: "e" }], guilds: [guild(1, 0), guild(2, 0)].map(({ voice_states, ...g }) => g) });
+gateway("READY_SUPPLEMENTAL", { guilds: [{ id: "g1", voice_states: [{ user_id: "early", channel_id: "g1v", session_id: "s" }] }, { id: "g2" }], merged_members: [[{ user_id: "early", nick: "E", roles: [] }], []] });
+check("in voice before the login", [where("early"), GuildMemberStore.getNick("g1", "early")], [["g1", "g1v"], "E"]);
 gateway("READY", { user: { id: "other", username: "o" }, guilds: [] });
 check("another account", where("u9_1"), [undefined, undefined]);
 iterator.next = next;

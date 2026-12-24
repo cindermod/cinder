@@ -141,6 +141,8 @@ try {
     await control("/web", { url: "https://api.tenor.com/v1/word", status: 418, body: "tea", type: "text/plain" });
     same((await get("api.tenor.com", "/v1/search?q=a")).json, { results: [] }, "a made-up answer");
     same((await get("api.tenor.com", "/v1/word?q=a")).status, 418, "the longest start of the address wins");
+    await control("/web", { url: "https://api.tenor.com/v1/gif", base64: "R0lG", type: "image/gif" });
+    same([(await get("api.tenor.com", "/v1/gif")).raw.toString(), (await get("api.tenor.com", "/v1/gif")).type], ["GIF", "image/gif"], "a file");
     same((await get("api.tenor.com", "/other")).status, 404, "nothing for other addresses of the site");
     same(await tunnel("example.com"), 403, "other sites stay refused");
 

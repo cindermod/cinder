@@ -663,6 +663,16 @@ const handlers = {
         let k = 0;
         for (const p of d.merged_presences?.friends ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
         for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
+        // Who was in voice before the login, and (in the servers' order) their members.
+        const merged = d.merged_members ?? [];
+        for (let i = 0; i < merged.length; i++) for (const m of merged[i] ?? []) {
+            const g = d.guilds?.[i];
+            if (g?.id) putMember(g.id, { ...m, user: m.user ?? users.get(m.user_id) ?? { id: m.user_id } });
+            if (++k % STEP === 0) yield;
+        }
+        let voices = 0;
+        for (const g of d.guilds ?? []) for (const v of g?.voice_states ?? []) { putVoiceState(v, g.id); voices++; if (++k % STEP === 0) yield; }
+        if (voices) presencesChanged();     // the rows that show it are drawn again
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
     GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { initialGuildId = Array.isArray(g?.voice_states) ? g.id : null; yield* putGuildSteps(g); },

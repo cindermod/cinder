@@ -57,7 +57,7 @@ const EVENTS_OF = {
     PASSIVE_UPDATE_V2: () => ({ guild_id: pick(GUILDS), updated_channels: some(CHANNELS, 3).map(id => ({ id, last_message_id: "1" })),
         updated_voice_states: some(USERS, 3).map(u => voice({ user_id: u, channel_id: pick(CHANNELS) })), removed_voice_states: some(USERS, 2) }),
     PRESENCE_UPDATE: () => ({ guild_id: pick(GUILDS), ...presence() }),
-    READY_SUPPLEMENTAL: () => ({ merged_presences: { friends: some(USERS, 3).map(presence), guilds: [some(USERS, 3).map(presence)] } }),
+    READY_SUPPLEMENTAL: () => ({ guilds: some(GUILDS, 3).map(id => ({ id, voice_states: some(USERS, 3).map(u => voice({ user_id: u, channel_id: pick(CHANNELS) })) })), merged_presences: { friends: some(USERS, 3).map(presence), guilds: [some(USERS, 3).map(presence)] } }),
     GUILD_MEMBER_LIST_UPDATE: () => ({ guild_id: pick(GUILDS), ops: [{ op: "SYNC", items: some(USERS, 3).map(u => ({ member: { user: { id: u, username: u }, roles: [], presence: presence() } })) }] }),
 };
 const OFTEN = ["VOICE_STATE_UPDATE", "PRESENCE_UPDATE", "CHANNEL_UPDATE", "GUILD_UPDATE", "CHANNEL_DELETE", "GUILD_EMOJIS_UPDATE"];
