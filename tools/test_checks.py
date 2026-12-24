@@ -110,11 +110,13 @@ def test_a_job_runs_every_test():
 
 
 def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
-    for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_linux_start_lock.py", "patcher/tests/test_sanitize_preload.py"):
+    linux = "install launcher_recovery replace start_lock steps".split()      # (a Mac has no /proc, and its stat and sh are others)
+    for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_sanitize_preload.py", "patcher/tests/test_url_handler.py",
+              *(f"patcher/tests/test_linux_{n}.py" for n in linux)):
         kind = checks.tests()[t]
         assert [checks.why_not(t, kind, on) for on in ("linux", "windows", "mac")] == [None, "for Linux", "for Linux"], t
         assert checks.wanted(t, checks.JOBS["linux"][1].split(","), False), t
-    unix, windows = "patcher/tests/test_linux_launcher_recovery.py", "launcher/tests/test_app_swap.py"
+    unix, windows = "install/tests/test_no_terminal.py", "launcher/tests/test_app_swap.py"
     assert [checks.why_not(unix, "py", on) for on in ("linux", "windows", "mac")] == [None, "for Linux and the Mac", None]
     assert [checks.why_not(windows, "py", on) for on in ("linux", "windows", "mac")] == ["for Windows", None, "for Windows"]
 
