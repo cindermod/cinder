@@ -291,7 +291,7 @@ def _give(plat, stock, work, given, scan_cache):
             names, syms, fields, errors = scan(*a)
             syms, errors = add(syms, errors)
             return names, syms, fields, errors
-        plat.scan_native = scan_native
+        setattr(plat, "scan_native", scan_native)
     elif isinstance(plat, mapplatforms.Arm64Symbols):
         real = plat.find
 

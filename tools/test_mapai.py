@@ -1202,7 +1202,7 @@ def test_an_address_goes_into_each_kind_of_scan(tmp_path, monkeypatch):
     lin = mpl.Linux()
     monkeypatch.setattr(mpl.Linux, "scan_native", lambda self, *a: (["a", "b"], {"a": {"rva": 1, "head": "00"}}, {}, [("b", "no"), ("fields", "x")]))
     mapfix._give(lin, "s", str(tmp_path), {"b": 0x20}, None)
-    assert lin.scan_native("x") == (["a", "b"], {"a": {"rva": 1, "head": "00"}, "b": {"rva": 0x20, "head": "ab" * 16}}, {}, [("fields", "x")])
+    assert lin.scan_native("cinder-scan", "x", "sha", str(tmp_path)) == (["a", "b"], {"a": {"rva": 1, "head": "00"}, "b": {"rva": 0x20, "head": "ab" * 16}}, {}, [("fields", "x")])
     mac = mpl.Osx()
     monkeypatch.setattr(mpl.Osx, "find", lambda self, img: ({"a": 1}, {}, ["b: no", "c: no"], ["a", "b", "c"]))
     mapfix._give(mac, "s", str(tmp_path), {"b": 0x20}, None)
