@@ -105,6 +105,10 @@ This is the same on both systems.
 The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 of 2)"
 or "starting Discord ... without Cinder". It can't know who took a file away. If a log is missing or old, it usually couldn't be written: look at the disk and the folder's permissions first.
 
+When Discord itself crashes with Cinder in it, the end of `cindercore.log` says where: a line that starts with `crash?`, the kind of fault, the file and the place in it,
+and the calls that led there. A report about a crash can be used with those lines. They hold addresses and names of program files, nothing of what was on screen or typed.
+A crash that Discord survives can leave such lines too, hence the question mark. If Discord was ended from outside (`SIGKILL`, too little memory), there is nothing: the system's own log says so.
+
 ## How this was checked
 
 From the code, and by the tests of each part: `launcher/tests/test_launcher.py` and `test_second_start.py`, `patcher/tests/test_linux_crash.py`,

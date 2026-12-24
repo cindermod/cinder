@@ -108,6 +108,10 @@ void vp_log(const char* fmt, ...) {
     fputc('\n', g_log); fflush(g_log);
 }
 
+#ifndef _WIN32
+int cinder_log_fd() { return g_log ? fileno(g_log) : -1; }   // for platform/linux/crash_trace.cpp, which can't use stdio
+#endif
+
 #ifdef _WIN32
 static std::wstring module_dir(HMODULE m) {
     wchar_t buf[MAX_PATH]; GetModuleFileNameW(m, buf, MAX_PATH);
