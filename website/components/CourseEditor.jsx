@@ -54,7 +54,7 @@ export default function CourseEditor({ level, step, beside, code, wrong, trouble
   const chosen = Math.min(picked, lines.length - 1);
   const [over, setOver] = useState(-1);
   const [writing, setWriting] = useState(false);
-  const [top, setTop] = useState(0);
+  const [place, setPlace] = useState({ top: 0, arrow: 0 });
   const narrow = useNarrow();
   const box = useRef(null);
   const field = useRef(null);
@@ -73,7 +73,9 @@ export default function CourseEditor({ level, step, beside, code, wrong, trouble
   // Beside its line, but never lower than the end of the code.
   useLayoutEffect(() => {
     const line = box.current?.querySelectorAll('.line')[chosen];
-    if (line && note.current) setTop(Math.max(0, Math.min(line.offsetTop - 14, box.current.offsetHeight - note.current.offsetHeight)));
+    if (!line || !note.current) return;
+    const top = Math.max(0, Math.min(line.offsetTop - 14, box.current.offsetHeight - note.current.offsetHeight));
+    setPlace({ top, arrow: line.offsetTop + line.offsetHeight / 2 - top - 8 });
   }, [chosen, code, text, list]);
 
   function write() {
@@ -90,7 +92,7 @@ export default function CourseEditor({ level, step, beside, code, wrong, trouble
   const before = walk.findLast((i) => i < chosen);
   const after = walk.find((i) => i > chosen);
   const words = (
-    <div className="line-note" ref={note} style={list || !beside ? undefined : { '--top': `${top}px` }}>
+    <div className="line-note" ref={note} style={list || !beside ? undefined : { '--top': `${place.top}px`, '--arrow': `${place.arrow}px` }}>
       <p className="line-name">
         <strong>Line {chosen + 1}</strong>
         {own ? ' · written by you' : news[chosen] ? ' · new' : ''}

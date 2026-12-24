@@ -82,6 +82,7 @@ const inStep = (id, rest) => `[...document.getElementById('${id}').querySelector
 const LINES = '.bench-live .line';
 
 async function pressOn(what, touch) {
+  await browser.until(`!!${what} && !${what}.disabled`, 45000);
   const { x, y } = await browser.run(`(() => {
     const what = ${what};
     what.scrollIntoView({ block: 'center', behavior: 'instant' });

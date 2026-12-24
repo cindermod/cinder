@@ -85,7 +85,7 @@ export function Help({ step, words, stage, onStage, onBlock, onBegin, onShow, re
         </p>
       )}
       {stage < 4 && (
-        <button type="button" disabled={!ready} onClick={further}>
+        <button type="button" disabled={stage === 3 && !ready} onClick={further}>
           {NEXT[stage]}
         </button>
       )}

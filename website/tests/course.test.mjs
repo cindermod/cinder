@@ -250,7 +250,7 @@ test('the texts of the new steps are short', () => {
   for (const { level, step } of written)
     for (const text of [step.what, step.why, step.about, step.task, step.hint, step.show.text, step.begin[1], ...step.lines.map(([, text]) => text), ...step.blocks(step.words.start).map(([, text]) => text)]) {
       assert.ok(text.split(/\s+/).length <= 45, `${level} ${step.id}: ${text}`);
-      assert.ok(text.split(/[.!?:](?=\s|$)/).filter((part) => part.trim()).length <= 4, `${level} ${step.id}: ${text}`);
+      assert.ok(text.split(/[.!?](?=\s|$)/).filter((part) => part.trim()).length <= 3, `${level} ${step.id}: ${text}`);
     }
 });
 

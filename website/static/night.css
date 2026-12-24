@@ -886,7 +886,7 @@ nav .install-link:hover { background:#ffd094 }
 .learn .line-steps button { padding:6px 14px; font-size:.94rem }
 .code-list { margin:0; padding:10px 0; list-style:none; counter-reset:line; background:#090e22; border:1px solid var(--line); border-radius:14px; overflow:auto hidden }
 .learn .code-list button.line { min-height:0; padding:5px 14px 5px 0; border:0; border-radius:0; font-weight:inherit; text-align:left; background:var(--row) }
-.code-list .line code { padding:0; background:none; font:.94rem/1.6 ui-monospace,monospace; white-space:pre }
+.code-list .line code { padding:0; color:var(--text); background:none; font:.94rem/1.6 ui-monospace,monospace; white-space:pre }
 .code-list .line::before { font:.86rem/1.6 ui-monospace,monospace }
 .code-list .line:focus-visible { outline-offset:-3px }
 .code-list li { width:max-content; min-width:100% }
@@ -898,7 +898,7 @@ nav .install-link:hover { background:#ffd094 }
   .beside > .editor-tip, .beside > .trouble { grid-column:1/-1 }
   .beside > .code-box + .line-note { position:relative; margin-top:var(--top); transition:margin-top .16s }
   .beside > .code-box + .line-note::before {
-    content:""; position:absolute; left:-9px; top:20px; width:16px; height:16px; transform:rotate(45deg);
+    content:""; position:absolute; left:-9px; top:var(--arrow); width:16px; height:16px; transform:rotate(45deg);
     background:#242850; border:solid #5a619a; border-width:0 0 1px 1px;
   }
 }

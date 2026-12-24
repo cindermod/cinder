@@ -39,7 +39,7 @@ export default {
       title: 'Change a message',
       what: 'Your plugin gets its first ability: it changes a message right before it is sent.',
       why: 'Once a message is out, it is too late to change it. So your plugin has to be asked before.',
-      about: 'Cinder looks for a [[function]] called exactly `onBeforeMessageSend`, and calls it for every message you send. Such a place is called a [[hook]]. The hook is there already. What it does is up to you.',
+      about: 'Cinder looks for a [[function]] called exactly `onBeforeMessageSend`, and calls it for every message you send. Such a place is called a [[hook]]. It is there already, and what it does is up to you.',
       code: (last) => (last.includes(hook) ? last : addAtEnd(last, EMPTY)),
       isNew: (line) => line === GAP || line.startsWith(hook) || line.startsWith('message.content ='),
       lines: [
