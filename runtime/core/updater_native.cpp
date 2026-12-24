@@ -47,7 +47,7 @@ bool path_exists(const fs::path& p) {
 }
 std::string mode_of(const json& cfg) {
     std::string m = str_of(cfg, "updates", "notify");
-    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (notify until releases are signed)
+    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (asking first is the default on purpose, also with signed releases)
 }
 bool g_watcher_in_our_job = false;   // the watcher we started could not leave Discord's job object
 
@@ -187,11 +187,25 @@ JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueC
         return JS_FALSE;
     }
     json req = {{"action", action}, {"at", utc_now()}};
+    // Install and Restart name the release the page or notice showed (version, build): the
+    // launcher installs only that one (a check may have found
+    // another meanwhile). Version characters only; anything else is left out.
+    auto str_or_none = [&](int i) { return i < argc && JS_IsString(argv[i]) ? str_arg(ctx, argc, argv, i) : std::string(); };
+    std::string version = str_or_none(1), build = str_or_none(2);
+    auto version_like = [](const std::string& v) {
+        return !v.empty() && v.size() <= 64 && v.find_first_not_of(
+            "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+-") == std::string::npos;
+    };
+    if (action != "check" && version_like(version) && version_like(build)) {
+        req["version"] = version;
+        req["build"] = build;
+    }
     if (!plat::write_file_atomic(home() / "update-request.json", req.dump())) {
         vp_log("updater ui: could not write update-request.json");
         return JS_FALSE;
     }
-    vp_log("updater ui: asked the launcher to %s", action.c_str());
+    vp_log("updater ui: asked the launcher to %s%s%s", action.c_str(), req.contains("build") ? " Cinder " : "",
+           req.contains("build") ? build.c_str() : "");
     ensure_watcher();
     return JS_TRUE;
 } catch (const std::exception& e) {

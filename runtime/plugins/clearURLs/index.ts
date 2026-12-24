@@ -19,8 +19,11 @@
 import {
     MessageObject
 } from "@api/MessageEvents";
+import { definePluginSettings } from "@api/Settings";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
-import definePlugin from "@utils/types";
+import { Logger } from "@utils/Logger";
+import definePlugin, { OptionType } from "@utils/types";
 
 const CLEAR_URLS_JSON_URL = "https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json";
 
@@ -47,20 +50,78 @@ interface RuleSet {
     exceptions?: RegExp[];
 }
 
+const logger = new Logger("ClearURLs");
+
+// Cinder: Vencord loads the rules once, at the start. Without internet at that moment links would keep their
+// tracking until the next start, so Cinder goes on trying: with growing pauses, and at once when Discord is
+// connected again or a link is sent. Until they are there, the settings say so.
+const FIRST = 5000, LONGEST = 5 * 60_000;   // ms, between two tries
+const SOON = 5000;                          // not sooner after a try than this, whatever happens
+let running = false, loaded = false, loading = false;
+let timer: any, pause = FIRST, last = -Infinity;   // last: when it was last tried
+const now = (): number => (globalThis as any).__native.now();
+
+// The rules that can be used. A pattern that is missing or blank would match every link, or every parameter.
+function rulesFrom(data: ClearUrlsData) {
+    const pattern = (v: unknown) => {
+        if (typeof v !== "string" || !v.trim()) throw new Error("not a pattern");
+        return new RegExp(v, "i");
+    };
+    const all = (list: unknown) => {
+        if (list != null && !Array.isArray(list)) throw new Error("not a list");
+        return (list ?? []) as unknown[];
+    };
+    const usable = (list: unknown) => all(list).flatMap(v => { try { return [pattern(v)]; } catch { return []; } });
+    const made: RuleSet[] = [];
+    for (const [name, provider] of Object.entries(data?.providers ?? {})) {
+        try {
+            // Without one of its exceptions a provider would change links that it mustn't.
+            const set = { name, urlPattern: pattern(provider?.urlPattern), exceptions: all(provider.exceptions).map(pattern), rules: usable(provider.rules), rawRules: usable(provider.rawRules) };
+            if (set.rules.length || set.rawRules.length) made.push(set);
+        } catch (e) { logger.warn(`left out the rules for ${name}:`, e); }
+    }
+    if (!made.length) throw new Error("no usable rules in the answer");
+    return made;
+}
+
+const settings = definePluginSettings({
+    status: {
+        type: OptionType.COMPONENT,
+        description: "",
+        component: () => running && !loaded
+            ? Paragraph({ children: "The rules aren't loaded yet, so links are sent unchanged. Cinder keeps trying." })
+            : null,
+    },
+});
+
 export default definePlugin({
     name: "ClearURLs",
     description: "Automatically removes tracking elements from URLs you send",
     tags: ["Privacy", "Utility"],
     authors: [Devs.adryd, Devs.thororen],
+    requires: ["message.send"],
+
+    settings,
 
     rules: [] as RuleSet[],
 
-    async start() {
-        await this.createRules();
+    start() {
+        running = true;
+        pause = FIRST;
+        const rest = last + SOON - now();
+        if (rest > 0) timer = setTimeout(() => this.load(), rest); else this.load();
     },
 
     stop() {
+        running = loaded = false;
+        clearTimeout(timer);
+        timer = undefined;
         this.rules = [];
+    },
+
+    flux: {
+        CONNECTION_OPEN() { this.loadSoon(); },
+        RESUMED() { this.loadSoon(); },
     },
 
     onBeforeMessageSend(_, msg) {
@@ -71,27 +132,33 @@ export default definePlugin({
         return this.cleanMessage(msg);
     },
 
-    async createRules() {
-        const res = await fetch(CLEAR_URLS_JSON_URL)
-            .then(res => res.json()) as ClearUrlsData;
-
-        this.rules = [];
-
-        for (const [name, provider] of Object.entries(res.providers)) {
-            const urlPattern = new RegExp(provider.urlPattern, "i");
-
-            const rules = provider.rules?.map(rule => new RegExp(rule, "i"));
-            const rawRules = provider.rawRules?.map(rule => new RegExp(rule, "i"));
-            const exceptions = provider.exceptions?.map(ex => new RegExp(ex, "i"));
-
-            this.rules.push({
-                name,
-                urlPattern,
-                rules,
-                rawRules,
-                exceptions,
-            });
+    async load() {
+        if (loading) return;   // one that is under way counts, also after off and on
+        loading = true;
+        last = now();
+        let rules: RuleSet[] | undefined;
+        try {
+            const res = await fetch(CLEAR_URLS_JSON_URL);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            rules = rulesFrom(await res.json());
+        } catch (e) { logger.warn("could not load the rules:", e); }
+        loading = false;
+        clearTimeout(timer);   // of a start since then
+        timer = undefined;
+        if (!running) return;   // switched off meanwhile
+        if (rules) {
+            this.rules = rules;
+            loaded = true;
+        } else {
+            timer = setTimeout(() => this.load(), pause);
+            pause = Math.min(pause * 2, LONGEST);
         }
+        (globalThis as any).__cinder.uiSchedule?.();   // the line in the settings
+    },
+
+    // The internet seems to be there again.
+    loadSoon() {
+        if (running && !loaded && now() - last >= SOON) this.load();
     },
 
     replacer(match: string) {
@@ -106,6 +173,7 @@ export default definePlugin({
         // Cheap way to check if there are any search params
         if (url.searchParams.entries().next().done) return match;
 
+        const before = url.href;
         // Check rules for each provider that matches
         this.rules.forEach(({ urlPattern, exceptions, rawRules, rules }) => {
             if (!urlPattern.test(url.href) || exceptions?.some(ex => ex.test(url.href))) return;
@@ -132,12 +200,15 @@ export default definePlugin({
             url = new URL(cleanedUrl);
         });
 
-        return url.toString();
+        // Nothing to remove: the link stays as it was typed, in whatever form.
+        return url.href === before ? match : url.toString();
     },
 
     cleanMessage(msg: MessageObject) {
         // Only run on messages that contain URLs
         if (/http(s)?:\/\//.test(msg.content)) {
+            this.loadSoon();
+            if (!loaded) return;   // exactly as typed
             msg.content = msg.content.replace(
                 /(https?:\/\/[^\s<]+[^<.,:;"'>)|\]\s])/g,
                 match => this.replacer(match)

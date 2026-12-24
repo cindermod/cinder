@@ -48,6 +48,39 @@ fn first_cap(ins: &[&Ins], mnem: &str, pat: &str) -> Option<String> {
     ins.iter().find_map(|y| if y.mnemonic == mnem { rmatch(pat, &y.op_str).map(|m| m[1].to_string()) } else { None })
 }
 
+/// `_lx_moved_string(ins, kv, kb)`: where the String passed in rcx to the call at kb was built, when
+/// it was moved into rcx's slot just before kv (2.0.102033): `lea rcx, [rsp + A]`, `mov [rcx + 0x10], rax`
+/// (rax from [rsp + B + 0x10]), `movaps [rcx], xmm0` (xmm0 from [rsp + B]), rcx unchanged up to kb.
+fn moved_string(ins: &[Ins], kv: usize, kb: usize) -> Option<String> {
+    let lo = kv.saturating_sub(8);
+    let lea = (lo..kv).rev().find(|&j| ins[j].mnemonic == "lea"
+        && rmatch(r"rcx, \[rsp \+ 0x[0-9a-f]+\]$", &ins[j].op_str).is_some())?;
+    if ins[lea + 1..kb].iter().any(|x| x.op_str.starts_with("rcx,") || x.op_str.starts_with("ecx,")) {
+        return None;
+    }
+    let (mut lo16, mut hi8): (Option<i64>, Option<i64>) = (None, None);
+    let mut regs: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for x in &ins[lo..(lea + 8).min(ins.len())] {
+        if !matches!(x.mnemonic.as_str(), "mov" | "movups" | "movaps") {
+            continue;
+        }
+        if let Some(m) = rmatch(r"(\w+), (?:xmm|q)word ptr \[rsp \+ (0x[0-9a-f]+)\]$", &x.op_str) {
+            regs.insert(m[1].to_string(), parse_int(&m[2])?);
+        }
+        if let Some(m) = rmatch(r"(xmm|q)word ptr \[rcx( \+ 0x10)?\], (\w+)$", &x.op_str) {
+            if let Some(&v) = regs.get(&m[3]) {
+                if &m[1] == "xmm" && m.get(2).is_none() {
+                    lo16 = Some(v);
+                } else if &m[1] == "q" && m.get(2).is_some() {
+                    hi8 = Some(v);
+                }
+            }
+        }
+    }
+    let lo16 = lo16?;
+    (hi8 == Some(lo16 + 0x10)).then(|| format!("{lo16:#x}"))
+}
+
 /// `_lx_copy_field(img, ins, k, args)`.
 fn copy_field(s: &Scan, ins: &[Ins], k: usize) -> R<i64> {
     let info = first_cap(&back(ins, k, 4), "lea", r"^rsi, \[rsp \+ (0x[0-9a-f]+)\]$");
@@ -110,6 +143,7 @@ fn search(s: &Scan) -> R<Footer> {
     let Some(kb) = kb else { miss!("footer: the version element's builder call not as expected") };
     let slot_ins: Vec<&Ins> = ins[kv..kb].iter().collect();
     let Some(copy_slot) = first_cap(&slot_ins, "lea", r"^rcx, \[rsp \+ (0x[0-9a-f]+)\]$")
+        .or_else(|| moved_string(&ins, kv, kb))
     else { miss!("footer: the version element's builder call not as expected") };
     let want = format!("rdi, [rsp + {copy_slot}]");
     let mut copy_text: Option<(usize, Vec<u64>)> = None;

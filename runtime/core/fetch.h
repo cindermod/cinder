@@ -10,6 +10,15 @@ struct FetchResult {
     std::string body;
 };
 
+// A plugin can put credentials in any header or body. Return the redirect to
+// the caller in those cases, even if the first hop stays on the same origin.
+inline bool fetch_can_follow(const std::string& method, const std::string& url,
+                             const std::vector<std::pair<std::string, std::string>>& headers,
+                             const std::string& body) {
+    return (method == "GET" || method == "HEAD") && headers.empty() && body.empty() &&
+           url.find('@') == std::string::npos;
+}
+
 // HTTP(S) request on a worker thread; done() runs on that thread.
 void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
                   std::string body, std::function<void(FetchResult)> done);

@@ -3,6 +3,7 @@ The copy carries the scanner (cinder-scan) next to patcher/, and the copied linu
 its own. Run with `python -m pytest patcher/tests` or
 `python patcher/tests/test_app_copy.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, shutil, subprocess, sys, tempfile
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

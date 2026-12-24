@@ -33,7 +33,7 @@ Stock Discord keeps working as before. Running stock and Cinder at the same time
 Discord back everything "Open Cinder when Discord opens" took over (Dock tile, discord:// links,
 login item, the background watcher), then removes Cinder.app, its Dock entry and the patched
 copies. Settings, plugins and themes (`~/Library/Application Support/Cinder`) stay unless
-"Uninstall: also delete my settings" is ticked. Discord's own app files are never changed.
+"Uninstall: also delete all data" is ticked. Discord's own app files are never changed.
 
 ## How it works
 
@@ -59,8 +59,9 @@ Electron host. The Phoenix app itself is installed per user, like on Windows:
    - `codesign --force --deep --sign -`. This is an ad-hoc signature with no hardened runtime and
      no entitlements, so dyld honours `DYLD_INSERT_LIBRARIES`. The official build's restricted
      entitlements (team id, keychain groups) cannot be kept without Discord's certificate;
-   - `vp-symbols.json` from `patcher/mac_symbols.py` (merged with `patcher/mac_ui_symbols.py`
-     when present), about 15 s;
+   - `vp-symbols.json` from a signed patch map when one fits this exact program and Cinder's finders
+     ([patch-maps.md](patch-maps.md#installing-from-a-map)); else from a scan with
+     `patcher/mac_symbols.py` and `patcher/mac_ui_symbols.py`, about 15 s. `launcher.log` says which;
    - `libcinder.dylib` and `vp-symbols.json` go beside the copy, outside its sealed bundle:
      `builds/phoenix-<ver>/{Discord.app, libcinder.dylib, vp-symbols.json, build.json}`.
    The newest 2 builds are kept.
@@ -271,6 +272,19 @@ The installer's Uninstall runs `Cinder --takeover off` first (it also works on i
 - `takeover.json` then only records `"enabled": false`, so Repair / Update keeps it off. The
   installer's Uninstall deletes it, the backups and `stock-allowed`.
 
+A broken or missing `takeover.json` never means "nothing to do". Then what really points at Cinder
+counts: each of Discord's login items that opens Cinder goes back from its backup (without one it is
+pointed at Discord again, or removed when Discord is not installed), discord:// goes to Discord if it
+opens Cinder Link, and Cinder's Dock tile becomes Discord's. A broken file is kept as
+`takeover.json.broken` until the uninstall is through. The installer looks at the login items itself
+afterwards.
+
+When one of these cannot be put back (a read-only folder, something else or something unreadable in
+its place), the uninstall stops there and deletes nothing: Cinder.app, `takeover.json` and the backups
+are what a second try needs. The message names each thing and what to do about it. What did work
+leaves `takeover.json`, so the second try only does the rest. The same goes when Cinder.app is gone
+while the record still has something to give back: install Cinder again, then uninstall.
+
 Unticking the option and clicking Repair / Update does the same and keeps Cinder installed. The
 checkbox is ticked unless the user switched the option off before, also when Repair / Update
 replaces a Cinder from before the option. On the command line, `--install` without `--takeover` /
@@ -304,7 +318,7 @@ On the Mac, from the repo:
 
     export PATH=$HOME/.local/node/bin:$PATH
     bash runtime/platform/mac/build.sh                              # runtime/out/mac/libcinder.dylib
-    PYTHON=~/venv/bin/python bash installer/mac/build.sh  # needs numpy, capstone, pyinstaller
+    PYTHON=~/venv/bin/python bash installer/mac/build.sh  # needs numpy, capstone, truststore, pyinstaller
 
 Output in `installer/out/mac/`: `CinderInstaller.dmg`, `CinderInstaller.zip` (both hold
 `Cinder Installer.app`), and `Cinder.app` (with `Contents/Helpers/Cinder Link.app`), `CinderUI`

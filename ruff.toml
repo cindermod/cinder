@@ -1,0 +1,9 @@
+# Only what is nearly always a mistake (tools/lint.py). No style rules: the code keeps its own layout.
+target-version = "py39"
+line-length = 200
+exclude = ["_ref", "analysis", "build", "runtime/third_party", "runtime/out", "**/node_modules"]
+
+[lint]
+# E9: doesn't parse. F: unused and undefined names. B006, B020: a default or a loop variable that changes under one's hands.
+# PLE: errors in calls and formats.
+select = ["E9", "F", "B006", "B020", "PLE"]

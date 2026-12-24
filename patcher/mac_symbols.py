@@ -65,6 +65,30 @@ class Finder:
         return answers.pop() if len(answers) == 1 else None
 
 
+# phxpatch._EMOJI_FAVORITE and _EMOJI_COPY (a Mac's own files don't have phxpatch; a test compares them)
+EMOJI_FAVORITE = ("Favorite Emoji", "Unfavorite Emoji", "FAVORITE_EMOJI", "UNFAVORITE_EMOJI")
+EMOJI_COPY = ("Copy Emoji ID", "Copy Emoji Image Link", "COPY_ID_EMOJI", "COPY_EMOJI_IMAGE_LINK")
+
+
+def check_emoji_menu_build(finder, rva):
+    """menu_emoji_build only when one function builds that menu, as phxpatch._emoji_build has it: 2.0.101989 has
+    the old builder and a new one, and the anchor rule fits the old one. A function that nothing seems to call
+    counts too: then the symbol is missing, which is better than wrong."""
+    def funcs(texts):
+        got = {}
+        for t in texts:
+            for f in finder.by_ref("S:" + t):
+                got[f] = got.get(f, 0) + 1
+        return {f for f, n in got.items() if n >= 2}
+    both = sorted(funcs(EMOJI_FAVORITE) & funcs(EMOJI_COPY))
+    if both != [rva]:
+        raise M.MachOError(f"the emoji menu is built by {len(both)} functions ({', '.join(map(hex, both)) or 'none'}), "
+                           f"its rule fits {rva:#x}: which one the picker uses is not known")
+
+
+CHECKS = {"menu_emoji_build": check_emoji_menu_build}      # {anchor symbol: a check that refuses it}
+
+
 def gateway_parsers(img):
     """(peek, parse_a, parse_b). peek: the one function referencing '"READY"' (gateway
     compression.rs); the parsers are its two callers, fn(ptr, len) -> out in x8 on arm64."""
@@ -471,8 +495,14 @@ def build_map_image(img, version, progress=None, on_found=None):
             rva = finder.anchor(rules)
             if rva is None:
                 problems.append(f"{name}: no unique match")
-            else:
-                found[name] = rva
+                continue
+            try:
+                if name in CHECKS:
+                    CHECKS[name](finder, rva)
+            except M.MachOError as e:
+                problems.append(f"{name}: {e}")
+                continue
+            found[name] = rva
     if on_found:
         tell()
     symbols = {}

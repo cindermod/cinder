@@ -1,9 +1,9 @@
 """Prebuilt patch maps: build one from a patcher output folder, and verify one against an install.
 
     python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable
-                                   --cinder-min 0.36.0 [--status supported|experimental] [-o map.json]
+                                   --cinder-min 0.96.0 [--status supported|experimental] [-o map.json]
     python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe|DiscordPTB.exe|DiscordCanary.exe]
-    python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json]
+    python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json] [--unchecked]
     python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
 
 A map (format 1, docs/patch-maps.md, issue #173) says exactly what Cinder does to one Discord
@@ -124,9 +124,11 @@ def _in_folder(folder, rel):
     return os.path.join(folder, *rel.replace("\\", "/").split("/"))
 
 
-def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None):
+def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None, removed=(), earlier=None):
     """A map (with "signature": null) from a patcher output folder (build.json, vp-symbols.json and
-    the patched files)."""
+    the patched files). removed: symbols and fields that are wrong: they are left out, and builds that
+    have them from an older map or a scan lose them. earlier: the map this one takes the place of: what that
+    one removed stays removed, or a build that never took that map would refuse this one."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {STATUSES}")
     with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
@@ -168,6 +170,18 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
 
     missing = sorted(w["patch"].split(":", 1)[1] for w in info.get("warnings", [])
                      if w.get("patch", "").startswith("symbol:"))
+    fields = dict(vp.get("fields", {}))
+    for name in removed:
+        if symbols.pop(name, None):
+            missing = sorted({*missing, name})
+        elif fields.pop(name, None) is None and name not in missing:
+            raise ValueError(f"{name!r} can't be removed: the build has no such symbol or field")
+    stay = set((earlier or {}).get("removed") or ()) - set(removed)
+    for name in stay:                       # (this scan may not have found it at all)
+        if symbols.pop(name, None) or name in earlier.get("missing", ()):
+            missing = sorted({*missing, name})
+        fields.pop(name, None)
+    removed = sorted({*removed, *stay})
     m = {
         "format": FORMAT,
         "status": status,
@@ -176,8 +190,11 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
         "files": files,
         "edits": edits,
         "symbols": symbols,
-        "fields": vp.get("fields", {}),
+        "fields": fields,
         "missing": missing,
+        **({"removed": removed} if removed else {}),
+        # when the finders ran. Signed: it says which of two maps for a build is newer (mapapply.supersedes)
+        "made": int(os.path.getmtime(os.path.join(folder, "build.json"))),
         "checks": checks or {},
         "signature": None,
     }
@@ -438,6 +455,8 @@ def main(argv=None):
     b.add_argument("--status", default="experimental", choices=tuple(x for x in STATUSES if x != "verified"),
                    help="'supported' only once the verification gate passed (docs/patch-maps.md)")
     b.add_argument("--checks", help="JSON object of the checks that ran, e.g. '{\"scans\": \"65/65\"}'")
+    b.add_argument("--removed", action="append", default=[], metavar="NAME",
+                   help="leave out this symbol or field, and take it away from builds that have it: it is wrong")
     b.add_argument("-o", "--out", help="write here instead of stdout")
     v = sub.add_parser("verify", help="check a map against an installed build")
     v.add_argument("map")
@@ -447,6 +466,9 @@ def main(argv=None):
     sg.add_argument("map")
     sg.add_argument("--key", help=f"file with the base64 private key (default: ${KEY_ENV})")
     sg.add_argument("-o", "--out", help="write here instead of over the map")
+    sg.add_argument("--unchecked", action="store_true",
+                    help="sign it although it doesn't look like a map Cinder's tools make (mapshape.py). Only after "
+                         "looking at every edit in it yourself")
     d = sub.add_parser("debug", help="write the commented debug copy (<name>.debug.jsonc) of a map")
     d.add_argument("map")
     d.add_argument("--folder", help="the patcher output folder it came from (adds build.json's edit notes)")
@@ -456,8 +478,17 @@ def main(argv=None):
     vs.add_argument("--pubkey", help="base64 public key (default: patcher/map_pubkey.py)")
     a = ap.parse_args(argv)
     if a.cmd == "sign":
+        import mapshape
         with open(a.map, encoding="utf-8") as f:
-            m = sign_map(json.load(f), load_signing_key(a.key))
+            m = json.load(f)
+        why = None if a.unchecked else mapshape.why_not(
+            os.path.basename(a.map), {**m, "signature": None} if isinstance(m, dict) else m, ("verified-static", "verified", "supported"))
+        import mapneeds
+        why = why or isinstance(m, dict) and mapneeds.why_not(m)       # --unchecked doesn't skip this one
+        if why:
+            print(mapshape.shown(f"{a.map}: {why}: nothing was written"), file=sys.stderr)
+            return 1
+        m = sign_map(m, load_signing_key(a.key))
         with open(a.out or a.map, "w", encoding="utf-8") as f:
             f.write(json.dumps(m, indent=1) + "\n")
         return 0
@@ -488,7 +519,7 @@ def main(argv=None):
         return 0
     if a.cmd == "build":
         m = build_map(a.folder, a.platform, a.arch, a.channel, a.cinder_min, a.status,
-                      json.loads(a.checks) if a.checks else None)
+                      json.loads(a.checks) if a.checks else None, a.removed)
         text = json.dumps(m, indent=1) + "\n"
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:

@@ -1,19 +1,34 @@
 // Offline test: feed synthetic gateway frames to the message logger and check what Phoenix gets,
 // the history kept for drawing, the outgoing guard and the settings' defaults.
-#include "core/session_marker.h"
+#include "core/word_mark.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/plugins.h"
 #include "core/deferred.h"
 #include "core/settings.h"
 #include "json.hpp"
 #include <windows.h>
+#include <algorithm>
+#include <chrono>
+#include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <future>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include "core/log.h"
-void vp_log(const char*, ...) {}
+static std::mutex g_said_mu;
+static std::vector<std::string> g_said;   // the lines about settings
+void vp_log(const char* fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    std::lock_guard<std::mutex> lk(g_said_mu);
+    if (strstr(buf, "can't be read")) g_said.push_back(buf);
+}
 using json = nlohmann::json;
 static int fails = 0;
 static std::string feed(const char* t, const std::string& frame) {
@@ -26,7 +41,10 @@ static json entry(const char* channel, const char* id) {
     return e.is_object() && e.contains(id) ? e[id] : json();
 }
 static void settings(const char* opts) {
-    FILE* f = _wfopen(L"settings_test.json", L"wb");
+    Sleep(50);     // Cinder's own write may be as young as a tick of the file clock: the same time would look like no change
+    FILE* f = nullptr;
+    for (int i = 0; i < 100 && !(f = _wfopen(L"settings_test.json", L"wb")); i++) Sleep(100);   // a virus scanner can hold it for a moment
+    if (!f) { printf("FAIL settings_test.json can't be written: another program holds it\n"); exit(1); }
     fprintf(f, R"({"plugins":{"MessageLogger":{"enabled":true%s%s}}})", *opts ? "," : "", opts);
     fclose(f);
     Sleep(1100);   // the settings file is re-read when its time changes
@@ -64,6 +82,7 @@ static std::string tsx_default(const std::string& tsx, const char* key) {
 }
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);   // a crash must not lose the lines before it
     DeleteFileW(L"msglog_test.jsonl");
     DeleteFileW(L"settings_test.json");
     cinder_settings_init(L"settings_test.json");
@@ -91,6 +110,21 @@ int main() {
         if (!n || !n->portable) { check(false, h); }
     }
     check(true, "native helpers registered and portable (macOS can call them)");
+
+    // ---- Off until somebody turns it on ---------------------------------------------------------
+    {
+        const char* CREATE = R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"101","channel_id":"909","content":"first","author":{"id":"42","username":"alice"}}})J";
+        const char* EDIT = R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":"101","channel_id":"909","content":"second","edited_timestamp":"2026-12-14T01:01:00Z","author":{"id":"42","username":"alice"}}})J";
+        const char* DEL = R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"101","channel_id":"909"}})J";
+        check(!PluginDef{}.enabledByDefault, "a plugin that says nothing is off");
+        feed("MESSAGE_CREATE", CREATE);
+        feed("MESSAGE_UPDATE", EDIT);
+        check(entry("909", "101").is_null() && feed("MESSAGE_DELETE", DEL).empty(), "nobody chose: nothing is kept");
+        settings("");
+        feed("MESSAGE_CREATE", CREATE);
+        feed("MESSAGE_UPDATE", EDIT);
+        check(!entry("909", "101").is_null() && !feed("MESSAGE_DELETE", DEL).empty(), "turned on: edits and deletes are kept");
+    }
 
     // ---- Other people's messages ----------------------------------------------------------------
     check(feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","s":5,"op":0,"d":{"id":"111","channel_id":"900","guild_id":"800","content":"hello there","timestamp":"2026-12-14T01:00:00Z","author":{"id":"42","username":"alice","global_name":"Alice"},"attachments":[{"id":"1","filename":"cat.png","url":"https://cdn/cat.png","size":123}],"embeds":[],"mentions":[{"id":"7"}]}})J").empty(), "create passes through");
@@ -186,24 +220,30 @@ int main() {
     // ---- Paint hook live (Windows): red markers for deleted, history still drawn -----------------
     settings("");
     msglog_set_styled(true);
-    const auto& M = session_marker::tag(session_marker::Edited);
-    const auto& D = session_marker::tag(session_marker::Deleted);
-    const std::string legacy = "(edited)\xe2\x80\x8c\xef\xb8\x8e";
-    check(!session_marker::matches((const uint8_t*)legacy.data(), legacy.size(), 8, session_marker::Edited),
-          "ordinary Unicode cannot request history styling");
-    check(session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Edited) &&
-          !session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Deleted) &&
-          !session_marker::matches((const uint8_t*)M.data(), M.size()-1, 0, session_marker::Edited),
-          "only complete, matching session tags are accepted");
+    const auto& M = word_mark::mark(word_mark::Edited);
+    const auto& D = word_mark::mark(word_mark::Deleted);
+    // Phoenix keeps only the first of several invisible characters in a row, so a mark is one.
+    check(M.size() == word_mark::size && D.size() == word_mark::size && M != D, "one character marks a word");
     const std::string HIST = "line" + M + " one" + M + "\nline" + M + " two" + M + " (edited)" + M + "\n";
     create("120", "45", "line one\nline two");
     check(edit("120", "45", "new").empty(), "styled: edit passes through");
     check(entry("900", "120")["edits"][0]["content"] == "line one\nline two", "styled: history drawn");
-    check(content_of(del("120")) == "new" + D, "styled delete: red markers, no history in the content");
+    const std::string red = content_of(del("120"));
+    check(red == "new" + D, "styled delete: red markers, no history in the content");
+    check(word_mark::at((const uint8_t*)red.data(), red.size(), 3, word_mark::Deleted) &&
+          !word_mark::at((const uint8_t*)red.data(), red.size(), 3, word_mark::Edited), "styled delete: the paint hook knows the word");
     check(entry("900", "120")["label"] == false, "styled delete: no label (the red is painted)");
     check(content_of(msglog_toggle_highlight("120")) == "new", "styled toggle: markers off");
     check(content_of(msglog_toggle_highlight("120")) == "new" + D, "styled toggle: markers on");
     check(guard("PATCH", "/channels/900/messages/120", {{"content", "new" + D}}) == "new", "guard: marked deleted content -> Discord's");
+    create("127", "45", "alpha beta gamma");
+    del("127");
+    check(guard("POST", "/channels/900/messages", {{"content", "beta" + D}}) == "beta", "guard: one copied word loses its mark");
+    check(guard("POST", "/channels/900/messages", {{"content", "he said beta" + D + " gamma" + D + ", lol"}}) == "he said beta gamma, lol", "guard: marks inside a longer text");
+    check(guard("PATCH", "/channels/900/messages/1", {{"content", "two" + M + " (edited)" + M}}) == "two (edited)", "guard: marks of old versions too");
+    std::string forum = msglog_guard_outgoing("POST", "/channels/900/threads", json({{"name", "t"}, {"message", {{"content", "beta" + D}}}}).dump());
+    check(!forum.empty() && parse(forum)["message"]["content"] == "beta" && parse(forum)["name"] == "t", "guard: a forum post as well");
+    check(guard("POST", "/channels/900/messages", {{"content", "a\xe2\x80\x8c\xf3\xa0\x84\x80 b"}}) == "<unchanged>", "guard: other invisible characters stay");
     settings(R"("editsInContent":true)");
     create("125", "45", "line one\nline two");
     check(content_of(edit("125", "45", "new")) == HIST + "new", "styled fallback: old version above, faded markers");
@@ -222,6 +262,19 @@ int main() {
     create("123", "45", "**bold** ~~x~~ **");
     check(content_of(del("123")) == "**bold" + D + "** ~~x" + D + "~~ **", "marker inside closing delimiters");
 
+    // A message with no word that takes a mark keeps the label, also after the highlight went off and on
+    struct { const char *id, *text, *what; } bare[] = {{"150", "https://x.y/z", "a link"}, {"151", "\xF0\x9F\x98\x80", "an emoji"},
+        {"152", "<:wave:100000000000000001>", "a custom emoji"}, {"153", "<@100000000000000002>", "a mention"},
+        {"154", "", "no text"}};
+    for (const auto& b : bare) {
+        create(b.id, "45", b.text);
+        check(content_of(del(b.id)) == b.text && entry("900", b.id)["label"] == true, (std::string("styled delete, only ") + b.what + ": label").c_str());
+        check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == false, (std::string("styled toggle, only ") + b.what + ": no label").c_str());
+        check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == true, (std::string("styled toggle back, only ") + b.what + ": label").c_str());
+    }
+    create("155", "45", "see https://x.y/z");
+    check(content_of(del("155")) == "see" + D + " https://x.y/z" && entry("900", "155")["label"] == false, "styled delete, a word and a link: no label");
+
     // ---- Vencord's ignore lists -------------------------------------------------------------------
     settings(R"("ignoreUsers":"99, 46","ignoreChannels":"777")");
     create("140", "46", "x");
@@ -233,8 +286,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 17 && s.deletes_logged == 10 && s.deletes_uncached == 1 && s.edits_logged == 10 && s.parse_errors == 1 &&
-          s.frames_rewritten == 10 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 25 && s.deletes_logged == 18 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
+          s.frames_rewritten == 18 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
@@ -380,6 +433,130 @@ int main() {
               "ignoreChannels set later: the servers that came before count too");
     }
 
+    // ---- The histories are asked for several times a second to be drawn. That must cost what the few
+    // messages with one cost, not what all cached messages do.
+    {
+        settings("");
+        create("3000", "45", "old");
+        edit("3000", "45", "new");
+        auto took = [] {
+            // for a while, not a number of times: a virtual machine's clock may move in steps of 20 ms
+            const auto t0 = std::chrono::steady_clock::now();
+            double us = 0;
+            int calls = 0;
+            for (; us < 400000; us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count())
+                for (int i = 0; i < 50; i++, calls++) msglog_entries_json("900"), msglog_history_ids("900");
+            return us / calls;
+        };
+        cinder_defer_drain();
+        const double few = took();
+        for (int i = 0; i < 4800; i++) create(std::to_string(400000 + i).c_str(), "45", "nothing special");
+        cinder_defer_drain();
+        const double many = took();
+        printf("     asked for the histories: %.1f us with %zu cached messages fewer, %.1f us now\n", few, (size_t)4800, many);
+        check(!entry("900", "3000").is_null() && many < few * 10, "4,800 more cached messages don't make asking for the histories slower");
+        for (int i = 0; i < 300; i++) create(std::to_string(500000 + i).c_str(), "45", "newer");
+        cinder_defer_drain();
+        check(entry("900", "3000").is_null() && msglog_history_ids("900").empty(), "a message that fell out of the cache has no history any more");
+        create("3001", "45", "old");
+        edit("3001", "45", "new");
+        msglog_clear_history("3001", false);
+        check(msglog_history_ids("900").empty(), "nor has one whose history was cleared");
+        edit("3001", "45", "newer");
+        check(msglog_history_ids("900") == std::vector<std::string>{"3001"}, "until it is edited again");
+    }
+
+    // Random messages, edits, deletes, clearings and loaded history: the ids with a history are the ones that asking
+    // about every single message gives.
+    {
+        unsigned seed = 1, wrong = 0;
+        auto rnd = [&](unsigned n) { seed = seed * 1103515245 + 12345; return (seed >> 16) % n; };
+        for (int i = 0; i < 20000 && wrong < 3; i++) {
+            const std::string id = std::to_string(600000 + rnd(60));
+            switch (rnd(7)) {
+                case 0: case 1: create(id.c_str(), "45", "a"); break;
+                case 2: case 3: edit(id.c_str(), "45", rnd(2) ? "b" : "c"); break;
+                case 4: del(id.c_str()); break;
+                case 5: msglog_clear_history(id, rnd(2)); break;
+                case 6: msglog_remember(json::array({{{"id", id}, {"channel_id", "900"}, {"content", "old"}, {"author", {{"id", "45"}}}}})); break;
+            }
+            if (i % 20) continue;
+            cinder_defer_drain();
+            auto quick = msglog_history_ids("900");
+            std::sort(quick.begin(), quick.end());
+            std::vector<std::string> slow;
+            for (int k = 0; k < 60; k++) {
+                const std::string one = std::to_string(600000 + k);
+                const auto st = msglog_menu_state(one);
+                if (st.deleted || st.edited) slow.push_back(one);
+            }
+            quick.erase(std::remove_if(quick.begin(), quick.end(), [](const std::string& q) { return q.size() != 6 || q[0] != '6'; }), quick.end());
+            json drawn = parse(msglog_entries_json("900"));
+            for (const std::string& s : slow) wrong += !drawn.contains(s);
+            wrong += quick != slow;
+        }
+        check(!wrong, "20,000 random changes: the same histories as from asking about every message");
+    }
+
+    // ---- A saved ignore setting of the wrong type: nobody knows who should be ignored, so everyone is
+    // (before the plugin is known to the settings, and after, when they would give the option's default)
+    feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"41"}}})J");
+    for (bool known : {false, true}) {
+        if (known) {
+            PluginDef p{};
+            p.name = "MessageLogger";
+            for (const char* key : {"ignoreUsers", "ignoreChannels", "ignoreGuilds"}) p.options.push_back({key, OptionType::String, "", ""});
+            p.options.push_back({"ignoreSelf", OptionType::Boolean, "", false});
+            p.options.push_back({"ignoreBots", OptionType::Boolean, "", true});
+            cinder_settings_know(p);
+        }
+        int id = known ? 16100 : 16000;
+        auto logged = [&](const char* opts, const char* author, bool bot = false) {
+            settings(opts);
+            const std::string m = std::to_string(++id);
+            create(m.c_str(), author, "one", bot);
+            edit(m.c_str(), author, "two", bot);
+            cinder_defer_drain();
+            return !entry("900", m.c_str()).is_null();
+        };
+        for (const char* odd : {"0", "7", "false", "[]", R"(["99"])", "{}"}) {
+            for (const char* key : {"ignoreUsers", "ignoreChannels"}) {
+                const std::string opts = std::string("\"") + key + "\":" + odd;
+                check(!logged(opts.c_str(), "44"), ("unreadable list, nothing is logged: " + opts).c_str());
+            }
+        }
+        // a server: only its messages, not a direct message (which has none)
+        settings(R"("ignoreGuilds":["800"])");
+        for (const char* guild : {R"("guild_id":"801",)", ""}) {
+            const std::string m = std::to_string(++id), g = guild;
+            feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":")J" + m + R"J(",)J" + g + R"J("channel_id":"900","content":"one","author":{"id":"44","username":"u"}}})J");
+            feed("MESSAGE_UPDATE", R"J({"t":"MESSAGE_UPDATE","op":0,"d":{"id":")J" + m + R"J(",)J" + g + R"J("channel_id":"900","content":"two","edited_timestamp":"2026-12-14T02:00:00Z","author":{"id":"44","username":"u"}}})J");
+            cinder_defer_drain();
+            check(entry("900", m.c_str()).is_null() == !g.empty(), g.empty() ? "unreadable servers: a direct message is logged" : "unreadable servers: a message in one isn't");
+        }
+        for (const char* odd : {"1", R"("false")", R"("true")", "[]", "{}"}) {
+            const std::string opts = std::string("\"ignoreSelf\":") + odd;
+            check(!logged(opts.c_str(), "41"), ("unreadable, your own messages aren't logged: " + opts).c_str());
+            check(logged(opts.c_str(), "44"), ("others' are: " + opts).c_str());
+        }
+        check(!logged(R"("ignoreBots":"false")", "44", true), "ignoreBots, unreadable: bots stay ignored");
+        // readable ones, and null (as if never set), are what they were
+        check(logged(R"("ignoreUsers":null,"ignoreChannels":null,"ignoreGuilds":null,"ignoreSelf":null)", "41"), "null: the defaults");
+        check(logged(R"("ignoreUsers":"","ignoreSelf":false)", "41") && !logged(R"("ignoreSelf":true)", "41"), "readable ones count as saved");
+    }
+
+    // The log names each of them once, not at every message, and never what was saved.
+    {
+        std::lock_guard<std::mutex> lk(g_said_mu);
+        for (const char* key : {"ignoreUsers", "ignoreChannels", "ignoreGuilds", "ignoreSelf"}) {
+            int n = 0;
+            for (const std::string& l : g_said) n += l.find(key) != std::string::npos;
+            check(n == 1, (std::string("the log says once that it can't be read: ") + key).c_str());
+        }
+        bool value = false;
+        for (const std::string& l : g_said) value |= l.find("99") != std::string::npos || l.find("800") != std::string::npos;
+        check(g_said.size() == 4 && !value, "... and nothing of what is in it");
+    }
     settings(R"("logToFile":true)");
     create("995", "44", "before");
     edit("995", "44", "after");

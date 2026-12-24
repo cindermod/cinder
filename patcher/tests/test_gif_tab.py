@@ -6,11 +6,12 @@ started at 0xff with `mov word ptr [rbx + V - 1], 0xff01`, `call load_favorites`
 and cx, the tab copied out to rbx and returned), the Favorites tile's message (`mov al, 1;
 mov byte ptr [r14 + V], al; ...; the query {0, 1, 0}; mov byte ptr [rdx + 0x18], al; mov rcx, r14;
 call load_favorites`)
-and an untracked load, and what it refuses. On 2.0.101989 when it is on this machine (the
-installed one, CINDER_TEST_PHOENIX or PHX_EXE_101989): the functions read by hand; 2.0.101321
+and an untracked load, and what it refuses. On 2.0.101989 when it is on this machine (_ref,
+CINDER_TEST_PHOENIX or PHX_EXE_101989): the functions read by hand; 2.0.101321
 and 2.0.101652 have no GifTab (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_gif_tab.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -26,13 +27,17 @@ def call(at, target):
 
 
 def new(view=0x480, start=0xff01, loads=True, keep=True, size=0x488, returns=True, arg=None, rewrite=False,
-        cx=True, none=True, keep_reg="rbx"):
+        cx=True, none=True, keep_reg="rbx", probe=None):
     """push rbp; push rbx; sub rsp, 0x100; lea rbp, [rsp + 0x80]; mov rbx, rcx; mov r12, r9;
     mov word ptr [rbx + view - 1], start; [mov rax, [rbp + arg]]; lea rdx, [rbp - 0x20];
     mov qword ptr [rdx], -1; mov r8, r12; call LOAD;
     [mov rbx, rax]; lea rdx, [rbp - 0x40]; mov r8d, size; mov rcx, rbx; call MEMCPY;
-    mov rax, rbx; pop rbx; pop rbp; ret. A 7th argument is at rbp + 0xc8."""
+    mov rax, rbx; pop rbx; pop rbp; ret. A 7th argument is at rbp + 0xc8.
+    probe: a frame of that size, made with `mov eax, probe; call MEMCPY; sub rsp, rax` instead."""
     code = bytearray(bytes.fromhex("55" "53" "4881ec00010000" "488dac2480000000"))
+    if probe is not None:
+        code = bytearray(bytes.fromhex("55" "53") + b"\xb8" + struct.pack("<i", probe))
+        code += call(NEW + len(code), MEMCPY) + bytes.fromhex("4829c4" "488dac2480000000")
     code += bytes.fromhex({"rbx": "4889cb", "rsi": "4889ce"}[keep_reg]) if keep else bytes.fromhex("4889c3")   # mov rbx, rcx / rax
     code += bytes.fromhex("4d89cc")   # mov r12, r9
     code += bytes.fromhex("66c783") + struct.pack("<iH", view - 1, start)
@@ -124,6 +129,14 @@ def test_found():
     assert _find({**good(view=0x4a0), NEW: new(view=0x4a0, size=0x4a8)})["view"] == 0x4a0
 
 
+def test_a_frame_over_a_page():
+    # 2.0.102180: 0x12f8 bytes; its 7th argument is at rbp + 0x38 + 0x12f8 + 0x10 - 0x80
+    assert _find({**good(), NEW: new(probe=0x12f8)})["new"] == NEW
+    assert _find({**good(), NEW: new(probe=0x12f8, arg=0x12b8, size=0x481)})["new"] == NEW
+    assert "7th argument" in _refused({**good(), NEW: new(probe=0x12f8, arg=0x12c0)})
+    assert "stack frame is not readable" in _refused({**good(), NEW: new(probe=0x100)})
+
+
 def test_refusals():
     assert "does not load" in _refused({**good(), NEW: new(loads=False)})
     assert "0 favourites tile loads" in _refused(good(track=False))
@@ -150,7 +163,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), None),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), None),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"),
                {"new": 0x11fe47f1, "view_store": 0x1201811a, "view": 0x480, "load": 0x11fe2fc0}),
 }
 

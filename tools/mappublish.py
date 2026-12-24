@@ -9,8 +9,8 @@ published), whose name is its map_name and whose status is at least --min-status
 supported one only with a passing live launch in checks.live: mapverify.live_ok); and TREE/index.json
 listing them, each with its sha256 and the stock sha256 of its files (Linux clients pick their map
 by the binary's hash). The bytes of each map are copied as they are. Maps already in TREE stay (old
-builds keep their maps) unless a DIR has a newer copy. index.json is written last, so a client
-never sees an index naming a map that isn't there; --to uploads the maps first and index.json last
+builds keep their maps) unless a DIR has another copy that isn't older (its signed "made").
+index.json is written last, so a client never sees an index naming a map that isn't there; --to uploads the maps first and index.json last
 the same way (rsync when the host has it, else scp), and only index.json and the maps it lists, checked
 again into a staging folder (stage()). Pure stdlib.
 """
@@ -24,8 +24,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
-from mapapply import _TOKEN, map_name  # noqa: E402
+from mapapply import _TOKEN, made, map_name  # noqa: E402
 import mapverify  # noqa: E402
+import ownfolder  # noqa: E402
 
 INDEX = "index.json"
 ATTESTATION = ".live.json"      # a live launch attestation (mapverify.attest), kept next to its map
@@ -42,12 +43,12 @@ def is_map(fn, m):
             and isinstance(m.get("discord"), dict))
 
 
-def index_entry(name, m, path):
-    """One index.json entry: name, discord, status, cinder_min, checks, signed, sha256 and files
-    ({file: stock_sha256})."""
+def index_entry(name, m, path, sha256=None):
+    """One index.json entry: name, discord, status, cinder_min, checks, signed, sha256 (of the file at
+    path unless given) and files ({file: stock_sha256})."""
     return {"name": name, "discord": m.get("discord"), "status": m.get("status"),
             "cinder_min": m.get("cinder_min"), "checks": m.get("checks"),
-            "signed": bool(m.get("signature")), "sha256": pm.sha256_file(path),
+            "signed": bool(m.get("signature")), "sha256": sha256 or pm.sha256_file(path),
             "files": {rel: (h or {}).get("stock_sha256") for rel, h in (m.get("files") or {}).items()}}
 
 
@@ -75,7 +76,13 @@ def publishable(path, pubkey, min_status="verified-static"):
     ok, why = mapverify.live_ok(m)              # verified/supported only with a passing live launch
     if not ok:
         return None, f"no live evidence: {why}"
+    ok, why = mapverify.ai_ok(m)
+    if not ok:
+        return None, why
     return m, None
+
+
+OLDER = "older than the map in the tree"     # publish()'s refusal of a map a refreshed one replaced
 
 
 def publish(dirs, tree, pubkey=None, min_status="verified-static"):
@@ -98,8 +105,12 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
                 continue
             dst = os.path.join(tree, fn)
             if os.path.abspath(dst) != os.path.abspath(path):
-                shutil.copyfile(path, dst + ".part")
-                os.replace(dst + ".part", dst)
+                there, _ = publishable(dst, pubkey, min_status)
+                if there is not None and made(m) < made(there):
+                    refused.append((path, OLDER))
+                    continue
+                with open(path, "rb") as f:
+                    ownfolder.write_whole(dst, f.read())
             done.append(fn)
     entries = []
     for fn in sorted(os.listdir(tree)):                     # what the tree holds now, old maps too
@@ -111,9 +122,7 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
             refused.append((path, why))
             continue
         entries.append(index_entry(fn, m, path))
-    with open(os.path.join(tree, INDEX + ".part"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps({"format": 1, "maps": entries}, indent=1) + "\n")
-    os.replace(os.path.join(tree, INDEX + ".part"), os.path.join(tree, INDEX))
+    ownfolder.write_whole(os.path.join(tree, INDEX), json.dumps({"format": 1, "maps": entries}, indent=1) + "\n")
     return done, refused
 
 

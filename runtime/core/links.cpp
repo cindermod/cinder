@@ -10,6 +10,7 @@
 #include "core/js.h"
 #include "core/link_schemes.h"
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 using ShellExecuteW_t = HINSTANCE(WINAPI*)(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT);
@@ -45,19 +46,16 @@ std::string ask(LPCWSTR file) {
     if (t_inside) return {};
     t_inside = true;
     std::string url = narrow(file);
-    size_t host_end = url.find('/', url.find("//") + 2);
-    vp_log("links: opening %s", url.substr(0, host_end).c_str());   // scheme and host only
+    vp_log("links: opening one (%zu bytes)", url.size());
     std::string r = cinder_js_open_link(url);
     t_inside = false;
     if (r == "CANCEL") vp_log("links: a plugin stopped it");
     if (!r.empty() && r != "CANCEL" && !allowed_replacement(r)) {
-        size_t end = r.find(':');
-        vp_log("links: refused a plugin's replacement link (scheme \"%s\" not allowed)", r.substr(0, end == std::string::npos ? 16 : end).c_str());
+        vp_log("links: refused a plugin's replacement link (%s)", r.find(':') == std::string::npos ? "it has no scheme" : "its scheme is not allowed");
         return {};
     }
     if (!r.empty() && r != "CANCEL") {
-        size_t end = r.find(':');
-        vp_log("links: a plugin replaced it (%s:)", r.substr(0, end).c_str());
+        vp_log("links: a plugin replaced it");
     }
     return r;
 }
@@ -94,7 +92,7 @@ bool hook(const char* name, void* detour, void** orig) {
     HMODULE m = LoadLibraryW(L"shell32.dll");
     void* target = m ? (void*)GetProcAddress(m, name) : nullptr;
     MH_STATUS st = target ? MH_CreateHook(target, detour, orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, name);
     vp_log("hook %s: %s", name, MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -107,16 +105,21 @@ namespace {
 ULONGLONG g_key_down_at[256] = {};
 HHOOK g_msg_hook = nullptr;
 
-// Plugin keybinds (__native.keyWant): combo (vk | mods << 8, mods 1 ctrl, 2 shift, 4 alt) -> how many
+// Plugin keybinds (__native.keyWant): combo (vk | mods << 8, mods 1 ctrl, 2 shift, 4 alt, 8 the Windows
+// key: JS's metaKey, as in a browser) -> how many
 // plugins want it. A wanted key-down is swallowed here, on Phoenix's UI thread, and handed to the
 // listener (JS): JS runs on its own thread, too late to stop Phoenix seeing the key.
 SRWLOCK g_keys_lock = SRWLOCK_INIT;
-int g_key_wants[256 * 8] = {};
+int g_key_wants[256 * 16] = {};
+// Combos wanted with the Windows key. While there are none it is left out of the match, so a key
+// state read as held when it isn't (after Win+L) can't stop every Ctrl combo matching.
+int g_meta_wants = 0;
 void (*g_key_cb)(int vk, int mods, bool repeat) = nullptr;
 
 int key_mods() {
     return ((GetKeyState(VK_CONTROL) & 0x8000) ? 1 : 0) | ((GetKeyState(VK_SHIFT) & 0x8000) ? 2 : 0) |
-           ((GetKeyState(VK_MENU) & 0x8000) ? 4 : 0);
+           ((GetKeyState(VK_MENU) & 0x8000) ? 4 : 0) |
+           (((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) ? 8 : 0);
 }
 
 LRESULT CALLBACK on_msg(int code, WPARAM wp, LPARAM lp) {
@@ -128,6 +131,7 @@ LRESULT CALLBACK on_msg(int code, WPARAM wp, LPARAM lp) {
             if (wp == PM_REMOVE) {
                 int vk = (int)m->wParam, mods = key_mods();
                 AcquireSRWLockShared(&g_keys_lock);
+                if (g_meta_wants == 0) mods &= 7;
                 bool want = g_key_wants[vk | mods << 8] > 0;
                 ReleaseSRWLockShared(&g_keys_lock);
                 if (want && g_key_cb) {
@@ -166,9 +170,10 @@ DWORD WINAPI watch_keys(LPVOID) {
 }  // namespace
 
 void cinder_key_want(int vk, int mods, bool on) {
-    if (vk < 0 || vk > 255 || mods < 0 || mods > 7) return;
+    if (vk < 0 || vk > 255 || mods < 0 || mods > 15) return;
     AcquireSRWLockExclusive(&g_keys_lock);
     int& n = g_key_wants[vk | mods << 8];
+    if (mods & 8) g_meta_wants += on ? 1 : (n > 0 ? -1 : 0);
     n = on ? n + 1 : (n > 0 ? n - 1 : 0);
     ReleaseSRWLockExclusive(&g_keys_lock);
 }

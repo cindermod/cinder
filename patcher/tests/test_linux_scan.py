@@ -5,11 +5,15 @@ Whether the real cinder-scan finds the same as the Python finders is scanner/tes
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_scan.py`.
 """
-import json, os, sys, tempfile, time
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import json, os, sys, tempfile, time, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
+
+# For tests that run the stand-in scanner: a #! script, which Windows cannot start.
+runs_scanner = unittest.skipIf(os.name == "nt", "Linux only: the stand-in cinder-scan is a #! script, which Windows cannot run")
 
 linux.notify = lambda *a, **k: None   # no notify-send from the tests
 
@@ -51,7 +55,7 @@ BAD = {"map-cut": '{"version": "linux-', "map-list": "[]", "map-symbols": '{"ver
        "errors-cut": '[["c", ', "errors-shape": '[["c"]]'}
 
 
-def setup(t, fail=False, hang=0, mode=None):
+def fake_phoenix(t, fail=False, hang=0, mode=None):
     phoenix = os.path.join(t, "discord-phoenix")
     with open(phoenix, "wb") as f:
         f.write(b"\x7fELF" + b"\0" * 60)
@@ -72,11 +76,12 @@ def runs(t):
         return 0
 
 
+@runs_scanner
 def test_scan_fills_the_cache_and_the_live_list():
     saved = dict(os.environ)
     try:
         with tempfile.TemporaryDirectory() as t:
-            phoenix, cache = setup(t)
+            phoenix, cache = fake_phoenix(t)
             m, errors = linux.symbol_map(phoenix, cache)
             sha = linux.sha256_file(phoenix)
             assert m == {"version": "linux-" + sha[:12], "symbols": {"a": {"rva": 4096, "head": "55"},
@@ -102,11 +107,12 @@ def test_scan_fills_the_cache_and_the_live_list():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_a_failed_scan_stops_without_a_cache():
     saved = dict(os.environ)
     try:
         with tempfile.TemporaryDirectory() as t:
-            phoenix, cache = setup(t, fail=True)
+            phoenix, cache = fake_phoenix(t, fail=True)
             try:
                 linux.symbol_map(phoenix, cache)
                 raise AssertionError("no exit")
@@ -120,7 +126,7 @@ def test_a_failed_scan_stops_without_a_cache():
 
 def scan_exit(t, **kw):
     """symbol_map with a stand-in scanner set up by kw: the message it exits with (no traceback)."""
-    phoenix, cache = setup(t, **kw)
+    phoenix, cache = fake_phoenix(t, **kw)
     try:
         linux.symbol_map(phoenix, cache)
     except SystemExit as e:
@@ -129,6 +135,7 @@ def scan_exit(t, **kw):
     raise AssertionError("no exit")
 
 
+@runs_scanner
 def test_a_scanner_killed_by_a_signal_says_which():
     saved = dict(os.environ)
     try:
@@ -140,6 +147,7 @@ def test_a_scanner_killed_by_a_signal_says_which():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_unreadable_scanner_output_stops_with_a_message():
     saved = dict(os.environ)
     try:
@@ -157,7 +165,7 @@ def test_a_scanner_that_cannot_start_stops_with_a_message():
     saved = dict(os.environ)
     try:
         with tempfile.TemporaryDirectory() as t:
-            phoenix, cache = setup(t)
+            phoenix, cache = fake_phoenix(t)
             with open(os.environ["CINDER_SCAN"], "wb") as f:
                 f.write(b"\x7fELF" + b"\0" * 60)
             try:
@@ -170,13 +178,14 @@ def test_a_scanner_that_cannot_start_stops_with_a_message():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_a_hung_scan_is_stopped():
     """A scanner that hangs is killed after SCAN_TIMEOUT: the scan fails as any other (the launcher
     then starts Discord without Cinder, the reason in launcher.log), nothing is cached."""
     saved, timeout = dict(os.environ), getattr(linux, "SCAN_TIMEOUT", 120)
     try:
         with tempfile.TemporaryDirectory() as t:
-            phoenix, cache = setup(t, hang=20)
+            phoenix, cache = fake_phoenix(t, hang=20)
             linux.SCAN_TIMEOUT = 1
             t0 = time.time()
             try:
@@ -192,6 +201,7 @@ def test_a_hung_scan_is_stopped():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_a_scan_with_an_internal_error_is_retried_once_and_never_cached():
     """A finder that panicked leaves a partial map: Cinder runs with it, but it is not cached, and
     not stamped the first time, so the next start scans again instead of keeping the partial map
@@ -201,7 +211,7 @@ def test_a_scan_with_an_internal_error_is_retried_once_and_never_cached():
     try:
         with tempfile.TemporaryDirectory() as t:
             linux.REPO = t
-            phoenix, cache = setup(t, mode="internal")
+            phoenix, cache = fake_phoenix(t, mode="internal")
             root = os.path.dirname(cache)
             runtime = os.path.join(t, "libcinder.so")
             with open(runtime, "wb") as f:
@@ -222,6 +232,7 @@ def test_a_scan_with_an_internal_error_is_retried_once_and_never_cached():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_a_missing_scanner_keeps_the_cached_scan():
     """The scan of this Discord build is in the cache, then cinder-scan goes missing (or cannot run):
     the cached map is used, not thrown away with Cinder turned off. Without a cache it stops."""
@@ -229,7 +240,7 @@ def test_a_missing_scanner_keeps_the_cached_scan():
     try:
         with tempfile.TemporaryDirectory() as t:
             linux.REPO = t
-            phoenix, cache = setup(t)
+            phoenix, cache = fake_phoenix(t)
             m, errors = linux.symbol_map(phoenix, cache)
             scanner = os.environ["CINDER_SCAN"]
             os.chmod(scanner, 0o644)
@@ -275,5 +286,8 @@ def test_without_a_scanner_it_says_how_to_get_one():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
-            fn()
+            try:
+                fn()
+            except unittest.SkipTest as e:
+                print("skipped", name, "-", e)
     print("ok")

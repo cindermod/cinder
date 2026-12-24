@@ -2,9 +2,11 @@
 // (launcher/updater.py's update.json), which notices and toasts it gives (the only UI where the
 // settings pages are off), and that its buttons only hand the launcher requests.
 // Run: node runtime/test/updater_test.mjs  (needs npm install in runtime/tools).
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { noticeIdOk } from "./harness.mjs";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,17 +31,20 @@ await build({
 const stored = new Map();
 const uiSlots = new Map();
 const calls = [];
+let requestOk = true;
 const shown = [];
+const noticeIds = [], cleared = [];
 let info = null;
 globalThis.__native = new Proxy({
     now: () => 1000, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     updateInfo: () => info && JSON.stringify(info),
-    updateRequest: a => { calls.push(["request", a]); return true; },
+    updateRequest: (...a) => { calls.push(["request", ...a]); return requestOk; },
     updateQuit: () => { calls.push(["quit"]); return false; },
     updateSetMode: m => { calls.push(["mode", m]); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
-    noticeShow: (id, text) => { shown.push(text); return true; },
+    noticeShow: (id, text) => { if (!noticeIdOk(id)) return false; shown.push(text); noticeIds.push(id); return true; },   // (core/notice_id.h)
+    noticeClear: id => cleared.push(id),
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
@@ -60,7 +65,24 @@ const view0 = (i, now) => { const v = U.describe(i, now); return [v.status, v.ac
 check("no natives", view(null), ["The updater is not available in this Cinder build.", null, false]);
 check("not Windows", view(mk({}, { supported: false }))[1], null);
 check("dev build: nothing to update", view(mk({}, { installed: false }))[1], null);
-check("up to date", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder is up to date.", "check", false]);
+check("up to date", view(mk({ state: "idle", current: "0.4.0", checked_at: 1797645600 })), ["Cinder is up to date.", "check", false]);
+check("never checked: doesn't claim it", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder has not checked for updates yet.", "check", false]);
+for (const result of ["rolled-back", "not-installed"])
+    check(result + ": not up to date", view(mk({ state: "idle", latest: "0.5.0", checked_at: 1797645600, error: "x", last: { version: "0.5.0", result, why: "x" } })), ["Cinder 0.5.0 could not be installed.", "check", false]);
+check("a later release that is in: up to date", view(mk({ state: "idle", latest: "0.6.0", checked_at: 1797645600, last: { version: "0.6.0", result: "ok" } })), ["Cinder is up to date.", "check", false]);
+// A text that names a button only when that is the button the page has.
+{
+    const buttons = { check: "Check for Updates", install: "Update now", restart: "Restart" };
+    const states = [{ state: "idle" }, { state: "checking", checked_at: 1 }, { state: "downloading", checked_at: 1 }, { state: "available", latest: "0.5.0" },
+        { state: "staged", latest: "0.5.0" }, { state: "failed" }, { state: "applying", applying: { at: "2020-01-01T00:00:00Z" } }];
+    const wrong = [];
+    for (const s of states) for (const mode of ["auto", "notify", "off"]) for (const since of [0, 1]) {
+        const v = U.describe(mk(s, { mode, requested: !!since, requestedSince: since }));
+        for (const [action, label] of Object.entries(buttons))
+            if (new RegExp("(Select|with) " + label).test(v.detail ?? "") && v.action !== action) wrong.push([s.state, mode, since, v.detail, v.action]);
+    }
+    check("no text names a button that isn't there", wrong, []);
+}
 check("no release location: cannot check yet", view(mk({ state: "idle", error: "no release location is configured for this build" })), ["Cinder cannot check for updates yet.", "check", false]);
 check("checking", view(mk({ state: "checking" })), ["Checking for updates...", null, true]);
 check("a request waiting counts as checking", view(mk({ state: "idle" }, { requested: true })), ["Checking for updates...", null, true]);
@@ -97,6 +119,9 @@ check("staged: only once", U.tell(mk({ state: "staged", latest: "0.5.0" }), t.se
 check("available, auto mode: no notice (it downloads)", U.tell(mk({ state: "available", latest: "0.5.0" }), {}).notice, undefined);
 t = U.tell(mk({ state: "available", latest: "0.5.0" }, { mode: "notify" }), {});
 check("available, notify mode: Update now notice", [t.notice?.button, t.notice?.action], ["Update now", "install"]);
+check("no files to tell about", U.filesLine({ version: "0.5.0", result: "ok" }), "");
+check("files that were moved", U.filesLine({ version: "0.5.0", result: "ok", kept: "K" }), " The files in Cinder’s app folder that aren’t Cinder’s are now in K.");
+check("files that could not be moved, also after a rollback", U.filesLine({ version: "0.5.0", result: "retry", left: "L" }), " Some files of yours are still in L. Cinder tries to move them again with the next update.");
 t = U.tell(mk({ state: "idle", last: { version: "0.5.0", result: "ok", at: recent } }), {});
 check("installed: a success toast", t.toast, { text: "Cinder updated to 0.5.0", ok: true });
 check("installed: toast once", U.tell(mk({ state: "idle", last: { version: "0.5.0", result: "ok", at: recent } }), t.seen).toast, undefined);
@@ -135,11 +160,21 @@ let all = text(page() ?? {});
 check("page: version, Discord build, status, changelog", ["Cinder 0.4.0 (abc1234)", "Discord 2.0.101321", "Cinder 0.5.0 is ready.", "What's new in Cinder 0.5.0", "Fixes", "- crash on start", "Full changelog", "Automatically update"].filter(x => !all.includes(x)), []);
 calls.length = 0;
 click("Restart");
-check("page: Restart asks the launcher and closes Discord", calls, [["request", "restart"], ["quit"]]);
-info = mk({ state: "available", latest: "0.5.0" }, { mode: "notify" });
+check("page: Restart asks the launcher for the release shown and closes Discord", calls, [["request", "restart", "0.5.0", "0.5.0"], ["quit"]]);
+info = mk({ state: "available", latest: "0.5.0", latest_build: "0.5.0+def" }, { mode: "notify" });
 calls.length = 0;
 click("Update now");
-check("page: Update now asks the launcher to install", calls, [["request", "install"]]);
+check("page: Update now asks the launcher to install the release and build shown", calls, [["request", "install", "0.5.0", "0.5.0+def"]]);
+// what was drawn is what is asked for: a check that found another build since the page was drawn
+// does not change the request (the launcher then installs nothing and the page shows the new one)
+const drawn = nodes(page()).filter(x => x.click && text(x).trim() === "Update now")[0];
+info = mk({ state: "available", latest: "0.5.0", latest_build: "0.5.0+replacement" }, { mode: "notify" });
+calls.length = 0;
+C.uiClick(drawn.click, 0);
+check("page: Update now sends the build that was on screen", calls, [["request", "install", "0.5.0", "0.5.0+def"]]);
+calls.length = 0;
+click("Update now");
+check("page: drawn again, it sends the new build", calls, [["request", "install", "0.5.0", "0.5.0+replacement"]]);
 calls.length = 0;
 const sw = nodes(page()).filter(x => x.click && !text(x).trim()).pop();   // the switch has no text
 C.uiClick(sw.click, 0);
@@ -171,11 +206,19 @@ info = mk({ state: "idle" });
 const r3 = U.readInfo(t0 + 9000);
 check("readInfo: when the request was first seen", [r1.requestedSince, r2.requestedSince, r3.requestedSince], [t0, t0, undefined]);
 calls.length = 0;
-U.notificationClick("install", false);
-check("notification click, available: asks for the install (a download), never quits", calls, [["request", "install"]]);
+U.notificationClick("install", false, { version: "0.5.0", build: "0.5.0+def" });
+check("notification click, available: asks for the install of the release shown (a download), never quits", calls, [["request", "install", "0.5.0", "0.5.0+def"]]);
 calls.length = 0;
-U.notificationClick("restart", false);
-check("notification click, ready, no pages: install on close, never quits", calls, [["request", "install"]]);
+U.notificationClick("restart", false, { version: "0.5.0", build: "0.5.0+def" });
+check("notification click, ready, no pages: install on close, never quits", calls, [["request", "install", "0.5.0", "0.5.0+def"]]);
+// the notice carries the release it shows, by build (another build is told again)
+const nb = U.tell(mk({ state: "available", latest: "0.5.0", latest_build: "0.5.0+def" }, { mode: "notify" }), {});
+check("notice: carries the release and build it shows", [nb.notice?.offer, nb.notice?.key], [{ version: "0.5.0", build: "0.5.0+def" }, "available|0.5.0+def"]);
+check("notice: another build of it is told again",
+    U.tell(mk({ state: "available", latest: "0.5.0", latest_build: "0.5.0+replacement" }, { mode: "notify" }), nb.seen).notice?.offer,
+    { version: "0.5.0", build: "0.5.0+replacement" });
+check("staged notice: carries its release", U.tell(mk({ state: "staged", latest: "0.5.0", latest_build: "0.5.0+def" }), {}).notice?.offer,
+    { version: "0.5.0", build: "0.5.0+def" });
 calls.length = 0;
 U.notificationClick("restart", true);
 check("notification click, ready, pages: only says where", calls, []);
@@ -196,10 +239,72 @@ U.request("install");
 const told = () => { C.sync?.(); const v = stored.get("Updater.seen"); return v ? JSON.parse(JSON.parse(v) || "{}").notice : undefined; };
 shown.length = 0;
 U.tellNow();
-check("Update now: the available notice is not shown again while it downloads", [shown, told()], [[], "available|0.6.0"]);
+check("Update now: the available notice is not shown again while it downloads", [shown, told()], [[], undefined]);
 U.stopSoon();   // the 15 s rounds are over (or the plugin stopped)
+for (let i = 0; i < 20 && noticeIds.length; i++) C.noticeEvent(noticeIds[noticeIds.length - 1], "close");   // the bar free
+shown.length = 0;
+const before = told();
 U.tellNow();
-check("no download under way: the available notice is told", told(), "available|0.7.0");
+check("no download under way: the available notice is shown; that alone doesn't count as seen", [shown, told() === before], [["Cinder 0.7.0 is available."], true]);
+U.tellNow();
+check("... once per start", shown.length, 1);
+C.noticeEvent(noticeIds.at(-1), "gone");
+U.tellNow();
+check("... also when Discord wouldn't keep it, and it is still not seen: the next start tells it", [shown.length, told() === before], [1, true]);
+info = mk({ state: "available", latest: "0.7.5" }, { mode: "notify" });
+U.tellNow();
+check("a newer one: shown", shown.at(-1), "Cinder 0.7.5 is available.");
+info = mk({ state: "staged", latest: "0.7.5", wanted: true }, { mode: "notify" });
+cleared.length = 0;
+const older = noticeIds.at(-1);
+U.tellNow();
+await new Promise(setImmediate);
+check("it is downloaded meanwhile: the old notice goes, the new one comes", [cleared, shown.at(-1)], [[older], "Cinder 0.7.5 is ready. It installs when you close Discord."]);
+C.noticeEvent(noticeIds.at(-1), "close");
+check("closed by the user: seen", told(), "staged|0.7.5");
+
+// The notice's button sends the release the notice showed, also after a check changed update.json.
+U.stopSoon();
+for (let i = 0; i < 20 && noticeIds.length; i++) C.noticeEvent(noticeIds[noticeIds.length - 1], "close");   // the bar free
+info = mk({ state: "available", latest: "0.8.0", latest_build: "0.8.0+a" }, { mode: "notify", pagesReady: true });
+shown.length = 0;
+U.tellNow();
+check("notice for 0.8.0 shown", shown, ["Cinder 0.8.0 is available."]);
+info = mk({ state: "available", latest: "0.8.0", latest_build: "0.8.0+b" }, { mode: "notify", pagesReady: true });
+calls.length = 0;
+C.noticeEvent(noticeIds[noticeIds.length - 1], "button");
+U.stopSoon();
+check("notice button: seen", told(), "available|0.8.0+a");
+check("notice button: asks for the build the notice showed", calls, [["request", "install", "0.8.0", "0.8.0+a"]]);
+
+// A check that runs or fails says nothing about the release on offer: its notice stays.
+const flush = () => new Promise(setImmediate);
+const on80 = (v, extra) => mk({ state: "available", latest: v, latest_build: v }, { mode: "notify", ...extra });
+await flush();
+for (const [name, between] of [["fails (no network)", mk({ state: "failed", latest: "0.9.0", error: "x" }, { mode: "notify" })], ["runs", mk({ state: "checking", latest: "0.9.0", checked_at: Date.now() / 1000 }, { mode: "notify" })],
+    ["downloads", mk({ state: "downloading", latest: "0.9.0", checked_at: Date.now() / 1000 }, { mode: "notify" })], ["can't be read", mk({}, { mode: "notify" })], ["isn't there", null]]) {
+    info = on80("0.9.0"); U.tellNow();
+    cleared.length = 0; shown.length = 0;
+    info = between; U.tellNow(); await flush();
+    info = on80("0.9.0"); U.tellNow(); await flush();
+    check(`the state ${name}: the notice stays`, [cleared, shown], [[], []]);
+}
+info = mk({ state: "idle", latest: "0.8.0" }, { mode: "notify" }); U.tellNow(); await flush();
+check("the release was taken back: its notice goes", cleared.length, 1);
+info = on80("0.9.0"); U.tellNow();
+check("... and comes when it is there again", shown, ["Cinder 0.9.0 is available."]);
+// Update now, but the request can't be written
+requestOk = false; cleared.length = 0;
+const was = told();
+C.noticeEvent(noticeIds.at(-1), "button"); await flush();
+check("the request failed: the notice stays, and it isn't seen", [cleared, told() === was], [[], true]);
+requestOk = true;
+C.noticeEvent(noticeIds.at(-1), "button"); await flush();
+U.stopSoon();
+check("tried again: gone and seen", [cleared.length, told()], [1, "available|0.9.0"]);
+requestOk = false;
+check("a notification's click says that it failed", [U.notificationClick("install", false), U.notificationClick("restart", true)], ["failed", "sent"]);
+requestOk = true;
 
 process.stdout.write(`${n - bad} passed, ${bad} failed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
