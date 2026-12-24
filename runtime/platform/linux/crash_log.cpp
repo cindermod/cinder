@@ -1,4 +1,4 @@
-// What vpcore.log says about a crash: the signal, the thread, and where it was, as offsets into Phoenix,
+// What cindercore.log says about a crash: the signal, the thread, and where it was, as offsets into Phoenix,
 // Cinder and the system's libraries, which `addr2line` and a map turn into functions. Cinder turns
 // Phoenix's own crash reports off (core/vpcore.cpp), so without this nothing is left of one.
 //

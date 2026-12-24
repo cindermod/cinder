@@ -1,9 +1,9 @@
 #pragma once
-// plugin-dev.log, next to vpcore.log: what a plugin logs and what goes wrong in it, in full, for whoever writes one. Only
-// with CINDER_PLUGIN_DEV=1 or CINDER_JS_DIR, and never collected by anything: vpcore.log is the one that people share, and it
+// plugin-dev.log, next to cindercore.log: what a plugin logs and what goes wrong in it, in full, for whoever writes one. Only
+// with CINDER_PLUGIN_DEV=1 or CINDER_JS_DIR, and never collected by anything: cindercore.log is the one that people share, and it
 // has neither the text of an error nor what a plugin got from Discord (core/error_log.h). A new one at every start, for
 // this user only (0600); a start without deletes it. `cinder-plugin dev` (tools/cinder-plugin.mjs) reads it as it grows: an
-// entry is "<level> <text>", its other lines are indented. The file of a user plugin has its number, as in vpcore.log, and a
+// entry is "<level> <text>", its other lines are indented. The file of a user plugin has its number, as in cindercore.log, and a
 // "load" entry says which one that is.
 // A place in a bundled plugin is given in its source: out/gen/plugins/<name>/index.js.map, which tools/build_plugins.mjs
 // makes. No Phoenix and no JS in here: test/dev_log_test.cpp runs it.

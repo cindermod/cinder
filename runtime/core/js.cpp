@@ -175,7 +175,7 @@ int64_t g_dev_reload_mtime = 0;
 
 // For whoever writes a plugin: with CINDER_PLUGIN_DEV=1 (or CINDER_JS_DIR) the user plugins folder is
 // watched while Discord runs (dev_user_plugins), and errors go with their full text to plugin-dev.log
-// beside vpcore.log. Never on by itself: the user sets the variable, and a notice says that it is on.
+// beside cindercore.log. Never on by itself: the user sets the variable, and a notice says that it is on.
 bool g_plugin_dev = false;
 
 bool dev_source(const std::string& path, std::string& out) {

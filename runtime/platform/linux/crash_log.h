@@ -1,5 +1,5 @@
 #pragma once
-// A crash of Phoenix leaves a trace in vpcore.log (platform/linux/crash_log.cpp; core/crashlog.cpp on Windows).
+// A crash of Phoenix leaves a trace in cindercore.log (platform/linux/crash_log.cpp; core/crashlog.cpp on Windows).
 #include <signal.h>
 
 // fd: the open log. Before Phoenix's main().
