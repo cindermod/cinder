@@ -2,7 +2,7 @@
 """The type checks and linters for Cinder's Python and JavaScript. Only findings that a change adds stop it.
 
     npm ci --ignore-scripts --prefix tools/lint                    once, and again when tools/lint/package-lock.json changes
-    python -m pip install --require-hashes -r tools/lint/requirements.txt
+    python -m pip install --require-hashes -r tools/lint/requirements.txt      in a virtual environment of its own
 
     python tools/lint.py                          what is new against tools/lint_known.json of this checkout
     python tools/lint.py --base origin/develop    against the list on that branch (GitHub's check: a change can't raise its own limit)
@@ -65,7 +65,8 @@ def ruff():
 
 
 def pyright():
-    out = json.loads(start(node("pyright/index.js", "--outputjson", "--pythonplatform", "Linux")))
+    # --pythonpath: the count depends on which packages are there to look into, so it is this Python's: requirements.txt and no more
+    out = json.loads(start(node("pyright/index.js", "--outputjson", "--pythonplatform", "Linux", "--pythonpath", sys.executable)))
     if not out["summary"]["filesAnalyzed"]:
         raise NotRun("pyright found no files")
     return [(rel(f["file"]), f["range"]["start"]["line"] + 1, f.get("rule") or "syntax", f["message"].splitlines()[0])
@@ -127,6 +128,9 @@ def known_list(base):
                 return json.load(f), {}
         except FileNotFoundError:
             return {}, {}
+    if re.fullmatch(r"[0-9a-f]{40}", base) and git("cat-file", "-e", base + "^{commit}").returncode:
+        print(f"note: there is no commit {base} here (the first push of a branch): compared with origin/main")
+        base = "origin/main"
     if git("rev-parse", "--verify", "--quiet", base + "^{commit}").returncode:
         raise NotRun(f"there is no {base} here to compare with (git fetch)")
     p = git("show", f"{base}:{KNOWN}")
@@ -141,6 +145,18 @@ def compare(findings, known, renamed):
     """[(path, rule, was, now)] of what there is more of."""
     return [(path, rule, known.get(renamed.get(path, path), {}).get(rule, 0), n) for path, rules in counted(findings).items()
             for rule, n in rules.items() if n > known.get(renamed.get(path, path), {}).get(rule, 0)]
+
+
+def longer(own, known, renamed):
+    """[what this checkout's list allows more of than the list it is compared with]"""
+    out = []
+    for tool, files in own.items():
+        was = known.get(tool, {})
+        out += [f"{tool} {path}: {rule}: {n}, there were {was.get(renamed.get(path, path), {}).get(rule, 0)}" for path, rules in files.items()
+                for rule, n in rules.items() if n > was.get(renamed.get(path, path), {}).get(rule, 0)]
+        now, before = (sum((collections.Counter(r) for r in x.values()), collections.Counter()) for x in (files, was))
+        out += [f"{tool} in all files: {rule}: {n}, there were {before[rule]}" for rule, n in now.items() if n > before[rule]]
+    return out
 
 
 def say(path, line, text):
@@ -167,6 +183,11 @@ def main(argv=None):
         return 2
     jobs = {a.kind: lambda: compiler(a.compiler, a.kind)} if a.compiler else {n: TOOLS[n] for n in a.only.split(",")}
     code = 0
+    grown = [] if a.write else longer(own, known, renamed)
+    if grown:
+        print(f"NEW      {KNOWN} may only get shorter, and it allows more than the one on {a.base} (or this branch is behind it):")
+        print("\n".join("  " + g for g in grown[:20]))
+        code = 1
     for name, job in jobs.items():
         try:
             findings = job()

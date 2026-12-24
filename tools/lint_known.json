@@ -158,6 +158,11 @@
    "reportOperatorIssue": 1,
    "reportOptionalCall": 3
   },
+  "launcher/tests/test_cinder_not_started.py": {
+   "reportArgumentType": 1,
+   "reportAttributeAccessIssue": 1,
+   "reportOptionalSubscript": 1
+  },
   "launcher/tests/test_installer_signature.py": {
    "reportArgumentType": 1,
    "reportCallIssue": 1,
@@ -280,20 +285,17 @@
    "reportArgumentType": 2
   },
   "patcher/pe_arm64.py": {
-   "reportArgumentType": 1,
-   "reportCallIssue": 1,
    "reportGeneralTypeIssues": 1
   },
   "patcher/phxpatch.py": {
    "reportArgumentType": 9,
-   "reportAttributeAccessIssue": 16,
-   "reportCallIssue": 1,
+   "reportAttributeAccessIssue": 2,
    "reportGeneralTypeIssues": 9,
-   "reportOperatorIssue": 1,
+   "reportOperatorIssue": 2,
    "reportOptionalIterable": 3,
-   "reportOptionalMemberAccess": 23,
-   "reportOptionalOperand": 10,
-   "reportOptionalSubscript": 12
+   "reportOptionalMemberAccess": 8,
+   "reportOptionalOperand": 6,
+   "reportOptionalSubscript": 16
   },
   "patcher/port_symbols.py": {
    "reportOptionalSubscript": 1
@@ -309,6 +311,9 @@
   "patcher/tests/test_asset_embedded_get.py": {
    "reportOperatorIssue": 4
   },
+  "patcher/tests/test_canary_102180.py": {
+   "reportAttributeAccessIssue": 2
+  },
   "patcher/tests/test_canary_drift.py": {
    "reportAttributeAccessIssue": 2
   },
@@ -321,7 +326,8 @@
    "reportOperatorIssue": 14
   },
   "patcher/tests/test_entry_loader_record.py": {
-   "reportArgumentType": 1
+   "reportArgumentType": 2,
+   "reportCallIssue": 1
   },
   "patcher/tests/test_experiment_overrides.py": {
    "reportOperatorIssue": 4
@@ -334,7 +340,7 @@
    "reportOperatorIssue": 11
   },
   "patcher/tests/test_gif_tab.py": {
-   "reportOperatorIssue": 17
+   "reportOperatorIssue": 19
   },
   "patcher/tests/test_hook_args.py": {
    "reportOptionalSubscript": 3
@@ -381,7 +387,8 @@
    "reportOperatorIssue": 7
   },
   "patcher/tests/test_mapapply.py": {
-   "reportAttributeAccessIssue": 3
+   "reportAttributeAccessIssue": 4,
+   "reportOptionalMemberAccess": 1
   },
   "patcher/tests/test_masked_link_paste.py": {
    "reportArgumentType": 1,
@@ -391,9 +398,11 @@
   "patcher/tests/test_member_rows.py": {
    "reportAttributeAccessIssue": 1
   },
+  "patcher/tests/test_menu_ids.py": {
+   "reportAttributeAccessIssue": 3
+  },
   "patcher/tests/test_net.py": {
    "reportArgumentType": 1,
-   "reportAttributeAccessIssue": 2,
    "reportOptionalMemberAccess": 1
   },
   "patcher/tests/test_no_unblock_to_jump.py": {
@@ -549,10 +558,6 @@
   "tools/patchmap.py": {
    "reportOptionalMemberAccess": 2
   },
-  "tools/pe_info.py": {
-   "reportAttributeAccessIssue": 4,
-   "reportOptionalMemberAccess": 4
-  },
   "tools/release.py": {
    "reportAttributeAccessIssue": 1,
    "reportOptionalContextManager": 1,
@@ -636,9 +641,7 @@
    "reportArgumentType": 1
   },
   "tools/xref.py": {
-   "reportArgumentType": 2,
-   "reportAttributeAccessIssue": 2,
-   "reportOptionalMemberAccess": 2
+   "reportArgumentType": 2
   },
   "website/build.py": {
    "reportOptionalMemberAccess": 1,
@@ -672,6 +675,9 @@
   "patcher/phxpatch.py": {
    "B020": 1,
    "F541": 1
+  },
+  "patcher/tests/test_canary_102180.py": {
+   "B006": 1
   },
   "patcher/tests/test_channel_list_click.py": {
    "B006": 2
