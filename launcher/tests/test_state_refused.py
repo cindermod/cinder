@@ -158,7 +158,7 @@ def test_refused_the_whole_time_nothing_is_patched(pc, refuse, cfg, build):
     refuse(FOREVER, file=pc.config)
     assert pc.run() == 0
     assert pc.patcher_calls == [] and pc.started == [pc.stock] and "could not read its settings" in pc.boxes[0]
-    assert pc.run("--build-only") == 0 and pc.patcher_calls == [] and len(pc.started) == 1
+    assert pc.run("--build-only") == cinder.updater.EXIT_IN_USE and pc.patcher_calls == [] and len(pc.started) == 1
     assert json.loads(open(pc.config).read()) == cfg
 
 
@@ -172,12 +172,84 @@ def test_refused_the_whole_time_a_build_that_is_ready_starts(pc, refuse, access)
 
 
 def test_refused_only_when_the_start_begins(pc, refuse):
-    """The arguments' defaults come from the settings too: a start that has them wrong patches nothing with them."""
+    """The arguments' defaults come from the settings too. Once those can be read, they count."""
     pc.configure(app_access=True)
     ready(pc, patcher_sha256="another")
     refuse(20, file=pc.config)
     assert pc.run() == 0
-    assert pc.patcher_calls == [] and pc.started == [pc.stock]
+    assert pc.patcher_calls == [("phoenix-2.0.7", "auto")] and pc.started == [pc.cinder] and not pc.last.unread
+
+
+@pytest.fixture
+def elsewhere(pc, tmp_path, monkeypatch):
+    """That Discord is not in Discord's own folder, and only the settings say so. args(): a start's, without --source."""
+    own = tmp_path / "own"
+    monkeypatch.setattr(cinder, "DISCORD_SOURCE", str(own))
+    monkeypatch.setattr(cinder, "CONFIG_PATH", pc.config)
+    monkeypatch.setattr(cinder, "RECORD_PATH", str(tmp_path / "pc" / "install.json"))
+    pc.configure(source=pc.source)
+    pc.args = lambda *extra: cinder.parse_args(["--out", pc.out, "--runtime", pc.runtime, *extra])
+    return own
+
+
+def test_without_the_settings_the_installed_discord_is_found(pc, elsewhere, refuse):
+    T.write(cinder.RECORD_PATH, json.dumps({"phoenix": pc.source}))
+    T.make_install(str(elsewhere), "2.0.9")
+    ready(pc)
+    refuse(FOREVER, file=pc.config)
+    assert pc.run() == 0
+    assert pc.started == [pc.cinder] and pc.boxes == [] and pc.patcher_calls == []
+
+
+@pytest.mark.parametrize("record", [None, {}, {"phoenix": 5}, {"phoenix": "C:\\nothing here"}])
+def test_without_the_settings_the_folder_is_never_one_without_discord(pc, elsewhere, refuse, tmp_path, record):
+    downloaded = str(tmp_path / "pc" / "phoenix")
+    if record is not None:
+        T.write(cinder.RECORD_PATH, json.dumps(record))
+    refuse(FOREVER, file=pc.config)
+    assert pc.args().source == str(elsewhere)           # Discord's own
+    T.make_install(downloaded, "2.0.7")
+    assert pc.args().source == downloaded               # the one Cinder downloaded
+    assert pc.args("--source", pc.source).source == pc.source
+
+
+def test_the_folder_comes_from_the_settings_once_they_can_be_read(pc, elsewhere, refuse, monkeypatch):
+    ready(pc)
+    refuse(20, file=pc.config)
+    assert pc.run() == 0                                # refused only when the start began
+    assert pc.started == [pc.cinder] and pc.boxes == []
+
+
+def test_the_watcher_reads_the_folder_again(pc, elsewhere, refuse, monkeypatch):
+    class Done(BaseException):
+        pass
+    seen = []
+
+    def idle(seconds):
+        seen.append(a.source)
+        if len(seen) == 2:
+            raise Done
+        refuse(0, file=pc.config)
+    monkeypatch.setattr(cinder, "take_links_back", lambda a, cfg: None)
+    monkeypatch.setattr(cinder, "pick_build", lambda source, cfg: None)
+    monkeypatch.setattr(cinder, "idle", idle)
+    refuse(FOREVER, file=pc.config)
+    a = pc.args("--watch")
+    with pytest.raises(Done):
+        cinder.watch(a)
+    assert seen == [str(elsewhere), pc.source]
+
+
+def test_a_change_of_the_settings_waits_and_never_guesses(pc, refuse, monkeypatch):
+    monkeypatch.setattr(cinder, "CONFIG_PATH", pc.config)
+    pc.configure(source="x")
+    refuse(5, file=pc.config)
+    cinder.pause("phoenix-2.0.7")
+    assert json.loads(open(pc.config).read()) == {"source": "x", "paused": "2.0.7"}
+    refuse(FOREVER, file=pc.config)
+    with pytest.raises(OSError):
+        cinder.pause("phoenix-2.0.8")
+    assert json.loads(open(pc.config).read()) == {"source": "x", "paused": "2.0.7"}
 
 
 @pytest.mark.parametrize("there", [None, b"{", b"[]"])

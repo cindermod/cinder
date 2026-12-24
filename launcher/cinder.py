@@ -156,6 +156,29 @@ def load_config(path=None):
     return cfg if known else Unread()
 
 
+def source_of(cfg):
+    """The folder of the Discord to use: launcher.json's, else Discord's own. Settings that can't be read may name another one:
+    then it is the one that install.json names, or that Cinder downloaded, as long as there is a Discord in it."""
+    source = cfg.get("source")
+    if isinstance(source, str) and source:
+        return source
+    if isinstance(cfg, Unread):
+        for folder in (load_config(RECORD_PATH).get("phoenix"), os.path.join(CINDER_HOME, "phoenix")):
+            if isinstance(folder, str) and folder and buildinfo.pick_version(folder):
+                return folder
+    return DISCORD_SOURCE
+
+
+def settings_read(a, cfg):
+    """The settings can be read now. What parse_args had to guess without them comes from them."""
+    if getattr(a, "unread", False) and not isinstance(cfg, Unread):
+        a.unread = False
+        if not a.source_given:
+            a.source = source_of(cfg)
+        if a.app_access is not True:    # (that is --app-access or --gate-only)
+            a.app_access = config_app_access(cfg)
+
+
 def pick_build(source, cfg):
     """The Phoenix folder name to use: launcher.json's pin while that build is installed, else the
     current one (buildinfo.pick_version)."""
@@ -198,8 +221,7 @@ def change_config(fn):
     """fn(settings) changes launcher.json. Raises OSError or ValueError when it can't be read or saved:
     a file that is there but broken is never written over."""
     try:
-        with open(CONFIG_PATH, encoding="utf-8-sig") as f:
-            cfg = json.load(f)
+        cfg = updater.read_patiently(CONFIG_PATH)
     except FileNotFoundError:
         cfg = {}
     if not isinstance(cfg, dict):
@@ -1494,6 +1516,7 @@ def launch(a):
         update_state(lambda st: (st["failed"].clear(), st["crashes"].clear()))
     update_state(tidy_state)
     cfg = load_config()
+    settings_read(a, cfg)
     name = pick_build(a.source, cfg)
     if not name:
         msg = f"Cinder could not find Discord Phoenix in this folder.\n{a.source}\n\nInstall Discord Phoenix, then open Cinder again."
@@ -1521,7 +1544,7 @@ def launch(a):
         except (OSError, ValueError) as e:   # it is built now; a later build waits for the watcher's check
             log.warning("launcher.json: %s", e)
     with_runtime = not a.gate_only
-    unread = isinstance(cfg, Unread) or getattr(a, "unread", False)     # (parse_args has read them too)
+    unread = isinstance(cfg, Unread)
     if unread:
         log.warning("launcher.json can't be read: only a build that is ready is started, and nothing is patched")
         a.app_access = a.app_access or built_access(dst)    # (the build that is there is as the setting was)
@@ -1540,7 +1563,7 @@ def launch(a):
         if not a.build_only:
             start_stock(src, a, f"Cinder could not read its settings, so it did not prepare Discord {ver}. It tries again at the next "
                                 "start. If this stays, restart Windows", tell=True)
-        return 0
+        return updater.EXIT_IN_USE if a.build_only else 0   # (nothing was built: an update must not count as done)
 
     if reason and with_runtime and not (a.force or a.allow_build or may_build(cfg, name, dst)):
         log.info("%s is not patched before install.ps1 has checked that Cinder may run on it", name)
@@ -2072,6 +2095,7 @@ def watch(a):
                 log.warning("watch: launcher.json can't be read, so nothing is done now")
                 woke = idle(a.interval)
                 continue
+            settings_read(a, cfg)
             if woke == "restart":   # only the update: Discord is about to close, nothing else changed
                 woke = None
                 if buildinfo.FROZEN and update_round(a, cfg, pick_build(a.source, cfg)) == "exit":
@@ -2141,7 +2165,7 @@ def watch(a):
                         log.info("watch: %s %s", "paused for" if paused else "built", name)
                         failed.pop(name, None)
                     elif rc == updater.EXIT_IN_USE:   # (it may be closed again by now: only the child saw it)
-                        log.info("watch: %s was not built, Discord ran from the old one: trying again at the next look", name)
+                        log.info("watch: %s was not built, a file it needs was in use: trying again at the next look", name)
                         held = name
                     elif rc != updater.EXIT_REPORTED and (running := buildinfo.running_from(dst)):
                         # Discord was started while it was building, so the new build could not take the old one's place
@@ -2576,11 +2600,10 @@ def parse_args(argv):
         cfg, readable = _doctor_config()
     else:
         cfg = load_config()
-    source = cfg.get("source") if isinstance(cfg.get("source"), str) and cfg.get("source") else DISCORD_SOURCE
     ap.add_argument("--channel", default=CHANNEL, choices=tuple(buildinfo.CHANNEL_DIRS),
                     help="Discord's channel (stable, ptb, canary): PTB and canary get their own files "
                          "under %%LOCALAPPDATA%%\\Cinder\\<channel>")
-    ap.add_argument("--source", default=source, help="official Discord folder (read only)")
+    ap.add_argument("--source", help="official Discord folder (read only)")
     ap.add_argument("--out", default=DEFAULT_OUT, help=f"where patched builds live (default {DEFAULT_OUT})")
     ap.add_argument("--runtime", default=buildinfo.DEFAULT_RUNTIME, help="cindercore.dll to bundle")
     ap.add_argument("--keep", type=int, default=KEEP, help="builds to keep (default 2)")
@@ -2615,6 +2638,8 @@ def parse_args(argv):
         a.config, a.config_readable = cfg, readable
     else:
         a = ap.parse_args(argv)
+    a.source_given = a.source is not None
+    a.source = a.source if a.source_given else source_of(cfg)
     a.discord_args = extra
     a.log_details = f"\n\nDetails: {LOG_PATH}"
     # --app-access: the patch must apply. launcher.json's app_access: where it is ported ("auto").
