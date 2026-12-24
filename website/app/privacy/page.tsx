@@ -97,6 +97,10 @@ export default function Privacy() {
                 statistics. The team’s sign-in for editing the site uses cookies too.
                 Cloudflare may set a cookie of its own when it checks that a visitor isn’t a bot.
               </p>
+              <p>
+                The course for plugin makers remembers your progress and your code in your browser. We never get
+                them.
+              </p>
               <p>Links to GitHub, Discord and other sites lead to services with their own privacy rules.</p>
             </section>
             <section id="cinder">

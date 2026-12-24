@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 
 import build_coverage
 import handbook
@@ -182,6 +183,9 @@ def build():
     for file in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
     build_coverage.export_ratings(OUTPUT)
+    # Cinder's own JavaScript with a made-up Discord, for the course. The version in the address keeps an old one out of the cache.
+    engine = subprocess.run(['node', HERE / 'course/build.mjs', OUTPUT / 'static/course-engine.js'],
+                            check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     plugins = catalog()
     dest = HERE / 'generated'
     dest.mkdir(exist_ok=True)
@@ -194,7 +198,7 @@ def build():
     authors, credited = plugin_authors(plugins)
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
-    for key, obj in [('content', data), ('chapters', docs), ('authors', authors),
+    for key, obj in [('content', data), ('course', {'version': engine}), ('chapters', docs), ('authors', authors),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     print(f'{len(plugins)} plugins, progress dated {UPDATED}')

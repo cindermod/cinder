@@ -88,7 +88,7 @@ def check_preview():
             raise ValueError(f'{page.name}: {exc}') from exc
         pages[page.name] = parser
     required = {'index.html','install.html','library.html','developers.html','project.html',
-                'security.html','privacy.html','guide.html','builds.html'}
+                'security.html','privacy.html','guide.html','builds.html','learn.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
