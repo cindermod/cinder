@@ -57,7 +57,7 @@ JOBS=${JOBS:-$(nproc)}
 # Win32 sources the Linux build replaces (platform/linux/*.cpp has their counterparts).
 SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp plugins/betterUploadButton/native.cpp"
 CXXFLAGS="-O2 -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/linux/include -I$MH/include -Ithird_party/json -I$QJ \
-  -Wall -Wextra -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"
+  -Wall -Wextra -Werror=clobbered -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"   # clobbered: core/seh.h
 CFLAGS="-O2 -fPIC -fvisibility=hidden -std=gnu11 -w -D_GNU_SOURCE"   # hidden: QuickJS is Cinder's own, not Phoenix's
 LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now -Wl,--build-id"
 SANITIZE=${CINDER_SANITIZE:-}
