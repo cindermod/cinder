@@ -190,14 +190,12 @@ export default function Install() {
                   <li>
                     <h3>Choose how to open it</h3>
                     <p>For Discord Stable, there are two ways:</p>
-                    <ul>
-                      <li>
-                        <strong>Replace</strong> (suggested): your usual Discord icon opens Discord with Cinder.
-                      </li>
-                      <li>
-                        <strong>Alongside:</strong> Cinder gets its own icon, and Discord’s shortcuts stay as they are.
-                      </li>
-                    </ul>
+                    <p className="note">
+                      <strong>Replace</strong> (suggested): your usual Discord icon opens Discord with Cinder.
+                    </p>
+                    <p className="note">
+                      <strong>Alongside:</strong> Cinder gets its own icon, and Discord’s shortcuts stay as they are.
+                    </p>
                     <p>With PTB and Canary, Cinder always gets its own icon.</p>
                   </li>
                   <li>
