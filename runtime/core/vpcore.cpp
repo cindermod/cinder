@@ -753,7 +753,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Past here: what still reads fixed offsets of the baseline build. Every subsystem above starts
     // part by part on any build; below wait the plugins' native sides that are not portable yet
     // (cinder_install_native_patches(true) names them) and the debug probes.
-    if (!cinder_offsets_checked("native plugin hooks and probes")) goto checked_only;
+    // Linux is never the baseline, and nothing of it waits here: every native side it has starts below.
+    if (cinder_build_is_scanned(cinder_build()) || !cinder_offsets_checked("native plugin hooks and probes")) goto checked_only;
 #if !defined(_WIN32) && !defined(__linux__)
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif

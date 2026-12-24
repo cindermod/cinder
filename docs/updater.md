@@ -42,7 +42,7 @@ What works on main:
   now". The watcher's `install.ps1 -CheckUpdate -Gui` no longer installs (and closes Discord):
   it leaves a newer release to the updater, with a request when the new Discord build needs it.
 - The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
-  Windows only.
+  Windows; on Linux since #207 (see [Linux](#linux)).
 - Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`),
   built by `tools/release.py`.
 - The release layout for GitHub and release notes (#102): `make_manifest.py --flat`, `notes` and
@@ -51,9 +51,7 @@ What works on main:
 
 What is still missing (see "Work plan"):
 
-1. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows).
-   Branch `feat/linux-updater-page` (#207). The self-update itself is in: see [Linux](#linux).
-2. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
+1. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
 
 ## The release manifest and channels
 

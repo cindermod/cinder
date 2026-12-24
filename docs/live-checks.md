@@ -13,6 +13,36 @@ the Discord build. Leave out names, messages and raw logs.
 
 Most need another account to test with: "the other account" below.
 
+## Seen live on Linux
+
+In Discord's own Linux client with Cinder, logged in to a made-up account on the [live rig](../runtime/test/live/README.md):
+offline, X11, drawn by the CPU. "Both" is 2.0.102170 and 2.0.101989. What isn't in this table was not seen, and a
+Windows check below is not done by it.
+
+| What | Seen on |
+|---|---|
+| Welcome, settings pages, settings search, copying text (X11 and Wayland) | both |
+| Notices (text, button, close, queue, after channel changes), instant delivery of Cinder's own events | both |
+| Cinder's slash commands at Enter, the "/" picker, a refused message stays in the box | both |
+| Text and dates put in the message box; StickerPaste, GifPaste, CharacterCounter, NoMaskedUrlPaste | both |
+| FavoriteEmojiFirst, NoServerEmojis; BetterUploadButton's menu (the upload itself only up to Discord's file dialog) | 2.0.102170; the menu both |
+| Message decorations, ShowMeYourName, IrcColors, ReplyTimestamp, ShowAllMessageButtons, pictures in text | both |
+| RevealAllSpoilers (Ctrl+click), DontRoundMyTimestamps | 2.0.101989 |
+| ImageLink in messages (both) and replies; AlwaysTrust's download check; NoUnblockToJump from a reply | 2.0.102170 |
+| BetterGifPicker | both |
+| MessageLogger's edits above the text | both |
+| Member, DM, channel and voice rows: icons, names, ForceOwnerCrown, RoleColorEverywhere in voice | both |
+| PinDMs' order, NoTypingAnimation, VoiceChatDoubleClick, VolumeBooster's slider, OverrideForumDefaults | 2.0.102170 |
+| AlwaysExpandRoles | 2.0.101989 |
+| CallTimer, AccountPanelServerProfile's menu and profile, TypingTweaks' text for several people | both |
+| CustomIdle (1 minute), DisableCallIdle, NoPendingCount's Friends row, PictureInPicture with a video | 2.0.102170 |
+| QuickReply's reply and edit keys (X11) | 2.0.102170 |
+| All plugins on and all off, plugins switched while channels change | both |
+
+Not seen: anything one hears (NotificationVolume, SecretRingToneEnabler, VolumeBooster above 200 %), SpotifyCrack
+and SpotifyControls with a real player, NoSystemBadge in a real tray, a real graphics card, compact message display, message
+requests, Cinder's keys on Wayland, a file picked through a desktop's file dialog.
+
 ## NoOnboardingDelay (stock: nothing to check in Cinder)
 
 Marked stock from the 2.0.101989 code (docs/plugin-status.md): Phoenix's onboarding cover waits
@@ -55,7 +85,7 @@ Changes settings of the account: only on an account whose owner agreed.
 
 ## IrcColors
 **Not fully tested.** In the Windows Sandbox test builds it colours the names above messages. Its settings
-(steps 2 to 5) and steps 6 to 8 have no recorded result.
+(steps 2 to 5) and steps 6 to 8 have no recorded result. On Linux step 1's colours passed, its settings not tried.
 
 Windows, 2.0.101989. In the test server, with messages from both test accounts, one with a role colour.
 1. Plugin on: every name above a message has its own colour, the same in every channel and after a
@@ -71,7 +101,7 @@ The log has `header: author name of <id> coloured`.
 
 ## RevealAllSpoilers
 Passed in a Windows Sandbox test build (0.67.13, `5f30fca5`): steps 1, 2 and 4, 5 with nothing left open, and
-the double click in 7. Not tried: 3, 6 and 8. Needs a patch map with `spoiler_is_open`, else it stays off.
+the double click in 7. Not tried: 3, 6 and 8. Linux 2.0.101989: steps 1 and 5 passed. Needs a patch map with `spoiler_is_open`, else it stays off.
 
 Windows, 2.0.101989. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
 several lines, one with a spoiler in an embed, and an image marked as spoiler.
@@ -88,7 +118,7 @@ several lines, one with a spoiler in an embed, and an image marked as spoiler.
 The log has `spoilers: hook MH_OK`.
 
 ## AccountPanelServerProfile
-Windows, 2.0.101989. In a server, then in a DM. The account row is the line bottom left with your avatar,
+Windows, 2.0.101989 (Linux: the menu and the profile in a server passed on both builds). In a server, then in a DM. The account row is the line bottom left with your avatar,
 name, status and the mute, deafen and settings buttons.
 1. Plugin on: right-click your name. A menu with "View Server Profile" opens at the mouse, and it opens
    your profile in that server. In a DM the item is there but disabled.
@@ -108,7 +138,7 @@ The log has `ui: right-click layer over the account panel's row is in (64 px)` o
 first drawn with the plugin on, and no `right-click layer failed`.
 
 ## StickerPaste
-Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
+Windows, 2.0.101989 (Linux: step 2 passed on both builds). In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
 2. Plugin on, message box empty: pick one. It shows above the message box and nothing is sent. Enter
    sends it; pick another and its X takes it away again.
@@ -130,6 +160,7 @@ The log has `the ring is always a secret one` (or `always Snow Halation`) at sta
 
 ## VoiceChatDoubleClick
 **Not fully tested.** Passed in the Windows Sandbox (#284). Nobody tried Narrator (step 6) yet.
+Linux 2.0.102170: step 2 passed for a voice channel.
 
 Windows, 2.0.101989. In the test server, with a voice, a stage and a text channel; nobody else in them.
 1. Plugin off: one click on the voice channel joins. Leave it again.
@@ -291,6 +322,7 @@ Needs an account that talks to people it isn't friends with (a new one likely ha
 **Not fully tested.** In the Windows Sandbox (2026-12-21), Discord started with the plugin, and it could
 be switched on and off. Nobody has jumped to a message of a blocked or ignored author yet, or looked
 whether that author is still blocked or ignored afterwards. That is what the steps below are for.
+Linux 2.0.102170: a reply to a blocked person's message jumps there with the plugin, and shows the dialog without it.
 
 Windows. Needs another account you can block and ignore, with a message from it in a channel you
 can see, and a message from someone you haven't blocked as a control. Judge by what the jump does:
@@ -325,7 +357,8 @@ say so instead.
 
 ## OverrideForumDefaults
 
-Windows, 2.0.101989 (the only build the getters were compared on). Needs a server with a forum
+Windows, 2.0.101989 (the only Windows build the getters were compared on; Linux 2.0.102170: Gallery and Date Posted passed, on
+and off). Needs a server with a forum
 channel whose own default layout is List and sort is Recently Active (the channel settings), and
 ideally a media channel.
 - Plugin on, Default Layout "Gallery", Default Sort Order "Date Posted": open the forum. Posts show
@@ -385,7 +418,7 @@ hides a missing redraw.
 ## Keys, focus and links (Linux)
 
 Once on Wayland and once on X11 (a session without `WAYLAND_DISPLAY`). `vpcore.log` says where the keys come from
-(`keys: ...`).
+(`keys: ...`). X11, 2.0.102170: reply and edit in step 1 passed.
 1. QuickReply on: Ctrl+Up starts a reply to the newest message, again goes one up, Ctrl+Down back; Ctrl+Shift+Up edits
    your last one. Held down, it goes on. Plain Up and Down still move the cursor in the message box.
 2. With a thread open beside its channel, Ctrl+Up replies in the channel that is selected.

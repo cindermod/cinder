@@ -1002,7 +1002,10 @@ bool ui_inject_install(uint8_t* exe) {
         char sym[64];
         snprintf(sym, sizeof sym, "ui_site_%s", s.name);
         uint8_t* p = cinder_symbol_opt(sym);
-        if (!p) { vp_log("ui: site %s not found on this build", s.name); continue; }
+        if (!p) {   // where the account panel is a frame region, its slot goes into its cards (user_panels_install)
+            if (strcmp(s.name, "account_panel") != 0 || !cinder_symbol_opt("user_panels_child_call")) vp_log("ui: site %s not found on this build", s.name);
+            continue;
+        }
         if (s.only == &rail_home && g_rail_items < 0) { vp_log("ui: the server list's item offset is unknown on this build, site %s off", s.name); continue; }
         MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
         if (st == MH_OK) st = MH_EnableHook(p);

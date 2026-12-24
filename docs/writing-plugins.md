@@ -839,8 +839,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `F1`-`F24`, or one of `ArrowUp` `ArrowDown` `ArrowLeft` `ArrowRight` `Enter` `Escape` `Tab`
   `Backspace` `Delete` `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is
   reported when the plugin starts. A letter is the key that types it on the user's keyboard layout, a
-  digit the key in the number row. Windows and Linux (Wayland and X11; not checked in a real Discord on
-  Linux yet).
+  digit the key in the number row. Windows and Linux (X11 checked in a real Discord, Wayland not yet).
   `keybindsNeedMessageClicks: true`: the keys only start replies or edits, so on builds where
   those can't run (message clicks off) Cinder leaves them to Phoenix and
   logs it once; if they turn off later (after a fault), the next keypress gives the keys back. A
@@ -877,7 +876,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
   inline as in decorators), or nothing. Asked when Phoenix draws the row (answers are cached
   for a quarter second); call `redrawChannelNames()` from `@utils/misc` when your answer changes so
-  the list is drawn again (it does nothing where Cinder can't change channel rows yet: macOS). TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
+  the list is drawn again (it does nothing where Cinder can't change channel rows yet: macOS).
+  TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
 - `onChannelClick(channel, event)` (Cinder only): a click on a channel in a server's channel list,
   before Discord opens or joins it. `channel` is Cinder's channel object. `event.detail` is the
@@ -914,7 +914,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `"author"` (the name above a message, with `channelId`, `guildId` (missing in DMs, and
   while Cinder doesn't know the channel yet), `userId`, `name` and `colored`:
   whether Discord has a role colour for it; Cinder moves the lightness of your colour until it has
-  3:1 contrast with the chat's background; names with a gradient keep it; Windows only for now),
+  3:1 contrast with the chat's background; names with a gradient keep it; Windows and Linux for now),
   `"voice"` (names in the voice channel user list, with `guildId`/`userId`; a speaking user keeps
   Phoenix's highlight). Where Phoenix only paints text, you get the `name` it shows and match it
   yourself: `"mention"` (a user mention's "@Name" in chat and the message box), `"roleHeader"`

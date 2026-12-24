@@ -203,6 +203,7 @@ bool start() {
     const bool tab = g_tab_orig != nullptr;   // the tab alone already works
     uint8_t* fn = cinder_symbol_opt("gif_picker_new");
     uint8_t* store = cinder_symbol_opt("gif_picker_view_store");
+    if (tab && !fn) return true;   // (a build has one of the two)
     if (!fn || !store) { vp_log("BetterGifPicker: GIF picker not found on this build"); return tab; }
     if (!read_view(store, &g_view)) { vp_log("BetterGifPicker: GIF picker view not recognised on this build"); return tab; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&new_hook, (void**)&g_orig);

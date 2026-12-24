@@ -17,8 +17,8 @@ each of them:
 
 | Gate | Today | v1 |
 |---|---|---|
-| Core capabilities working (the 52 rows of the platform audit: network, settings, UI elements, menus, composer, input) | ≈ Windows 48, macOS 29, Linux 23 (estimates). Measured: symbols declared, Windows 230, macOS 132, Linux 89 | ≥ 48 on every OS; any row still off says why, in the app |
-| A new Phoenix build, from download to "every locator checked" | one command per OS: `tools/fetch_phoenix.py`, then `cinder-scan check` (Linux) or `patcher/check.py` (Windows, macOS) with `--baseline` (M1.1); porting what it finds missing is still manual. 40–56% of symbols were unresolved on each of the last two updates before fixes. Linux 2.0.101989 is pinned in `compat.json` (#121) and its scan finds 87 of the 89 Linux symbols. | one command per OS, run against every supported build; a supported build is pinned within days |
+| Core capabilities working (the 52 rows of the platform audit: network, settings, UI elements, menus, composer, input) | ≈ Windows 48, macOS 29, Linux 23 (estimates). Measured: symbols declared, Windows 235, macOS 132, Linux 224 | ≥ 48 on every OS; any row still off says why, in the app |
+| A new Phoenix build, from download to "every locator checked" | one command per OS: `tools/fetch_phoenix.py`, then `cinder-scan check` (Linux) or `patcher/check.py` (Windows, macOS) with `--baseline` (M1.1); porting what it finds missing is still manual. 40–56% of symbols were unresolved on each of the last two updates before fixes. Linux 2.0.101989 is pinned in `compat.json` (#121) as 2.0.102170 is, and the scan finds 222 of the 224 Linux symbols on both (the other two are optional). | one command per OS, run against every supported build; a supported build is pinned within days |
 | What a user sees when something is off | log lines; `--doctor` on all three (#303) for the install; `cinder --status` on Linux only, and it misses ≈24 off items | every off feature and affected plugin listed in the app and in `--status` on all OSes |
 | A Vencord plugin, unedited, loads in Cinder | 173 of 188, 70 of them with a part Cinder calls (`runtime/test/vencordcompat_test.mjs`) | ≥ 130 of 188, with a warning for each part Phoenix can't do |
 | A developer writes a TypeScript plugin outside the repo | not possible without rebuilding the runtime | type-checked, hot-reloaded, published as a file or link |
@@ -87,20 +87,12 @@ Milestones overlap; within each, items are in priority order.
 
 ### M2. Platform parity (the largest block)
 
-- **Linux**: the runtime is there and the finders are missing. 159 of Windows' 230
-  symbols have no Linux finder (Linux declares 89, macOS 132). The largest gaps, by
-  `cinder_symbols.GROUPS`, are: native plugins 53, navigation menus 30, inline decorations 13,
-  notices 7, plugin element sites 7, native pages 7, plugin element clicks 5, REST 5, message menu 4. Navigation
-  itself works on Linux through Phoenix's discord:// handler (#98). Order by how many plugins each
-  group unblocks:
-  1. message and other context menus;
-  2. toasts and notices;
-  3. message and member decorations, header and accessories;
-  4. composer (drafts, insert text, slash commands);
-  5. message clicks and the hover bar;
-  6. the native-plugin pipeline (11 plugins).
-
-  One Linux function is inlined and needs a new hook point: `WrappedLine::paint`.
+- **Linux**: Linux declares 224 symbols; 42 of Windows' 235 have no Linux twin. Most of those
+  aren't needed there: the function is inlined and Cinder hooks another place, or another build of
+  Phoenix has it. What is still missing for users:
+  1. LoadingQuotes (`loading_tip_text`) and replaced assets (`asset_embedded_get`);
+  2. icons on names whose effect runs (`display_name_*`, `paint_glyph*`);
+  3. avatars in the typing text; the DM list's category headers are off on Windows too.
 - **macOS**: first settle on one model: keep the twin files, or move the arm64 differences (sret thunks,
   pre-hooks) under the shared files, the way Linux moved Win32 under them. Then port what is off:
   modals, themes, the user, channel and server menus, drafts, slash commands, clicks, keybinds and
