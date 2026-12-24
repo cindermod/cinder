@@ -50,6 +50,10 @@ names() {
 plugins=$(names | wc -l | tr -d ' ')
 [ "$plugins" = "$(ls -d plugins/*/ | wc -l | tr -d ' ')" ] || fail "$plugins names found in the folders of plugins/"
 
+# platform/linux/exit.cpp is in it: nothing is freed under Cinder's threads when the program ends
+asks=$(nm -D "$lib")
+case $asks in *__cxa_atexit*) fail "the library's globals are destroyed when Discord quits" ;; *vp_init*) echo "PASS the library keeps its globals when Discord quits" ;; *) fail "nm shows no functions" ;; esac
+
 prepare no-map
 start on "no symbol map beside libcinder.so" second
 expect "js: runtime set up and plugins loaded"
