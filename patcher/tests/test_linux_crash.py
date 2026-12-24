@@ -374,8 +374,8 @@ def test_launcher_text():
     assert retry == ("--retry) shift rm -f \"$rt/stock\" \"$rt/told\" "
                      "grep -q '\"trial\"' \"$data/launcher-state.json\" 2>/dev/null || rm -f \"$data/launcher-state.json\" ;;"), retry
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
-    # the helper that waits for the start to last: not after its time, when its number may be another program's
-    assert text.count("kill $watch") == 1 and f'[ "$secs" -lt {linux.CRASH_SECS} ] && kill $watch' in text
+    # A signal goes on to Discord from the first moment, and the helper in the background ends with it.
+    assert text.index("pid=$!") < text.index("trap 'kill -s TERM $pid") < text.index("look=$!") < text.index("kill $look")
     # Keep the crash handler's status before logging, then use it to decide whether to restart stock.
     exited = text[text.index('--exited "$want" "$rc" "$secs"'):].splitlines()
     assert [line.strip() for line in exited[1:3]] == ["told=$?", 'say "$said"']

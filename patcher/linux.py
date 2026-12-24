@@ -1593,6 +1593,9 @@ t0=$(date +%s)
 CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} CINDER_SAFE_MODE="$safe" \\
    "$bin" "$@" &
 pid=$!
+trap 'kill -s TERM $pid 2>/dev/null' TERM
+trap 'kill -s HUP $pid 2>/dev/null' HUP
+trap 'kill -s TERM $pid 2>/dev/null' INT
 # While Discord runs: once it has lasted {crash_secs} s, that is reported right then (a logout or a power cut can end this
 # script without a word): it ends the crash count and what is on trial. And the checks above, when they are due.
 (
@@ -1611,9 +1614,6 @@ pid=$!
    done
 ) </dev/null >/dev/null 2>&1 &
 look=$!
-trap 'kill -s TERM $pid 2>/dev/null' TERM
-trap 'kill -s HUP $pid 2>/dev/null' HUP
-trap 'kill -s TERM $pid 2>/dev/null' INT
 while :; do
    wait $pid
    rc=$?

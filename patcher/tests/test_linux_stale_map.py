@@ -244,7 +244,7 @@ def test_a_newer_map_takes_what_it_calls_wrong_out_of_a_saved_scan(folder):
             os.environ["CINDER_MAP_URL"] = base
             tree(srv, [])
             assert d.refresh() == "" and hits == ["/maps/index.json"]                       # no map for this Discord
-            tree(srv, [linux_map(d.phoenix, made=2000)])
+            tree(srv, [stale_map(d.phoenix, made=2000)])
             assert d.refresh() == "none newer" and d.symbols() == SCAN                       # one that says nothing about scans
             del hits[:]
             assert d.refresh() == "none newer" and hits == ["/maps/index.json"]              # read once
