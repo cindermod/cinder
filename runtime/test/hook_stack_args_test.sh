@@ -8,7 +8,8 @@ flags=$(sed -n 's/^CXXFLAGS="\(.*\) -g .*/\1/p' build.sh)
 [ -n "$flags" ] || { echo "FAIL: no optimizer flags found in build.sh"; exit 1; }
 out=${TMPDIR:-/tmp}/cinder-hook-stack-args-test.$$
 # shellcheck disable=SC2086
-${CXX:-c++} -std=c++20 $flags -g -fno-pie -no-pie -Wall test/hook_stack_args_test.cpp -o "$out"
+. test/sanitize.inc
+${CXX:-c++} -std=c++20 $flags -g -fno-pie -no-pie -Wall $SAN_FLAGS test/hook_stack_args_test.cpp -o "$out"
 if "$out"; then rc=0; else rc=$?; fi
 rm -f "$out"
 exit $rc
