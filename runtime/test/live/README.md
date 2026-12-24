@@ -47,7 +47,7 @@ It fills in the login form and opens #general; Ctrl+C ends it. The options that 
 | `--quiet` | nobody types or writes on their own |
 | `--wayland` | the client in weston, which fills the display |
 | `--repo DIR`, `--runtime FILE` | another checkout or build |
-| `--env NAME=VALUE`, `-- ARGS` | for the client |
+| `--env NAME=VALUE`, `-- ARGS` | for the client. `--env BROWSER=/bin/true` when a browser opens over it at the start |
 | `--login` | stay at the login form |
 
 Several at once: each needs its own `--folder`; displays and ports are picked free by themselves.

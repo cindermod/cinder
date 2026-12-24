@@ -17,8 +17,8 @@ is what [PROGRESS.md](../PROGRESS.md) and [plugin-status.md](plugin-status.md) s
 
 ## In short
 
-Of 136 bundled plugins: 105 work, 16 work partly, 2 are off and say so, 8 can't be tested here, 5 are new and weren't
-seen yet. None is known to be broken.
+Of 136 bundled plugins: 110 work, 16 work partly, 2 are off and say so, 8 can't be tested here. None is known to be
+broken.
 
 - **Less than Windows**: LoadingQuotes, NoSystemBadge, oneko, ShowHiddenChannels, TypingTweaks; also `@api/Assets`,
   text channel rows for plugins, and Ctrl+Shift+F10.
@@ -32,8 +32,10 @@ seen yet. None is known to be broken.
 | Feature | On Linux | Seen | On | Against Windows |
 |---|---|---|---|---|
 | Start, login, restart, Ctrl+Q | works | 76 starts without a crash | both | Same |
-| Wayland | partly | starts, settings, copying text, 6 minutes of use. Not every plugin | both | Has no counterpart |
+| Wayland | partly | starts, settings, copying text, 6 minutes of use. Not every plugin. In an idle window a plugin's change can wait for the next mouse move | both | Has no counterpart |
 | Settings pages, plugin search, a plugin's own settings | works | - | both | Same |
+| Privacy and security notes of plugins | works | on the plugin cards | 2.0.101989 | Same |
+| Your own plugins (`userplugins`) | works | a new file is asked about first; each has a card, also one that is off or doesn't load | 2.0.101989 | Same |
 | Backup and restore | works | settings saved to a file and read back, with zenity | both | Same |
 | Themes (.json, .css) | works | colours of the whole client, switched while it runs | both | Same |
 | Toasts, the bar across the top, dialogs | works | - | both | Same. Toasts don't show on Windows 2.0.101652 |
@@ -69,7 +71,7 @@ seen yet. None is known to be broken.
 | BetterSessions | partly | a notification for a new session. No renaming, no exact times | both | Same |
 | BetterUploadButton | works | a click opens Discord's file dialog, and the picture was sent; right click opens the menu | both | Same |
 | BiggerStreamPreview | works | opens in Discord's image window | both | Same |
-| BlockKeywords | not seen | - | - | Same code. Not checked on Windows |
+| BlockKeywords | works | a message with a blocked word is not there | 2.0.102170 | Same code. Not checked on Windows |
 | BlurNSFW | works | a picture in an age-gated channel is a spoiler | 2.0.102170 | Same code. Not checked on Windows |
 | CallTimer | works | the time in the voice panel | both | Same |
 | CharacterCounter | works | the count in the message box | both | Same |
@@ -104,17 +106,17 @@ seen yet. None is known to be broken.
 | ImageFilename | works | the name under the picture | 2.0.102170 | Same code. Not checked on Windows |
 | ImageLink | works | the link stays above its picture, in replies too | both | Same |
 | ImplicitRelationships | partly | the list in its settings, which was empty and said so | 2.0.102170 | Not checked on Windows either |
-| InRole | not seen | - | - | Same code. Not checked on Windows |
+| InRole | works | "View Members in ..." in the channel's menu and the window with the members | 2.0.102170 | Same code. Not checked on Windows |
 | IrcColors | works | names above messages have their colours | both | Same |
 | JumpToTop | works | opens the first message | 2.0.102170 | Same |
 | KeepCurrentChannel | works | the channel is open again after a restart | 2.0.102170 | Same |
-| KeywordNotify | not seen | - | - | Same code. Not checked on Windows |
+| KeywordNotify | works | the message is marked, counted and announced | 2.0.102170 | Same code. Not checked on Windows |
 | LoadingQuotes | off, says so | its card says "Not available on this platform: the sentences on the loading screen" | 2.0.102170 | **Only on Windows**, where it was not checked live |
 | MemberCount | works | the numbers | both | Same |
 | MessageClickActions | works | double-click to edit or reply, Backspace+click to delete | 2.0.102170 | Same |
 | MessageLatency | works | the icon after the time | 2.0.102170 | Same |
 | MessageLinkEmbeds | works | the card under the message | 2.0.102170 | Same |
-| MessageLogger | works | deleted messages in red (2.0.102170), edits above the text (both) | both | Same. Above the text was not checked on Windows |
+| MessageLogger | works | deleted messages in red and their pictures in grey (2.0.102170), edits above the text (both). A deleted GIF that moves keeps its colours | both | Same. Above the text was not checked on Windows |
 | MusicRichPresence | works | a made-up song from ListenBrainz goes out with the next status change | 2.0.102170 | Same code. Not checked on Windows |
 | MutualGroupDMs | works | the list | 2.0.102170 | Same |
 | NewGuildSettings | works | the settings are asked for from the server's menu | 2.0.102170 | Same |
@@ -170,12 +172,12 @@ seen yet. None is known to be broken.
 | SpotifyShareCommands | works | `/track` sends the made-up song | both | Same |
 | StickerPaste | works | the sticker goes into the message box | both | Same code. Not checked on Windows |
 | TextReplace | works | "brb" was sent as "be right back" | 2.0.102170 | Same |
-| ToneIndicators | not seen | - | - | Same code. Not checked on Windows |
+| ToneIndicators | works | what the tone means, in a line under the message | 2.0.102170 | Same code. Not checked on Windows |
 | Translate | works | a made-up translation under the message | 2.0.102170 | Same |
 | TypingIndicator | partly | dots and the picture on a voice channel's row. Text channels mostly miss it | 2.0.102170 | Same |
 | TypingTweaks | partly | colours, pictures and the text for several people. No colours inside that text | both | Less: Windows colours those names too (not checked there) |
 | Unindent | works | the code is moved left | 2.0.102170 | Same |
-| UnitConverter | not seen | - | - | Same code. Not checked on Windows |
+| UnitConverter | works | Convert Units in the menu, then the converted line | 2.0.102170 | Same code. Not checked on Windows |
 | UnsuppressEmbeds | works | both ways | both | Same |
 | Updater | partly | its page with the version. No release exists to update to | 2.0.102170 | Other way: Linux updates with `cinder --update` |
 | UpsideDownText | works | sent upside down | 2.0.102170 | Same code. Not checked on Windows |
