@@ -1,6 +1,7 @@
 """Tests for tools/checks.py and tools/lint.py: python -m pytest tools/test_checks.py"""
 import testguard
 testguard.start_alone()   # before the code under test works out its paths
+import io
 import json
 import os
 import re
@@ -239,6 +240,17 @@ def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
     bad, not_run = checks.run(["tools/test_version.py"], 1)
     assert bool(bad) == red and not not_run
     capsys.readouterr()
+
+
+def test_a_sign_that_the_code_page_lacks_stops_nothing(monkeypatch):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    says = r"import sys; sys.stdout.buffer.write('want \u2192 this'.encode()); raise SystemExit(1)"
+    monkeypatch.setattr(checks, "commands", lambda kind, tests: [(t, [sys.executable, "-c", says], None) for t in tests])
+    log = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(log, encoding="cp1252", errors="strict"))
+    assert checks.main(["run", "--files", "tools/test_version.py", "--only", "py"]) == 1
+    said = log.getvalue().decode("cp1252")
+    assert "want ? this" in said and "\nFAILED: tools/test_version.py" in said
 
 
 def test_what_failed_is_listed_when_the_time_is_over(monkeypatch, capsys):
