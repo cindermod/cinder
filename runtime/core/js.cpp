@@ -19,7 +19,7 @@
 #include "core/account_check.h"
 #include "core/connections.h"
 #include "core/context_menu.h"
-#include "core/menu_items.h"
+#include "core/js_message_menu.h"
 #include "core/gateway.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -256,6 +256,8 @@ void reset_if_interrupted() {
 // While Discord paints: a call does its lookup and nothing that other JS left behind. Promise jobs stay for the JS
 // thread, and no garbage is collected, which goes through everything there is (a big server's members).
 enum class JsWork { all, paint };
+// How often JS ran, those calls left out: what a plugin knows can only have changed when this did (core/js_message_menu.h).
+std::atomic<uint64_t> g_js_runs{0};
 
 // Enter/leave QuickJS from the current thread with a time budget.
 struct JsScope {
@@ -268,6 +270,7 @@ struct JsScope {
         if (g_mu.dead()) return;   // see cinder_js_after_fault: nothing of QuickJS is touched again
         JS_UpdateStackTop(g_rt);
         if (paint) { gc_at = JS_GetGCThreshold(g_rt); JS_SetGCThreshold(g_rt, SIZE_MAX); }
+        else g_js_runs.fetch_add(1, std::memory_order_relaxed);
         saved = g_deadline;
         g_deadline = js_clock_ms() + budget_ms;
         reset_if_interrupted();
@@ -1824,6 +1827,42 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file, const ch
     return true;
 }
 
+// messageMenus' answer for a message, and g_js_runs as it was then. A plugin whose patch takes longer than the budget
+// loses its items, the ones behind it are asked with a budget of their own.
+static std::string ask_message_menus(const std::string& message, uint64_t& runs) {
+    const char* fn = "messageMenus";
+    for (int i = 0; i < 4; i++, fn = "messageMenusRest") {
+        JsScope js(250);
+        runs = g_js_runs.load(std::memory_order_relaxed);
+        bool threw = false;
+        std::string res = call_cinder(fn, {message}, &threw);
+        if (!threw) return json_from_js(std::move(res));
+        if (g_mu.dead()) break;
+    }
+    return {};
+}
+
+static void js_message_menu(MessageMenu& m) {
+    thread_local JsMenuCache cache;
+    std::string message = msglog_message_json(std::to_string(m.message_id));
+    if (message.empty()) message = json{{"id", std::to_string(m.message_id)}}.dump();
+    for (const JsMenuPlugin& p : cache.get(message, g_js_runs.load(std::memory_order_relaxed), cinder_settings_generation(), plat::now_ms(), ask_message_menus)) {
+        if (!cinder_plugin_enabled(p.plugin.c_str(), false)) continue;   // (just switched off: its stop() may still have to run)
+        m.hide.insert(m.hide.end(), p.hide.begin(), p.hide.end());
+        for (const MenuJsonItem& got : p.add) {
+            MenuItem item;
+            item.id = got.id;
+            item.label = got.label;
+            item.icon = got.icon;
+            item.danger = got.danger;
+            item.disabled = got.disabled;
+            item.after = got.after;
+            item.action = [name = p.plugin, id = got.id](uint64_t) { post([name, id] { call_cinder("menuAction", {name, id}); }); };
+            m.add.push_back(std::move(item));
+        }
+    }
+}
+
 void cinder_js_start() {
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
         g_startup.end();
@@ -1846,42 +1885,8 @@ void cinder_js_start() {
     sync_plugins();
     g_startup.end();
     vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));
-    // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch).
-    for (const JsPlugin& p : g_js_plugins) {
-        std::string name = p.name;
-        context_menu_add_message_patch(keep(name), [name](MessageMenu& m) {
-            std::string id = std::to_string(m.message_id);
-            json message = json::parse(msglog_message_json(id), nullptr, false);
-            if (!message.is_object()) message = {{"id", id}};
-            std::string res;
-            {
-                JsScope js(250);
-                res = call_cinder("messageMenu", {name, message.dump()});
-            }
-            if (res.empty()) return;
-            json r = json::parse(json_from_js(std::move(res)), nullptr, false);
-            if (!r.is_object()) return;
-            // A value of the wrong type reads as missing (core/menu_items.h): this runs while Phoenix builds the menu.
-            auto hide = r.find("hide"), add = r.find("add");
-            if (hide != r.end() && hide->is_array())
-                for (const json& id : *hide) if (id.is_string()) m.hide.push_back(id.get<std::string>());
-            if (add == r.end() || !add->is_array()) return;
-            for (const json& it : *add) {
-                if (!it.is_object()) continue;
-                MenuJsonItem got = menu_json_item(it);
-                MenuItem item;
-                item.id = std::move(got.id);
-                item.label = std::move(got.label);
-                item.icon = std::move(got.icon);
-                item.danger = got.danger;
-                item.disabled = got.disabled;
-                item.after = std::move(got.after);
-                std::string id = item.id;
-                item.action = [name, id](uint64_t) { post([name, id] { call_cinder("menuAction", {name, id}); }); };
-                m.add.push_back(std::move(item));
-            }
-        }, "js");
-    }
+    // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch): one patch for all of them.
+    context_menu_add_message_patch("", js_message_menu, "js");
     plat::start_thread(1 << 20, js_thread);
 }
 
