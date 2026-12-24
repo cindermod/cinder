@@ -2057,7 +2057,7 @@ def save_app_access(on):
     when it can't be saved: a file that is there but can't be opened is never written over."""
     for path, key, value in ((RECORD_PATH, "gate", "Open" if on else "Leave"), (CONFIG_PATH, "app_access", on)):
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding="utf-8-sig") as f:
                 cfg = json.load(f)
         except FileNotFoundError:
             cfg = {}

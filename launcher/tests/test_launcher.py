@@ -1662,6 +1662,18 @@ def test_set_app_access_keeps_every_other_setting(tmp_path):
     assert access_choice(e, tmp_path, True)[1]["gate"] == "Open"
 
 
+def test_set_app_access_keeps_the_settings_of_a_file_with_a_byte_order_mark(tmp_path):
+    """Notepad and PowerShell 5.1 can write one; load_config reads such a file as well."""
+    e = Env(tmp_path)
+    record = str(tmp_path / "install.json")
+    for path, cfg in ((e.config, {"updates": "off", "source": "X:\\Phoenix"}), (record, {"mode": "Replace", "gate": "Open"})):
+        with open(path, "w", encoding="utf-8-sig") as f:
+            json.dump(cfg, f)
+    assert access_choice(e, tmp_path, False) == (
+        {"updates": "off", "source": "X:\\Phoenix", "app_access": False}, {"mode": "Replace", "gate": "Leave"})
+    assert not os.path.exists(e.config + ".broken")
+
+
 def test_set_app_access_and_files_it_cannot_read(tmp_path):
     e = Env(tmp_path)
     write(e.config, '{"source": "X:')
