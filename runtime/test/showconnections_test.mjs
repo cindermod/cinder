@@ -3,11 +3,11 @@
 // copied when a platform has no link. After an account switch nothing of the first account is left. Run: node runtime/test/showconnections_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-let now = 1000;
+let now = 1000, held = false;
 const rest = [], notes = [];
 const stored = new Map(), opened = [], copied = [];
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, 
+    now: () => now, pluginEnabled: () => true, changesHeld: () => held,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url) => { rest.push({ id, url }); return true; }, notify: (title, body) => { notes.push(body); }, appFocused: () => true,
     openUrl: url => { opened.push(url); return true; }, copy: text => { copied.push(text); return true; },
@@ -137,5 +137,26 @@ for (let i = 0; i < 4; i++) {
     kept.push(shown()[0] !== LOAD[0]);
 }
 check("a lost answer holds a path up for 2 minutes, also when requests keep coming", kept, [false, false, true, true]);
+
+// The other account has signed in, but the first one's connection still counts.
+now += 121_000;
+login("1");
+login("2");
+held = true;
+notes.length = 0;
+const sent = rest.length;
+load();
+await settle();
+check("two accounts connected: the plugin asks for nothing, and says so", [rest.length - sent, notes], [0, ["Could not load this user's profile"]]);
+phoenixAsks();
+phoenixGets("one");
+check("nor is a profile kept that comes then", shown(), LOAD);
+phoenixAsks();
+held = false;
+phoenixGets("one");
+check("nor one asked for then and answered after it", shown(), LOAD);
+phoenixAsks();
+phoenixGets("two");
+check("once only one is connected it is", shown(), ["GitHub: two"]);
 
 done();

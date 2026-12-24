@@ -1340,6 +1340,7 @@ C.currentLogin = currentLogin;
 // Cinder can tell: not while that one or another signs in, and not while two are connected or one has just
 // left (twoAccounts(), cinder/accounts.js). For answers that are kept.
 export const accountCertain = () => N.changesHeld?.() !== true && !!login?.id && login.id === accountId;
+C.accountCertain = accountCertain;
 const leaveLogin = next => { login = null; resuming = next; };
 watchGatewayDispatch("send:2", () => leaveLogin(null));
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));

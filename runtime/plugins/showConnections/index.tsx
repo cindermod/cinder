@@ -22,7 +22,7 @@ import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { Menu, RestAPI } from "@webpack/common";
 import { requestTracker } from "cinder/accounts";
-import { accountGeneration, currentLogin } from "cinder/stores";
+import { accountCertain, accountGeneration } from "cinder/stores";
 
 interface ConnectedAccount { type: string; id: string; name: string; verified?: boolean; }
 
@@ -93,11 +93,11 @@ function openConnection(connection: ConnectedAccount) {
 async function loadConnections(userId: string) {
     const asked = accountGeneration();
     try {
-        // While somebody signs in it isn't clear whose view this would be.
-        if (!currentLogin()) throw new Error("nobody is signed in");
+        // While somebody signs in, or two accounts are connected, it isn't clear whose view this would be.
+        if (!accountCertain()) throw new Error("not sure who is signed in");
         const { body } = await RestAPI.get({ url: `/users/${userId}/profile` });
         if (asked !== accountGeneration()) return;
-        if (!currentLogin()) throw new Error("nobody is signed in");
+        if (!accountCertain()) throw new Error("not sure who is signed in");
         remember(userId, body?.connected_accounts);
         const accounts = connectionsCache.get(userId) ?? [];
         showNotification({
@@ -131,7 +131,7 @@ export default definePlugin({
 
     httpResponse: {
         "GET /users/:id/profile"(body: any, { path, status }: { path: string; status: number; }) {
-            if (requests.answered(path) && currentLogin() && status === 200 && body && typeof body === "object")
+            if (requests.answered(path) && accountCertain() && status === 200 && body && typeof body === "object")
                 remember(body.user?.id ?? path.split("/")[2], body.connected_accounts);
         },
     },
