@@ -159,7 +159,7 @@ Windows and Linux, 2.0.101989 or later. Needs the other account, for a call. Sam
 The log has `NotificationVolume: hook MH_OK` and `ring and call sound hooks MH_OK` at startup.
 
 ## DisableCallIdle
-Windows and Linux.
+Windows and Linux (Linux: passed).
 1. Plugin off: start a DM call, let the other account leave, and stay alone in it without touching
    anything. Note when Discord ends the call (about 3 minutes).
 2. Plugin on: do the same and wait longer than in step 1. The call stays connected. If it also stayed
@@ -199,7 +199,7 @@ write down what each one did.
 1. Plugin off: from the other account, send a friend request and a DM that lands in Message Requests. Note the
    badge on the DM list's Friends row, the one on the Message Requests row, and any other badge that
    went up by 2 (the total of both).
-2. Plugin on, all settings on, restart:
+2. Plugin on, all settings on (no restart needed; Linux: the Friends row changed at once, both ways):
    - Friends row: no badge. The request is still there under Friends > Pending.
    - The total: gone, or back to what it was before step 1.
    - Message Requests row: still there, and still with its badge (not covered yet).
@@ -314,7 +314,7 @@ say so instead.
 1. Plugin off: play a video, then switch channels. It stops as before, and Settings > Appearance > Messages
    has no "Sticky media playback" (unless Discord gave the account the
    experiment; then say so, as the rest proves less).
-2. Plugin on: the log says "experiments: on". That page shows the toggle, off by default (seen on Linux).
+2. Plugin on: the log says "experiments: on". That page shows the toggle, off by default. (Linux: this and the video in step 3 after a channel change passed.)
 3. With the toggle on: play a video and switch channels. It keeps playing in a floating card. The
    card drags, the arrow keys move it to a corner, Jump to Message goes back to it, and close stops it.
    Scrolling the video offscreen in its own channel does the same.
