@@ -103,7 +103,7 @@ function remember(key: string, message: any) {
 // A message as it is now: the one that was drawn or queued can be older.
 const current = (m: any) => MessageStore.getMessage(m.channel_id, m.id) ?? m;
 
-// For a deleted message nothing is asked. The store marks only those it still has (the newest 100 of a chat), so
+// For a deleted message nothing is asked. The store marks only those it still has (the newest of a chat), so
 // they are counted here as well.
 function messagesDeleted(ids: string[]) {
     for (const id of ids) {

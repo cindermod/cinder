@@ -4,6 +4,8 @@
 #include "plugins/messageLogger/render.cpp"
 
 #include <chrono>
+#include <cstdlib>
+#include <new>
 #include <cstdarg>
 #include <string>
 
@@ -53,6 +55,15 @@ static void check(bool ok, const char* what) {
     g_checks++;
     if (!ok) { g_failed++; printf("FAIL %s\n", what); }
 }
+
+static int g_big_blocks = 0;   // blocks of memory as large as a copy of a line with thousands of runs
+__attribute__((noinline)) void* operator new(size_t n) {
+    g_big_blocks += n > 200000;
+    if (void* p = malloc(n)) return p;
+    throw std::bad_alloc();
+}
+__attribute__((noinline)) void operator delete(void* p) noexcept { free(p); }
+__attribute__((noinline)) void operator delete(void* p, size_t) noexcept { free(p); }
 
 struct Runs {
     std::vector<uint8_t> b;
@@ -180,8 +191,14 @@ int main() {
         size_t hits = 0;
         for (int i = 0; i < 100000; i++) hits += draw(t, plain) != nullptr;
         double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / 100000;
+        Runs many;
+        for (int i = 0; i < 4000; i++) many.add(1, 0.1f, 0.1f, 0.9f);
         printf("render_lines_test: an ordinary line takes %.0f ns\n", ns);
+        g_big_blocks = 0;
+        hits += draw(t, many) != nullptr;
         check(!hits, "an ordinary line is left alone");
+        check(!g_big_blocks, "its runs aren't copied when nothing colours text");
+        check(draw(marked("hello", Deleted), many) && g_big_blocks, "(a copy of that many is seen here)");
     }
     {   // the rest of a deleted message's row: what has no mark, told by the theme's colours
         auto rgb = [](uint32_t c, float* o) { rgb_to_hsl((int32_t)c, &o[0], &o[1], &o[2]); };
