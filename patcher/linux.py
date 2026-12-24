@@ -356,7 +356,11 @@ def choose_phoenix(arg, root):
 
 def phoenix_expired(phoenix):
     """True when Phoenix's last run logged that this build has expired (it then never connects).
-    Each run starts with a "logging" startup step; a log older than the binary is about a previous one."""
+    Each run starts with a "logging" startup step; a log older than the binary is about a previous one.
+    A Discord in Discord's own install never ends: what the log says is about another copy."""
+    import linux_discord
+    if linux_discord.in_discords_install(phoenix):
+        return False
     try:
         if os.path.getmtime(PHOENIX_LOG) < os.path.getmtime(phoenix):
             return False

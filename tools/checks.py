@@ -46,7 +46,7 @@ WEBSITE = re.compile(r"(website|runtime/plugins)/|(PROGRESS\.md|LICENSE|THIRD_PA
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
-ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_steps url_handler linux_scan mapapply".split()} | \
+ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_steps linux_discord url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
     {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release".split()} | {"runtime/test/private_check_cli_test.mjs"}
 DISCORDS = "it needs Discord's own files, which never go to GitHub"

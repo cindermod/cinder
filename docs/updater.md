@@ -550,13 +550,16 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
 
 ### A new Discord
 
-Discord stops every build of its new app 14 days after it was made, and nothing updates that app on Linux.
-`patcher/linux_discord.py` warns, and renews the copy `install.sh` downloaded (`install.conf` `phoenix_owned`, with its
+Discord stops every build of its new app 14 days after it was made, and nothing updates a copy that lies outside Discord's
+own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` downloaded (`install.conf` `phoenix_owned`, with its
 `.cinder-phoenix` marker, not a link, and the one Cinder starts). Any other Discord only gets the warning.
 
 - **When it ends**: the app compares the clock with a date its build left in the binary, in the string
   `discord-desktop-phoenix@<release><packaged, ms><commit><built, s>`. Cinder reads the same number, else the date in
   `-dev.<YYYYMMDDhhmmss>.g<commit>`. Without either it says nothing, and goes by the day of the download.
+- **Discord's own install never ends**: the app doesn't look at the date when its program is in `phoenix-<version>` in a folder
+  named `discord`, `discordptb` or `discordcanary`, and Discord updates it there. Cinder then shows no date and no warning.
+  Cinder's download never goes into such a folder: it is renewed instead.
 - **The look** runs with `linux.py --update-check`: every 6 hours at a start and while Discord runs, and at every start
   once the build has ended (`runtime/discord-end`). `discord.json` is the state, `discord.lock` its lock.
 - **Which build**: one a release was tested with (`compat.json` of the newest signed manifest, `cinder` not newer than the

@@ -104,6 +104,16 @@ def test_it_says_until_when_the_app_works(tmp_path):
     assert "no longer connects" in out and "where you got this one" in out
 
 
+@pytest.mark.parametrize("folder,ends", [("discord/phoenix-2.0.200", False), ("DiscordCanary/phoenix-2.0.200", False), ("discordptb/app-2.0.200", False),
+                                         ("opt/cinder-phoenix", True), ("discord/phoenix", True), ("mydiscord/phoenix-2.0.200", True)])
+def test_a_discord_in_discords_own_install_never_ends(tmp_path, folder, ends):
+    there = tmp_path / "config" / folder / "bin"
+    there.mkdir(parents=True)
+    tail = f'mv "$phx" "{there}/x"; phx="{there}/x"; say() {{ echo "$1"; }}\ndo_install'
+    out = dated(tmp_path, 15, phx_owned="", phx_channel="", tail=tail)[0]
+    assert "is installed" in out and ("no longer connects" in out) == ends, out
+
+
 def test_a_new_install_never_gets_a_build_that_is_about_to_end(tmp_path):
     first = {"action": "install", "phx_owned": "", "phx_version": "", "phx_channel": "", "latest": {"stable": "2.0.250", "ptb": "2.0.300"},
              "tail": "phx=; do_install"}

@@ -1,9 +1,10 @@
 """The end of a Discord build, and a new Discord in its place, on Linux (docs/updater.md).
 
-Discord's new app stops connecting 14 days after it was built, and on Linux nothing updates it. This
-file reads when that is, warns from WARN seconds before, and renews the copy that install/install.sh
-downloaded (install.conf phoenix_owned with its .cinder-phoenix marker). Any other Discord belongs to
-somebody else: it only gets the warning. The mode is Cinder's own updates' (launcher.json "updates"):
+Discord's new app stops connecting 14 days after it was built, unless it lies in Discord's own
+install, which updates it (in_discords_install). This file reads when that is, warns from WARN
+seconds before, and renews the copy that install/install.sh downloaded (install.conf phoenix_owned
+with its .cinder-phoenix marker). Any other Discord belongs to somebody else: it only gets the
+warning. The mode is Cinder's own updates' (launcher.json "updates"):
 notify asks before it downloads, auto doesn't ask, off downloads nothing and only warns.
 
 1. refresh(), in the background (linux.py --update-check, which the launcher script runs every 6
@@ -20,7 +21,7 @@ notify asks before it downloads, auto doesn't ask, off downloads nothing and onl
 <data>/discord.json is the state. "state" in it: "" (nothing waits), "ready" (unpacked and scanned),
 "swapping" (between the renames: start() finishes it or puts the old app back), "trial" (the new one
 is in, the old one still there)."""
-import calendar, contextlib, errno, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tarfile, time
+import calendar, contextlib, errno, glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, time
 import urllib.error
 import urllib.request
 
@@ -78,6 +79,15 @@ def build_time(binary):
     return None
 
 
+# Discord's own install: <discord, discordptb or discordcanary>/phoenix-<version>/. A build there never ends; it is
+# how the app itself decides (it looks at the folders its program is in). A copy elsewhere is never moved into one.
+OWN_INSTALL = re.compile(r"/(?i:discord|discordptb|discordcanary)/(?:phoenix|app)-[0-9]+\.[0-9]+\.[0-9]+/")
+
+
+def in_discords_install(binary):
+    return bool(OWN_INSTALL.search(os.path.realpath(binary)))
+
+
 def _date(secs):
     return secs if 1_700_000_000 < secs < 4_000_000_000 else None
 
@@ -88,7 +98,9 @@ def _stat_key(path):
 
 
 def end_of(binary, st):
-    """When this Discord stops connecting (epoch) or None. Read once per file (st["binary"])."""
+    """When this Discord stops connecting (epoch), or None: not known, or never. Read once per file (st["binary"])."""
+    if in_discords_install(binary):
+        return None
     try:
         key = _stat_key(binary)
     except OSError:

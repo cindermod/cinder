@@ -1424,8 +1424,10 @@ DISCORD_LIFE=1209600 DISCORD_SOON=259200
 now_secs() { if [ -n "$dry_run" ] && [ -n "${CINDER_TEST_NOW:-}" ]; then printf '%s' "$CINDER_TEST_NOW"; else date +%s; fi; }
 
 # discord_end BINARY: when it stops connecting (seconds since 1970); fails when the file doesn't say. The build leaves
-# its release name, when it was packaged (ms), its commit and its date (s) in one string; else the date as text.
+# its release name, when it was packaged (ms), its commit and its date (s) in one string; else the date as text. One in
+# Discord's own install (patcher/linux_discord.py OWN_INSTALL) never ends.
 discord_end() {
+   if readlink -f "$1" 2>/dev/null | grep -Eq '/([Dd][Ii][Ss][Cc][Oo][Rr][Dd]([Pp][Tt][Bb]|[Cc][Aa][Nn][Aa][Rr][Yy])?)/(phoenix|app)-[0-9]+\.[0-9]+\.[0-9]+/'; then return 1; fi
    de=$(LC_ALL=C grep -a -o -E -m 1 'discord-desktop-phoenix@[0-9A-Za-z.+-]{5,80}g[0-9a-f]{7}(\+integrated)?[0-9]{13}[0-9a-f]{40}([0-9]{10})?' "$1" 2>/dev/null | head -n 1)
    [ -n "$de" ] || return 1
    de_s=$(printf '%s' "$de" | sed -n 's/.*g\([0-9a-f]\{7\}\)\(+integrated\)\{0,1\}[0-9]\{13\}\1[0-9a-f]\{33\}\([0-9]\{10\}\)$/\3/p')

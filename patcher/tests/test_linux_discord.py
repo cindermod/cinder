@@ -217,6 +217,22 @@ def test_the_date_is_read_once_per_file():
         assert LD.end_of(h.binary, st) == NOW + LD.LIFE
 
 
+def test_a_discord_in_discords_own_install_never_ends():
+    for folder, ends in (("discord/phoenix-2.0.100", False), ("DiscordPTB/phoenix-2.0.100", False), ("discordcanary/phoenix-2.0.100", False),
+                         ("discord/phoenix", True), ("discorddevelopment/phoenix-2.0.100", True), ("mydiscord/phoenix-2.0.100", True)):
+        for left in (2, -1):
+            with home(own=False, left=left) as h, mock.patch.object(LD.time, "time", lambda: NOW), \
+                    mock.patch.object(linux, "PHOENIX_LOG", os.path.join(h.t, "log")):
+                there = h.put(f"config/{folder}/bin/discord-phoenix", program(OLD, h.built), 0o755)
+                h.put("log", '{"step":"logging"} This build has expired')     # (every copy writes into the same log)
+                linux.save_conf(h.root, {**linux.load_conf(h.root), "phoenix": there})
+                assert LD.end_of(there, {}) == (NOW + left * DAY if ends else None), folder
+                h.look()
+                text = said_by(linux.status, h.root) + said_by(linux.doctor, h.root)
+                assert bool(h.said) == ends and any(w in text.lower() for w in ("works until", "ended", "expired")) == ends, (folder, text)
+                assert os.path.exists(os.path.join(h.root, "runtime", LD.END)) == ends
+
+
 # ---------------------------------------------------------------- the three modes
 
 def test_notify_asks_before_it_downloads():

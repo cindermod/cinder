@@ -85,12 +85,12 @@ after you sign in again if the folder is new. Until then, use the full path, for
 - `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it.
-- **Discord stops every version of its new app 14 days after it was made.** From 3 days before, Cinder tells you, in a
-  notification or a window. `cinder --status` shows the date.
+- **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
+  From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
   - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
     on using Discord, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates auto` it
     doesn't ask. With `cinder --updates off` it only warns, and you run `cinder --update` yourself.
-  - If you installed Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
+  - If you unpacked Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
     work with Cinder, your Discord stays as it is. If the new one crashes twice at its start, the old one comes back,
     as long as that one still connects.
