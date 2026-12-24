@@ -760,7 +760,8 @@ powershell -File install/tests/test_running_discord.ps1                         
 
 The tests that really install, uninstall or delete refuse to start unless it is one of GitHub's own runners, or a virtual machine made
 for this whose user is called `cinder` (the ones under `launcher/tests` also want `CINDER_TEST_VM=1`). So do the ones in `installer\tests`. The other Python tests delete only
-in a temporary folder that `tools/testguard.py` makes for the run, and are refused anything else there.
+in a temporary folder that `tools/testguard.py` makes for the run, and are refused anything else there. The Linux tests find
+no Cinder installed on your PC (`docs/building.md`, "Tests").
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
 
