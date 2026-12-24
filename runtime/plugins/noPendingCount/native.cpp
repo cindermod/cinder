@@ -23,9 +23,11 @@
 #include "MinHook.h"
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/compared_builds.h"
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -74,19 +76,9 @@ u64 __fastcall total_hook(u64 store, u64 a2, u64 a3, u64 a4) {
     return total > hidden ? total - hidden : 0;
 }
 
-// The builds the three functions were compared on (phxpatch._pending_counts,
-// test_build_scans.py). Elsewhere the finder's shape checks could pass on something else.
-constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
-
-bool checked_build(const char* build) {
-    for (const char* b : kCheckedBuilds)
-        if (strcmp(build, b) == 0) return true;
-    return false;
-}
-
 void start() {
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("NoPendingCount: off, the badge counts were not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_build_compared()) { vp_log("NoPendingCount: off, the badge counts were not compared on %s", *build ? build : "this build"); return; }
     uint8_t* row = cinder_symbol_opt("pending_friends_row");
     uint8_t* total = cinder_symbol_opt("pending_home_total");
     uint8_t* requests = cinder_symbol_opt("message_requests_count");
@@ -96,11 +88,12 @@ void start() {
     }
     g_requests = (count_t)requests;
     // Both hooks or none: the total's hook calls the Friends row's original.
+    HookUnit unit;   // (also when one can't be written in the start's batch)
     MH_STATUS st = MH_CreateHook(row, (void*)&row_hook, (void**)&g_row_orig);
     bool made_row = st == MH_OK, made_total = false;
     if (st == MH_OK) { st = MH_CreateHook(total, (void*)&total_hook, (void**)&g_total_orig); made_total = st == MH_OK; }
-    if (st == MH_OK) st = MH_EnableHook(row);
-    if (st == MH_OK) st = MH_EnableHook(total);
+    if (st == MH_OK) st = cinder_enable_hook(row);
+    if (st == MH_OK) st = cinder_enable_hook(total);
     if (st != MH_OK) {
         if (made_total) MH_RemoveHook(total);   // (disables it first when enabled)
         if (made_row) MH_RemoveHook(row);
@@ -112,5 +105,5 @@ void start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build, but start() only hooks on the
-// builds in kCheckedBuilds (it reads no struct offsets).
+// builds in core/compared_builds.h (it reads no struct offsets).
 static NativePatch reg{"NoPendingCount", start, true};

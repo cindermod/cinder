@@ -34,8 +34,8 @@ const C = bootCinder({
     toast: m => {
         toasts.push(String(m));
         const n = /Not sent: (\w+)/.exec(String(m))?.[1];
-        // (any plugin that is on may be named for its own cancel on the request: refused, as in Vencord)
-        const cancelled = /Not sent: \w+ cancelled it/.test(String(m)) && G.phase === "request" && G.cancelledAny.has(n);
+        // (any plugin that is on may be named for its own cancel, at Enter or on the request)
+        const cancelled = /Not sent: \w+ cancelled it/.test(String(m)) && G.cancelledAny.has(n);
         if (n && !cancelled && !(GUARDS.has(n) && on(n))) badToast ??= `a not-sent toast names ${n}, which is off or protects nothing`;
         return true;
     },

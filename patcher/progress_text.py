@@ -182,6 +182,7 @@ DESCRIPTIONS = {
     "text_align_x": "the text alignment",
     "paint_image": "the image painter",
     "display_name_paint": "the styled name painter",
+    "display_name_paint_40": "the styled name painter",
     "display_name_glyphs": "the styled name's letters",
     "paint_glyph": "the letter painter",
     "paint_glyph_plain": "the plain letter painter",
@@ -197,6 +198,7 @@ DESCRIPTIONS = {
     "shown_notice_dismiss_click": "the notice bar's close click",
     "shown_notice_render_ret": "the notice bar drawing",
     "message_notice_new": "the notice bar message",
+    "global_banner_new": "the new notice bar",
     "string_clone": "a text copying helper",
     # Composer
     "submit_classify": "the code that sends your message",
@@ -252,6 +254,8 @@ DESCRIPTIONS = {
     "menu_chain_icon": "the emoji menu item icon",
     "menu_chain_set_click": "the emoji menu click setter",
     "menu_chain_push": "the add-an-emoji-menu-item helper",
+    "menu_emoji_open": "the new emoji right-click menu",
+    "menu_emoji_click": "the new emoji menu click handler",
     "menu_role_item": "the role menu item",
     "menu_role_open": "the role menu opener",
     "menu_profile_actions_build": "the profile actions menu",
@@ -262,6 +266,8 @@ DESCRIPTIONS = {
     "channel_list_label": "the channel list names",
     "channel_list_item": "the channel list rows",
     "channel_list_click": "clicks on channels",
+    # Opened spoilers
+    "spoiler_is_open": "opened spoilers",
     # Native plugins
     "slider_new": "the slider widget",
     "volume_to_slider_position": "the volume slider scale",
@@ -302,7 +308,8 @@ DESCRIPTIONS = {
 PATCHES = {
     "crash-reports-off": "turn off crash reports",
     "krisp-host-check": "keep noise suppression working",
-    "app-access": "open Discord's access gate",
+    "app-access": "let you in where Discord shows \"No Access\"",
+    "app-access-off": "give Discord's access gate back",
     "entry-loader": "let Cinder load",
 }
 
@@ -357,7 +364,7 @@ GROUPS = [
     ("navigation", ("deep_link_",)),
     ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows")),
     ("themes", ("theme_", "asset_")),
-    ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
+    ("notices", ("toast_", "shown_notice_", "message_notice_", "global_banner_", "smolstr_")),
     ("taskbar", ("tray_",)),
     ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
     ("profiles", ("profile_", "user_profile_", "role_")),

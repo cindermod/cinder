@@ -35,34 +35,16 @@
 // ok(name, pass, extra): passes when pass is truthy; extra is printed when it fails.
 // done(): prints "n/m passed" and exits, 1 if a check failed (or, via fakeNative, an error was logged).
 // tempDir(): a fresh directory, removed when the process exits.
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
+import { BOOT_IMPORTS, NATIVE_HELPERS, NATIVE_NAMES, R } from "../tools/core_facts.mjs";
 
-export const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
-// The names in install_native's fns[] table.
-const table = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").match(/void install_native\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
-export const NATIVE_NAMES = new Set([...table.matchAll(/\{"(\w+)", n_\w+, \d+\}/g)].map(m => m[1]));
-if (NATIVE_NAMES.size < 10) throw new Error("harness: could not read install_native's table in core/js.cpp");
-
-// The helpers plugins' C++ files register (static NativeHelper h{"Plugin", "name", ...}), as
-// __native.nativeHelpers(plugin) lists them: { Plugin: ["name", ...] }.
-export const NATIVE_HELPERS = {};
-for (const d of fs.readdirSync(path.join(R, "plugins"))) {
-    const dir = path.join(R, "plugins", d);
-    for (const f of fs.readdirSync(dir).filter(f => f.endsWith(".cpp"))) {
-        for (const m of fs.readFileSync(path.join(dir, f), "utf8").matchAll(/NativeHelper \w+\{"(\w+)", "(\w+)"/g)) (NATIVE_HELPERS[m[1]] ??= []).push(m[2]);
-    }
-}
-
-// The modules core/js.cpp imports at startup, before any plugin.
-export const BOOT_IMPORTS = [...(fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").match(/const char\* boot = "(.*)";/)?.[1] ?? "")
-    .matchAll(/import \\"([^"\\]+)\\"/g)].map(m => m[1]);
-if (!BOOT_IMPORTS.length) throw new Error("harness: could not read the boot imports in core/js.cpp");
+export { BOOT_IMPORTS, NATIVE_HELPERS, NATIVE_NAMES, R };
 
 const errors = [];   // unexpected error lines (the first 50: a benchmark loop can log many)
 let errorCount = 0;
@@ -71,7 +53,16 @@ let exitHooked = false;
 // Functions of the host contract that the desktop core doesn't have (it waits for async answers).
 export const HOST_ONLY = new Set(["httpDone"]);
 
+// What noticeShow and noticeClear take as an id (core/notice_id.h): a fake that took anything hid a text id once.
+export const noticeIdOk = id => Number.isSafeInteger(id) && id >= 1;
+const noticeChecked = impl => ({
+    ...impl,
+    ...(impl.noticeShow && { noticeShow: (id, ...rest) => noticeIdOk(id) ? impl.noticeShow(id, ...rest) : false }),
+    ...(impl.noticeClear && { noticeClear: id => noticeIdOk(id) ? impl.noticeClear(id) : undefined }),
+});
+
 export function fakeNative(impl = {}, opts = {}) {
+    impl = noticeChecked(impl);
     const unknown = Object.keys(impl).filter(k => !NATIVE_NAMES.has(k) && !HOST_ONLY.has(k));
     const without = new Set(opts.without ?? []);
     if (unknown.length) throw new Error(`harness: __native has no ${unknown.join(", ")} (core/js.cpp install_native)`);

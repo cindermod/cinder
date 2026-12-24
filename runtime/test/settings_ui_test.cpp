@@ -22,6 +22,14 @@ void vp_log(const char* fmt, ...) {
     fflush(stdout);
 }
 
+// ui/native_page.cpp's: tells whoever listens which option was changed in the window. Here that is said, and counted.
+static int told = 0;
+void native_page_setting_changed(const std::string& plugin, const std::string& key) {
+    told++;
+    printf("changed: %s.%s\n", plugin.c_str(), key.c_str());
+    fflush(stdout);
+}
+
 static int fails = 0;
 static void check(bool c, const char* what) { printf("%s %s\n", c ? "ok  " : "FAIL", what); if (!c) fails++; }
 
@@ -81,7 +89,7 @@ int main(int argc, char** argv) {
     fflush(stdout);
     while (w && IsWindow(w)) Sleep(200);   // until closed
     cinder_settings_flush();
-    printf("settings now: %s\n", read_file(path).c_str());
+    printf("%d options changed in the window\nsettings now: %s\n", told, read_file(path).c_str());
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }

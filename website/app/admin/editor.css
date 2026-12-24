@@ -540,3 +540,70 @@
   border-radius: 14px;
   border: 1px solid var(--tone);
 }
+
+.admin .editor-row h3 {
+  margin: 0 0 10px;
+  font-size: 1.08rem;
+}
+.admin .editor-row h3 small {
+  margin-left: 6px;
+  color: var(--sub);
+  font-size: 0.85rem;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.admin .person {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr 140px;
+  align-items: start;
+  gap: 0 14px;
+}
+.admin .person > button {
+  margin-top: 31px;
+}
+.admin .field input:disabled {
+  opacity: 0.5;
+}
+.admin .field input[aria-invalid='true'] {
+  border-color: #ffadb5;
+}
+.admin .problem {
+  color: #ffadb5;
+  font-weight: 500;
+}
+.admin .hint {
+  display: block;
+  margin-top: 6px;
+  color: var(--sub);
+}
+.admin .credits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+.admin .credits p {
+  flex: 1 1 260px;
+  margin: 0;
+  font-size: 0.9rem;
+}
+.admin .credits button {
+  padding: 8px 13px;
+  font-size: 0.9rem;
+}
+.admin .credits.own {
+  display: block;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+@media (max-width: 750px) {
+  .admin .person {
+    grid-template-columns: 1fr;
+  }
+  .admin .person > button {
+    justify-self: start;
+    margin: 4px 0 12px;
+  }
+}
