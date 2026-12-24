@@ -131,7 +131,8 @@ It copies `libcinder.so`, `cinder-scan` and the Python launcher files into
 `~/.local/share/cinder/app`. The installed copy can run without the checkout.
 Use `--dev` for development to load `runtime/out/libcinder.so` directly from the checkout.
 
-The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then common
+The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then
+[Discord's own package](install.md#discords-own-linux-package), then common
 locations under your home folder and `/opt`. These include `~/Applications`,
 `~/.local/share`, `~/.local/opt`, `~/opt` and `~/Downloads`. Give it either the directory
 containing `discord-packaging.json` or an executable there. It searches again if the copy moves.
