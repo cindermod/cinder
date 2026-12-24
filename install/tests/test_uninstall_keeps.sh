@@ -6,6 +6,8 @@ set -u
 script=$(cd "$(dirname "$0")/.." && pwd)/install.sh
 tmp=$(mktemp -d) && tmp=$(cd "$tmp" && pwd -P) || exit 2
 trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
+. "$(dirname "$0")/own_home.sh"
+own_home "$tmp/own" || exit 2   # nothing below finds a Cinder that is installed here
 fail=0
 ok() { if [ "$1" = 0 ]; then printf 'ok    %s\n' "$2"; else printf 'FAIL  %s\n' "$2"; fail=$((fail + 1)); fi; }
 says() { tr -s ' \n' ' ' <"$tmp/out" | grep -qF -- "$1"; ok $? "$case: says \"$1\""; }
@@ -262,5 +264,6 @@ case="macOS, the installer's own files"; left; ok $? "$case: the step works"
 : >"$tmp/leftwork/undo.failed"; for f in install.conf install.conf.tmp install.sh install.sh.tmp; do echo x >"$s/$f"; done
 case="something could not be put back"; left
 [ -f "$s/install.conf" ] && [ -f "$s/install.sh" ] && [ ! -e "$s/install.conf.tmp" ] && [ ! -e "$s/install.sh.tmp" ]; ok $? "$case: what a second try needs stays"
+own_home_end || fail=$((fail + 1))
 echo "$fail failed"
 [ "$fail" = 0 ]

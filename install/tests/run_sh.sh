@@ -16,6 +16,8 @@ done
 out=$(mktemp -d "$fix/run-XXXXXX") || exit 2
 echo "transcripts in $out"
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/own_home.sh"
+own_home "$out/own" || exit 2   # nothing below finds a Cinder that is installed here
 script=$here/../install.sh
 # No questions: a dry run started from a terminal would wait for an answer on /dev/tty.
 export CINDER_TEST_NO_TTY=1
@@ -939,4 +941,5 @@ has linux-riscv "only runs on 64-bit Intel and AMD computers"
 lacks linux-riscv "Set up Discord"
 
 has linux-map "would use $fix/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
+own_home_end || fail=$((fail + 1))
 exit $fail

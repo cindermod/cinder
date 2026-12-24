@@ -20,7 +20,7 @@ def test_asks_in_a_terminal_only_when_it_may(tmp_path, dry_run, no_tty, asks):
     pid, fd = pty.fork()
     if pid == 0:
         try:
-            os.execve("/bin/sh", ["sh", str(script)], {"PATH": "/usr/bin:/bin", "TERM": "dumb", "CINDER_TEST_NO_TTY": no_tty})
+            os.execve("/bin/sh", ["sh", str(script)], {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "TERM": "dumb", "CINDER_TEST_NO_TTY": no_tty})
         finally:
             os._exit(127)
     out = b""

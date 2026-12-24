@@ -23,7 +23,9 @@
 namespace {
 constexpr size_t kBlock = 0x10000;
 struct Block { uint8_t* base; std::vector<bool> used; };
-std::vector<Block> g_blocks;
+// (Function-local, like the hooks below: linux_keys_install hooks from vpcore.cpp's constructor, before this file's globals
+// are constructed, and a compiler whose std::vector isn't constexpr would empty them again after that.)
+std::vector<Block>& blocks() { static std::vector<Block> v; return v; }
 std::mutex g_buf_mu;
 
 struct Range { uintptr_t lo, hi; };
@@ -78,21 +80,21 @@ VOID UninitializeBuffer(VOID) {}
 LPVOID AllocateBuffer(LPVOID origin) {
     std::lock_guard<std::mutex> lk(g_buf_mu);
     const size_t slots = kBlock / MEMORY_SLOT_SIZE;
-    for (Block& b : g_blocks) {
+    for (Block& b : blocks()) {
         if (!near(b.base, (uintptr_t)origin)) continue;
         for (size_t i = 0; i < slots; i++)
             if (!b.used[i]) { b.used[i] = true; return b.base + i * MEMORY_SLOT_SIZE; }
     }
     uint8_t* base = map_near((uintptr_t)origin);
     if (!base) return nullptr;
-    g_blocks.push_back({base, std::vector<bool>(slots, false)});
-    g_blocks.back().used[0] = true;
+    blocks().push_back({base, std::vector<bool>(slots, false)});
+    blocks().back().used[0] = true;
     return base;
 }
 
 VOID FreeBuffer(LPVOID p) {
     std::lock_guard<std::mutex> lk(g_buf_mu);
-    for (Block& b : g_blocks)
+    for (Block& b : blocks())
         if ((uint8_t*)p >= b.base && (uint8_t*)p < b.base + kBlock)
             b.used[((uint8_t*)p - b.base) / MEMORY_SLOT_SIZE] = false;
 }
@@ -143,12 +145,12 @@ struct Hook {
     uint8_t backup[8];
     bool patch_above, enabled, queue_enable;
 };
-std::vector<Hook> g_hooks;
+std::vector<Hook>& hooks() { static std::vector<Hook> v; return v; }
 std::recursive_mutex g_mu;
 bool g_init = false;
 
 Hook* find(void* target) {
-    for (Hook& h : g_hooks) if (h.target == target) return &h;
+    for (Hook& h : hooks()) if (h.target == target) return &h;
     return nullptr;
 }
 
@@ -182,7 +184,7 @@ MH_STATUS WINAPI MH_Initialize(VOID) {
 MH_STATUS WINAPI MH_Uninitialize(VOID) {
     std::lock_guard<std::recursive_mutex> lk(g_mu);
     if (!g_init) return MH_ERROR_NOT_INITIALIZED;
-    for (Hook& h : g_hooks) if (h.enabled) enable(h, false);
+    for (Hook& h : hooks()) if (h.enabled) enable(h, false);
     g_init = false;
     return MH_OK;
 }
@@ -207,18 +209,18 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID* ppOrigina
     h.trampoline = (uint8_t*)ct.pRelay;
     h.patch_above = ct.patchAbove;
     memcpy(h.backup, h.patch_above ? h.target - 5 : h.target, h.patch_above ? 7 : 5);
-    g_hooks.push_back(h);
+    hooks().push_back(h);
     if (ppOriginal) *ppOriginal = buf;
     return MH_OK;
 }
 
 MH_STATUS WINAPI MH_RemoveHook(LPVOID pTarget) {
     std::lock_guard<std::recursive_mutex> lk(g_mu);
-    for (size_t i = 0; i < g_hooks.size(); i++) {
-        if (g_hooks[i].target != pTarget) continue;
-        if (g_hooks[i].enabled) { MH_STATUS s = enable(g_hooks[i], false); if (s != MH_OK) return s; }
+    for (size_t i = 0; i < hooks().size(); i++) {
+        if (hooks()[i].target != pTarget) continue;
+        if (hooks()[i].enabled) { MH_STATUS s = enable(hooks()[i], false); if (s != MH_OK) return s; }
         // The trampoline stays allocated: a thread may still be running in it.
-        g_hooks.erase(g_hooks.begin() + (long)i);
+        hooks().erase(hooks().begin() + (long)i);
         return MH_OK;
     }
     return MH_ERROR_NOT_CREATED;
@@ -228,7 +230,7 @@ static MH_STATUS set_enabled(LPVOID pTarget, bool on) {
     std::lock_guard<std::recursive_mutex> lk(g_mu);
     if (!g_init) return MH_ERROR_NOT_INITIALIZED;
     if (pTarget == MH_ALL_HOOKS) {
-        for (Hook& h : g_hooks) if (h.enabled != on) { MH_STATUS s = enable(h, on); if (s != MH_OK) return s; }
+        for (Hook& h : hooks()) if (h.enabled != on) { MH_STATUS s = enable(h, on); if (s != MH_OK) return s; }
         return MH_OK;
     }
     Hook* h = find(pTarget);
@@ -242,7 +244,7 @@ MH_STATUS WINAPI MH_DisableHook(LPVOID pTarget) { return set_enabled(pTarget, fa
 static MH_STATUS queue(LPVOID pTarget, bool on) {
     std::lock_guard<std::recursive_mutex> lk(g_mu);
     if (!g_init) return MH_ERROR_NOT_INITIALIZED;
-    if (pTarget == MH_ALL_HOOKS) { for (Hook& h : g_hooks) h.queue_enable = on; return MH_OK; }
+    if (pTarget == MH_ALL_HOOKS) { for (Hook& h : hooks()) h.queue_enable = on; return MH_OK; }
     Hook* h = find(pTarget);
     if (!h) return MH_ERROR_NOT_CREATED;
     h->queue_enable = on;
@@ -253,7 +255,7 @@ MH_STATUS WINAPI MH_QueueDisableHook(LPVOID pTarget) { return queue(pTarget, fal
 MH_STATUS WINAPI MH_ApplyQueued(VOID) {
     std::lock_guard<std::recursive_mutex> lk(g_mu);
     if (!g_init) return MH_ERROR_NOT_INITIALIZED;
-    for (Hook& h : g_hooks)
+    for (Hook& h : hooks())
         if (h.enabled != h.queue_enable) { MH_STATUS s = enable(h, h.queue_enable); if (s != MH_OK) return s; }
     return MH_OK;
 }
