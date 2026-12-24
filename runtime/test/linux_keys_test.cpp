@@ -243,6 +243,21 @@ static int x11() {
     focus(9, 3, 0); put(2, X_UP, 4); put(3, X_UP, 4);
     CHECK(got().size() == 1 && os_app_focused() && (told() == std::vector<Told>{{VK_K_UP, CTRL, false}}));
 
+    // A frame is asked of the windows the server told Phoenix to draw, until they are gone.
+    auto cleared = [&] {
+        uint32_t w[16];
+        const int n = ((int (*)(uint32_t*))dlsym(lib, "fake_cleared"))(w);
+        return std::vector<uint32_t>(w, w + n);
+    };
+    auto window = [&](uint8_t type, size_t at, uint32_t id) { uint8_t e[32] = {type}; memcpy(e + at, &id, 4); fake(e); };
+    CHECK(!os_wake_windows() && cleared().empty());
+    window(12, 4, 70); window(12, 4, 71); window(12, 4, 70);
+    CHECK(got().size() == 3 && os_wake_windows() && (cleared() == std::vector<uint32_t>{70, 71}));
+    window(17, 8, 70);
+    CHECK(got().size() == 1 && os_wake_windows() && (cleared() == std::vector<uint32_t>{71}));
+    window(17, 8, 71);
+    CHECK(got().size() == 1 && !os_wake_windows() && cleared().empty());
+
     CHECK(GetKeyState(8) < 0 && GetKeyState(9) == 0);
     CHECK(g_log == "keys: Phoenix gets its X11 keys from xcb_poll_for_queued_event\nkeys: held keys come from the X server\n");
     return 0;

@@ -241,6 +241,8 @@ struct X11 {
     XKeymapReply* (*reply)(void*, XCookie, void**) = nullptr;
     XCookie (*mapping)(void*, uint8_t first, uint8_t count) = nullptr;
     XMappingReply* (*mapping_reply)(void*, XCookie, void**) = nullptr;
+    XCookie (*clear)(void*, uint8_t exposures, uint32_t window, int16_t x, int16_t y, uint16_t w, uint16_t h) = nullptr;
+    int (*flush)(void*) = nullptr;
 };
 
 X11 x11_open() {
@@ -256,6 +258,8 @@ X11 x11_open() {
     x.reply = (XKeymapReply* (*)(void*, XCookie, void**))dlsym(h, "xcb_query_keymap_reply");
     x.mapping = (XCookie (*)(void*, uint8_t, uint8_t))dlsym(h, "xcb_get_keyboard_mapping");
     x.mapping_reply = (XMappingReply* (*)(void*, XCookie, void**))dlsym(h, "xcb_get_keyboard_mapping_reply");
+    x.clear = (XCookie (*)(void*, uint8_t, uint32_t, int16_t, int16_t, uint16_t, uint16_t))dlsym(h, "xcb_clear_area");
+    x.flush = (int (*)(void*))dlsym(h, "xcb_flush");
     if (!connect || !has_error || !disconnect || !x.query || !x.reply) return x;
     void* conn = connect(nullptr, nullptr);
     if (has_error(conn)) disconnect(conn);   // never null, even when it failed
@@ -335,9 +339,25 @@ void read_x_mapping() {
 
 uint32_t u32_at(const uint8_t* e, size_t at) { uint32_t v; memcpy(&v, e + at, 4); return v; }
 
+// Phoenix's windows, for os_wake_windows: the ones the server asked it to draw. 0: free.
+constexpr int kWindows = 8;
+std::atomic<uint32_t> g_x_windows[kWindows] = {};
+void window_seen(uint32_t id) {
+    for (auto& w : g_x_windows) if (w.load(std::memory_order_relaxed) == id) return;
+    for (auto& w : g_x_windows) {
+        uint32_t none = 0;
+        if (w.compare_exchange_strong(none, id)) return;
+    }
+}
+void window_gone(uint32_t id) {
+    for (auto& w : g_x_windows) { uint32_t was = id; w.compare_exchange_strong(was, 0); }
+}
+
 // An X event on its way to Phoenix: true when it is a plugin's key and Phoenix doesn't get it.
 bool x_event(const uint8_t* e, const char* from) {
     const uint8_t type = e[0] & 0x7f;
+    if (type == 12) { window_seen(u32_at(e, 4)); return false; }   // Expose
+    if (type == 17) { window_gone(u32_at(e, 8)); return false; }   // DestroyNotify
     if (type == 9 || type == 10) {   // FocusIn, FocusOut
         // Not those only about the pointer (detail 5 to 7), nor those of a keyboard grab, which is not a
         // change of window (mode 1 and 2, at +8).
@@ -437,6 +457,20 @@ bool cinder_key_pressed_within(int vk, unsigned ms) {
     if (vk < 0x70 || vk > 0x87) return false;
     ULONGLONG at = g_fkey_at[vk - 0x70].load(std::memory_order_relaxed);
     return at && GetTickCount64() - at <= ms;
+}
+
+// An exposed pixel is what makes Phoenix run a frame on X11 without any input: the server is asked for one, from Cinder's
+// own connection. Nothing is painted (its windows have no background).
+bool os_wake_windows() {
+    uint32_t ids[kWindows];
+    int n = 0;
+    for (auto& w : g_x_windows) if (uint32_t id = w.load(std::memory_order_relaxed)) ids[n++] = id;
+    if (!n) return false;
+    std::lock_guard<std::mutex> lk(g_x11_mu);
+    const X11& x = x11();
+    if (!x.conn || !x.clear || !x.flush) return false;
+    for (int i = 0; i < n; i++) x.clear(x.conn, 1, ids[i], 0, 0, 1, 1);
+    return x.flush(x.conn) > 0;
 }
 
 bool os_app_focused() {

@@ -56,6 +56,8 @@ int main() {
 
     // What waits for a render runs in the first frame; the second shows what it made.
     plan.want_workspace();
+    CHECK(plan.pending() && frames(plan, 1) == "s" && plan.pending() && frames(plan, 1) == "s" && !plan.pending());
+    plan.want_workspace();
     CHECK(frames(plan, 3) == "s s -");
     plan.want_window();
     CHECK(frames(plan, 3) == "W W -");

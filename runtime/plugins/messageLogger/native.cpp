@@ -17,10 +17,10 @@
 #include "core/log.h"
 
 #ifdef __linux__
+#include "ui/native_page.h"
 #include "ui/themes.h"
 void click_actions_set_row_images(GreyImages (*images)(uint64_t message, std::vector<GreyAttachment>* attachments));   // ui/click_actions.cpp
 bool click_actions_row_images();                                             // the same
-bool modal_redraw_views();                                                   // ui/modal.cpp
 #endif
 #ifndef __APPLE__   // no message row hook there: the "deleted" label
 void click_actions_set_row_tint(uint32_t (*tint)(uint64_t message));   // ui/click_actions.cpp
@@ -51,7 +51,7 @@ struct Register {
         click_actions_set_row_tint(&msglog_row_tint);
 #endif
 #ifdef __linux__
-        msglog_set_redraw([] { modal_redraw_views(); });
+        msglog_set_redraw(&native_page_request_redraw);
         msglog_set_can_grey(&click_actions_row_images);
         msglog_set_can_red_row(&red_row);
         click_actions_set_row_images(&msglog_row_images);

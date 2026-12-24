@@ -14,6 +14,9 @@ std::string os_pick_file_ex(bool save, const std::string& title, const std::stri
                             std::string& error);
 // Whether a window of Phoenix's has the keyboard focus (platform/linux/keys.cpp). False when not known.
 bool os_app_focused();
+// Makes Phoenix run a frame soon, from any thread (platform/linux/keys.cpp). It runs none while nothing happens in its
+// window. False where that can't be done: on Wayland, and before its first window is there.
+bool os_wake_windows();
 // Image bytes (PNG, JPEG, GIF's first frame, BMP; WebP with the system's libwebp) to straight-alpha
 // RGBA, at most 4096 x 4096 (platform/linux/image.cpp). False for anything else.
 bool os_decode_image(const std::string& bytes, int& w, int& h, std::string& rgba);

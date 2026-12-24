@@ -222,8 +222,15 @@ presence change made one: in one session 1097 of 4742 frames were forced, and mo
 | A toast (it waits for any render) | `App::notify` on the Workspace, two frames |
 | A plugin or a setting switched on or off | the page or modal in one frame, then the whole window in two |
 | Anything else | the whole window, two frames |
+| Presences, when a row has a plugin's icon | the whole window, two frames; in an idle window on X11 once a second at most |
 | Presences, when no row ever asked for a decoration | none |
 | Someone starts or stops typing (TypingIndicator), when Cinder draws no channel names | none |
+
+Phoenix runs no frame while nothing happens in its window: no input, no animation, no blinking cursor. A redraw
+asked for then came with the next mouse move, so a presence icon or a converted line under a message seemed to
+need a hover. On X11 a request now also asks the X server to expose one pixel of Phoenix's windows
+(`os_wake_windows` in `platform/linux/keys.cpp`), which makes Phoenix run a frame at once. On Wayland no such way
+is known yet: there a request still waits for Phoenix's next frame.
 
 A modal is drawn in a view of its own inside the Workspace: an `AnyView` of the backing entity Cinder
 opens it with (`ModalHandle.entity`), which gpui caches. Two things are needed to draw it again:

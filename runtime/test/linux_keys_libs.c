@@ -46,6 +46,15 @@ struct cookie { unsigned sequence; };
 void* xcb_connect(const char* name, int* screen) { (void)name; (void)screen; return &connection; }
 int xcb_connection_has_error(void* c) { (void)c; return 0; }
 void xcb_disconnect(void* c) { (void)c; }
+// The windows asked to draw a pixel again, reached the server at the flush.
+static uint32_t cleared[16];
+static int n_cleared, n_flushed;
+int fake_cleared(uint32_t* out) { int n = n_flushed; memcpy(out, cleared, sizeof cleared); n_cleared = n_flushed = 0; return n; }
+struct cookie xcb_clear_area(void* c, uint8_t exposures, uint32_t window, int16_t x, int16_t y, uint16_t w, uint16_t h) {
+    if (c == &connection && exposures && !x && !y && w == 1 && h == 1 && n_cleared < 16) cleared[n_cleared++] = window;
+    return (struct cookie){3};
+}
+int xcb_flush(void* c) { (void)c; n_flushed = n_cleared; return 1; }
 struct cookie xcb_query_keymap(void* c) { (void)c; return (struct cookie){1}; }
 void* xcb_query_keymap_reply(void* c, struct cookie k, void** err) {
     (void)c; (void)k; (void)err;

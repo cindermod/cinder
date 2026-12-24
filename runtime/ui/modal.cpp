@@ -12,7 +12,8 @@
 // requests are queued and run between frames on the UI thread. Windows: a Cinder message-only
 // window, made on the UI thread, whose messages the UI thread's pump delivers between frames.
 // Linux: a detour on GPUI's per-frame closure (symbol window_request_frame), which runs at every
-// vsync of a visible window before anything renders. Both also poll for modals Phoenix closed
+// frame of the window before anything renders. Phoenix runs none while nothing happens in it, so a
+// request asks for one too (wake_frame). Both also poll for modals Phoenix closed
 // itself (a click on the backdrop): their backing entity is released.
 #include <windows.h>
 #include "core/seh.h"
@@ -35,6 +36,11 @@
 #include "ui/redraw_plan.h"
 #include "ui/refresh_gate.h"
 #include "ui/themes.h"
+#ifndef _WIN32
+#include <condition_variable>
+#include <thread>
+#include "platform/linux/os.h"
+#endif
 
 #include "core/log.h"
 #include "core/hook_batch.h"
@@ -527,6 +533,7 @@ using FrameFn = void (*)(void* self, void* opts);
 FrameFn g_frame_orig = nullptr;
 std::atomic<bool> g_frame_hooked{false}, g_work{false}, g_polling{false};
 std::atomic<uint64_t> g_retry_at{0};
+constexpr unsigned kPollMs = 250;
 uint64_t g_next_poll = 0;
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh = nullptr;   // gpui App::refresh_windows
@@ -553,6 +560,43 @@ NotifyFn g_notify = nullptr;
 // no fields.
 int64_t g_force_off = -1;
 RedrawPlan g_redraw;
+
+// Asks for a frame, once until it came: with no input, no animation and no blinking cursor Phoenix runs none, and what
+// Cinder wants drawn or run between frames would wait for the next mouse move. X11 only: on Wayland it still does.
+std::atomic<bool> g_frame_asked{false};
+void wake_frame() {
+    if (g_frame_hooked && !g_frame_asked.exchange(true) && !os_wake_windows()) g_frame_asked = false;
+}
+// The same in ms, for what has to wait: one thread, made at the first call, which keeps the earliest time asked for.
+void wake_frame_in(unsigned ms) {
+    static std::mutex mu;
+    static std::condition_variable cv;
+    static uint64_t at = 0;
+    const uint64_t want = GetTickCount64() + ms;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (at && at <= want) return;
+        at = want;
+    }
+    static bool runs = [] {
+        try {
+            std::thread([] {
+                std::unique_lock<std::mutex> lk(mu);
+                for (;;) {
+                    if (!at) { cv.wait(lk); continue; }
+                    const uint64_t now = GetTickCount64();
+                    if (now < at) { cv.wait_for(lk, std::chrono::milliseconds(at - now)); continue; }
+                    at = 0;
+                    lk.unlock();
+                    wake_frame();
+                    lk.lock();
+                }
+            }).detach();
+            return true;
+        } catch (const std::system_error&) { return false; }
+    }();
+    if (runs) cv.notify_one();
+}
 std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 32), 0: none yet
 std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
 constexpr int kMaxFields = 64;
@@ -591,7 +635,7 @@ void notify_hook(void* app, uint32_t lo, uint32_t hi) {
     for (int i = 0; i < n; i++) {
         if (g_fields[i] != id) continue;
         if (g_frame_diag) g_field_notifies++;
-        if (g_frame_hooked) g_redraw.want_front();
+        if (g_frame_hooked) { g_redraw.want_front(); wake_frame(); }
         else notify_drawer(app);
         return;
     }
@@ -644,6 +688,7 @@ void frame_diag(int k, double ms, double cpu) {
 
 bool g_redraw_asked = false;   // the previous frame notified a view, which this one draws (frame_diag's kind 2)
 void frame_hook(void* self, void* opts) {
+    g_frame_asked = false;
     int kind = g_redraw_asked ? 2 : 0;
     g_redraw_asked = false;
     if (g_frame_diag) g_ticks++;
@@ -671,7 +716,7 @@ void frame_hook(void* self, void* opts) {
         if (g_polling.load(std::memory_order_relaxed)) {
             if (!kind) kind = 1;
             if (now >= g_next_poll) {
-                g_next_poll = now + 250;
+                g_next_poll = now + kPollMs;
                 poll();
             }
         }
@@ -692,17 +737,21 @@ void frame_hook(void* self, void* opts) {
     // scroll after the build) needs one more, from the next frame.
     if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
         if (void* app = g_app.load()) { redraw_modal(app); g_redraw_asked = true; }
+    if (g_redraw.pending() || g_redraw_asked) wake_frame();
+    // This may be the last frame for a while, and the one that closed a modal: poll() has to see that.
+    if (g_polling.load(std::memory_order_relaxed)) wake_frame_in(kPollMs + 50);
 }
 
 bool handoff_ok() { return g_frame_hooked.load(); }
 bool wake() {
     if (!g_frame_hooked) return false;
     g_work = true;
+    wake_frame();
     return true;
 }
-void start_poll() { g_next_poll = GetTickCount64() + 250; g_polling = true; }
+void start_poll() { g_next_poll = GetTickCount64() + kPollMs; g_polling = true; }
 void stop_poll() { g_polling = false; }
-void retry_soon() { g_retry_at = GetTickCount64() + 100; g_work = true; }
+void retry_soon() { g_retry_at = GetTickCount64() + 100; g_work = true; wake_frame_in(110); }
 #endif
 
 bool request(bool open, const std::string& key) {
@@ -875,7 +924,16 @@ bool modal_refresh_soon() {
 #ifndef _WIN32
 // native_page_request_redraw on Linux, the whole window: from any thread, as the three below.
 void modal_redraw_request() {
-    if (g_frame_hooked) g_redraw.want_window();
+    if (!g_frame_hooked) return;
+    g_redraw.want_window();
+    wake_frame();
+}
+// The same for what changes all the time in a big server (who is online): a window in which nothing else happens draws it
+// once a second at most, not at every change.
+void modal_redraw_request_later() {
+    if (!g_frame_hooked) return;
+    g_redraw.want_window();
+    wake_frame_in(1000);
 }
 // native_page_request_page_redraw: only the view Cinder draws in. With App::notify missing on a
 // build, or before a render gave Cinder the App, the whole window.
@@ -883,12 +941,14 @@ void modal_redraw_page() {
     if (!g_frame_hooked) return;
     if (g_notify && g_app.load(std::memory_order_relaxed)) g_redraw.want_page();
     else g_redraw.want_window();
+    wake_frame();
 }
 // The open modal's own content changed; with no modal open, the page's.
 void modal_redraw_front() {
     if (!g_frame_hooked) return;
     if (g_notify && g_app.load(std::memory_order_relaxed)) g_redraw.want_front();
     else g_redraw.want_window();
+    wake_frame();
 }
 // The same from a mouse event (UI thread, inside Phoenix's own App update, as its listeners notify):
 // the next frame shows it, one sooner than a request.
@@ -902,6 +962,7 @@ void modal_redraw_any() {
     if (!g_frame_hooked) return;
     if (g_notify && g_app.load(std::memory_order_relaxed) && g_ws_id.load(std::memory_order_relaxed)) g_redraw.want_workspace();
     else g_redraw.want_window();
+    wake_frame();
 }
 // From the settings body's build (UI thread): cx is the settings view's Context, whose WeakEntity
 // follows the App pointer (the entity id at +8, as on macOS; the Workspace handle's id is the first
@@ -917,13 +978,8 @@ void modal_redraw_note_view(void* cx) {
 bool modal_redraw_pane() {
     if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_pane.load(std::memory_order_relaxed)) return false;
     g_redraw.want_pane();
+    wake_frame();
     return true;
-}
-// What a message's row shows changed, but nothing in the message Phoenix has: it draws a row as it was until that is asked
-// for with every view (App::refresh_windows). One frame, so for what happens now and then only.
-bool modal_redraw_views() {
-    if (!g_frame_hooked || !g_refresh || !g_app.load(std::memory_order_relaxed)) return false;
-    return modal_run_ui([](const void*, void* app, void*) { g_refresh(app); });
 }
 // From the chat bar's build (UI thread): cx is the chat pane's Context.
 void modal_redraw_note_pane(void* cx) {

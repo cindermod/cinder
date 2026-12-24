@@ -1102,9 +1102,18 @@ JSValue n_reveal_spoilers(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 // which come several times a second in a big server, would redraw everything for nothing.
 std::atomic<uint32_t> g_deco_gen{1};
 std::atomic<bool> g_deco_asked{false};
+#ifdef __linux__
+}  // namespace
+void modal_redraw_request_later();   // ui/modal.cpp
+namespace {
+#endif
 JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
     g_deco_gen.fetch_add(1);
+#ifdef __linux__
+    if (g_deco_asked.load()) modal_redraw_request_later();
+#else
     if (g_deco_asked.load()) native_page_request_redraw();
+#endif
     return JS_UNDEFINED;
 }
 
