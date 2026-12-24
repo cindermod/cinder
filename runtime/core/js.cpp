@@ -38,6 +38,7 @@ bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
+void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its content is in a frame for the first time
 #include "core/fetch.h"
 #include "core/http_url.h"
 #include "core/identify_state.h"
@@ -581,7 +582,7 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // appFocused(): whether one of this process's windows is the foreground window.
 // noticeShow(id, text, button, colour, account) / noticeClear(id): Phoenix's notice bar (core/notice.cpp). account: the user id
 // (a text, "0" when it isn't known) of the only account that may see it; without it, whichever account is up.
-// Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone").
+// Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone" | "hidden" | "off").
 // A notice's id: a whole number from 1 to 2^53-1 (core/notice_id.h). False for anything else, which names no notice.
 static bool notice_id_arg(JSContext* ctx, JSValueConst v, uint64_t* id) {
     double d = 0;
@@ -595,7 +596,10 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         listening = true;
         notice_set_listener([](uint64_t id, const char* what) {
             std::string i = std::to_string(id), w = what;
-            post([i, w] { call_cinder("noticeEvent", {i, w}); });
+            post([i, w] {
+                if (w == "off") call_cinder("noticeOff", {i});   // the core's own notice, the Notices API doesn't know it
+                call_cinder("noticeEvent", {i, w});
+            });
         });
     }
     int32_t colour = 0;
@@ -649,12 +653,14 @@ JSValue n_draft_text(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return JS_NewStringLen(ctx, t.data(), t.size());
 }
 // modalOpen(key): opens Cinder modal `key` (its tree is the slot "modal:<key>"); false when
-// modals are off. Cinder.modalClosed(key) runs once it is closed, by modalClose or by Phoenix.
+// modals are off. Cinder.modalDrawn(key) runs once it is built into a frame, which can be seconds later, and
+// Cinder.modalClosed(key) once it is closed, by modalClose or by Phoenix.
 JSValue n_modal_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     static bool listening = false;
     if (!listening) {
         listening = true;
         modal_set_closed_listener([](const std::string& key) { post([key] { call_cinder("modalClosed", {key}); }); });
+        modal_set_drawn_listener([](const std::string& key) { post([key] { call_cinder("modalDrawn", {key}); }); });
     }
     if (argc < 1) return JS_FALSE;
     return modal_request_open(arg_str(ctx, argv[0])) ? JS_TRUE : JS_FALSE;
@@ -1591,7 +1597,7 @@ void say_js_stopped() {
                                : " Until then Cinder's commands don't work.";
     if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, NoticeStay::each_account);
     static std::atomic<bool> said{false};
-    if (!said.exchange(true)) cinder_notify("Cinder", text, [] {});
+    if (!said.exchange(true) && !notice_was_notified()) cinder_notify("Cinder", text, [] {});
 }
 
 // ---- the JS thread ---------------------------------------------------------------------------------
@@ -2360,7 +2366,10 @@ void cinder_js_gateway_closed(const void* ws) {
     g_connections.closed(ws, plat::now_ms());
     accounts_changed();
 }
-bool cinder_js_account_connected(uint64_t id) { return id && g_connections.known(id, plat::now_ms()).connected; }
+AccountsUp cinder_js_accounts_up() {
+    const Connections::Shown s = g_connections.shown(plat::now_ms());
+    return {s.only, s.several, s.unsure, s.any};
+}
 void cinder_js_notice_scope(uint64_t a, uint64_t b) {
     static const bool on = [] { const char* v = getenv("CINDER_DIAG"); return v && *v == '1'; }();
     if (!on) return;

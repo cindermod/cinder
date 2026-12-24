@@ -32,6 +32,8 @@ const KNOWN = {
         // what core/log_clean.h made of a request's route
         "route.c_str()"],
     "core/links.cpp": ["name"],
+    // why: give_up() is only called with fixed string literals
+    "core/notice.cpp": ["why"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],
