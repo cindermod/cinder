@@ -15,7 +15,8 @@ export default function PlatformPicker({ children }: { children: React.ReactNode
     function sync() {
       const target = document.getElementById(location.hash.slice(1));
       // A help link changes the fragment without changing the chosen system or method.
-      if (target && guides.includes(target)) selected = target.id;
+      const guide = guides.find((one) => one.contains(target));
+      if (guide) selected = guide.id;
       else if (!target?.closest('.setup-help')) selected = detected;
       const id = selected;
       links.forEach((link, i) => {
@@ -34,6 +35,8 @@ export default function PlatformPicker({ children }: { children: React.ReactNode
             ? names[id] + ' detected on this device'
             : 'Cinder runs on desktop computers. Pick a system to see its guide.';
       if (target instanceof HTMLDetailsElement) target.open = true;
+      // A link to one of the methods chooses it.
+      if (target instanceof HTMLInputElement) target.checked = true;
     }
     const controller = new AbortController();
     const options = { signal: controller.signal };
@@ -67,6 +70,9 @@ export default function PlatformPicker({ children }: { children: React.ReactNode
       );
     });
     window.addEventListener('hashchange', sync, options);
+    // The same link again doesn't change the address, so there is no hashchange.
+    for (const link of root.querySelectorAll<HTMLAnchorElement>('.methods a[href^="#"]'))
+      link.addEventListener('click', () => link.hash === location.hash && sync(), options);
     sync();
     return () => controller.abort();
   }, []);
