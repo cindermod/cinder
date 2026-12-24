@@ -1,5 +1,7 @@
 // Linux implementations behind platform/linux/include/windows.h.
 #include <windows.h>
+#include <cxxabi.h>
+#include <unwind.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -17,6 +19,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <thread>
+#include <typeinfo>
 
 // ---------------------------------------------------------------- faults (core/seh.h)
 static thread_local CinderFaultGuard* t_guard = nullptr;
@@ -25,6 +28,81 @@ DWORD GetExceptionCode() { return t_fault_code; }
 
 CinderFaultGuard::CinderFaultGuard() : prev(t_guard) { t_guard = this; }
 CinderFaultGuard::~CinderFaultGuard() { t_guard = prev; }
+
+int cinder_guard_depth() {
+    int n = 0;
+    for (CinderFaultGuard* g = t_guard; g; g = g->prev) n++;
+    return n;
+}
+static std::atomic<void (*)(int)> g_on_stop{nullptr};
+void cinder_guard_on_stop(void (*fn)(int)) { g_on_stop = fn; }
+
+void CinderFaultGuard::caught() noexcept {
+    t_guard = prev;   // as on_fault does: the fallback is not guarded by its own block
+    t_fault_code = CINDER_EXCEPTION;
+    cinder_exception_stopped(__builtin_return_address(0));
+}
+void CinderFaultGuard::stopped() noexcept {
+    if (auto fn = g_on_stop.load(std::memory_order_relaxed)) fn(cinder_guard_depth() + 1);
+}
+
+// ---- ending somebody else's exception in a catch (...)
+// The C++ ABI (itanium-cxx-abi, "Exception Handling") calls an exception's exception_cleanup when the last catch that
+// handles it ends. Rust's ends the process: only Rust may end a panic. libstdc++ keeps a caught foreign exception in
+// caughtExceptions, as if there were a __cxa_exception around it, so its header is found from there.
+namespace {
+struct CaughtException {   // __cxa_exception up to its last member (unwind-cxx.h)
+    void *type, *destructor, *unexpected, *terminate, *next;
+    int handlers, switch_value;
+    const void *action, *lsda;
+    void *catch_temp, *adjusted;
+    _Unwind_Exception header;
+};
+
+struct Boxed { void* data; void* const* vtable; };   // Box<dyn Any + Send>; the vtable: drop, size, align, ...
+using PanicCleanup = Boxed (*)(_Unwind_Exception*);
+std::atomic<PanicCleanup> g_panic_cleanup{nullptr};
+std::atomic<uintptr_t> g_image{0}, g_image_end{0};
+
+bool in_image(const void* p) { return (uintptr_t)p >= g_image && (uintptr_t)p < g_image_end; }
+
+// Rust's own end of a panic it caught: the thread no longer counts as panicking, and the message is freed.
+void end_panic(_Unwind_Reason_Code, _Unwind_Exception* e) {
+    Boxed message = g_panic_cleanup.load()(e);
+    if (message.vtable[0]) ((void (*)(void*))message.vtable[0])(message.data);
+    if (message.vtable[1]) free(message.data);   // Phoenix's allocator is libc's (core/symbols.cpp)
+}
+}  // namespace
+
+void cinder_panic_cleanup(void* fn, const void* image, const void* image_end) {
+    g_image = (uintptr_t)image; g_image_end = (uintptr_t)image_end;
+    g_panic_cleanup = (PanicCleanup)fn;
+}
+
+// (weak: a test that links this file needs no log)
+extern void vp_log(const char* fmt, ...) __attribute__((weak));
+
+void cinder_exception_stopped(const void* where) noexcept {
+    auto* caught = *(CaughtException**)abi::__cxa_get_globals();
+    if (!caught) return;   // not in a catch
+    _Unwind_Exception& e = caught->header;
+    // (asked only for a C++ one: libstdc++ would read the type from in front of a foreign one)
+    const std::type_info* type = e.exception_class >> 8 == 0x474e5543432b2b /* GNUCC++ */ ? abi::__cxa_current_exception_type() : nullptr;
+    const bool rust = memcmp(&e.exception_class, "MOZ\0RUST", 8) == 0;
+    bool freed = false;
+    if (!type) {
+        // A Rust exception carries the address of a static of the std that threw it. Phoenix's function takes only its own.
+        freed = rust && g_panic_cleanup.load() && in_image((const void*)e.exception_cleanup) && in_image(((void**)(&e + 1))[0]);
+        e.exception_cleanup = freed ? &end_panic : nullptr;   // nothing: its memory stays
+    }
+    static std::atomic<int> said{0};
+    if (!vp_log || said.fetch_add(1) >= 20) return;
+    Dl_info in{};
+    const char* file = dladdr(where, &in) && in.dli_fname ? strrchr(in.dli_fname, '/') : nullptr;
+    vp_log("guard: %s%s stopped at %s+%#llx, the rest goes on%s", rust ? "a panic of Discord's" : type ? "a C++ exception " : "an exception",
+           type ? type->name() : "", file ? file + 1 : "?", (unsigned long long)((uintptr_t)where - (uintptr_t)in.dli_fbase),
+           rust && !freed ? " (its memory stays)" : "");
+}
 
 // Handlers others install for the fault signals (Rust's stack-overflow handler, the crash
 // reporter) are kept here and run when a fault is not inside a __try: sigaction() below is the

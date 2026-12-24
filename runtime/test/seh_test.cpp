@@ -1,17 +1,37 @@
-// core/seh.h's fault guard on Linux (CinderFaultGuard, platform/linux/win32.cpp): a fault inside
-// SEH_TRY lands in SEH_EXCEPT, and a value computed in the guard comes out defined either way when
+// core/seh.h's fault guard on Linux (CinderFaultGuard, platform/linux/win32.cpp): a fault, a C++
+// exception or a Rust panic inside SEH_TRY lands in SEH_EXCEPT, and a value computed in the guard comes out defined either way when
 // the guarded work follows the rule in seh.h (its locals inside the guard, results returned from
 // it). Faults are real: reads of a PROT_NONE page. Built at -O2 with -Werror=clobbered by
 // test/seh_test.sh, so the guards written here (the pattern the runtime uses) also build clean.
 #include <windows.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <atomic>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <unwind.h>
+#include <vector>
 #include "core/seh.h"
 
-void vp_log(const char*, ...) {}
+static std::string g_log;   // the last line
+static std::atomic<int> g_lines{0};
+void vp_log(const char* fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (g_lines.fetch_add(1) < 5) g_log = line;   // (later ones come from several threads)
+}
 
 namespace {
 
@@ -77,6 +97,136 @@ int outer(const uint8_t* bad) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 2; }
 }
 
+// ---- exceptions and panics
+
+std::atomic<int> g_destroyed{0};
+struct Counted { ~Counted() { g_destroyed++; } };
+
+__attribute__((noinline)) int throws(int depth) {
+    Counted c;
+    if (depth) return throws(depth - 1) + 1;
+    throw std::runtime_error("made up");
+}
+
+// What Rust's std makes of a panic!: its class, a cleanup that ends the process (only Rust may end a panic), the address
+// of a static of that std, and the Box<dyn Any> with the message.
+struct Panic {
+    _Unwind_Exception header;
+    const void* canary;
+    void* data;
+    void* const* vtable;
+};
+std::atomic<int> g_live_panics{0}, g_messages_dropped{0};
+void end_the_process(_Unwind_Reason_Code, _Unwind_Exception*) {
+    printf("FAIL Rust panics must be rethrown, aborting\n");
+    fflush(stdout);
+    _exit(3);
+}
+void drop_message(void*) { g_messages_dropped++; }
+void* const kMessageVtable[4] = {(void*)&drop_message, (void*)16, (void*)8, nullptr};
+const char kCanary = 0;
+
+__attribute__((noinline)) int panics(int depth) {
+    Counted c;
+    if (depth) return panics(depth - 1) + 1;
+    auto* p = new (std::align_val_t(16)) Panic{};
+    memcpy(&p->header.exception_class, "MOZ\0RUST", 8);
+    p->header.exception_cleanup = &end_the_process;
+    p->canary = &kCanary;
+    p->data = malloc(16);
+    p->vtable = kMessageVtable;
+    g_live_panics++;
+    const int why = _Unwind_RaiseException(&p->header);   // comes back only when nobody stops it
+    printf("FAIL nobody stops the panic: %d\n", why);
+    g_failed++;
+    return why;
+}
+struct Box { void* data; void* const* vtable; };
+Box rust_cleanup(_Unwind_Exception* e) {   // std::panicking::catch_unwind::cleanup
+    Panic* p = (Panic*)e;
+    Box b{p->data, p->vtable};
+    ::operator delete(p, std::align_val_t(16));
+    g_live_panics--;
+    return b;
+}
+
+template <class F>
+__attribute__((noinline)) DWORD code_of(F&& f) {   // 0: it ended by itself
+    SEH_TRY { f(); return 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return GetExceptionCode(); }
+}
+
+// The fallback after an exception is not guarded by its own block: a fault there goes to the next guard, once.
+int fault_in_fallback(const uint8_t* bad) {
+    SEH_TRY {
+        SEH_TRY { throws(1); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { *(const volatile uint8_t*)bad; return 1; }
+        return 0;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 2; }
+}
+
+void* leaves_the_thread(void* after) {
+    Counted c;
+    SEH_TRY { pthread_exit(nullptr); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { *(bool*)after = true; }
+    *(bool*)after = true;
+    return nullptr;
+}
+
+void exceptions() {
+    g_destroyed = 0;
+    check(code_of([] { throws(8); }) == CINDER_EXCEPTION && g_destroyed == 9, "a C++ exception is stopped, its frames' destructors ran");
+    check(g_log.find("a C++ exception St13runtime_error stopped at ") != g_log.npos && g_log.find("made up") == g_log.npos,
+          "the log names its type, not its text");
+    check(std::uncaught_exceptions() == 0 && !std::current_exception(), "nothing is being thrown or handled after it");
+    check(cinder_guard_depth() == 0, "the guard is gone after it");
+
+    // Without Phoenix's cleanup: the panic stays in memory, the process goes on.
+    g_destroyed = 0;
+    int stopped = 0;
+    for (int i = 0; i < 5; i++) stopped += code_of([] { panics(8); }) == CINDER_EXCEPTION;
+    check(stopped == 5 && g_destroyed == 45, "five Rust panics in a row are stopped, their frames' destructors ran");
+    check(g_live_panics == 5 && g_log.find("its memory stays") != g_log.npos, "without Rust's cleanup their memory stays");
+
+    // With it. The std's static and what frees the panic have to lie in Phoenix's image (here: this program).
+    const uintptr_t here = (uintptr_t)&kCanary, code = (uintptr_t)&end_the_process;
+    cinder_panic_cleanup((void*)&rust_cleanup, (void*)((here < code ? here : code)), (void*)((here < code ? code : here) + 1));
+    for (int i = 0; i < 5; i++) stopped += code_of([] { panics(3); }) == CINDER_EXCEPTION;
+    check(stopped == 10 && g_live_panics == 5 && g_messages_dropped == 5, "with Rust's cleanup a panic is ended and its message freed");
+    cinder_panic_cleanup((void*)&rust_cleanup, (void*)16, (void*)32);   // Phoenix's image is elsewhere
+    const int live = g_live_panics;
+    check(code_of([] { panics(3); }) == CINDER_EXCEPTION && g_live_panics == live + 1 && g_messages_dropped <= 6,
+          "a panic of another Rust library is not given to Phoenix's cleanup");
+
+    check(fault_in_fallback(boundary()) == 2, "a fault in the fallback after an exception goes to the guard outside");
+    // A guard that ended with an exception in a callee leaves the outer one in place.
+    check(code_of([] {
+              if (code_of([] { panics(2); }) != CINDER_EXCEPTION || cinder_guard_depth() != 1) return;
+              *(const volatile uint8_t*)boundary();
+          }) == EXCEPTION_ACCESS_VIOLATION, "after a stopped panic the outer guard still catches a fault");
+
+    pthread_t t;
+    bool after = false;
+    g_destroyed = 0;
+    pthread_create(&t, nullptr, leaves_the_thread, &after);
+    pthread_join(t, nullptr);
+    check(!after && g_destroyed == 1, "pthread_exit inside a guard ends the thread");
+
+    std::atomic<int> ok{0};
+    std::vector<std::thread> threads;
+    for (int k = 0; k < 8; k++)
+        threads.emplace_back([&, k] {
+            for (int i = 0; i < 500; i++) {
+                DWORD c = code_of([&] {
+                    if ((i + k) % 4 == 0) throws(3);
+                    if ((i + k) % 4 == 1) panics(3);
+                    if ((i + k) % 4 == 2) *(const volatile uint8_t*)boundary();
+                });
+                const DWORD want[4] = {CINDER_EXCEPTION, CINDER_EXCEPTION, EXCEPTION_ACCESS_VIOLATION, 0};
+                ok += c == want[(i + k) % 4] && cinder_guard_depth() == 0;
+            }
+        });
+    for (auto& th : threads) th.join();
+    check(ok == 4000, "exceptions, panics and faults on eight threads at once each end in their own guard");
+}
+
 }  // namespace
 
 int main() {
@@ -110,6 +260,8 @@ int main() {
     check(fault_code(boundary(), &code) == -1 && code == EXCEPTION_ACCESS_VIOLATION,
           "the filter sees EXCEPTION_ACCESS_VIOLATION");
     check(outer(boundary()) == 2, "nested guards: each fault lands in the innermost live guard");
+
+    exceptions();
 
     printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed ? 1 : 0;

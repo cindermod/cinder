@@ -95,13 +95,27 @@ struct CinderFaultGuard {
     CinderFaultGuard* prev;
     CinderFaultGuard();
     ~CinderFaultGuard();
+    void caught() noexcept;    // in the catch (...) of core/seh.h: an exception or a panic ended the block
+    void stopped() noexcept;   // the block ended early, by a fault or by one of those
 };
+// In a catch (...): makes the exception safe to end there. Rust ends the process when somebody else's catch frees
+// one of its panics, so what frees it is changed first (platform/linux/win32.cpp). where: for the log.
+void cinder_exception_stopped(const void* where) noexcept;
+// Phoenix's own std::panicking::catch_unwind::cleanup (symbol rust_panic_cleanup) and where Phoenix's image lies: a
+// panic of its code is then ended as Rust itself does. Without it the panic's memory stays, a few bytes each time.
+void cinder_panic_cleanup(void* fn, const void* image, const void* image_end);
+// How many guarded blocks this thread is in, and what to call when one ends early (depth: that one's, 1 for the
+// outermost). core/js_lock.h gives back a lock taken inside it.
+int cinder_guard_depth();
+void cinder_guard_on_stop(void (*fn)(int depth));
 // (core/seh.h spells the blocks SEH_TRY / SEH_EXCEPT: libstdc++ has its own __try macro.)
 #define EXCEPTION_EXECUTE_HANDLER 1
 #define EXCEPTION_CONTINUE_SEARCH 0
-// The signal of the fault that ended the last guarded block on this thread.
+// What ended the last guarded block on this thread: EXCEPTION_ACCESS_VIOLATION, another signal's number, or
+// CINDER_EXCEPTION for a C++ exception or a Rust panic (what Windows calls both).
 DWORD GetExceptionCode();
 #define EXCEPTION_ACCESS_VIOLATION 0xC0000005u
+#define CINDER_EXCEPTION 0xE06D7363u
 // Installs the fault handler (idempotent); done from the runtime's constructor.
 void cinder_fault_handler_install();
 

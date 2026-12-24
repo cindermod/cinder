@@ -338,27 +338,24 @@ bool send(Job& j) {
     return finished(j, status, std::move(body), std::move(error));
 }
 
-[[noreturn]] void serve();
-
 bool run(Job& j) {
 #ifdef __linux__
-    // A Rust panic unwinds into this thread as a foreign exception (Windows: the SEH guards take
-    // it). Rust aborts the process if a caught one is ever released, so the handler is never left:
-    // this thread goes on from inside it, refusing requests (g_broken).
+    // What the guards around Phoenix's functions don't see (core/seh.h stops a panic in those).
     try {
         return send(j);
     } catch (...) {
+        cinder_exception_stopped(__builtin_return_address(0));
         g_broken = true;
-        vp_log("rest: Phoenix panicked in a request, REST off");
-        finish(j, 0, {}, "request failed");
-        serve();
+        vp_log("rest: a request ended with an exception, REST off");
     }
+    finish(j, 0, {}, "request failed");
+    return true;
 #else
     return send(j);
 #endif
 }
 
-void serve() {
+[[noreturn]] void serve() {
     for (;;) {
         Job j;
         {
