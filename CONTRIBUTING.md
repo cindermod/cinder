@@ -7,7 +7,18 @@ Everyone who takes part follows our [code of conduct](CODE_OF_CONDUCT.md).
 ## Where changes go
 
 Start your branch from `develop` and open the pull request against it. `main` is what gets released, and it only takes what
-the next release still needs. The tests run by themselves on every pull request, and it can be merged when `checks` is green.
+the next release still needs. The tests run by themselves on every pull request. The team reviews it and does the rest.
+
+With a fork, call Cinder's repository `upstream`. A new fork often has only one branch, and it gets old, so take
+`develop` from `upstream`:
+
+```
+git remote add upstream https://github.com/cindermod/cinder.git
+git fetch upstream
+git switch --no-track -c my-change upstream/develop
+```
+
+Then read `upstream/develop` where a command below says `origin/develop`.
 
 ## Commit and PR titles
 
@@ -39,22 +50,6 @@ feat(core)!: drop the old symbol map format
 - **Left as they are:**
   - The titles git and GitHub write themselves: `Merge pull request #...`, `Merge branch ...`, `Revert "..."`.
   - `fixup!` and `squash!` commits.
-
-### Milestones
-
-The website's About page has a timeline of Cinder's big steps, made from the commits. For one of those, add a line to the
-last paragraph of the message of the commit, or of the merge that brings it in:
-
-```
-feat(linux): colour Discord with themes
-
-X-Milestone: Themes work on Linux.
-```
-
-- **Only what users would call big news:** a release, a new platform, a large group of new plugins. Not every plugin or fix.
-- **One plain sentence** of 10 to 140 characters, with a full stop. `tools/commit-title.mjs` checks that.
-- **It shows up** once it is on `main` and the website is published again. The page has the newest eight.
-- **Nobody can change a commit later.** `website/milestones.json` can give one another text or leave it out.
 
 ### Checking titles
 
@@ -133,7 +128,6 @@ Nobody edits a version number by hand. `tools/version.py` works it out from the 
 
 - **What counts as a step:** each commit on `main`'s first-parent line. A merged PR is one step, and
   it bumps by the biggest change among its commits.
-- **Setting the version outright:** add a `Release-As: 1.0.0` footer.
 - **Counting starts** at 2351239, which is 0.1.0.
 - **Where it shows:** builds put "Cinder X.Y.Z (commit)" in the installer on both Windows and macOS,
   and at the bottom of Discord's settings.

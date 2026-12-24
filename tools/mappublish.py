@@ -1,4 +1,4 @@
-"""The hostable patch map tree (docs/patch-maps.md, "Hosted maps"): what clients fetch from
+"""The hostable patch map tree (docs/patch-maps.md, "Hosted maps"; docs/maintaining.md, "Publishing maps"): what clients fetch from
 mapapply.DEFAULT_MAP_BASE (https://cinder.inimi.dev/maps).
 
     python tools/mappipeline.py publish DIR [DIR ...] --out TREE [--min-status verified-static] [--to user@host:/path]

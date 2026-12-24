@@ -1386,11 +1386,44 @@ def copy_app(root, runtime, scanner):
 
 
 def is_our_launcher(path):
+    """A file that starts as LAUNCHER does, and always did. (A script of the user's that installs Cinder has
+    `linux.py --install` in it too.)"""
     try:
         with open(path, encoding="utf-8") as f:
-            return not os.path.islink(path) and "linux.py --install" in f.read()
+            first, second = f.readline(), f.readline()
+        return not os.path.islink(path) and first == "#!/bin/sh\n" and \
+            second.startswith("# Discord (Phoenix) with Cinder ") and "linux.py --install" in second
     except (OSError, UnicodeError):
         return False
+
+
+def launcher_folder(path):
+    """The data folder a `cinder` command of Cinder's is for (its data= line; install.sh reads it too), or None."""
+    with contextlib.suppress(OSError, ValueError):   # (UnicodeError is a ValueError)
+        with open(path, encoding="utf-8") as f:
+            line = next((x for x in f if x.startswith("data=")), "")
+        value = shlex.split(line[len("data="):])
+        return value[0] if len(value) == 1 else None
+    return None
+
+
+def is_launcher_of(path, root, recorded=False):
+    """Is it the `cinder` command of the install in root? There can be another Cinder, with a data folder of its own.
+    recorded: root's linux.json names this file. Then it also is when no other install uses it (root was moved)."""
+    if not is_our_launcher(path):
+        return False
+    folder = launcher_folder(path)
+    if folder and os.path.realpath(folder) == os.path.realpath(root):
+        return True
+    return recorded and not (folder and os.path.isfile(os.path.join(folder, "linux.json")))
+
+
+def lost_launcher(root):
+    """The `cinder` command of an install whose linux.json, the record of where it is (--bindir), is lost: in its usual
+    place, else in a folder of PATH. A file from PATH is only this install's when it says so itself."""
+    folders = [d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d)]
+    usual = launcher_path()
+    return next((p for p in (usual, *(os.path.join(d, "cinder") for d in folders)) if is_launcher_of(p, root)), usual)
 
 
 def own_backup(root, sub):
@@ -2029,14 +2062,14 @@ def uninstall(root, purge, force):
         log(f"not completely uninstalled: {', '.join(left)} in {root} could not be removed. Look at why, then uninstall again.")
         return 1
     # Last what a second try starts from. The installer's own files are the installer's to remove, after its last step.
-    launcher = launcher_path(conf)
-    if not conf and not os.path.isfile(launcher):
-        launcher = shutil.which("cinder") or launcher
+    launcher = launcher_path(conf) if conf else lost_launcher(root)
     own = os.path.join(root, "backup", "bin", "cinder")   # (write_launcher)
     try:
-        if is_our_launcher(launcher):
+        if is_launcher_of(launcher, root, recorded=bool(conf)):
             os.remove(launcher)
             log(f"removed {launcher}")
+        elif is_our_launcher(launcher):
+            log(f"left where it is: {launcher} starts the Cinder in {launcher_folder(launcher) or 'another folder'}")
         if os.path.lexists(own):
             own_backup(root, "bin")
             give_back(own, launcher, f"at {launcher}")

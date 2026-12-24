@@ -77,6 +77,16 @@ const KNOWN = {
     "platform/mac/rest_mac.cpp": ["what", "at", "error.c_str()"],
     "platform/mac/settings_entry_mac.cpp": ["s"],
     "platform/mac/ui_inject_mac.cpp": ["name"],
+    // Windows ARM64: name, names[i], s: symbol names fixed in Cinder's code; detail: note()'s fixed formats with numbers
+    // and a letter; which, what: fixed names of Cinder's own counters and steps; why: read_req's fixed reasons;
+    // list_error_text(): one of its fixed texts; error.c_str(): rest_arm64.cpp's fixed errors and an HTTP status
+    "platform/win_arm64/abi_arm64.cpp": ["name"],
+    "platform/win_arm64/gateway_arm64.cpp": ["detail", "which", "what", "names[i]"],
+    "platform/win_arm64/http_arm64.cpp": ["what", "why"],
+    "platform/win_arm64/minhook_detours.cpp": ["list_error_text(ListError::spent)",
+        'why != ListError::none ? list_error_text(why) : inside ? "a thread stayed inside the bytes to patch" : "failed"'],
+    "platform/win_arm64/rest_arm64.cpp": ["error.c_str()"],
+    "platform/win_arm64/settings_entry_arm64.cpp": ["what", "s"],
     "plugins/alwaysTrust/native.cpp": ["fmt"],
     "plugins/imageLink/native.cpp": ["what"],
     "plugins/messageLogger/logger.cpp": ["method.c_str()", "ignore_setting"],   // key: the name of one of its settings

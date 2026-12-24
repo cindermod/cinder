@@ -1,3 +1,4 @@
+#if !defined(_M_ARM64)   // Windows ARM64: platform/win_arm64/rest_arm64.cpp
 // Cinder's own REST requests (Vencord's RestAPI), sent through Phoenix's own HTTP client so they
 // carry Phoenix's headers, TLS, rate-limit gate, captcha handling and retries. No token is read.
 // See docs/rest-client-research.md.
@@ -496,3 +497,4 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
     jobq().jobs.push_back({method, path, body, std::move(done), content_type, may_change, plat::now_ms()});
     jobq().cv.notify_one();
 }
+#endif

@@ -1,7 +1,8 @@
 import { SiteText } from '../../components/Site';
 import PlatformPicker from '../../components/PlatformPicker';
 import links from '../../components/links.json';
-export const metadata = { title: 'Install Cinder' };
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/install');
 
 function SetupHeading({ system }: { system: string }) {
   return (

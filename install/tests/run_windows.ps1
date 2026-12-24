@@ -27,6 +27,7 @@ $runs = [ordered]@{
     'win-replace'      = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     'win-alongside'    = @('-Yes', '-Mode', 'Alongside', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     'win-no-phoenix'   = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
+    'win-empty-answer' = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))   # Discord names no PTB or canary build
     'win-update'       = @('-Update', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     'win-repair-mode'  = @('-Repair', '-Mode', 'Alongside', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     'win-check-update' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
@@ -94,6 +95,7 @@ $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_
     'win-required' = @{ CINDER_TEST_SCAN = (Join-Path $Fixtures 'scan-detail-required.txt') }
     'win-map' = @{ CINDER_MAP_URL = (Join-Path $Fixtures 'fixtures\patch-map.json') }
     'win-swap-cut' = @{ CINDER_TEST_LNK = '1' }
+    'win-empty-answer' = @{ CINDER_FIXTURES = (Join-Path $Out 'fixtures-empty') }
     'win-bad-pwsh' = @{ PATH = "$badPwsh;$env:PATH" }
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
@@ -106,6 +108,14 @@ foreach ($l in (Join-Path $progs 'Discord.lnk'), (Join-Path $progs 'Discord Inc\
     $s = $wsh.CreateShortcut($l); $s.TargetPath = $stockExe; $s.Save()
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $Fixtures 'home-windows-empty\AppData\Local'), (Join-Path $Fixtures 'home-windows-empty\AppData\Roaming') | Out-Null
+# win-empty-answer's answers: a stable install doesn't need the other channels'
+$empty = Join-Path $Out 'fixtures-empty'
+Copy-Item -LiteralPath (Join-Path $Fixtures 'fixtures') $empty -Recurse
+$emptied = 0
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $empty 'api') -Filter '*.json') {
+    if ([IO.File]::ReadAllText($f.FullName) -match '/distro/phoenix/(ptb|canary)/') { [IO.File]::WriteAllText($f.FullName, '{}'); $emptied++ }
+}
+if (-not $emptied) { "the fixtures have no answer for ptb or canary, so win-empty-answer shows nothing"; exit 2 }
 # win-gate's home: home-windows with Discord's Phoenix at 2.0.101321, its shortcut pointing at the copy
 $gateHome = Join-Path $Out 'home-windows-gate'
 Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows') $gateHome -Recurse
@@ -280,6 +290,8 @@ Has 'win-purge' @("Discord's app stays: %LOCALAPPDATA%\Cinder\phoenix")
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
 Lacks 'win-update' @("Download Discord's new app")
+Has 'win-empty-answer' @("download Discord's new desktop app from Discord (")
+Lacks 'win-empty-answer' @("cannot be found on this object")
 Has 'win-no-phoenix' @('Dry run: this downloads Cinder (', ") and Discord's app (", 'into a temporary folder,')
 Has 'win-dir-own' @("in Cinder's own folder, where Cinder replaces and deletes files.", 'It goes to %LOCALAPPDATA%\Cinder\phoenix instead.')
 Has 'win-dir-own' @('\AppData\Local\Cinder\phoenix and move the unpacked Phoenix to') 'log'
