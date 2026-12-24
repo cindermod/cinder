@@ -11,6 +11,7 @@
 // clicks are queued to the "cinder-js" thread, which also runs timers and promise jobs; only menu
 // building (UI thread, synchronous by nature) calls in directly. Each call has a time budget
 // enforced by the interrupt handler, so a looping plugin cannot freeze Phoenix.
+#include "core/arm64_reasons.h"
 #include "core/broken.h"
 #include "core/js.h"
 #include "core/notice_id.h"
@@ -107,6 +108,16 @@ bool spoilers_reveal(const std::vector<uint64_t>& ids);   // ui/spoilers.cpp
 // In the binary as text, "CINDER-QUICKJS-COMMIT:<40 hex>[-dirty]": tools/release.py refuses a build
 // whose QuickJS isn't the submodule's commit. External, so the whole string is kept.
 extern "C" const char cinder_qjs_commit_mark[] = "CINDER-QUICKJS-COMMIT:" CINDER_QJS_COMMIT;
+
+#if defined(_M_ARM64)
+// platform/win_arm64: which of the ported Phoenix hooks really run (n_host_info's hookFeatures).
+bool gateway_arm64_events_on();
+bool gateway_arm64_send_on();
+bool gateway_arm64_inject_on();
+bool http_arm64_request_on();
+bool http_arm64_response_on();
+bool rest_arm64_on();
+#endif
 
 namespace {
 
@@ -523,10 +534,18 @@ JSValue n_plugin_enabled(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
 }
 // VencordNative.pluginHelpers: nativeHelpers(plugin) lists a plugin's native.cpp helpers (JSON
 // array of names); nativeCall(plugin, name, argsJson) runs one and returns its result as JSON.
+// Windows ARM64 lists none: none of them runs there yet (nativeCall refuses them), so a plugin sees
+// what it sees where its native side isn't built (macOS), as plugins expect. Listed, CustomIdle's
+// timerFound() at load threw "native helpers are not available on Windows ARM64 yet", and the
+// plugin did not load.
 JSValue n_native_helpers(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_UNDEFINED;
+#if defined(_M_ARM64)
+    return JS_NewString(ctx, "[]");
+#else
     std::string s = json(cinder_native_helper_names(arg_str(ctx, argv[0]))).dump();
     return JS_NewStringLen(ctx, s.data(), s.size());
+#endif
 }
 JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_UNDEFINED;
@@ -1096,6 +1115,18 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
     const BrokenList& off = cinder_broken();
     if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
+#if defined(_M_ARM64)
+    // Windows ARM64: Phoenix's hooks come one part at a time (platform/win_arm64, CINDER_ARM64_HOOKS).
+    // "hookFeatures" says which of the features that need a hook into Phoenix run here (js/cinder.js
+    // takes a false one as "no"), so a plugin that needs one, above all one that protects something,
+    // shows as not available instead of looking as if it worked.
+    const bool ev = gateway_arm64_events_on(), req = http_arm64_request_on(), res = http_arm64_response_on();
+    json hooks = {{"gateway.events", ev}, {"gateway.rewrite", ev}, {"gateway.send", gateway_arm64_send_on()},
+                  {"gateway.inject", gateway_arm64_inject_on()}, {"http.request", req}, {"http.response", res},
+                  {"http.block", res}, {"http.url", false}, {"message.send", req}, {"message.cancel", false},
+                  {"composer.refuse", false}, {"commands", false}, {"rest", rest_arm64_on()}};
+    s += ", \"hookFeatures\": " + hooks.dump();
+#endif
     s += "}";
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
@@ -1475,6 +1506,14 @@ JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewBool(ctx, g_user_plugins.answer(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), JS_ToBool(ctx, argv[2]) > 0));
 }
 
+#if defined(_M_ARM64)
+// A plugin of describe() that can't run here (unusable): why, from its notes; else nullptr.
+const char* arm64_off_of(const json& p) {
+    std::string why;
+    return arm64_reasons::off(p, why) ? keep(why) : nullptr;
+}
+#endif
+
 // What describe() says about Cinder's own plugins, asked before any file of the user's runs: such a file can change the
 // function, or keep it from ending (userplugins::Loader::page).
 json g_own_plugins;
@@ -1553,6 +1592,9 @@ void register_plugins() {
             if (o.contains("ifUnreadable")) opt.unreadable = o["ifUnreadable"];
             d.options.push_back(std::move(opt));
         }
+#if defined(_M_ARM64)
+        d.arm64_off = arm64_off_of(p);
+#endif
         JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false), p.value("protects", false)};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
@@ -1902,6 +1944,20 @@ void cinder_js_start() {
     // sync; a READY that arrives meanwhile (or since the plugins were loaded) waits for every plugin
     // to start (g_startup), rather than being rewritten by the few started so far. The message menu
     // patches below go in after: READY doesn't wait for them.
+#if defined(_M_ARM64)
+    // Windows ARM64: hostInfo's hookFeatures were read at load, before the hooks went in. Read them
+    // again now, and set the cards' reasons from that, before any plugin starts.
+    {
+        JsScope js(1000);
+        call_cinder("hostReread", {});
+        json list = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
+        // (each entry on its own: a user's plugin file may have changed describe(), core/arm64_reasons.h)
+        const size_t left_out = arm64_reasons::each(list, [](const std::string& name, const std::string* why) {
+            cinder_plugin_set_arm64_off(name, why ? keep(*why) : nullptr);
+        });
+        if (left_out) vp_log("js: %zu of describe()'s entries are not plugins as expected, left out of the ARM64 reasons", left_out);
+    }
+#endif
     uint64_t t0 = plat::now_ms();
     vp_log("js: starting the plugins, %llu ms after they were loaded (Cinder's hooks went in meanwhile)",
            (unsigned long long)(t0 - g_loaded_ms));

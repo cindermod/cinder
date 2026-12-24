@@ -9,6 +9,7 @@ import shutil
 import build_coverage
 import handbook
 import milestones
+import seo
 from descriptions import NOTES
 
 HERE = Path(__file__).resolve().parent
@@ -212,12 +213,35 @@ def for_agents(output):
     (output / 'llms.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
 
 
+def plugin_notes(records):
+    # What each plugin says about privacy and security (docs/writing-plugins.md), in its own words. Only the texts: the
+    # hosts in `contacts` are for the tests. Fail on anything unfamiliar instead of leaving a note out.
+    names = {name.lower(): name for name, _, _ in records}
+    pattern = r'\{\s*text:\s*("(?:[^"\\\n]|\\.)*")\s*(?:,\s*contacts:\s*\[[^\]]*\]\s*)?,?\s*\}'
+    said = {}
+    for path in sorted(SOURCE.glob('*/index.*')):
+        if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
+            continue
+        plugin = names[plugin_key(path.parent)]
+        source = path.read_text(encoding='utf-8')
+        said[plugin] = {}
+        for field in ('privacy', 'security'):
+            lists = re.findall(rf'^ {{4}}{field}: \[(.*?)\],?$', source, re.M | re.S)
+            if len(lists) != 1 or re.sub(pattern, '', lists[0]).replace(',', '').strip():
+                raise ValueError(f'Check the {field} notes of {plugin}')
+            said[plugin][field] = [json.loads(text) for text in re.findall(pattern, lists[0])]
+    if set(said) != set(names.values()):
+        raise ValueError('Some plugins are missing their notes')
+    return said
+
+
 def build():
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
     shutil.copytree(HERE / 'static', OUTPUT / 'static')
     for file in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
+    seo.write(OUTPUT, HERE / 'generated', [name for name, mark, _ in table('Platforms') if mark in ('✅', '⚠️')])
     build_coverage.export_ratings(OUTPUT)
     for_agents(OUTPUT)
     plugins = catalog()
@@ -232,7 +256,7 @@ def build():
     authors, credited = plugin_authors(plugins)
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
-    for key, obj in [('content', data), ('chapters', docs), ('authors', authors),
+    for key, obj in [('content', data), ('chapters', docs), ('authors', authors), ('notes', plugin_notes(plugins)),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     print(f'{len(plugins)} plugins, progress dated {UPDATED}')
