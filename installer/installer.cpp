@@ -102,6 +102,10 @@ constexpr wchar_t kGateNote[] =
     L"change that. You can still use your regular Discord app if installed. "
     L"Client mods are against Discord's Terms of Service and can put your account at risk.";
 
+// Asked once, before the first install. The same words are in install.ps1, install.sh and CinderInstaller.swift
+// (tools/test_notes_question.py).
+constexpr wchar_t kNotesQuestion[] = L"Do you want to see privacy notes on plugins?";
+constexpr wchar_t kNotesText[] = L"Each plugin then says if it contacts another service, sends something about you or keeps data on this computer. You can change this later in Cinder's settings.";
 
 struct State {
     HWND wnd = nullptr;
@@ -115,6 +119,7 @@ struct State {
     std::wstring phoenix_version;        // "2.0.7"
     bool status_error = false, status_ok = false;
     bool access = true;       // let the user in where Discord shows "No Access" (launcher.json app_access)
+    bool notes_off = false;   // "No" to kNotesQuestion, for the install that runs
     // Whether Cinder can do that on this Discord. There is no checkbox for it on a "no"; the last choice
     // (on when there is none) still counts then. kUnknown: only the patcher can tell, while it builds.
     enum Can { kNo, kYes, kUnknown } can_access = kNo;
@@ -1260,6 +1265,26 @@ bool says_false(const std::wstring& path, const char* key) {
 // The "No Access" checkbox: the chosen channel's last choice, on when there is none.
 void read_access() { S.access = !says_false(cinder_home() + L"\\launcher.json", "app_access"); }
 
+// The first install, as far as privacy notes go: no Cinder in this channel, and no settings from an earlier one (or the copy that
+// the runtime keeps of the last good ones). All channels share that file. False when nobody can know which folder it is in.
+std::wstring settings_file() { return cinder_root() + L"\\settings.json"; }
+bool notes_unasked() {
+    return home_known() && env(L"CINDER_DATA_DIR").empty() && S.installed.empty() && !exists(settings_file()) && !exists(settings_file() + L".last-good.json");
+}
+// Only a "no" is written: without a setting Cinder shows them. Never over a file that is there by now, and when it can't be
+// written they show.
+void save_notes_off() {
+    if (!S.notes_off) return;
+    static const char text[] = "{\"plugins\":{\"Cinder\":{\"privacyNotes\":false}}}\n";
+    const std::wstring path = raw(settings_file());
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(f, text, sizeof text - 1, &wrote, nullptr) && wrote == sizeof text - 1 && FlushFileBuffers(f);
+    CloseHandle(f);
+    if (!ok) DeleteFileW(path.c_str());   // (made here just now)
+}
+
 namespace newest { std::wstring too_old(const std::wstring& own, const std::wstring& installed); }   // newest.h
 
 // Result text: prefix "!" marks an error, "+" a success.
@@ -1470,6 +1495,7 @@ std::wstring install_app(bool desktop) {
     for (const wchar_t* d : {L"app.prev", L"app.failed", L"app.new-2"}) old_copy_goes(home, d);   // (what can't go now stays until the next install)
     Entry update = home.find(L"update.json");
     if (!update.folder()) erase(home, update);
+    save_notes_off();
     restore_url_handler();
     bool awake = end_pause();   // (only now: the old files don't support that Discord)
     const uint8_t* script = nullptr;
@@ -2371,8 +2397,8 @@ void start(bool install) {
     }
     if (install && S.phoenix.empty()) {
         S.status = S.channel == 0
-                       ? L"Discord's new desktop app was not found. Install it for this Windows account, open it once, then restart this installer."
-                       : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app was not found. Install it for this Windows account, open it once, then restart this installer.";
+                       ? L"Discord's new desktop app was not found. If you have it, open it once and restart this installer. If not, cinder.inimi.dev/install shows how to get it together with Cinder."
+                       : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app was not found. If you have it, open it once and restart this installer. If not, cinder.inimi.dev/install shows how to get it together with Cinder.";
         S.status_error = true;
         InvalidateRect(S.wnd, nullptr, FALSE);
         return;
@@ -2411,6 +2437,9 @@ void start(bool install) {
                                    : L"Cinder is still getting Discord ready in the background.\n\nSelect OK to stop that and uninstall Cinder, or Cancel to let it finish.",
                     L"Cinder", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) != IDOK)
         return;
+    // (closing the box is not possible, and without an answer they show)
+    S.notes_off = install && notes_unasked() &&
+                  MessageBoxW(S.wnd, (std::wstring(kNotesQuestion) + L"\n\n" + kNotesText).c_str(), L"Cinder", MB_YESNO | MB_ICONQUESTION) == IDNO;
     if (!close_cinder_discord()) return;
     S.busy = true;
     S.pct = -1;

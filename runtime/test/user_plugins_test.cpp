@@ -453,6 +453,9 @@ int main() {
         const json twice = {{"security", {"Mine.", kUnchecked, kUnchecked}}, {"privacy", json::array()}};
         check("... and only once", plugin_notes::read(twice, true).security == List{"Mine."});
         check("an empty list says that there is nothing to say", plugin_notes::read(twice, true).privacy.empty());
+        const json unseen = {{"privacy", {"\xe2\xa0\x80", "\xe2\x80\x8b\n"}}, {"security", {"\xe2\x80\x8b" + std::string(kUnchecked), " Mine.\n"}}};
+        check("a note of invisible signs is none, and doesn't hide that the plugin says nothing", plugin_notes::read(unseen, true).privacy == List{kSilent} && plugin_notes::read(unseen, false).privacy.empty());
+        check("... nor does one make Cinder's own line another", plugin_notes::read(unseen, true).security == List{"Mine."});
         check("no list, or no text in it, says nothing", plugin_notes::read(json::object(), true).privacy == List{kSilent} &&
               plugin_notes::read(json::parse(R"({"privacy": [5]})"), true).privacy == List{kSilent} && plugin_notes::read(json::parse(R"({"privacy": "x"})"), true).privacy == List{kSilent});
         check("one of Cinder's own gets neither", !plugin_notes::read(json::object(), false).unchecked && plugin_notes::read(json::object(), false).privacy.empty());

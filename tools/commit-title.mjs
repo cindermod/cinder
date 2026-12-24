@@ -131,7 +131,6 @@ const HELP = `Commit titles: "type(scope): subject" (Conventional Commits).
   plugin work: plugin(PluginName): subject   e.g. plugin(ShowAllMessageButtons): show the delete button
   other scopes are lowercase and optional: fix(mac): ..., feat(installer): ..., docs: ...
   breaking change: feat(core)!: ...
-A big step for users can have a last line for the website: X-Milestone: Themes work on Linux.
 See CONTRIBUTING.md.
 `;
 

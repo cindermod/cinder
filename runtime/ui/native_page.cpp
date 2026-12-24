@@ -2175,12 +2175,12 @@ void credits_line(DivBuf& parent, uint32_t text) {
     int64_t hover = g_link_hover.load();
     for (size_t i = 0; i < kCreditCount; i++) {
         if (i) add_label(row, i + 1 == kCreditCount ? " and " : ", ", 14, 0, text);
-#ifdef __linux__
-        // No press listener for plain text checked on Linux: Phoenix's ghost button instead.
+#if defined(__linux__) || defined(_M_ARM64)
+        // Phoenix's ghost button instead: plain text gets no press listener on Linux (none was
+        // checked there) or on Windows ARM64 (click_actions isn't installed there yet).
         add_button(row, pooled(std::string("cinder-credit-") + kCredits[i].name), kCredits[i].name,
                    action(K_MODAL, i, M_CREDIT), {BV_GHOST, BS_SMALL, -1});
-        continue;
-#endif
+#else
         DivBuf link;
         column(link, 0);
         add_text(link, kCredits[i].name);
@@ -2189,7 +2189,9 @@ void credits_line(DivBuf& parent, uint32_t text) {
         ui_inject_add_hover(link.b, kPressTag | i);
         if (uint8_t* S = style_of(link)) S[kCursor] = 5;   // pointer
         add_div(row, link);
+#endif
     }
+    (void)hover;   // (Linux and Windows ARM64: the button shows it)
     add_div(parent, row);
 }
 
@@ -2503,8 +2505,8 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
             const uint64_t link = p.author_ids[k] ? author_link(i, k) : 0;
             if (!link) add_label(row, p.authors[k], 14, 0, g_look.muted);
             else {
-#ifdef __linux__
-                // (as credits_line)
+#if defined(__linux__) || defined(_M_ARM64)
+                // (as credits_line: a button where plain text gets no press listener)
                 add_button(row, pooled("cinder-author-" + std::to_string(i) + "-" + std::to_string(k)), p.authors[k], action(K_AUTHOR, i, k), {BV_GHOST, BS_SMALL, -1});
 #else
                 DivBuf name;
@@ -2521,7 +2523,7 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
         }
         add_div(parent, row);
     }
-    (void)hover;   // (Linux: the button shows it)
+    (void)hover;   // (Linux and Windows ARM64: the button shows it)
     if (p.more_authors) add_label(parent, pooled("and " + std::to_string(p.more_authors) + " more"), 14, 0, g_look.muted);
     if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
 }

@@ -48,7 +48,7 @@ IN_USE_TRIES = 5     # EXIT_IN_USE this often in a row without an open Discord: 
 IN_USE_EVERY = 6 * 3600
 BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, never half an hour)
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
-EXIT_IN_USE = 8      # --build-only (buildinfo.IN_USE): Discord ran from the old build, so the new one could not take its place; try again
+EXIT_IN_USE = 8      # --build-only (buildinfo.IN_USE): Discord ran from the old build, or launcher.json could not be read; try again
 OS_ARCH = ("windows", "x86_64")
 ARM = ("windows", "aarch64")   # as install/make_manifest.py names it
 MODES = ("notify", "auto", "off")   # the first is the default
@@ -104,6 +104,32 @@ def read_json(path):
         with open(path, encoding="utf-8-sig") as f:   # (an editor may have added the mark: still a whole file)
             v = json.load(f)
     except (OSError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+class SettingsUnreadable(PermissionError):
+    """Windows refuses to have a file with settings read, also after some tries: nobody knows what it says."""
+
+
+def read_patiently(path):
+    """What a json file holds. Windows can refuse the read while another program has the file or just replaces it: tried
+    again for a second, then SettingsUnreadable. FileNotFoundError or ValueError when it is missing or malformed."""
+    for more in range(20)[::-1]:
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                return json.load(f)
+        except PermissionError as e:
+            if not more:
+                raise SettingsUnreadable(e.errno, e.strerror, str(path)) from e
+            time.sleep(0.05)
+
+
+def read_settings(path):
+    """read_json for a file whose settings decide something: SettingsUnreadable instead of an empty answer."""
+    try:
+        v = read_patiently(path)
+    except (FileNotFoundError, ValueError):
         return {}
     return v if isinstance(v, dict) else {}
 
@@ -887,6 +913,11 @@ def _stage_entry(name):
     return name.endswith((".new", ".old")) and bool(VERSION_RE.fullmatch(name[:-4]))
 
 
+def _mounted_in(path):
+    # (On Windows a mounted disk is a kind of link: _is_link knows it, and rmtree doesn't go into one.)
+    return os.name != "nt" and buildinfo.mounted_in(path)
+
+
 def _clear(paths, path):
     """Deletes one of Cinder's own folders in updates, as another one takes its name. OSError when updates is a link (nothing
     is deleted behind one) or somebody has put a copy of Discord's app in that folder (install.ps1 -Dir)."""
@@ -895,6 +926,8 @@ def _clear(paths, path):
     found = _discord_in(path)
     if found:
         raise OSError(f"A copy of Discord's app is, or may be, in {found}. Move it somewhere else, then update again.")
+    if os.path.lexists(path) and _mounted_in(path):
+        raise OSError(f"Another disk is, or may be, mounted in {path}. Unmount it, then update again.")
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -913,7 +946,7 @@ def _prune_stages(paths, keep):
     keep = {os.path.normcase(v) for v in keep if isinstance(v, str)}
     for name in os.listdir(paths.updates):
         path = os.path.join(paths.updates, name)
-        if _stage_entry(name) and os.path.normcase(name) not in keep and not _is_link(path) and not _discord_in(path):
+        if _stage_entry(name) and os.path.normcase(name) not in keep and not _is_link(path) and not _discord_in(path) and not _mounted_in(path):
             shutil.rmtree(path, ignore_errors=True)
 
 
@@ -1790,8 +1823,9 @@ def set_installed(paths, build):
 
 def unpause(paths, s, st):
     """launcher.json "paused" (Cinder waits for a release that supports this Discord build) goes when
-    the release being installed lists that build. Returns the value removed (for repause), or None."""
-    cfg = read_json(paths.config)
+    the release being installed lists that build. Returns the value removed (for repause), or None. OSError when
+    the settings can't be read: the release is put back then, and tried again later, instead of leaving Cinder paused."""
+    cfg = read_settings(paths.config)
     raw = cfg.get("paused")
     p = str(raw or "").removeprefix("phoenix-")
     listed = p in (s.get("discord_builds") or [])
@@ -1854,8 +1888,8 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
     The patch's exit code says why it failed: EXIT_REPORTED (the patcher's own record for these
     inputs) gives this release up for this Discord build; anything else (a file in use, out of
     memory, a timeout) rolls back, keeps it staged and tries again after RETRY_EVERY, at most
-    APPLY_TRIES times. EXIT_IN_USE (Discord was opened meanwhile) rolls back too, but is not one of
-    those tries: it goes in when Discord closes. Whatever happens, app\\ is there and a watcher starts at the end."""
+    APPLY_TRIES times. EXIT_IN_USE (Discord was opened meanwhile, or the settings can't be read) rolls back too, but is
+    not one of those tries: it goes in when Discord closes, or later. Whatever happens, app\\ is there and a watcher starts at the end."""
     if wait:
         wait()
     app_exe = os.path.join(paths.app, "Cinder.exe")
@@ -1941,6 +1975,9 @@ def _apply(paths, version, run, procs, discord_build):
         rc = run([app_exe, "--build-only"])
         if rc == 0 and not os.path.isfile(app_exe):   # (moved away by something else meanwhile)
             raise FileNotFoundError(f"{app_exe} is gone")
+    except SettingsUnreadable as e:   # (unpause)
+        _warn("launcher.json can't be read: %s", e)
+        rc = EXIT_IN_USE
     except Exception as e:   # the patch's own process could not run, or ran too long
         _warn("--build-only: %s", e)
         rc = -1
@@ -1994,8 +2031,8 @@ def _apply(paths, version, run, procs, discord_build):
                 st.pop(k, None)
         elif rc == EXIT_IN_USE:
             final = False
-            why = f"Discord was opened while Cinder {version} was being installed. " + (
-                "Cinder installs it when you close Discord." if opened else "Cinder will try again later.")
+            why = (f"Discord was opened while Cinder {version} was being installed. Cinder installs it when you close Discord." if opened
+                   else f"Cinder {version} could not be installed yet, because a file it needs was in use. Cinder will try again later.")
             last.update(result="retry", why=why)
             st.update(state="staged", current=installed_build(paths), error=why, last=last)
             if not opened:   # closed again, or something else has it open: tick would come back at once, each time
@@ -2004,7 +2041,7 @@ def _apply(paths, version, run, procs, discord_build):
                 st["in_use"] = {"version": version, "count": n}
                 hold_off(st, version, every=RETRY_EVERY if n < IN_USE_TRIES else IN_USE_EVERY)
                 if n == IN_USE_TRIES:
-                    _warn("the old build was in use %d times in a row without an open Discord: from now on Cinder %s is tried every %d hours",
+                    _warn("a file was in use %d times in a row without an open Discord: from now on Cinder %s is tried every %d hours",
                           n, version, IN_USE_EVERY // 3600)
         else:
             final = False
