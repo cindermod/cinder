@@ -24,7 +24,7 @@ You can also build it from source if you have access to Phoenix, and
 
 | Build from source | What works today |
 | --- | --- |
-| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. |
+| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. Themes work. |
 | [Linux x86-64](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Message decorations and slash commands are missing. |
 | [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
@@ -69,8 +69,8 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 - **SendTimestamps** lets you pick a time once. Each reader sees it in their own time zone.
 - **FavoriteEmojiFirst** puts your favorites at the top when you type `:`.
 
-On Windows and Linux, try [a small JSON theme](docs/themes.md) and switch it on
-in **Cinder Settings → Themes**.
+On Windows and Linux, try [a small JSON theme](docs/themes.md). In **Cinder Settings → Themes**, choose
+**Open Themes Folder**, put the file there, choose **Reload Themes** and switch it on.
 
 The [progress table](PROGRESS.md) covers 202 plugins and features. It counts 87 as done,
 9 built into Cinder and 51 with partial support. These ratings refer to Windows unless a row says otherwise.
