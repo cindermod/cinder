@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -906,6 +907,12 @@ def test_revocation(monkeypatch):
     monkeypatch.setattr(mapapply, "REVOKED_MAPS", {sha(mapapply.signing_bytes(m))})
     with pytest.raises(mapapply.MapError, match="revoked"):
         mapapply.check_map(m, EXPECT, PUB)
+
+
+def test_the_revoked_maps_are_named_whole():
+    """A checksum with a missing or a capital letter would never match, and nothing would say so."""
+    assert len(mapapply.REVOKED_MAPS) == 2
+    assert all(re.fullmatch("[0-9a-f]{64}", h) for h in mapapply.REVOKED_MAPS)
 
 
 def test_destination_escape_is_refused_before_any_writes(tmp_path):
