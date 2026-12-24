@@ -25,7 +25,9 @@
 // keeps its notices itself (g_notes) and looks at a slot when Discord looks it up: an empty one gets the notice that belongs
 // there (back), one with a notice of Discord's is left alone. A notice ends when the user closes it, when it is taken
 // back (notice_clear), or when Discord goes on emptying a slot right after Cinder filled it (lost()).
-// Each account has its slot: which notice may be in which one says NoticeStay.
+// Each account has its slot, as far as Cinder knows: which notice may be in which one says NoticeStay. A scope's numbers are no
+// account ids (2.0.101989), so whose it is, is learnt while one account is connected (learn()). Until then, and also when all
+// accounts turn out to share one scope, a notice about one account waits once there was a second one.
 #include "core/js.h"
 #include "core/notice.h"
 #include "core/smolstr.h"
@@ -82,6 +84,8 @@ struct Note {
     bool again = false;          // said once more, before it ended: stays closed where it was closed, but for the bar that is up
     bool bound = false;          // this_account: in the bar of scope (a, b)
     uint64_t a = 0, b = 0;
+    uint64_t near_at = 0;        // when a bar it belongs in was last looked up
+    bool hidden = false;         // ... long ago, while others are: the listener was told
     // Each is in the log once, so that it says why a notice wasn't seen:
     bool put = false, drawn = false, said_other = false, said_account = false;
 };
@@ -93,6 +97,9 @@ std::atomic<bool> g_pending{false};
 // UI thread only:
 struct Slot {
     uint64_t a = 0, b = 0;       // the account scope
+    uint64_t account = 0;        // whose it is, 0: not known
+    bool met = false;            // looked up while somebody was connected
+    bool said_open = false;      // the log has why it isn't known
     uint64_t id = 0;             // Cinder's notice in it (0: none / not ours)
     uint64_t closed = 0;         // each_account: the notice that was closed here
     uint64_t put_at = 0;         // when a notice was last put here
@@ -101,7 +108,7 @@ struct Slot {
     int said = 0;                // lines in the log about that
 };
 std::deque<Slot> g_slots;        // one per account scope Cinder had something to do with
-bool g_scope_is_account = false; // one of a scope's numbers was the id of a connected account
+AccountsUp g_up{};               // the accounts at this lookup
 thread_local bool t_busy = false;
 thread_local uint64_t t_rendering = 0;   // id of the notice being drawn
 NoticeListener g_listener;
@@ -162,13 +169,39 @@ void take_out(void* app) {
     }
 }
 
+// The only account that is connected has this scope, unless that is in doubt: it has another one already (this one is then
+// the bar of an account that is about to sign in), or a second scope waits for its account too. What is learnt stays.
+void learn(Slot& s) {
+    if (!g_up.any) return;
+    s.met = true;
+    if (!g_up.only || s.account) return;
+    for (const Slot& x : g_slots) {
+        if (&x == &s || (x.account ? x.account != g_up.only : !x.met)) continue;
+        if (!s.said_open) vp_log("notice: whose bar this is stays open, %s", x.account ? "the account that is connected has one already" : "another one's isn't known either");
+        s.said_open = true;
+        return;
+    }
+    s.account = g_up.only;
+    vp_log("notice: it is known now whose bar this is");
+}
+// Whether two accounts were seen with a scope each: they don't share one.
+bool scopes_differ() {
+    uint64_t one = 0;
+    for (const Slot& s : g_slots) {
+        if (s.account && one && s.account != one) return true;
+        if (s.account) one = s.account;
+    }
+    return false;
+}
+
 // (g_mu held) Whether a notice may be in this account's bar.
 bool belongs(const Note& n, const Slot& s) {
     if (n.stay == NoticeStay::each_account) return n.fresh || s.closed != n.id;
     if (n.stay == NoticeStay::any_account) return true;
-    if (n.account && (n.account == s.a || n.account == s.b)) return true;
-    if (n.account && g_scope_is_account) return false;   // another account's bar
-    return !n.bound || (n.a == s.a && n.b == s.b);
+    if (n.account && g_up.only && n.account != g_up.only) return false;   // its account isn't there
+    if (g_up.several) return n.account && n.account == s.account && (n.account == g_up.only || scopes_differ());
+    // One account so far. While that isn't sure, a notice stays where it is, and one that is in no bar yet waits.
+    return (!n.bound && !g_up.unsure) || (n.bound && n.a == s.a && n.b == s.b);
 }
 Note* find_note(uint64_t id) {   // (g_mu held)
     for (Note& n : g_notes) if (n.id == id) return &n;
@@ -213,6 +246,27 @@ bool lost(Slot& s, uint64_t now) {
     return false;
 }
 
+// Slots are looked up, but for kHiddenMs none that the notice belongs in: another account is up. It stays, and the next
+// ones needn't wait for it.
+constexpr uint64_t kHiddenMs = 3000;
+void tell_hidden(const Slot& s, uint64_t now) {
+    std::vector<uint64_t> tell;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (Note& n : g_notes) {
+            if (!n.near_at || belongs(n, s)) n.near_at = now;
+            else if (!n.hidden && now - n.near_at > kHiddenMs) {
+                n.hidden = true;
+                tell.push_back(n.id);
+            }
+        }
+    }
+    for (uint64_t id : tell) {
+        vp_log("notice: #%llu is for an account that isn't up, the next ones don't wait for it", (unsigned long long)id);
+        if (g_listener) g_listener(id, "hidden");
+    }
+}
+
 // Why a notice that was in no slot yet doesn't come into this one.
 void say_waiting(const Slot& s, bool discords) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -223,7 +277,7 @@ void say_waiting(const Slot& s, bool discords) {
             vp_log("notice: #%llu waits, a notice of Discord's is up", (unsigned long long)n.id);
         } else if (!discords && !n.said_account && !belongs(n, s)) {
             n.said_account = true;
-            vp_log("notice: #%llu waits, it isn't for the account of this bar", (unsigned long long)n.id);
+            vp_log("notice: #%llu waits, it isn't for the account of this bar, or whose bar this is isn't known", (unsigned long long)n.id);
         }
     }
 }
@@ -240,6 +294,9 @@ void say_drawn(uint64_t id) {
 void looked_up(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
     Slot& s = slot_of(a, b);
     const uint64_t now = GetTickCount64();
+    g_up = cinder_js_accounts_up();
+    learn(s);
+    tell_hidden(s, now);
     if (what == Holds::other) {   // Discord's own: Cinder's waits until the bar is free
         s.id = 0;
         s.next_at = 0;
@@ -254,7 +311,6 @@ void looked_up(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
         }
     }
     if (what == Holds::ours) s.id = id;
-    if (!g_scope_is_account) g_scope_is_account = cinder_js_account_connected(a) || cinder_js_account_connected(b);
     say_waiting(s, false);
     Note n{};
     {
