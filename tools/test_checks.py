@@ -232,7 +232,10 @@ def test_the_dry_runs_of_the_installer(monkeypatch, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("code, says, red", [(0, "3 passed in 0.1s", False), (0, "2 skipped in 0.1s", True), (5, "1 skipped in 0.1s", True),
-                                             (5, "no tests ran in 0.1s", True), (0, "1 passed, 2 skipped in 0.1s", False), (1, "1 failed, 1 passed in 1s", True)])
+                                             (5, "no tests ran in 0.1s", True), (0, "1 passed, 2 skipped in 0.1s", False), (1, "1 failed, 1 passed in 1s", True),
+                                             (0, "3 passed in 7.72s\ncould not delete the tests' folder x", False),
+                                             (0, "== 3 passed, 1 warning in 67.72s (0:01:07) ==\nx", False),
+                                             (0, "2 skipped in 0.1s\ncould not delete the tests' folder x", True)])
 def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
     monkeypatch.setattr(checks, "commands", lambda kind, tests: [(t, [sys.executable, "-c", f"print({says!r}); raise SystemExit({code})"], None) for t in tests])
     bad, not_run = checks.run(["tools/test_version.py"], 1)
