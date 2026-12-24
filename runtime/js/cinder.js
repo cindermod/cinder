@@ -206,7 +206,9 @@
     //   and has every plugin's C++.
     // hostInfo().off: what this version of Discord broke, turned off until Cinder is updated
     // (core/broken.h): { plugins: { name: why }, features: { name: why } }. Those features are "missing".
-    let hostInfo = null, listedStates = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map();
+    // hookStates: a desktop core whose hooks into Phoenix come one part at a time (Windows ARM64,
+    // core/js.cpp n_host_info "hookFeatures") says which features that need one run here.
+    let hostInfo = null, listedStates = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map(), hookStates = false;
     const whyMap = v => new Map(v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v).filter(([, why]) => typeof why === "string") : []);
     function deepFreeze(v) {
         if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
@@ -233,6 +235,9 @@
             try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
             featureState["message.cancel"] = on ? "yes" : "no";
         }
+        const hooks = !listedStates && info?.hookFeatures;
+        hookStates = !!hooks && typeof hooks === "object" && !Array.isArray(hooks);
+        if (hookStates) for (const [f, on] of Object.entries(hooks)) if (f in featureState && on !== true) featureState[f] = "no";
     }
     readHost();
     const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
@@ -324,6 +329,9 @@
     function hostUsable(p) {
         if (offPlugins.has(p.name) && !requiredOf(p)) return false;
         if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        // A plugin that protects something (definePlugin({ protects })) must not look as if it did
+        // where one of its ways in is missing (a core whose hooks come part by part): off, with why.
+        if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f))) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
         return !entries.length || entries.some(hostHas);
@@ -350,6 +358,8 @@
         for (const state of ["no", "missing"]) {
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
+        if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f)))
+            lines.push(`Off here: it protects ${p.protects}, and not all of what it needs for that is in on this platform yet`);
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
         // (what a message check doesn't reach, anywhere: MessageEvents "forum posts and slash commands")
         if (p.protects && p.onBeforeMessageSend)
@@ -2627,6 +2637,12 @@
             readHost();
             addStandIns();
             globalThis.__cinder.sync();
+        },
+        // The same without starting or stopping anything: for a core that reads hostInfo again
+        // just before it starts the plugins itself (Windows ARM64, once its hooks are in).
+        hostReread() {
+            readHost();
+            addStandIns();
         },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its

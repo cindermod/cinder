@@ -1,7 +1,8 @@
 import { SiteText } from '../../components/Site';
 import content from '../../generated/content.json';
 
-export const metadata = { title: 'Desktop guide' };
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/guide');
 
 export default function Guide() {
   return (
