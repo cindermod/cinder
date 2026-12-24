@@ -19,6 +19,8 @@ export default definePlugin({
     name: "ByteCount",
     description: "Log the UTF-8 byte count of outgoing text",
     authors: [{ name: "You", id: 0n }],
+    privacy: [],
+    security: [],
     onBeforeMessageSend(_, msg) {
         console.log("UTF-8 bytes", measure(msg.content ?? ""));
     }

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import typing
 
 import pytest
 
@@ -72,19 +73,20 @@ MADE = 1_800_000_000          # when Discord made the build that is there, and a
 DAY = 86400
 
 
-def dated(tmp_path, days, made=MADE, late="", built="", **given):
+def dated(tmp_path, days, made=MADE, late="", built: object = "", **given):
     """build() with a Discord made on MADE, on that day plus days."""
     commit = "c0d81041bf775f11344619a0a49b349730ca8673"
     text = f"\0discord-desktop-phoenix@2.0.20270115080000.105+g{commit[:7]}{made}000{commit}" + (f"{made}07e1" if not late else late)
     (tmp_path / "discord").write_bytes(b"\x7fELF" + text.encode() + b"\0")
     if built:
         given["tail"] = 'sed -i "/^phoenix/s/\\$/\t' + str(built) + '/" man\n' + given.get("tail", "do_install")
-    return build(tmp_path, phx=str(tmp_path / "discord"), dry_run="1", CINDER_TEST_NOW=str(int(MADE + days * DAY)),
-                 **({"phx_version": "2.0.200", "installed_version": "0.9.0+new"} | given))
+    values: typing.Dict[str, typing.Any] = {"phx": str(tmp_path / "discord"), "dry_run": "1", "CINDER_TEST_NOW": int(MADE + days * DAY),
+                                            "phx_version": "2.0.200", "installed_version": "0.9.0+new", **given}
+    return build(tmp_path, **values)
 
 
 def test_stable_is_looked_for_once_the_app_is_about_to_end(tmp_path):
-    new = {"latest": {"stable": "2.0.250"}}
+    new: typing.Dict[str, typing.Any] = {"latest": {"stable": "2.0.250"}}
     assert dated(tmp_path, 10, **new) == ("Up to date", [])
     for days in (11.5, 14.5):
         assert dated(tmp_path, days, **new)[0] == "2.0.250 stable", days
@@ -95,6 +97,16 @@ def test_stable_is_looked_for_once_the_app_is_about_to_end(tmp_path):
     (tmp_path / "asked").unlink()
     assert dated(tmp_path, 14.5, os_="macos", **new) == ("Up to date", [])
     assert dated(tmp_path, 14.5, phx_owned="", phx_channel="", **new) == ("Up to date", [])
+
+
+def test_an_install_over_an_app_that_is_about_to_end_gets_a_new_one(tmp_path):
+    def again(days, action="install", latest="2.0.250", **kw):
+        return dated(tmp_path, days, action=action, latest={"stable": latest, "ptb": "2.0.300"}, **kw)[0]
+    assert "2.0.250 stable" in again(14.5) and "2.0.250 stable" in again(11.5)
+    assert "2.0.300 ptb" in again(14.5, phx_channel="ptb")
+    for kept in (again(10), again(14.5, latest="2.0.200"), again(14.5, latest="2.0.150"), again(14.5, action="repair"),
+                 again(14.5, phx_owned="", phx_channel="")):
+        assert "2.0." not in kept, kept
 
 
 def test_it_says_until_when_the_app_works(tmp_path):
@@ -115,8 +127,8 @@ def test_a_discord_in_discords_own_install_never_ends(tmp_path, folder, ends):
 
 
 def test_a_new_install_never_gets_a_build_that_is_about_to_end(tmp_path):
-    first = {"action": "install", "phx_owned": "", "phx_version": "", "phx_channel": "", "latest": {"stable": "2.0.250", "ptb": "2.0.300"},
-             "tail": "phx=; do_install"}
+    first: typing.Dict[str, typing.Any] = {"action": "install", "phx_owned": "", "phx_version": "", "phx_channel": "",
+                                           "latest": {"stable": "2.0.250", "ptb": "2.0.300"}, "tail": "phx=; do_install"}
     for days, want in ((1, "2.0.200 pinned"), (11.5, "2.0.250 stable"), (15, "2.0.250 stable")):
         assert dated(tmp_path, days, built=MADE, **first)[0] == want, days
     (tmp_path / "latest-of-stable").unlink()                      # Discord doesn't answer for stable: the pin while it works

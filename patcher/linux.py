@@ -1166,7 +1166,8 @@ if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-
    [ $rc = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"
 fi
 # The same check looks after Discord's own end (linux_discord.py): also at every start once this build has ended.
-fresh() {{ [ -n "$(find "$data/$1" -mmin -{check_mins} 2>/dev/null)" ]; }}
+# (A file from the future was written while the clock was wrong: not fresh.)
+fresh() {{ age=$(($(date +%s) - $(stat -Lc %Y "$data/$1" 2>/dev/null || echo 0))); [ $age -ge 0 ] && [ $age -lt {check_every} ]; }}
 check_due() {{
    {{ [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || ! fresh update.json; }}; }} || ! fresh discord.json
 }}
@@ -1453,7 +1454,7 @@ def write_launcher(conf, root):
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), clean=q(os.path.join(os.path.dirname(conf["cli"]), "buildinfo.py")), phoenix=q(conf["phoenix"]),
                            runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK,
-                           relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60, look_every=LOOK_EVERY)
+                           relaunch=EXIT_RELAUNCH, check_every=CHECK_EVERY, look_every=LOOK_EVERY)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
     put_file(launcher, body, 0o755)

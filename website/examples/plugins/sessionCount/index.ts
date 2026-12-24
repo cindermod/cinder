@@ -8,6 +8,8 @@ export default definePlugin({
     name: "SessionCount",
     description: "Count non-bot message events per channel",
     authors: [{ name: "You", id: 0n }],
+    privacy: [],
+    security: [],
 
     flux: {
         MESSAGE_CREATE({ channelId, message }) {

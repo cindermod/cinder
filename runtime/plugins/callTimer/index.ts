@@ -57,6 +57,8 @@ export default definePlugin({
     name: "CallTimer",
     description: "Adds a timer to vcs",
     authors: [Devs.Ven],
+    privacy: [],
+    security: [],
     settings,
 
     contextMenus: {

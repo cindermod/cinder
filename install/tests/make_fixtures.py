@@ -142,7 +142,8 @@ def main(out=None):
         url, sha, size = pins[PINNED]
         compat[osarch] = {"pin": PINNED, "builds": {
             PINNED: {"status": "partial" if osarch.startswith("windows") else "ok", "cinder": "0.8.0",
-                     "gate": False, "url": url, "sha256": sha, "size": size}}}
+                     "gate": False, "url": url, "sha256": sha, "size": size,
+                     **({"built": int(time.time()) - 86400} if osarch.startswith("linux") else {})}}}   # (Discord stops a build after 14 days)
         if osarch.startswith("windows"):
             del compat[osarch]["builds"][PINNED]["gate"]   # not known, as in install/compat.json
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
@@ -152,8 +153,6 @@ def main(out=None):
             write(os.path.join(fix, surl[len("https://"):]), pkg)
             compat[osarch]["builds"][SUPPORTED] = {"status": "ok", "cinder": "0.8.0", "gate": False, "url": surl,
                 "sha256": make_manifest.sha256_file(os.path.join(fix, surl[len("https://"):])), "size": len(pkg)}
-        if osarch.startswith("linux"):   # made a day ago: Discord stops a build after 14
-            compat[osarch]["builds"][PINNED]["built"] = int(time.time()) - 86400
         if osarch == "linux-x86_64":   # the Phoenix of home-linux-paused (its release id)
             compat[osarch]["builds"][PAUSED_BUILD] = {"status": "ok", "cinder": "0.8.0", "gate": False}
         for ch in ("stable", "ptb", "canary"):

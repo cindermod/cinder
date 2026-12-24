@@ -131,6 +131,11 @@ export default definePlugin({
     description: "Open links in their respective apps instead of your browser",
     tags: ["Utility"],
     authors: [Devs.Ven, Devs.surgedevs],
+    privacy: [
+        { text: "Asks Spotify or Steam where a short link leads when you open it.",
+          contacts: ["spotify.link", "s.team"] },
+    ],
+    security: [],
     settings: pluginSettings,
 
     onOpenLink(url: string) {

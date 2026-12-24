@@ -48,6 +48,7 @@ LOCK = "discord.lock"
 END = "discord-end"          # <data>/runtime/: when the installed build ends (epoch), for the launcher script
 MARKER = ".cinder-phoenix"   # install.sh's: version, channel
 READY, SWAPPING, TRIAL = "ready", "swapping", "trial"
+NO_NEWER = "there is no newer Discord yet"
 
 _log = LU._log
 
@@ -141,6 +142,11 @@ def save(root, st):
 
 def lock(root, timeout=0):
     return U.file_lock(os.path.join(root, LOCK), timeout=timeout)
+
+
+def _lately(at, now, secs):
+    """Said or asked less than secs ago. A time that is still to come is from a clock that was wrong: it doesn't count."""
+    return 0 <= now - (at or 0) < secs
 
 
 def _again_in(root, secs):
@@ -249,7 +255,8 @@ def _builds(info):
 def names_of(root, lx, info, binary, folder):
     """What a compat entry may call this Discord: its version, which only a copy Cinder downloaded tells, and the id
     install.sh linux_phoenix_build reads from the binary."""
-    names = [marker(folder)[0]] if folder else []
+    found = marker(folder) if folder else None
+    names = [found[0]] if found else []
     names.append(lx.phoenix_release(binary))
     if any(str(e.get("release")).startswith("sha256-") for e in _builds(info).values()):
         names.append("sha256-" + lx.phoenix_sha256(binary, root)[:12])
@@ -405,19 +412,22 @@ sys.exit(0 if d.is_finished() else "the brotli stream ends early")"""
 NODE_UNBROTLI = "process.stdin.pipe(require('zlib').createBrotliDecompress()).pipe(process.stdout)"
 
 
+def _quiet(cmd, timeout=None):
+    return subprocess.call(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+
+
 def decoder(folder):
     """The command that undoes brotli, as install.sh picks it; last a Python venv with the brotli module (from the internet)."""
     if shutil.which("brotli"):
         return ["brotli", "-dc"]
     if shutil.which("node"):
         return ["node", "-e", NODE_UNBROTLI]
-    quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    if subprocess.call([sys.executable, "-c", "import brotli"], **quiet) == 0:
+    if _quiet([sys.executable, "-c", "import brotli"]) == 0:
         return [sys.executable, "-c", PY_UNBROTLI]
     venv = beside(folder, ".venv")
     py = os.path.join(venv, "bin", "python")
     for cmd in ([sys.executable, "-m", "venv", venv], [py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "brotli"]):
-        if subprocess.call(cmd, **quiet) != 0:
+        if _quiet(cmd) != 0:
             raise OSError("Discord's package can't be unpacked: install the program brotli")
     return [py, "-c", PY_UNBROTLI]
 
@@ -436,8 +446,10 @@ def unpack(package, folder, dest):
     limit = os.path.getsize(package) * 3 * UNPACKED
     with open(package, "rb") as f:
         p = subprocess.Popen(decoder(folder), stdin=f, stdout=subprocess.PIPE)
+    tar = p.stdout
+    assert tar
     try:
-        with tarfile.open(fileobj=p.stdout, mode="r|") as t:
+        with tarfile.open(fileobj=tar, mode="r|") as t:
             for m in t:
                 name = m.name[2:] if m.name.startswith("./") else m.name
                 if not name.startswith("files/") or not name[6:].strip("/"):
@@ -450,7 +462,9 @@ def unpack(package, folder, dest):
                     limit -= m.size
                     if limit < 0:
                         raise ValueError("Discord's package unpacks to far more than it should")
-                    with t.extractfile(m) as src, open(path, "xb") as out:
+                    src = t.extractfile(m)
+                    assert src
+                    with src, open(path, "xb") as out:
                         shutil.copyfileobj(src, out, 1 << 20)
                         out.flush()
                         os.fsync(out.fileno())
@@ -460,12 +474,12 @@ def unpack(package, folder, dest):
                     os.symlink(m.linkname, path)
                 else:
                     raise ValueError(f"Discord's package has something that is no file: {name[:200]}")
-        while p.stdout.read(1 << 20):   # (what tar doesn't read, or the decoder would stop on a closed pipe)
+        while tar.read(1 << 20):   # (what tar doesn't read, or the decoder would stop on a closed pipe)
             pass
     except tarfile.TarError as e:
         raise ValueError(f"Discord's package can't be read ({e})")
     finally:
-        p.stdout.close()
+        tar.close()
         rc = p.wait()
     if rc != 0:
         raise ValueError(f"Discord's package can't be read (the decoder ended with {rc})")
@@ -552,18 +566,19 @@ def ask(title, body, yes):
     """True for a yes, False for a no or no answer, None when there is nothing to ask with."""
     if not _screen():
         return None
-    quiet = {"stdin": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": ASK_SECS + 60}
     text = f"{title}\n\n{body}"
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-        if shutil.which("zenity"):
-            return subprocess.call(["zenity", "--question", "--title=Cinder", "--width=420", "--no-markup", f"--ok-label={yes}",
-                                    "--cancel-label=Not now", f"--timeout={ASK_SECS}", f"--text={text}"],
-                                   stdout=subprocess.DEVNULL, **quiet) == 0
-        if shutil.which("kdialog"):
-            return subprocess.call(["kdialog", "--title", "Cinder", "--yes-label", yes, "--no-label", "Not now", "--yesno", text],
-                                   stdout=subprocess.DEVNULL, **quiet) == 0
-        return None
-    return False
+    for cmd in (["zenity", "--question", "--title=Cinder", "--width=420", "--no-markup", f"--ok-label={yes}",
+                 "--cancel-label=Not now", f"--timeout={ASK_SECS}", f"--text={text}"],
+                ["kdialog", "--title", "Cinder", "--yes-label", yes, "--no-label", "Not now", "--yesno", text]):
+        if shutil.which(cmd[0]):
+            with contextlib.suppress(OSError):
+                try:
+                    rc = _quiet(cmd, ASK_SECS + 60)
+                except subprocess.TimeoutExpired:
+                    return False
+                if rc in (0, 1, 5):   # (yes, no, no answer in time; anything else: the window never opened)
+                    return rc == 0
+    return None
 
 
 def _warning(end, now):
@@ -599,6 +614,7 @@ def _refresh(root, lx, opener, now, say, question):
         end = end_of(binary, st)
         write_end(root, end)
         folder = own_folder(root, lx, binary)
+        there = marker(folder) if folder else None
         info, mode = release_info(root), U.mode_of(LU.config(U.Paths(root)))
         mind_pause(root, lx, info, binary, folder, say)
         if st.get("state") == TRIAL and folder and running_for(folder) >= lx.CRASH_SECS:
@@ -608,13 +624,13 @@ def _refresh(root, lx, opener, now, say, question):
         if st.get("state") == TRIAL and folder and left is not None and left > WARN:   # (the old one is still needed)
             save(root, st)
             return 0
-        if not folder or mode == "off":
-            _forget(st, folder)
+        if not folder or not there or mode == "off":
+            _forget(st, folder or lx.install_conf(root).get("phoenix_owned"))   # (Cinder starts another Discord by now)
             if left is not None and left <= WARN:
                 _warn(root, lx, st, end, now, say, bool(folder))
             save(root, st)
             return 0
-        current, channel = marker(folder)
+        current, channel = there
         bad = status_of(info, (current,)).get("status") == "bad"
         if left is None:   # its end is unknown: go by when it was downloaded
             left = os.path.getmtime(os.path.join(folder, MARKER)) + LIFE - now
@@ -637,12 +653,12 @@ def _refresh(root, lx, opener, now, say, question):
             if due:
                 why = next(iter(r["why"] for r in (st.get("refused") or {}).values() if r.get("patcher") == patcher), None)
                 return _failed(root, lx, st, end, now, say, due, f"the new Discord doesn't work with this Cinder ({why})" if why else
-                               "there is no newer Discord yet", every=CHECK_EVERY)
+                               NO_NEWER + ("" if left > 0 else ", or this computer's clock is wrong"), every=CHECK_EVERY)
             save(root, st)
             return 0
         if mode == "notify" and st.get("wanted") != offer["version"]:
             asked = st.get("asked") or {}
-            if asked.get("version") == offer["version"] and (not due or now - asked.get("at", 0) < (SAY_EVERY if left > 0 else SAY_ENDED)):
+            if asked.get("version") == offer["version"] and (not due or _lately(asked.get("at"), now, SAY_EVERY if left > 0 else SAY_ENDED)):
                 save(root, st)
                 return 0
             st["asked"] = {"version": offer["version"], "at": now}
@@ -653,7 +669,7 @@ def _refresh(root, lx, opener, now, say, question):
         if not _wanted(root, lx, offer, end, now, bad, say, question):
             return 0
         say("Downloading a new Discord", "This takes a few minutes. You can go on using Discord meanwhile.")
-    with lock(root):
+    with lock(root, timeout=60):   # (a yes isn't lost to another look, which takes a moment)
         st = load(root)
         if st.get("state") in (READY, SWAPPING) or marker(folder) != (current, channel):   # changed while the question was open
             return 0
@@ -700,7 +716,7 @@ def _failed(root, lx, st, end, now, say, due, why, every=RETRY_EVERY, room=False
     st["error"] = why
     if due and end and end - now <= WARN:
         _warn(root, lx, st, end, now, say, True, why)
-    elif room and now - st.get("warned_at", 0) >= SAY_EVERY:
+    elif room and not _lately(st.get("warned_at"), now, SAY_EVERY):
         st["warned_at"] = now
         say("No room for a new Discord", why[0].upper() + why[1:] + ".")
     save(root, st)
@@ -709,11 +725,12 @@ def _failed(root, lx, st, end, now, say, due, why, every=RETRY_EVERY, room=False
 
 
 def _warn(root, lx, st, end, now, say, own, why=None):
-    if 0 <= now - st.get("warned_at", 0) < (SAY_EVERY if end > now else SAY_ENDED):
+    if _lately(st.get("warned_at"), now, SAY_EVERY if end > now else SAY_ENDED):
         return
     st["warned_at"] = now
     title, body = _warning(end, now)
-    how = f"To get a new one{' now' if why else ''}, quit Discord and run {LU.command(root, lx)} --update in a terminal." if own else \
+    how = "" if why and why.startswith(NO_NEWER) else \
+        f"To get a new one{' now' if why else ''}, quit Discord and run {LU.command(root, lx)} --update in a terminal." if own else \
         "Cinder didn't install it and doesn't replace it: get a newer one where you got this one."
     say(title, " ".join(x for x in (body, f"Cinder tried: {why}. It tries again later." if why else "", how) if x), end <= now)
 
@@ -771,7 +788,8 @@ def mind_pause(root, lx, info, binary, folder, say):
                 f.write(f"{names[0]}\n{now_file}\n")
             os.replace(path + ".new", path)
             say("Cinder doesn't work with this Discord", "Discord starts without Cinder until a Cinder or Discord update fixes it.")
-    elif build in names and e and (U.parse_version(e.get("cinder")) or (0,)) <= (U.parse_version(LU.installed_build(root)) or (0,)):
+    elif build in names and ((U.parse_version(e.get("cinder")) or (0,)) <= (U.parse_version(LU.installed_build(root)) or (0,)) if e
+                             else info.get("unlisted") == "try"):   # (as install.sh supported)
         os.remove(path)
         _log(f"Discord {build} works with this Cinder: no longer paused")
 
@@ -804,9 +822,10 @@ def _start(root, lx, now, say):
         st["state"] = READY if marker(new) else ""
         save(root, st)
     binary = lx.load_conf(root).get("phoenix")
-    if not own_folder(root, lx, binary) or in_use(folder, old):
+    there = marker(folder)
+    if not there or not own_folder(root, lx, binary) or in_use(folder, old):
         return 0
-    if not _still_ready(root, lx, st, folder, marker(folder)[0], now, lx.patcher_hash()):
+    if not _still_ready(root, lx, st, folder, there[0], now, lx.patcher_hash()):
         _forget(st, folder)
         save(root, st)
         return 0
@@ -815,11 +834,12 @@ def _start(root, lx, now, say):
         raise OSError(f"{old} is in the way")
     st["state"] = SWAPPING
     save(root, st)
-    os.rename(folder, old)
     try:
+        os.rename(folder, old)
         os.rename(new, folder)
     except OSError:
-        os.rename(old, folder)
+        if not os.path.lexists(folder):
+            os.rename(old, folder)
         st["state"] = READY
         save(root, st)
         raise
@@ -839,13 +859,12 @@ def _swapped(root, lx, st, folder):
 
 def _point_at(root, lx, folder):
     """linux.json, install.conf and the launcher name the binary that is in folder now."""
-    binary, conf = lx.phoenix_binary(folder), lx.load_conf(root)
-    if not binary:
+    binary, conf, found = lx.phoenix_binary(folder), lx.load_conf(root), marker(folder)
+    if not binary or not found:
         raise OSError(f"no Discord in {folder}")
-    version, _ = marker(folder)
     with open(os.path.join(folder, MARKER)) as f:
         channel = (f.read(200).split("\n") + ["", ""])[1]
-    LU.set_install_conf(root, phoenix=binary, discord_build=version, channel=channel, skipped="")
+    LU.set_install_conf(root, phoenix=binary, discord_build=found[0], channel=channel, skipped="")
     if conf.get("phoenix") != binary:
         conf["phoenix"] = binary
         lx.save_conf(root, conf)
@@ -864,6 +883,8 @@ def settle(st, folder):
 def ran(root, lx, rc, secs, now=None, say=None):
     """--exited, while a new Discord is on trial. True when the old one is back: start again."""
     now = time.time() if now is None else now
+    if load(root).get("state") != TRIAL:   # (without the lock, which a download may hold for minutes)
+        return False
     try:
         with lock(root, timeout=15):
             st = load(root)

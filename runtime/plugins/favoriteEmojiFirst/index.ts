@@ -20,6 +20,8 @@ export default definePlugin({
     name: "FavoriteEmojiFirst",
     description: "Puts your favorite emoji first in the emoji autocomplete.",
     authors: [Devs.Aria, Devs.Ven],
+    privacy: [],
+    security: [],
     tags: ["Emotes", "Customisation"],
 
     // For hosts that ask for it as a value: phones. On desktop native.cpp does it.
