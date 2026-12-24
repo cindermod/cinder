@@ -32,12 +32,13 @@ EXPECTED = {
     "101321": {
         "symbols": {
             "display_name_paint": 0xd147d3b, "display_name_glyphs": 0xd146b64, "paint_glyph": 0x9bbb8c0, "paint_glyph_plain": 0x9bbb500,
+            "menu_guild_build": 0x740398b, "menu_gdm_build": 0x2f63540, "menu_channel_build": 0x40485e5,
             "ui_deferred_into_any": 0x9e47dc0,
             "masked_link_domain_trusted": 0xf132833, "masked_link_domain_trusted_ret": 0xf125a73,
             "masked_link_download_warning": 0xaec3480, "masked_link_download_ret": 0xf1258eb,
             "masked_link_download_attachment_ret": 0xf1262d8,
             "dm_list_heights": 0x161a5d7,
-            "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd,
+            "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd, "profile_roles_count": 0xcb11fce,
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
             "gif_picker_new": 0x365d0ab, "gif_picker_view_store": 0x365fd37, "gif_picker_chat_pick": 0x6e14c0e,
@@ -105,6 +106,7 @@ EXPECTED = {
         "symbols": {
             "display_name_paint_40": 0xa4303f3, "display_name_glyphs": 0xa42eb58, "paint_glyph": 0xb958150, "paint_glyph_plain": 0xb957df0,
             "rust_alloc": 0x69901c0,
+            "menu_guild_build": 0x122eef57, "menu_gdm_build": 0x2b8c900, "menu_channel_build": 0x3c82a2d,
             # its pattern no longer fits here: found by its scan (the hover tooltips' bubble layer)
             "ui_deferred_into_any": 0xb10ed10,
             "masked_link_domain_trusted": 0x10c2b619, "masked_link_domain_trusted_ret": 0x10c2c39e,
@@ -112,7 +114,7 @@ EXPECTED = {
             "masked_link_download_warning": 0xe8325d0, "masked_link_download_ret": 0x10c2bd1a,
             "masked_link_download_attachment_ret": 0x10c2b79b,
             "dm_list_heights": 0x1594ecd, "dm_list_keys": 0x159522b,
-            "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
+            "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c, "profile_roles_count": 0x8f7e51d,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ringtone_secret_roll": 0x9b7d045,
             "theme_current": 0xb6d8f80, "theme_resolve": 0xb6d8410, "theme_rebuild_derived": 0xb72d7c0,

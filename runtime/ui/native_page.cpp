@@ -1771,9 +1771,11 @@ const char kFieldStateType[] = "mana_gpui::field_state::FieldState";
 
 bool entity_field_set(void* app, const uint8_t* entity, const std::string& text) {
     if (!g_set_value_vtable) return false;
-    RustString s{0, text.data(), text.size()};   // cap 0: Phoenix copies the bytes, never frees ours
+    // cap 0: Phoenix copies the bytes, never frees ours. 2.0.102180's closure reads 8 bytes behind the String
+    // too (and does not use them): they are ours and zero. The patcher drops ui_update_entity if one reads more.
+    struct { RustString s; uint64_t behind; } v{{0, text.data(), text.size()}, 0};
     uint8_t done = 0;
-    struct { RustString* value; const void* field; uint8_t* done; } env{&s, entity, &done};
+    struct { RustString* value; const void* field; uint8_t* done; } env{&v.s, entity, &done};
     fn<UpdateEntity>(F_UPDATE_ENTITY)(app, entity, kFieldStateType, sizeof kFieldStateType - 1, &env, g_set_value_vtable);
     return done == 1;
 }
