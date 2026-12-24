@@ -30,6 +30,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 
 PREFIX = "cinder-tests-"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -227,10 +228,17 @@ def _clean_up():
     global _cleaning
     _cleaning = True        # only now may the folder itself go, not just what is in it
     os.chdir(REPO)
-    try:
-        shutil.rmtree(ROOT, onerror=_writable_then_again)
-    except OSError as e:
-        sys.stderr.write(f"could not delete the tests' folder {ROOT}: {e}\n")
+    for more in range(30)[::-1]:    # (Windows can hold a program's file for a moment after that has ended)
+        try:
+            shutil.rmtree(ROOT, onerror=_writable_then_again)
+            return
+        except OSError as e:
+            if not os.path.lexists(ROOT):
+                return
+            if not more:
+                sys.stderr.write(f"could not delete the tests' folder {ROOT}: {e}\n")
+        if more:
+            time.sleep(0.1)
 
 
 def _environment(root):
