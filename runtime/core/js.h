@@ -6,9 +6,18 @@
 
 // Creates the runtime, evaluates the embedded API and every plugin (built-in + user_dir), and adds
 // them to the plugin registry. Call before the settings window starts (it lists the registry).
+// Before the gateway hooks go in: a READY from here waits for JS to be set up and the plugins to start.
+void cinder_js_expect();
+// The plugins are still being started (from cinder_js_expect or cinder_js_init until cinder_js_start is done).
+bool cinder_js_starting();
+// Waits at most ms for that to end: true when it has (also when JS failed to start).
+bool cinder_js_wait_started(uint32_t ms);
 bool cinder_js_init(const std::filesystem::path& user_dir);
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
+// In the fallback of a guarded block (core/seh.h) that JS may have run in: if this thread faulted
+// inside JS, turns JS off for the session and lets its lock go. True: it did.
+bool cinder_js_after_fault();
 // Every inbound gateway dispatch (raw frame JSON); queued to plugins' flux handlers if any wants it.
 void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len);
 // Whether a JS plugin registered this interceptor key ("send:3", "req:POST /channels/:id/messages", ...).
@@ -27,10 +36,30 @@ std::string cinder_js_open_link(const std::string& url);
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
                            const std::string& asked = std::string());
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
+// cinder_js_gateway_out is what the gateway hooks call: cinder_js_gateway_send (the plugins) and
+// then, for an IDENTIFY, identify_full (core/identify_state.h).
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len);
+// Every command that leaves over a websocket (ws: its address), before anything else is done with it, and a websocket that
+// is closed. For core/connections.h: whose login a READY answers, how many accounts are connected.
+void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t len);
+void cinder_js_gateway_closed(const void* ws);
+// Whether a change that was asked for under this number may be sent now, or has to wait as an account signs in (else it is
+// refused), and Phoenix's REST client as it sends a request of its own (since: the epoch from before it was read).
+// core/connections.h.
+enum class ChangeTurn { refused, go, wait };
+ChangeTurn cinder_js_change_turn(uint64_t number);
+uint64_t cinder_js_accounts_epoch();
+void cinder_js_rest_client_seen(uint64_t since, const void* client);
+// The notice bar is drawn for (a, b), UI thread: core/account_check.h (CINDER_DIAG=1 only).
+void cinder_js_notice_scope(uint64_t a, uint64_t b);
+bool cinder_js_account_connected(uint64_t id);   // id is the user id of an account that is connected
+// A presence (op 2, 3) went out as it came although it should have been changed: logs it and tells the user.
+void cinder_js_presence_unchecked(int op, const char* why);
+std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
-// Returns the replacement frame, or "" to leave it unchanged.
-std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len);
+// Returns the replacement frame, or "" to leave it unchanged. *shown: the replacement as plugins may
+// see it, "" where that is the same text (core/token_guard.h).
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown);
 // CINDER_DIAG: rewrites that waited for the JS lock and the longest wait (other events, READY) since
 // the last call, and how many gave up (the frame went on unchanged) since start.
 void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready_max_ms, unsigned* skipped);

@@ -432,22 +432,44 @@ rdbMe = { ...rdbMe, notification: { id: 99, title: "Banned", content: "You were 
 writes.length = 0;
 await checkAccount();
 modal = slotOf("modal:");
-check("ban notification: a modal with its text, OK and Appeal; marked read",
-    [t().includes("Banned"), t().includes("You were banned for spam"), t().includes("Appeal"), writes.filter(w => w[0] === "PATCH").map(w => w[1])], [true, true, true, ["/notifications?id=99"]]);
+const readNow = () => writes.filter(w => w[0] === "PATCH").map(w => w[1]);
+await checkAccount();
+check("only shown: not read yet, and no second window after a reconnect", [readNow(), [...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).length], [[], 1]);
+const banText = t();
+for (let i = 0; i < 11; i++) await settle();   // (one that closes by itself right away may never have been shown)
 close(modal);
+await settle();
+check("ban notification: a modal with its text, OK and Appeal; marked read once closed",
+    [banText.includes("Banned"), banText.includes("You were banned for spam"), banText.includes("Appeal"), readNow()], [true, true, true, ["/notifications?id=99"]]);
+await checkAccount();
+check("not again in this session", slotOf("modal:"), undefined);
 // ReviewDB's /api/redirect without the token answers 400 "You did not provide a token"; its appeal
 // page logs in on its own (checked 2026-12-20).
 check("Appeal: ReviewDB's appeal page, no token in the URL", APPEAL_URL, "https://reviewdb.mantikafasi.dev/dashboard/appeal");
 modalsWork = false;
+const shownBefore = notices.length;
+rdbMe = { ...rdbMe, notification: { id: 102, title: "News", content: "Hello", type: 3 } };
+await checkAccount();
+await settle(); await settle();
+await checkAccount();
+modalsWork = true;
+await settle(); await settle();
+check("Discord takes no window yet: it comes as soon as it does, once, and not in the bar", [text(tree(slotOf("modal:"))).includes("Hello"), notices.length], [true, shownBefore]);
+close(slotOf("modal:"));
+await settle();
+modalsWork = false;
 rdbMe = { ...rdbMe, notification: { id: 100, title: "Warning", content: "Be **nice**", type: 3 } };
 await checkAccount();
+for (let i = 0; i < 45; i++) await settle();
 check("no modals on this build: the notice bar instead", notices.at(-1)?.slice(0, 2), ["ReviewDB: Warning: Be nice", "OK"]);
 C.noticeEvent(notices.at(-1)[2], "button");
 await settle();
+check("... and marks it read", readNow().at(-1), "/notifications?id=100");
 check("the notice bar's OK closes it", cleared.includes(notices.at(-1)[2]), true);
 rdbMe = { ...rdbMe, notification: { id: 101, title: "Banned", content: "Banned again", type: 1 } };
 opened.length = 0;
 await checkAccount();
+await settle();
 C.noticeEvent(notices.at(-1)[2], "button");
 await settle();
 check("the notice bar's Appeal opens the appeal page and closes it", [notices.at(-1)?.[1], opened, cleared.includes(notices.at(-1)[2])], ["Appeal", [APPEAL_URL], true]);

@@ -4,7 +4,7 @@
 # map signing key and without a login to the map server. Nothing else runs this script.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\schedule\register-windows-task.ps1 `
-#       -Root D:\map-job -CinderMin 0.39.0 [-Every 6]
+#       -Root D:\map-job -CinderMin 0.96.0 [-Every 6]
 param(
     [Parameter(Mandatory)] [string] $Root,
     [Parameter(Mandatory)] [string] $CinderMin,

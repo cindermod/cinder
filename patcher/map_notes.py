@@ -18,14 +18,14 @@ PATCHES = {
     "krisp-host-check": "Krisp's 'exe signed by Discord' check always passes (the patched exe is not signed)",
     "app-access": "opens Discord's access gate",
     "app-access-off": "gives Discord's access gate back where it was opened before",
-    "entry-loader": "loads Cinder (vpcore.dll) from the app folder at startup; without the DLL Discord starts unmodded",
+    "entry-loader": "loads Cinder (cindercore.dll) from the app folder at startup; without the DLL Discord starts unmodded",
 }
 
 # Non-byte edits (the "kind" value).
 KINDS = {
     "strip_cert": "drops the Authenticode certificate blob at the end of the file (the patch breaks it anyway; "
                   "the new section goes where it was)",
-    "append_section": "appends the new section: a stub that calls LoadLibraryExW(vpcore.dll, app folder) "
+    "append_section": "appends the new section: a stub that calls LoadLibraryExW(cindercore.dll, app folder) "
                       "through Discord's own import, then jumps on to Discord's startup",
 }
 
@@ -55,7 +55,7 @@ FIELDS = {
     "composer_plus_bounds": "chat pane view: offset of the Rc cell with the '+' button's bounds",
     "ws_message_tag": "gateway stream: the Ready(Message) enum tag the runtime writes when it injects "
                       "a message (a value, not an offset)",
-    "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0 and 0x2b8)",
+    "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0, 0x2b8 and 0x2e0)",
     "settings_page_off": "settings HostState: offset of the selected page (set_page no longer stores it itself)",
     "settings_prev_off": "settings HostState: offset of the previous page (on_page_changed compares against it)",
     "menu_user_by_kind": "user menu: 1 if it is built kind by kind, 0 if one function with its own "
@@ -69,8 +69,10 @@ FIELDS = {
     "ui_button_scale": "mana Button: offset of the scale byte",
     "ui_button_variant": "mana Button: offset of the variant byte",
     "ui_select_size": "leyline Select: size of a Select",
+    "sound_ring_tag": "sound thread: the tag of the call ring's command (NotificationVolume); a map without it: 1 << 63",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
+    "ui_text_input_size": "leyline TextInput: size of a TextInput (0: not proven, text fields off)",
     "ui_style_box": "gpui Interactivity: offset of its boxed style (Div's style())",
     "ui_element_id": "gpui Interactivity: offset of its element id (Option<ElementId>, 0xff: None; for scrolling)",
     "theme_def_id": "mana ThemeDef: offset of the built-in theme's id, right behind its colour table",
