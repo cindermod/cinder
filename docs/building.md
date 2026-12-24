@@ -188,7 +188,8 @@ line then says not to share it.
 only when something became several times slower. For before and after, build `main` in a worktree of its own and give the script
 that `runtime` folder: `sh runtime/test/perf_bench.sh ../cinder-main/runtime`.
 `runtime/test/bench_compare.py` compares two builds over many runs, starts through the launcher included, and
-`runtime/test/live/bench.py` the real client with and without Cinder: [benchmarks.md](benchmarks.md).
+`runtime/test/live/bench.py` the real client with and without Cinder: [benchmarks.md](benchmarks.md). `runtime/test/live/soak.py` starts the real client over and
+over or walks through it for as long as you say, and fails on a crash, a hang or an error in Cinder's log.
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).

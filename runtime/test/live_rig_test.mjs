@@ -121,6 +121,7 @@ async function gateway({ encoding = "json", compress = "zstd-stream", host = "ga
         op: n => wait(p => p.op === n, `op ${n}`),
         event: (t, test = () => true) => wait(p => p.t === t && test(p.d), t).then(p => p.d),
         left: () => all,
+        ended: once(socket, "close"),
         close: () => { socket.destroy(); inflate?.destroy(); },
     };
 }
@@ -280,6 +281,19 @@ try {
     stranger.send(6, { token: "x", session_id: "unknown", seq: 3 });
     same((await stranger.op(9)).d, false, "an unknown session has to log in");
     stranger.close();
+
+    // gone for a moment
+    const gone = await gateway();
+    await gone.op(10);
+    ok((await control("/down", { seconds: 0.5, forget: true })).json.connections > 0, "it has connections to break");
+    await gone.ended;
+    await assert.rejects(gateway(), "no new connection while it is gone");
+    await new Promise(r => setTimeout(r, 600));
+    const after = await gateway();
+    await after.op(10);
+    after.send(6, { token: "x", session_id: ready.session_id, seq: session.seq });
+    same((await after.op(9)).d, false, "it forgot the session");
+    after.close();
 } finally {
     rig.close();
     await new Promise(r => setTimeout(r, 100));

@@ -88,6 +88,7 @@ HTTP on 127.0.0.1, the port is in `rig.json`. Channels and people go by name or 
 | `POST /voice {user, channel, self_mute, ...}` | joins, moves, or leaves with `channel: null` |
 | `POST /call {channel, end}` | a friend calls |
 | `POST /reconnect {fresh}` | the client has to resume, or log in again |
+| `POST /down {seconds, forget}` | the server is gone for so long: every connection breaks, new ones too. `forget`: the client has to log in again |
 | `POST /ready {field: value}` | put over READY at the next login |
 
 ## How fast it is
@@ -97,6 +98,16 @@ HTTP on 127.0.0.1, the port is in `rig.json`. Channels and people go by name or 
 Discord alone, Cinder as installed and Cinder with every plugin on take turns: start, idle, scrolling, 20 messages a
 second, changing channels, typing, minutes of traffic. It takes about two hours and wants a machine that does nothing
 else; `--only start --runs 5` is a short part. What it found and how it counts: [benchmarks.md](../../../docs/benchmarks.md#in-the-real-client).
+
+## Does it stay up
+
+    python3 runtime/test/live/soak.py --phoenix ~/.local/opt/discord-phoenix --folder ~/cinder-soak --starts 25
+    python3 runtime/test/live/soak.py --phoenix ~/.local/opt/discord-phoenix --folder ~/cinder-soak --minutes 25
+
+Starts (four clients at a time), or a long walk with every plugin on: channels, menus, settings pages, plugins and
+themes switched, the window resized and minimised, the connection lost, while people write all the time. It ends with 1
+after a crash, a hang, or a line in Cinder's log that isn't expected, and writes the memory every half minute.
+`--side alone` walks the same steps in Discord alone, `--wayland` in weston, `--seed` picks other steps.
 
 ## Files
 

@@ -108,9 +108,19 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
     tls.on("tlsClientError", (e, s) => note("gateway", `tls: ${e.message}`));
 
     // the proxy in front of it: it hands connections over, it makes none
+    const open = new Set();
+    let back = 0;
+    const down = (seconds, forget) => {
+        back = Date.now() + seconds * 1000;
+        if (forget) gateway.sessions.clear();
+        for (const s of open) s.destroy();
+        return { connections: open.size };
+    };
     const connect = (req, socket, first) => {
         const host = req.url.replace(/:\d+$/, "").toLowerCase();
         socket.on("error", () => {});
+        if (Date.now() < back) return socket.destroy();
+        open.add(socket.on("close", () => open.delete(socket)));
         if (!isOurs(host)) {
             note("missing", `refused ${host}`);
             return socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
@@ -135,7 +145,7 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
         req.on("end", () => {
             let status = 200, out;
             try {
-                out = steer(req.method, url, parts.length ? JSON.parse(Buffer.concat(parts)) : {}, { world, gateway, rest, log });
+                out = steer(req.method, url, parts.length ? JSON.parse(Buffer.concat(parts)) : {}, { world, gateway, rest, log, down });
                 if (out === undefined) [status, out] = [404, { error: "unknown", try: Object.keys(CONTROL) }];
             } catch (e) {
                 [status, out] = [400, { error: e.message }];
@@ -235,6 +245,8 @@ const CONTROL = {
         for (const c of gateway.clients) c.send(fresh ? { op: 9, s: null, t: null, d: false } : { op: 7, s: null, t: null, d: null });
         return { clients: gateway.clients.size };
     },
+    // Discord goes away: every connection breaks and new ones too, for so long. With forget it doesn't know the sessions afterwards
+    "POST /down": (q, { seconds = 10, forget = false }, { down }) => down(seconds, forget),
     "POST /ready": (q, b, { world }) => Object.assign(world.ready, b),
 };
 

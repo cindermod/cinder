@@ -67,6 +67,11 @@ class Screen:
         self.tst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
         self.tst.XTestFakeButtonEvent.argtypes = self.tst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
         self.d = self.x.XOpenDisplay(name.encode()) or sys.exit(f"bench: no display {name}")
+        # the display goes when its client ends by itself, and Xlib would end this process then
+        self.lost = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(lambda *_: None)
+        self.x.XSetIOErrorExitHandler.argtypes = [ctypes.c_void_p, type(self.lost), ctypes.c_void_p]
+        self.x.XSetIOErrorExitHandler(self.d, self.lost, None)
+        self.x.XSetIOErrorHandler(self.lost)
         self.root = self.x.XDefaultRootWindow(self.d)
 
     def close(self):
@@ -144,8 +149,8 @@ def frames(lines):
 class Client:
     """One run of the client on a side's home."""
 
-    def __init__(self, bench, side, traced=False):
-        self.b, self.side = bench, side
+    def __init__(self, bench, side, traced=False, more=()):
+        self.b, self.side, self.more = bench, side, more
         self.folder = bench.home(side)
         self.log = os.path.join(self.folder, "home", LOG)
         self.traced = traced
@@ -157,7 +162,7 @@ class Client:
         how = ["--no-cinder"] if self.side == "alone" else ["--installed"]
         env = {k: v for k, v in os.environ.items() if k != "RUST_LOG"}
         with open(os.path.join(self.folder, "run.log"), "w") as out:
-            self.proc = subprocess.Popen([sys.executable, os.path.join(HERE, "run.py"), "--phoenix", self.b.phoenix, "--folder", self.folder, "--quiet", "--keyring", *how,
+            self.proc = subprocess.Popen([sys.executable, os.path.join(HERE, "run.py"), "--phoenix", self.b.phoenix, "--folder", self.folder, "--quiet", "--keyring", *how, *self.more,
                                           *(["--env", f"RUST_LOG={FRAMES}"] if self.traced else [])], stdout=out, stderr=out, env=env)
         return self
 
@@ -269,23 +274,8 @@ class Bench:
             cpu = re.search(r"model name\s*: (.*)", f.read())
         self.data["machine"] = {"cores": os.cpu_count(), "cpu": cpu and cpu[1], "kernel": os.uname().release}
         self.data["commit"] = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        built, lib = os.path.join(REPO, "runtime/out/libcinder.so"), os.path.join(self.folder, "libcinder.so")
-        subprocess.run(["sh", os.path.join(REPO, "runtime/tools/strip_lib.sh"), built, lib], check=True)
         for side in SIDES:
-            home = os.path.join(self.home(side), "home")
-            root = os.path.join(home, ".local/share/cinder")
-            os.makedirs(self.home(side), mode=0o700, exist_ok=True)
-            if side != "alone":
-                os.makedirs(root, mode=0o700, exist_ok=True)
-                on = {"Cinder": {"welcomeSeen": True}}
-                if side == "all":
-                    on |= {n: {"enabled": True} for n in plugins()}
-                with open(os.path.join(root, "settings.json"), "w") as f:
-                    json.dump({"plugins": on}, f)
-                env = {"PATH": os.environ["PATH"], "HOME": home, "LANG": "C.UTF-8", "CINDER_MAP_URL": "https://127.0.0.1:9", "CINDER_BASE_URL": "https://127.0.0.1:9"}
-                r = subprocess.run([sys.executable, os.path.join(REPO, "patcher/linux.py"), "--install", "--phoenix", self.phoenix, "--runtime", lib], env=env, capture_output=True, text=True)
-                if r.returncode:
-                    sys.exit(f"bench: Cinder's install: {r.stderr[-2000:]}")
+            self.install(side)
             for i in range(2):
                 with Client(self, side) as c:
                     c.begin()
@@ -295,6 +285,26 @@ class Bench:
                         c.screen.button()
                     time.sleep(1.5)
                     subprocess.run(["import", "-display", c.rig["display"], "-window", "root", os.path.join(self.folder, f"{side}.png")])
+
+    def install(self, side):
+        """The side's home, with Cinder in it as the installer puts it there."""
+        built, lib = os.path.join(REPO, "runtime/out/libcinder.so"), os.path.join(self.folder, "libcinder.so")
+        home = os.path.join(self.home(side), "home")
+        root = os.path.join(home, ".local/share/cinder")
+        os.makedirs(self.home(side), mode=0o700, exist_ok=True)
+        if side == "alone":
+            return
+        subprocess.run(["sh", os.path.join(REPO, "runtime/tools/strip_lib.sh"), built, lib], check=True)
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        on = {"Cinder": {"welcomeSeen": True}}
+        if side == "all":
+            on |= {n: {"enabled": True} for n in plugins()}
+        with open(os.path.join(root, "settings.json"), "w") as f:
+            json.dump({"plugins": on}, f)
+        env = {"PATH": os.environ["PATH"], "HOME": home, "LANG": "C.UTF-8", "CINDER_MAP_URL": "https://127.0.0.1:9", "CINDER_BASE_URL": "https://127.0.0.1:9"}
+        r = subprocess.run([sys.executable, os.path.join(REPO, "patcher/linux.py"), "--install", "--phoenix", self.phoenix, "--runtime", lib], env=env, capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(f"bench: Cinder's install: {r.stderr[-2000:]}")
 
     # ---- the groups
     def start(self, side):

@@ -37,6 +37,7 @@ INSIDE_PORT = 8443
 VOICE_PORT = 50004          # the same number is in voice.mjs
 # services behind a file, which a network namespace doesn't keep out: they look names up or open pages for a program
 SERVICES = ["/run/systemd/resolve", "/run/nscd", "/run/dbus", "/run/avahi-daemon", "/run/cups", "/run/pulse"]
+KEYRINGS = "/usr/share/dbus-1/services/*secrets*.service"       # a bus starts the machine's keyring by them, which asks for a new password over the login form
 
 
 def fail(text):
@@ -52,6 +53,8 @@ def inside(path, command):
         for place in {os.path.realpath(p) for p in [*SERVICES, f"/run/user/{os.getuid()}"] if os.path.isdir(p)}:
             if libc.mount(empty.encode(), place.encode(), None, 4096, None):      # MS_BIND
                 fail(f"can't hide {place}: {os.strerror(ctypes.get_errno())}")
+    for place in glob.glob(KEYRINGS):
+        libc.mount(b"/dev/null", place.encode(), None, 4096, None)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         name = struct.pack("16sH14s", b"lo", 0x1 | 0x40, b"")      # IFF_UP | IFF_RUNNING
         fcntl.ioctl(s, 0x8914, name)                                # SIOCSIFFLAGS
