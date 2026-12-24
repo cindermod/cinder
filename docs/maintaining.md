@@ -182,12 +182,18 @@ the draft and the `/dl` upload are published by hand.
    and a MISSING line for each one not given; the `/dl` tree; warnings; the release notes. It writes
    `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`),
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
-   `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
+   `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything; or your own text, see below) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
    The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
    `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand. After the
    first release, add `--older ../rel/online`, a copy of the tree that is online now, so that it lists the older
    versions. Give the draft the same `--older`: `SHA256SUMS` covers the page.
+
+   The first commit titles also go into `manifest.json` for Cinder's update notice, as many as fit. The plan says how many.
+   `--notes FILE` replaces both with one text of your own: the notice and the release page then say exactly the same. It has
+   to be plain text in UTF-8, at most 4000 characters, without Markdown (only headings such as `# New` work), control
+   characters, `TODO` or `(draft)`. Otherwise release.py stops and says why; it never cuts anything off. The text is
+   signed with the manifest, so it can't be changed afterwards. Keep the file outside the checkout.
 
    Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
    download yet.
@@ -200,7 +206,7 @@ the draft and the `/dl` upload are published by hand.
    - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
      ([before a release](#before-a-release)). Stop when one is behind: it has to be signed and published
      before the release;
-   - the notes read well (edit them on the draft if needed);
+   - the notes read well. The signing fixes those in the update notice. The ones on the draft can still be edited;
    - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
      (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
      it with `CINDER_ALLOW_LOCAL=1` ([how](install.md#a-real-install-from-local-files-testing-only)).
@@ -216,7 +222,7 @@ the draft and the `/dl` upload are published by hand.
 
    It takes the time and `--min-updater` from the signed release, makes the release again and stops when a byte differs
    from the signed one: another commit, other files, or another `--older`. When step 3's dry run had
-   `--older ../rel/online`, add the same here. `manifest.json`, `manifest.txt` and their signatures become assets
+   `--older ../rel/online` or `--notes FILE`, add the same here. `manifest.json`, `manifest.txt` and their signatures become assets
    as well, so GitHub and `/dl` have the same list. An older CinderInstaller.exe finds the release through them.
 
    The token needs Contents read and write on cindermod/cinder; it is read from the environment,
