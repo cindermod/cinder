@@ -231,8 +231,15 @@ test('the pin follows the release until the owner writes a text', () => {
   assert.equal(automaticPin(before).text, 'No public download yet.');
   assert.deepEqual(pinFor(defaults, after), { word: 'Out now', text: 'Cinder 1.0.0', tone: 'accent' });
   const own = { ...defaults, pinOwn: true, pinWord: 'Beta', pinText: 'Ask on Discord.', pinTone: 'info' };
-  for (const release of [before, after])
-    assert.deepEqual(pinFor(own, release), { word: 'Beta', text: 'Ask on Discord.', tone: 'info' });
+  const shown = { word: 'Beta', text: 'Ask on Discord.', tone: 'info' };
+  assert.deepEqual(pinFor(own, before), shown);
+  // Every release replaces it until the owner keeps it.
+  assert.deepEqual(pinFor(own, after), { ...automaticPin(after), tone: 'info' });
+  assert.equal(pinFor({ ...own, pinText: ' ' }, after), null);
+  const kept = { ...own, pinRelease: releaseNow(after) };
+  assert.deepEqual(pinFor(kept, after), shown);
+  const later = { released: true, version: '1.1.0' };
+  assert.deepEqual(pinFor(kept, later), { ...automaticPin(later), tone: 'info' });
   assert.equal(pinFor({ ...own, pinText: ' ' }, before), null, 'an empty text means no pin');
   assert.equal(pinFor({ ...own, pinEnabled: false }, before), null);
   assert.equal(pinFor({ ...defaults, pinEnabled: false }, after), null);

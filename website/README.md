@@ -85,8 +85,9 @@ Going back to an admin service without these fields needs an older history.json.
 `components/pin.mjs` writes it from `components/release.json`, "In testing" before
 the release and "Out now" with the version after it. A text of your own replaces it
 until you press Back to automatic. If a release came out after you wrote the text,
-the editor asks whether it is still true. An empty text means no pin. Without
-scripts and until the settings have loaded, visitors see the automatic pin.
+the editor asks whether it is still true, and the home page shows the automatic
+text until you press Keep it. An empty text means no pin. Without scripts and until
+the settings have loaded, visitors see the automatic pin.
 
 Publish changes together or restore a revision in History. An owner review
 cannot promote an unsigned or experimental file into the public list.

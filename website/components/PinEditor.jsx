@@ -26,7 +26,7 @@ export default function PinEditor({ draft, update }) {
       <h3 id="pin-title">Status pin</h3>
       <p>
         {draft.pinOwn
-          ? 'Your own text. It stays until you change it or go back to automatic.'
+          ? 'Your own text. It stays until you change it, go back to automatic or a new Cinder version comes out.'
           : 'Automatic. It changes by itself when Cinder is released. Write your own text to replace it.'}
       </p>
       <label className="switch">
@@ -70,7 +70,8 @@ export default function PinEditor({ draft, update }) {
       </label>
       {pinIsOld(draft, release) && (
         <div className="pin-old" role="note">
-          You wrote this text before Cinder {release.version} came out. Is it still true?{' '}
+          You wrote this text before Cinder {release.version} came out. The home page shows the automatic text until
+          you keep yours. Is it still true?{' '}
           <button type="button" onClick={() => update('pinRelease', releaseNow(release))}>
             Keep it
           </button>
