@@ -1,4 +1,4 @@
-"""What a patch map may look like before it gets signed (docs/patch-maps.md, "sign").
+"""What a patch map may look like before it gets signed (docs/maintaining.md, "Signing a map").
 
 why_not(name, m) says why a map isn't signed, or None. It works on the map alone, without Discord's files,
 and expects that whoever made the map may have wanted harm:

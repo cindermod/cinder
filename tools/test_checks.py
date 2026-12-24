@@ -8,11 +8,13 @@ import shutil
 import subprocess
 import sys
 import time
+from typing import Optional
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import checks  # noqa: E402
+import checks_answer  # noqa: E402
 import lint  # noqa: E402
 
 
@@ -108,6 +110,16 @@ def test_a_job_runs_every_test():
     assert listed <= set(checks.tests())          # and no entry outlives its test
 
 
+def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
+    for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_linux_start_lock.py", "patcher/tests/test_sanitize_preload.py"):
+        kind = checks.tests()[t]
+        assert [checks.why_not(t, kind, on) for on in ("linux", "windows", "mac")] == [None, "for Linux", "for Linux"], t
+        assert checks.wanted(t, checks.JOBS["linux"][1].split(","), False), t
+    unix, windows = "patcher/tests/test_linux_launcher_recovery.py", "launcher/tests/test_app_swap.py"
+    assert [checks.why_not(unix, "py", on) for on in ("linux", "windows", "mac")] == [None, "for Linux and the Mac", None]
+    assert [checks.why_not(windows, "py", on) for on in ("linux", "windows", "mac")] == ["for Windows", None, "for Windows"]
+
+
 def test_a_test_that_no_job_runs_is_red(monkeypatch, capsys):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.setitem(checks.JOBS, "website", ("linux", "js", False))
@@ -132,16 +144,71 @@ def test_the_jobs_are_those_of_the_workflow():
     assert green and green[1].split() == ["success"] * (len(jobs[1::2]) - 1)
 
 
-def test_only_a_new_description_checks_nothing_and_answers_nothing():
-    """Such a run stops no other one, skips every job, and its last job isn't called "checks": that answer stays the other run's."""
+def test_only_a_new_description_tests_nothing_and_stops_nothing():
+    """Such a run stops no other one and skips every job. Its "checks" doesn't pass by itself: it asks for the full run's answer."""
     whole = checks.text(".github/workflows/checks.yml")
     only = "github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
     jobs = re.split(r"^  ([\w-]+):[^\n]*\n", whole.split("\njobs:\n")[1], flags=re.M)
     for name, body in zip(jobs[1::2], jobs[2::2]):
-        first = "    if: ${{ !(" + only + ") }}\n" if name != "checks" else "    name: ${{ " + only + " && 'only the description changed' || 'checks' }}\n"
+        first = "    if: ${{ !(" + only + ") }}\n" if name != "checks" else "    if: always()\n"
         assert body.startswith(first), name
-    assert "        if: ${{ !(" + only + ") }}\n" in jobs[-1]
-    assert "  group: checks-${{ " + only + " && github.run_id || github.event.pull_request.number || github.sha }}\n" in whole
+    steps = jobs[-1].split("    steps:\n")[1].split("      - ")[1:]
+    assert ["        if: ${{ !(" + only + ") }}\n" in s for s in steps] == [True, False, False]
+    assert ["        if: ${{ " + only + " }}\n" in s for s in steps] == [False, True, True]
+    assert "$RESULTS" in steps[0] and steps[2].endswith("        run: python3 tools/checks_answer.py\n") and "continue-on-error" not in whole
+    assert not re.search(r"^    name:", jobs[-1], flags=re.M)       # the rules ask for "checks", in every run
+    assert "  group: checks-${{ " + only + " && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}\n" in whole
+    assert "\nrun-name: \"${{ github.event.pull_request && format((" + only + ") && '#{0}, only the description: {2}' || '#{0} into {1}: {2}', " \
+        "github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || '' }}\" " in whole
+
+
+def full(n, name="#5 into develop: fix: x", status="completed", conclusion: Optional[str] = "success", head="c1", event="pull_request"):
+    return {"id": n, "display_title": name, "status": status, "conclusion": conclusion, "head_sha": head, "event": event}
+
+
+def answered(*looks):
+    """The answer of run 100 for #5 into develop at commit c1, and how often it looked. looks: what GitHub lists each time, the last one from then on."""
+    now, count = [0.0], [0]
+
+    def look():
+        count[0] += 1
+        got = looks[min(count[0], len(looks)) - 1]
+        if isinstance(got, Exception):
+            raise got
+        return got
+    code = checks_answer.answer(look, 100, 5, "develop", "c1", clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+    return code, count[0]
+
+
+def test_a_new_description_passes_only_with_the_full_run(capsys):
+    assert answered([full(10)]) == (0, 1)
+    for end in ("failure", "cancelled", "timed_out", "skipped", "neutral", "action_required", None):
+        assert answered([full(10, conclusion=end)]) == (1, 1), end
+    going = full(10, status="in_progress", conclusion=None)
+    assert answered([going], OSError(), [going], [full(10)]) == (0, 4)
+    assert answered([going], [full(10, conclusion="failure")]) == (1, 2)
+    assert answered([full(10), full(20, conclusion="failure")]) == (1, 1)            # the newest one counts, in any order
+    assert answered([full(20), full(10, conclusion="failure")]) == (0, 1)
+    assert answered([full(10), full(20, status="queued", conclusion=None)], [full(10), full(20, conclusion="failure")]) == (1, 2)
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("other", [full(10, head="c0"), full(10, "#5 into main: fix: x"), full(10, "#55 into develop: fix: x"), full(10, event="push"),
+                                   full(10, "#5, only the description: #5 into develop: x"), full(10, "fix: x (#5 into develop: )"), full(100), full(101)])
+def test_no_other_run_answers_for_it(other, capsys):
+    code, looks = answered([other])
+    assert code == 1 and 1 < looks < 10
+    assert answered([other, full(9, conclusion="failure")]) == (1, 1)
+    assert "ended with: failure" in capsys.readouterr().out
+
+
+def test_it_does_not_wait_for_ever(capsys):
+    for looks in ([full(10, status="in_progress", conclusion=None)],), (OSError(),), ([{}],):
+        code, count = answered(*looks)
+        assert code == 1 and count < 120
+    limit = re.search(r"\n  checks:\n.*?timeout-minutes: (\d+)", checks.text(".github/workflows/checks.yml"), flags=re.S)
+    assert limit and checks_answer.LONGEST / 60 + 5 <= int(limit[1])
+    capsys.readouterr()
 
 
 def test_the_dry_runs_of_the_installer(monkeypatch, tmp_path, capsys):

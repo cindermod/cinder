@@ -55,16 +55,19 @@ ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_st
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
 # These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
 ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_entry_loader_record.py": DISCORDS,
-             "scanner/tests/check_golden.rs": DISCORDS + ": a step before a release (docs/install.md)",
+             "scanner/tests/check_golden.rs": DISCORDS + ": a step before a release (docs/maintaining.md)",
              "scanner/tests/rust_only.rs": DISCORDS + ": golden.sh compares the same symbols, in the same step",
              "install/tests/run_sh.sh": "it needs the folder from install/tests/make_fixtures.py: a step of its own in the checks",
              "runtime/test/build_settings_ui_test.cmd": "it opens a window and waits for a person",
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
-# Python files that are only for one system as a whole. Any other one in which every test is skipped is red.
+# Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
-          "patcher/tests/test_linux_launcher_recovery.py": "unix", "tools/test_own_cinder.py": "unix"}
+          "patcher/tests/test_linux_launcher_recovery.py": "unix", "tools/test_own_cinder.py": "unix",
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in "linux_start_lock sanitize_preload".split()},
+          "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers
+RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), "for Linux and the Mac"), "linux": (("linux",), "for Linux")}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
 JOBS = {"linux": ("linux", "js,py,sh,cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
         "website": ("linux", "website", False)}
@@ -304,8 +307,8 @@ def why_not(test, kind, on=None):
     windows, mac = on == "windows", on == "mac"
     if test in ELSEWHERE:
         return ELSEWHERE[test]
-    if test in SYSTEM and (SYSTEM[test] == "windows") != windows:
-        return "for Windows" if SYSTEM[test] == "windows" else "for Linux and the Mac"
+    if test in SYSTEM and on not in RUNS_ON[SYSTEM[test]][0]:
+        return RUNS_ON[SYSTEM[test]][1]
     if kind == "native" and not there and (test.startswith("installer/") or os.path.basename(test)[:-4] in vm_only() or test.endswith("messageLogger/test/build.cmd")):
         return THERE
     if not there and (test in ONLY_THERE or test.startswith("install/tests/")):

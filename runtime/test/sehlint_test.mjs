@@ -5,7 +5,8 @@
 // safe ones. clang's MSVC target only refuses objects alive at the __try; MSVC's rule is any object
 // the function must unwind, so the lint also flags by-value parameters and earlier temporaries.
 // A second fixture checks the std types Cinder's code uses.
-// Skipped when clang++ is missing, except in CI (CI set), where that fails: CI's tests job installs it.
+// Only on Linux: the lint parses the sources with Linux's headers. tools/checks.py (SYSTEM) names it as not run elsewhere.
+// Skipped on another system or when clang++ is missing, except in CI (CI set), where that fails: CI's Linux job installs it.
 // Run: node runtime/test/sehlint_test.mjs
 import "./keep_in_folder.mjs";
 import fs from "node:fs";
@@ -16,6 +17,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const L = await import(pathToFileURL(path.join(R, "tools", "seh_lint.mjs")).href);
 
+if (process.platform !== "linux") {
+    if (process.env.CI) { console.log("FAIL sehlint: only for Linux (tools/checks.py must not pick it here)\n\n0/1 passed"); process.exit(1); }
+    console.log("SKIP sehlint: it needs Linux's headers\n\n0/0 passed");
+    process.exit(0);
+}
 if (!L.hasClang()) {
     if (process.env.CI) { console.log("FAIL sehlint: clang++ not found (CI's tests job must install it)\n\n0/1 passed"); process.exit(1); }
     console.log("SKIP sehlint: clang++ not found\n\n0/0 passed");

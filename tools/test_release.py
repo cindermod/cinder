@@ -481,6 +481,66 @@ def test_update_notes():
     assert len(release.update_notes(["fix: " + "x" * 5000])) <= make_manifest.NOTES_MAX
 
 
+def test_notes_file(tmp_path):
+    path = tmp_path / "notes.txt"
+
+    def read(data):
+        path.write_bytes(data if isinstance(data, bytes) else data.encode())
+        return release.read_notes(path)
+
+    assert read("\r\nCinder 1.2.3\r\n\r\n- Näme, \U0001f525\r\n") == "Cinder 1.2.3\n\n- Näme, \U0001f525"
+    longest = "x" * make_manifest.NOTES_MAX
+    assert read(longest + "\n") == longest
+    for data, words in ((longest + "x", "4001 characters, at most 4000. Nothing is cut off"), (" \r\n\n", "empty"), (b"caf\xe9", "not UTF-8"),
+                        ("a\nb\x1b[31m", "line 2 has the control character U+001B"), ("a\tb", "U+0009"), ("a\rb", "U+000D"),
+                        ("\ufeffa", "U+FEFF"), ("a\u202eb", "U+202E"), ("a\u2028b", "U+2028"),
+                        ("a\n\nTODO: b", "line 3 looks unfinished (TODO)"), ("Cinder 1 (Draft)", "looks unfinished"),
+                        ("a **b**", "line 1 has Markdown"), ("[a](https://b.example)", "Markdown"), ("a <!-- b -->", "Markdown")):
+        try:
+            read(data)
+        except ValueError as e:
+            assert words in str(e) and "notes.txt" in str(e), (data, e)
+        else:
+            raise AssertionError(f"no error: {data!r}")
+    for fine in ("## New\n- a", "a # b", "#1 is fixed", "undrafted methods, todos", "2 * 3 * 4"):
+        assert read(fine) == fine
+    try:
+        release.read_notes(tmp_path / "not-there.txt")
+        raise AssertionError("no error")
+    except ValueError as e:
+        assert "not-there.txt" in str(e)
+
+
+def test_notes_file_goes_into_both(tmp_path):
+    root = str(tmp_path)
+    dist, compat = fake_dist(root)
+    same = ("--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD, "--released", RELEASED)
+    text = "Cinder 0.9.0\n\n- One thing\n- Another"
+    (tmp_path / "notes.txt").write_bytes(text.replace("\n", "\r\n").encode())
+    out = tmp_path / "own"
+    r = run_release(*same, "--out", str(out), "--notes", str(tmp_path / "notes.txt"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"the text of --notes, {len(text)} characters" in r.stdout and "changes below" not in r.stdout
+    assert json.loads((out / "dl" / "manifest.json").read_text(encoding="utf-8"))["notes"] == text
+    assert (out / "notes.md").read_bytes() == text.encode() + b"\n"     # nothing added: no line for other systems either
+    # a text that isn't fit to go out stops everything, before a file is written
+    (tmp_path / "notes.txt").write_text("TODO")
+    r = run_release(*same, "--out", str(tmp_path / "bad"), "--notes", str(tmp_path / "notes.txt"))
+    assert r.returncode == 2 and "looks unfinished" in r.stderr and not (tmp_path / "bad").exists(), r.stderr
+
+
+def test_the_plan_says_what_the_notice_takes():
+    def line(msgs):
+        return release.notice_line(None, release.update_notes(msgs), msgs)
+
+    many = [f"fix: change number {i} with a fairly long subject line" for i in range(500)]
+    taken = (release.update_notes(many) or "").count("- Change number ")
+    assert 0 < taken < 500 and line(many).startswith(f"the first {taken} of the 500 changes below")
+    assert line(["feat: a", "fix: b", "docs: c"]).startswith("all 2 changes below")
+    assert line(["fix: " + "x" * 5000]).startswith("the first 0 of the 1 changes below")
+    assert line(["docs: c"]).startswith("nothing")
+
+
 def _tree(root):
     out = []
     for d, _, fs in os.walk(root):
@@ -904,7 +964,10 @@ def _draft_takes_the_signed_folder(tmp_path):
     args.released = "2027-01-01T00:00:00Z"
     with refused("--released is not what"):
         release.use_signed_options(args)
-    args.released, args.tested = RELEASED, "0" * 64
+    args.released, args.notes_text = RELEASED, "Another text"
+    with refused("--notes is not the text"):
+        release.use_signed_options(args)
+    args.notes_text, args.tested = None, "0" * 64
     with refused("not the one that was tested"):
         release.use_signed_options(args)
 
@@ -924,6 +987,13 @@ def _draft_takes_the_signed_folder(tmp_path):
         rel, bad = release.make_draft(dict(again, head="a" * 40), args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
         assert bad == [] and [n for n, _ in st["assets"]][-4:] == names
         assert all(data == (signed / n).read_bytes() for n, data in st["assets"][-4:])   # the same list as /dl's
+
+    # signed with a text of its own: the draft needs the same --notes
+    args.notes_text, args.out, args.dl_out = "Our own text", str(tmp_path / "own"), None
+    own = release.build(args)
+    with refused("--older or --notes"):
+        release.add_signed(own, args.signed, args.tested)
+    args.notes_text = None
 
     # another file, or another commit: not what was signed
     (Path(args.dist) / NAMES[1]).write_bytes(b"MZ built again" + qjs_mark(QJS))
