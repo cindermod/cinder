@@ -50,7 +50,7 @@ INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tes
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
 ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_steps url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
-    {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release".split()} | {"runtime/test/private_check_cli_test.mjs"}
+    {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release own_cinder".split()} | {"runtime/test/private_check_cli_test.mjs"}
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
 # These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
 ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_entry_loader_record.py": DISCORDS,
@@ -61,7 +61,7 @@ NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Python files that are only for one system as a whole. Any other one in which every test is skipped is red.
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
-          "patcher/tests/test_linux_launcher_recovery.py": "unix"}
+          "patcher/tests/test_linux_launcher_recovery.py": "unix", "tools/test_own_cinder.py": "unix"}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
 JOBS = {"linux": ("linux", "js,py,sh,cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
         "website": ("linux", "website", False)}
@@ -331,7 +331,7 @@ def needs_build(picked, files):
     """Whether this system's runtime has to be built: something it is built from has changed, or a test links what was built."""
     other = NOT_FOR.get(system())
     return any(BUILT_FROM.match(f) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f)) for f in files) or \
-        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]qjs\b", text(t)) for t in picked)
+        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\](qjs\b|libcinder\.so)", text(t)) for t in picked)
 
 
 def needs_dry_runs(picked, files):
