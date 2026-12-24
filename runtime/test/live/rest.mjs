@@ -237,6 +237,7 @@ export class Rest {
         on("* /channels/:id/messages/:mid/reactions/:emoji/@me", args => this.react(args, w.me, args.method === "PUT"));
         on("* /channels/:id/messages/:mid/reactions/:emoji/:type/@me", args => this.react(args, w.me, args.method === "PUT"));
         on("POST /channels/:id/attachments", ({ id, body }) => json({ attachments: (body.files ?? []).map((f, i) => ({ id: f.id ?? i, upload_url: `https://discord-attachments-uploads-prd.storage.googleapis.com/fake/${id}/${i}`, upload_filename: `fake/${id}/${i}/${f.filename}` })) }));
+        on("POST /attachments/refresh-urls", ({ body }) => json({ refreshed_urls: (body.attachment_urls ?? []).map(original => ({ original, refreshed: original })) }));
         on("GET /channels/:id/threads/search", ({ id }) => {
             const threads = w.guildOf(id)?.threads.filter(t => t.parent_id === id) ?? [];
             return json({ threads, members: threads.map(t => t.member), has_more: false, total_results: threads.length, first_messages: threads.map(t => w.messages.get(t.id)?.[0]).filter(Boolean) });
@@ -283,8 +284,14 @@ export class Rest {
         on("POST /channels/:id/messages/search/tabs", ({ id, body }) => this.#tabs([id], body));
         on("POST /users/@me/messages/search/tabs", ({ body }) => this.#tabs(w.dms.map(c => c.id), body));
         for (const [path, value] of Object.entries({ "application-command-index": { applications: [], application_commands: [], version: "1" }, "scheduled-events**": [], "bans**": [], "invites": [], "integrations": [], "webhooks": [], "emojis": null, "stickers": null, "regions": [{ id: "nowhere", name: "Nowhere", optimal: true, deprecated: false, custom: false }], "audit-logs": { audit_log_entries: [], users: [], integrations: [], webhooks: [], guild_scheduled_events: [], threads: [], application_commands: [], auto_moderation_rules: [] },
-            "auto-moderation/rules": [], "entitlements**": [], "premium/subscriptions": [], "powerups**": [], "soundboard-sounds": { items: [] }, "new-member-welcome": { guild_id: null, welcome_message: null, new_member_actions: [], resource_channels: [] }, "onboarding": { guild_id: null, prompts: [], default_channel_ids: [], enabled: false }, "templates": [], "vanity-url": { code: null, uses: 0 } }))
-            on(`GET /guilds/:id/${path}`, ({ id }) => json(value ?? w.guild(id)?.[path] ?? []));
+            "auto-moderation/rules": [], "entitlements**": [], "premium/subscriptions": [], "powerups**": [], "soundboard-sounds": { items: [] }, "new-member-welcome": { welcome_message: null, new_member_actions: [], resource_channels: [] }, "onboarding": { prompts: [], default_channel_ids: [], enabled: false }, "templates": [], "vanity-url": { code: null, uses: 0 },
+            "welcome-screen": { description: null, welcome_channels: [] }, "widget": { enabled: false, channel_id: null }, "member-verification": { version: new Date(w.now).toISOString(), form_fields: [], description: null }, "discovery-requirements": { safe_environment: true, healthy: true, health_score_pending: false, size: false, nsfw_properties: {}, protected: true, sufficient: false, sufficient_without_grace_period: false, valid_rules_channel: true, retention_healthy: true, engagement_healthy: true, age: true, minimum_age: 56, minimum_size: 1000, health_score: { avg_nonnew_communicators: null, avg_nonnew_participators: null, num_intentful_joiners: null, perc_ret_w1_intentful: null } } }))
+            on(`GET /guilds/:id/${path}`, ({ id }) => json(Array.isArray(value) ? value : value ? { guild_id: id, ...value } : w.guild(id)?.[path] ?? []));
+        on("GET /guilds/:id/profile", ({ id }) => {
+            const g = w.guild(id);
+            return g ? json({ id, name: g.name, icon_hash: g.icon, member_count: g.members.length, online_count: 20, description: g.description ?? null, brand_color_primary: null, banner_hash: null, custom_banner_hash: null, game_application_ids: [], game_activity: {}, tag: null, badge: 0, badge_color_primary: "#ff0000", badge_color_secondary: "#800000", badge_hash: null, traits: [], features: g.features, visibility: 1, premium_subscription_count: g.premium_subscription_count, premium_tier: g.premium_tier }) : NO_GUILD;
+        });
+        on("GET /discovery/categories", () => json([{ id: 1, name: "Gaming", is_primary: true }, { id: 5, name: "Education", is_primary: true }]));
         on("PATCH /guilds/:id/members/:user", ({ id, user, body }) => {
             const g = w.guild(id), m = g?.members.find(x => x.user_id === (user === "@me" ? w.me.id : user));
             if (!m) return NO_USER;
@@ -379,6 +386,7 @@ export class Rest {
         m.pinned = pinned;
         this.gateway.dispatch("MESSAGE_UPDATE", this.live(m, this.world.guildOf(id)));
         this.gateway.dispatch("CHANNEL_PINS_UPDATE", { channel_id: id, guild_id: this.world.guildOf(id)?.id, last_pin_timestamp: new Date().toISOString() });
+        if (pinned) this.send(this.world.channel(id), this.world.me, "", { type: 6, message_reference: { type: 0, channel_id: id, message_id: mid, guild_id: this.world.guildOf(id)?.id } });
     }
 
     react({ id, mid, emoji }, user, add) {

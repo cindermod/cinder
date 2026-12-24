@@ -12,9 +12,13 @@ holds nothing but the made-up server. See README.md for the rest. Needs node 22.
 Xvfb, xdotool and ImageMagick's import; openbox and weston are optional.
 """
 import argparse
+import ctypes
+import difflib
 import fcntl
+import glob
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -30,6 +34,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 NAMES = ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media"]
 INSIDE_PORT = 8443
+VOICE_PORT = 50004          # the same number is in voice.mjs
+# services behind a file, which a network namespace doesn't keep out: they look names up or open pages for a program
+SERVICES = ["/run/systemd/resolve", "/run/nscd", "/run/dbus", "/run/avahi-daemon", "/run/cups"]
 
 
 def fail(text):
@@ -39,7 +46,12 @@ def fail(text):
 # ---- inside the client's network namespace -----------------------------------------------------------------------
 
 def inside(path, command):
-    """Brings the loopback up, joins 127.0.0.1:INSIDE_PORT to the server's Unix socket, and runs the command."""
+    """Hides the machine's services, brings the loopback up, joins 127.0.0.1:INSIDE_PORT to the server's Unix socket, and runs the command."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    with tempfile.TemporaryDirectory(prefix="cinder-rig-") as empty:
+        for place in {os.path.realpath(p) for p in [*SERVICES, f"/run/user/{os.getuid()}"] if os.path.isdir(p)}:
+            if libc.mount(empty.encode(), place.encode(), None, 4096, None):      # MS_BIND
+                fail(f"can't hide {place}: {os.strerror(ctypes.get_errno())}")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         name = struct.pack("16sH14s", b"lo", 0x1 | 0x40, b"")      # IFF_UP | IFF_RUNNING
         fcntl.ioctl(s, 0x8914, name)                                # SIOCSIFFLAGS
@@ -72,7 +84,21 @@ def inside(path, command):
         while True:
             threading.Thread(target=join, args=(server.accept()[0],), daemon=True).start()
 
+    def voice():
+        """The voice server's UDP end: says which address a packet came from (type 1, answered with 2), sends keepalives back, drops sound."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.bind(("127.0.0.1", VOICE_PORT))
+            while True:
+                data, (host, port) = udp.recvfrom(2048)
+                if len(data) == 74 and data[:4] == b"\0\1\0\x46":
+                    data = b"\0\2" + data[2:8] + host.encode().ljust(64, b"\0") + struct.pack(">H", port)
+                elif len(data) != 8:
+                    continue
+                udp.sendto(data, (host, port))
+
     threading.Thread(target=serve, daemon=True).start()
+    threading.Thread(target=voice, daemon=True).start()
+    libc.prctl(47, 4, 0, 0, 0)      # PR_CAP_AMBIENT, CLEAR_ALL: what was needed for the above isn't handed on
     child = subprocess.Popen(command)
     signal.signal(signal.SIGTERM, lambda *_: child.terminate())
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -102,13 +128,15 @@ def certificates(folder):
 
 
 def namespace_command():
-    """The words that give a program a network of its own, or None."""
-    if not shutil.which("unshare"):
-        return None
-    for words in (["unshare", "-n"], ["unshare", "-n", "--map-current-user"]):
-        if subprocess.run([*words, "true"], capture_output=True).returncode == 0:
+    """The words that give a program a network and mounts of its own. Tried out whole: a system can allow the namespace and nothing in it."""
+    said = "there is no unshare (util-linux)"
+    for words in (["unshare", "-n", "-m"], ["unshare", "-n", "-m", "--map-current-user", "--keep-caps"]) if shutil.which("unshare") else ():
+        r = subprocess.run([*words, sys.executable, os.path.abspath(__file__), "--inside", "", "--", "true"], capture_output=True, text=True)
+        if r.returncode == 0:
             return words
-    return None
+        said = (r.stderr.strip().splitlines() or ["?"])[-1]
+    fail(f"no network namespace here ({said}): without one the client could reach the network, so it isn't started. "
+         "Ubuntu 24.04 and newer forbid it to users: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0")
 
 
 def ask(rig, path, body=None):
@@ -122,12 +150,17 @@ def ask(rig, path, body=None):
         fail(f"{path}: {e.read().decode().strip()}")
 
 
+def started(pid):
+    """When a process started, in the kernel's ticks: with it a pid that was given out again isn't taken for the rig."""
+    with open(f"/proc/{pid}/stat") as f:
+        return f.read().rpartition(")")[2].split()[19]
+
+
 def running(folder):
     try:
         with open(os.path.join(folder, "rig.json")) as f:
             rig = json.load(f)
-        os.kill(rig["pid"], 0)
-        return rig
+        return rig if started(rig["pid"]) == rig["started"] else None
     except (OSError, ValueError, KeyError):
         return None
 
@@ -170,13 +203,21 @@ class Rig:
 
     def start_display(self):
         a = self.a
-        if a.display == "auto":
-            a.display = next(f":{n}" for n in range(200, 400) if not display_up(f":{n}"))
-        if not display_up(a.display):
-            self.spawn("xvfb", ["Xvfb", a.display, "-screen", "0", f"{a.size}x24", "-nolisten", "tcp"])
-            self.wait(lambda: display_up(a.display), 10, "Xvfb didn't start")
-            if shutil.which("openbox"):
-                self.spawn("openbox", ["openbox"], env=dict(self.env, DISPLAY=a.display))
+        for name in [f":{n}" for n in range(200, 400)] if a.display == "auto" else [a.display]:
+            if display_up(name):
+                if a.display == "auto":
+                    continue
+                return
+            p = self.spawn("xvfb", ["Xvfb", name, "-screen", "0", f"{a.size}x24", "-nolisten", "tcp"])
+            self.wait(lambda: display_up(name) or p.poll() is not None, 10, "Xvfb didn't start")
+            time.sleep(0.3)
+            if p.poll() is None:        # (else another rig took the number in between)
+                a.display = name
+                break
+        if a.display == "auto" or self.procs[-1][1].poll() is not None:
+            fail(f"Xvfb didn't start: see {self.folder}/xvfb.log")
+        if shutil.which("openbox"):
+            self.spawn("openbox", ["openbox"], env=dict(self.env, DISPLAY=a.display))
 
     def wait(self, ready, secs, text):
         end = time.time() + secs
@@ -214,12 +255,23 @@ class Rig:
             with open(a.settings) as f:
                 for k, v in json.load(f).items():
                     s[k] = {**s[k], **v} if isinstance(v, dict) and isinstance(s.get(k), dict) else v
+        known = self.plugin_names() if a.plugins else set()
         for name in filter(None, (a.plugins or "").split(",")):
-            on = not name.startswith("-")
-            s.setdefault("plugins", {}).setdefault(name.lstrip("-"), {})["enabled"] = on
+            on, name = not name.startswith("-"), name.lstrip("-")
+            if name not in known:
+                near = difflib.get_close_matches(name.lower(), {k.lower(): k for k in known}, 1)
+                self.say(f"no plugin {name} in {a.repo}" + "".join(f", did you mean {k}?" for k in known if k.lower() in near) + " (it is switched all the same, for a user plugin)")
+            s.setdefault("plugins", {}).setdefault(name, {})["enabled"] = on
         os.makedirs(root, mode=0o700, exist_ok=True)
         with open(path, "w") as f:
             json.dump(s, f, indent=2)
+
+    def plugin_names(self):
+        names = set()
+        for path in glob.glob(os.path.join(self.a.repo, "runtime", "plugins", "*", "index.ts*")):
+            with open(path, encoding="utf-8") as f:
+                names.update(re.findall(r'definePlugin\(\{\s*name: "([^"]+)"', f.read()))
+        return names
 
     def client(self, sock):
         a = self.a
@@ -245,8 +297,7 @@ class Rig:
             command = [sys.executable, os.path.join(a.repo, "patcher", "linux.py"), "--phoenix", binary, "--runtime", os.path.abspath(a.runtime or os.path.join(a.repo, "runtime", "out", "libcinder.so")), "--", *a.args]
         else:
             command = [binary, *a.args]
-        net = namespace_command() or fail("no network namespace here (unshare -n, also as a user): without one the client could reach the network, so it isn't started")
-        return self.spawn("client", [*net, sys.executable, os.path.abspath(__file__), "--inside", sock, "--", "dbus-run-session", "--", *command], env=env, cwd=env["HOME"])
+        return self.spawn("client", [*self.net, sys.executable, os.path.abspath(__file__), "--inside", sock, "--", "dbus-run-session", "--", *command], env=env, cwd=env["HOME"])
 
     def sign_in(self):
         """Fills in the login form. The client keeps no session here (there is no keyring), so this is once per start."""
@@ -266,10 +317,11 @@ class Rig:
             time.sleep(0.2)
 
     def close_notice(self):
-        """The client says in a red bar that there is no keyring. It would move everything on every picture. True: closed."""
+        """The client says in a red bar that there is no keyring, and in a green one over it that we were in a voice channel.
+        They would move everything on every picture. True: there was one, and it got its click."""
         at = self.window(lambda x, y, w, h: (x + w - 60, y + 51))
         r = at and subprocess.run(["import", "-display", self.a.display, "-window", "root", "-crop", f"1x1+{at[0]}+{at[1]}", "-depth", "8", "rgb:-"], capture_output=True).stdout
-        if not r or len(r) != 3 or not (r[0] > 80 and r[1] < 60 and r[2] < 60):
+        if not r or len(r) != 3 or not (r[0] > 80 and max(r[1], r[2]) < 60 or r[1] > 50 and max(r[0], r[2]) < 45):
             return False
         self.xdotool("mousemove", str(int(at[0]) + 33), at[1], "click", "1", "mousemove", *self.window(lambda x, y, w, h: (x + w // 2, y + 12)))
         return True
@@ -287,18 +339,21 @@ class Rig:
 
     def main(self):
         a = self.a
-        os.makedirs(self.folder, exist_ok=True)
+        os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        if os.stat(self.folder).st_uid != os.getuid():
+            fail(f"{self.folder} belongs to somebody else: use another --folder")
+        self.net = namespace_command()
         self.env = self.environment()
         self.start_display()
         sock, ports = self.start_server()
         if a.cinder:
             self.cinder_settings()
-        self.rig = {"pid": os.getpid(), "display": a.display, "control": ports["control"], "folder": self.folder, "home": self.env["HOME"]}
+        self.rig = {"pid": os.getpid(), "started": started(os.getpid()), "display": a.display, "control": ports["control"], "folder": self.folder, "home": self.env["HOME"]}
         with open(os.path.join(self.folder, "rig.json"), "w") as f:
             json.dump(self.rig, f)
         client = self.client(sock)
         self.say(f"display {a.display}, control http://127.0.0.1:{ports['control']}, folder {self.folder}")
-        begun, told, out, tried, notice = time.time(), False, a.shot, 0, 0
+        begun, told, out, tried, notice, closed = time.time(), False, a.shot, 0, 0, 0
         while client.poll() is None:
             time.sleep(0.25)
             if not told and not a.login and time.time() - tried > 4 and not any(p["path"].endswith("/auth/login") for p in ask(self.rig, "/requests?path=/auth/login")):
@@ -309,7 +364,8 @@ class Rig:
                 self.say("the client is logged in")
                 notice = time.time() + 1
             if told and notice and time.time() > notice:
-                notice = 0 if self.close_notice() or time.time() - begun > 20 else time.time() + 1
+                closed += self.close_notice()
+                notice = 0 if closed > 3 or time.time() - begun > 20 else time.time() + 1       # (a click can miss, and one can lie over another)
             if told and out and time.time() - begun > a.wait:
                 shot(self.rig, out)
                 out = None

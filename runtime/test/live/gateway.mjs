@@ -192,15 +192,19 @@ class Client {
     }
 
     dispatch(t, d) {
-        this.send(this.session.keep(t, d));
+        if (this.session) this.send(this.session.keep(t, d));       // (none before the login, and after another connection took it)
     }
 
     receive({ op, d }) {
         const g = this.gateway, w = g.world;
         g.log("sent", null, { op, d: d?.token ? { ...d, token: "(hidden)" } : d });
         const h = this[`op${op}`];
-        if (h) h.call(this, d);
-        else g.log("missing", `gateway op ${op} ${JSON.stringify(d)?.slice(0, 300)}`);
+        if (!h) return g.log("missing", `gateway op ${op} ${JSON.stringify(d)?.slice(0, 300)}`);
+        try {
+            h.call(this, d);
+        } catch (e) {
+            g.log("missing", `gateway op ${op} failed here: ${e.stack}`);
+        }
     }
 
     op1() { this.send({ op: 11, s: null, t: null, d: null }); }
@@ -208,6 +212,7 @@ class Client {
 
     op2(d) {
         const g = this.gateway;
+        if (this.session) g.sessions.delete(this.session.id);       // logging in again on the same connection
         const s = this.session = new Session();
         s.client = this;
         g.sessions.set(s.id, s);

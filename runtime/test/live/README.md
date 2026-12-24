@@ -6,7 +6,8 @@ channels, a forum, private conversations and one message of every kind. Nobody i
 It is for testing Cinder **offline**. It never talks to Discord and needs no account:
 
 - the client gets a network namespace of its own (`unshare -n`) that contains nothing but the made-up server, so it
-  can't reach the network even where it ignores the proxy settings. Without namespaces it isn't started;
+  can't reach the network even where it ignores the proxy settings. The machine's services that would look a name up or
+  open a page for it (systemd-resolved, nscd, D-Bus, avahi) are hidden from it. Without namespaces it isn't started;
 - the server (`server.mjs`) is an HTTPS proxy that answers for Discord's names itself. It opens no connection to
   anywhere, and refuses every other name;
 - the client trusts only a certificate authority made for the run. Its home, keyring and settings are empty ones in the
@@ -17,8 +18,10 @@ client, as Discord's server would say it.
 
 ## Start it
 
-Needs Linux, node 22.15 or newer, Python 3, openssl, dbus-run-session, Xvfb, xdotool and ImageMagick's `import`;
-openbox is nice to have, `--wayland` needs weston. Build the runtime (`sh runtime/build.sh`) and the scanner first.
+Needs Linux, node 22.15 or newer, Python 3, openssl, unshare (util-linux), dbus-run-session, Xvfb, xdotool and
+ImageMagick's `import`; openbox is nice to have, `--wayland` needs weston. No root: an ordinary user will do, only
+Ubuntu 24.04 and newer have to be told to allow it (the message says how). Build the runtime (`sh runtime/build.sh`)
+and the scanner (`cargo build --release` in `scanner`) first; the first start reads the whole client and takes longer.
 
     python3 runtime/test/live/run.py --phoenix ~/.local/opt/discord-phoenix
 
@@ -27,11 +30,11 @@ It fills in the login form and opens #general; Ctrl+C ends it. The options that 
 | Option | |
 |---|---|
 | `--folder DIR` | everything of this rig: home, logs, certificates, `rig.json`. One rig per folder, kept between starts |
-| `--display :91` | the X display; started if it isn't there. Default: a free one from :200 |
+| `--display :91` | the X display; started if it isn't there. Default: a free one from :200. On your own desktop's display a click on a link can reach your running browser |
 | `--shot FILE --once` | log in, wait (`--wait 8`), take a picture, end |
 | `--open NAME` | the channel or friend to open: `showcase`, `ideas`, `"Pixel Pancake"`, `friends` |
 | `--no-cinder` | Discord alone, to compare |
-| `--plugins A,-B` | plugins on and off, kept in the folder |
+| `--plugins A,-B` | plugins on and off, kept in the folder. A name that no plugin has is pointed out |
 | `--settings FILE` | a Cinder settings.json to put over the folder's |
 | `--quiet` | nobody types or writes on their own |
 | `--wayland` | the client in weston, which fills the display |
@@ -81,12 +84,14 @@ HTTP on 127.0.0.1, the port is in `rig.json`. Channels and people go by name or 
 ## Files
 
 `data.mjs` the made-up world, `gateway.mjs` the websocket, `rest.mjs` the routes, `server.mjs` proxy, pictures and
-control port, `images.mjs`, `etf.mjs`, `ws.mjs`, `proto.mjs` helpers without dependencies. `../live_rig_test.mjs` tests
-them without a client. Ids of servers, channels, roles and people are the same on every start, those of messages aren't.
+control port, `voice.mjs` the voice server's websocket, `images.mjs`, `etf.mjs`, `ws.mjs`, `proto.mjs` helpers without dependencies. `../live_rig_test.mjs` tests
+them, and that there is no way out of the client's namespace, without a client. Ids of servers, channels, roles and people are the same on every start, those of messages aren't.
 
 ## Known gaps
 
-- The login isn't kept: there is no keyring in the rig. The red bar in which the client says so is closed by `run.py`.
-- Voice: other people's voice states and calls show, but there is no voice server: a joined channel stays "connecting".
-- Videos, the shop, quests, Nitro pages, server settings beyond the basics and the QR login are empty or missing.
+- The login isn't kept: there is no keyring in the rig. The bar in which the client says so is closed by `run.py`,
+  also the one that offers the last voice channel again.
+- Voice: a joined channel says "Voice Connected", and other people's voice states and calls show. Nobody makes a sound,
+  no stream has a picture, and there is no key exchange for the end-to-end encryption.
+- Videos, the shop, quests, Nitro pages and the QR login are empty or missing; server settings open, mostly empty.
 - Drawing is done by the CPU (llvmpipe): frame times say nothing about a real graphics card.

@@ -13,6 +13,7 @@ import { World } from "./data.mjs";
 import { Gateway } from "./gateway.mjs";
 import { gif, png } from "./images.mjs";
 import { Rest } from "./rest.mjs";
+import { Voice } from "./voice.mjs";
 import { accept } from "./ws.mjs";
 
 export const NAMES = ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media", "discord-attachments-uploads-prd.storage.googleapis.com"];
@@ -33,7 +34,7 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
         file.write(`${entry.at} ${kind} ${text ?? JSON.stringify(more).slice(0, 4000)}\n`);
         if (kind === "missing" || kind === "gateway") print(`${kind}: ${text}`);
     };
-    const gateway = new Gateway(world, note), rest = new Rest(world, gateway);
+    const gateway = new Gateway(world, note), rest = new Rest(world, gateway), voice = new Voice(world, note);
 
     // Discord's own names
     const pictures = new Map();
@@ -97,6 +98,7 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
     });
     tls.on("upgrade", (req, socket, first) => {
         const host = (req.headers.host ?? "").split(":")[0];
+        if (host === "rig.discord.media") return voice.connect(accept(req, socket, first));
         if (!/^gateway.*\.discord\.gg$/.test(host)) {
             note("missing", `websocket wss://${host}${req.url}`);
             return socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
@@ -150,7 +152,7 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
                 s.close();
                 s.closeAllConnections();
             }
-            for (const c of gateway.clients) c.ws.socket.destroy();
+            for (const c of [...gateway.clients, ...voice.clients]) c.ws.socket.destroy();
             file.end();
         },
     }));

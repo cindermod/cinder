@@ -9,6 +9,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import tls from "node:tls";
+import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { decode, encode } from "./live/etf.mjs";
 import { murmur3 } from "./live/gateway.mjs";
@@ -36,7 +37,7 @@ for (const [host, ours] of [["discord.com", true], ["cdn.discordapp.com", true],
 
 // ---- the server
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "rig-"));
-const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=discord.com", "-addext", "subjectAltName=DNS:discord.com,DNS:*.discord.com,DNS:*.discord.gg,DNS:*.discordapp.com",
+const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=discord.com", "-addext", "subjectAltName=DNS:discord.com,DNS:*.discord.com,DNS:*.discord.gg,DNS:*.discordapp.com,DNS:*.discord.media",
     "-keyout", path.join(folder, "key.pem"), "-out", path.join(folder, "cert.pem")]);
 same(made.status, 0, `openssl: ${made.stderr}`);
 const rig = await start({ folder, quiet: true });
@@ -74,9 +75,9 @@ async function control(where, body, headers = {}) {
 }
 
 /** A gateway connection that keeps what comes in. */
-async function gateway({ encoding = "json", compress = "zstd-stream" } = {}) {
-    const socket = await tunnel("gateway.discord.gg");
-    socket.write(`GET /?v=9&encoding=${encoding}${compress ? `&compress=${compress}` : ""} HTTP/1.1\r\nHost: gateway.discord.gg\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`);
+async function gateway({ encoding = "json", compress = "zstd-stream", host = "gateway.discord.gg" } = {}) {
+    const socket = await tunnel(host);
+    socket.write(`GET /?v=9&encoding=${encoding}${compress ? `&compress=${compress}` : ""} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`);
     let head = Buffer.alloc(0);
     while (!head.includes("\r\n\r\n")) head = Buffer.concat([head, (await once(socket, "data"))[0]]);
     const cut = head.indexOf("\r\n\r\n") + 4;
@@ -119,6 +120,7 @@ async function gateway({ encoding = "json", compress = "zstd-stream" } = {}) {
         send: (op, d) => socket.write(frame(encoding === "etf" ? 2 : 1, encoding === "etf" ? encode({ op, d }) : Buffer.from(JSON.stringify({ op, d })), Buffer.from([1, 2, 3, 4]))),
         op: n => wait(p => p.op === n, `op ${n}`),
         event: (t, test = () => true) => wait(p => p.t === t && test(p.d), t).then(p => p.d),
+        left: () => all,
         close: () => { socket.destroy(); inflate?.destroy(); },
     };
 }
@@ -207,6 +209,13 @@ try {
     same((await g.event("MESSAGE_REACTION_ADD")).emoji.name, "🦆");
     await control("/presence", { user: "Pixel Pancake", status: "idle" });
     same((await g.event("PRESENCE_UPDATE")).status, "idle");
+    // pinning, and what the server's settings pages need to open
+    await api("PUT", `/channels/${general}/messages/pins/${page.json[1].id}`);
+    ok((await g.event("MESSAGE_UPDATE", d => d.id === page.json[1].id)).pinned, "pinned");
+    same((await g.event("MESSAGE_CREATE", d => d.type === 6)).message_reference.message_id, page.json[1].id, "and the channel says so");
+    same((await api("GET", `/guilds/${home.id}/profile`)).json.name, home.name);
+    for (const what of ["onboarding", "welcome-screen", "member-verification"]) same((await api("GET", `/guilds/${home.id}/${what}`)).json.guild_id, home.id, what);
+
     const lounge = home.channels["Voice Lounge"];
     await control("/voice", { user: "Pixel Pancake", channel: "Gaming" });
     same((await g.event("VOICE_STATE_UPDATE")).channel_id, home.channels.Gaming);
@@ -217,7 +226,33 @@ try {
     g.send(4, { guild_id: home.id, channel_id: lounge, self_mute: true, self_deaf: false });
     same([(await g.event("VOICE_STATE_UPDATE")).self_mute, (await control("/state")).json.voice], [true, lounge]);
     ok((await control("/sent?op=4")).json.length === 1, "what the client sent");
+    const call = await g.event("VOICE_SERVER_UPDATE"), v = await gateway({ compress: null, host: call.endpoint.replace(/:\d+$/, "") });
+    ok((await v.op(8)).d.heartbeat_interval > 1000, "the voice server's hello");
+    v.send(0, { user_id: me.json.id, token: call.token, streams: [] });
+    const spot = (await v.op(2)).d;
+    same([spot.ip, spot.modes.length > 0], ["127.0.0.1", true], "a voice server on this machine");
+    v.send(1, { protocol: "udp", data: { mode: spot.modes[0] } });
+    const agreed = (await v.op(4)).d;
+    same([agreed.mode, agreed.secret_key.length], [spot.modes[0], 32], "a call is agreed on");
+    v.send(3, { t: 7 });
+    same((await v.op(6)).d.t, 7, "a heartbeat");
+    v.close();
     ok(!JSON.stringify((await control("/sent")).json).includes(login.json.token), "the token isn't shown");
+
+    // logging in again on the same connection: everything comes once
+    await control("/reconnect", { fresh: true });
+    await g.op(9);
+    g.send(2, { token: login.json.token, properties: {} });
+    ready.session_id = (await g.event("READY")).session_id;
+    await control("/event", { t: "RIG_ONCE", d: {} });
+    await g.event("RIG_ONCE");
+    await control("/event", { t: "RIG_THEN", d: {} });
+    await g.event("RIG_THEN");
+    ok(!g.left().some(p => p.t === "RIG_ONCE"), "an event comes once after a second login");
+    g.send(4, null);
+    await control("/event", { t: "RIG_ALIVE", d: {} });
+    await g.event("RIG_ALIVE");
+    ok(true, "a frame the server can't use doesn't end it");
 
     // coming back
     await control("/reconnect", {});
@@ -245,4 +280,30 @@ try {
     await new Promise(r => setTimeout(r, 100));
     fs.rmSync(folder, { recursive: true, force: true });
 }
+
+// ---- run.py's half: the client's side has no way out of the machine
+const run = path.join(path.dirname(fileURLToPath(import.meta.url)), "live", "run.py");
+const inside = `
+import importlib.util, os, socket, struct, subprocess, sys
+spec = importlib.util.spec_from_file_location("run", sys.argv[1]); run = importlib.util.module_from_spec(spec); spec.loader.exec_module(run)
+if sys.argv[2:] == ["inside"]:
+    print("cards", [n for _, n in socket.if_nameindex() if n != "lo" and not n.startswith(("tunl", "sit", "gre", "erspan", "ip"))])
+    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+        try:
+            socket.socket(socket.AF_INET, kind).connect(("192.0.2.1", 53)); print("a way out")
+        except OSError as e: print("unreachable", e.errno == 101)
+    print("services", [p for p in run.SERVICES if os.path.isdir(p) and os.listdir(p)])
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(5); u.bind(("127.0.0.1", 0))
+    u.sendto(struct.pack(">HHI", 1, 70, 9) + bytes(66), ("127.0.0.1", run.VOICE_PORT)); a = u.recv(100)
+    print("voice", a[:8] == struct.pack(">HHI", 2, 70, 9), a[8:17] == b"127.0.0.1", struct.unpack(">H", a[72:])[0] == u.getsockname()[1])
+    caps = [l.split()[1] for l in open("/proc/self/status") if l.startswith("CapEff")]
+    print("powers", os.getuid() != 0 and int(caps[0], 16) != 0)
+else:
+    try: words = run.namespace_command()
+    except SystemExit as e: print("none here:", e); sys.exit(0)
+    sys.exit(subprocess.run([*words, sys.executable, sys.argv[1], "--inside", "", "--", sys.executable, "-c", os.environ["RIG_CODE"], sys.argv[1], "inside"]).returncode)`;
+const alone = process.platform === "linux" ? spawnSync("python3", ["-B", "-c", inside, run], { env: { ...process.env, RIG_CODE: inside }, encoding: "utf8" }) : { error: true };
+if (alone.error) process.stdout.write("live_rig_test: no python3 on linux here, run.py's half is skipped\n");
+else if (alone.stdout.startsWith("none here")) process.stdout.write(`live_rig_test: run.py's half is skipped, ${alone.stdout}`);
+else same(alone.stdout.trim().split("\n"), ["cards []", "unreachable True", "unreachable True", "services []", "voice True True True", "powers False"], alone.stderr);
 process.stdout.write(`live_rig_test: ${checks} checks passed\n`);
