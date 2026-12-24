@@ -324,7 +324,7 @@ def pc(exe):
         try:
             shutil.rmtree(raw(p.top))
             break
-        except FileNotFoundError:
+        except OSError:
             if not more:
                 raise
             time.sleep(0.1)

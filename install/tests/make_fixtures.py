@@ -235,6 +235,7 @@ class CinderStub {
 """
 
 
+@functools.lru_cache
 def cinder_stub(out):
     """Cinder.exe for the fixture release: a windowed exe (like the real one) whose --expand-brotli
     is launcher/cinder.py's, run by this Python."""
@@ -396,7 +397,7 @@ def installed_homes(out):
     write(os.path.join(px, f"phoenix-{PINNED}", "Discord.exe"), b"MZ phoenix")
     write(os.path.join(px, ".cinder-phoenix"), f"{PINNED}\nstable\n")
     write(os.path.join(home, "app", "version.txt"), "0.8.1+old")
-    write(os.path.join(home, "app", "Cinder.exe"), b"MZ old launcher")
+    write(os.path.join(home, "app", "Cinder.exe"), cinder_stub(out) if os.name == "nt" else b"MZ old launcher")   # (-CheckUpdate starts it)
     write(os.path.join(home, "launcher.json"), json.dumps({"source": px, "app_access": True}))
     progs = os.path.join(h, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")
     write(os.path.join(home, "install.json"), json.dumps({

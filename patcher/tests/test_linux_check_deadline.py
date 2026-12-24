@@ -127,6 +127,11 @@ def world():
         raise unittest.SkipTest("Linux: the shell launcher")
     with tempfile.TemporaryDirectory(prefix="cinder-check-") as t:
         yield World(t)
+        # The launcher starts Discord while the check it gave up on is still ending: it must not write in a folder being deleted.
+        end = time.monotonic() + 10
+        while t in subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout:
+            assert time.monotonic() < end, "something of the launcher still runs"
+            time.sleep(0.1)
 
 
 def in_time(limit, start):
