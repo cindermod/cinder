@@ -172,6 +172,10 @@ def test_every_test_file_has_a_kind():
         assert f in picked("installer/mac/CinderInstaller.swift") and "by hand" in (checks.why_not(f, "sh") or "")
 
 
+def test_a_test_that_takes_its_helpers_from_another_one():
+    assert "patcher/linux_update.py" in checks.closure("patcher/tests/test_linux_sync.py")
+
+
 def test_away_from_github_nothing_that_deletes(monkeypatch):
     for n in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT"):
         monkeypatch.delenv(n, raising=False)

@@ -204,7 +204,8 @@ def closure(test):
     """Every file a test stands on: what it names, and what those import or include, step by step. A file of another
     language counts itself, and goes no further: a JS test that reads core/js.cpp for its names doesn't run its headers.
     A page counts only for the test that names it and for one that uses the code that reads it directly. Code further away
-    can import the reader for something else: release.py reads docs/install.md, and half of the tools import release.py."""
+    can import the reader for something else: release.py reads docs/install.md, and half of the tools import release.py.
+    A Python test can take its helpers from another one, and stands on what that one uses too."""
     # test_checks.py names files only as examples; a test of the scanner's crate runs all of it
     seen, followed, todo = {test}, {test}, [(f, None) for f in reaches(test, test != "tools/test_checks.py")]
     if test in UNREAD:
@@ -216,7 +217,7 @@ def closure(test):
         f, by = todo.pop()
         seen.add(f)
         mine = family(f)
-        if f not in followed and mine and by in (None, mine) and not kind_of(f):
+        if f not in followed and mine and by in (None, mine) and (mine == "py" or not kind_of(f)):
             followed.add(f)
             todo += [(g, mine) for g in reaches(f, False) if f in near or not g.endswith(".md")]
     return frozenset(seen)
