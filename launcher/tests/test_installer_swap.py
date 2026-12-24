@@ -89,9 +89,23 @@ std::string file(const std::wstring& path) {
     if (FILE* f = _wfopen(path.c_str(), L"rb")) { for (int c; (c = fgetc(f)) != EOF;) s += (char)c; fclose(f); }
     return s;
 }
-std::string settings(int) { return file(top + L"\\launcher.json"); }
+// T_FAIL=read or record: launcher.json or install.json can't be read right after the swap
+struct Launcher { bool known, big; std::string text; };
+Launcher read_launcher(int) { const bool ok = var(L"T_FAIL") != L"read"; return {ok, false, ok ? file(top + L"\\launcher.json") : "{}"}; }
+std::string settings_of(int, const Launcher& now, bool* known) { *known = true; return now.text; }
+std::string read_text(const std::wstring& path, bool* ok, bool* all = nullptr) {
+    static int n = 0;
+    const bool read = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && (n++ || var(L"T_FAIL") != L"record");
+    if (ok) *ok = read;
+    if (all) *all = read;
+    return read ? file(path) : "";
+}
+bool write_file(const std::wstring& path, const uint8_t* data, size_t size, bool) {
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    return f && fwrite(data, 1, size, f) == size && fclose(f) == 0;
+}
 template <class Change> bool change_settings(int, Change change) {
-    const std::string s = change(settings(0));
+    const std::string s = change(file(top + L"\\launcher.json"));
     FILE* f = _wfopen((top + L"\\launcher.json").c_str(), L"wb");
     return f && fwrite(s.data(), 1, s.size(), f) == s.size() && fclose(f) == 0;
 }
@@ -109,6 +123,7 @@ std::wstring swap_app() {
     SWAP
     // what the new Cinder's first run changes, and then how it ended (T_END)
     if (exists(top + L"\\launcher.json")) change_settings(0, [](const std::string&) { return std::string("{\"mine\": 2, \"app_access\": false, \"allowed\": {\"2.0.9\": \"install\"}, \"check_update\": \"new\"}"); });
+    if (exists(top + L"\\install.json")) { const std::string s = "{\"mode\": \"Replace\", \"gate\": \"Open\", \"mine\": 2}"; write_file(top + L"\\install.json", (const uint8_t*)s.data(), s.size(), false); }
     if (var(L"T_LATE") == L"held") later = hold(L"app.old\\Cinder.exe");
     if (var(L"T_END") == L"failed") return way_back(previous, L"!the reason");
     if (var(L"T_END") == L"stopped") return L"stopped";
@@ -131,14 +146,14 @@ def program(tmp_path_factory):
     cpp, at = lists.CPP, tmp_path_factory.mktemp("swap")
     does = lists.body(cpp, "std::wstring install_app(bool desktop) {")
     settings = does[does.index("    bool big, healed = false;"):does.index("    if (!remember_phoenix(&big, true))")]
-    swap = does[does.index("    // Without Cinder.exe in app, but with one in app.old"):does.index("    Entry update = home.find(")]
+    swap = does[does.index("    // An app that was put in place, but not finished"):does.index("    Entry update = home.find(")]
     assert "previous.there" in swap and "::" not in swap.replace("std::", "").replace("newest::", "")   # (nothing in there goes past what is replaced)
     assert not lists.re.findall(r"\b(?:Delete|Remove|Create|Replace|Copy|SetFile)\w*\(", swap)
     absolute, same_name, exists = (lists.re.search(rf"(?m)^bool {f}\(.*\}}.*$", cpp)[0] + "\n" for f in ("absolute", "same_name", "exists"))
     raw, rename_in = (lists.body(cpp, f) + "\n}\n" for f in ("std::wstring raw(", "bool rename_in("))
     assert rename_in.count("MoveFileExW(") == 1 and rename_in.count(".c_str(), 0)) return true;") == 1   # (it never replaces or copies)
     json = cpp[cpp.index("std::wstring json_unescape("):cpp.index("std::string json_remove(")] + lists.body(cpp, "std::string json_remove(") + "\n}\n"
-    ways = [lists.body(cpp, f) + "\n}\n" for f in ("bool swap_back(", "void install_done(", "bool settings_back(", "std::wstring way_back(")]
+    ways = [lists.body(cpp, f) + "\n}\n" for f in ("Previous kept_from(", "bool swap_back(", "void install_done(", "std::string member_back(", "bool record_back(", "bool settings_back(", "std::wstring way_back(")]
     assert not lists.re.findall(r"\b(?:Delete|Remove|Create|Replace|SetFile)\w*\(", "".join(ways))
     kept = lists.re.findall(r"(?s)struct Previous \{.*?\n\};\n", cpp)[0] + lists.re.findall(r"const wchar_t kUnfinished\[\].*\n", cpp)[0]
     parts = [absolute, raw, same_name, exists, rename_in, json, kept, *ways]
@@ -320,12 +335,61 @@ def test_a_new_cinder_that_does_not_get_ready_gives_the_place_back(pc, state):
     if state == "failed before":
         pc.put("app", "1.5", *NEW, MARK)
     (pc.home / NOW).write_text(CFG)
+    (pc.home / "install.json").write_text('{"mode": "Replace", "gate": "Leave"}')
     said = pc.install(T_END="failed")
     assert pc.has() == {"app": sorted(f"{n} 1.0" for n in (*NEW, "version.txt"))}, said
     assert "!The new Cinder didn't get ready, so the one from before is back in its place." in said and "What went wrong: the reason" in said
     assert "starts: app\\Cinder.exe" in said[said.index("stops"):]
     assert json.loads((pc.home / NOW).read_text()) == {"mine": 2, "paused": "2.0.8", "app_access": True}   # (what this setup changed, and nothing else)
+    assert json.loads((pc.home / "install.json").read_text()) == {"mode": "Replace", "gate": "Leave", "mine": 2}
     assert "done" in pc.install() and pc.has() == DONE
+
+
+@pytest.mark.parametrize("fail, settings, record", [
+    ("read", {"mine": 2, "app_access": False, "allowed": {"2.0.9": "install"}, "check_update": "new"}, {"mode": "Replace", "mine": 2}),
+    ("record", {"mine": 2, "paused": "2.0.8", "app_access": True}, {"mode": "Replace", "gate": "Open", "mine": 2})])
+def test_settings_that_could_not_be_read_are_left_alone(pc, fail, settings, record):
+    """Nobody knows what they were, so none of them is removed or changed on the way back, and it is said."""
+    pc.put("app", "1.0", *NEW)
+    (pc.home / NOW).write_text(CFG)
+    (pc.home / "install.json").write_text('{"mode": "Replace"}')
+    said = pc.install(T_END="failed", T_FAIL=fail)
+    assert any(line.endswith("back in its place. Not all of its settings could be put back.") for line in said), said
+    assert (json.loads((pc.home / NOW).read_text()), json.loads((pc.home / "install.json").read_text())) == (settings, record)
+    assert "Cinder.exe 1.0" in pc.has()["app"]
+
+
+def test_an_unfinished_app_without_its_cinder_exe(pc):
+    """app.old is the whole one that worked: it goes back before anything else, and isn't deleted before the new one has run."""
+    pc.put("app", "2.0", "CinderInstaller.exe", "_internal/a.dll", MARK)
+    pc.put("app.old", "1.0", *NEW)
+    was = pc.has()["app.old"]
+    assert "stopped" in pc.install(T_END="stopped") and pc.has()["app.old"] == was
+    pc.home = pc.home.with_name("another")
+    pc.put("app", "2.0", MARK)
+    pc.put("app.old", "1.0", *NEW)
+    said = pc.install(T_END="failed")
+    assert pc.has() == {"app": was}, said
+
+
+@pytest.mark.parametrize("newer", ["app", "app.old"])
+def test_an_older_setup_over_an_unfinished_newer_cinder_changes_nothing(pc, newer):
+    """It can have worked for weeks. The newer of the two counts, and before one takes the other's place."""
+    pc.put("app", "3.0" if newer == "app" else "1.0", *NEW, MARK)
+    pc.put("app.old", "3.0" if newer == "app.old" else "1.0", *NEW)
+    was = pc.has()
+    said = pc.install()
+    assert "!newer: 3.0" in said and "starts: app\\Cinder.exe" in said and pc.has() == was
+
+
+@pytest.mark.parametrize("held", ["app/_internal/a.dll", "app.old/_internal/a.dll"])
+def test_a_blocked_way_back_leaves_the_program_that_runs_in_app(pc, held):
+    pc.put("app", "2.0", *NEW, MARK)
+    pc.put("app.old", "1.0", *NEW)
+    was = pc.has()
+    said = pc.install(T_HOLD=held, T_RUNNING=str(pc.home / "app/CinderInstaller.exe"))
+    assert any(line.startswith("!Setup stopped: the last install didn't finish.") for line in said) and pc.has() == was, said
+    assert "runs: app\\CinderInstaller.exe" in said and "starts: app\\Cinder.exe" in said and not (pc.home / "CinderInstaller.removing.exe").exists()
 
 
 def test_a_first_install_that_does_not_get_ready_has_nothing_to_go_back_to(pc):

@@ -1446,6 +1446,19 @@ def launch(a):
     return 0
 
 
+def install_works():
+    """An installer leaves a file in app until it is done (install.ps1 $CinderUnfinished), and while it is there, the next one
+    puts the Cinder from before back. This one has opened Discord, so the file goes, should an install have left it."""
+    path = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "install-unfinished")
+    try:
+        os.remove(path)
+        log.info("the install of this Cinder was not finished, but it works: %s is removed", path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log.warning("%s could not be removed: %s", path, e)
+
+
 def ask_crash_fallback(a, ver, count):
     """True: start Discord without Cinder (and keep doing so until Discord or Cinder updates)."""
     return message_box(
@@ -1471,6 +1484,8 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             if update_state(lambda st: st["crashes"].pop(key, None)):
                 log.info("Discord with Cinder is running after %d s: crash count cleared", secs)
             retry_shortcut(False)
+            if buildinfo.FROZEN:
+                install_works()
             if buildinfo.FROZEN and updater.confirmed(updater.Paths(CINDER_HOME)):
                 log.info("the new Cinder release started Discord: the previous one (app.prev) is removed")
             return None

@@ -241,19 +241,23 @@ try {
     $script:Stuck = @('app.old')
     Check 'and no install replaces it' "$((Install '2.0.0' 'works' 0) -like 'The Cinder from before is still in *') | $(App)" "True | $aside"
     $script:Stuck = @(); App-Leftovers
-    Check 'the next run brings it back first' "$(App) | $((Entries) -ceq $before)" '1.0.0 | True'
+    Check 'one that can start stays until another install really takes its place' (App) $aside
+    Restore-OldApp
+    Check 'which brings the one from before back first' "$(App) | $((Entries) -ceq $before)" '1.0.0 | True'
 
-    foreach ($first in $true, $false) {   # (with and without App-Leftovers: that one can't do it while Discord is open)
-        Start-Pc 'Replace'; $null = Install '2.0.0' 'stuck app.old' 0; $script:Stuck = @()
-        if ($first) { App-Leftovers }
-        $null = Install '2.0.0' 'fails' 0
-        Check "a second first build that fails, ${first}: still the one from before" "$(App) | $((Entries) -ceq $before)" '1.0.0 | True'
-    }
+    Start-Pc 'Replace'; $null = Install '2.0.0' 'stuck app.old' 0; $script:Stuck = @()
+    $null = Install '2.0.0' 'fails' 0
+    Check 'a second first build that fails: still the one from before' "$(App) | $((Entries) -ceq $before)" '1.0.0 | True'
+
+    Start-Pc 'Replace'; $null = Install '2.0.0' 'stuck app.old' 0; $script:Stuck = @()
+    Remove-Item -LiteralPath "$script:AppDir\Cinder.exe"; App-Leftovers
+    Check 'without a Cinder.exe nothing in app can start: the next run brings the one from before back at once' "$(App) | $((Entries) -ceq $before)" '1.0.0 | True'
 
     Start-Pc 'Replace'; Put "$top\stage\Cinder.exe" '2.0.0'; $script:ReleaseBuild = '2.0.0'; Put-App 'x' "$top\new.dll" "$top\new.ps1"
     Check 'the window is closed during the first build' (App) $aside
     Check '-Update after that goes on' (Try-Update) 'goes on'
-    foreach ($Uninstall in $true, $false) { App-Leftovers; Check "an uninstall ($Uninstall) needs nothing back" (App) $(if ($Uninstall) { $aside } else { '1.0.0' }) }
+    $Uninstall = $true; App-Leftovers; $Uninstall = $false
+    Check 'an uninstall needs nothing back' (App) $aside
 
     Start-Pc 'Replace'; $null = Install '2.0.0' 'stuck app.old app.failed' 0
     Check 'neither of them can move: Discord opens without Cinder' "$(App) | $([regex]::IsMatch((Entries), 'Discord\.lnk > Cinder|command.*Cinder')) | $((Entries).Contains('desktop\Discord.lnk > Discord\Discord.exe mine'))" 'none, app.old | False | True'

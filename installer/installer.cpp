@@ -645,7 +645,7 @@ bool stop_cinder_processes() {
         DWORD n = MAX_PATH;
         if (QueryFullProcessImageNameW(p, 0, path, &n) &&
             (_wcsicmp(path, exe.c_str()) == 0 || _wcsnicmp(path, updates.c_str(), updates.size()) == 0)) {
-            stopped |= TerminateProcess(p, 0) != 0;
+            stopped |= TerminateProcess(p, 1) != 0;
             WaitForSingleObject(p, 5000);
         }
         CloseHandle(p);
@@ -1277,9 +1277,10 @@ std::wstring kept_text();
 // The Cinder from before an install, kept in app.old until the new one has shown that it works (way_back, install_done).
 struct Previous {
     std::wstring real;        // where Cinder's folder really is
-    std::string settings;     // launcher.json
     bool there = false;       // one to go back to
     bool watched = false;     // its watcher was running
+    std::string settings, record;                 // launcher.json and install.json
+    bool known = false, record_known = false;     // whether they could be read: else nothing in them goes back
 };
 
 // The setup of an install that goes on after the window stopped waiting for it.
@@ -1353,17 +1354,32 @@ const wchar_t kUnfinished[] = L"install-unfinished";
 // Whether a first run that ended with this left Cinder ready: also when it is paused (3), or Discord was opened meanwhile (8).
 bool is_ready(DWORD code) { return code == 0 || code == 3 || code == 8; }
 
+// The settings right after the swap, before anything of this install changes them.
+Previous kept_from(const std::wstring& real, bool there, bool watched) {
+    Previous p{real, there, watched};
+    const Launcher now = read_launcher(S.channel);
+    p.settings = settings_of(S.channel, now, &p.known);
+    p.known = p.known && now.known && !now.big;
+    const std::wstring at = cinder_home() + L"\\install.json";
+    p.record = read_text(at, nullptr, &p.record_known);
+    p.record_known = p.record_known || !exists(at);
+    return p;
+}
+
 // app.old gets its place back from a Cinder that didn't get ready, which is in app.failed then. When that can't be done, app stays.
 bool swap_back(const OpenFolder& home) {
     const std::wstring in_app = home.path + L"\\app\\CinderInstaller.exe", moved = home.path + L"\\CinderInstaller.removing.exe";
     const bool there = !home.find(L"app").name.empty();
     // (this program can be the one in app, and a running program can be moved but not deleted)
-    if (same_name(running, in_app) && MoveFileExW(in_app.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING)) running = moved;
-    if (there && (!set_aside(home, L"app.failed") || !rename_in(home, L"app", L"app.failed"))) return false;
-    if (!rename_in(home, L"app.old", L"app")) {
-        if (there) rename_in(home, L"app.failed", L"app");
+    const bool out = same_name(running, in_app) && MoveFileExW(in_app.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (out) running = moved;
+    auto stays = [&](const wchar_t* name) {
+        const std::wstring to = home.path + L"\\" + name + L"\\CinderInstaller.exe";
+        if (out && MoveFileExW(moved.c_str(), to.c_str(), 0)) running = to;
         return false;
-    }
+    };
+    if (there && (!set_aside(home, L"app.failed") || !rename_in(home, L"app", L"app.failed"))) return stays(L"app");
+    if (!rename_in(home, L"app.old", L"app")) return stays(there && !rename_in(home, L"app.failed", L"app") ? L"app.failed" : L"app");
     if (!exists(in_app)) CopyFileW(running.c_str(), in_app.c_str(), TRUE);   // (without it nothing could uninstall Cinder)
     return true;
 }
@@ -1381,15 +1397,28 @@ void install_done(const Previous& before) {
 }
 
 // What an install changed in launcher.json as it was before: the pause, the update check, the access switch, and the versions
-// of Discord that Cinder may run on.
-bool settings_back(const std::string& was) {
-    return change_settings(S.channel, [&](std::string s) {
-        for (const char* name : {"paused", "check_update", "app_access", "allowed"}) {
-            size_t from, to;
-            s = json_member(was, name, &from, &to) ? json_set(s, name, was.substr(from, to - from)) : json_remove(s, name);
-        }
+// of Discord that Cinder may run on. And the access switch in install.ps1's record (launcher/cinder.py save_app_access).
+std::string member_back(const std::string& s, const std::string& was, const char* name) {
+    size_t from, to;
+    return json_member(was, name, &from, &to) ? json_set(s, name, was.substr(from, to - from)) : json_remove(s, name);
+}
+bool record_back(const Previous& before) {
+    const std::wstring at = cinder_home() + L"\\install.json", tmp = at + L".new";
+    auto plain = [](const std::string& s) { return s.compare(0, 3, "\xEF\xBB\xBF") == 0 ? s.substr(3) : s; };
+    const std::string was = plain(before.record);
+    if (!json_whole(was)) return before.record_known;   // (none, or one that nothing changes: save_app_access)
+    bool all;
+    const std::string now = plain(read_text(at, nullptr, &all));
+    if (!all || !json_whole(now)) return false;
+    const std::string want = member_back(now, was, "gate");
+    return want == now || (write_file(tmp, (const uint8_t*)want.data(), want.size(), true) && MoveFileExW(tmp.c_str(), at.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH));
+}
+bool settings_back(const Previous& before) {
+    const bool record = record_back(before);
+    return before.known && change_settings(S.channel, [&](std::string s) {
+        for (const char* name : {"paused", "check_update", "app_access", "allowed"}) s = member_back(s, before.settings, name);
         return s;
-    });
+    }) && record;
 }
 
 // The new Cinder didn't get ready (why). The one from before gets its place and its settings back. Returns what to say.
@@ -1404,7 +1433,7 @@ std::wstring way_back(const Previous& before, const std::wstring& why) {
         if (back) old_copy_goes(home, L"app.failed");
     }
     if (!back) return why + L"\nThe Cinder from before is in " + app + L".old, and it could not be moved back. Close programs that use a file in there, then run setup again.";
-    const bool saved = settings_back(before.settings);
+    const bool saved = settings_back(before);
     // (its line in Windows' list of apps already has the new version when the setup went on in the background)
     std::wstring version = app_version(app);
     if (!version.empty() && RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"DisplayVersion", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS)
@@ -1488,10 +1517,23 @@ std::wstring install_app(bool desktop) {
     bool watched = stop_cinder_watcher() || S.setup[S.channel];   // (a setup that has just ended by itself would have started one)
     auto watch_again = [&] { if (watched && exists(app + L"\\Cinder.exe")) start_watcher(app + L"\\Cinder.exe", app); };   // (nothing was replaced)
     if (final_path(cinder_home()) != home.real) return L"!Setup stopped: " + cinder_home() + L" was changed by something else at the same time.";
+    // An app that was put in place, but not finished: app.old is the Cinder that worked, whatever is in app. It goes back first, or
+    // it would be deleted below. Not before it is known that this install goes on, unless nothing in app can start.
+    const Entry was = home.find(L"app"), before = home.find(L"app.old");
+    const bool marked = !was.link() && !before.link() && exists(app + L"\\" + kUnfinished) && !exists(old + L"\\" + kUnfinished) && exists(old + L"\\Cinder.exe");
+    auto stuck = [&]() -> std::wstring {
+        if (!marked || healed) return L"";
+        healed = swap_back(home);
+        if (healed) return L"";
+        clear(L"app.setup");
+        watch_again();
+        return L"!Setup stopped: the last install didn't finish. The Cinder from before is in " + old + L", and it could not be moved back to " + app + L". Close programs that use a file in there, then run setup again.";
+    };
+    if (!exists(app + L"\\Cinder.exe")) wrong = stuck();
+    if (!wrong.empty()) return wrong;
     // Without Cinder.exe in app, but with one in app.old, an install was stopped halfway. Then app.old is the Cinder, or a part of it:
     // it gets its name back, or it stays until the new one is in (half: some of it is in app).
-    const Entry was = home.find(L"app"), before = home.find(L"app.old");
-    const bool cut = !exists(app + L"\\Cinder.exe") && (before.link() || exists(old + L"\\Cinder.exe"));
+    const bool cut = !healed && !exists(app + L"\\Cinder.exe") && (before.link() || exists(old + L"\\Cinder.exe"));
     if (cut && (was.link() || before.link())) {
         clear(L"app.setup");
         return L"!Setup stopped: there is no Cinder in " + app + L", and " + (before.link() ? old : app) + L" is a link to another folder. Setup left both alone. Move the link somewhere else, then try again.";
@@ -1503,25 +1545,20 @@ std::wstring install_app(bool desktop) {
         }
         healed = true;
     }
-    // One that was put in place, but not finished: the one from before goes back first, or it would be deleted below.
-    if (!cut && !was.link() && !before.link() && exists(app + L"\\" + kUnfinished) && !exists(old + L"\\" + kUnfinished) && exists(old + L"\\Cinder.exe")) {
-        if (!swap_back(home)) {
-            clear(L"app.setup");
-            return L"!Setup stopped: the last install didn't finish. The Cinder from before is in " + old + L", and it could not be moved back to " + app + L". Close programs that use a file in there, then run setup again.";
-        }
-        healed = true;
-    }
     const bool half = cut && !healed;
     const wchar_t* away = half ? L"app.failed" : L"app.old";   // where app goes, until the new one is in
     // Discord was closed for this, which is what a waiting update waits for: it may have gone in meanwhile.
     // Nobody can put one in from here on. (No app: it was stopped between its two renames, and prev is the Cinder.)
     std::wstring installed = exists(app) ? installed_version(S.channel) : app_version(prev);
-    std::wstring why = newest::too_old(version, half && installed.empty() ? app_version(old) : installed);
+    std::wstring why = newest::too_old(version, installed);
+    if (why.empty() && !before.link() && exists(old + L"\\Cinder.exe")) why = newest::too_old(version, app_version(old));   // (the newer of the two counts)
     if (!why.empty()) {
         clear(L"app.setup");
         if (exists(app) || rename_in(home, L"app.prev", L"app")) start_watcher(app + L"\\Cinder.exe", app);   // it finishes or undoes an update that was stopped here
         return L"!" + why;
     }
+    wrong = stuck();
+    if (!wrong.empty()) return wrong;
     // Before anything is replaced: without it Cinder may not find Discord. And only now: the watcher could write there too.
     if (!remember_phoenix(&big)) {
         clear(L"app.setup");
@@ -1566,7 +1603,7 @@ std::wstring install_app(bool desktop) {
         return L"!Setup could not move Cinder's files into place. Close Cinder and try again.";
     }
     uninstalled = false;
-    const Previous previous{home.real, settings(S.channel), had && !half && exists(old + L"\\Cinder.exe") && !exists(old + L"\\" + kUnfinished), watched};
+    const Previous previous = kept_from(home.real, had && !half && exists(old + L"\\Cinder.exe") && !exists(old + L"\\" + kUnfinished), watched);
     if (!previous.there) old_copy_goes(home, L"app.old");
     // A fresh app: the self-update's way back (app.prev) and its state (an "applying" left by an
     // applier stopped above) belong to the old one; the next watcher must not roll this one back.

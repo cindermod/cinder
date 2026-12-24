@@ -138,8 +138,14 @@ def unfinished(home, *more):
 
 @pytest.mark.parametrize("do", ["App-Leftovers", "Restore-OldApp"])
 def test_the_cinder_that_worked_comes_back_after_an_install_that_was_stopped(run, tmp_path, do):
+    """At the start of a run only when nothing in app can start: the others wait for Put-App."""
     home = tmp_path / "Cinder"
     new, old = unfinished(home)
+    if do == "App-Leftovers":
+        before = tree(home)
+        assert "goes: " not in run(do) and tree(home) == before
+        (home / "app" / "Cinder.exe").unlink()
+        new = tree(home / "app")
     assert "goes: app.failed" in run(do)
     assert tree(home / "app") == old and tree(home / "app.failed") == new and not (home / "app.old").exists()
 
@@ -148,6 +154,8 @@ def test_the_cinder_that_worked_comes_back_after_an_install_that_was_stopped(run
 def test_otherwise_both_stay(run, tmp_path, why):
     home = tmp_path / "Cinder"
     unfinished(home)
+    if why in ("an uninstall", "a check"):
+        (home / "app" / "Cinder.exe").unlink()
     if why == "it was finished":
         (home / "app" / MARK).unlink()
     if why == "the old one wasn't either":
@@ -247,3 +255,33 @@ def test_a_first_download_that_was_cut_off_is_no_reason_to_stop(run, tmp_path):
 def test_a_folder_with_other_files_gets_no_download(run, tmp_path):
     put(tmp_path / "Discord", "mine.txt")
     assert "contains other files" in run(PHOENIX + "Install-Phoenix x") and tree(tmp_path / "Discord") == {"mine.txt": "Discord: mine.txt"}
+
+
+@pytest.mark.parametrize("runs", ["on", "on, and the file can't be deleted", "1 s", "on, from the source"])
+def test_a_cinder_that_opened_discord_is_one_that_works(tmp_path, monkeypatch, caplog, runs):
+    """Its install can have been stopped at the very end. With the file still there, the next install would put an older one back."""
+    import logging
+    sys.path[:0] = [str(ROOT / "launcher"), str(ROOT / "patcher")]
+    import cinder, updater
+    put(tmp_path / "app", "Cinder.exe", MARK)
+    put(tmp_path / "app.old", "Cinder.exe")
+
+    class Discord:
+        def wait(self, timeout):
+            if runs == "1 s":
+                return 0
+            raise subprocess.TimeoutExpired("Discord", timeout)
+
+    def in_use(path):
+        raise PermissionError(13, "in use", path)
+    monkeypatch.setattr(cinder.buildinfo, "FROZEN", runs != "on, from the source")
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "app/Cinder.exe"))
+    monkeypatch.setattr(cinder, "update_state", lambda change: None)
+    monkeypatch.setattr(cinder, "retry_shortcut", lambda there: None)
+    monkeypatch.setattr(updater, "confirmed", lambda paths: False)
+    if "deleted" in runs:
+        monkeypatch.setattr(cinder.os, "remove", in_use)
+    with caplog.at_level(logging.INFO):
+        assert cinder.confirm_start((Discord(), "key", "src", "exe"), None) == (0 if runs == "1 s" else None)
+    assert (tmp_path / "app" / MARK).exists() == (runs != "on") and (tmp_path / "app.old/Cinder.exe").exists()
+    assert ("could not be removed" in caplog.text) == ("deleted" in runs)

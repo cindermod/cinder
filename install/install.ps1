@@ -135,6 +135,7 @@ $script:Work = $null
 $script:AppZip = $null; $script:AppStage = $null   # the release's Cinder zip, and where it is unpacked
 $script:Decoder = $null   # what unpacks Discord's package (Brotli-Decoder)
 $script:LogPath = $null
+$script:Versions = @()     # Detect-System: of the Cinder in app, and of one in app.old
 $script:Watched = $false   # Close-Cinder: whether something of the Cinder from before ran
 $script:Asked = $false; $script:Began = $false   # -CheckUpdate: whether it asked the user in a window, whether a download began
 $script:RunArgs = (@($Bound.Keys | Sort-Object | ForEach-Object { if ($Bound[$_] -is [switch] -or $Bound[$_] -is [bool]) { "-$_" } else { "-$_ $($Bound[$_])" } }) -join ' ')
@@ -746,7 +747,8 @@ function Lock-Held([string]$Path) {
 function App-Leftovers {
     if ($script:Away) { return }   # (Main: somebody else's folder)
     if (Test-Path -LiteralPath $script:AppDir) {
-        if (-not $Uninstall -and -not $CheckUpdate) {
+        # (one that can start stays until Put-App really puts another in its place: it can work, although its install didn't end)
+        if (-not $Uninstall -and -not $CheckUpdate -and -not [IO.File]::Exists((Raw-Path "$($script:AppDir)\Cinder.exe"))) {
             try { Restore-OldApp } catch { if (-not (Is-There $script:AppDir)) { throw }; Log "$_" }   # (Put-App tries it again once Discord is closed)
         }
         Join-Halves; return
@@ -818,10 +820,11 @@ function Held-File([string]$Folder) {
     return ''
 }
 # An install.ps1 before 0.96 could stop halfway between app and app.old, with some of Cinder's files in each and Cinder.exe in
-# app.old. Everything that app doesn't have goes back into it. Not when both have the same file: then these are two Cinders.
+# app.old. Everything that app doesn't have goes back into it. Not when both have the same file, or app is one that an install
+# didn't finish: then these are two Cinders.
 function Join-Halves {
     $app = $script:AppDir; $old = "$app.old"
-    if ((Is-There "$app\Cinder.exe") -or -not [IO.File]::Exists((Raw-Path "$old\Cinder.exe")) -or (Is-Link $app) -or (Is-Link $old)) { return }
+    if ((Is-There "$app\Cinder.exe") -or (Is-Unfinished $app) -or -not [IO.File]::Exists((Raw-Path "$old\Cinder.exe")) -or (Is-Link $app) -or (Is-Link $old)) { return }
     if (Lock-Held (Join-Path $script:CinderHome 'update.lock')) { return }
     try { $back = @(Only-In $old $app) } catch { Log "$app has no Cinder.exe, and $old is not the rest of it: $_"; return }
     Log "$app has no Cinder.exe: a move was cut short; the rest of that Cinder is in $old"
@@ -944,6 +947,10 @@ function Detect-System {
     # (one whose install wasn't finished doesn't count: the record has the one before it)
     if ((Test-Path -LiteralPath $vt) -and -not (Is-Unfinished $script:AppDir)) { $script:InstalledVersion = (Get-Content -LiteralPath $vt -Raw).Trim() }
     elseif ($script:Record['version']) { $script:InstalledVersion = $script:Record['version'] }
+    # (for Older-Release: after an install that didn't end there are two)
+    $script:Versions = @(foreach ($d in $script:AppDir, "$($script:AppDir).old") {
+        if ([IO.File]::Exists((Raw-Path "$d\Cinder.exe")) -and [IO.File]::Exists((Raw-Path "$d\version.txt"))) { try { [IO.File]::ReadAllText((Raw-Path "$d\version.txt")).Trim() } catch { Log "$d\version.txt: $_" } }
+    })
 }
 
 # The machine a PE file is built for: x86_64 or aarch64 (or $null).
@@ -1394,8 +1401,11 @@ function Needs-NewCinder([string]$Installed, [string]$Need) {
 # This release is older than the installed Cinder. A signature never runs out, so an old release that is
 # offered again still has a good one: only this comparison keeps it from going over a newer Cinder.
 function Older-Release {
-    $mine = ([string]$script:InstalledVersion -split '[+-]')[0]
-    return $mine -match '^\d+\.\d+\.\d+\z' -and -not (Version-Ge $script:Release $mine)
+    foreach ($v in @($script:Versions) + $script:InstalledVersion) {
+        $mine = ([string]$v -split '[+-]')[0]
+        if ($mine -match '^\d+\.\d+\.\d+\z' -and -not (Version-Ge $script:Release $mine)) { $script:InstalledVersion = $v; return $true }   # (the one that the message names)
+    }
+    return $false
 }
 
 function Supported([string]$Build) {
