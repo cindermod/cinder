@@ -23,7 +23,19 @@ static uint64_t g_js_channel = 0;
 
 void vp_log(const char*, ...) {}
 const char* cinder_build() { return g_build.c_str(); }
-uint8_t* cinder_symbol_opt(const char* name) { return g_symbol && std::string(name) == "channel_list_click" ? g_fn : nullptr; }
+#ifndef WINDOWS_GATE
+// Linux: the event comes from Phoenix's getter, an Option (0xff at +0x2e: none).
+static const uint8_t* g_now = nullptr;
+static bool g_getter = true;
+static void event_now(uint8_t* out) { if (g_now) memcpy(out, g_now, 0x30); else out[0x2e] = 0xff; }
+#endif
+uint8_t* cinder_symbol_opt(const char* name) { 
+    if (g_symbol && std::string(name) == "channel_list_click") return g_fn;
+#ifndef WINDOWS_GATE
+    if (g_getter && std::string(name) == "click_event_now") return (uint8_t*)&event_now;
+#endif
+    return nullptr;
+}
 bool cinder_js_channel_click(uint64_t channel, int clicks) { g_js_calls++; g_js_channel = channel; g_js_clicks = clicks; return g_prevent; }
 
 static int g_orig_calls = 0;
@@ -63,6 +75,9 @@ static bool click(uint8_t kind, uint64_t count, bool prevent, uint64_t channel =
     memcpy(row0, row, sizeof row);
     memcpy(event0, event, sizeof event);
     int window = 0, app = 0;
+#ifndef WINDOWS_GATE
+    g_now = event;
+#endif
     g_prevent = prevent;
     g_js_calls = g_orig_calls = 0;
     ((click_t)g_hooks.at(g_fn).first)(&window, &app, row, event);
@@ -72,10 +87,16 @@ static bool click(uint8_t kind, uint64_t count, bool prevent, uint64_t channel =
 }
 
 int main() {
+#ifdef WINDOWS_GATE
     for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
         g_build = other;
         CHECK(!channel_click_install() && g_hooks.empty());
     }
+#else
+    g_getter = false;   // without the event nobody could be told how often it was clicked
+    CHECK(!channel_click_install() && g_hooks.empty());
+    g_getter = true;
+#endif
     g_build = "phoenix-2.0.101989";
     g_symbol = false;
     CHECK(!channel_click_install() && g_hooks.empty());
@@ -99,6 +120,19 @@ int main() {
     CHECK(click(2, 7, false) && g_js_calls == 1 && g_js_clicks == 0);   // not the mouse: its count isn't one
     CHECK(!click(2, 7, true));
     CHECK(click(0, 1, true, 0) && g_js_calls == 0);             // no channel: nobody is asked
+
+#ifndef WINDOWS_GATE
+    CHECK(click(3, 5, false) && g_js_calls == 1 && g_js_clicks == 0);   // a screen reader's
+    {   // no event Phoenix knows of: its own click, nobody is asked
+        alignas(8) uint8_t row[0x30] = {1}, event[0x60] = {};
+        memcpy(row + 0x20, &kChannel, 8);
+        g_now = nullptr;
+        g_prevent = true;
+        g_js_calls = g_orig_calls = 0;
+        ((click_t)g_hooks.at(g_fn).first)(nullptr, nullptr, row, event);
+        CHECK(g_orig_calls == 1 && g_js_calls == 0);
+    }
+#endif
 
     // Without a row or an event: Phoenix's own click, nobody is asked.
     alignas(8) uint8_t some[0x60] = {1};

@@ -192,7 +192,7 @@ DESCRIPTIONS = {
     "voice_user_row": "the voice channel user row",
     "voice_name_leaf": "the voice channel user name",
     "role_text_color": "the role colour of names",
-    "voice_name_styled": "the voice channel user name, in the channel list",
+    "voice_name_styled": "the voice user name's style",
     # Notices
     "shown_notice_get": "the notice bar reader",
     "shown_notice_set": "the notice bar setter",

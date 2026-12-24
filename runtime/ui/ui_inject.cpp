@@ -740,14 +740,14 @@ void* user_panels_child(void* out, void* host, void* card) {
 bool user_panels_install(uint8_t* exe) {
     uint8_t* at = cinder_symbol_opt("user_panels_child_call");
 #ifdef __linux__
-    const char* const child_name = "user_panels_child";
+    const char* const kChildName = "user_panels_child";
     uint8_t* child = cinder_symbol_opt("user_panels_child");
 #else
-    const char* const child_name = "ui_child_any";
+    const char* const kChildName = "ui_child_any";
     uint8_t* child = cinder_symbol_opt("ui_child_any");
 #endif
     if (!at || !child) {
-        vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? child_name : "user_panels_child_call");
+        vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? "the card call's function" : "user_panels_child_call");
         return false;
     }
     void* target = at[0] == 0xe8 ? at + 5 + *(const int32_t*)(at + 1) : nullptr;
@@ -757,7 +757,7 @@ bool user_panels_install(uint8_t* exe) {
 #endif
     if (target != child) {
         vp_log("ui: the account panel's card call at +%#llx is not a call to %s, accountpanel-above off",
-               (unsigned long long)(at - exe), child_name);
+               (unsigned long long)(at - exe), kChildName);
         return false;
     }
 #ifdef __linux__

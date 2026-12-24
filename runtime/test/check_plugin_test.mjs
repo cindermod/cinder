@@ -90,7 +90,7 @@ check("failure identifies the start hook", fails.diagnostics.map(d => d.code), [
 check("a start error is isolated to one host", statuses(fails), { ...all, linux: "error" });
 
 const clicks = report(fixture("ChannelClicks", 'requires: ["channel.click"], start() {}'));
-check("unsupported hosts stay off", statuses(clicks), { ...all, linux: "off", "ios-react-native": "off", "ios-phoenix": "off" });
+check("unsupported hosts stay off", statuses(clicks), { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
 
 // Older desktop cores lack the helper. Exercise the public API when it is present.
 if (NATIVE_NAMES.has("serverMenus")) {
@@ -258,7 +258,7 @@ const syntax = report(fixture("Truncated", "start("), 1);
 check("syntax failure, no partial simulation", [syntax.diagnostics[0].code, syntax.profiles], ["compile", []]);
 const skipped = report(fixture("NeverAvailable", 'requires: ["channel.click"], start() { throw Error("not supported here"); }'), 1);
 check("off hosts cannot mask a startup failure", skipped.profiles.map(p => p.status),
-    ["error", "off", "error", "off", "off", "skipped"]);
+    ["error", "error", "error", "off", "off", "skipped"]);
 
 const isolated = report(fixture("Isolated", `
     start() {

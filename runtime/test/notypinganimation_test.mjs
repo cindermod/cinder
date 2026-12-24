@@ -21,7 +21,7 @@ check("native side registered and gated under the plugin's name",
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 for (const sym of ["typing_dots_anim", "typing_dots_anim_ret"])
     check(`${sym}: looked up by the plugin and declared for the patcher`,
-        [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "w", "")`)], [true, true]);
+        [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "wl", "")`)], [true, true]);
 // Only the dots' own call is changed: the pre-hook compares the return address, then swaps the
 // stub's saved second argument (the spec) for a copy of Phoenix's own 0x50-byte spec with the Duration at +0
 // zeroed and the three-state value at +0x10 set to its first state (nanos at +0x18 = 1e9).
