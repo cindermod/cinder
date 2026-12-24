@@ -3,6 +3,7 @@ import builtins
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -131,6 +132,31 @@ def test_unverified_offsets_alone_are_not_a_failure(tmp_path):
         {"kind": "offsets", "ok": False, "why": "struct offsets checked on 2.0.101989 only"}]})
     text = report.render(tmp_path, "Windows", checks={})
     assert "Runtime offsets: 1 unverified" in text and "failed" not in text
+
+
+def test_parts_by_known_names_and_plugins_only_as_numbers(tmp_path):
+    put(tmp_path, "health.json", {
+        "features": {"toast": {"state": "yes"}, "keys": {"state": "no", "why": NOTE}, "text.dmRow": {"state": "missing", "why": NOTE},
+                     "hook.PrivatePerson42": {"state": "missing"}, NOTE: {"state": "no"}, "modal": {"state": NOTE}, "notice": NOTE},
+        "plugins": [{"name": "PrivatePerson42", "on": True, "off": NOTE}, {"name": "Translate", "on": False, "off": NOTE},
+                    {"name": NOTE, "on": True, "lacks": NOTE}, {"name": "A", "off": ["x"]}, NOTE]})
+    result = report.render(tmp_path, "Linux", checks={})
+    assert result.splitlines()[4:] == [
+        "Runtime parts working: 1", "Runtime parts not in this version of Discord: 2 (text.dmRow)",
+        "Runtime parts not on this system yet: 2 (keys)", "Cinder's plugins here: 2 can do nothing, 1 work in part"]
+
+
+@pytest.mark.parametrize("value", [None, [], NOTE, 1, {NOTE: NOTE}])
+def test_parts_of_a_wrong_shape(tmp_path, value):
+    put(tmp_path, "health.json", {"features": value, "plugins": value})
+    assert "PrivatePerson42" not in report.render(tmp_path, "Linux", checks={})
+
+
+def test_the_names_of_the_parts_are_the_runtimes():
+    text = (PATCHER.parent / "runtime" / "js" / "cinder.js").read_text(encoding="utf-8")
+    table = text[text.index("const FEATURES"):]
+    names = re.findall(r'^        \["([\w.]+)", ', table[:table.index("\n    ]")], re.MULTILINE)
+    assert tuple(names) == report._FEATURES
 
 
 def test_channel_has_its_own_updates_and_shared_health(tmp_path):

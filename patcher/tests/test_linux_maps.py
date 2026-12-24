@@ -12,6 +12,7 @@ import base64, contextlib, hashlib, io, json, os, platform, sys, tempfile, time,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import cinder_symbols  # noqa: E402
 import ed25519  # noqa: E402
 import linux  # noqa: E402
 import map_pubkey  # noqa: E402
@@ -117,6 +118,9 @@ def test_a_signed_map_starts_cinder_with_no_scanner():
             assert runs(t) == 0, how
             assert "using the signed patch map" in err and "scanning" not in err, err
             vp = json.load(open(os.path.join(root, "runtime", "vp-symbols.json")))
+            # What this Cinder looks for on Linux and the map lacks: the runtime tells it from what nobody looks for.
+            lacks = vp.pop("not_found")
+            assert lacks == sorted(cinder_symbols.declared("l")) and "gateway_on_message" in lacks, lacks
             sha = linux.sha256_file(phoenix)
             assert vp == {"version": "linux-" + sha[:12], "symbols": {"m1": {"rva": 0x2000, "head": "55"},
                           "m2": {"rva": 0x2010, "head": "41"}}, "fields": {"mf": 16}}, vp
@@ -130,7 +134,7 @@ def test_a_signed_map_starts_cinder_with_no_scanner():
             os.remove(os.path.join(root, "runtime", "stamp"))
             root, err = start(t, phoenix, cache)
             assert runs(t) == 0 and "last scan" not in err, err
-            assert json.load(open(os.path.join(root, "runtime", "vp-symbols.json"))) == vp
+            assert json.load(open(os.path.join(root, "runtime", "vp-symbols.json"))) == {**vp, "not_found": lacks}
             second = source(root)
             assert second == MAP_SOURCE + " (saved earlier)", second
             st = status(root, phoenix)

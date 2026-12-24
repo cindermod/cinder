@@ -856,6 +856,13 @@ def write_preload(rt, so):
         os.remove(path)
 
 
+def for_runtime(m):
+    """vp-symbols.json: the map, and "not_found", what this Cinder looks for on Linux and the map doesn't have. A function
+    in neither is one that Cinder has nothing for on Linux yet (runtime/core/symbols.cpp, core/features.h)."""
+    import cinder_symbols   # plain data
+    return {**m, "not_found": sorted(set(cinder_symbols.declared("l")) - set(m["symbols"]))}
+
+
 def prepare(phoenix, runtime, root, rescan=False):
     """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy."""
     why = runtime_load_problem(runtime)
@@ -880,7 +887,7 @@ def prepare(phoenix, runtime, root, rescan=False):
     os.replace(so + ".new", so)
     write_preload(rt, so)
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
-        json.dump(m, f, indent=2)
+        json.dump(for_runtime(m), f, indent=2)
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
     import mapapply   # (symbol_map put this folder on sys.path)
     if any(err == mapapply.NOT_LOOKED_FOR for _, err in errors):
@@ -2206,8 +2213,9 @@ _OFF_LINE = re.compile(r"\boff\b|not found on this build|not in the symbol map|d
 
 
 def print_health(root):
-    """What the last start of Discord set up: health.json (written by the runtime, core/health.cpp)
-    for hooks and failed lookups, and the lines of the last start's log that turn a part off."""
+    """What the last start of Discord set up: health.json (written by the runtime, core/health.cpp) for hooks, failed
+    lookups and the plugins that can't do all of their work. From a runtime that doesn't say that, or when its hooks
+    stayed out: the lines of the last start's log that turn a part off."""
     when = ""
     try:
         h = json.load(open(os.path.join(root, "health.json")))
@@ -2225,6 +2233,12 @@ def print_health(root):
             print(f"             ... {len(bad) - 30} more in {os.path.join(root, 'health.json')}")
     else:
         print("  health     no report yet (written when Discord starts with Cinder)")
+    import linux_features
+    said = linux_features.status_lines(h)
+    if said is not None:   # in place of the log's lines, which name no plugin
+        for i, line in enumerate(said):
+            print(f"  {'' if i else 'plugins':<10} {line}")
+        return
     lines = []
     try:
         for line in buildinfo.read_log(root, "vpcore.log").splitlines():
