@@ -2247,7 +2247,8 @@ def status(root):
                     "failed": "the last check failed"}.get(u.get("state"), u.get("state"))
             when = f", checked {u.get('checked')}" if u.get("checked") else ""
             print(f"  updates    {mode}: {line}{when}{'; ' + str(u.get('error'))[:140] if u.get('error') else ''}")
-            last = u.get("last") if isinstance(u.get("last"), dict) else {}
+            last = u.get("last")
+            last = last if isinstance(last, dict) else {}
             if last.get("crashed"):
                 print(f"             Cinder {last.get('version')} was taken back: {last.get('why', '')}")
             elif last.get("result") in ("retry", "rolled-back"):

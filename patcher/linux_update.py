@@ -309,10 +309,9 @@ def _check(paths, root, lx, cfg, discord, opener, now):
         st["state"] = "idle"
     elif U.given_up(st, latest, discord):
         # (with the reason it was given up for: this check says no more than that one did)
-        last = st.get("last") or {}
-        why = last.get("why")
+        crashed, why = map((st.get("last") or {}).get, ("crashed", "why"))
         st.update(state="idle", error=f"Cinder {latest} was taken back: {why}; waiting for a newer release or Discord build"
-                  if last.get("crashed") else f"Cinder {latest} could not be installed for Discord {discord or ''} here"
+                  if crashed else f"Cinder {latest} could not be installed for Discord {discord or ''} here"
                                       f"{f' ({why})' if why else ''} and was rolled back; waiting for a newer release or Discord build")
     elif not U.supports(m, discord, OS_ARCH):
         st.update(state="available", error=f"Cinder {latest} does not list Discord {discord} yet")

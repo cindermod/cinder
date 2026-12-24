@@ -8,6 +8,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_cr
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, json, os, shutil, signal, subprocess, sys, tempfile, time, types, unittest
+from typing import Any
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -34,7 +35,7 @@ def temp_root():
             os.environ.update(saved)
 
 
-def state(root):
+def state(root) -> Any:
     try:
         return json.load(open(os.path.join(root, linux.STATE)))
     except OSError:
@@ -366,7 +367,6 @@ def test_the_menu_entries_have_a_way_out_without_a_terminal():
     beside = beside[:beside.index("--retry\"") + len("--retry")].replace('\\"$launcher\\"', '"/bin/cinder"').replace("$launcher", "/bin/cinder")
     for text in (linux.DESKTOP.format(launcher="/bin/cinder", id="com.discord.libdiscord"), beside):
         entry = configparser.ConfigParser(interpolation=None, strict=True)
-        entry.optionxform = str
         entry.read_string(text)
         assert entry["Desktop Entry"]["Actions"] == "cinder-safe;cinder-retry;" and entry["Desktop Entry"]["X-Cinder"] == "true"
         assert entry["Desktop Action cinder-safe"]["Exec"] == '"/bin/cinder" --safe' and entry["Desktop Action cinder-safe"]["Name"]
@@ -479,7 +479,7 @@ def test_shell_safe_says_that_discord_still_runs():
     with tempfile.TemporaryDirectory() as t:
         s = shell_home(t)
         sleeper = os.path.join(t, "sleeper")
-        shutil.copy2(shutil.which("sleep"), sleeper)
+        shutil.copy2(shutil.which("sleep") or "/bin/sleep", sleeper)
         linux.save_conf(s.root, {"phoenix": sleeper})
         p = subprocess.Popen([sleeper, "60"])
         try:

@@ -7,6 +7,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_up
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import base64, contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+from typing import Any
 from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -107,7 +108,7 @@ class Home:
         write(os.path.join(self.root, "install.conf"),
               f"version={OLD}\nmode=replace\nbase_url={BASE}\ndiscord_build={DISCORD}\nchannel=stable\n")
         U.write_json(self.paths.config, {"updates": mode})
-        self.told, self.runs = [], []
+        self.told, self.runs, self.wrote = [], [], []   # (wrote: take_back)
         self.install_rc = 0
 
     def lx(self, running=False):
@@ -807,11 +808,10 @@ def updated_home(**kw):
     h = staged_home(**kw)
     assert h.apply(now=2000) == LU.EXIT_RELAUNCH
     h.told.clear()
-    h.wrote = []
     return h
 
 
-def trial_of(h):
+def trial_of(h) -> Any:
     return linux.load_state(h.root).get("trial")
 
 
@@ -868,7 +868,7 @@ def test_a_newer_release_stays_ready_when_one_is_taken_back():
     h = updated_home()
     h.tick(Web(version="0.16.0", build="0.16.0+ghi", tar=bundle_tar("0.16.0+ghi")), now=2 * 10**6)
     assert h.state()["state"] == "staged" and take_back(h) == OLD
-    st = h.state()
+    st: Any = h.state()
     assert st["state"] == "staged" and st["latest"] == "0.16.0" and st["last"]["version"] == "0.15.0"
     assert h.apply(now=2 * 10**6) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == "0.16.0+ghi"
 
@@ -906,7 +906,7 @@ def test_an_undo_cut_short_is_finished_at_the_next_start():
         with mock.patch.object(LU, "_run", lambda cmd, env: 0):
             assert h.apply(now=4000) == 0
         assert h.read("app", "VERSION").strip() == OLD and linux.load_conf(h.root)["version"] == OLD, cut
-        st = h.state()
+        st: Any = h.state()
         assert st["state"] == "idle" and st["last"]["why"] == WHY and U.given_up(st, "0.15.0", DISCORD), (cut, st)
 
 

@@ -456,7 +456,8 @@ def test_the_launcher_looks_again_after_six_hours():
         assert ask() == ""   # no signed map in use
         open(mark, "w").close()
         for age, want in ((1, ""), (5 * 3600, ""), (7 * 3600, "look"), (-86400, "look")):   # (last: the clock was set back)
-            os.utime(mark, (time.time() - age,) * 2)
+            then = time.time() - age
+            os.utime(mark, (then, then))
             assert ask() == want, age
 
 
