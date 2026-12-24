@@ -782,7 +782,7 @@ def signed_map(phoenix, exe_sha, root, **kw):
     it is cached in <root>/maps; docs/patch-maps.md). kw: for mapapply.find_map."""
     found, where, why = _find_signed(phoenix, exe_sha, root, hosted=True, cache_dir=os.path.join(root, "maps"), **kw)
     for w in why:
-        log(f"patch map refused: {w}")
+        log(f"patch map not used: {w}")
     if found is None:
         PATCH_SOURCE[:] = ["Cinder found Discord's functions in this build itself (there is no signed patch map for it, and none is needed)"]
         return None

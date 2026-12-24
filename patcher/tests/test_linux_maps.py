@@ -274,7 +274,7 @@ def test_a_refused_map_falls_back_to_the_scan():
             root = os.path.dirname(cache)
             put_map(root, refused_maps(phoenix)[case])
             root, err = start(t, phoenix, cache)
-            assert "patch map refused" in err and "scanning" in err, (case, err)
+            assert "patch map not used" in err and "scanning" in err, (case, err)
             assert runs(t) == 1, case
             assert source(root).startswith(SCAN_SOURCE) and "saved earlier" not in source(root), (case, source(root))
             entry = json.load(open(cache))[linux.sha256_file(phoenix)]
