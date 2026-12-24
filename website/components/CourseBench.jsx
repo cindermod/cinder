@@ -172,7 +172,7 @@ export default function CourseBench({ level, i, step, start, saved, onCode, onDo
     await check(chat, answer);
   }
 
-  const fileName = `${plugin?.name.replace(/[^\w-]/g, '') || 'my-plugin'}.js`;
+  const fileName = `${getText(code, 'name')?.replace(/[^\w-]/g, '') || 'my-plugin'}.js`;
   const ready = state === 'ready' && !busy;
   return (
     <div className="bench-live" ref={box}>

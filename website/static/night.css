@@ -886,8 +886,12 @@ nav .install-link:hover { background:#ffd094 }
 .plugin-card { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; padding:14px 16px; background:#10132b; border-radius:12px }
 .plugin-card > div:first-child { flex:1; min-width:0 }
 .plugin-card p, .plugin-card small { color:var(--sub); font-size:.92rem; line-height:1.5 }
-.learn button.switch { flex:none; width:58px; min-height:44px; padding:0; border:0; background:radial-gradient(circle at 19px 22px,white 8px,transparent 9px),linear-gradient(#5b6183 0 0) center/44px 24px no-repeat; border-radius:22px }
-.learn button.switch[aria-checked=true] { background:radial-gradient(circle at 39px 22px,white 8px,transparent 9px),linear-gradient(#3aa37f 0 0) center/44px 24px no-repeat }
+.learn button.switch { flex:none; position:relative; width:52px; min-height:44px; padding:0; border:0; background:none }
+.switch::before, .switch::after { content:""; position:absolute; border-radius:12px; transition:transform .15s }
+.switch::before { inset:10px 5px; background:#5b6183 }
+.switch::after { left:9px; top:14px; width:16px; height:16px; background:white }
+.switch[aria-checked=true]::before { background:#3aa37f }
+.switch[aria-checked=true]::after { transform:translateX(18px) }
 .setting { flex-basis:100%; display:grid; gap:6px; padding-top:12px; border-top:1px solid var(--line) }
 .setting label { color:var(--sub); font-size:.94rem }
 .setting.tick { display:flex; align-items:center; justify-content:space-between }

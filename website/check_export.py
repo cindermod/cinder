@@ -12,6 +12,7 @@ OUTPUT = HERE / 'out'
 DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
 
 
+LEARN_LINKS = {'https://github.com/cindermod/cinder', 'https://github.com/cindermod/cinder/tree/main/runtime/plugins'}
 PRIVACY_LINKS = {
     'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
     'https://github.com/cindermod/cinder#privacy',
@@ -114,10 +115,12 @@ def check_preview():
                 if name == 'privacy.html' and link in PRIVACY_LINKS:
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
-                if (name in ('developers.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
-                    doc = link[len(repo):]
+                if (name in ('developers.html', 'learn.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
+                    doc = link[len(repo):].split('#')[0]
                     if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
                         continue
+                if name == 'learn.html' and link in LEARN_LINKS:
+                    continue
                 if name == 'project.html' and target.scheme == 'https' and target.netloc in (
                         'github.com', 'inimi.dev', 'soulthread.dev'):
                     continue
