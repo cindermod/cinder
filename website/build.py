@@ -9,6 +9,7 @@ import shutil
 import build_coverage
 import handbook
 import milestones
+import seo
 from descriptions import NOTES
 
 HERE = Path(__file__).resolve().parent
@@ -218,6 +219,7 @@ def build():
     shutil.copytree(HERE / 'static', OUTPUT / 'static')
     for file in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
+    seo.write(OUTPUT, HERE / 'generated', [name for name, mark, _ in table('Platforms') if mark in ('✅', '⚠️')])
     build_coverage.export_ratings(OUTPUT)
     for_agents(OUTPUT)
     plugins = catalog()

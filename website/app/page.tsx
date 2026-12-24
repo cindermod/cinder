@@ -3,6 +3,7 @@ import content from '../generated/content.json';
 import { readFileSync } from 'node:fs';
 import { Scene, Playground } from '../components/Lookout';
 import DiscordIcon from '../components/DiscordIcon';
+import StatusPin from '../components/StatusPin';
 import links from '../components/links.json';
 export const metadata = { title: 'Cinder for Discord Phoenix' };
 
@@ -27,7 +28,7 @@ export default function Home() {
           </p>
           <p className="preview-status">
             Phoenix is Discord’s native desktop app.
-            <span><strong>In testing</strong> No public download yet.</span>
+            <StatusPin />
           </p>
           <div className="actions">
             <a className="primary" href="/install">
