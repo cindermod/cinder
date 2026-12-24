@@ -863,9 +863,9 @@ bool message_path(const std::string& path, std::string* channel, std::string* me
     }
     return false;
 }
-} // namespace
 
-std::string msglog_guard_outgoing(const std::string& method, const std::string& path, const std::string& body) {
+// The body without a history text Cinder wrote as a whole; empty when there was none.
+std::string without_history(const std::string& method, const std::string& path, const std::string& body) {
     std::string channel, message;
     if (!message_path(path, &channel, &message)) return {};
     bool patch = method == "PATCH" && !message.empty(), post = method == "POST" && message.empty();
@@ -891,6 +891,17 @@ std::string msglog_guard_outgoing(const std::string& method, const std::string& 
            was.size() - content.size(), method.c_str(), patch ? "edit" : "message");
     j["content"] = content;
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+} // namespace
+
+std::string msglog_guard_outgoing(const std::string& method, const std::string& path, const std::string& body) {
+    std::string out = without_history(method, path, body);
+    // A part of a marked message, copied into the box: its words still carry the invisible marks.
+    std::string text = out.empty() ? body : out;
+    bool deleted = session_marker::strip(text, session_marker::Deleted), edited = session_marker::strip(text, session_marker::Edited);
+    if (!deleted && !edited) return out;
+    vp_log("MessageLogger: took Cinder's invisible marks out of an outgoing message");
+    return text;
 }
 
 void msglog_remember(const json& messages) {

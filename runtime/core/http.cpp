@@ -488,8 +488,9 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     const Req* req = t_cur;
     if (!req || out[0] != -1) return r;
     std::string key = "req:" + req->route;
-    // A message sent or edited: checked by MessageLogger's guard even when no plugin listens.
-    bool message = req->route == "PATCH /channels/:id/messages/:id" || req->route == "POST /channels/:id/messages";
+    // A message sent or edited, or a new post: checked by MessageLogger's guard even when no plugin listens.
+    bool message = req->route == "PATCH /channels/:id/messages/:id" || req->route == "POST /channels/:id/messages" ||
+                   req->route == "POST /channels/:id/threads";   // (a forum post brings its first message)
     bool js = cinder_js_wants(key);
     if (js && token_guard::key_is_private(key, req->url)) {   // its body isn't even copied; that somebody logs out is told
         if (token_guard::key_is_logout(key, req->url)) cinder_js_http(key, req->url, 0, std::string());

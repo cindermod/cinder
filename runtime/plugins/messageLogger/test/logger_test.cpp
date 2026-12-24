@@ -234,6 +234,14 @@ int main() {
     check(content_of(msglog_toggle_highlight("120")) == "new", "styled toggle: markers off");
     check(content_of(msglog_toggle_highlight("120")) == "new" + D, "styled toggle: markers on");
     check(guard("PATCH", "/channels/900/messages/120", {{"content", "new" + D}}) == "new", "guard: marked deleted content -> Discord's");
+    create("127", "45", "alpha beta gamma");
+    del("127");
+    check(guard("POST", "/channels/900/messages", {{"content", "beta" + D}}) == "beta", "guard: one copied word loses its mark");
+    check(guard("POST", "/channels/900/messages", {{"content", "he said beta" + D + " gamma" + D + ", lol"}}) == "he said beta gamma, lol", "guard: marks inside a longer text");
+    check(guard("PATCH", "/channels/900/messages/1", {{"content", "two" + M + " (edited)" + M}}) == "two (edited)", "guard: marks of old versions too");
+    std::string forum = msglog_guard_outgoing("POST", "/channels/900/threads", json({{"name", "t"}, {"message", {{"content", "beta" + D}}}}).dump());
+    check(!forum.empty() && parse(forum)["message"]["content"] == "beta" && parse(forum)["name"] == "t", "guard: a forum post as well");
+    check(guard("POST", "/channels/900/messages", {{"content", "a\xe2\x80\x8c\xf3\xa0\x84\x80 b"}}) == "<unchanged>", "guard: other invisible characters stay");
     settings(R"("editsInContent":true)");
     create("125", "45", "line one\nline two");
     check(content_of(edit("125", "45", "new")) == HIST + "new", "styled fallback: old version above, faded markers");
@@ -263,8 +271,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 18 && s.deletes_logged == 11 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
-          s.frames_rewritten == 11 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 19 && s.deletes_logged == 12 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
+          s.frames_rewritten == 12 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
