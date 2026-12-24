@@ -16,6 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { noticeAccountNow } from "@api/Notices";
 import { getUniqueUsername, openUserProfile } from "@utils/discord";
 import { ChannelType, RelationshipType } from "@vencord/discord-types/enums";
 import { UserStore, UserUtils } from "@webpack/common";
@@ -45,6 +46,7 @@ export const removeGroup = (id: string) => mark(manuallyRemovedGroups, id);
 export async function onRelationshipRemove({ relationship: { type, id } }: RelationshipRemove) {
     if (wasMine(manuallyRemovedFriends, id)) return;
 
+    const who = noticeAccountNow();
     const me = UserStore.getCurrentUser()?.id;
     const user = await UserUtils.getUser(id)
         .catch(() => null);
@@ -57,7 +59,8 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
                 notify(
                     `${getUniqueUsername(user)} removed you as a friend.`,
                     user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id)
+                    () => openUserProfile(user.id),
+                    who
                 );
             break;
         case RelationshipType.INCOMING_REQUEST:
@@ -65,7 +68,8 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
                 notify(
                     `A friend request from ${getUniqueUsername(user)} has been removed.`,
                     user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id)
+                    () => openUserProfile(user.id),
+                    who
                 );
             break;
     }

@@ -43,7 +43,7 @@ def _phxpatch():
 def mac_core_names():
     """The names mac_symbols.build_map_image (build_map's body) writes itself (not through
     native_anchors or mac_ui_symbols)."""
-    tree = ast.parse(open(os.path.join(PATCHER, "mac_symbols.py")).read())
+    tree = ast.parse(open(os.path.join(PATCHER, "mac_symbols.py"), encoding="utf-8").read())
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_map_image")
     # keys of a finder's result (rest_future(img)["poll"]) are not names
     keys = {id(n.slice) for n in ast.walk(fn) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Call)}
@@ -76,12 +76,76 @@ def test_windows_registry():
 
 
 def test_linux_registry():
+    """The Python Linux scan finds every Linux symbol but those only cinder-scan looks for."""
     P = _phxpatch()
     reg = [n for n, _ in P.LINUX_SYMBOLS]
-    assert set(reg) == set(C.declared("l")), (
+    rust_only = set(C.LINUX_RUST_ONLY)
+    assert not set(reg) & rust_only, f"the Python scan has finders for {sorted(set(reg) & rust_only)}: not Rust-only"
+    assert set(reg) | rust_only == set(C.declared("l")), (
         f"registered, not declared: {sorted(set(reg) - set(C.declared('l')))}; "
-        f"declared, not registered: {sorted(set(C.declared('l')) - set(reg))}")
+        f"declared, not registered: {sorted(set(C.declared('l')) - set(reg) - rust_only)}")
     assert P.LINUX_OPTIONAL_SYMBOLS == set(reg) - set(C.required("l"))
+
+
+RUST_FINDERS = os.path.join(REPO, "scanner", "src", "finders")
+
+
+def _rust_symbols():
+    """cinder-scan's SYMBOLS (scanner/src/finders/mod.rs): the names, in order."""
+    text = open(os.path.join(RUST_FINDERS, "mod.rs")).read()
+    body = text[text.index("pub const SYMBOLS"):]
+    body = body[:body.index("\n];")]
+    return re.findall(r'^\s*\("([a-z0-9_]+)", "[a-z_]+", \w+::symbol\),', body, re.M)
+
+
+def test_rust_linux_registry():
+    """cinder-scan finds exactly the Linux symbols, each once, the Rust-only ones last (after the
+    Python scan's, so a map keeps the Python scan's order for those)."""
+    names = _rust_symbols()
+    assert len(names) == len(set(names)), "a symbol twice in cinder-scan's SYMBOLS"
+    assert set(names) == set(C.declared("l")), (
+        f"in cinder-scan, not declared: {sorted(set(names) - set(C.declared('l')))}; "
+        f"declared, not in cinder-scan: {sorted(set(C.declared('l')) - set(names))}")
+    k = len(C.LINUX_RUST_ONLY)
+    assert names[len(names) - k:] == list(C.LINUX_RUST_ONLY), "the Rust-only symbols must come last, in LINUX_RUST_ONLY's order"
+    assert all(C.is_declared(n) and "l" in dict((d[0], d[1]) for d in C.DECLS)[n] for n in C.LINUX_RUST_ONLY)
+    assert not set(C.LINUX_RUST_ONLY) & set(C.required("l")), "a Rust-only symbol must not be required"
+
+
+def test_rust_only_fields_are_found_and_read():
+    """Each Rust-only field is written by a cinder-scan finder and read by the runtime."""
+    rust = "".join(open(p).read() for p in glob.glob(os.path.join(RUST_FINDERS, "*.rs")))
+    runtime = {f for _, text in runtime_sources() for f in FIELD.findall(text)}
+    for f in C.LINUX_RUST_ONLY_FIELDS:
+        assert f'"{f}"' in rust, f"{f}: no cinder-scan finder writes it"
+        assert f in runtime, f"{f}: the runtime does not read it (cinder_field)"
+
+
+def test_oracle_skips_only_the_rust_only_names(tmp_path=None):
+    """scanner/tests/oracle.py: a Rust map with the Rust-only symbols and fields is the Python one;
+    any other difference is not."""
+    import json, pathlib, subprocess, tempfile
+    if tmp_path is None:   # the minimal runner below
+        tmp_path = pathlib.Path(tempfile.mkdtemp())
+    oracle = os.path.join(REPO, "scanner", "tests", "oracle.py")
+    sym = {"a": {"rva": 1, "head": "00"}}
+    py = {"map": {"symbols": dict(sym), "fields": {"f": 1}}, "errors": []}
+    extra_s = {n: {"rva": 2 + i, "head": "11"} for i, n in enumerate(C.LINUX_RUST_ONLY)}
+    extra_f = {n: 3 for n in C.LINUX_RUST_ONLY_FIELDS}
+
+    def run(rust):
+        (tmp_path / "r.json").write_text(json.dumps(rust))
+        (tmp_path / "p.json").write_text(json.dumps(py))
+        return subprocess.run([sys.executable, oracle, str(tmp_path / "r.json"), str(tmp_path / "p.json")],
+                              capture_output=True, text=True)
+
+    r = run({"symbols": {**sym, **extra_s}, "fields": {"f": 1, **extra_f}})
+    assert r.returncode == 0, r.stdout
+    assert "rust only" in r.stdout
+    r = run({"symbols": {**sym, **extra_s, "b": {"rva": 9, "head": "22"}}, "fields": {"f": 1, **extra_f}})
+    assert r.returncode == 1, r.stdout
+    r = run({"symbols": {**sym, **extra_s}, "fields": {"f": 1, **extra_f, "g": 4}})
+    assert r.returncode == 1, r.stdout
 
 
 def test_scanner_decls_are_current():
@@ -114,7 +178,7 @@ def test_mac_registry():
 
 def _mac_ui_symbols():
     """mac_ui_symbols.SYMBOLS, read from the source (the module itself needs macho)."""
-    tree = ast.parse(open(os.path.join(PATCHER, "mac_ui_symbols.py")).read())
+    tree = ast.parse(open(os.path.join(PATCHER, "mac_ui_symbols.py"), encoding="utf-8").read())
     node = next(n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "SYMBOLS")
     return ast.literal_eval(node.value)
 
@@ -123,13 +187,13 @@ def runtime_sources():
     for p in glob.glob(os.path.join(RUNTIME, "**", "*"), recursive=True):
         rel = os.path.relpath(p, RUNTIME)
         if p.endswith((".cpp", ".mm", ".h")) and not rel.startswith(("third_party", "test", "out")):
-            yield rel, open(p, errors="replace").read()
+            yield rel, open(p, encoding="utf-8", errors="replace").read()
 
 
 LOOKUP = re.compile(r'cinder_(?:symbol|symbol_opt|symbol_unchecked|symbol_head|hook)\s*\(\s*"([^"]+)"')
 LITERAL = re.compile(r'"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)"')   # snake_case, at least one underscore
 WORD = re.compile(r'"([a-z][a-z0-9_]*)"')                     # also the short table entries ("div", "gift")
-FIELD = re.compile(r'cinder_field\s*\(\s*"([^"]+)"')
+FIELD = re.compile(r'cinder_field(?:_opt)?\s*\(\s*"([^"]+)"')
 
 
 def _expand(s):

@@ -214,7 +214,7 @@ exists yet.
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|
 | windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, licenses/), `cindercore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
-| linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, cinder-scan, patcher/*.py, VERSION, LICENSE, THIRD_PARTY_NOTICES.md) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ on the machine; cinder-scan (the scanner) is a static binary |
+| linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, cinder-scan, the patcher modules Linux uses, VERSION, LICENSE, THIRD_PARTY_NOTICES.md) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ on the machine; cinder-scan (the scanner) is a static binary |
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
 
@@ -661,9 +661,9 @@ the draft and the `/dl` upload are published by hand.
    - Linux: `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
      floor; `--collect` refuses a `libcinder.so` that needs more) and `sh scanner/build_release.sh`
      (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
-     Gives `cinder-linux-x86_64.tar.gz`. CI's `linux-runtime` job does the same when it is started by hand
-     (Actions, ci, Run workflow) and keeps the bundle as the `cinder-linux-x86_64` artifact for 14 days:
-     `gh run download <run id> -n cinder-linux-x86_64` (the run of the commit the other builds use).
+     Gives `cinder-linux-x86_64.tar.gz`. GitHub's `before-release` workflow does the same when it is started by hand
+     on main (Actions, before-release, Run workflow) and keeps the file for one day:
+     `gh run download <run id> -n unsigned-linux` (the run of the commit the other builds use).
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
    a draft needs a clean tree). A file can also be added as it is with
@@ -819,9 +819,9 @@ that drops the x bit.
 What several files need is kept in one place where they can share code:
 - `sha256_file` is `patcher/buildinfo.py`'s; `linux.py` and `install/make_manifest.py` import it.
 - `patcher_hash` is one hasher in `buildinfo.py` over two file lists, because each list keys its own
-  cache. `linux.py` hashes every patcher module for `symbols-cache.json`. The Windows and macOS
-  builds hash `buildinfo.PATCHER_FILES` for `build.json`: the modules their scan runs, which the frozen
-  `Cinder.exe` ships. One list would make every install rescan or rebuild once for nothing.
+  cache. `linux.py` hashes the modules the Linux app is made of (`app_modules`) for
+  `symbols-cache.json`. The Windows and macOS builds hash `buildinfo.PATCHER_FILES` for `build.json`:
+  the modules their scan runs, which the frozen `Cinder.exe` ships. One list would make every install rescan or rebuild once for nothing.
   `test_pkg_hints.py` pins both digests.
 - Package hints: `linux.py` `PKGS`/`INSTALL_CMD` is the table, and `linux_needs.py` `LIBS`/`PKGS` the one for what Discord's app
   needs (`patcher/tests/test_linux_needs.py` compares it with install.sh's). `install.sh` (`pkg_names`, `pkg_cmd`)

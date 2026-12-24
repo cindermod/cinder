@@ -8,13 +8,14 @@ let now = 1000;
 const realNow = Date.now;
 Date.now = () => now;
 const stored = new Map();
-const said = [];
+const said = [], bar = [];
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     notify: (title, body) => { said.push(body); return true; },
     toast: text => { said.push(text); return true; },
     appFocused: () => false,
+    noticeShow: (id, text, button, colour, account) => !!bar.push([text, account]), noticeClear: () => true,
 });
 await bundle("plugins/relationshipNotifier/index.ts");
 C.sync();
@@ -39,6 +40,18 @@ flux("RELATIONSHIP_ADD", { id: "2", type: 1, user: users[0] });
 removeRequest("2");   // the request failed: no event comes
 now += 10 * 60 * 1000;
 check("a removal long after a request that failed: reported", await removed("2"), ["ann removed you as a friend."]);
+
+// In the notice bar as well. Somebody else signs in while the name of the one who left is looked up.
+stored.set("RelationshipNotifier.notices", "true");
+flux("RELATIONSHIP_ADD", { id: "2", type: 1, user: users[0] });
+await removed("2");
+check("a notice says whose it is", bar.splice(0), [["ann removed you as a friend.", "1"]]);
+flux("RELATIONSHIP_REMOVE", { id: "3", type: 1 });
+flux("READY", { user: { id: "9", username: "other" }, session_id: "t", users, relationships: [{ id: "2", type: 1, user: users[0] }], guilds: [] });
+await flush();
+check("the account before's isn't shown to the next one", bar.splice(0), []);
+await removed("2");
+check("... whose own are", bar.splice(0), [["ann removed you as a friend.", "9"]]);
 
 Date.now = realNow;
 done();
