@@ -27,6 +27,7 @@
 
 #include "core/log.h"
 #include "core/log_file.h"
+#include "core/log_queue.h"
 void cinder_import_vencord_file(const std::filesystem::path& dir);   // core/import_vencord.cpp
 void gateway_mac_install();                                          // platform/mac/gateway_mac.cpp
 void gateway_out_install();                                          // the same file
@@ -44,7 +45,11 @@ extern "C" bool cinder_patch_code(void* at, const void* bytes, size_t n);   // p
 
 namespace {
 FILE* g_log = nullptr;
-std::mutex g_log_mu;
+int g_log_fd = -1;
+// Function-local, like the folder below. Never freed: its thread runs until the process is gone.
+LogQueue<>& log_q() { static LogQueue<>& q = *new LogQueue<>; return q; }
+void log_write(const char* text, size_t n) { cinder_log_put(g_log_fd, text, n); }
+struct LogEnd { ~LogEnd() { log_q().finish(); } } g_log_end;   // the process ends the normal way
 // Function-local: the constructor runs before this file's dynamic initializers, which would
 // otherwise reset a global path after the constructor set it.
 std::filesystem::path& cinder_dir() {
@@ -175,6 +180,10 @@ void open_log(const std::filesystem::path& dir) {
     if (FILE* f = fopen((dir / "log-ids.txt").c_str(), "rb")) { g_log_ids = true; fclose(f); }
     std::vector<std::string> refused;
     g_log = cinder_log_open(dir, "cinder.log", g_log_ids, CinderLogUse::alone, &refused);
+    if (g_log) {
+        g_log_fd = fileno(g_log);
+        log_q().start(log_write);
+    }
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
@@ -212,7 +221,7 @@ extern "C" void cinder_mac_start_main() {
 
 void vp_log(const char* fmt, ...) {
     if (!g_log) return;
-    std::lock_guard<std::mutex> lk(g_log_mu);
+    std::lock_guard<std::mutex> lk(log_q().mu);
     struct timeval tv;
     gettimeofday(&tv, nullptr);
     struct tm t{};
@@ -224,8 +233,8 @@ void vp_log(const char* fmt, ...) {
     va_end(ap);
     if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
     size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
-    fprintf(g_log, "%02d:%02d:%02d.%03d ", t.tm_hour, t.tm_min, t.tm_sec, (int)(tv.tv_usec / 1000));
-    fwrite(line, 1, len, g_log);
-    fputc('\n', g_log);
-    fflush(g_log);
+    char at[16];
+    snprintf(at, sizeof at, "%02d:%02d:%02d.%03d ", t.tm_hour % 24, t.tm_min % 60, t.tm_sec % 100, (int)(tv.tv_usec / 1000) % 1000);
+    log_q().add(at, strlen(at), line, len);
 }
+void cinder_log_flush() { if (g_log) log_q().flush(); }

@@ -262,6 +262,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
            str_of(st, "latest", "?").c_str());
     cinder_settings_flush();
     cinder_files_flush();
+    cinder_log_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #endif
     return JS_FALSE;

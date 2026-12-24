@@ -661,6 +661,7 @@ void logv_load() {
     std::filesystem::path p = log_path();
 #ifndef __APPLE__
     // Something else is there, so nothing of it is shown (core/log_file.h).
+    cinder_log_flush();
     if (cinder_log_refused()) { p.clear(); lines.push_back("vpcore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
 #endif
     std::ifstream f(p, std::ios::binary);
@@ -806,6 +807,7 @@ void relaunch_now() {
     vp_log("settings: relaunch via the patched Discord.exe, pid %lu waits for %lu", pi.dwProcessId, GetCurrentProcessId());
     cinder_settings_flush();
     cinder_files_flush();
+    cinder_log_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #elif defined(__APPLE__)
     std::string app = relaunch_app();
@@ -820,6 +822,7 @@ void relaunch_now() {
     vp_log("settings: relaunch via open -n");
     cinder_settings_flush();
     cinder_files_flush();
+    cinder_log_flush();
     _exit(0);
 #else
     const char* launcher = getenv("CINDER_LAUNCHER");
@@ -830,6 +833,7 @@ void relaunch_now() {
     vp_log("settings: relaunch via the launcher");
     cinder_settings_flush();
     cinder_files_flush();
+    cinder_log_flush();
     _exit(0);
 #endif
 }

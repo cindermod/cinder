@@ -30,7 +30,9 @@ CinderFaultGuard::~CinderFaultGuard() { t_guard = prev; }
 // Handlers others install for the fault signals (Rust's stack-overflow handler, the crash
 // reporter) are kept here and run when a fault is not inside a __try: sigaction() below is the
 // one every library in the process calls, since the runtime is preloaded.
-static const int kFaults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE};
+// SIGABRT is no fault that a __try could catch: it is here for what has to be done before the process ends (an exception
+// that nothing caught, a Rust panic that may not unwind, a damaged heap).
+static const int kFaults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
 static struct sigaction g_chained[NSIG];
 static bool g_chained_set[NSIG];
 static std::atomic<bool> g_installed{false};
@@ -39,13 +41,20 @@ static sigaction_fn real_sigaction() {
     static sigaction_fn f = (sigaction_fn)dlsym(RTLD_NEXT, "sigaction");
     return f;
 }
+static void (*g_before_crash)() = nullptr;
+static std::atomic_flag g_crashing = ATOMIC_FLAG_INIT;   // a fault in fn itself must not call it again
+void cinder_before_crash(void (*fn)()) { g_before_crash = fn; }
 static bool is_fault(int sig) { for (int s : kFaults) if (s == sig) return true; return false; }
 
 static void on_fault(int sig, siginfo_t* info, void* ctx) {
-    if (CinderFaultGuard* g = t_guard) {
+    if (CinderFaultGuard* g = t_guard; g && sig != SIGABRT) {
         t_fault_code = sig == SIGSEGV || sig == SIGBUS ? EXCEPTION_ACCESS_VIOLATION : (DWORD)sig;
         t_guard = g->prev;   // the frames between here and the guard are left without unwinding
         siglongjmp(g->env, 1);
+    }
+    if (g_before_crash && !g_crashing.test_and_set()) {
+        g_before_crash();
+        g_crashing.clear();
     }
     const struct sigaction& c = g_chained[sig];
     if (g_chained_set[sig] && (c.sa_flags & SA_SIGINFO) && c.sa_sigaction) { c.sa_sigaction(sig, info, ctx); return; }
@@ -55,7 +64,7 @@ static void on_fault(int sig, siginfo_t* info, void* ctx) {
     struct sigaction d = {};
     d.sa_handler = SIG_DFL;
     real_sigaction()(sig, &d, nullptr);
-    if (sig == SIGFPE || sig == SIGILL) raise(sig);
+    if (sig == SIGFPE || sig == SIGILL || sig == SIGABRT) raise(sig);
 }
 
 void cinder_fault_handler_install() {

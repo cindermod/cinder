@@ -7,6 +7,7 @@
 #include "core/seh.h"
 #include "core/log.h"
 #include "core/log_file.h"
+#include "core/log_queue.h"
 #include "core/no_throw.h"
 #include "core/wpath.h"
 #include "core/asset_overrides.h"
@@ -54,7 +55,11 @@
 #include "core/hook_batch.h"
 
 static FILE* g_log = nullptr;
-static std::mutex g_log_mu;
+static int g_log_fd = -1;
+// Made when it is first asked for: on Linux the log is opened before this file's own objects are made. Never freed: its
+// thread runs until the process is gone.
+static LogQueue<>& log_q() { static LogQueue<>& q = *new LogQueue<>; return q; }
+static void log_write(const char* text, size_t n) { cinder_log_put(g_log_fd, text, n); }
 
 static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 
@@ -92,22 +97,42 @@ static void open_log(const std::wstring& dir, CinderLogUse use) {
     std::vector<std::string> refused;
     g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, use, &refused);
     g_log_refused = !g_log;
+    if (g_log) {
+#ifdef _WIN32
+        g_log_fd = _fileno(g_log);
+#else
+        g_log_fd = fileno(g_log);
+        cinder_before_crash(cinder_log_flush);
+#endif
+        log_q().start(log_write);
+    }
     log_start();
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
 void vp_log(const char* fmt, ...) {
     if (!g_log) return;
-    std::lock_guard<std::mutex> lk(g_log_mu);
+    std::lock_guard<std::mutex> lk(log_q().mu);
     static char line[16384];   // not on the stack: a crash is logged with what is left of it
     va_list ap; va_start(ap, fmt); int n = vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
     if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
     size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
     SYSTEMTIME t; GetLocalTime(&t);
-    fprintf(g_log, "%02d:%02d:%02d.%03d ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
-    fwrite(line, 1, len, g_log);
-    fputc('\n', g_log); fflush(g_log);
+    char at[16];
+    snprintf(at, sizeof at, "%02d:%02d:%02d.%03d ", t.wHour % 24, t.wMinute % 60, t.wSecond % 100, t.wMilliseconds % 1000);
+    log_q().add(at, strlen(at), line, len);
 }
+void cinder_log_flush() { if (g_log) log_q().flush(); }
+// The process ends the normal way. On Windows the log's thread is gone by now, so nothing is waited for.
+static struct LogEnd {
+    ~LogEnd() {
+#ifdef _WIN32
+        log_q().finish(0);
+#else
+        log_q().finish();
+#endif
+    }
+} g_log_end;
 
 #ifdef _WIN32
 static std::wstring module_dir(HMODULE m) {

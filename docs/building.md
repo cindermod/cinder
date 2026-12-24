@@ -139,7 +139,11 @@ can have an id. Four places do that the same way: `runtime/core/log_clean.h`, `p
 launchers), `install/install.sh` and `install/install.ps1`. Their cases are in one list, `runtime/test/log_cases.json`. A change
 goes into all four, and the number in the first line of a log goes up with it (`Cinder's log (2).`).
 
-Discord's threads and code under the JS lock don't write files: plugins' data goes through
+Logging never waits for the disk: `vp_log` puts the line in memory, and one thread writes it, usually at once
+(`runtime/core/log_queue.h`). If the disk is stuck, the oldest waiting lines go and the log says how many are missing. Code that
+ends the process calls `cinder_log_flush()` first. On Linux and Windows a crash does that too.
+
+Discord's threads and code under the JS lock don't write files either: plugins' data goes through
 `runtime/core/file_writer.h`, settings through `runtime/core/settings.cpp`. `runtime/test/disk_waits_test.mjs` has the list of
 who may wait for the disk.
 

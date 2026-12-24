@@ -137,7 +137,8 @@ check("cinder_no_throw's name for the work is a fixed text", files.flatMap(f => 
 for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
     const s = source(f), body = s.slice(s.indexOf("void vp_log(const char* fmt, ...) {"));
     ok(`${f}: every line is cleaned`, /cinder_log_clean\(line/.test(body.slice(0, body.indexOf("\n}\n"))) && !/vfprintf/.test(s));
-    check(`${f}: only the time and the cleaned line are written`, [...s.matchAll(/(?:fprintf\(g_log, |fwrite\()([^,]+)/g)].map(m => m[1]).sort(), ['"%02d:%02d:%02d.%03d "', "line"]);
+    check(`${f}: only the time and the cleaned line are written`, [[...s.matchAll(/log_q\(\)\.add\((.*)\);/g)].map(m => m[1]), [...s.matchAll(/cinder_log_put\((.*)\);/g)].map(m => m[1]), /f(?:printf|write|puts?|putc)\((?!stdout|stderr)[^;]*g_log/.test(s)],
+        [["at, strlen(at), line, len"], ["g_log_fd, text, n"], false]);
 }
 // A second Discord doesn't touch the log: it would say what is in it for the first one, which goes on writing.
 for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "cinder_take_lock(", "open_log(dir.wstring()"], ["platform/mac/main_mac.cpp", "cinder_take_lock(", "open_log(cinder_dir())"]]) {

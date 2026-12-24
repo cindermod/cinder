@@ -45,5 +45,5 @@ ok(`${calls} calls read`, calls > 50);
 const core = fs.readFileSync(path.join(R, "core/vpcore.cpp"), "utf8");
 ok("a start's first line has Cinder's version and the date", core.includes('vp_log("start: Cinder %s%s%s%s, %s"'));
 const open = core.slice(core.indexOf("static void open_log("));
-ok("it is written as soon as the log is open", /g_log = cinder_log_open\([^;]*;\s*g_log_refused = !g_log;\s*log_start\(\);/.test(open));
+ok("it is written as soon as the log is open", /g_log = cinder_log_open\([^;]*;\s*g_log_refused = !g_log;\s*(?:if \(g_log\) \{[^}]*\}\s*)?log_start\(\);/.test(open));
 done();
