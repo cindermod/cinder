@@ -7,9 +7,10 @@
   --brand:#5865f2; --link:#76aff6; --danger:#ff9a9c;
   container:practice / inline-size; position:relative; overflow:hidden; height:600px;
   color:var(--words); background:var(--frame); border:1px solid #ffffff26; border-radius:10px; box-shadow:0 14px 44px #04061499;
-  font:400 16px/1.375 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif; letter-spacing:0; scrollbar-color:#767780 transparent; scrollbar-width:thin;
+  font:400 16px/1.375 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif; letter-spacing:0; scrollbar-color:#767780 transparent;
 }
 :is(.pd,#pd-never) {
+  * { scrollbar-width:thin }
   h3,h4,h5,p,ol,ul { margin:0; padding:0; letter-spacing:0; line-height:inherit; list-style:none; color:inherit }
   button {
     min-height:0; min-width:0; margin:0; padding:0; border:0; border-radius:8px; background:none; color:inherit;
@@ -21,7 +22,7 @@
   ::placeholder { color:#a0a1a9; opacity:1 }
   :focus-visible { outline:2px solid #a9b8ff; outline-offset:0; border-radius:8px }
   header { background:none }
-  nav { display:block; width:auto; max-width:none; height:auto; margin:0; padding:0; gap:0; flex-wrap:nowrap; justify-content:flex-start; grid-template:none; grid-auto-flow:row }
+  nav { display:block; width:auto; max-width:none; height:auto; margin:0; padding:0; gap:0; flex-wrap:nowrap; justify-content:normal; grid-template:none; grid-auto-flow:row; view-transition-name:none }
   hr { width:100%; height:1px; margin:0; border:0; background:var(--edge) }
   small { font-size:12px }
   .pd-icon { flex:none; display:block; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round }
@@ -29,7 +30,7 @@
   .pd-title { height:32px; display:grid; place-items:center; color:var(--subtle); font-size:13px; font-weight:600 }
   .pd-inside {
     position:relative; display:grid; height:calc(100% - 32px); overflow:hidden;
-    grid-template:minmax(0,1fr) auto / 58px 172px minmax(0,1fr);
+    grid-template:minmax(0,1fr) auto / 56px 144px minmax(0,1fr);
     grid-template-areas:"servers side main" "account account main";
   }
 
@@ -207,6 +208,13 @@
   .pd-sure-buttons .danger { background:#c93439 }
 
   .pd-behind { display:none }
+
+  /* What the reader's plugin did is marked for a moment. The mark itself doesn't move, so it stays with less motion too. */
+  .pd-message,.pd-box,.pd-menu > button { transition:background .4s,box-shadow .4s }
+  .pd-message.pd-marked { background:#5fe3bb21; box-shadow:inset 3px 0 #7fe9c8 }
+  .pd-box.pd-marked,.pd-menu > .pd-marked { box-shadow:inset 0 0 0 2px #7fe9c8 }
+  .pd-toasts [data-mine] { border-color:#7fe9c8; box-shadow:inset 4px 0 #7fe9c8,0 8px 24px #00000066 }
+  .pd-by { position:absolute; z-index:1; top:-9px; right:12px; padding:1px 8px; background:#7fe9c8; color:#10231d; border-radius:9px; font-size:11px; font-weight:600; line-height:16px; pointer-events:none }
 }
 .pd-promise { margin-top:10px; font-size:.88rem; text-align:center }
 .pd-tools { display:grid; gap:18px; margin-top:16px; padding:16px 18px; background:var(--panel); border:1px solid var(--line); border-radius:14px }
@@ -243,6 +251,8 @@
     .pd-main .pd-tool { min-width:44px; height:44px }
     .pd-message { padding-right:16px }
     .pd-bar { display:none }
+    .pd-log { scrollbar-color:transparent transparent }
+    .pd-log[data-moving] { scrollbar-color:#767780 transparent }
     .pd-box textarea { font-size:16px }
     .pd-settings-page { display:block }
     .pd-settings-side { display:none }
@@ -265,6 +275,7 @@
   .pd[data-drawer=places] :is(.pd-account,#pd-never) { display:flex; inset:auto auto 0 0; width:284px }
 }
 @media(max-width:600px) { .pd { height:min(620px,82svh) } .pd-tools form div { flex-wrap:wrap } }
+@media(pointer:coarse) { .pd .pd-message { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none } }
 @media(prefers-reduced-motion:reduce) { .pd *, .pd *::before { animation:none !important; transition:none !important } }
 @keyframes pd-dot { 0%,60%,100% { opacity:.35 } 30% { opacity:1 } }
 @keyframes pd-in { from { opacity:0 } }

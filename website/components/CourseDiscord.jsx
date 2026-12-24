@@ -7,6 +7,7 @@ import './practice.css';
 
 const TOAST = 3000; // how long a short message stays, as Vencord's
 const HOLD = 500; // how long a finger has to stay for the menu
+const MARK = 2500; // how long something that the plugin did is marked
 const HANDLES = { You: 'you', Robin: 'robin', Ada: 'ada.l', Sam: 'sam.makes.tea' };
 const PLACES = {
   general: { name: 'general', icon: 'hash', hint: 'Message #general' },
@@ -50,6 +51,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
   const [typing, setTyping] = useState(null);
   const [did, setDid] = useState([]);
   const [robin, setRobin] = useState('');
+  const [marked, setMarked] = useState([]); // messages that the plugin has just changed, and 'box' for one that it held back
   const root = useRef(null);
   const log = useRef(null);
   const box = useRef(null);
@@ -73,10 +75,14 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
   const dm = place === 'robin';
 
   // ---- what the plugin did: short messages here, everything below the window
-  const toast = (text) => {
+  const toast = (text, mine) => {
     const id = ++count.current;
-    setToasts((old) => [...old, { id, text }].slice(-3));
+    setToasts((old) => [...old, { id, text, mine }].slice(-3));
     setTimeout(() => setToasts((old) => old.filter((one) => one.id !== id)), TOAST);
+  };
+  const mark = (what) => {
+    setMarked((old) => [...old, what]);
+    setTimeout(() => setMarked((old) => old.toSpliced(old.indexOf(what), 1)), MARK);
   };
   const tell = (...lines) => setDid((old) => [...old, ...lines.map((line) => ({ ...line, id: ++count.current }))].slice(-30));
   const seen = useRef({ notes, chat: new WeakSet(chat) });
@@ -87,6 +93,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
       seen.current.chat.add(entry);
       if (nameOf(entry) === 'Robin') continue;
       const { typed, text, stopped, notes = [] } = entry;
+      if (stopped || text !== typed) mark(stopped ? 'box' : about(entry).id);
       if (stopped) tell({ what: 'Held back', text: typed });
       else if (text !== typed) tell({ what: 'Changed', text: typed, to: text });
       if (notes.length) tell(...notes.map((note) => ({ what: 'Noted', text: note })));
@@ -97,7 +104,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
     const news = newNotes(seen.current.notes, notes).map(noteOf);
     seen.current.notes = notes;
     for (const { kind, text } of news) {
-      if (kind === 'toast') toast(text);
+      if (kind === 'toast') toast(text, true);
       tell({ what: kind === 'toast' ? 'Showed' : 'Copied', text });
     }
   }, [notes]);
@@ -166,7 +173,8 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
   async function openMenu(message, x, y, from) {
     const mine = ++asked.current;
     const { left, top } = root.current.getBoundingClientRect();
-    const spot = { message, x: x - left, y: y - top, from };
+    const row = from.closest('li').getBoundingClientRect();
+    const spot = { message, x: x - left, y: y - top, above: row.top - top, from };
     const slow = setTimeout(() => mine === asked.current && setMenu({ ...spot, items: [] }), 300);
     const items = plugin?.menu && on && ready ? await act.menu(message.text, !dm, message.who) : [];
     clearTimeout(slow);
@@ -268,7 +276,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
               )}
             </header>
             <Log
-              {...{ messages, editing, menu, others, place, began }}
+              {...{ messages, editing, menu, others, place, began, marked }}
               log={log}
               onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => (atEnd.current = scrollHeight - scrollTop - clientHeight < 60)}
               onLink={() => toast('Links only open in the real Discord')}
@@ -293,6 +301,8 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
                   {...{ box, draft, act, send, picker, setPicker }}
                   hint={here.hint}
                   replying={!!reply}
+                  held={marked.includes('box')}
+                  ready={ready}
                   counter={others.CharacterCounter}
                   onUp={() => {
                     const last = messages.findLast(({ who }) => who === 'You');
@@ -353,8 +363,10 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
         )}
         {deleting && <Deleting message={deleting} onNo={() => setDeleting(null)} onYes={() => remove(deleting)} />}
         <div className="pd-toasts" role="status">
-          {toasts.map(({ id, text }) => (
-            <p key={id}>{text}</p>
+          {toasts.map(({ id, text, mine }) => (
+            <p key={id} data-mine={mine}>
+              {text}
+            </p>
           ))}
         </div>
       </div>
@@ -400,7 +412,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
 }
 
 // ---- the chat
-function Log({ messages, log, editing, menu, others, place, began, onScroll, onLink, onMenu, onEdit, onStop, edited, react, startReply }) {
+function Log({ messages, log, editing, menu, others, place, began, marked, onScroll, onLink, onMenu, onEdit, onStop, edited, react, startReply }) {
   // The arrow keys go from message to message, as in Discord. Tab goes to the newest one.
   function walk(event) {
     if (event.target.tagName !== 'LI') return;
@@ -409,8 +421,17 @@ function Log({ messages, log, editing, menu, others, place, began, onScroll, onL
     event.preventDefault();
     next.focus();
   }
+  // On a phone the scroll bar only shows while the chat moves.
+  const resting = useRef(null);
+  function moved(event) {
+    const { currentTarget } = event;
+    currentTarget.dataset.moving = '';
+    clearTimeout(resting.current);
+    resting.current = setTimeout(() => delete currentTarget.dataset.moving, 700);
+    onScroll(event);
+  }
   return (
-    <div className="pd-log" ref={log} onScroll={onScroll}>
+    <div className="pd-log" ref={log} role="log" aria-label={`Chat in ${PLACES[place].name}`} onScroll={moved}>
       <ol aria-label="Messages" onKeyDown={walk}>
         <li className="pd-start">
           {place === 'robin' ? (
@@ -437,6 +458,7 @@ function Log({ messages, log, editing, menu, others, place, began, onScroll, onL
             last={i === messages.length - 1}
             editing={editing === message.id}
             chosen={menu?.message.id === message.id}
+            marked={marked.includes(message.id)}
           />
         ))}
       </ol>
@@ -444,7 +466,7 @@ function Log({ messages, log, editing, menu, others, place, began, onScroll, onL
   );
 }
 
-function Message({ message, close, last, editing, chosen, others, onLink, onMenu, edited, react, startReply, onEdit, onStop }) {
+function Message({ message, close, last, editing, chosen, marked, others, onLink, onMenu, edited, react, startReply, onEdit, onStop }) {
   const { id, who, at, text, signs = [], reply } = message;
   const own = who === 'You';
   const finger = useRef(null);
@@ -474,7 +496,7 @@ function Message({ message, close, last, editing, chosen, others, onLink, onMenu
       data-id={id}
       data-own={own || undefined}
       tabIndex={last ? 0 : -1}
-      className={`pd-message${close ? ' close' : ''}${toMe ? ' to-me' : ''}${chosen ? ' chosen' : ''}`}
+      className={`pd-message${close ? ' close' : ''}${toMe ? ' to-me' : ''}${chosen ? ' chosen' : ''}${marked ? ' pd-marked' : ''}`}
       onKeyDown={keys}
       onContextMenu={(event) => {
         if (event.target.closest('textarea')) return;
@@ -491,6 +513,7 @@ function Message({ message, close, last, editing, chosen, others, onLink, onMenu
       onPointerCancel={drop}
       onPointerMove={({ movementX, movementY }) => Math.abs(movementX) + Math.abs(movementY) > 4 && drop()}
     >
+      {marked && <small className="pd-by">Changed by your plugin</small>}
       {reply && (
         <p className="pd-reply">
           <Face who={reply.who} size={16} />
@@ -587,7 +610,7 @@ function Edit({ text, onDone, onStop }) {
   );
 }
 
-function Composer({ box, draft, hint, act, send, replying, counter, picker, setPicker, onUp }) {
+function Composer({ box, draft, hint, act, send, replying, held, ready, counter, picker, setPicker, onUp }) {
   useEffect(() => grow(box.current), [draft]);
   function add(sign) {
     const { selectionStart: from, selectionEnd: to } = box.current;
@@ -596,7 +619,8 @@ function Composer({ box, draft, hint, act, send, replying, counter, picker, setP
     box.current.focus({ preventScroll: true });
   }
   return (
-    <div className={replying ? 'pd-box replying' : 'pd-box'}>
+    <div className={`pd-box${replying ? ' replying' : ''}${held ? ' pd-marked' : ''}`}>
+      {held && <small className="pd-by">Held back by your plugin</small>}
       <textarea
         ref={box}
         rows={1}
@@ -621,6 +645,9 @@ function Composer({ box, draft, hint, act, send, replying, counter, picker, setP
       <button type="button" className="pd-tool" aria-label="Emoji" aria-expanded={picker} onClick={() => setPicker(!picker)}>
         <Icon name="face" size={24} />
       </button>
+      <button type="button" className="pd-tool" aria-label="Send" title="Send" disabled={!ready || !draft.trim()} onClick={() => (send(), box.current.focus({ preventScroll: true }))}>
+        <Icon name="send" size={22} />
+      </button>
       {picker && (
         <div className="pd-emoji" role="group" aria-label="Emoji">
           {emoji.map(([name, sign]) => (
@@ -635,14 +662,22 @@ function Composer({ box, draft, hint, act, send, replying, counter, picker, setP
 }
 
 // ---- the menu of a message
-function Menu({ message, x, y, items, root, ready, does, onClose }) {
+function Menu({ message, x, y, above, items, root, ready, does, onClose }) {
   const list = useRef(null);
   const [at, setAt] = useState(null);
   useEffect(() => {
     const { offsetWidth: width, offsetHeight: height } = list.current;
     const { clientWidth, clientHeight } = root.current;
-    setAt({ left: Math.max(8, Math.min(x, clientWidth - width - 8)), top: Math.max(8, Math.min(y, clientHeight - height - 8)) });
+    // Below the pointer if the message box stays free, else above the message, else wherever it fits.
+    const free = root.current.querySelector('.pd-foot').offsetTop + root.current.querySelector('.pd-inside').offsetTop;
+    const top = y + height <= free ? y : above - height - 4 >= 8 ? above - height - 4 : Math.max(8, clientHeight - height - 8);
+    setAt({ left: Math.max(8, Math.min(x, clientWidth - width - 8)), top });
   }, [x, y, items]);
+  const [fresh, setFresh] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setFresh(false), MARK);
+    return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     if (at && !list.current.contains(document.activeElement)) list.current.querySelector('[role=menuitem]').focus({ preventScroll: true });
   }, [at]);
@@ -667,8 +702,9 @@ function Menu({ message, x, y, items, root, ready, does, onClose }) {
       type="button"
       role="menuitem"
       tabIndex={-1}
-      className={danger ? 'danger' : undefined}
+      className={`${danger ? 'danger' : ''}${mine && fresh ? ' pd-marked' : ''}` || undefined}
       data-mine={mine}
+      title={mine && 'From your plugin'}
       disabled={disabled}
       onPointerMove={({ currentTarget }) => currentTarget.focus({ preventScroll: true })}
       onClick={() => (onClose(), run())}

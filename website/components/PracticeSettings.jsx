@@ -134,9 +134,11 @@ export default function PracticeSettings({ list, open, ready, onOpen, values, on
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState(0);
   const close = useRef(null);
+  // The focus starts on the way out, and comes back to the plugin whose settings were open.
+  const from = useRef(null);
   useEffect(() => {
-    if (!open) close.current.focus({ preventScroll: true });
-  }, []);
+    if (!open) (from.current?.isConnected ? from.current : close.current).focus({ preventScroll: true });
+  }, [open]);
   const word = query.trim().toLowerCase();
   const shown = list.filter(
     ({ name, description, on, settings }) =>
@@ -191,7 +193,7 @@ export default function PracticeSettings({ list, open, ready, onOpen, values, on
               <article className="pd-card" key={id} data-mine={mine || undefined}>
                 <div>
                   <b>{name}</b>
-                  <button type="button" className="pd-tool" aria-label={`${settings.length ? 'Settings' : 'About'}: ${name}`} onClick={() => onOpen(id)}>
+                  <button type="button" className="pd-tool" aria-label={`${settings.length ? 'Settings' : 'About'}: ${name}`} onClick={({ currentTarget }) => ((from.current = currentTarget), onOpen(id))}>
                     <Icon name={settings.length ? 'cog' : 'info'} />
                   </button>
                   <Switch on={on} label={name} disabled={mine && !ready} onChange={power} />
