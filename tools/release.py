@@ -920,7 +920,7 @@ def print_maps(rows, args, out=None):
     for row in rows:
         print(f"  {'STOPS A DRAFT' if map_problems([row], args) else 'only a note  '}  {row[1]}: {row[2]}", file=out)
     if stop:
-        print("  docs/patch-maps.md, \"Before a release\", says what to do."
+        print("  docs/maintaining.md, \"Before a release\", says what to do."
               + ("" if args.draft else " This is a dry run, so it ends with exit code 0 all the same."), file=out)
 
 
