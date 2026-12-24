@@ -97,7 +97,7 @@ def elf_sections(data, contents):
 
 
 def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, needed=False, build=b"one build", debug=False,
-              versions=b"GLIBC_2.35\0GLIBCXX_3.4.30\0CXXABI_1.3.13"):
+              versions=b"GLIBC_2.35\0GLIBCXX_3.4.30\0CXXABI_1.3.13", exports=("execvp", "posix_spawnp", "sigaction", "signal", "vp_init")):
     """An ELF64 that nothing can run, with what the release checks read: runtime/tools/check_linux_abi.py. What the
     template has after ELF_X64 (a build marker) stays at the end. build makes the build id; debug: its debug data inside."""
     data = bytearray(template[:64])
@@ -119,7 +119,12 @@ def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, need
         data += table + strings
     if library:
         note = struct.pack("<III", 4, 20, 3) + b"GNU\0" + hashlib.sha1(build).digest()
-        elf_sections(data, [(".note.gnu.build-id", 7, 0, note)] + [(".debug_info", 1, 0, b"debug data")] * debug)
+        names = b"\0" + b"".join(n.encode() + b"\0" for n in ("malloc", "_ZWeak", *exports))
+        # (name, info: weak or global function, other, section: 0 is a library's below): malloc is wanted, _ZWeak a C++ template
+        symbols = bytes(24) + b"".join(struct.pack("<IBBHQQ", names.index(b"\0" + n.encode() + b"\0") + 1, 0x22 if n == "_ZWeak" else 0x12, 0, n != "malloc", 0, 0)
+                                       for n in ("malloc", "_ZWeak", *exports))
+        elf_sections(data, [(".note.gnu.build-id", 7, 0, note), (".dynsym", 11, 3, symbols), (".dynstr", 3, 0, names)]
+                     + [(".debug_info", 1, 0, b"debug data")] * debug)
     data += template[len(ELF_X64):]
     struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, base, 0, len(data), len(data), 4096)
     return bytes(data)

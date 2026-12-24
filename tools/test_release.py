@@ -26,6 +26,7 @@ BUILT = f"{VERSION}+{HEAD[:7]}"   # what the fake assets say they are: this rele
 
 linux_elf = make_fixtures.linux_elf
 DEBUG = make_manifest.DEBUG_FILE
+EXPORTS = sorted(release.check_linux_abi.EXPORTS)
 
 
 def linux_extras():
@@ -195,6 +196,8 @@ def test_linux_elf_boundaries():
             (lib[:-1], "truncated"),
             (linux_elf(), "shared library"),
             (linux_elf(library=True, debug=True), "debug data inside"),
+            (linux_elf(library=True, exports=[*EXPORTS, "JS_FreeValue", "js_free"]), "exports 2 functions that would come before those of Phoenix's libraries: JS_FreeValue, js_free"),
+            (linux_elf(library=True, exports=[n for n in EXPORTS if n != "execvp"]), "doesn't export execvp"),
             (linux_elf(library=True, versions=b"GLIBCXX_3.4.30"), "no GLIBC"),
             (linux_elf(library=True, versions=b"GLIBC_2.35\0GLIBCXX_3.4.31"), "GLIBCXX_3.4.31"),
             (linux_elf(library=True, versions=b"GLIBC_2.35\0CXXABI_1.3.14"), "CXXABI_1.3.14")):

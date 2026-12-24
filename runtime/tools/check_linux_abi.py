@@ -16,6 +16,9 @@ import re, struct, sys
 # Phoenix's own floor (objdump -T bin/discord-phoenix: GLIBC_2.35, GLIBCXX_3.4.30), which is
 # Ubuntu 22.04's glibc and libstdc++ (CXXABI_1.3.13 there). Raise these only when Phoenix does.
 FLOOR = {"GLIBC": (2, 35), "GLIBCXX": (3, 4, 30), "CXXABI": (1, 3, 13)}
+# The functions that libcinder.so gives to the whole program. It is preloaded, so its names come before everybody
+# else's: these four of libc's on purpose (platform/linux/relaunch.cpp and win32.cpp), anything else by mistake.
+EXPORTS = {"execvp", "posix_spawnp", "sigaction", "signal", "vp_init"}
 
 
 def sections(data):
@@ -40,6 +43,19 @@ def build_id(data):
         return ""
     name, length, kind = struct.unpack_from("<III", data, at)
     return data[at + 16:at + 16 + length].hex() if (name, kind) == (4, 3) and length <= size - 16 else ""
+
+
+def exports(data):
+    """The names of the functions that a library offers. Without the weak ones: those are C++ templates."""
+    found = sections(data)
+    _, at, size, _ = found.get(".dynsym", (0, 0, 0, 0))
+    _, start, length, _ = found.get(".dynstr", (0, 0, 0, 0))
+    names = data[start:start + length]
+    out = set()
+    for name, info, _, section in struct.iter_unpack("<IBBH16x", data[at:at + size // 24 * 24]):
+        if info == 0x12 and section:   # STB_GLOBAL, STT_FUNC, defined here
+            out.add(names[name:names.find(b"\0", name)].decode("ascii", "replace"))
+    return out
 
 
 def check(data, key="libcinder.so"):
@@ -98,6 +114,12 @@ def check(data, key="libcinder.so"):
             raise ValueError(f"{lib.decode()}_{number.decode()} exceeds Phoenix's ABI floor")
     if any(name.startswith((".debug_", ".zdebug_")) for name in sections(data)):
         raise ValueError("has its debug data inside, most of the download: only for local builds")
+    found = exports(data)
+    if EXPORTS - found:
+        raise ValueError(f"doesn't export {', '.join(sorted(EXPORTS - found))}, which has to come before libc's or is looked up by name")
+    if found - EXPORTS:
+        some = sorted(found - EXPORTS)
+        raise ValueError(f"exports {len(some)} functions that would come before those of Phoenix's libraries: {', '.join(some[:5])}")
 
 
 def check_debug(library, debug):
