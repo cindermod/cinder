@@ -41,7 +41,9 @@ static json entry(const char* channel, const char* id) {
     return e.is_object() && e.contains(id) ? e[id] : json();
 }
 static void settings(const char* opts) {
-    FILE* f = _wfopen(L"settings_test.json", L"wb");
+    FILE* f = nullptr;
+    for (int i = 0; i < 100 && !(f = _wfopen(L"settings_test.json", L"wb")); i++) Sleep(100);   // a virus scanner can hold it for a moment
+    if (!f) { printf("FAIL settings_test.json can't be written: another program holds it\n"); exit(1); }
     fprintf(f, R"({"plugins":{"MessageLogger":{"enabled":true%s%s}}})", *opts ? "," : "", opts);
     fclose(f);
     Sleep(1100);   // the settings file is re-read when its time changes
@@ -79,6 +81,7 @@ static std::string tsx_default(const std::string& tsx, const char* key) {
 }
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);   // what it said is there after a crash too
     DeleteFileW(L"msglog_test.jsonl");
     DeleteFileW(L"settings_test.json");
     cinder_settings_init(L"settings_test.json");
