@@ -53,11 +53,34 @@ C.describe();
 const told = logs.filter(l => l.includes("plain number"));
 check("... and said once, with the plugin and how to write it", [told.length, /plugin PlainNumber:.*id: 1234n.*id: "1234"/.test(told[0]), /Alice|Bob|\d{5}/.test(told[0])], [1, true, false]);
 
-// Only a user plugin is marked as one: its page says that nobody at Cinder has checked its authors.
 C.beginUser();
-await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Theirs", description: "x", authors: [{ name: "Alice", id: 100000000000000001n }], user: false });` });
-check("a user plugin is marked, whatever it says itself, and has its ids", JSON.parse(C.endUser()).map(p => [p.name, p.user, p.authorIds]), [["Theirs", true, ["100000000000000001"]]]);
-check("... Cinder's own aren't", JSON.parse(C.describe()).filter(p => p.user).map(p => p.name), ["Theirs"]);
+await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Theirs", description: "x", authors: [{ name: "Alice", id: 100000000000000001n }] });` });
+check("a user plugin's ids are kept too", JSON.parse(C.endUser()).map(p => [p.name, p.authorIds]), [["Theirs", ["100000000000000001"]]]);
+
+// Privacy and security notes: sentences, whatever is there.
+await bundle({ ts: `
+import definePlugin from "@utils/types";
+definePlugin({ name: "Notes", description: "x", authors: [], privacy: [{ text: "Sends  it\\nthere.", contacts: ["example.com"] }, "Plain.", 5, null, {}], security: "no" });
+definePlugin({ name: "BadNotes", description: "x", authors: [], get privacy() { throw new Error("no"); }, security: [{ text: "Kept." }] });
+` });
+{
+    const said = name => (p => [p.privacy, p.security])(JSON.parse(C.describe()).find(p => p.name === name));
+    check("notes are text, one line each, and what is none is left out", said("Notes"), [["Sends it there.", "Plain."], []]);
+    check("notes that can't be read don't take the plugin down", said("BadNotes"), [[], ["Kept."]]);
+    await bundle({ ts: `
+import definePlugin from "@utils/types";
+const odd = (list: any[], own: any) => Object.assign(list, own);
+definePlugin({ name: "OwnMap", description: "x", authors: [], privacy: odd(["Real."], { map: () => ({ filter: () => [5] }) }),
+    security: odd(["Real."], { map: () => ({ filter: () => ({ a: 1 }) }), [Symbol.iterator]: () => { throw new Error("no"); } }) });
+definePlugin({ name: "TooMuch", description: "x", authors: [], privacy: Array.from({ length: 20000 }, (_, i) => "Note " + i), security: ["x".repeat(1e6)] });
+definePlugin({ name: "Unseen", description: "x", authors: [], privacy: ["\\u200b\\u200b", "\\u3164", "Seen."], security: new Proxy([], { get: (t: any, k) => k === "length" ? 1e6 : t[k] }) });
+` });
+    check("the list's own map() has no say", said("OwnMap"), [["Real."], ["Real."]]);
+    check("five notes at most", said("TooMuch")[0], [0, 1, 2, 3, 4].map(i => "Note " + i));
+    check("... of 140 characters", [said("TooMuch")[1][0].length, said("TooMuch")[1][0].endsWith("x...")], [140, true]);
+    check("invisible text is none, and a made-up length ends nothing", said("Unseen"), [["Seen."], []]);
+    check("a plugin that comes with Cinder gets none of its own", said("Good"), [[], []]);
+}
 
 // One that can't be described: its switch is there, but it isn't started, as its hooks aren't known.
 check("it is listed with its switch", [of("Getter").enabledByDefault, of("Getter").hidden, of("Getter").gateway, /can't read/.test(of("Getter").description)], [true, false, [], true]);
@@ -77,5 +100,10 @@ on.delete("LateAuthors"); C.syncOne("LateAuthors"); C.syncOne("LateAuthors");
 check("... until it is switched off", globalThis.ran.slice(4), ["LateAuthors stop"]);
 let refused = "";
 try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Half \\ud83d", description: "x" });` }); } catch (e) { refused = e.message; }
-check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 14]);
+check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 19]);
+for (const [what, name] of [["a NUL", "Odd\\0"], ["a line break", "Odd\\n"], ["a C1 sign", "Odd\\x85"], ["nothing", ""]]) {
+    refused = "";
+    try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "${name}", description: "x" });` }); } catch (e) { refused = e.message; }
+    check(`a name with ${what} in it is refused`, [/control character/.test(refused), JSON.parse(C.describe()).length], [true, 19]);
+}
 done();

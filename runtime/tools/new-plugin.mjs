@@ -58,6 +58,10 @@ export default definePlugin({
     name: "${name}",
     description: "TODO: what it does, in one sentence",
     authors: [${credit}],
+    // What it sends where, keeps or shows, and what weakens a protection: a sentence each, shown on the Plugins page.
+    // Empty says that there is nothing to say (docs/writing-plugins.md, "Privacy and security notes").
+    privacy: [],
+    security: [],
     tags: [],
     settings,
 

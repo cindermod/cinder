@@ -4,10 +4,11 @@ import Announcement from './Announcement';
 import { pages, notices, publishedSettings } from '../admin/settings.mjs';
 import VersionHistory from './VersionHistory';
 import { Authors, PluginCredits, creditProblems } from './AuthorEditor';
+import Statistics from './Statistics';
 import MapManager, { useIndex } from './MapManager';
 import { channels, devices, systems } from './map-status.mjs';
 
-const sections = ['Patch maps', 'Builds', 'Announcements', 'Overview', 'Pages', 'Plugins', 'Authors', 'History'];
+const sections = ['Patch maps', 'Builds', 'Announcements', 'Overview', 'Pages', 'Plugins', 'Authors', 'Statistics', 'History'];
 function AdminHistory({ draft }) {
   const [data] = useIndex();
   return <VersionHistory data={data} site={draft} admin />;
@@ -222,6 +223,7 @@ export default function Editor({ plugins }) {
           ) : (
             <h2>{panel}</h2>
           )}
+          {panel === 'Statistics' && <Statistics />}
           {panel === 'Announcements' && (
             <>
               {toggle('announcementEnabled', 'Show announcement across the site')}

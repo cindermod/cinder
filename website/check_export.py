@@ -14,6 +14,14 @@ OUTPUT = HERE / 'out'
 DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
 
 
+PRIVACY_LINKS = {
+    'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
+    'https://github.com/cindermod/cinder#privacy',
+    'https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement',
+    'https://github.com/cindermod/cinder/commits/main/website/app/privacy/page.tsx',
+}
+
+
 class PreviewCheck(HTMLParser):
     """Check links in the generated site before publishing a pre-release build."""
 
@@ -99,7 +107,7 @@ def check_preview():
             raise ValueError(f'{page.name}: {exc}') from exc
         pages[page.name] = parser
     required = {'index.html','install.html','library.html','developers.html','project.html',
-                'security.html','guide.html','builds.html'}
+                'security.html','privacy.html','guide.html','builds.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
@@ -120,7 +128,9 @@ def check_preview():
                     continue
                 if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
                     continue
-                if name == 'project.html' and link == 'mailto:contact@inimi.dev':
+                if name in ('project.html', 'privacy.html') and link == 'mailto:contact@inimi.dev':
+                    continue
+                if name == 'privacy.html' and link in PRIVACY_LINKS:
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
                 if (name in ('developers.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):

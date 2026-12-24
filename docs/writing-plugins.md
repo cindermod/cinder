@@ -29,7 +29,7 @@ These are the steps behind those commands and how to try the result in Discord.
    creates `runtime/plugins/showMeTheTime/index.ts`, Vencord's layout with `definePlugin`,
    `definePluginSettings` and one example setting, and `runtime/test/showMeTheTime_test.mjs`.
    Both work as made: the example adds the setting's text to messages you send.
-2. **Write it.** Change `description`, the settings and the hooks in `index.ts`: see "definePlugin
+2. **Write it.** Change `description`, the [privacy and security notes](#privacy-and-security-notes), the settings and the hooks in `index.ts`: see "definePlugin
    fields" and "API" below for what Cinder offers, and "Not available" for what it can't.
    Porting a Vencord plugin: copy its folder in and change what needs changing; see [Port a Vencord plugin](#port-a-vencord-plugin).
 3. **Test it.** `npm ci --prefix runtime/tools` once (esbuild; the build scripts do it too), then
@@ -43,10 +43,10 @@ These are the steps behind those commands and how to try the result in Discord.
    restart `cinder`.
 5. **Turn it on.** Plugins start off: the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
-   outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
+   outgoing rewrites work. Check [Linux support](development.md#linux) and `cindercore.log`
    before relying on message decorations or slash commands.
-6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
-   `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
+6. **Debug it.** `console.log` and errors (with the plugin's name) go to `cindercore.log`:
+   `%LOCALAPPDATA%\Cinder\cindercore.log` on Windows, `~/.local/share/cinder/cindercore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
    An error is logged as its kind, a status number and the place in the code. Its text can have an address or a
    piece of an answer in it, so only what the JavaScript engine itself says is there ("cannot read property of
@@ -77,6 +77,8 @@ export default definePlugin({
     name: "CopyMessageThing",
     description: "Copy a message ID or link from its menu.",
     authors: [Devs.Example],
+    privacy: [],
+    security: [],
     settings,
     contextMenus: {
         message(children, { message, channel }) {
@@ -232,7 +234,13 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
   code is gone after a restart;
 - can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
   (`import("./" + name)`) is refused, because nobody was asked about that file;
-- can't use the name of a built-in plugin.
+- can't use the name of a built-in plugin, nor one that is empty or has a control character in it;
+- is on the Plugins page under its file's name when it runs without defining a plugin. Its switch then counts from the next start;
+- shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a
+  [`privacy` list](#privacy-and-security-notes) the page also says that the plugin doesn't tell what it does with data.
+
+While it runs, a user plugin can do what you can do in Discord, and what it says about itself is its own word: Cinder
+checks neither. That is what the line on the Plugins page means.
 
 With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
 you can change your plugin and just restart.
@@ -300,7 +308,7 @@ the way a reload does (below) and fails if that adds a plugin or throws.
 
 Start Discord with `CINDER_JS_DIR` set to the checkout's `runtime` folder, for example
 `CINDER_JS_DIR=$PWD/runtime cinder` on Linux. Cinder then reads `js/...` from `runtime/js/` and
-plugins from `runtime/out/gen/plugins/` before its embedded copies (`vpcore.log` says
+plugins from `runtime/out/gen/plugins/` before its embedded copies (`cindercore.log` says
 "js: development mode"). A change to Cinder's own JS then needs only a Discord restart.
 
 A plugin can be swapped while Discord runs:
@@ -406,7 +414,7 @@ A `setTimeout` or `setInterval` made by a plugin's code belongs to that plugin. 
 turned off, Cinder runs its `stop()` and then clears every timer the plugin had running before
 `stop()` was called. An interval that `stop()` forgets therefore stops too. A timer that `stop()`
 itself sets, such as a last save or a delayed cleanup, is kept and runs. A `start()` that throws is
-handled the same way: its `stop()` runs, then the timers `start()` left are cleared. `vpcore.log`
+handled the same way: its `stop()` runs, then the timers `start()` left are cleared. `cindercore.log`
 names a plugin that left timers running: `plugin X stopped; it left 2 timer(s) running, cleared`.
 Clearing your own timers in `stop()` is still the right thing to do, as in Vencord. The clearing is
 a safety net.
@@ -432,7 +440,7 @@ up again.
 A plugin that is off sets no timers. Its code may still run after `stop()`: an `async start()`
 that is still waiting, a `fetch` answer that arrives later, or a listener it forgot to remove. A
 `setTimeout` or `setInterval` from that code returns an id but never fires, so a poll loop ends
-there (`vpcore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
+there (`cindercore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
 that `stop()` set runs, but it cannot set another.
 
 A setting that does nothing is worse than a missing one, and `runtime/test/deadsettings_test.mjs` fails for it. For one of
@@ -521,7 +529,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   again. An ID leads to your profile: in the plugin's window in Cinder's settings, a click on your name opens it in the browser. Only add your own, never somebody else's without asking. A port keeps the IDs its authors
   published themselves.
 - **Write it with an `n` at the end**, as in Vencord, or as text (`id: "100000000000000001"`). A plain number loses its last
-  digits: Cinder doesn't use it and says so in `vpcore.log`. Anything else that isn't a Discord ID is ignored. The plugin runs either way.
+  digits: Cinder doesn't use it and says so in `cindercore.log`. Anything else that isn't a Discord ID is ignored. The plugin runs either way.
 - Cinder's website shows names only.
 - For a plugin that doesn't come with Cinder, its window says that Cinder hasn't checked who made it: anybody can write any name and ID into a file.
 
@@ -529,6 +537,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with
   Cinder is on by default, so leave `enabledByDefault` out there (`runtime/test/defaults_test.mjs` checks it).
 - `authors`: `Devs.Name`, `{ name: "Name" }` or, with [an ID](#your-discord-id), `{ name: "Name", id: 100000000000000001n }`.
+- `privacy`, `security`: what somebody should know before turning the plugin on, see
+  [below](#privacy-and-security-notes). Every plugin that comes with Cinder has both.
 - `settings` (`definePluginSettings`): `BOOLEAN`, `STRING`, `NUMBER`, `SELECT` and `SLIDER`
   get native editors on the settings page. Values are in `settings.store.<key>`, stored in
   `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
@@ -837,10 +847,46 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 - `SelectedChannelStore.getChannelId()` is the channel Phoenix last showed, taken from what Phoenix
   sends (guild subscriptions, history loads, acks, typing); `SessionsStore.getSessions()` your
   logged-in clients; `SpotifyStore.getTrack()` what you are playing (from the Spotify activity
-  Discord shows on you).
+  Discord shows on you). Its album and artist ids can be missing: `await SpotifyStore.loadTrack()` asks
+  Spotify for them, so call it only for something the user just asked for.
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally). As in Vencord, Cinder's own
   stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.
+
+### Privacy and security notes
+```ts
+privacy: [
+    { text: "Sends the text you translate to Google.", contacts: ["translate.googleapis.com"] },
+],
+security: [],
+```
+Cinder shows each `text` under the plugin's description. People can hide the privacy notes with "Show privacy notes" on
+Cinder's settings page. The security notes always show. An empty list is a statement: there is nothing to say. A plugin that comes
+with Cinder needs both lists.
+
+A **privacy** note is due when the plugin
+- contacts anything other than Discord, also when only a click does it, and also for pictures and lists;
+- sends something to others through Discord that they wouldn't get without it (an activity, a status);
+- keeps something about people or messages on the computer, beyond its own settings;
+- shows or uses something that others may not expect to be seen (deleted messages, hidden channels);
+- reads something outside Discord by itself: the clipboard, files, other programs.
+
+A **security** note is due when the plugin
+- removes or weakens a warning or a protection of Discord;
+- starts or opens something outside Discord by itself, or lets other programs in (a local server, a pipe);
+- runs code or follows rules that it downloads;
+- keeps a login or a key for another service;
+- can get the account into trouble with Discord's rules. Say so calmly, and only when it is really so.
+
+Native code alone is no reason for a note.
+
+`text` is one plain sentence, at most two, of 10 to 140 characters together, with a full stop. A list has at most 5 notes. Say what goes where, or what is kept. Write what the
+plugin does, not what it "may" do. `contacts` lists the hosts that a privacy note is about. The page doesn't show them.
+
+`node runtime/test/plugin_notes_test.mjs` checks the lists of Cinder's plugins. A host outside Discord that a plugin's code
+names has to be in its `contacts`, or in the test's `NOT_CONTACTED` with the reason (a link that only opens in the browser,
+an example). A plugin whose code asks something by itself (`fetch`) needs contacts, or a line in `DISCORD_ONLY`. A host in `contacts` that the code doesn't name fails as well. The test can't prove a plugin harmless: it doesn't
+see an address that is put together while the plugin runs, or what is kept and shown. A reviewer compares the notes with the code.
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),
