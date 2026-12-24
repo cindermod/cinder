@@ -2279,6 +2279,9 @@ pkg_hint() {
 # that needs a newer one).
 GLIBC_MIN=2.35
 
+# not_here WHY: Cinder can't run on this system. Nobody uninstalls what never got in, so not even a log stays.
+not_here() { state_dir=; die "$1 Nothing was changed."; }
+
 # linux_libc: stops before the first question, download or missing program on a system where Discord's new app can't start. What
 # cannot be read stops nothing: linux.py looks again, with the real files. Tests: CINDER_TEST_OS_RELEASE and
 # CINDER_TEST_LOADER in a dry run.
@@ -2288,20 +2291,20 @@ linux_libc() {
    # NixOS has no loader where other systems' programs look for it. nix-ld puts one there, and an FHS environment too.
    if grep -qE '^ID="?nixos"?$' "$ll_os" 2>/dev/null && [ -z "${NIX_LD:-}" ] &&
       ! "$ll_ld" --version >/dev/null 2>&1; then
-      die "NixOS can't start Discord's new app as it is. Turn on nix-ld (programs.nix-ld.enable = true;), or run this installer in an FHS environment such as steam-run. Cinder has not been tested on NixOS. Nothing was changed."
+      not_here "NixOS can't start Discord's new app as it is. Turn on nix-ld (programs.nix-ld.enable = true;), or run this installer in an FHS environment such as steam-run. Cinder has not been tested on NixOS."
    fi
    ll_v=$(getconf GNU_LIBC_VERSION 2>/dev/null) || ll_v=
    if [ -z "$ll_v" ]; then
       ll_v=$(ldd --version 2>&1 | head -n 1)
       case $ll_v in
-         musl*) die "This system uses musl. Discord's new app and Cinder are made for glibc $GLIBC_MIN or newer, so they can't run here. Nothing was changed." ;;
+         musl*) not_here "This system uses musl. Discord's new app and Cinder are made for glibc $GLIBC_MIN or newer, so they can't run here." ;;
       esac
    fi
    ll_v=$(printf '%s\n' "$ll_v" | sed -n 's/.*[^0-9.]\([0-9][0-9]*\.[0-9][0-9]*\)[0-9.]*$/\1/p')
    [ -n "$ll_v" ] || { vlog "glibc: version unknown"; return 0; }
    vlog "glibc $ll_v"
    if [ "${ll_v%.*}" -lt "${GLIBC_MIN%.*}" ] || { [ "${ll_v%.*}" -eq "${GLIBC_MIN%.*}" ] && [ "${ll_v#*.}" -lt "${GLIBC_MIN#*.}" ]; }; then
-      die "This system has glibc $ll_v. Discord's new app and Cinder need $GLIBC_MIN or newer, which Ubuntu 22.04, Debian 12, Fedora 36 and later have. Nothing was changed."
+      not_here "This system has glibc $ll_v. Discord's new app and Cinder need $GLIBC_MIN or newer, which Ubuntu 22.04, Debian 12, Fedora 36 and later have."
    fi
    return 0
 }
@@ -2565,6 +2568,13 @@ undo_line_ok() {
    esac
 }
 
+# empty_icon_dirs FILE: Cinder's icon is gone, and the folders that may have been made for it go when they are empty.
+empty_icon_dirs() {
+   ei_in=icons/hicolor/scalable/apps
+   case $1 in */"$ei_in/dev.inimi.Cinder.svg") [ -n "$dry_run" ] || (cd "${1%/"$ei_in"/*}" && rmdir -p "$ei_in") 2>/dev/null ;; esac
+   return 0
+}
+
 undo_extras() {
    undo=$state_dir/installer-undo
    # (a list that did not get written whole, with a full disk, is not an empty one)
@@ -2598,7 +2608,7 @@ undo_extras() {
          what=skip
       fi
       case $what in
-         remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; undo_why "could not remove $a: check that its folder is writable"; }; fi ;;
+         remove) if ours "$a" "$b"; then act rm -f "$a" && empty_icon_dirs "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; undo_why "could not remove $a: check that its folder is writable"; }; fi ;;
          restore)
             if grep -qxF -- "$b" "$not_removed"; then ue_rc=1
             elif there "$a" && keep_same "$a" "$b"; then   # (it was saved, but nothing took its place)
@@ -2914,7 +2924,10 @@ remove_owned_phoenix() {
       cinders_phoenix "$1" || { echo "$1 has no Cinder marker, or is a link; left alone"; return 0; }
       # (the marker last: without it a second try would not touch the folder)
       act rm -rf "$(phoenix_stage "$1")" "$(phoenix_package "$1")" &&
-         act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1"
+         act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1" || return 1
+      # (~/.local/opt was most likely made for it: get_phoenix)
+      [ -n "$dry_run" ] || [ "$1" != "$owned_default" ] || rmdir "$(dirname "$1")" 2>/dev/null
+      return 0
    else
       m=$(dirname "$1")/.cinder-phoenix
       [ -f "$m" ] && [ "$(sed -n 3p "$m")" = "$(basename "$1")" ] || { echo "$1 has no Cinder marker; left alone"; return 0; }

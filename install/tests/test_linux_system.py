@@ -62,6 +62,18 @@ def test_an_old_glibc_stops_before_a_download(tmp_path):
         assert says is None or "Nothing was changed." in out
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux asks for its glibc")
+def test_a_refused_system_keeps_nothing(tmp_path):
+    """Not even a log in Cinder's folder: nobody uninstalls what never got in."""
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"HOME": str(home), "TMPDIR": str(tmp_path), "PATH": tools(tmp_path / "bin", getconf="echo glibc 2.31", curl="exit 7")}
+    for args in ((), ("--update",), ("--window",)):
+        r = subprocess.run(["/bin/sh", INSTALL_SH, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
+        assert r.returncode == 1 and "has glibc 2.31" in r.stderr and "log:" not in r.stderr, r.stdout + r.stderr
+        assert os.listdir(home) == [] and os.listdir(tmp_path) in (["home", "bin"], ["bin", "home"]), args
+
+
 def test_the_glibc_without_getconf(tmp_path):
     for i, (text, rc, says) in enumerate((("ldd (Ubuntu GLIBC 2.31-0ubuntu9.9) 2.31", 1, "has glibc 2.31."),
                                           ("ldd (GNU libc) 2.41", 0, "log: glibc 2.41"),
@@ -196,6 +208,37 @@ def test_the_menu_entry_has_cinders_icon(tmp_path):
     (share / "cinder" / "installer-undo").unlink()
     _, r = mode(tmp_path, "undo_all=1; undo_extras")
     assert r.returncode == 0 and not icon.exists() and not entry.exists(), r.stdout + r.stderr
+    assert not (share / "icons").exists()          # made for the icon, and empty now
+
+
+def test_only_empty_icon_folders_go(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    share = home / ".local" / "share"
+    other = share / "icons" / "hicolor" / "48x48"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    other.mkdir(parents=True)
+    for uninstall in (lambda: mode(tmp_path, "undo_all=1; undo_extras", home=home), lambda: linux.undo_installer_extras(str(share / "cinder"))):
+        _, r = mode(tmp_path, home=home)
+        assert r.returncode == 0 and (share / "icons/hicolor/scalable/apps/dev.inimi.Cinder.svg").is_file(), r.stdout + r.stderr
+        uninstall()
+        assert other.is_dir() and not (share / "icons" / "hicolor" / "scalable").exists()
+    other.rmdir()
+    mode(tmp_path, home=home)
+    assert linux.undo_installer_extras(str(share / "cinder")) == []
+    assert share.is_dir() and not (share / "icons").exists()
+
+
+def test_the_downloaded_discord_takes_its_folder_along(tmp_path):
+    for neighbour in (False, True):
+        opt = tmp_path / str(neighbour) / ".local" / "opt"
+        phoenix = opt / "cinder-phoenix"
+        phoenix.mkdir(parents=True)
+        (phoenix / ".cinder-phoenix").write_text("1.2.3\n")
+        if neighbour:
+            (opt / "mine").mkdir()
+        r = functions(os.environ["PATH"], f'os=linux dry_run= log=/dev/null verbose= owned_default="{phoenix}"; remove_owned_phoenix "{phoenix}"')
+        assert r.returncode == 0 and not phoenix.exists() and opt.exists() == neighbour, r.stdout + r.stderr
 
 
 def test_the_install_notes_fit_the_terminal(tmp_path):

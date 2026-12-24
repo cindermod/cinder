@@ -2070,6 +2070,14 @@ def undo_installer_extras(root):
                 if not os.path.islink(target) and os.path.isfile(target) and marker in open(target, errors="replace").read():
                     os.remove(target)
                     log(f"removed {target}")
+                    if marker == "Cinder's mark":   # the icon: what may have been made for it goes when it is empty
+                        folder = os.path.dirname(target)
+                        with contextlib.suppress(OSError):
+                            for name in ("apps", "scalable", "hicolor", "icons"):
+                                if os.path.basename(folder) != name:
+                                    break
+                                os.rmdir(folder)
+                                folder = os.path.dirname(folder)
             elif parts[0] == "restore" and len(parts) == 3:
                 backup, target = parts[1], parts[2]
                 if parts[2] in not_removed:
