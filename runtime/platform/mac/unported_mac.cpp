@@ -25,6 +25,7 @@ void cinder_key_want(int, int, bool) {}
 void cinder_set_key_listener(void (*)(int, int, bool)) {}
 // ui/ui_inject.cpp (the slots and the settings footer: platform/mac/ui_inject_mac.cpp)
 std::string ui_inject_draft() { return {}; }
+bool ui_inject_account_cards() { return false; }
 bool ui_inject_can_write_draft() { return false; }
 void ui_inject_append_draft(const std::string&) {}
 void ui_inject_replace_draft(const std::string&, const std::string&) {}

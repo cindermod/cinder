@@ -180,16 +180,19 @@ export function Player() {
     else if (!pausedAt) pausedAt = Date.now();
     if (!track || !device?.is_active || (pausedAt && Date.now() - pausedAt > 5 * 60 * 1000)) return null;
 
-    // Phoenix's account panel is a card floating at the bottom of the sidebar (out of the layout):
-    // the player is a card of the same look just above it, over the end of the channel list.
+    // From 2.0.101989 on, the account panel is a column of cards and the player is one of them. Before,
+    // it is a card floating at the bottom of the sidebar (out of the layout): the player is a card of
+    // the same look just above it, over the end of the channel list.
     // hoverControls: the button row (32 px and its 6 px gap) only while the pointer is on the player.
     const controls = !settings.store.hoverControls || hovered;
     const height = (track.album.name ? 146 : 128) - (controls ? 0 : 38);
     return (
         <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} style={{
             display: "flex", flexDirection: "column", gap: 6, padding: "10px 12px", background: "#24273a", borderRadius: 8,
-            zIndex: 1,   // painted over the channel list, which Phoenix draws after the account panel
-            width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
+            ...(globalThis as any).__native.accountPanelCards?.() ? { width: "100%" } : {
+                zIndex: 1,   // painted over the channel list, which Phoenix draws after the account panel
+                width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
+            },
         }}>
             <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
                 {track.album.image?.url && <img src={track.album.image.url} alt="" style={{ width: 48, height: 48, borderRadius: 4 }} onClick={() => openImageModal(track.album.image)}

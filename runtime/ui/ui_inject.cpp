@@ -937,6 +937,7 @@ bool ui_inject_site_on(const char* name) {
         if (kSites[i].name && strcmp(kSites[i].name, name) == 0) return g_hooked[i];
     return false;
 }
+bool ui_inject_account_cards() { return g_account_cards; }
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }
 
 void ui_inject_append_draft(const std::string& text) {

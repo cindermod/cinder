@@ -40,4 +40,8 @@ check("the probe card: 60 px, full width, tinted",
     /kPanelProbe = \{\{"st", \{\{"h", 60\}, \{"fullWidth", 1\}, \{"bg", 0xff00ff59u\}/.test(inject), true);
 check("the slot is built under SEH", /SEH_TRY \{[\s\S]*native_tree_build\(\*node, any, &add_press\)[\s\S]*SEH_EXCEPT/.test(fn("panel_cards_guarded")), true);
 
+const player = fs.readFileSync(path.join(R, "plugins/spotifyControls/PlayerComponent.tsx"), "utf8");
+check("SpotifyControls is a plain card among them, not placed over the channel list",
+    [/bool ui_inject_account_cards\(\) \{ return g_account_cards; \}/.test(inject), /accountPanelCards\?\.\(\) \? \{ width: "100%" \} : \{/.test(player)], [true, true]);
+
 done();

@@ -737,6 +737,8 @@ JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueCons
     ui_inject_replace_draft(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]));
     return JS_TRUE;
 }
+// accountPanelCards(): the slot "accountpanel-above" is a card in the account panel's column, with the room it needs.
+JSValue n_account_panel_cards(JSContext*, JSValueConst, int, JSValueConst*) { return ui_inject_account_cards() ? JS_TRUE : JS_FALSE; }
 // messageTopSlot(): elements above a message's text draw on this build (ui/message_top.cpp on
 // Windows, platform/mac/message_top_mac.cpp on macOS; set once one has been drawn).
 // MessageAccessories puts { top: true } accessories there.
@@ -1225,6 +1227,7 @@ void install_native() {
         {"wholeBudget", n_whole_budget, 0}, {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+        {"accountPanelCards", n_account_panel_cards, 0},
 #ifndef __APPLE__   // there js/cinder/ui.js renders a hovered button again (platform/mac/ui_inject_mac.cpp)
         {"hoverEnd", n_hover_end, 0},
 #endif
