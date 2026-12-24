@@ -25,7 +25,7 @@ oom = os.environ.get("FAKE_CL_OOM", "")   # a file that marks "the next cl runs 
 if oom:
     try:
         os.remove(oom)                        # atomic: of jobs running at once, one wins
-    except FileNotFoundError:
+    except (FileNotFoundError, PermissionError):   # (Windows, while another one is deleting it)
         pass
     else:
         print(f"{src}: fatal error C1060: compiler is out of heap space")
