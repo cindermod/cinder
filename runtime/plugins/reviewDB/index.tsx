@@ -835,6 +835,14 @@ export default definePlugin({
     description: "Review other users (Adds a new settings to profiles)",
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
+    privacy: [
+        { text: "Asks ReviewDB for the reviews of a person or server when you open them.",
+          contacts: ["manti.vendicated.dev"] },
+        { text: "Sends the reviews you write to ReviewDB, where others see them with your name." },
+    ],
+    security: [
+        { text: "Keeps your ReviewDB login on this computer." },
+    ],
     requires: ["signin"],
     settings,
 

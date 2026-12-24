@@ -362,6 +362,13 @@ export default definePlugin({
     name: "Translate",
     description: "Translate messages with Google Translate, DeepL or Kagi.",
     authors: [Devs.Ven, Devs.AshtonMemer, Devs.koish1],
+    privacy: [
+        { text: "Sends the text you translate to Google, DeepL or Kagi, and from DeepL on to Google when its limit is reached.",
+          contacts: ["translate-pa.googleapis.com", "api-free.deepl.com", "api.deepl.com", "translate.kagi.com"] },
+    ],
+    security: [
+        { text: "Keeps your DeepL key or Kagi session on this computer." },
+    ],
     tags: ["Chat", "Utility"],
     settings,
 

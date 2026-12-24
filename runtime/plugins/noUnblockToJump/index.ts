@@ -36,4 +36,6 @@ export default definePlugin({
     description: "Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them. Also skips the \"Are you sure?\" moderators get for likely spammers. Windows only.",
     tags: ["Utility"],
     authors: [Devs.Rini],
+    privacy: [],
+    security: [],
 });

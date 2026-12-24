@@ -66,6 +66,8 @@ type Ev = { id?: string; guildId?: string; guild_id?: string; guild?: { id?: str
 export default definePlugin({
     name: "NoServerEmojis",
     authors: [Devs.UlyssesZhan],
+    privacy: [],
+    security: [],
     description: "Do not show server emojis in the autocomplete menu.",
     tags: ["Emotes", "Servers"],
     settings,

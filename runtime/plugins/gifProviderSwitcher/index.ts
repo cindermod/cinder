@@ -165,6 +165,11 @@ export default definePlugin({
     name: "GifProviderSwitcher",
     description: "Allows you to use Tenor or Giphy GIF search instead of Klipy",
     authors: [Devs.Lunascape, Devs.Ven],
+    privacy: [
+        { text: "Sends your GIF searches, and which GIF you pick, to Tenor or Giphy.",
+          contacts: ["api.tenor.com", "api.giphy.com"] },
+    ],
+    security: [],
     settings,
 
     // Klipy is Discord's own and has no search a plugin can ask for a command, so that is Tenor's.

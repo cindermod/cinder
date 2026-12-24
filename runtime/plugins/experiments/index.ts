@@ -32,6 +32,8 @@ export default definePlugin({
     name: "Experiments",
     description: "Enable Access to Experiments & other dev-only features in Discord! On Cinder: Phoenix's DevTools sidebar (Ctrl+Shift+I). Takes effect on the next start. Experiments are unreleased Discord features: they might not work, break your client or get your account disabled",
     authors: [Devs.Megu, Devs.Ven, Devs.Nickyux, Devs.BanTheNons, Devs.Nuckyz],
+    privacy: [],
+    security: [],
     tags: ["Developers", "Utility"],
 
     gateway: {
