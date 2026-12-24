@@ -28,8 +28,7 @@ State& st() { static State* s = new State; return *s; }
 #ifdef __linux__
 const std::set<std::string, std::less<>> kNotHere = {
     "assets", "channel.click", "composer.refuse", "composer.stickerToDraft", "composer.text", "loading.quotes",
-    "menu.element", "message.authorColor", "notice", "slot.account", "spoilers.reveal", "text.authorName", "text.channelRow", "text.dmRow",
-    "text.memberRow", "text.messageHeader", "text.replyName", "text.typing",
+    "menu.element", "notice", "slot.account", "text.channelRow", "text.dmRow", "text.memberRow", "text.typing",
 };
 #else
 const std::set<std::string, std::less<>> kNotHere;

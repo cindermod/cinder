@@ -15,6 +15,7 @@
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <algorithm>
 #include <cctype>
@@ -44,7 +45,8 @@ constexpr ULONGLONG kTtlMs = 3000;
 constexpr size_t kMaxCache = 4000;
 
 // The header time builder takes 20 register/stack arguments and returns a node handle in rax.
-// The detour forwards them all unchanged (Win64: the caller owns the stack argument area).
+// The detour forwards them all unchanged (the caller owns the stack argument area on both ABIs). On
+// Linux (header_time_build 0xe7146cb on 2.0.102170) it takes 19, 1, 10 and 17 meaning the same.
 using u64 = uint64_t;
 #define ARGS20 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, \
                u64 a11, u64 a12, u64 a13, u64 a14, u64 a15, u64 a16, u64 a17, u64 a18, u64 a19, u64 a20
@@ -265,8 +267,9 @@ bool snowflake_like(u64 id) {
 // A name with a gradient (argument 6, a ready-made element) is drawn over it and keeps its colours.
 struct NameColor { uint8_t set, pad[3]; float h, s, l, a; };
 static_assert(sizeof(NameColor) == 20);
-constexpr const char* kColorBuilds[] = {"phoenix-2.0.101989"};   // where argument 4 was compared
 bool g_color_on = false;
+
+constexpr const char* kColorBuilds[] = {"phoenix-2.0.101989"};   // where argument 4 was compared
 
 // Whether the producer still reads argument 4 as above: kept in r14 (mov r14, r9 at +0x34), then
 // lea rax, [r14 + 4]; cmp byte [r14], 0; cmovne r13, rax; movups xmm0, [r13].
@@ -280,6 +283,15 @@ bool reads_name_color(const uint8_t* fn) {
             if (memcmp(fn + i, use, sizeof use) == 0) return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     return false;
+}
+
+// Linux: the scan reads that one use from the producer itself (field header_name_color, where the
+// floats are; missing when anything else reads the colour), so no list of builds is needed.
+bool color_as_known(const uint8_t* fn) {
+    if (int64_t at = cinder_field_opt("header_name_color", kNoField); at != kNoField) return at == offsetof(NameColor, h);
+    bool listed = false;
+    for (const char* b : kColorBuilds) listed |= strcmp(cinder_build(), b) == 0;
+    return listed && reads_name_color(fn);
 }
 std::atomic<bool> g_color_failed{false};
 struct ColorEntry { int32_t rgb = -1; ULONGLONG at = 0; uint32_t gen = 0; };
@@ -382,12 +394,8 @@ bool message_author_name_install() {
     if (!exe || !g_dealloc) return false;
     uint8_t* target = cinder_symbol_opt("header_author_name");
     if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
-    g_color_on = false;
-    for (const char* b : kColorBuilds) g_color_on |= strcmp(cinder_build(), b) == 0;
-    if (g_color_on && !reads_name_color(target)) {   // looked at before the hook changes its first bytes
-        g_color_on = false;
-        vp_log("header: the author name producer reads its colour in another way, plugin author colours off");
-    }
+    g_color_on = color_as_known(target);   // looked at before the hook changes its first bytes
+    if (!g_color_on) vp_log("header: how the author name producer reads its colour is not known on this build, plugin author colours off");
     MH_STATUS st = MH_CreateHook(target, (void*)&name_hook, (void**)&g_name_orig);
     if (st == MH_OK) st = MH_EnableHook(target);
     vp_log("header: author name hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
