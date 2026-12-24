@@ -4,6 +4,7 @@ import os
 import struct
 import sys
 from types import SimpleNamespace
+from typing import Optional
 
 import pytest
 
@@ -102,6 +103,8 @@ def test_tokio_refuses_two_readers():
 # --- a fake mac_ui_symbols context: {function: (size, [(mnemonic, op_str)])}
 
 class Fake:
+    img: SimpleNamespace   # set by the tests that read a table from the image
+
     def __init__(self, funcs, locations=(), refs=None):
         self.funcs, self.locs, self.refs, self.memo = funcs, set(locations), refs or {}, {}
 
@@ -652,7 +655,7 @@ def sizes_memo(c, **extra):
     return c
 
 
-def row(spacing=SPACING, path=FORMS, size=0x260):
+def row(spacing=SPACING, path: Optional[str] = FORMS, size=0x260):
     return (0xbc, [("bl", f"#{DIV:#x}"), ("bl", "#0x7000"), ("bl", "#0x7100"), ("bl", f"#{spacing:#x}"),
                    ("bl", "#0x7200"), ("mov", f"w2, #{size:#x}"), ("bl", "#0x900000"), ("bl", "#0x7300"), ("ret", "")])
 
@@ -739,6 +742,19 @@ def test_ui_arg_bytes():
     assert W._arg_bytes(c, 0x3000) == 0x88
     assert W._arg_bytes(c, 0x4000) is None    # moved on through memcpy
     assert W._arg_bytes(c, 0x5000) == 0       # x0 is gone after the call
+    care = UiFake({0x1000: (8, [("mov", "x0, x9"), ("ldr", "q0, [x0]"), ("ret", "")]),
+                   0x2000: (8, [("add", "x0, x0, #0x10"), ("ldr", "x8, [x0, #0x20]"), ("ret", "")]),
+                   0x3000: (0x40, [("stur", "x0, [x29, #-0x58]"), ("stur", "x9, [x29, #-0x58]"), ("bl", "#0x7000"),
+                                   ("ldur", "x8, [x29, #-0x58]"), ("ldr", "q0, [x8]"), ("ret", "")]),
+                   0x4000: (0x40, [("stp", "x1, x0, [sp, #0x10]"), ("bl", "#0x7000"), ("ldr", "x8, [sp, #0x18]"),
+                                   ("ldr", "x9, [x8, #0x20]"), ("ret", "")]),
+                   0x5000: (0x40, [("str", "x0, [sp, #0x10]"), ("stp", "x29, x30, [sp, #-0x20]!"), ("bl", "#0x7000"),
+                                   ("ldr", "x8, [sp, #0x10]"), ("ldr", "x9, [x8, #0x20]"), ("ret", "")])})
+    assert W._arg_bytes(care, 0x1000) == 0    # mov x0 ends x0
+    assert W._arg_bytes(care, 0x2000) == 0    # and so does add x0
+    assert W._arg_bytes(care, 0x3000) == 0    # another register stored in the slot ends it
+    assert W._arg_bytes(care, 0x4000) == 0x28   # x0 as stp's second register: its own slot
+    assert W._arg_bytes(care, 0x5000) == 0    # sp moved: the slot isn't where it was
 
 
 def test_ui_child_str(monkeypatch):

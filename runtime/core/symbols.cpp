@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
@@ -132,6 +133,7 @@ static bool in_image(const Symbol& s) {
 // preferred base comes from the image's file: Windows writes the loaded base into the header in
 // memory. Only for Phoenix's own module (a fake image of a test isn't one); 0: no match this way.
 static int rebased_pointers(const char* name, const Symbol& s) {
+    static std::mutex mu;   // (two threads may fail a check at the same time)
     static uint8_t* checked_for = nullptr;
     static uint64_t file_base = 0;
     HMODULE mod = nullptr;
@@ -141,6 +143,7 @@ static int rebased_pointers(const char* name, const Symbol& s) {
     auto* nt = (const IMAGE_NT_HEADERS64*)(g_exe + ((const IMAGE_DOS_HEADER*)g_exe)->e_lfanew);
     if (nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return 0;
     const uint64_t size = nt->OptionalHeader.SizeOfImage;
+    std::unique_lock<std::mutex> lk(mu);
     if (checked_for != g_exe) {                   // the file's header, once: the same build as loaded?
         checked_for = g_exe;
         file_base = 0;
@@ -166,8 +169,10 @@ static int rebased_pointers(const char* name, const Symbol& s) {
         }
         if (!file_base) vp_log("symbol map: the image's preferred base could not be read from its file");
     }
-    const uint64_t delta = (uint64_t)(uintptr_t)g_exe - file_base;
-    if (!file_base || !delta) return 0;
+    const uint64_t base = file_base;
+    lk.unlock();
+    const uint64_t delta = (uint64_t)(uintptr_t)g_exe - base;
+    if (!base || !delta) return 0;
     const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
     if (!dir.VirtualAddress || (uint64_t)dir.VirtualAddress + dir.Size > size) return 0;
     const uint64_t rva = s.rva, n = s.head.size() / 2;

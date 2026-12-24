@@ -12598,7 +12598,7 @@ def app_access_gate_arm64(img):
     i = _arm64_answer(code, k, 1)
     at = code[i].address + 4 if i is not None else None
     now = a.bytes_at(at, 4) if at is not None and at < be else None
-    if now not in (ACCESS_STOCK_ARM64, ACCESS_OPEN_ARM64) or not _arm64_epilogue(code, at + 4, bb, be):
+    if at is None or now not in (ACCESS_STOCK_ARM64, ACCESS_OPEN_ARM64) or not _arm64_epilogue(code, at + 4, bb, be):
         raise PatchError(f"app-access: {bb:#x} doesn't end in `bl E; cmp w0, #1; cset w0, eq; ret`")
     return at, now
 

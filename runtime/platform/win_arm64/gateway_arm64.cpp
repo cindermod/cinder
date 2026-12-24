@@ -14,11 +14,14 @@
 // CINDER_ARM64_HOOKS (abi_arm64.h): off installs nothing; passthru hooks the same functions, only
 // forwards, and logs counts and kinds (event names, op numbers, lengths, ws_next's result tags);
 // on is the full behaviour. The IDENTIFY frame carries the account token: nothing here logs, stores
-// or copies a payload anywhere but into Phoenix's own send path.
+// or copies a payload anywhere but into Phoenix's own send path and Cinder's core, as on x64 and the Mac.
 #if defined(_M_ARM64)
 #include "platform/win_arm64/abi_arm64.h"
+#include "platform/win_arm64/gateway_frame.h"
 #include "core/gateway.h"
 #include "core/gateway_events.h"
+#include "core/gateway_main.h"
+#include "core/identify_state.h"
 #include "core/hook_batch.h"
 #include "core/js.h"
 #include "core/symbols.h"
@@ -99,65 +102,58 @@ using BufferFrame = void (*)(void* out, void* self, void* stream, uint64_t* fram
 using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 BufferFrame g_bf_orig[2] = {};
 const void* g_static_vtable = nullptr;
-std::atomic<void*> g_main_ctx{nullptr};   // the websocket that sent IDENTIFY (op 2): the main gateway
+MainGateway g_main;   // which websocket is the main gateway (core/gateway_main.h)
 // Replacement payloads stay alive for a while after the call: tungstenite hands the frame back
 // inside a WriteBufferFull error (to retry later) instead of copying it. Wiped when dropped.
 std::mutex g_sent_mu;
 std::deque<std::string> g_sent;
 constexpr size_t kSentKept = 8;
 
-// "{"op":N," -> N, or -1.
-int op_of(const uint8_t* p, size_t n) {
-    if (n < 8 || memcmp(p, "{\"op\":", 6) != 0) return -1;
-    int op = 0;
-    size_t i = 6;
-    for (; i < n && i < 10 && p[i] >= '0' && p[i] <= '9'; i++) op = op * 10 + (p[i] - '0');
-    return (i > 6 && i < n && p[i] == ',') ? op : -1;
-}
-
-// Which bits of d.capabilities a rewrite changed (0: none or no capabilities). Never logs text.
-unsigned long long capability_change(const uint8_t* before, size_t n, const std::string& after) {
-    using nlohmann::json;
-    json a = json::parse(before, before + n, nullptr, false), b = json::parse(after, nullptr, false);
-    auto caps = [](const json& f) -> unsigned long long {
-        if (!f.is_object() || !f.contains("d") || !f["d"].is_object()) return 0;
-        const json& c = f["d"].value("capabilities", json());
-        return c.is_number_integer() ? c.get<unsigned long long>() : 0;
-    };
-    return caps(a) ^ caps(b);
-}
+// What gateway_frame_out (platform/win_arm64/gateway_frame.h) calls, for one frame.
+struct FrameCalls {
+    uint64_t* frame;
+    BytesDrop drop = nullptr;
+    void closed(void* ws) { cinder_js_gateway_closed(ws); }
+    void sent(void* ws, int op, const uint8_t* text, size_t len) { cinder_js_gateway_sent(ws, op, text, len); }
+    // The old payload is dropped through its own vtable only when that and its drop are in
+    // Phoenix's image (as core/gateway_out.cpp on x64): a frame layout that moved leaves it alone.
+    bool replaceable() {
+        if (!g_static_vtable) return false;
+        drop = (BytesDrop)arm64_bytes_drop_checked(frame);
+        if (!drop) {
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1) < 3) vp_log("gateway out: a payload's Bytes vtable is not in Phoenix's image, not rewritten");
+        }
+        return drop != nullptr;
+    }
+    void presence_unchecked(int op, const char* why) { cinder_js_presence_unchecked(op, why); }
+    void identify_sent(const uint8_t* text, size_t len) { cinder_gateway_identify_sent(text, len); }
+    std::string out(int op, const uint8_t* text, size_t len) { return cinder_js_gateway_out(op, text, len); }
+};
 
 void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* frame) {
     BufferFrame orig = g_bf_orig[which];
     uint64_t f[3];
     uint8_t head[10];
-    if (!arm64_safe_read(f, frame, sizeof f) || !f[1] || f[2] < 8 || !arm64_safe_read(head, (void*)f[1], sizeof head)) {
+    // (a close frame has 2 bytes and more)
+    if (!arm64_safe_read(f, frame, sizeof f) || !f[1] || f[2] < 2 || !arm64_safe_read(head, (void*)f[1], f[2] < sizeof head ? f[2] : sizeof head)) {
         if (g_pass) note(kSend, "path %c: frame not readable as Bytes", 'a' + which);
         return orig(out, self, stream, frame);
     }
     const uint8_t* ptr = (const uint8_t*)f[1];
     size_t len = (size_t)f[2];
-    int op = op_of(head, len < sizeof head ? len : sizeof head);
     if (g_pass) {
-        note(kSend, "path %c, op %d, %zu bytes", 'a' + which, op, len);
+        note(kSend, "path %c, op %d, %zu bytes", 'a' + which, gateway_frame_op(head, len < sizeof head ? len : sizeof head), len);
         return orig(out, self, stream, frame);
     }
-    if (op < 0) return orig(out, self, stream, frame);
-    if (op == 2 && g_main_ctx.exchange(self) != self) vp_log("gateway out: main gateway is %p (op 2, %zu bytes)", self, len);
-    if (self != g_main_ctx.load() || !g_static_vtable) return orig(out, self, stream, frame);
-
-    std::string res = cinder_js_gateway_send(op, ptr, len);
+    FrameCalls calls{frame};
+    int op = -1;
+    bool began = false;
+    std::string res = gateway_frame_out(g_main, calls, self, head, ptr, len, &op, &began);
+    if (began) vp_log("gateway out: main gateway is %p (op %d, %zu bytes)", self, op, len);
     if (res.empty()) return orig(out, self, stream, frame);
-    // The old payload is dropped through its own vtable only when that and its drop are in
-    // Phoenix's image (as core/gateway_out.cpp on x64): a frame layout that moved leaves it alone.
-    BytesDrop drop = (BytesDrop)arm64_bytes_drop_checked(frame);
-    if (!drop) {
-        static std::atomic<int> logged{0};
-        if (logged.fetch_add(1) < 3) vp_log("gateway out: op %d not rewritten, its payload's Bytes vtable is not in Phoenix's image", op);
-        return orig(out, self, stream, frame);
-    }
     if (op == 2) {
-        unsigned long long changed = capability_change(ptr, len, res);
+        const unsigned long long changed = identify_capabilities({(const char*)ptr, len}) ^ identify_capabilities(res);   // (0: none)
         vp_log("gateway out: op 2 rewritten, %zu -> %zu bytes, capability bits changed: %#llx", len, res.size(), changed);
     } else {
         vp_log("gateway out: op %d rewritten, %zu -> %zu bytes", op, len, res.size());
@@ -167,7 +163,7 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
         g_sent.push_back(std::move(res));
         const uint8_t* buf = (const uint8_t*)g_sent.back().data();
         size_t n = g_sent.back().size();
-        drop((void*)frame[3], ptr, len);   // drop the old payload
+        calls.drop((void*)frame[3], ptr, len);   // drop the old payload
         frame[0] = (uint64_t)g_static_vtable;
         frame[1] = (uint64_t)buf;
         frame[2] = n;
@@ -391,6 +387,9 @@ void install_inject() {
 }
 
 void install_out() {
+    // From here an IDENTIFY that doesn't pass the hook (not in yet, or not made) leaves unchanged:
+    // the READY after it is partial (core/ready_watch.h).
+    cinder_gateway_identify_watched();
     g_static_vtable = arm64_bytes_static_vtable();
     if (!g_static_vtable && !g_pass) { vp_log("gateway out: bytes STATIC_VTABLE not found, outgoing rewrites off"); return; }
     if (g_pass) vp_log("arm64 passthru: bytes STATIC_VTABLE %s", g_static_vtable ? "found (slot 0 is the clone)" : "NOT found");

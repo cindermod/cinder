@@ -358,8 +358,7 @@ def _ws_table(window, j, idx):
     for q, y in enumerate(rest):
         mh = re.match(rf"^w(\d+), \[(x\d+), {idx}, lsl #1\]$", y.op_str) if y.mnemonic == "ldrh" else None
         mb = re.match(rf"^w(\d+), \[(x\d+), {idx}\]$", y.op_str) if y.mnemonic == "ldrb" else None
-        if mh or mb:
-            m = mh or mb
+        if m := mh or mb:
             loads.append((q, f"x{m.group(1)}", m.group(2), 2 if mh else 1))
         elif y.mnemonic.startswith("ldr") and re.search(rf"\[x\d+, {idx}(, lsl #\d)?\]$", y.op_str):
             raise M.MachOError(f"ws_message_tag: a table load this finder doesn't read ({y.mnemonic} {y.op_str})")
@@ -464,7 +463,8 @@ def _adr_target(ins, k):
         return None
     r, y = x.op_str.split(",")[0], ins[k + 1]
     if y.mnemonic == "add" and y.op_str.startswith(f"{r}, {r}, #"):
-        return U._imm(x.op_str) + U._imm(y.op_str)
+        page, lo = U._imm(x.op_str), U._imm(y.op_str)
+        return page + lo if page is not None and lo is not None else None
     return None
 
 
@@ -482,7 +482,7 @@ def _page_switch(ins):
         elif x.mnemonic == "ldrh" and (idx is None or f", {idx}, lsl #1]" not in x.op_str):
             return None
         elif x.mnemonic == "br":
-            return (tbl, base) if None not in (idx, tbl, base) else None
+            return (tbl, base) if idx is not None and tbl is not None and base is not None else None
     return None
 
 
@@ -918,7 +918,7 @@ def _switch_new(c):
                     continue
                 if not any(v == 2 for _, v in stores.get((base, C + 3), ())):
                     continue
-                if (m_o := ("str", f"xzr, [x{base}, #{C - 0x10:#x}]")) not in ops:
+                if ("str", f"xzr, [x{base}, #{C - 0x10:#x}]") not in ops:
                     continue
                 inner = sorted(s for s in _moves(ops) if 0x100 <= s <= C - 0x10)
                 if len(inner) == 1:
@@ -972,7 +972,15 @@ def _reg(r):
     if r in ("wzr", "xzr"):
         return "zr"
     mm = _GPR.match(r) or _FPR.match(r)
-    return ("r" if r[0] in "wx" else "v") + mm.group(1)
+    return ("r" if r[0] in "wx" else "v") + mm.group(1) if mm else None
+
+
+def _one_reg(r):
+    """_reg for text a pattern matched as one register's name (so never None)."""
+    name = _reg(r)
+    if name is None:
+        raise ValueError(f"not a register: {r!r}")
+    return name
 
 
 def _names(text):
@@ -1131,7 +1139,7 @@ def _x1_copies(ops):
                 clear(r)
             continue
         if m == "mov" and (mm := re.match(r"^(x\d+|sp), (x\d+|sp)$", o)):
-            d, s = _reg(mm.group(1)), _reg(mm.group(2))
+            d, s = _one_reg(mm.group(1)), _one_reg(mm.group(2))
             v, dv = val.get(s), data.get(s)
             clear(d)
             if v:
@@ -1141,7 +1149,7 @@ def _x1_copies(ops):
             escaped |= leaks(d)
             continue
         if m in ("add", "sub") and (mm := re.match(r"^(x\d+|sp), (x\d+|sp), #(0x[0-9a-f]+|\d+)(, lsl #12)?$", o)):
-            d, s = _reg(mm.group(1)), _reg(mm.group(2))
+            d, s = _one_reg(mm.group(1)), _one_reg(mm.group(2))
             k = (int(mm.group(3), 0) << (12 if mm.group(4) else 0)) * (1 if m == "add" else -1)
             v = val.get(s)
             clear(d)
@@ -1169,13 +1177,13 @@ def _x1_copies(ops):
                 clear(r)
             continue
         regs, base, off, wb = a
-        b = _reg(base)
+        b = _one_reg(base)
         bv = val.get(b)
         kind = bv[0] if bv else None
         if m.startswith("st"):
             for k, r in enumerate(regs):
                 width = _STORE_BYTES.get(m) or _SIZE_OF_REG[r[0]]
-                at, rc = (bv[1] if bv else 0) + off + k * width, _reg(r)
+                at, rc = (bv[1] if bv else 0) + off + k * width, _one_reg(r)
                 escaped |= leaks(rc) or rc == "r29" and val.get("r29", ("fp", 0)) != ("fp", 0)
                 if kind in frame:
                     store_at(kind, at, width)
@@ -1190,7 +1198,7 @@ def _x1_copies(ops):
         else:
             for k, r in enumerate(regs):           # a load
                 width = 1 if m == "ldrb" else _SIZE_OF_REG[r[0]]
-                at, rc = (bv[1] if bv else 0) + off + k * width, _reg(r)
+                at, rc = (bv[1] if bv else 0) + off + k * width, _one_reg(r)
                 held, w = slot.get((kind, at), (None, 0)) if kind in frame else (None, 0)
                 clear(rc)
                 if held and held[0] == "val" and width == 8 == w:
@@ -1401,7 +1409,7 @@ def _select(c):
     # (a list read the same way would drop something else).
     drop = c.calls(value)[:1] if value else []
     label = next((f for f in labels if drop and c.calls(f)[:1] == drop), None)
-    if not (label and value and options) or not label < value < options or not 0x40 <= opt <= 0x400:
+    if not (label and value and options) or not label < value < options or opt is None or not 0x40 <= opt <= 0x400:
         raise M.MachOError(f"ui_select setters after {new:#x}: label {label}, value {value}, options {options}")
     c.memo["win:select"] = {"new": new, "label": label, "value": value, "options": options, "option_size": opt}
     return c.memo["win:select"]
@@ -1489,31 +1497,44 @@ def _arg_bytes_spilled(c, a, arg):
     """How many bytes a reads through its pointer argument `arg`: the furthest load through it, or
     through the register it is reloaded into after a spill (`str arg, [B, #o]` ... `ldr xR, [B,
     #o]`). None if it copies arg to another register, or (for x0, AnyElement::new::<T>) moves T
-    through memcpy."""
+    through memcpy.
+
+    As in _x1_copies: what a register held ends when an instruction changes it (_written: `mov x0, ..`
+    or `add x0, ..` end x0, a call every register a callee may change), and a slot when another
+    register is stored over it, its base register changes, or memory is written some other way."""
     ops = c.ops(a)
     if arg == "x0" and (c.memcpy_sizes(a) or _moves(ops)):
         return None
-    live, slots, end = {arg}, set(), 0
+    want = _reg(arg)
+    live, slots, end = {want}, set(), 0   # slots: (base, offset) that hold arg
     for m, o in ops:
         mm = _MEM.match(o)
+        changed = _written(m, o)
         if not mm:
-            if m == "mov" and o.endswith(f", {arg}") and arg in live:
+            if m == "mov" and o.endswith(f", {arg}") and want in live:
                 return None
-            if m in ("bl", "blr"):
-                live = {r for r in live if r in {f"x{i}" for i in range(19, 29)}}
+            if _writes_memory(m, o):
+                slots.clear()
+            live -= changed
+            slots = {s for s in slots if s[0] not in changed}
             continue
-        regs, base, off = mm.group(1).split(", "), mm.group(2), int(mm.group(3) or "0", 0)
+        regs, base, off = mm.group(1).split(", "), _reg(mm.group(2)), int(mm.group(3) or "0", 0)
+        width = _REG_BYTES[regs[0][0]]
         if m.startswith("st"):
-            if arg in regs and arg in live:
-                slots.add((base, off))
+            for k, r in enumerate(regs):
+                at = off + k * width
+                slots = {s for s in slots if s[0] != base or not (s[1] < at + width and at < s[1] + 8)}
+                if _reg(r) in live:
+                    slots.add((base, at))
             continue
         if m.startswith("ld"):
             if base in live:
-                end = max(end, off + _REG_BYTES[regs[0][0]] * len(regs))
-            for r in regs:
-                live.discard(r)
-            if len(regs) == 1 and (base, off) in slots and regs[0].startswith("x"):
-                live.add(regs[0])
+                end = max(end, off + width * len(regs))
+            reload = len(regs) == 1 and (base, off) in slots and regs[0].startswith("x")
+            live -= changed
+            slots = {s for s in slots if s[0] not in changed}
+            if reload:
+                live.add(_reg(regs[0]))
     return end
 
 

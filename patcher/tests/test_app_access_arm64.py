@@ -152,12 +152,20 @@ def image(cset=CSET_EQ, pad=0, logs=1, near=True, b_args=(), w_args=(), w_first=
     return pe_arm64.PeArm64Image("Discord.exe", make_pe(fns, data_words, name))
 
 
-def refused(img):
+def outcome(img):
+    """Why the patch is refused for img, or None when it goes in."""
     try:
         P.patch_app_access_arm64(img)
     except P.PatchError as e:
         return str(e)
     return None
+
+
+def refused(img) -> str:
+    """Why the patch is refused for img: it must be."""
+    why = outcome(img)
+    assert why is not None, "the patch went in"
+    return why
 
 
 def test_the_cset_after_the_gate_question_answers_yes():
@@ -203,7 +211,7 @@ def test_an_evaluator_with_three_callers_or_one_is_refused():
 
 def test_a_caller_through_a_range_extension_thunk_counts():
     thunk = [adrp(16, THUNK, E), add(16, 16, E), 0xD61F0200]
-    assert refused(image(more={THUNK: thunk})) is None                     # a thunk nobody calls
+    assert outcome(image(more={THUNK: thunk})) is None                     # a thunk nobody calls
     assert "3 callers" in refused(image(more={THUNK: thunk, OTHER: [bl(OTHER, THUNK), RET]}))
     assert "a jump at" in refused(image(more={THUNK: thunk, OTHER: [b(OTHER, THUNK)]}))
 
@@ -216,18 +224,18 @@ def test_an_evaluator_that_gets_more_arguments_is_refused():
     for arg in ARGS:
         assert "more than one argument" in refused(image(b_args=[arg])), hex(arg)
         assert "the wrapper gives" in refused(image(w_args=[arg])), hex(arg)
-        assert refused(image(w_first=[arg])) is None, hex(arg)         # for the wrapper's own first call
+        assert outcome(image(w_first=[arg])) is None, hex(arg)         # for the wrapper's own first call
     first = 0xAA1303E0                                                 # mov x0, x19: the one argument there is
-    assert refused(image(b_args=[first])) is None and refused(image(w_args=[first])) is None
+    assert outcome(image(b_args=[first])) is None and outcome(image(w_args=[first])) is None
 
 
 def test_an_evaluator_used_without_a_call_is_refused():
     for jump in (lambda at: b(at, E), lambda at: bcond(at, E, 0), lambda at: cbz(at, E), lambda at: tbz(at, E)):
         assert "a jump at" in refused(image(more={OTHER: [jump(OTHER), RET]}))
-    assert refused(image(more={OTHER: [bcond(OTHER, OTHER + 8, 0), RET, RET]})) is None   # a jump elsewhere
+    assert outcome(image(more={OTHER: [bcond(OTHER, OTHER + 8, 0), RET, RET]})) is None   # a jump elsewhere
     assert "its address in the code" in refused(image(more={OTHER: [adrp(9, OTHER, E), add(9, 9, E), RET]}))
     assert "a pointer at 0x3008" in refused(image(data_words=[1, BASE + E, 2]))
-    assert refused(image(data_words=[1, BASE + E + 4, 2])) is None
+    assert outcome(image(data_words=[1, BASE + E + 4, 2])) is None
 
 
 def test_a_program_an_older_patch_changed_is_refused():
@@ -249,7 +257,7 @@ def test_other_code_in_place_of_the_cset_or_after_it_is_refused():
     assert "doesn't end in" in refused(image(tail=lambda at, early, epi: b(at, early)))   # into mov w0, #2
     assert "doesn't end in" in refused(image(tail=lambda at, early, epi: b(at, LOGGER)))  # out of B
     assert "doesn't end in" in refused(image(tail=lambda at, early, epi: mov_w(0, 2)))    # w0 again
-    assert refused(image(tail=lambda at, early, epi: RET)) is None    # ret right after it
+    assert outcome(image(tail=lambda at, early, epi: RET)) is None    # ret right after it
 
 
 def test_a_question_too_big_is_refused():

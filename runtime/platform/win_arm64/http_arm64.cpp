@@ -15,6 +15,7 @@
 // and rewrite bodies.
 #if defined(_M_ARM64)
 #include "platform/win_arm64/abi_arm64.h"
+#include "core/token_guard.h"
 #include "core/hook_batch.h"
 #include "core/js.h"
 #include "core/symbols.h"
@@ -195,7 +196,8 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
         int status = *(uint16_t*)((uint8_t*)out + 0x60);
         log_route("response", req->route, status);
         std::string key = "res:" + req->route;
-        if (!g_pass && cinder_js_wants(key) && status >= 100 && status <= 599) {
+        // (a private one's body isn't even copied, as on x64 and the Mac)
+        if (!g_pass && cinder_js_wants(key) && !token_guard::key_is_private(key, req->path) && status >= 100 && status <= 599) {
             uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
             std::string text;
             if (copy_bytes(body, &text)) {
@@ -224,7 +226,9 @@ void hook_encode(int64_t* out, void* json, void* opts) {
     if (!req || out[0] != -1 || g_pass) return;
     std::string key = "req:" + req->route;
     if (!cinder_js_wants(key)) return;
-    if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
+    const bool logout = token_guard::key_is_logout(key, req->path);   // told, without its body
+    if (!logout && token_guard::key_is_private(key, req->path)) return;   // (its body isn't even copied)
+    if ((uint8_t)out[1] != 1 || logout) {   // no body (or a stream): handlers only observe the request
         cinder_js_http(key, req->path, 0, std::string());
         return;
     }

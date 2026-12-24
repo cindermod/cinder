@@ -11,6 +11,7 @@
 // clicks are queued to the "cinder-js" thread, which also runs timers and promise jobs; only menu
 // building (UI thread, synchronous by nature) calls in directly. Each call has a time budget
 // enforced by the interrupt handler, so a looping plugin cannot freeze Phoenix.
+#include "core/arm64_reasons.h"
 #include "core/broken.h"
 #include "core/js.h"
 #include "core/notice_id.h"
@@ -1504,11 +1505,8 @@ JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueCons
 #if defined(_M_ARM64)
 // A plugin of describe() that can't run here (unusable): why, from its notes; else nullptr.
 const char* arm64_off_of(const json& p) {
-    if (!p.value("unusable", false)) return nullptr;   // a part it needs isn't ported (or not on)
     std::string why;
-    if (p.contains("notes") && p["notes"].is_array())
-        for (const json& n : p["notes"]) if (n.is_string()) why += (why.empty() ? "" : "\n") + n.get<std::string>();
-    return keep(why.empty() ? std::string("Not available on Windows ARM64 yet") : why);
+    return arm64_reasons::off(p, why) ? keep(why) : nullptr;
 }
 #endif
 
@@ -1909,8 +1907,11 @@ void cinder_js_start() {
         JsScope js(1000);
         call_cinder("hostReread", {});
         json list = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
-        if (list.is_array())
-            for (const json& p : list) cinder_plugin_set_arm64_off(p.value("name", ""), arm64_off_of(p));
+        // (each entry on its own: a user's plugin file may have changed describe(), core/arm64_reasons.h)
+        const size_t left_out = arm64_reasons::each(list, [](const std::string& name, const std::string* why) {
+            cinder_plugin_set_arm64_off(name, why ? keep(*why) : nullptr);
+        });
+        if (left_out) vp_log("js: %zu of describe()'s entries are not plugins as expected, left out of the ARM64 reasons", left_out);
     }
 #endif
     uint64_t t0 = plat::now_ms();
