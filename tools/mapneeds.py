@@ -93,8 +93,10 @@ NEEDS = {
         "text": "paint_line paint_svg #text_run_size",
         "menu": "message_menu_entry_item+message_menu_collect #menu_ctx_message",
         "toasts": "toast_show theme_current smol_str_new",
+        "notices": f"{NOTICES} shown_notice_dismiss_click message_notice_new smol_str_new",     # the last two: its button
         "modals": f"{MODALS} window_request_frame",
         "requests": LINUX_REQUESTS,
+        "events": EVENTS,
     },
     ("osx", "arm64"): {
         "settings": f"{ENTRY} settings_set_page settings_category_table settings_page_dispatch_table #settings_page_off",
@@ -110,8 +112,7 @@ NEEDS = {
     },
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
-NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get", "events": "gateway_ws_next"},
-           ("osx", "arm64"): {"modals": "modal_open"}}
+NOT_YET = {("osx", "arm64"): {"modals": "modal_open"}}
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
 # limits of the sizes are the runtime's own buffers (win_dims in ui/native_page.cpp).
 REQUEST_SIZES = {"rest_opts_size": (0x2a0, 0x2b8)}

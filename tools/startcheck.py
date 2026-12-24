@@ -57,6 +57,7 @@ LINES = {
         "plugins": (("native page: ready",), PAGES_OFF + ("no text fields", "text options read-only")),
         "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
         "text": (("inline icons: paint_line hook ",), ("icons in text are left blank",)),
+        "notices": (("notice: ready",), ("notices fall back to notifications",)),
         "modals": (("modal: ready",), ("modals off",)),
         "menu": (hooks("message_menu_entry_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),

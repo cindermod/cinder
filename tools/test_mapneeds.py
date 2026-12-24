@@ -22,7 +22,8 @@ MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
                      "core/smolstr.cpp", "ui/modal.cpp"),
-    "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp"),
+    "linux": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
+                       "core/smolstr.cpp", "ui/modal.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -102,12 +103,11 @@ def runtime_asks(platform):
         with open(os.path.join(RUNTIME, f), encoding="utf-8") as src:
             out |= asked(src.read(), platform, f)
     # The files with the gateway have much more: only what puts events into it, and vpcore.cpp's table of paint hooks.
-    if platform != "linux":
-        with open(os.path.join(RUNTIME, "core/vpcore.cpp" if platform == "win" else MAC + "gateway_mac.cpp"), encoding="utf-8") as src:
-            text = src.read()
-        out |= {"#" * (n == "ws_message_tag") + n for n in re.findall(r'"(gateway_ws_next|ws_message_tag)"', text)}
-        if platform == "win":
-            out |= set(re.findall(r'"([a-z_]+)"', re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', text)[1]))
+    with open(os.path.join(RUNTIME, MAC + "gateway_mac.cpp" if platform == "osx" else "core/vpcore.cpp"), encoding="utf-8") as src:
+        text = src.read()
+    out |= {"#" * (n == "ws_message_tag") + n for n in re.findall(r'"(gateway_ws_next|ws_message_tag)"', text)}
+    if platform == "win":
+        out |= set(re.findall(r'"([a-z_]+)"', re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', text)[1]))
     return out
 
 
