@@ -6,6 +6,7 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import ast, contextlib, gc, hashlib, inspect, io, json, os, re, sys, threading, time, unittest
+from typing import Optional, Union
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -31,7 +32,7 @@ def windows_only(why):
         raise unittest.SkipTest(f"Windows only: {why}")
 
 
-def write(path, data=b""):
+def write(path, data: Union[bytes, str] = b""):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data if isinstance(data, bytes) else data.encode())
@@ -1263,7 +1264,7 @@ class _Stop(Exception):
     pass
 
 
-def _watch(tmp_path, rcs, rounds, cfg=None, bad=OSError("no network in a test"), passes=0):
+def _watch(tmp_path, rcs, rounds, cfg=None, bad: Union[OSError, set, list] = OSError("no network in a test"), passes=0):
     """Runs watch() for `rounds` looks at the folder; each child (a build, a check) exits with the next of rcs,
     or with what it returns when that is a function. rcs can also be one function, called with each command. bad: the versions the release's list calls bad.
     passes: seconds between two looks, while the PC's clock runs backwards."""
@@ -2085,15 +2086,16 @@ def test_watch_runs_the_update_check_once_per_new_build(tmp_path):
 DAY = 86400
 
 
-def _newer(tmp_path, out=(2, 0, 9), age=1, rc=0, rounds=1, up=1000, state=None, own=False, cfg=None, record=None, paused=False,
-           signed=None):
+def _newer(tmp_path, out: Union[tuple, Exception] = (2, 0, 9), age: float = 1, rc: Union[int, BaseException, None] = 0, rounds=1, up=1000,
+           state=None, own=False, cfg=None, record=None, paused=False, signed: Optional[float] = None):
     """The watcher with a current build of Discord 2.0.7, while Discord's server says out. age: days since the download, signed:
     days since Discord signed it (None: can't be told), own: it is Discord's own app. Returns (the looks install.ps1 was asked for, the notes, "newer_discord" afterwards)."""
     src_dir, runtime, build = _setup(tmp_path)
     source, script, looks, notes = os.path.dirname(src_dir), write(str(tmp_path / "install.ps1"), "#"), [], []
     if not own:
         marker = write(os.path.join(source, ".cinder-phoenix"), "2.0.7\npinned\n")
-        os.utime(marker, (time.time() - age * DAY,) * 2)
+        at = time.time() - age * DAY
+        os.utime(marker, (at, at))
         if signed is not None:
             write(os.path.join(src_dir, "Discord.exe"), _signed(_when(signed)))
     statefile = str(tmp_path / "launcher-state.json")
@@ -2248,7 +2250,7 @@ def _patient(steps):
         def __init__(self, cmd, env, **kw):
             news.append(env["CINDER_CHECK_NEWS"])
 
-        def wait(self, timeout=None):
+        def wait(self, timeout: float = 0):
             if killed:
                 return 1
             step = next(steps)

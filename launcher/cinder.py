@@ -1691,7 +1691,8 @@ def look_for_discord(a, cfg, up):
     One that Cinder downloaded: how install.ps1 -CheckUpdate has to look at it (check_update's look), or None. Discord's own
     app: None. It updates itself, but only while it is open, so a note says so (once a day) when it stays behind."""
     have, now = buildinfo.pick_version(a.source), time.time()
-    if not have:
+    here = buildinfo.parse_version(have) if have else None
+    if not have or not here:
         return None
     channel, marker = CHANNEL, os.path.join(a.source, ".cinder-phoenix")
     ours = os.path.isfile(marker)
@@ -1709,8 +1710,8 @@ def look_for_discord(a, cfg, up):
             channel = said[0].strip()
     elif is_paused(cfg, have) or os.path.normcase(os.path.abspath(a.source)) != os.path.normcase(os.path.abspath(DISCORD_SOURCE)):
         return None     # (paused: Discord's own app is the one that opens)
-    st = load_state().get("newer_discord")
-    st = st if isinstance(st, dict) and st.get("have") == have else {"have": have}
+    kept = load_state().get("newer_discord")
+    st: dict = kept if isinstance(kept, dict) and kept.get("have") == have else {"have": have}
     old = late = False
     if ours:
         if not isinstance(st.get("signed"), int):
@@ -1726,7 +1727,7 @@ def look_for_discord(a, cfg, up):
     st["next"] = int(now + LIST_RETRY)
     try:
         new = discord_out(channel, buildinfo.is_arm64(os.path.join(a.source, have)))
-        if new <= buildinfo.parse_version(have):
+        if new <= here:
             st.pop("since", None)
         elif since("since") is None:
             st["since"] = int(now)
