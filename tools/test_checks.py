@@ -72,7 +72,7 @@ def test_a_first_push_has_nothing_to_compare_with(monkeypatch, capsys):
 
 def test_the_website_is_tested_when_what_it_shows_changes():
     site = {t for t, k in checks.tests().items() if k == "website"}
-    for f in ("LICENSE", "runtime/plugins/petpet/index.ts", "runtime/js/@api/Http.js", "website/build.py"):
+    for f in ("LICENSE", "runtime/plugins/petpet/index.ts", "runtime/js/@api/Http.js", "runtime/core/js.cpp", "runtime/tools/core_facts.mjs", "website/build.py"):
         assert site & set(picked(f)), f
     assert checks.commands("website", ["website/examples/test/wave_test.mjs"])[0][0] == "website examples"
     assert [c[0] for c in checks.commands("website", sorted(site))] == ["website tests", "website examples"]
