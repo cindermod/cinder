@@ -2,6 +2,8 @@
 import Demo from './Demo';
 import { PluginLink, useShown } from './Hidden';
 import Message from './Message';
+import Opens from './Opens';
+import Pointer from './Pointer';
 
 const entries = [
   ['Translate', 'Translate', 'translate it'],
@@ -16,6 +18,18 @@ export default function MenuPiece() {
   const translate = shown('Translate');
   const things = list.map(([, , text]) => text);
   const last = things.pop();
+  // The first menu belongs to the message that gets translated, and is only there while the example moves.
+  const menu = (picked = '') => (
+    <ul className={'menu' + (picked && ' used')} aria-hidden={picked ? true : undefined}>
+      <li>Reply</li>
+      <li>Copy Text</li>
+      {list.map(([name, label]) => (
+        <li key={name} className={'from-cinder' + (name === picked ? ' picked' : '')}>
+          {label}
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <article>
       <div>
@@ -29,31 +43,43 @@ export default function MenuPiece() {
           <PluginLink key={name} name={name} />
         ))}
       </div>
-      <Demo seconds={6} className="chat menu-demo">
-        <Message who="Ada" time="09:41">
-          {translate ? (
-            <>
-              <span lang="de">Treffen wir uns am See?</span>
-              <p className="translated">
-                Shall we meet at the lake? <small>translated from German</small>
-              </p>
-            </>
-          ) : (
-            'Shall we meet at the lake?'
-          )}
-        </Message>
-        <ul className="menu">
-          <li>Reply</li>
-          <li>Copy Text</li>
-          {list.map(([name, label]) => (
-            <li key={name} className={'from-cinder' + (name === 'Translate' ? ' picked' : '')}>
-              {label}
-            </li>
-          ))}
-        </ul>
-        <Message who="Sam" time="09:42">
-          Yes! I bring the tea.
-        </Message>
+      <Demo seconds={10} className="chat menu-demo">
+        <p className="channel-name"># plans</p>
+        <div className="log">
+          <Message who="Sam" time="09:28">
+            Good morning!
+          </Message>
+          <Message who="Ada" time="09:30">
+            Morning! Did you sleep well?
+          </Message>
+          <Message who="Sam" time="09:31">
+            Like a stone. What’s the plan?
+          </Message>
+          <Message who="Ada" time="09:41">
+            {translate ? (
+              <>
+                <span lang="de">Treffen wir uns am See?</span>
+                <i className="spot"></i>
+                <Opens className="translated">
+                  Shall we meet at the lake? <small>translated from German</small>
+                </Opens>
+                {menu('Translate')}
+              </>
+            ) : (
+              'Shall we meet at the lake?'
+            )}
+          </Message>
+          <Message who="Sam" time="09:42" className="asked">
+            Yes! I bring the tea.
+            <i className="spot"></i>
+            {menu()}
+          </Message>
+          <Message who="Ada" time="09:43">
+            Perfect!
+          </Message>
+        </div>
+        <p className="box">Message #plans</p>
+        {translate && <Pointer targets={['.spot', '.picked', '.asked .spot']} />}
       </Demo>
     </article>
   );

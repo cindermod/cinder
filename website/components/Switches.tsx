@@ -56,25 +56,32 @@ export default function Switches() {
         <i data-who="Sam">S</i>
         <p>
           <b>
-            Captain Sam <span className="username">sam.makes.tea</span>
+            Captain Sam
+            <span className="extra username">
+              <span>sam.makes.tea</span>
+            </span>
           </b>
           <time>12:30</time>
         </p>
         <div>Lunch on the roof?</div>
       </div>
       <p className="box">
-        <span>On my way, save me a seat</span>
-        <span className="stamp-button">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-            <path
-              d="M4 6h16v14H4zM4 10h16M8 3v5m8-5v5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            />
-          </svg>
+        <span>On my way, save a seat</span>
+        <span className="extra stamp-button">
+          <span>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="M4 6h16v14H4zM4 10h16M8 3v5m8-5v5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              />
+            </svg>
+          </span>
         </span>
-        <span className="counter">25/2000</span>
+        <span className="extra counter">
+          <span>22/2000</span>
+        </span>
       </p>
     </div>
   );

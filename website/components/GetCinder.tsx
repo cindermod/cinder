@@ -3,6 +3,7 @@ import Demo from './Demo';
 import DiscordIcon from './DiscordIcon';
 import GetPicker from './GetPicker';
 import Platforms from './Platforms';
+import Pointer from './Pointer';
 import links from './links.json';
 import release from './release.json';
 
@@ -26,15 +27,6 @@ function Waiting({ children }: { children: React.ReactNode }) {
         Hear about it on our Discord
       </a>
     </>
-  );
-}
-
-function Pointer() {
-  return (
-    <svg className="pointer" viewBox="0 0 16 16" aria-hidden="true" shapeRendering="crispEdges">
-      <path d="M2 1h2v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v2H8v1h1v2h1v1H7v-1H6v-2H5v1H4v1H2z" />
-      <path fill="#fff" d="M3 2h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1H7v3h1v1H7v-2H6v-2H5v1H4v1H3z" />
-    </svg>
   );
 }
 
@@ -74,16 +66,25 @@ function InstallerWindow() {
           </svg>
           Let me in where Discord shows "No Access" (if this version allows it)
         </p>
-        <p className="track">
-          <i></i>
-        </p>
         <div className="installer-status">
           <p>Cinder needs Discord’s new desktop app. Only some accounts have access.</p>
-          <p>Getting Cinder ready for your Discord…</p>
+          <p>
+            <span className="track">
+              <i></i>
+            </span>
+            Getting Cinder ready for your Discord…
+          </p>
           <p>Cinder is ready. Open “Cinder” from the Start Menu.</p>
         </div>
       </div>
-      <Pointer />
+      <Pointer
+        targets={[
+          '.channels span',
+          '.installer-buttons span:first-child',
+          '.installer-status',
+          '.installer-buttons span:last-child',
+        ]}
+      />
     </div>
   );
 }
@@ -121,7 +122,7 @@ export default function GetCinder() {
         </p>
         <Platforms prefix="get-" />
 
-        <Demo seconds={10} className="get-panel" id="get-windows">
+        <Demo seconds={10} className="get-panel" id="get-windows" stage=".installer">
           <div className="get-now">
             <h3>Cinder for Windows</h3>
             {out('windows') ? (
