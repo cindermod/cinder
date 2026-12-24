@@ -868,10 +868,10 @@ def test_a_persons_files_in_the_old_app_are_kept():
             if known:
                 with open(os.path.join(h.folder, LD.FILES), "wb") as f:
                     f.writelines(sorted(LD.contents(h.folder)))
+            time.sleep(0.05)   # (file times move in steps of some milliseconds: later than the install)
             h.put("opt/cinder-phoenix/mine/notes", "mine")
             h.put("opt/cinder-phoenix.kept/x", "from before")
             h.put("opt/cinder-phoenix.old/x", "a copy of the person's own")
-            time.sleep(0.02)
             swapped(h)
             settled(h)
             kept = h.folder + ".kept-2"
