@@ -127,6 +127,9 @@ function askWithoutWindow(q) {
             message: `Allow ${q.name}? ${TRUST}`,
             color: NoticeColors.BRAND,
             onShown() { mayAllow = shownLongEnough(); },
+            // The bar turned out to be one Cinder can't use: it is a notification now, and a click on that is no yes yet.
+            notificationButton: "Decide",
+            onNotificationClick() { if (!allowed) { replied = false; confirm(); } },
             buttonText: "Allow",
             callback: ({ dismiss }) => {
                 if (allowed || !mayAllow()) return;

@@ -123,6 +123,37 @@ as("Alpha", { message: "about the first" });
 check("another account resumes: the old notice goes, a new one is the resumed account's", [cleared.length, seen()], [1, [["about the first", "100000000000000001"]]]);
 close();
 
+// The bar turns out to be one Cinder can't use (another design of Discord's): each notice again as a notification, once
+{
+    cleared.length = 0;
+    const said = [];
+    let shown = 0;
+    const { noticeShow, notify } = globalThis.__native;
+    as("Beta", { message: "in the bar", buttonText: "Open", onShown: () => shown++ });
+    as("Beta", { message: "waits" });
+    seen();
+    globalThis.__native.noticeShow = () => false;
+    globalThis.__native.notify = (...a) => { said.push(a.find(x => /bar|waits/.test(String(x)))); return true; };
+    C.noticeEvent(last, "off");
+    await wait();
+    check("... as notifications, in order", [said, shown, noticesQueue.length], [["in the bar (click: Open)", "waits"], 1, 0]);
+    // One whose account isn't up and one that is in front: Discord's thread says it of both, each comes once and none is lost
+    Object.assign(globalThis.__native, { noticeShow });
+    said.length = 0;
+    as("Beta", { message: "away from the bar" });
+    seen();
+    const away = last;
+    C.noticeEvent(away, "hidden");
+    as("Beta", { message: "in front of the bar", everyAccount: true });
+    as("Beta", { message: "waits too" });
+    seen();
+    globalThis.__native.noticeShow = () => false;
+    for (const id of [away, last, away, last]) C.noticeEvent(id, "off");
+    await wait();
+    check("... also a hidden one beside the one in front", [said, noticesQueue.length], [["away from the bar", "in front of the bar", "waits too"], 0]);
+    Object.assign(globalThis.__native, { noticeShow, notify });
+}
+
 // A plugin that doesn't run
 cleared.length = 0;
 const ran = [];

@@ -78,6 +78,8 @@ C.noticeAccount = noticeAccount;
 // what must be remembered as seen goes by onClosed and the button. Nobody can click or close a
 // toast: onToast runs when the notice became one, for a notice that would else come at every start.
 function delivered(n) {
+    if (n.cinderShown) return;   // (once, also when it moves from the bar to a notification)
+    n.cinderShown = true;
     run(n, n.onShown);
 }
 function run(n, fn) {
@@ -90,12 +92,16 @@ export function nextNotice() {
     if (!currentNotice) return;
     const n = currentNotice;
     if (ask(n)) return delivered(n);
-    // No notice bar on this build: a toast for a notice that asks for one, else a Windows notification.
+    currentNotice = undefined;
+    withoutBar(n);
+    if (!currentNotice) nextNotice();
+}
+
+// No notice bar on this build: a toast for a notice that asks for one, else a Windows notification.
+function withoutBar(n) {
     if (n.toast && N.toast?.(text(n.message), 0)) {
-        currentNotice = undefined;
         delivered(n);
         run(n, n.onToast);
-        if (!currentNotice) nextNotice();
         return;
     }
     const toast = showNotification({
@@ -106,10 +112,8 @@ export function nextNotice() {
             : C.runAs(n.cinderOwner, n.callback, n, { event: undefined })),
     });
     console.info(`[Cinder] notice #${n.cinderId}: there is no notice bar, sent as a ${toast ? "toast" : "notification"}`);
-    currentNotice = undefined;
     delivered(n);
     if (toast) run(n, n.onToast);
-    if (!currentNotice) nextNotice();
 }
 
 C.noticeEvent = (id, what) => {
@@ -119,6 +123,11 @@ C.noticeEvent = (id, what) => {
     if (n.cinderOwner != null && C.startOf(n.cinderOwner) === 0) return removeNotices(x => x === n);
     try {
         if (what === "button") C.runAs(n.cinderOwner, n.callback, n, { event: undefined });
+        else if (what === "off") {   // Discord's bar isn't one Cinder can use: this one again, now as a notification
+            if (hidden.delete(n)) return withoutBar(n);   // (the one in front, if there is one, hears of it too)
+            noticesQueue.unshift(n);
+            nextNotice();
+        }
         else {   // closed with Dismiss, or Discord wouldn't keep it in the bar
             if (what === "hidden") hidden.add(n); else hidden.delete(n);
             if (currentNotice === n) currentNotice = undefined;

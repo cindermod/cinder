@@ -575,7 +575,7 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // appFocused(): whether one of this process's windows is the foreground window.
 // noticeShow(id, text, button, colour, account) / noticeClear(id): Phoenix's notice bar (core/notice.cpp). account: the user id
 // (a text, "0" when it isn't known) of the only account that may see it; without it, whichever account is up.
-// Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone" | "hidden").
+// Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone" | "hidden" | "off").
 // A notice's id: a whole number from 1 to 2^53-1 (core/notice_id.h). False for anything else, which names no notice.
 static bool notice_id_arg(JSContext* ctx, JSValueConst v, uint64_t* id) {
     double d = 0;
@@ -589,7 +589,10 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         listening = true;
         notice_set_listener([](uint64_t id, const char* what) {
             std::string i = std::to_string(id), w = what;
-            post([i, w] { call_cinder("noticeEvent", {i, w}); });
+            post([i, w] {
+                if (w == "off") call_cinder("noticeOff", {i});   // the core's own notice, the Notices API doesn't know it
+                call_cinder("noticeEvent", {i, w});
+            });
         });
     }
     int32_t colour = 0;
@@ -1584,7 +1587,7 @@ void say_js_stopped() {
                                : " Until then Cinder's commands don't work.";
     if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, NoticeStay::each_account);
     static std::atomic<bool> said{false};
-    if (!said.exchange(true)) cinder_notify("Cinder", text, [] {});
+    if (!said.exchange(true) && !notice_was_notified()) cinder_notify("Cinder", text, [] {});
 }
 
 // ---- the JS thread ---------------------------------------------------------------------------------

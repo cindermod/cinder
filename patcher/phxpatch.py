@@ -1832,6 +1832,7 @@ SYMBOLS = [
     ("settings_page_visible", sym_settings_page_visible, "discord.exe"),
     ("settings_category_header", sym_settings_category_header, "discord.exe"),
     ("settings_page_dispatch", sym_settings_page_dispatch, "discord.exe"),
+    ("settings_page_dispatch_closure", sym_settings_page_dispatch, "discord.exe"),   # the check knows which of the two it is
     ("tokio_try_current", sym_tokio_try_current, "discord.exe"),
     ("tokio_enter", lambda img: _tokio(img)["enter"], "discord.exe"),
     ("rust_dealloc", sym_rust_dealloc, "discord.exe"),
@@ -11595,18 +11596,58 @@ def _holds_argument(ins, at, reg, first):
     return reg in held
 
 
-def _check_settings_dispatch(img, rva):
-    """The runtime's hook reads the page from the settings state in rdx: (out, state, data, vtable, window,
-    cx). Canary 2.0.102155 calls it with (out, a u32, &{state, data, vtable, window, cx}): reading the page
-    from that number crashes Discord as soon as its settings open."""
+def _settings_page_reads(img, rva):
+    """The dispatcher's instructions, and for each of its jump tables on the page byte (where, register of the state)."""
     import re
     ins = list(img.disasm(*img.func_of(rva)))
     page = f"+ {_section_page_offset(img):#x}]"
     at = [k for k, x in enumerate(ins[:-2]) if x.mnemonic == "movzx" and x.op_str.endswith(page)
           and ins[k + 1].mnemonic == "lea" and ins[k + 2].mnemonic == "movsxd"]
     base = [re.search(r"\[(r\w+) \+", ins[k].op_str) for k in at]
-    if not at or not all(m and _holds_argument(ins, k, m.group(1), "rdx") for k, m in zip(at, base)):
+    return ins, [(k, m and m.group(1)) for k, m in zip(at, base)]
+
+
+def _check_settings_dispatch(img, rva):
+    """The runtime's hook reads the page from the settings state in rdx: (out, state, data, vtable, window,
+    cx). Canary 2.0.102155 calls it with (out, a u32, &{state, data, vtable, window, cx}): reading the page
+    from that number crashes Discord as soon as its settings open."""
+    ins, reads = _settings_page_reads(img, rva)
+    if not reads or not all(state and _holds_argument(ins, k, state, "rdx") for k, state in reads):
         raise PatchError(f"settings_page_dispatch: {rva:#x} does not take the settings state as its second argument")
+
+
+def _check_settings_dispatch_closure(img, rva):
+    """The other form: (out, a u32, &{state, data, vtable, window, cx}). The runtime's hook takes the state, the
+    window and the cx from that list. Proven here: the five are read from the third argument; the page comes from
+    the first; the third is used as a vtable (its fourth entry is called); the last is a context, the App at +0
+    and the entity's id at +8 and +0xc. The window is the one that is left."""
+    import re
+    ins, reads = _settings_page_reads(img, rva)
+    loaded = {}      # {offset in the list: (where, register)}, the first read of each
+    for k, x in enumerate(ins):
+        if x.mnemonic == "mov" and (m := re.fullmatch(r"(r\w+), qword ptr \[(r\w+)(?: \+ (0x[0-9a-f]+|\d+))?\]", x.op_str)) \
+                and _holds_argument(ins, k, m[2], "r8"):
+            loaded.setdefault(int(m[3] or "0", 0), (k, m[1]))
+
+    def used(slot, form):
+        """Whether an instruction reads through this value of the list, as `form` says ({} is its register)."""
+        start, reg = loaded[slot]
+        return any(re.search(form.format(reg), x.op_str) and _holds_argument(ins[start + 1:], k, reg, reg)
+                   for k, x in enumerate(ins[start + 1:]))
+    if set(loaded) != {0, 8, 0x10, 0x18, 0x20}:
+        why = "does not take a list of five values as its third argument"
+    elif not reads or not all(state and k > loaded[0][0] and _holds_argument(ins[loaded[0][0] + 1:], k - loaded[0][0] - 1, state, loaded[0][1])
+                              for k, state in reads):
+        why = "does not read the page from the list's first value"
+    elif not used(0x10, r"^rax, qword ptr \[{} \+ 0x18\]"):
+        why = "does not use the list's third value as a vtable"
+    elif not all(used(0x20, form) for form in (r", qword ptr \[{}\]", r", dword ptr \[{} \+ (?:0x)?8\]", r", dword ptr \[{} \+ 0xc\]")):
+        why = "does not use the list's last value as a context"
+    elif _stack_args(img, rva) != 4:
+        why = "takes more than the registers' arguments"
+    else:
+        return
+    raise PatchError(f"settings_page_dispatch_closure: {rva:#x} {why}")
 
 
 def _takes_at_most(name, n):
@@ -11631,6 +11672,7 @@ LAYOUT_CHECKS = {"paint_image": _check_paint_image,
                  "ui_update_entity": _check_update_entity,
                  "message_menu_entry_item": _check_message_menu_ctx,
                  "settings_page_dispatch": _check_settings_dispatch,
+                 "settings_page_dispatch_closure": _check_settings_dispatch_closure,
                  **{name: _takes_at_most(name, n) for name, n in HOOK_ARGS.items()},
                  **{f"member_row_{kind}": _check_member_row(kind) for kind in "abc"},
                  **{name: _check_theme(name) for name in ("theme_resolve", "theme_rebuild_derived", "theme_builtin")}}
