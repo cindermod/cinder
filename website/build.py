@@ -176,6 +176,32 @@ def plugin_authors(records):
     return authors, credited
 
 
+RAW = 'https://raw.githubusercontent.com/cindermod/cinder/main/'
+
+
+def for_agents(output):
+    """/agents.txt is the repository's AGENTS.md with full links, /llms.txt says where to start."""
+    text = (REPO / 'AGENTS.md').read_text(encoding='utf-8')
+    linked = []
+
+    def full(match):
+        file = match[2]
+        if not (REPO / file).is_file():
+            raise ValueError(f'AGENTS.md links to {file}, which is not there')
+        if file not in linked:
+            linked.append(file)
+        return f'[{match[1]}]({RAW}{file}{match[3] or ""})'
+    text = re.sub(r'\[([^\]]+)\]\((?!https?:)([^)#]+)(#[^)]*)?\)', full, text)
+    (output / 'agents.txt').write_text(text, encoding='utf-8', newline='\n')
+    lines = ['# Cinder', '', '> A client mod with plugins and themes for Phoenix, Discord\'s native desktop app. GPL-3.0-or-later.', '',
+             'Read this first: what Cinder is, what is in scope, where things are and how to check your work.', '',
+             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)', '', '## Documentation', '']
+    for file in linked:
+        title = re.search(r'^# (.+)$', (REPO / file).read_text(encoding='utf-8'), re.M)
+        lines.append(f'- [{title[1] if title else file}]({RAW}{file})')
+    (output / 'llms.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+
+
 def build():
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
@@ -183,6 +209,7 @@ def build():
     for file in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
     build_coverage.export_ratings(OUTPUT)
+    for_agents(OUTPUT)
     # Cinder's own JavaScript with a made-up Discord, for the course. The version in the address keeps an old one out of the cache.
     engine = subprocess.run(['node', HERE / 'course/build.mjs', OUTPUT / 'static/course-engine.js'],
                             check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
