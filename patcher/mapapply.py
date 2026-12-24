@@ -46,7 +46,7 @@ HOSTED_DEADLINE = 20.0 if sys.platform == "win32" else 5.0
 MAX_INDEX_BYTES = 1 << 20
 MAX_MAP_BYTES = 16 << 20
 MAX_HOSTED_TRIES = 3                    # maps downloaded per lookup when the name isn't known (Linux)
-REFRESH_EVERY = 6 * 3600                # seconds between looks for a newer map (Linux: stale maps only)
+REFRESH_EVERY = 6 * 3600                # seconds between looks for a newer map
 OLDER_THAN_SCAN = 7 * 86400              # how much older than Cinder's own scan a build's first map may be
 REFRESH_DEADLINE = 60.0                 # that look runs in the background: it can wait for a slow server
 OFF = ("off", "none", "0")

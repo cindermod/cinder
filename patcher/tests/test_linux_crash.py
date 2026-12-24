@@ -163,6 +163,25 @@ def test_a_release_that_cannot_be_taken_back_goes_on_with_plugins_off():
             linux_update.take_back = saved
 
 
+def test_a_map_that_came_in_while_discord_ran_is_not_blamed_for_that_start():
+    import linux_maps
+    with temp_root() as h:
+        dropped, saved = [], linux_maps.drop
+        linux_maps.drop = lambda lx, root, which: dropped.append(which) or True
+        try:
+            now = int(time.time())
+            new = {"key": KEY, "map": "ab" * 32, "since": now}
+            linux.save_state(h.root, {"trial": new, "crashes": {KEY: {"count": 1}}})
+            assert linux.exited(h.root, KEY, 139, 30, told()[1]) == linux.EXIT_SAFE and not dropped   # began before it
+            linux.save_state(h.root, {"trial": new})
+            linux.exited(h.root, KEY, 0, 5000, told()[1])
+            assert state(h.root)["trial"] == new                              # nor does that start prove it good
+            linux.save_state(h.root, {"trial": {**new, "since": now - 60}, "crashes": {KEY: {"count": 1}}})
+            assert linux.exited(h.root, KEY, 139, 5, told()[1]) == linux.EXIT_RELAUNCH and dropped == ["ab" * 32]
+        finally:
+            linux_maps.drop = saved
+
+
 def test_a_new_discord_or_cinder_starts_counting_again():
     with temp_root() as h:
         linux.exited(h.root, KEY, 139, 1, told()[1])
@@ -175,7 +194,7 @@ def test_a_new_discord_or_cinder_starts_counting_again():
 def test_a_broken_state_file_reads_as_empty():
     with temp_root() as h:
         for text in ("{", "[]", '{"crashes": [1], "failed": {"k": {"count": "x"}}}', '{"crashes": {"k": 3}}',
-                     '{"trial": 1}', '{"trial": {"key": "k", "version": "1.0.0"}}'):
+                     '{"trial": 1}', '{"trial": {"key": "k", "version": "1.0.0"}}', '{"trial": {"key": "k", "map": "x", "since": "y"}}'):
             with open(os.path.join(h.root, linux.STATE), "w") as f:
                 f.write(text)
             assert linux.load_state(h.root) == {"crashes": {}, "failed": {}}, text

@@ -80,6 +80,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, with plugins and themes off for this start | "Cinder's plugins and themes are off this time". Turn off what you added or changed last, then restart Discord. Ending Discord yourself doesn't count, nor does the system ending it (logout, too little memory) |
 | **It crashes with plugins off as well** | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates. To try sooner: right-click its icon in the app menu and choose **Try again with Cinder**, or run `cinder --retry` |
 | **It crashes twice in a row right after Cinder updated itself** (only with the one-line installer) | Yes, with the Cinder from before | "Cinder ... was taken back". That version isn't installed again; the next one is. Only until the new version once ran for 90 seconds. `cinder --status` and the Updater page say it too |
+| **It crashes twice in a row with a new patch map** | Yes, with Cinder | Nothing. Cinder scans Discord itself, which can take a minute, and doesn't use that map again |
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
 | **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: "Cinder could not start", at every start until you install Cinder again |
 | **`linux.json` is damaged** | Usually | `cinder --status` says that Cinder isn't installed and shows no path, although Cinder may still run. Keep the folder and install again. Until then: [Discord without Cinder](#the-way-out-discord-without-cinder-this-once) |
@@ -120,7 +121,7 @@ or "starting Discord ... without Cinder". It can't know who took a file away. If
 ## How this was checked
 
 From the code, and by the tests of each part: `launcher/tests/test_launcher.py` and `test_second_start.py`, `patcher/tests/test_linux_crash.py`,
-`test_linux_update.py`, `test_linux_check_deadline.py` and `test_linux_start_lock.py`, `runtime/test/settings_test.cpp` and `safe_mode_test.cpp`. They use made-up programs and folders.
+`test_linux_update.py`, `test_linux_maps.py`, `test_linux_check_deadline.py` and `test_linux_start_lock.py`, `runtime/test/settings_test.cpp` and `safe_mode_test.cpp`. They use made-up programs and folders.
 Nobody has filled a real disk or let a real virus scanner take a file for this page.
 
 The reasons behind it are in [updater.md](updater.md).

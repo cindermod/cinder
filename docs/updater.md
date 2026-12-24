@@ -476,8 +476,9 @@ remembered). What a start that ended leads to is one table, `decide` in `patcher
 - a crash in safe mode: `linux.py` writes `runtime/stock` (the stamp and why), which
   the script reads without Python: Discord starts without Cinder, with one notification a day
   (`runtime/told`), until the stamp changes or `cinder --retry` deletes both.
-- 2 crashes in a row while a Cinder release is on trial (`launcher-state.json` "trial"): it is undone
-  instead, once (`linux_update.take_back`, below). The trial ends with the first start, plugins and
+- 2 crashes in a row while something new is on trial (`launcher-state.json` "trial"): it is undone
+  instead, once. That is a Cinder release (`linux_update.take_back`, below) or a patch map that came in
+  without an update (`linux_maps.drop`, [patch-maps.md](patch-maps.md#stale-maps)). The trial ends with the first start, plugins and
   all, that lasts 90 seconds. If it can't be undone, the first two points apply.
 
 There is no question

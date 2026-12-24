@@ -453,10 +453,11 @@ def test_the_launcher_refreshes_a_stale_build_now_and_then(built, tmp_path, monk
 
 
 def test_linux_refreshes_in_the_background(tmp_path, monkeypatch):
-    """prepare() takes a stale map, says what is off and leaves runtime/map-refresh; refresh_map takes
-    the refreshed one for the next start, without the scanner."""
+    """prepare() takes a stale map and says what is off; linux_maps.look takes the refreshed one for the next
+    start, without the scanner. runtime/map-refresh stays: every signed map may be replaced."""
     import platform
     import linux
+    import linux_maps
     monkeypatch.setattr(cinder_symbols, "DECLS", [("m1", "l", ""), ("m2", "l", "")])
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(linux, "require_scanner", lambda: pytest.fail("a scan"))
@@ -478,12 +479,13 @@ def test_linux_refreshes_in_the_background(tmp_path, monkeypatch):
         assert vp() == {"m1"} and mark.exists()
         assert f"[m2] not found, feature off: {mapapply.NOT_LOOKED_FOR}" in lines
         os.utime(mark, (1, 1))
-        linux.refresh_map(str(phoenix), str(runtime), str(root))
-        assert vp() == {"m1"} and mark.stat().st_mtime > 1 and lines[-1] == "no refreshed patch map yet"
+        assert linux_maps.look(linux, str(phoenix), str(runtime), str(root)) == "same"
+        assert vp() == {"m1"} and mark.stat().st_mtime > 1
         tree(str(tmp_path / "srv"), [new])
-        linux.refresh_map(str(phoenix), str(runtime), str(root))
-        assert vp() == {"m1", "m2"} and not mark.exists()
+        assert linux_maps.look(linux, str(phoenix), str(runtime), str(root)) == "new"
+        assert vp() == {"m1", "m2"} and mark.exists()
+        linux.save_state(str(root), {})                                                # a start with it has lasted
         del hits[:]
-        linux.refresh_map(str(phoenix), str(runtime), str(root))
-        assert hits == []                                                              # not stale any more
+        assert linux_maps.look(linux, str(phoenix), str(runtime), str(root)) == "same"
+        assert hits == ["/maps/index.json"]
     assert "map-refresh" in linux.LAUNCHER and "--refresh-map" in linux.LAUNCHER
