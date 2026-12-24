@@ -234,7 +234,7 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
 - can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
   (`import("./" + name)`) is refused, because nobody was asked about that file;
 - can't use the name of a built-in plugin;
-- shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page. Without a
+- shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a
   [`privacy` list](#privacy-and-security-notes) the page also says that the plugin doesn't tell what it does with data.
 
 With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
@@ -856,12 +856,12 @@ A **security** note is due when the plugin
 
 Native code alone is no reason for a note.
 
-`text` is one plain sentence of 10 to 140 characters with a full stop. Say what goes where, or what is kept. Write what the
+`text` is one plain sentence, at most two, of 10 to 140 characters together, with a full stop. A list has at most 5 notes. Say what goes where, or what is kept. Write what the
 plugin does, not what it "may" do. `contacts` lists the hosts that a privacy note is about. The page doesn't show them.
 
 `node runtime/test/plugin_notes_test.mjs` checks the lists of Cinder's plugins. A host outside Discord that a plugin's code
 names has to be in its `contacts`, or in the test's `NOT_CONTACTED` with the reason (a link that only opens in the browser,
-an example). A host in `contacts` that the code doesn't name fails as well. The test can't prove a plugin harmless: it doesn't
+an example). A plugin whose code asks something by itself (`fetch`) needs contacts, or a line in `DISCORD_ONLY`. A host in `contacts` that the code doesn't name fails as well. The test can't prove a plugin harmless: it doesn't
 see an address that is put together while the plugin runs, or what is kept and shown. A reviewer compares the notes with the code.
 
 ### Not available (Phoenix is not a web app)

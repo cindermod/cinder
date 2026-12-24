@@ -839,6 +839,7 @@ export default definePlugin({
         { text: "Asks ReviewDB for the reviews of a person or server when you open them.",
           contacts: ["manti.vendicated.dev"] },
         { text: "Sends the reviews you write to ReviewDB, where others see them with your name." },
+        { text: "When you are logged in, asks ReviewDB for your account and new reviews each time Discord connects." },
     ],
     security: [
         { text: "Keeps your ReviewDB login on this computer." },

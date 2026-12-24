@@ -365,6 +365,7 @@ export default definePlugin({
     privacy: [
         { text: "Sends the text you translate to Google, DeepL or Kagi, and from DeepL on to Google when its limit is reached.",
           contacts: ["translate-pa.googleapis.com", "api-free.deepl.com", "api.deepl.com", "translate.kagi.com"] },
+        { text: "With Auto Translate on, every message you send goes there first." },
     ],
     security: [
         { text: "Keeps your DeepL key or Kagi session on this computer." },

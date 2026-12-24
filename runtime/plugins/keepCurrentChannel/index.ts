@@ -59,7 +59,9 @@ export default definePlugin({
     description: "Attempt to navigate to the channel you were in before switching accounts or loading Discord.",
     tags: ["Utility", "Organisation"],
     authors: [Devs.Nuckyz],
-    privacy: [],
+    privacy: [
+        { text: "Keeps which channel you had open last on this computer." },
+    ],
     security: [],
 
     flux: {
