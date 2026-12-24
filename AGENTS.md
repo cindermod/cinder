@@ -88,8 +88,8 @@ git switch --no-track -c my-change upstream/develop
 git submodule update --init --recursive
 ```
 
-New work starts from `develop`. A new fork often has only `main`, so take `develop` from `upstream`. Without a fork, clone
-`cindermod/cinder` itself: everything but the pull request works the same.
+New work starts from `develop`. A new fork often has only one branch, and it gets old, so take `develop` from
+`upstream`. Without a fork, clone `cindermod/cinder` itself: everything but the pull request works the same.
 
 ## Write a plugin
 

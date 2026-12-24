@@ -8,7 +8,8 @@ Questions before you start? Ask in our [Discord server](https://discord.gg/qjFwx
 Start your branch from `develop` and open the pull request against it. `main` is what gets released, and it only takes what
 the next release still needs. The tests run by themselves on every pull request. The team reviews it and does the rest.
 
-With a fork, call Cinder's repository `upstream`. A new fork often has only `main`, so take `develop` from there:
+With a fork, call Cinder's repository `upstream`. A new fork often has only one branch, and it gets old, so take
+`develop` from `upstream`:
 
 ```
 git remote add upstream https://github.com/cindermod/cinder.git

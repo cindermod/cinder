@@ -22,18 +22,19 @@ during setup. The format and verification details below track
 
 Discord has a new build, and Cinder has no map for it or lacks something there? You can make the map on your own computer, see
 what is missing, and mend the finder that didn't find it. Windows, Linux and macOS all work, each for the maps of every system.
-You need a checkout ([get the source](development.md#get-the-source)) and Python 3.11 or newer. The tools download Discord's
-builds from Discord's own servers, only read them, and leave the Discord and the Cinder on your computer alone.
+You need a checkout ([get the source](development.md#get-the-source)) and Python 3.11 or newer. On many Linux and Mac systems
+the command is `python3`, not `python`. The tools download Discord's builds from Discord's own servers, only read them, and leave the Discord and the Cinder on your computer alone.
 
 **1. Look, then make the map**
 
 ```
-python tools/allmaps.py doctor --install
+python tools/allmaps.py doctor
 python tools/allmaps.py check --channels canary
 python tools/allmaps.py --channels canary --platforms win --arches x64
 ```
 
-- `doctor` says what your computer lacks. With `--install` it offers to get it, one question each.
+- `doctor` says what your computer lacks and installs nothing. `doctor --install` offers to get it, one question each. An AI
+  tells its person what is missing first, and runs `doctor --install --yes` only after a yes.
 - `check` says which builds have no map yet. It downloads no build and writes nothing.
 - The last one downloads one build (up to 360 MB), scans it and checks the map. A Windows scan takes minutes and about 2.5 GB of
   memory. Everything goes into the folder `cinder-maps` in your home folder, or `--root DIR`. [all-maps.md](all-maps.md) has
@@ -56,13 +57,14 @@ trust it.
 **3. Mend a finder**
 
 - The finders are in `patcher/phxpatch.py` (Windows), `patcher/mac_symbols.py` and `patcher/mac_ui_symbols.py` (Mac and Windows
-  arm64) and `scanner/src/finders/` (Linux). [discord-updates.md](discord-updates.md#how-addresses-are-found) says how they work, how to
-  [add a symbol](discord-updates.md#adding-a-symbol) and how to [search a new build](discord-updates.md#finding-functions-on-a-new-build).
-- For the reason behind every symbol, and what moved since an older build, check a Discord program that is on your disk. The
-  older build's map is at `https://cinder.inimi.dev/maps/<channel>-<platform>-<arch>-<build>.json`:
+  arm64), `patcher/winarm64_symbols.py` (what those two miss on Windows arm64) and `scanner/src/finders/` (Linux).
+  [discord-updates.md](discord-updates.md#how-addresses-are-found) says how they work, how to [add a symbol](discord-updates.md#adding-a-symbol) and how to [search a new build](discord-updates.md#finding-functions-on-a-new-build).
+- For the reason behind every symbol, and what moved since an older build, check a Discord program that is on your disk. Install
+  that Discord channel for this: step 1 empties what it unpacked. Without it, read `cinder-maps/logs/`. The older build's map is at
+  `https://cinder.inimi.dev/maps/<channel>-<platform>-<arch>-<build>.json`:
 
   ```
-  python patcher/check.py <folder>/Discord.exe --baseline <older map>.json
+  python patcher/check.py <folder>/DiscordCanary.exe --baseline <older map>.json
   ```
 - A finder insists on exactly one match and raises an error otherwise. It has no fixed addresses in it, and it still finds the same
   function on the builds before. [What a good fix looks like](ai-maps-guide.md#what-a-good-fix-looks-like) has more.
@@ -76,10 +78,25 @@ trust it.
 
 **4. Try it in your own Discord**
 
-Cinder from your checkout scans your Discord with your finders when there is no signed map for that build.
-[development.md](development.md) says how to build and start it. On Windows, start it with `python launcher\cinder.py --force`.
-Where there is a signed map already, set the environment variable `CINDER_MAP_URL` to `off` first. `launcher.log` says whether it
-used a map or scanned. Then `python tools/startcheck.py LOG` says which features came up (`LOG` is `cindercore.log` in Cinder's
+Cinder from your checkout scans your Discord with your finders when there is no signed map for that build. Build it first, as
+[development.md](development.md) says. Use the Discord channel you made the map for, here canary:
+
+| System | Start it with your finders | Folder for signed maps |
+| --- | --- | --- |
+| Windows x64 | `python launcher\cinder.py --channel canary --force` | `%LOCALAPPDATA%\Cinder\canary\builds\maps`, for stable `%LOCALAPPDATA%\Cinder\builds\maps` |
+| Linux | `./install-linux.sh --desktop-id none --phoenix <folder of that Discord>` again, then `cinder --rescan`, then `cinder` | `~/.local/share/cinder/maps` |
+| Mac (stable only) | build and install it again, then `~/Applications/Cinder.app/Contents/MacOS/Cinder --force` | `~/Library/Application Support/Cinder/maps` |
+
+On Windows arm64 this step doesn't work yet.
+
+Is there a signed map for that build already? Then do both of these first, or Cinder uses the map and not your finders:
+
+- Set the environment variable `CINDER_MAP_URL` to `off` in the terminal you start it from. That only turns the server off.
+- Move that build's map out of the folder in the table. Cinder keeps the maps it downloaded there, and still uses them.
+
+Check that it scanned. On Windows and a Mac, `launcher.log` says so: `scanning Discord locally` or `from Cinder's own scan`. It is
+in Cinder's folder, for canary on Windows in `canary` in there. On Linux, `cinder --rescan` prints `scanning`, and `cinder --status`
+names the source. Then `python tools/startcheck.py LOG` says which features came up (`LOG` is `cindercore.log` in Cinder's
 folder, `cinder.log` on a Mac).
 
 **5. Send it**
