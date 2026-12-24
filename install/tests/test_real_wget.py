@@ -150,7 +150,7 @@ def run(tmp_path, program, trust, body):
         pytest.skip(f"no {program}")
     with open(os.path.join(HERE, "..", "install.sh"), encoding="utf-8") as f:
         text = f.read()
-    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "wget_tls", "by_deadline"))
+    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "wget_tls", "by_deadline", "limited"))
     functions += "\n" + re.search(r"^web_site\(\) .*$", text, re.M).group(0)
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "wget").write_text(f'#!/bin/sh\nexec "{found}" "$@"\n', newline="\n")

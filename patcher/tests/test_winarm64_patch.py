@@ -152,7 +152,7 @@ def test_entry_loader(pac):
     # the entry: adrp x16, .vpload; blr x16
     ent = list(out.cs.disasm(patched[at:at + 8], at))
     assert [(x.mnemonic, x.op_str) for x in ent] == [("adrp", "x16, #0x4000"), ("blr", "x16")]
-    # the stub: cookie, LoadLibraryExW(L"vpcore.dll", 0, 0x200), then a tail branch to main
+    # the stub: cookie, LoadLibraryExW(L"cindercore.dll", 0, 0x200), then a tail branch to main
     body = bytes.fromhex(sec["body"])
     ins = list(out.cs.disasm(body[:0x40], va))
     ops = [(x.mnemonic, x.op_str) for x in ins]
@@ -162,7 +162,7 @@ def test_entry_loader(pac):
     assert [m for m, _ in (ops[k] for k in calls)] == ["blr", "blr", "br"]
     assert r[calls[0] - 1] == cookie and r[calls[1] - 1] == ("slot", 0x2308) and r[calls[2] - 1] == main
     name = r[ops.index(("mov", "x1, xzr")) - 1]
-    assert body[name - va:name - va + 22] == "vpcore.dll".encode("utf-16-le") + b"\0\0"
+    assert body[name - va:name - va + 30] == "cindercore.dll".encode("utf-16-le") + b"\0\0"
     assert ("mov", "w2, #0x200") in ops and ops[calls[1] + 1] == ("ldp", "x29, x30, [sp], #0x10")
 
 

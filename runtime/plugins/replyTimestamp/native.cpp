@@ -32,6 +32,7 @@
 #include "ui/native_page.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 int cinder_clock_hours();   // ui/message_header.cpp
 
 namespace {
@@ -149,7 +150,7 @@ void start() {
     g_ref_id = ref;
     g_name = len - 8;
     MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p);
     vp_log("ReplyTimestamp: hook %s", MH_StatusToString(st));
 }
 

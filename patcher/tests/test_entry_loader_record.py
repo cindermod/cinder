@@ -30,7 +30,7 @@ def test_record_rebuilds_the_loader():
         pytest.skip("no Phoenix builds named in CINDER_TEST_PHOENIX")
     stock = open(exe, "rb").read()
     record = []
-    out = phxpatch.add_entry_loader(stock, "vpcore.dll", record=record)
+    out = phxpatch.add_entry_loader(stock, "cindercore.dll", record=record)
     kinds = [e.get("kind") for e in record]
     assert kinds[-1] == "append_section" and record[-1]["name"] == ".vpload"
     assert kinds.count("strip_cert") <= 1 and kinds.count("append_section") == 1

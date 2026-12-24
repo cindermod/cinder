@@ -40,13 +40,15 @@ second, and touching a header recompiles only the files that include it.
 On Windows, `runtime\build.cmd` compiles every file again, several at a time (`CINDER_JOBS=n`, by default
 as many as the cores and free memory allow). `runtime\build.cmd dev` keeps the objects and compiles only
 what changed. Both reuse QuickJS while its sources, the compiler and the flags are the same.
+`runtime\build.cmd probes` builds `runtime\out\probes\cindercore.dll` with the research probes (`core/probe.cpp`), which write
+pieces of memory into the log. Only for your own research: the installer and the release tool refuse it.
 
 ## Windows on ARM64: `runtime\build.cmd arm64`
 
 ```
-runtime\build.cmd              x64: runtime\out\vpcore.dll (MinHook)
-runtime\build.cmd arm64        ARM64: runtime\out\arm64\vpcore.dll (Detours)
-runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-detours\vpcore.dll
+runtime\build.cmd              x64: runtime\out\cindercore.dll (MinHook)
+runtime\build.cmd arm64        ARM64: runtime\out\arm64\cindercore.dll (Detours)
+runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-detours\cindercore.dll
 ```
 
 - **Tools.** The ARM64 build needs the Visual Studio component "MSVC Build Tools for ARM64/ARM64EC
@@ -63,7 +65,7 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
   MinHook's create-then-enable model, the detour is a per-hook gate (a jump through x16)
   whose pointer cell holds the trampoline while the hook is off and the detour while it is on, and
   enabling or disabling swaps that pointer. `runtime\test\minhook_detours_test.cmd` runs the
-  layer's tests on x64; `minhook_detours_test.cmd arm64` builds them for ARM64 (and runs them on an
+  layer's tests on x64 (only in a virtual machine for tests); `minhook_detours_test.cmd arm64` builds them for ARM64 (and runs them on an
   ARM64 machine), the only check of the gate's ARM64 encoding.
 - **What runs.** Every Phoenix hook is written for the x64 Rust ABI (a result pointer as the
   first argument, where AArch64 Rust passes it in x8, and x64 code stubs), so on ARM64
@@ -74,7 +76,7 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
   helpers) stays off entirely ("native plugin code off"). The ports start from the macOS arm64
   ones in `runtime/platform/mac/`.
 - **The patch map.** A win arm64 map's entry loader (`.vpload`, `patcher/winarm64_patch.py`)
-  loads `vpcore.dll` from Discord's folder; see `docs/patch-maps.md`.
+  loads `cindercore.dll` from Discord's folder; see `docs/patch-maps.md`.
 - **Checking without the tools.** `x64-detours` builds the same sources with the ARM64 build's
   hook layer, on x64. An ARM64 front-end check of a file is clang-tidy's parse (Visual Studio's
   LLVM): `clang-tidy -checks=-*,cert-dcl58-cpp core\crashlog.cpp -- --target=aarch64-pc-windows-msvc -std=c++20 -fms-compatibility -fms-extensions -I. -Iplatform\win_arm64\include -Ithird_party\json -Ithird_party\quickjs`
@@ -158,8 +160,15 @@ line then says not to share it.
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
 | C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
+| Native tests on Windows (after `runtime\build.cmd`) | `python runtime\test\run_all.py` |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
+
+CI has no Windows job, so every Windows release needs `python runtime\test\run_all.py --vm`, run in a virtual machine for tests
+(`installer\tests\only_vm.cmd` says which one counts). It builds and runs each native test and fails on one that is red, doesn't
+build or isn't in its lists. The run without `--vm` works on any PC and is for everyday work. It is not enough for a release: it
+leaves out the seven tests that delete or strain something, and only builds two others. With `--vm` one of these two runs as
+well; the other, the settings window's, needs somebody to look at it.
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).

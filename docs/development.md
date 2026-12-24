@@ -10,7 +10,7 @@ without a Discord installation.
 | --- | --- |
 | [launcher](../launcher/) | The everyday launcher. It finds Phoenix, prepares Cinder when needed and starts the client. |
 | [patcher](../patcher/) | The tools that identify a Discord build and prepare Cinder’s copy. See [Discord updates](discord-updates.md) for what changes between builds. |
-| [runtime](../runtime/) | The native runtime and JavaScript plugin host. On Windows the runtime builds as `vpcore.dll` with C++ and MSVC. |
+| [runtime](../runtime/) | The native runtime and JavaScript plugin host. On Windows the runtime builds as `cindercore.dll` with C++ and MSVC. |
 | [runtime/core](../runtime/core/) | Startup in `vpcore.cpp`, settings, probes and the plugin registry in `plugins.cpp`. |
 | [runtime/ui](../runtime/ui/) | The Cinder settings interface. |
 | [runtime/plugins](../runtime/plugins/) | One folder per plugin. Start with `index.ts` or `index.tsx`. Some plugins also have `native.cpp` and tests. The build picks up new plugin folders. |
@@ -88,7 +88,7 @@ Run `python launcher\cinder.py --help` for the full list.
 
 `--app-access` applies the patch for Discord's access gate and fails where it isn’t ported. A source
 build leaves the gate alone without it. `install.ps1` turns the patch on in `launcher.json`
-(`"app_access": true`) unless you pass `-Gate Leave`. See [Discord’s access gate](install.md#discords-access-gate).
+(`"app_access": true`) unless you say no or pass `-Gate Leave`, and so does CinderInstaller.exe unless you clear its checkbox. See [Discord’s access gate](install.md#discords-access-gate).
 
 ### Development loop
 
