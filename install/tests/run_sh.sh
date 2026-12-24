@@ -223,6 +223,13 @@ has linux-package-half "Discord has not finished downloading its new app"
 run linux-package-own     linux x86_64  home-linux-package-half 0 --yes --channel stable
 has linux-package-own "download Discord's new desktop app"
 
+# Discord stops a build 14 days after it was made: a release whose tested build has ended installs Discord's newest.
+CINDER_TEST_NOW=$(($(date +%s) + 20 * 86400)); export CINDER_TEST_NOW
+lrun linux-pin-ended      linux x86_64  home-linux-empty      0 --yes
+unset CINDER_TEST_NOW
+has linux-pin-ended "Phoenix 2.0.101652 has ended: not offered"
+has linux-pin-ended "Phoenix build: Latest stable: Phoenix 2.0.101700"
+
 # Paused, and a release now supports the build: the pause goes with the new release's install, not
 # before it (a failed download would leave the old Cinder running unpaused on that build).
 lrun linux-paused-check   linux x86_64  home-linux-paused     0 --check-update

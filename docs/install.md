@@ -84,10 +84,19 @@ after you sign in again if the folder is new. Until then, use the full path, for
 - When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once. `cinder --updates auto` installs
   new ones at the next start without asking, `cinder --updates off` stops looking.
 - `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
-  newer build when the release brings one. A PTB or Canary app moves to the newest build of its own channel, if the
-  release supports it. That copy doesn't update itself, and Cinder doesn't look for new Discord
-  builds in the background. A copy you installed yourself is yours to update. The one from
-  [Discord's own package](#discords-own-linux-package) updates itself, and Cinder goes along.
+  newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
+  build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
+  updates itself, and Cinder goes along.
+- **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
+  From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
+  - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
+    on using Discord, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates auto` it
+    doesn't ask. With `cinder --updates off` it only warns, and you run `cinder --update` yourself. Running the installer
+    again also gets a new one when yours is about to end.
+  - If you unpacked Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
+  - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
+    work with Cinder, your Discord stays as it is. If the new one crashes twice at its start, the old one comes back,
+    as long as that one still connects.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
   downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well, with your
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
@@ -165,7 +174,7 @@ that app may stay behind. Cinder then shows a note once a day: open Discord once
 update itself.
 
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
-downloaded only changes with `cinder --update`, or when you run
+downloaded changes when Cinder [renews it](#update-and-remove), with `cinder --update`, or when you run
 `sh ~/.local/share/cinder/install.sh --check-update` and accept a newer build.
 
 When a compatible Cinder release becomes available, the question changes.
@@ -466,7 +475,8 @@ handler before Cinder the `discord` key is removed.
 `DOWNLOAD_PHOENIX_ALLOWED=1` (`$DownloadPhoenixAllowed` in install.ps1, both at the top). When no Phoenix is installed, with `--channel`, or
 when a Phoenix the script installed is older than the tested pin, the script offers:
 
-1. the tested pin from our manifest (`discord.<os-arch>.pin` with url, size, SHA-256), and
+1. the tested pin from our manifest (`discord.<os-arch>.pin` with url, size, SHA-256). On Linux it comes last when it ends within
+   3 days, and not at all once it has ended (`built` plus 14 days), so a new install then gets Discord's latest stable build. And
 2. Discord's latest build per channel from
    `https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=..&platform=win|linux|osx&arch=x64|arm64`
    (`full.url`, `full.package_sha256`, `full.host_version`; size from a HEAD request).
@@ -630,7 +640,8 @@ Runs from the launchers when a new Discord build appears (Windows: the sign-in w
 `install.ps1 -CheckUpdate -Gui` once per new unbuilt build; Linux: the `cinder` launcher's slow path
 runs `install.sh --check-update --gui` once the installed Discord or Cinder has changed, so not
 for a build Discord only offers; macOS: `cinder_mac.py` before building a new build), or by
-hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
+hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers (not from the Linux
+launcher: there [`linux_discord.py`](updater.md#a-new-discord) looks for new builds).
 
 - Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`; on
   Windows also a build that isn't listed when a [signed patch map](patch-maps.md#installing-from-a-map)
@@ -658,6 +669,9 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   [Windows update setting](updater.md). In the default notification mode, it asks in a
   window while Cinder is paused. Automatic mode installs when Discord with Cinder closes.
   With updates off, use the installer to update manually.
+- Known not to work on Linux (`"status": "bad"`): not supported, also with `unlisted: try`. The background check pauses Cinder for
+  a build in use that has become bad, and lifts that pause when the list takes it back. The list names a build by its version. A Discord that Cinder
+  didn't download only tells the id in its binary, so an entry needs that too (`release`).
 - Known not to work (Windows, `"status": "bad"` in the list): never patched, and that goes before a fitting map, an
   earlier "try it" and an earlier skip. The watcher reads the list every 6 hours for the build in use too: when it
   is bad by now, Cinder is paused for it and says so in a window. No Cinder update ends that pause while its list calls the build bad.
@@ -727,9 +741,11 @@ publishes the releases.
 
 `manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
 size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, builds: {<a.b.c>:
-{status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?}}}}}`. `discord` comes from
+{status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?, built?, release?}}}}}`. `discord` comes from
 `install/compat.json`: add a build there when it is tested (with `url`/`sha256`/`size` from Discord's
-API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run.
+API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run. A Linux build with a `url` also needs `built`, when Discord made it:
+`python3 patcher/linux_discord.py <binary>` prints it and the `release` id. tools/release.py makes no draft when the Linux pin
+stops connecting in less than 5 days.
 
 ## Tests (no system changes)
 
