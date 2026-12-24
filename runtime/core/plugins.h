@@ -5,6 +5,7 @@
 // settings.json under plugins.<name>.<key>; "enabled" is the plugin toggle.
 // Each plugin lives in plugins/<name>/ with its definition in index.ts(x), as in Vencord; native
 // hooks go in native.cpp next to it (NativePatch below). JS plugins register here at startup.
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -59,7 +60,14 @@ struct PluginDef {
     void (*start)() = nullptr;
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
+    std::vector<uint64_t> author_ids;   // the authors' Discord ids, in the order of authors, 0 for none (core/plugin_authors.h)
+    size_t more_authors = 0;   // a user plugin's that authors leaves out
     bool file_name = false;   // a user plugin that has not run yet, or that names none: its name is its file's, which the log must not have
+#if defined(_M_ARM64)
+    // Windows ARM64: why the plugin can't run here (js/cinder.js describe(): unusable, with its
+    // notes), or nullptr. Its card says so and its switch stays off.
+    const char* arm64_off = nullptr;
+#endif
     // One sentence each, from the plugin's `privacy` and `security`: the page shows them under the description.
     std::vector<const char*> privacy, security;
     // Set: a plugin of the user's own, and the line that says nobody at Cinder checked it (core/plugin_notes.h). It
@@ -97,6 +105,9 @@ void cinder_log_native_patches_skipped(const char* why);
 // Whether a plugin has a native side (a NativePatch or a NativeHelper): Cinder's plugin page says
 // when that is off (Windows ARM64).
 bool cinder_plugin_has_native(const std::string& plugin);
+// Sets (why: the reason) or clears (nullptr) a plugin's arm64_off by name: core/js.cpp after the
+// hooks went in (Windows ARM64).
+void cinder_plugin_set_arm64_off(const std::string& plugin, const char* why);
 #endif
 
 // A function a plugin's native.cpp offers to its index.ts, like an export of a Vencord plugin's

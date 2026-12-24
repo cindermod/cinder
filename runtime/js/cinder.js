@@ -206,7 +206,9 @@
     //   and has every plugin's C++.
     // hostInfo().off: what this version of Discord broke, turned off until Cinder is updated
     // (core/broken.h): { plugins: { name: why }, features: { name: why } }. Those features are "missing".
-    let hostInfo = null, listedStates = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map();
+    // hookStates: a desktop core whose hooks into Phoenix come one part at a time (Windows ARM64,
+    // core/js.cpp n_host_info "hookFeatures") says which features that need one run here.
+    let hostInfo = null, listedStates = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map(), hookStates = false;
     const whyMap = v => new Map(v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v).filter(([, why]) => typeof why === "string") : []);
     function deepFreeze(v) {
         if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
@@ -233,6 +235,9 @@
             try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
             featureState["message.cancel"] = on ? "yes" : "no";
         }
+        const hooks = !listedStates && info?.hookFeatures;
+        hookStates = !!hooks && typeof hooks === "object" && !Array.isArray(hooks);
+        if (hookStates) for (const [f, on] of Object.entries(hooks)) if (f in featureState && on !== true) featureState[f] = "no";
     }
     readHost();
     const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
@@ -324,6 +329,9 @@
     function hostUsable(p) {
         if (offPlugins.has(p.name) && !requiredOf(p)) return false;
         if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        // A plugin that protects something (definePlugin({ protects })) must not look as if it did
+        // where one of its ways in is missing (a core whose hooks come part by part): off, with why.
+        if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f))) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
         return !entries.length || entries.some(hostHas);
@@ -350,6 +358,8 @@
         for (const state of ["no", "missing"]) {
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
+        if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f)))
+            lines.push(`Off here: it protects ${p.protects}, and not all of what it needs for that is in on this platform yet`);
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
         // (what a message check doesn't reach, anywhere: MessageEvents "forum posts and slash commands")
         if (p.protects && p.onBeforeMessageSend)
@@ -1100,6 +1110,26 @@
     // (a plugin whose fields can't be read is on as its switch says: it doesn't start, but what it protects is held back)
     const says = f => { try { return !!f(); } catch { return false; } };
     // What a plugin from the user plugins folder says about itself doesn't count.
+    // Vencord's authors: [{ name, id: 123n }], as names and, in the same order, ids as text ("" for none). The id may also be
+    // text. Anything that isn't a Discord id counts as none (as core/plugin_authors.h, which reads them).
+    const plainIds = new Set();
+    const authorsOf = p => {
+        const authors = [p.authors ?? []].flat();
+        const idOf = a => {
+            const id = a && typeof a === "object" ? read(a, "id") : undefined;
+            if (typeof id === "number" && id !== 0 && !plainIds.has(p.name)) {
+                plainIds.add(p.name);
+                console.warn(`plugin ${p.name}: an author's id is a plain number. Those lose digits, so it isn't used. Write it with an n at the end (id: 1234n) or as text (id: "1234")`);
+            }
+            const digits = typeof id === "bigint" || typeof id === "string" ? String(id) : "";
+            return /^[1-9]\d{16,19}$/.test(digits) && BigInt(digits) < 1n << 64n ? digits : "";
+        };
+        const authorIds = authors.map(idOf);
+        return {
+            authors: authors.map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+            ...(authorIds.some(Boolean) ? { authorIds } : {}),
+        };
+    };
     const requiredOf = p => !fromUser.has(p.name) && says(() => p.required), onByDefault = p => !fromUser.has(p.name) && says(() => p.enabledByDefault);
     const isEnabled = p => requiredOf(p) || (N.pluginEnabled(p.name, onByDefault(p)) && !says(() => !hostUsable(p)));
 
@@ -2600,6 +2630,12 @@
             addStandIns();
             globalThis.__cinder.sync();
         },
+        // The same without starting or stopping anything: for a core that reads hostInfo again
+        // just before it starts the plugins itself (Windows ARM64, once its hooks are in).
+        hostReread() {
+            readHost();
+            addStandIns();
+        },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
@@ -2657,7 +2693,7 @@
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
                 description: String(p.description ?? ""),
-                authors: [p.authors ?? []].flat().map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+                ...authorsOf(p),
                 ...saysOf(p),
                 enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
                 required: requiredOf(p),
