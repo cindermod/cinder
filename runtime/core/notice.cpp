@@ -31,6 +31,7 @@
 #include "core/seh.h"
 #include <intrin.h>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -50,6 +51,14 @@ using Get = uint64_t (*)(void* out, uint64_t a, uint64_t b, void* app);
 using Set = void (*)(uint64_t a, uint64_t b, ShownNotice* v, void* app);
 using Clear = void (*)(const uint64_t* sel, uint8_t flag, void* app);
 using Clone = void (*)(RString* out, const RString* src);
+#ifdef __linux__
+// String::clone there: Phoenix's allocator is malloc (core/symbols.cpp), so a String of ours is one of its own.
+void clone_malloc(RString* out, const RString* src) {
+    void* p = src->len ? malloc(src->len) : nullptr;
+    if (p) memcpy(p, src->ptr, src->len);
+    *out = p ? RString{src->len, (const uint8_t*)p, src->len} : RString{0, (const uint8_t*)1, 0};
+}
+#endif
 using New = void* (*)(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label);
 using Click = void (*)(void* self, void* event, void* window, void* app);
 
@@ -267,7 +276,11 @@ bool notice_install(uint8_t* exe) {
     uint8_t* get = cinder_symbol_opt("shown_notice_get");
     g_set = (Set)cinder_symbol_opt("shown_notice_set");
     g_clear = (Clear)cinder_symbol_opt("shown_notice_clear");
+#ifdef __linux__
+    g_clone = clone_malloc;
+#else
     g_clone = (Clone)cinder_symbol_opt("string_clone");
+#endif
     uint8_t* mnew = cinder_symbol_opt("message_notice_new");
     uint8_t* dismiss = cinder_symbol_opt("shown_notice_dismiss_click");
     if (!get || !g_set || !g_clear || !g_clone || !dismiss) {

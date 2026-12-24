@@ -36,7 +36,7 @@ GROUPS = [
         ("gateway_on_message", "wlm", "wl"),
         ("gateway_decode_text", "wlm", "wl"),
         ("gateway_poll", "wlm", "wl"),
-        ("gateway_ws_next", "wm", "w"),
+        ("gateway_ws_next", "wlm", "w"),
         ("gateway_utf8_got", "l", "l"),
         ("gateway_utf8_ret_a", "l", "l"),
         ("gateway_utf8_ret_b", "l", "l"),
@@ -217,13 +217,13 @@ GROUPS = [
         ("role_text_color", "wm", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
-        ("shown_notice_get", "wm", ""),
-        ("shown_notice_set", "wm", ""),
-        ("shown_notice_clear", "wm", ""),
+        ("shown_notice_get", "wlm", ""),
+        ("shown_notice_set", "wlm", ""),
+        ("shown_notice_clear", "wlm", ""),
         ("shown_notice_dismiss", "m", ""),
-        ("shown_notice_dismiss_click", "w", ""),
-        ("shown_notice_render_ret", "wm", ""),         # a return address, not a function
-        ("message_notice_new", "wm", ""),
+        ("shown_notice_dismiss_click", "wl", ""),
+        ("shown_notice_render_ret", "wlm", ""),         # a return address, not a function
+        ("message_notice_new", "wlm", ""),
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [
@@ -370,6 +370,13 @@ LINUX_RUST_ONLY = (
     "click_msg_reply_handler",
     "chat_pane_type_id",
     "tokio_enter",
+    "gateway_ws_next",
+    "shown_notice_get",
+    "shown_notice_set",
+    "shown_notice_clear",
+    "shown_notice_dismiss_click",
+    "shown_notice_render_ret",
+    "message_notice_new",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -379,6 +386,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "ws_message_tag",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

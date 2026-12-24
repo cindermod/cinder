@@ -16,7 +16,7 @@ export const FEATURE_SYMBOLS = {
     "gateway.inject": ["gateway_on_message", "gateway_decode_text"],
     "gateway.send": ["ws_buffer_frame_a", "ws_buffer_frame_b"],
     "toast": ["toast_show", "theme_current"],
-    "notice": ["shown_notice_get", "shown_notice_set", "shown_notice_clear", "string_clone"],
+    "notice": ["shown_notice_get", "shown_notice_set", "shown_notice_clear", "message_notice_new"],
     "modal": ["workspace_lookup", "smol_str_new", "window_request_frame"],
     "menu.message": ["message_menu_entry_item", "message_menu_collect"],
     "menu.user": ["menu_user_build", "menu_user_collect"],

@@ -607,7 +607,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
             {
                 g_exe_lo = exe; g_exe_hi = cinder_exe_end();
                 g_gw_poll = cinder_symbol("gateway_poll");
-                // Linux has no gateway_ws_next (inlined): ask for the tag only where it is hooked.
+                // A map without gateway_ws_next has no tag either: ask for it only where the poll is hooked.
                 int64_t tag = g_gw_poll && cinder_symbol_opt("gateway_ws_next") ? cinder_field("ws_message_tag", 26) : kNoField;
                 if (tag != kNoField) g_ws_message = tag;
                 if (tag == kNoField ||

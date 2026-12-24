@@ -11,6 +11,7 @@ pub mod modal;
 pub mod native;
 pub mod navmenus;
 pub mod net;
+pub mod notice;
 pub mod rest;
 pub mod settings;
 pub mod sites;
@@ -154,6 +155,13 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("click_msg_reply_handler", "menus", clicks::symbol),
     ("chat_pane_type_id", "menus", clicks::symbol),
     ("tokio_enter", "net", rest::symbol),
+    ("gateway_ws_next", "gateway", gateway::symbol),
+    ("shown_notice_get", "notice", notice::symbol),
+    ("shown_notice_set", "notice", notice::symbol),
+    ("shown_notice_clear", "notice", notice::symbol),
+    ("shown_notice_dismiss_click", "notice", notice::symbol),
+    ("shown_notice_render_ret", "notice", notice::symbol),
+    ("message_notice_new", "notice", notice::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -179,6 +187,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (gateway::ws_fields, Some("gateway")),    // ws_message_tag
 ];
 
 pub struct Found {
@@ -525,11 +534,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_122() {
+    fn symbols_are_unique_and_129() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 122);
+        assert_eq!(n.len(), 129);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 122);
+        assert_eq!(n.len(), 129);
     }
 }
