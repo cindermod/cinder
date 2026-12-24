@@ -21,9 +21,11 @@ const seen = () => { last = up.at(-1)?.id ?? last; return texts(); };
 
 as("Alpha", { message: "before a sign-in" });
 check("a plugin's, nobody known to be signed in: for one account, not known which", seen(), [["before a sign-in", "0"]]);
+C.noticeEvent(last, "hidden");
 ready("100000000000000001");
 await wait();
 check("the first sign-in: it stays", [cleared.length, noticesQueue.length], [0, 0]);
+check("... asked for again, for that account now, as the bar it was in may be gone", seen(), [["before a sign-in", "100000000000000001"]]);
 close();
 as("Alpha", { message: "Bob removed you" });
 as("Alpha", { message: "Carol removed you" });
@@ -67,6 +69,49 @@ check("Discord wouldn't keep it: not closed by the user, and the next one comes"
 close();
 check("closed by the user", closed, 1);
 
+// ---- no bar: a toast that nobody can click or close
+{
+    const show = globalThis.__native.noticeShow, toast = globalThis.__native.toast, how = [];
+    globalThis.__native.noticeShow = () => false;
+    globalThis.__native.toast = () => true;
+    as("Alpha", { message: "toast", toast: true, onClosed: () => how.push("closed"), onToast: () => how.push("toast") });
+    check("a toast is not a notice the user closed", how, ["toast"]);
+    globalThis.__native.noticeShow = show;
+    globalThis.__native.toast = toast;
+}
+
+// ---- a notice of an account that isn't up
+cleared.length = 0;
+let pressed = 0, shut = 0;
+as("Alpha", { message: "hidden", buttonText: "OK", callback: ({ dismiss }) => { pressed++; dismiss(); } });
+seen();
+const away = last;
+as("Beta", { message: "update", everyAccount: true });
+C.noticeEvent(away, "hidden");
+check("its account isn't up: it isn't taken back, and the next one doesn't wait for it", [cleared, seen()], [[], [["update", null]]]);
+C.noticeEvent(away, "button");
+await wait();
+check("its account is back: its button works, and the other one stays", [pressed, cleared, seen()], [1, [away], []]);
+close();
+as("Alpha", { message: "hidden and closed", onClosed: () => shut++ });
+seen();
+const back = last;
+C.noticeEvent(back, "hidden");
+as("Beta", { message: "next", everyAccount: true });
+C.noticeEvent(back, "close");
+C.noticeEvent(back, "close");
+check("closed when its account is back: once, and the other one stays", [shut, seen().map(t => t[0])], [1, ["next"]]);
+close();
+cleared.length = 0;
+as("Alpha", { message: "hidden too" });
+seen();
+C.noticeEvent(last, "hidden");
+ready("100000000000000001");
+await wait();
+check("somebody else signs in: a hidden one goes too", cleared, [last]);
+ready("100000000000000002");
+await wait();
+
 // Back to the first account by a resume, without a READY
 as("Alpha", { message: "about the second" });
 seen();
@@ -77,6 +122,37 @@ await wait();
 as("Alpha", { message: "about the first" });
 check("another account resumes: the old notice goes, a new one is the resumed account's", [cleared.length, seen()], [1, [["about the first", "100000000000000001"]]]);
 close();
+
+// The bar turns out to be one Cinder can't use (another design of Discord's): each notice again as a notification, once
+{
+    cleared.length = 0;
+    const said = [];
+    let shown = 0;
+    const { noticeShow, notify } = globalThis.__native;
+    as("Beta", { message: "in the bar", buttonText: "Open", onShown: () => shown++ });
+    as("Beta", { message: "waits" });
+    seen();
+    globalThis.__native.noticeShow = () => false;
+    globalThis.__native.notify = (...a) => { said.push(a.find(x => /bar|waits/.test(String(x)))); return true; };
+    C.noticeEvent(last, "off");
+    await wait();
+    check("... as notifications, in order", [said, shown, noticesQueue.length], [["in the bar (click: Open)", "waits"], 1, 0]);
+    // One whose account isn't up and one that is in front: Discord's thread says it of both, each comes once and none is lost
+    Object.assign(globalThis.__native, { noticeShow });
+    said.length = 0;
+    as("Beta", { message: "away from the bar" });
+    seen();
+    const away = last;
+    C.noticeEvent(away, "hidden");
+    as("Beta", { message: "in front of the bar", everyAccount: true });
+    as("Beta", { message: "waits too" });
+    seen();
+    globalThis.__native.noticeShow = () => false;
+    for (const id of [away, last, away, last]) C.noticeEvent(id, "off");
+    await wait();
+    check("... also a hidden one beside the one in front", [said, noticesQueue.length], [["away from the bar", "in front of the bar", "waits too"], 0]);
+    Object.assign(globalThis.__native, { noticeShow, notify });
+}
 
 // A plugin that doesn't run
 cleared.length = 0;

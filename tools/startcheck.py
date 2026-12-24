@@ -42,7 +42,7 @@ LINES = {
                     ("injection off", "outgoing rewrites off", "no instant delivery", "instant delivery off")),
         "modals": (("modal: ready",), ("modals off",)),
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
-        "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF + ("settings pages and plugin modals off",)),
+        "pages": (("native page: ready", "hook settings_page_dispatch|hook settings_page_dispatch_closure"), PAGES_OFF + ("settings pages and plugin modals off",)),
         "plugins": (("native page: ready",), PAGES_OFF + ("settings pages and plugin modals off",) + ("no text fields", "text options read-only")),
         "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
         "text": (hooks("text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs")
@@ -87,7 +87,7 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
 # line says that they didn't go in.
 IN_GROUPS = {"win": {
     "toasts": ("theme_current",),
-    "notices": ("shown_notice_get", "shown_notice_dismiss_click", "message_notice_new"),
+    "notices": ("shown_notice_get", "shown_notice_dismiss_click", "message_notice_new", "global_banner_new"),
     "modals": ("workspace_lookup",),
     "version": ("ui_site_settings_footer",),
     "menu": ("message_menu_item", "message_menu_entry_item"),

@@ -84,6 +84,7 @@ GROUPS = [
         ("settings_page_visible", "wlm", "l"),
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
+        ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -225,7 +226,7 @@ GROUPS = [
         ("shown_notice_dismiss_click", "w", ""),
         ("shown_notice_render_ret", "wm", ""),         # a return address, not a function
         ("message_notice_new", "wm", ""),
-        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one; no runtime lookup yet
+        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [

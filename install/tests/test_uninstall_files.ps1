@@ -109,9 +109,13 @@ try {
     Check 'the names of Cinder''s files' (($yes | Where-Object { -not (Is-CinderName $_ $CinderFiles) }) -join ' ') ''
     Check 'no name of somebody else''s' (($no | Where-Object { Is-CinderName $_ ($CinderFiles + $CinderData) }) -join ' ') ''
     $yes = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-1700000000123-0', 'settings.json.damaged-1700000000123-7', 'settings.json.damaged-1700000000123-99',
-        'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'user-plugins.json', 'user-plugins.json.tmp', 'datastore.json.bad-1700000000', 'vpcore.log.1', 'launcher.log.1'
+        'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'user-plugins.json', 'user-plugins.json.tmp', 'datastore.json.bad-1700000000', 'vpcore.log.1', 'launcher.log.1',
+        'import-vencord.read.json', 'cinder-settings-before-import-1700000000.json', 'cinder-settings-before-import-1700000000-12.json',
+        'cinder-settings-before-import-1700000000.json.tmp', 'cinder-settings-before-import-1700000000-12.json.tmp'
     $no = 'user-plugins.json.bak', 'user-plugins.json.mine', 'my user-plugins.json', 'settings.json.bak', 'settings.json.mine', 'settings.json.damaged-mine', 'settings.json.damaged-1700000000-0', 'settings.json.damaged-1700000000123-07',
-        'settings.json.damaged-1700000000123-100', 'settings.json.damaged-1700000000123-0.txt', 'settings.json.last-good.json.mine', 'datastore.json.bad-mine', 'datastore.json.bad-17000000001', 'msglog.jsonl.mine', 'vpcore.log.mine', 'vpcore.log.10'
+        'settings.json.damaged-1700000000123-100', 'settings.json.damaged-1700000000123-0.txt', 'settings.json.last-good.json.mine', 'datastore.json.bad-mine', 'datastore.json.bad-17000000001', 'msglog.jsonl.mine', 'vpcore.log.mine', 'vpcore.log.10',
+        'cinder-settings-before-import-mine.json', 'cinder-settings-before-import-1700000000.json.bak', 'cinder-settings-before-import-1700000000-100.json',
+        'cinder-settings-before-import-mine.json.tmp', 'cinder-settings-before-import-1700000000.json.tmp.bak', 'cinder-settings-before-import-1700000000-100.json.tmp', 'cinder-settings-before-import-1700000000.tmp'
     Check 'the names of the settings' (($yes | Where-Object { -not (Is-CinderName $_ $CinderData) }) -join ' ') ''
     Check 'and no copy somebody made of them' (($no | Where-Object { Is-CinderName $_ ($CinderFiles + $CinderData) }) -join ' ') ''
     Run 'stable' $false
