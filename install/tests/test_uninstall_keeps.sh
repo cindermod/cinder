@@ -149,7 +149,7 @@ SHIM
 
    case="the rest of an app, and a file of the user's in it"; home_with rest; rm "$d/app/patcher/linux.py"
    : >"$d/app/patcher/keep.py"; : >"$d/app/libcinder.so"; printf 'mine\n' >"$d/app/notes.txt"
-   uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log | sort | tr '\n' ' ')" = "./.cinder-folder ./app/notes.txt " ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place, and the folder is still known"
+   uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log | LC_ALL=C sort | tr '\n' ' ')" = "./.cinder-folder ./app/notes.txt " ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place, and the folder is still known"
    says "Cinder did not put it there: app/notes.txt"
    uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: uninstalled again, it isn't refused"; says "Nothing to do"
 
