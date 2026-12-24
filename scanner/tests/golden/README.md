@@ -12,12 +12,21 @@ first 12 hex digits of the binary's sha256).
 |---|---|---|---|
 | linux-3eca16cabb13.json | stable 2.0.101686 (DiscordPhoenixPatcher build) | 3eca16cabb136b755d6d1ccbb3e312e0aa5070b6d3418a464cc1ac312970fa6e | 0.16.0+8c0e837 |
 | linux-e2779f8468c8.json | stable 2.0.101989 (DiscordPhoenixPatcher build) | e2779f8468c803d68079e3d3eab37e5bf5f9c99a1d798cc6db587c1039d63a91 | 0.16.0+8c0e837 |
+| linux-e87f9309f5ad.json | stable 2.0.101989 (Discord's own build) | e87f9309f5ada694d488dfe31518fec4163c4619ed53185dbecbe50dd0cdf382 | none: `cinder-scan`'s own |
+| linux-3c7b1c35f689.json | stable 2.0.102170 (Discord's own build) | 3c7b1c35f6898e472693a84e2f1999e67b7ea7b2eec00a4b7e053dcbd0216fa6 | none: `cinder-scan`'s own |
 | osx-x64-5514f334428d.json | stable 2.0.101989 (Discord's Intel Mac build) | 5514f334428d9c0abd88d1f89b5b00f452cf4ad736265136fe54f6bf6079f9df | see below |
 
 The Intel Mac map is `cinder-scan`'s own. The Python finders wrote the same one from #247's
 `MachOX64Image` with its `base` set to 0. Since then `click_hitbox_is_hovered` has moved to the
 function main's corrected finder picks: the same code as on Linux. It has 22 of the Linux map's 87 symbols: the finders know
 the Linux build's code, and the Mac build is compiled differently.
+
+The maps of Discord's own Linux builds are `cinder-scan`'s, all 222 symbols and 75 fields. Every new
+finder was read against the disassembly and its hook was tried in the running client
+(docs/live-checks.md). The two DiscordPhoenixPatcher maps have none of the symbols that came after
+their 120: those binaries were not at hand to scan again, so `golden.sh` and `rust_only` name them as
+appeared there. The 120 of linux-e2779f8468c8.json are at the same addresses as in the stock 2.0.101989.
+Add the rest from a real scan of those binaries, not from the stock map.
 
 One entry was corrected by hand: `ui_select_option_new_str` in linux-e2779f8468c8.json. Both scans had
 picked the constructor's twin that takes the label as a SharedString, because it is called most often

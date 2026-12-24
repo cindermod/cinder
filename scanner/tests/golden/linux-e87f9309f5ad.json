@@ -1,0 +1,970 @@
+{
+  "version": "linux-e87f9309f5ad",
+  "symbols": {
+    "gateway_peek": {
+      "rva": 415604464,
+      "head": "554157415641554154534883ec484989"
+    },
+    "gateway_parse_a": {
+      "rva": 415605456,
+      "head": "554157415641554154534881ec980000"
+    },
+    "gateway_decode": {
+      "rva": 415637408,
+      "head": "554157415641554154534881eca80300"
+    },
+    "gateway_utf8_got": {
+      "rva": 458738160,
+      "head": "70b5b01a0000000077a1051400000000"
+    },
+    "gateway_utf8_ret_a": {
+      "rva": 415605487,
+      "head": "837c2408010f849b0100004c8b742410"
+    },
+    "gateway_utf8_ret_b": {
+      "rva": 415638047,
+      "head": "83bc2420020000010f8443020000488b"
+    },
+    "gateway_decode_text": {
+      "rva": 415635888,
+      "head": "534883ec404889fb48894c2430c64424"
+    },
+    "gateway_on_message": {
+      "rva": 415647696,
+      "head": "4157415641554154534881ece0000000"
+    },
+    "gateway_poll": {
+      "rva": 396790608,
+      "head": "554157415641554154534881eca80500"
+    },
+    "icon_names": {
+      "rva": 29415865,
+      "head": "4163636573736962696c697479204163"
+    },
+    "settings_page_title": {
+      "rva": 335554508,
+      "head": "534883ec204889fb400fb6c6488d0dc9"
+    },
+    "settings_page_visible": {
+      "rva": 335556382,
+      "head": "48b900000000000000014889f048c1e8"
+    },
+    "settings_category_header": {
+      "rva": 185552643,
+      "head": "534883ec304889fb488d46084883c708"
+    },
+    "settings_page_icons": {
+      "rva": 26707616,
+      "head": "93029302320267007901320279004901"
+    },
+    "settings_page_dispatch": {
+      "rva": 184435857,
+      "head": "554157415641554154534881ec480200"
+    },
+    "settings_page_changed": {
+      "rva": 185188533,
+      "head": "554157415641554154534881ec580800"
+    },
+    "ui_div": {
+      "rva": 376550304,
+      "head": "4156534881ec180500004889fb666666"
+    },
+    "ui_flex": {
+      "rva": 376832288,
+      "head": "415653504889f34989fe488b064885c0"
+    },
+    "ui_flex_col": {
+      "rva": 376833088,
+      "head": "415653504889f34989fe488b064885c0"
+    },
+    "ui_gap": {
+      "rva": 356482704,
+      "head": "41565350f30f114424044889f34989fe"
+    },
+    "ui_spacing": {
+      "rva": 371713919,
+      "head": "50400fb6c7f30f2ac0f30f1144240464"
+    },
+    "ui_child_div": {
+      "rva": 375132112,
+      "head": "4156534883ec484889f34989fe488d7c"
+    },
+    "ui_child_str": {
+      "rva": 375132224,
+      "head": "4156534883ec484889f34989fe488d7c"
+    },
+    "ui_div_into_any": {
+      "rva": 374312048,
+      "head": "5541574156534881ec380100004989f7"
+    },
+    "ui_items_center": {
+      "rva": 360209456,
+      "head": "415653504889f34989fe4889f7ff1595"
+    },
+    "ui_child_any": {
+      "rva": 371403136,
+      "head": "4156534883ec484889f34989fe488d7c"
+    },
+    "ui_switch_new": {
+      "rva": 310342159,
+      "head": "554156534881ec1004000089cd4889fb"
+    },
+    "ui_switch_inner_label": {
+      "rva": 345618880,
+      "head": "4157415641554154534989d44889f349"
+    },
+    "ui_switch_inner_description": {
+      "rva": 310078377,
+      "head": "41574156415453504989d74889f34989"
+    },
+    "ui_switch_row": {
+      "rva": 184383662,
+      "head": "41574156534881ecf00200004889f349"
+    },
+    "ui_button_new": {
+      "rva": 345235290,
+      "head": "4889f8488b79104889b8f00100000f10"
+    },
+    "ui_child_button": {
+      "rva": 348254992,
+      "head": "4156534883ec484889f34989fe488d05"
+    },
+    "ui_select_new": {
+      "rva": 310179157,
+      "head": "554156534881ec100400004889fbc644"
+    },
+    "ui_select_label": {
+      "rva": 310181456,
+      "head": "41574156415453504989d74889f34989"
+    },
+    "ui_select_value": {
+      "rva": 310181837,
+      "head": "554156534883ec204889f34989fe408a"
+    },
+    "ui_select_options": {
+      "rva": 310182325,
+      "head": "4156534883ec284889f34989fe488b02"
+    },
+    "ui_select_option_new_str": {
+      "rva": 310149936,
+      "head": "415741564154534883ec384d89c64989"
+    },
+    "ui_select_into_any": {
+      "rva": 354289136,
+      "head": "534881ece00700004889fb488d7c2418"
+    },
+    "ui_child_text_input": {
+      "rva": 321038765,
+      "head": "4156534883ec484889f34989fe488d05"
+    },
+    "ui_text_input_new": {
+      "rva": 349833232,
+      "head": "534889fb4881c798020000ff15afd87a"
+    },
+    "ui_text_input_placeholder": {
+      "rva": 290308696,
+      "head": "41574156415453504989d74889f34989"
+    },
+    "ui_field_state_new": {
+      "rva": 255848124,
+      "head": "554157415641554154534881ec780200"
+    },
+    "ui_field_state_text": {
+      "rva": 357446128,
+      "head": "4157415641554154534883ec504889fb"
+    },
+    "ui_entity_map_get": {
+      "rva": 375623024,
+      "head": "5541565348837f4800757589d589f349"
+    },
+    "ui_field_set_value_call": {
+      "rva": 234807134,
+      "head": "41574156534883ec704989cf488b0748"
+    },
+    "ui_update_entity": {
+      "rva": 376012800,
+      "head": "554157415641554154534883ec684d89"
+    },
+    "ui_app_notify": {
+      "rva": 376055168,
+      "head": "554157415641554154534881ecc80000"
+    },
+    "theme_current": {
+      "rva": 355033552,
+      "head": "554157415641554154534883ec58f30f"
+    },
+    "theme_resolve": {
+      "rva": 358235008,
+      "head": "554157415641554154534881ecd80000"
+    },
+    "theme_rebuild_derived": {
+      "rva": 358646192,
+      "head": "554157415641554154534881ec380100"
+    },
+    "app_refresh_windows": {
+      "rva": 376007184,
+      "head": "534883ec404889fb66c704240200488b"
+    },
+    "theme_builtin": {
+      "rva": 371717689,
+      "head": "5389fb8b05ae116b0585c075160fb6c3"
+    },
+    "theme_tokens_json": {
+      "rva": 99934749,
+      "head": "7b0a2020226e616d65223a20224d616e"
+    },
+    "modal_open": {
+      "rva": 267165376,
+      "head": "4883ec684c8b56104889e04c8950100f"
+    },
+    "modal_close": {
+      "rva": 267159231,
+      "head": "4889d04889f24889ce4889c1ff25276d"
+    },
+    "modal_opts_vtable_lea": {
+      "rva": 183884852,
+      "head": "4c8d056d5bbc0fb9010000004c89ff4d"
+    },
+    "workspace_lookup": {
+      "rva": 299930157,
+      "head": "4156534883ec484889fb4989e64c89f7"
+    },
+    "smol_str_new": {
+      "rva": 376849014,
+      "head": "4157415641554154534883ec204989d6"
+    },
+    "window_request_frame": {
+      "rva": 375304304,
+      "head": "554157415641554154534881ecc80100"
+    },
+    "scroll_handle_new": {
+      "rva": 376125168,
+      "head": "41574156534883ec10ff1589a4e904bf"
+    },
+    "crash_reports_gate_branch": {
+      "rva": 337476476,
+      "head": "0f84de00000041807e78007450488d7c"
+    },
+    "crash_reports_gate_branch_2": {
+      "rva": 337476678,
+      "head": "74188038310f8531ffffff48bf000000"
+    },
+    "ui_site_rail_item": {
+      "rva": 212368638,
+      "head": "554157415641554154534881ecd80a00"
+    },
+    "ui_site_typing": {
+      "rva": 244595034,
+      "head": "554157415641554154534881ec980b00"
+    },
+    "ui_site_chatbar_gift": {
+      "rva": 204553631,
+      "head": "554157415641554154534881ec380c00"
+    },
+    "ui_site_chatbar_gif": {
+      "rva": 220006516,
+      "head": "554157415641554154534881ec680f00"
+    },
+    "ui_site_chatbar_emoji": {
+      "rva": 220008542,
+      "head": "554157415641554154534881ec001000"
+    },
+    "ui_site_chatbar_sticker": {
+      "rva": 220011097,
+      "head": "415741564154534881ec480e00004889"
+    },
+    "ui_site_chatbar_apps": {
+      "rva": 236014796,
+      "head": "4157415641554154534881ec400e0000"
+    },
+    "ui_site_chatbar_send": {
+      "rva": 245121978,
+      "head": "554157415641554154534881ec180c00"
+    },
+    "ui_site_settings_footer": {
+      "rva": 266692251,
+      "head": "554157415641554154534881ec001000"
+    },
+    "footer_copy_text": {
+      "rva": 382001304,
+      "head": "41574156534883ec404989f64889fb48"
+    },
+    "footer_version_child_call": {
+      "rva": 266694415,
+      "head": "ff154323700b488b842438020000488d"
+    },
+    "footer_version_child": {
+      "rva": 335136245,
+      "head": "4156534883ec484889f34989fe4889e7"
+    },
+    "footer_text_new": {
+      "rva": 310208591,
+      "head": "55415741564154534881ecd002000048"
+    },
+    "footer_text_into_any": {
+      "rva": 359772048,
+      "head": "534881ec900600004889fb488d7c2418"
+    },
+    "click_hitbox_is_hovered": {
+      "rva": 376123952,
+      "head": "488b0f83be201d000001750bb0014839"
+    },
+    "paint_line": {
+      "rva": 374377744,
+      "head": "554157415641554154534881ecd80400"
+    },
+    "text_align_x": {
+      "rva": 376477856,
+      "head": "55415741564155415453504d85c00f84"
+    },
+    "rich_text_glyph_runs": {
+      "rva": 349819808,
+      "head": "554157415641554154534881ec080100"
+    },
+    "paint_svg": {
+      "rva": 376393056,
+      "head": "4881ec980000000f288424a0000000c7"
+    },
+    "bytes_static_clone": {
+      "rva": 441401192,
+      "head": "4889f84889570848894f1048c7471800"
+    },
+    "ws_buffer_frame_a": {
+      "rva": 318355961,
+      "head": "415741564154534883ec584989ce4989"
+    },
+    "ws_buffer_frame_b": {
+      "rva": 415774241,
+      "head": "415741564154534883ec584989ce4989"
+    },
+    "rest_encode_body": {
+      "rva": 419170937,
+      "head": "41574156534881ec200100004989d648"
+    },
+    "rest_future_poll": {
+      "rva": 418626246,
+      "head": "554157415641554154534881ec380700"
+    },
+    "rest_future_drop": {
+      "rva": 416074126,
+      "head": "0fb687081f000085c0740e83f8037526"
+    },
+    "message_menu_entry_item": {
+      "rva": 246353427,
+      "head": "554157415641554154534881ecd80900"
+    },
+    "message_menu_collect": {
+      "rva": 245790848,
+      "head": "554157415641554154534881ec780400"
+    },
+    "menu_user_build": {
+      "rva": 198722743,
+      "head": "554157415641554154534881ecd80200"
+    },
+    "menu_user_collect": {
+      "rva": 334927356,
+      "head": "554157415641554154534881ec880400"
+    },
+    "menu_user_kind_build": {
+      "rva": 198710446,
+      "head": "554157415641554154534881ecb80b00"
+    },
+    "menu_user_build_guild": {
+      "rva": 198724116,
+      "head": "554157415641554154534881ec580700"
+    },
+    "menu_user_build_members": {
+      "rva": 198589318,
+      "head": "554157415641554154534881ece80800"
+    },
+    "menu_channel_build": {
+      "rva": 230167962,
+      "head": "554157415641554154534881ec001000"
+    },
+    "menu_gdm_build": {
+      "rva": 216009862,
+      "head": "554157415641554154534881ec001000"
+    },
+    "menu_finish": {
+      "rva": 297778886,
+      "head": "554157415641554154534881ec880400"
+    },
+    "menu_items_grow": {
+      "rva": 299524000,
+      "head": "50488b37ba01000000b90800000041b8"
+    },
+    "menu_item_new_inner": {
+      "rva": 229706951,
+      "head": "4156534881ecf80100004d89c64889fb"
+    },
+    "menu_profile_actions_build": {
+      "rva": 198590186,
+      "head": "554157415641554154534881ecc80600"
+    },
+    "menu_guild_build": {
+      "rva": 271272130,
+      "head": "554157415641554154534881ec001000"
+    },
+    "menu_guild_finish": {
+      "rva": 271267927,
+      "head": "554157415641554154534881ec480e00"
+    },
+    "menu_guild_click": {
+      "rva": 271268531,
+      "head": "554157415641554154534881ecd80200"
+    },
+    "menu_guild_item_new": {
+      "rva": 339010415,
+      "head": "4156534883ec184989ce4889fb4889e7"
+    },
+    "menu_guild_items_grow": {
+      "rva": 275823424,
+      "head": "50488b37ba01000000b90800000041b8"
+    },
+    "menu_search_result_build": {
+      "rva": 191114137,
+      "head": "554157415641554154534881ec380a00"
+    },
+    "menu_role_item": {
+      "rva": 195856306,
+      "head": "4157415641554154534881ec80000000"
+    },
+    "menu_role_open": {
+      "rva": 196076738,
+      "head": "554157415641554154534883ec684989"
+    },
+    "context_menu_open": {
+      "rva": 267159453,
+      "head": "4883ec484c8d442408f3410f1100f341"
+    },
+    "menu_emoji_build": {
+      "rva": 283849249,
+      "head": "554157415641554154534881ec780400"
+    },
+    "menu_chain_item_new": {
+      "rva": 338892863,
+      "head": "534889fb4883c738ff150bbe270731c0"
+    },
+    "menu_chain_icon": {
+      "rva": 350262608,
+      "head": "4156534883ec784889f34989fe488b46"
+    },
+    "menu_chain_set_click": {
+      "rva": 283492229,
+      "head": "4157415641554154534883ec104989d4"
+    },
+    "menu_chain_push": {
+      "rva": 338896537,
+      "head": "4157415641554154534881ecf0000000"
+    },
+    "menu_chain_alloc": {
+      "rva": 266223942,
+      "head": "415653504989f64889fb488b35e991b6"
+    },
+    "toast_show": {
+      "rva": 334859066,
+      "head": "415741564154534881ec9800000089cb"
+    },
+    "click_row_render": {
+      "rva": 246868818,
+      "head": "554157415641554154534881ec001000"
+    },
+    "click_msg_edit_handler": {
+      "rva": 241099877,
+      "head": "4157415641554154534883ec704989ce"
+    },
+    "click_msg_reply_handler": {
+      "rva": 241100197,
+      "head": "4157415641554154534883ec704989ce"
+    },
+    "chat_pane_type_id": {
+      "rva": 24436592,
+      "head": "51751a8762997a934c88fddf598759c3"
+    },
+    "tokio_enter": {
+      "rva": 432093254,
+      "head": "415741564154534883ec184989f64889"
+    },
+    "submit_classify": {
+      "rva": 389612520,
+      "head": "554157415641554154534883ec284c89"
+    },
+    "autocomplete_enter": {
+      "rva": 336259312,
+      "head": "554157415641554154534883ec584889"
+    },
+    "entity_read_rich_text": {
+      "rva": 189549101,
+      "head": "4156534883ec18488d46288b378b5704"
+    },
+    "rich_text_set_text": {
+      "rva": 240979132,
+      "head": "554157415641554154534883ec684889"
+    },
+    "entity_handle_clone": {
+      "rva": 375717392,
+      "head": "f20f1006488b46084883f8ff7407f048"
+    },
+    "entity_weak_drop": {
+      "rva": 204538144,
+      "head": "488b3f4883ffff7417f048ff4f087510"
+    },
+    "picker_enter": {
+      "rva": 245549756,
+      "head": "415741564154534881ec780300004889"
+    },
+    "picker_move": {
+      "rva": 245547946,
+      "head": "554157415641554154534883ec2883bf"
+    },
+    "composer_sticker_draft": {
+      "rva": 281713006,
+      "head": "554157415641554154534883ec284c89"
+    },
+    "char_counter_props": {
+      "rva": 283225370,
+      "head": "554157415641554154534883ec284989"
+    },
+    "char_counter_render": {
+      "rva": 283012478,
+      "head": "554157415641554154534881ecf80200"
+    },
+    "char_counter_number_call": {
+      "rva": 283012686,
+      "head": "ff156472760a488b8424200100004889"
+    },
+    "emoji_query": {
+      "rva": 405534950,
+      "head": "554157415641554154534883ec684c89"
+    },
+    "emoji_search": {
+      "rva": 405548846,
+      "head": "554157415641554154534881ec780200"
+    },
+    "emoji_rows_drop": {
+      "rva": 405369653,
+      "head": "41574156534885f674244889fb41bf01"
+    },
+    "masked_link_paste": {
+      "rva": 425763152,
+      "head": "41574156534881ec800000004989d649"
+    },
+    "deep_link_open": {
+      "rva": 299794974,
+      "head": "415741564154534883ec784889d34989"
+    },
+    "gif_picker_chat_pick": {
+      "rva": 245614684,
+      "head": "554157415641554154534881ec780d00"
+    },
+    "paint_image": {
+      "rva": 376254064,
+      "head": "554157415641554154534881ec680300"
+    },
+    "msg_text_build": {
+      "rva": 287375427,
+      "head": "554157415641554154534881ec380100"
+    },
+    "ui_node_new_node": {
+      "rva": 269529536,
+      "head": "ff25da9c440b415741564154534883ec"
+    },
+    "ui_node_add_cached": {
+      "rva": 334168535,
+      "head": "4156534881ec980100004989fe48897c"
+    },
+    "ui_node_keyed_element": {
+      "rva": 290743881,
+      "head": "4157415641554154534881ec60010000"
+    },
+    "composer_plus_clicked": {
+      "rva": 245674432,
+      "head": "4157415641554154534881ec80000000"
+    },
+    "chat_pane_update": {
+      "rva": 242331999,
+      "head": "554157415641554154534881ec880000"
+    },
+    "gateway_ws_next": {
+      "rva": 403313392,
+      "head": "554157415641554154534881eca80000"
+    },
+    "shown_notice_get": {
+      "rva": 299839060,
+      "head": "534889fb488d3d9179a909ff15c3eb8f"
+    },
+    "shown_notice_set": {
+      "rva": 299838233,
+      "head": "41574156415453504889cb4989d64989"
+    },
+    "shown_notice_clear": {
+      "rva": 299839348,
+      "head": "554157415641554154534883ec384889"
+    },
+    "shown_notice_dismiss_click": {
+      "rva": 298796878,
+      "head": "488b07488b77084889c74889caff250f"
+    },
+    "shown_notice_render_ret": {
+      "rva": 299838402,
+      "head": "498b45004883f8ff0f8435010000488b"
+    },
+    "message_notice_new": {
+      "rva": 296261569,
+      "head": "554156534883ec704c89cb89cd4989fe"
+    },
+    "experiment_eval_bool": {
+      "rva": 391221296,
+      "head": "41574156534883ec304989d64889f349"
+    },
+    "voice_call_idle_check": {
+      "rva": 395955159,
+      "head": "4883f8010f85fe0400004989d6488d15"
+    },
+    "spotify_auto_pause_poll": {
+      "rva": 383238764,
+      "head": "554157415641554154534881ec880100"
+    },
+    "tray_icon_load": {
+      "rva": 323506783,
+      "head": "554157415641554154534881ec480100"
+    },
+    "ringtone_secret_roll": {
+      "rva": 323625776,
+      "head": "734c48b900000000010000004821c848"
+    },
+    "sound_play": {
+      "rva": 323621761,
+      "head": "5541574156534881eca80000004889d3"
+    },
+    "sound_send": {
+      "rva": 323624829,
+      "head": "41574156534883ec704889fbff155137"
+    },
+    "voice_sound_play": {
+      "rva": 323627584,
+      "head": "554157415641554154534883ec68f30f"
+    },
+    "voice_sound_loop": {
+      "rva": 323619868,
+      "head": "4157415641554154534881ec80000000"
+    },
+    "pending_friends_row": {
+      "rva": 434961040,
+      "head": "534881ec800000004889fb4889e74889"
+    },
+    "pending_home_total": {
+      "rva": 436540944,
+      "head": "4156534881ec880000004889fb488d7c"
+    },
+    "message_requests_count": {
+      "rva": 435171984,
+      "head": "554157415641554154534881ece80000"
+    },
+    "idle_timer_poll": {
+      "rva": 395998912,
+      "head": "554157415641554154534881ec180200"
+    },
+    "ui_deferred_into_any": {
+      "rva": 354989760,
+      "head": "554156534883ec704989f64889fbff15"
+    },
+    "header_time_build": {
+      "rva": 242303883,
+      "head": "554157415641554154534881ec680600"
+    },
+    "header_author_name": {
+      "rva": 242296102,
+      "head": "554157415641554154534881ec980200"
+    },
+    "reply_quote": {
+      "rva": 309601669,
+      "head": "554157415641554154534881ec480800"
+    },
+    "relative_time_bucket": {
+      "rva": 447287552,
+      "head": "4156534883ec484889fbf20f100d9ef1"
+    },
+    "hover_bar_render": {
+      "rva": 286962831,
+      "head": "554157415641554154534881ecd80000"
+    },
+    "spoiler_is_open": {
+      "rva": 334176722,
+      "head": "48837f18000f84a60000004156535048"
+    },
+    "msg_image_link_hide": {
+      "rva": 425926560,
+      "head": "415653504883f9010f85810000004883"
+    },
+    "msg_image_link_reply": {
+      "rva": 425926848,
+      "head": "415741564154534881ecc80000004989"
+    },
+    "masked_link_domain_trusted": {
+      "rva": 389591840,
+      "head": "554157415641554154534881ecb80000"
+    },
+    "masked_link_domain_trusted_ret": {
+      "rva": 389594975,
+      "head": "eb5a4c89e7488b742410ff15492f3b04"
+    },
+    "masked_link_domain_trusted_ret2": {
+      "rva": 389595067,
+      "head": "84c00f8592f8ffff488b742428488b54"
+    },
+    "masked_link_download_warning": {
+      "rva": 425683712,
+      "head": "554157415641554154534881ec280100"
+    },
+    "masked_link_download_ret": {
+      "rva": 389592947,
+      "head": "4883bc2480000000ff0f849600000048"
+    },
+    "masked_link_download_attachment_ret": {
+      "rva": 389592118,
+      "head": "48837c2408ff741241bf01000000488d"
+    },
+    "jump_rejection_for_message": {
+      "rva": 437068800,
+      "head": "554157415641554154534883ec484989"
+    },
+    "gif_tab_new": {
+      "rva": 284776848,
+      "head": "554157415641554154534881eca80e00"
+    },
+    "gif_tab_view_store": {
+      "rva": 285084145,
+      "head": "4188878004000031c949898fb8020000"
+    },
+    "gif_tab_load_favorites": {
+      "rva": 284773698,
+      "head": "554157415641554154534881ecb80a00"
+    },
+    "channel_list_item": {
+      "rva": 229643048,
+      "head": "554157415641554154534881ec080600"
+    },
+    "channel_list_label": {
+      "rva": 229327402,
+      "head": "5541574156534881ecf80200004989cf"
+    },
+    "channel_list_click": {
+      "rva": 229601412,
+      "head": "4157415641554154534883ec104989cf"
+    },
+    "click_event_now": {
+      "rva": 351910512,
+      "head": "488d35a1291006ff25e3f37e06cccccc"
+    },
+    "member_row_a": {
+      "rva": 229096458,
+      "head": "554157415641554154534881ec180800"
+    },
+    "member_row_b": {
+      "rva": 229108662,
+      "head": "554157415641554154534881ec080800"
+    },
+    "member_row_c": {
+      "rva": 289657923,
+      "head": "554157415641554154534881ec080800"
+    },
+    "member_row_d": {
+      "rva": 289670006,
+      "head": "554157415641554154534881ec180800"
+    },
+    "dm_row_render": {
+      "rva": 199570581,
+      "head": "554157415641554154534881ec001000"
+    },
+    "voice_user_row": {
+      "rva": 253489373,
+      "head": "554157415641554154534881eca80d00"
+    },
+    "voice_name_leaf": {
+      "rva": 249477917,
+      "head": "415741564154534881eca80000004989"
+    },
+    "role_text_color": {
+      "rva": 360198752,
+      "head": "55534881ec9800000089d54889fb488d"
+    },
+    "voice_name_styled": {
+      "rva": 248746161,
+      "head": "554157415641554154534881ec080200"
+    },
+    "user_panels_child_call": {
+      "rva": 300008226,
+      "head": "ff1588297309488b8424500800004885"
+    },
+    "user_panels_child": {
+      "rva": 369731008,
+      "head": "4156534883ec484889f34989fe488d7c"
+    },
+    "typing_dots_anim": {
+      "rva": 356115232,
+      "head": "554157415641554154534883ec484989"
+    },
+    "typing_dots_anim_ret": {
+      "rva": 353785353,
+      "head": "89442410f30f1144241485c00f94c041"
+    },
+    "rtc_panel_text": {
+      "rva": 336327260,
+      "head": "55415741564154534883ec704989f648"
+    },
+    "rtc_status_label": {
+      "rva": 372408192,
+      "head": "4157415641554154534883ec204889fb"
+    },
+    "slider_new": {
+      "rva": 352962256,
+      "head": "0f28d8f30fc2d8030f28e30f54e1f30f"
+    },
+    "volume_slider_call_ret": {
+      "rva": 249313436,
+      "head": "c744241c0000803f0f104424080f2984"
+    },
+    "volume_to_slider_position": {
+      "rva": 336311340,
+      "head": "0f28c80f57c00f2ec17364500f57c0f3"
+    },
+    "profile_roles_count": {
+      "rva": 303379859,
+      "head": "41574156534883ec604889fb488d7c24"
+    },
+    "profile_roles_section": {
+      "rva": 197556296,
+      "head": "554157415641554154534881ec580400"
+    },
+    "forum_default_layout": {
+      "rva": 437188912,
+      "head": "4156534883ec184889fb488974240848"
+    },
+    "forum_default_sort": {
+      "rva": 437193344,
+      "head": "534883ec104889fb48897424084881c7"
+    },
+    "user_profile_open": {
+      "rva": 335980425,
+      "head": "415741564154534883ec684989d64889"
+    },
+    "dm_sort_key": {
+      "rva": 436589536,
+      "head": "554157415641554154534883ec784989"
+    },
+    "dm_order_update": {
+      "rva": 436716560,
+      "head": "554157415641554154534881ec380800"
+    },
+    "dm_order_rebuild": {
+      "rva": 435455104,
+      "head": "554157415641554154534881ec480100"
+    },
+    "clipboard_item_new": {
+      "rva": 375831376,
+      "head": "415653504889f34989feff152820ee04"
+    },
+    "clipboard_write": {
+      "rva": 376012064,
+      "head": "488b8600030000488b8e08030000488b"
+    },
+    "clipboard_write_done": {
+      "rva": 359784848,
+      "head": "4156534883ec484889d34989fe4889f7"
+    },
+    "clipboard_write_at": {
+      "rva": 323739378,
+      "head": "488d15a7adb2074c89f74889deff1563"
+    },
+    "settings_subnav": {
+      "rva": 185180348,
+      "head": "554157415641554154534881ece80100"
+    },
+    "settings_search_match": {
+      "rva": 185038716,
+      "head": "554157415641554154534881ec480100"
+    },
+    "settings_search_results": {
+      "rva": 185194359,
+      "head": "554157415641554154534881ec180200"
+    }
+  },
+  "fields": {
+    "settings_page_off": 1000,
+    "settings_prev_off": 480,
+    "settings_category_table": 447959808,
+    "settings_jump_table": 26620856,
+    "settings_keep_page": 22,
+    "ui_style_box": 1096,
+    "ui_switch_size": 608,
+    "ui_switch_inner": 496,
+    "ui_switch_slot": 584,
+    "ui_button_size": 864,
+    "ui_button_slot": 744,
+    "ui_button_icon": 826,
+    "ui_button_scale": 848,
+    "ui_button_variant": 855,
+    "ui_select_size": 1144,
+    "ui_select_option_size": 312,
+    "ui_select_slot": 928,
+    "ui_text_input_size": 784,
+    "ui_field_set_value_vtable": 449835136,
+    "ui_element_id": 968,
+    "ui_window_viewport": 15424,
+    "ui_scroll_handle": 1112,
+    "rail_items": 896,
+    "footer_text_variant": 24,
+    "footer_text_colour_off": 728,
+    "footer_text_colour": 3,
+    "footer_text_bytes": 808,
+    "footer_text_loc": 451188744,
+    "footer_row_bytes": 136,
+    "footer_copy_field": 24,
+    "theme_def_id": 3108,
+    "listeners_mouse_down": 408,
+    "app_propagate": 1520,
+    "listeners_mouse_move": 480,
+    "request_frame_force": 17,
+    "text_run_size": 48,
+    "rest_future_size": 7952,
+    "menu_ctx_message": 64,
+    "menu_user_by_kind": 1,
+    "row_message_id": 2040,
+    "window_modifiers": 17384,
+    "tokio_context": -5200,
+    "rest_opts_size": 696,
+    "pane_composer": 6800,
+    "picker_state": 2432,
+    "picker_index": 2600,
+    "picker_kind": 2608,
+    "char_counter_remaining": 8,
+    "char_counter_max": 48,
+    "char_counter_count": 56,
+    "char_counter_flair": 64,
+    "char_counter_upsell": 40,
+    "composer_plus_bounds": 1144,
+    "ws_message_tag": 27,
+    "spotify_poll_state": 1008,
+    "idle_timer_ms": 32,
+    "header_name_color": 4,
+    "render_image_shift": 8,
+    "reply_ref_id": 24,
+    "reply_author_name_len": 280,
+    "hover_bar_extra_kinds": 32,
+    "hover_bar_delete_only": 108,
+    "content_props_message_id": 504,
+    "channel_item_id": 216,
+    "channel_item_name": 120,
+    "member_row_a_name": 576,
+    "member_row_b_name": 576,
+    "member_row_c_name": 560,
+    "member_row_d_name": 576,
+    "dm_row_channel": 88,
+    "dm_row_name": 72,
+    "dm_key_flag": 16,
+    "dm_key_channel": 24,
+    "dm_order_version": 21536,
+    "settings_query_off": 408
+  }
+}
